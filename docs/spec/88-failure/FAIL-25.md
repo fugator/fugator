@@ -68,5 +68,7 @@ def scan_catch(node, scope, owner, facts):
 def scan_try(node, scope, owner, facts):
     if attempted(node) is None:
         facts.malformed.append((node.line, 'try ist nicht als (try ausdruck :else ersatz) oder (try ausdruck :hold start) geschrieben'))
-        apart(node, node.items[1:], scope, owner, facts)
+        return apart(node, node.items[1:], scope, owner, facts)
+    for item in node.items[1:]:
+        scan(item, scope, owner, facts)
 ```

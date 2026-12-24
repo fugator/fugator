@@ -747,10 +747,11 @@ def declaration_of(name, facts):
 
 
 def of_known_kind(name, facts):
-    """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
-    library)."""
+    """Does a declaration of a kind the model knows have this name, written as one or, for a Venue, with its Outputs? At
+    any other it stops already (box library)."""
     found = declaration_of(name, facts)
-    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and read_parts(found, 1) is not None
+    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', []))
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
 
 
 def named_targets(facts):
@@ -767,7 +768,7 @@ def sends_to_none(facts, where):
     """The sends to a declaration that takes no message and is no output either: where they stand, 'defisland' for the
     body of an island, 'defop' for that of an operator, None for an expression of main."""
     for node, target, how in named_targets(facts):
-        unit = facts.top[node.path[0]].items[0].text
+        unit = text_of(facts.top[node.path[0]].items[0])
         unit = unit if unit in ('defisland', 'defop') else None
         if how == 'send' and unit == where and of_known_kind(target, facts) and target not in heads_in(facts).sinks:
             yield node, target
@@ -848,7 +849,7 @@ def default_free(facts):
 
 ## Events im Körper eines `every-when`
 
-Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
+Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` und ein `match` haben Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, ein Name eines Musters hat keine, wenn der Wert, auf den das `match` blickt, keine hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
 
 Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
 
@@ -889,6 +890,8 @@ def has_events(node, facts, heads, seen=()):
         return False if b is None else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
+    if head == 'match':
+        return either([has_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
     if head in ('count', 'control', 'gather') or not is_call(node):
@@ -911,7 +914,8 @@ def bound_events(b, facts, heads, seen):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
     if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
-    return None
+    looked_at = [m.items[1] for m in facts.notes.get('matches', []) if any(x.path == b.place for x in m.items[2:])]
+    return False if any(has_events(x, facts, heads, seen) is False for x in looked_at) else None   # a name of a pattern
 
 
 @rule('EVERY-11')
@@ -1006,7 +1010,7 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art
   s)
 ```
 
-Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
+Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if` oder ein `match`, dessen Zweige Events geben ([[EVERY-11]]), oder ein `let`, dessen Wert Events sind:
 
 ```fuga finding=E-TAKT-01@3
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -1075,9 +1079,9 @@ Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen
 
 ```python
 def sent_from_outside(sender, heads):
-    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
-    Control send through show (72-sources)."""
-    return sender not in heads and sender not in ('main', 'show')
+    """Is this sender a source outside the program: a device it declares, and no island of it (ISLAND-38)? An island whose
+    head has a fault and a name nothing declares are like holes (FIND-12)."""
+    return sender in heads.devices and sender not in heads
 
 
 def outside_events(node, facts, heads, seen=()):

@@ -533,7 +533,7 @@ def hint_at_passing_call(facts):
 
 ## Die Pipe
 
-`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`written_out` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`modules_read` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
 
 ![[DEFOP-29]]
 

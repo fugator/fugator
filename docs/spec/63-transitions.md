@@ -83,6 +83,9 @@ def resets(node):
 Der Prüfer liest das erste Argument und den Wert hinter `:time`, wo das `xfade` steht. Jeder Zweig bindet die Namen seines Musters an der Stelle des Zweigs, wie ein Zweig von `match` ([[MATCH-02]]); die Muster sind die von `match`, mit ihren Regeln ([[MATCH-01]], [[MATCH-10]]). Ein Name als ganzes Muster ist hier ein Fehler ([[FADE-49]]).
 
 ```python
+MIXING.append('xfade')
+
+
 @scanner('xfade')
 def scan_xfade(node, scope, owner, facts):
     parts = xfade_parts(node)
@@ -176,9 +179,8 @@ def eval_xfade(node, env, run):
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    weights = [w for v, w in made]
-    values = all_of([v for v, w in made] + [HOLE] * bool(lost))[:len(made)]
-    return mixed(values, lambda typ, values: mean(list(zip(values, weights)), typ, node, env, run), node, env, 'xfade')
+    parts = all_of([v for v, w in made] + [HOLE] * bool(lost))[:len(made)] + [w for v, w in made]
+    return mixed(parts, lambda typ, parts: mean(list(zip(parts, parts[len(made):])), typ, node, env, run), node, env, run, 'xfade')
 
 
 def weight_of(share):

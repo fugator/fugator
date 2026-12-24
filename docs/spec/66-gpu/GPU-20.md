@@ -44,6 +44,39 @@ Ebenso hinter einem Namen, in einem Operator, den der Körper ruft, in einem, de
 (f (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
+Ebenso in einer Methode, die über ein Raster angehoben ist, und in einer Instanz von `Lerp`, mit der die Bibliothek je Texel mischt ([[FADE-52]]):
+
+```fuga clean value=_ size=2x1 unfinished=2
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] (if (< x 5.0) 1.0 _)))
+(hell (generate (rel 1.0) (fn [p] p.uv.x)))
+```
+
+```fuga clean value=_ size=2x1 unfinished=2
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (< w 5.0) a _)))
+(let [s (lerp (fill (rel 1.0) (Stufe :n 0.0)) (fill (rel 1.0) (Stufe :n 1.0)) 0.5)]
+  s.n)
+```
+
+Auf der CPU rechnet dieselbe Instanz bis an das Loch, und eine Instanz ohne Loch hat ihren Wert, auch neben einer mit Loch:
+
+```fuga clean value=1.0 unfinished=2
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (if (< w 5.0) a _)))
+(let [s (lerp (Stufe :n 1.0) (Stufe :n 2.0) 0.5)]
+  s.n)
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1 unfinished=2
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] (if (< x 5.0) 1.0 _)))
+(instance Hell Int (hell [n] 1.0))
+(generate (rel 1.0) (fn [p] (hell 3)))
+```
+
+Und an einem Fall, der einem `match` fehlt:
+
 ```fuga clean value=_ size=2x1 unfinished=2
 (let [o (Some 1.0)]
   (generate (rel 1.0) (fn [p] (match o ((Some x) x)))))
@@ -74,7 +107,8 @@ def unfinished_kernels(trees):
     holes = [node.path for node in facts.notes.get('holes', [])] + list(facts.notes.get('missing-cases', {}))
     behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
     kernels = [(node.path[:-1], fn.path) for node, fn in behind]
-    kernels += [(call.path, defop.path) for call, defop in operator_calls(facts) if lifts(call, facts)]
+    kernels += [(call.path, form.path) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
+    kernels += [(use.path[:-1], form.path) for use in mixes(facts) for form in one_way(use, facts, True)]
 
     def reached(place):
         found = [place]

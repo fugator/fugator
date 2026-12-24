@@ -763,7 +763,7 @@ MEANINGS = []             # functions(value, node, called, run) -> what the valu
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name, run) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
-OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
+OVER_TEXELS = [lambda args, compute, what, call, run: compute(args)]    # what a lifted call computes with (chapter 67)
 ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
 
 
