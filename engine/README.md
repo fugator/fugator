@@ -933,8 +933,10 @@ the middle one of nine runs, and which Rust built it. It is a report and no chec
 time, no pull request waits for it, and at GitHub it does not run. It takes half a minute.
 
 - Reading and checking a program do not count, nor the first ten ticks of a run.
-- A program is a file: one more in that folder is measured too, and `cargo bench --locked --bench ticks -- FILE...`
-  measures these files instead, from this folder on. What a program gives stands nowhere there (`AGENTS.md` rule 30).
-  Where the engine does not compute one, its line says why.
+- A program is a file `*.fuga`: one more in that folder is measured too, and
+  `cargo bench --locked --bench ticks -- FILE...` measures these files instead, from this folder on. What a program
+  gives stands nowhere there (`AGENTS.md` rule 30). Where the engine does not compute one, its line says why.
+- What a program there computes should hang on state, so that it is still computed in each tick where the engine no
+  longer computes what has not changed (INCR-06).
 - Times are compared on one computer only, and there rather by the best run than by the middle one, which grows with
   what else the computer does. For a change that means: measure `main` and the change right after each other.

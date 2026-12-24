@@ -82,11 +82,13 @@ fn main() -> io::Result<()> {
     Ok(())
 }
 
-/// The programs that lie beside this file, by their names.
+/// The programs that lie beside this file, by their names. What else lies there, such as a file that a
+/// computer keeps for itself, is none.
 fn programs() -> io::Result<Vec<PathBuf>> {
     let folder = Path::new(env!("CARGO_MANIFEST_DIR")).join("benches/programs");
     let files = fs::read_dir(folder)?.map(|entry| Ok(entry?.path()));
     let mut files = files.collect::<io::Result<Vec<_>>>()?;
+    files.retain(|file: &PathBuf| file.extension().is_some_and(|of| of == "fuga"));
     files.sort();
     Ok(files)
 }
