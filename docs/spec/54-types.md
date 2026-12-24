@@ -1764,6 +1764,8 @@ def lower_names(node):
 def substituted(typ, fresh):
     """The type with each type variable replaced by what fresh gives for it."""
     typ = resolved(typ)
+    if isinstance(typ, Var):
+        return typ                                       # nothing has fixed it
     if typ.args:
         return Con(typ.name, tuple(substituted(a, fresh) for a in typ.args))
     return fresh.get(typ.name, typ)
