@@ -86,6 +86,11 @@ impl Defined {
         matches!(self.parts, Parts::Enum(_))
     }
 
+    /// Whether its name begins like that of a type variable (TYPE-08), which is `E-NAME-04`.
+    pub(crate) fn begins_small(&self) -> bool {
+        begins_small(&self.names.name)
+    }
+
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
     /// itself. A record is none (EACH-22).
     pub(crate) fn is_a_key(&self, types: &[Defined]) -> bool {
@@ -401,8 +406,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut later = of.written.parts[part + 1..].iter();
             of.is_record || later.all(|later| name(later) != name(&of.written.parts[part]))
         });
-        if circles != last {
-            self.unstated(FAULT);
+        let mut both = circles.iter().zip(&last);
+        if let Some(unlike) = both.position(|(circle, last)| circle != last) {
+            self.unstated_at(written[unlike].top, FAULT);
         }
         for (of, _) in written.iter().zip(circles).filter(|&(_, circle)| circle) {
             self.of_a_type("E-TYP-15", self.line(of.top));

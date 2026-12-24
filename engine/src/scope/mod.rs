@@ -1031,7 +1031,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "let" => self.binding_form(node, children, context),
             "if" => self.condition_form(node, children, context),
             "match" => self.match_form(node, children, context),
-            "xfade" => self.fade_form(node, children, context),
+            "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
             "for-each" => self.each_form(node, children, context),

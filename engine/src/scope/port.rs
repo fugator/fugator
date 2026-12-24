@@ -393,7 +393,7 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-PORT-03", line);
         }
         if source == "show" {
-            self.beside_a_show(port);
+            self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
         let mut events = reads_all;

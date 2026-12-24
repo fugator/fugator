@@ -3,6 +3,8 @@
 //! its head; that of an output of `main` and of a Control the checker of the model does not know where a
 //! reader reads it ([`super::result`]).
 
+use std::collections::HashSet;
+
 use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
@@ -62,6 +64,15 @@ impl Checker<'_, '_> {
             self.walk_these([slew]);
             self.expect(FLOAT, self.typ(slew), slew, MISFIT);
         }
+    }
+
+    /// Each `:default` of a Control that is a function.
+    pub(super) fn functions_of_controls(&self) -> HashSet<usize> {
+        let controls = self.scoped.outside.sources.controls.iter();
+        let defaults = controls.filter_map(|control| control.default);
+        defaults
+            .filter(|&default| self.types.is_function(self.typ(default)))
+            .collect()
     }
 
     /// The type of one value of a port of an island (PORT-17).
