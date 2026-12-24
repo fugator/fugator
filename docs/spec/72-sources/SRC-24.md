@@ -54,6 +54,16 @@ Hat das Control in der neuen Fassung einen anderen Typ, hier `Float` statt `Int`
 (control w)
 ```
 
+Auch ohne `:slew`, denn bis zur nächsten Nachricht läse `(control w)` hier `1.0` als `Bool`:
+
+```fuga clean open=shapes ticks=4
+(Control w :default 1.0)
+(control w)
+;; === swap 2
+(Control w :default false)
+(if (control w) 1.0 2.0)
+```
+
 ## Modell
 
 ```python

@@ -103,13 +103,13 @@ def never_ends(node, facts, hole=False, seen=()):
         return node.items[0].text == 'stay' and not {':for', ':until'} & set(waiting_parts(node)[1])
     if what == 'lasts':                                  # the steps of its sequence stand in its place (STEP-28)
         place = written(lasting(node, facts))
-        return type_given(node, facts) == UNIT_TYPE and place not in seen and any(never_ends(written_out(s, facts), facts, hole, seen + (place,)) for s in steps_of(place, facts))
+        return type_given(node, facts) == UNIT_TYPE and place not in seen and any(never_ends(s, facts, hole, seen + (place,)) for s in steps_of(place, facts))
     if what is None:
         return False
     if what == 'repeat' and repeat_parts(node)[0] is None:
         return True
     asked, on = ((), [(s,) for s in node.items[1:]]) if what == 'together' else ways(node, facts)
-    through = [any(never_ends(written_out(s, facts), facts, hole, seen) for s in way) for way in on]
+    through = [any(never_ends(s, facts, hole, seen) for s in way) for way in on]
     return (any(may_wait(a, facts) and never_ends(a, facts, hole) for a in asked)
             or (any(through) if what == 'together' else all(through)) and passed_through(node))
 
@@ -122,6 +122,6 @@ def steps_of(place, facts):
 @rule('STEP-20')
 def value_sequence_ends(facts):
     for s, steps in sequences(facts):
-        if type_given(s, facts) not in (UNIT_TYPE, ANY) and not any(never_ends(written_out(e, facts), facts, True) for e in s.items[1:]):
+        if type_given(s, facts) not in (UNIT_TYPE, ANY) and not any(never_ends(e, facts, True) for e in s.items[1:]):
             yield Finding('E-ABLAUF-03', s.line, 'der Ablauf gibt Werte und kann enden; welcher Wert gilt danach?')
 ```

@@ -238,7 +238,6 @@ def size_source(node, facts):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else size_source(e, facts)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):

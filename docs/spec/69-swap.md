@@ -21,7 +21,7 @@ Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den 
 
 ## Was der Swap zuordnet
 
-Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein `|>` steht darin als der Aufruf seiner letzten Stufe, am Ort dieser Stufe; was am `|>` selbst liegt, wie das Bit eines Zweigs, der ein `|>` ist, findet `place`. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
+Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
 
 `walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet.
 
@@ -29,34 +29,27 @@ Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen
 @dataclass
 class SwapSide:
     """One version of a swap: its program as the rewritings leave it (REWRITE-02), what the checker gathered from it, the
-    type of each expression, each node by its written place, and the place of each |> by that of its last stage."""
+    type of each expression and each node by its written place."""
     trees: list
     facts: object
     types: dict
     nodes: dict
-    pipes: dict
     fixed: set = field(default_factory=set)              # the places at which a literal is of structure (SWAP-24)
     unclear: set = field(default_factory=set)            # those at which one may be (box structure)
-
-    def place(self, node):
-        """Where this node stands in the program: a |> stands for the call of its last stage."""
-        return self.pipes.get(node.path, node.path)
 
 
 def side_of(trees):
     facts = gather(trees)
-    whole = {node.path: w for node, w in facts.notes.get('pipes', []) + [(w, w) for w in facts.notes.get('every-whens', [])]}
+    whole = {w.path: w for w in facts.notes.get('every-whens', [])}
     plain, nodes = [rewritten(t, whole) for t in trees], {}
     for t in plain:
         for n in inside(t):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
-    pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
-    nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
-    return structured(SwapSide(plain, facts, types_of(trees), nodes, pipes))
+    return structured(SwapSide(plain, facts, types_of(trees), nodes))
 
 
 def rewritten(node, whole):
-    """A tree with each |> as the calls and each every as the every-when it stands for, each node at its written place."""
+    """A tree with each every as the every-when it stands for, each node at its written place."""
     node = whole.get(node.path, node)
     if isinstance(node, Seq):
         return Seq(node.open, tuple(rewritten(n, whole) for n in node.items), node.line, node.path)
@@ -134,7 +127,6 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-            self.at.setdefault(side.place(s.node), s)
         bound = [(s, b.name) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s]
         self.names = by_stelle([(s, n) for s, n in bound if head_of(s.node) != 'for-each'])
         self.cells = by_stelle([(s, n) for s, n in bound if (s is self.element or head_of(s.node) != 'for-each')
@@ -271,7 +263,7 @@ def follows(cell, top):
     before = before if last else before + (AT,)          # the body of an element lies behind it
     if there is p.new.element:
         return before[:-1], name
-    return before + (p.b.place(there.node) if of_branch(name) else there.node.path), name
+    return before + there.node.path, name
 
 
 OF_BRANCH = [ENTRY, ENTRIES]
@@ -447,25 +439,27 @@ def called(places, facts):
 def changed(here, there, a, b):
     """Does the swap change the code of the body of an every-when: itself, its literals or what it calls?"""
     def code(node, side):
-        return sorted(text_of(side.nodes[q]) for q in called([side.place(n) for n in every_when_parts(node)[1]], side.facts))
+        return sorted(text_of(side.nodes[q]) for q in called([n.path for n in every_when_parts(node)[1]], side.facts))
     return code(here, a) != code(there, b)
 
 
 def pure_body(node, side):
     """Has the body of the every-when neither state nor an effect?"""
     places = state_places(side.facts) + effect_places(side.facts)
-    return not any(found_in(node_at(side.facts, side.place(n)), places, side.facts) for n in every_when_parts(node)[1])
+    return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main and each Control, as
-    the typing gives it (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
+    input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
+    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    for name, head in island_heads(trees).items():
+        out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
+        out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
     defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
     out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
-    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-                for item in (head.get(':out').items if head.get(':out') else ())})
     return out
 
 
@@ -491,8 +485,9 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
-        s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
+    gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
+    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}

@@ -26,6 +26,14 @@ Ein Record und ein Enum desselben Namens:
 (defenum P (A) (B))
 ```
 
+Welches der beiden Enums gemeint ist, zeigt erst die Reparatur. Ein Fall, den nur das zweite hat, gilt deshalb wie ein Loch ([[TYPE-33]]), und es bleibt bei dem einen Befund:
+
+```fuga finding=E-NAME-02@2
+(defenum Ampel (Rot))
+(defenum Ampel (Gruen))
+(let [a (Gruen)] a)
+```
+
 Zwei Fälle desselben Namens in einem Enum:
 
 ```fuga finding=E-NAME-02@1
@@ -62,7 +70,7 @@ Ein eigenes Interface, das wie eines der Interfaces heißt, die K5 der Bibliothe
 ## Modell
 
 ```python
-LIBRARY_NAMES = list(KNOWN + TYPE_HEADS + ('Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
+LIBRARY_NAMES = list(KNOWN + TYPE_HEADS + RASTERS + ('Pool', 'Retained', 'Option', 'Result', 'Some', 'None', 'Ok', 'Err',     # names decided text gives the library
                                           'Lerp', 'Eq', 'Hash', 'Ord'))                           # the interfaces K5 names (IFACE-07); chapter 73 adds
 
 

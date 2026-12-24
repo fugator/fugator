@@ -1514,9 +1514,9 @@ def type_for_each(node, t):
     kinds = []
     for i, (name, collection) in enumerate(pairs):
         kinds.append(type_of(collection, t))
-        b = t.binding(node.path, i)
-        if b is not None:
-            t.own[b] = element_of(kinds[-1], collection, t, binder_type(name, t, WAITS))
+        one, b = element_of(kinds[-1], collection, t, binder_type(name, t, WAITS)), t.binding(node.path, i)
+        if b is not None:                                 # _ binds nothing (EACH-40)
+            t.own[b] = one
     b = t.binding(node.path, len(pairs))
     if b is not None:
         t.own[b] = INT
@@ -1610,8 +1610,12 @@ def texel_variables(typ, sig):
     return behind.union(*(texel_variables(part, sig) for part in typ.args))
 
 
+def types_of_signature(sig):
+    return [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]
+
+
 def texel_variables_of(sig):
-    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
+    return set().union(*(texel_variables(typ, sig) for typ in types_of_signature(sig)))
 
 
 def no_texel_at(typ, node, t):
@@ -1809,6 +1813,8 @@ def call_with(sig, node, t, choose=None):
             if not t.expect(substituted(p, fresh), texel_view(got, t) if lifts else got, a, what):
                 known.update(dict.fromkeys(variables_in(p, sig), ANY))
         answer_for(sig, known, node, t)
+        if lifts and any(shape(got) != '' for got in given) and any(unfixed(typ, t, kinds=(ANY.name,)) for typ in types_of_signature(sig)):
+            return ANY                                    # whether a type only the library knows is a texel type, the checker does not know (FIND-03)
         return per_texel(substituted(sig.result, known), given, node, t) if lifts else substituted(sig.result, known)
     return fit(texel_operator(sig, t)) if choose is None else choose([(p, got) for (p, a, what), got in zip(placed, given)], fit)
 
@@ -1816,7 +1822,7 @@ def call_with(sig, node, t, choose=None):
 def texel_operator(sig, t):
     """Does it take and give only texel types (RASTER-31)? A type variable stands for any type, so for a raster too
     (RASTER-87)."""
-    return all(no_texel(typ, t) is None for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result])
+    return all(no_texel(typ, t) is None for typ in types_of_signature(sig))
 
 
 def signature_of(node, t):
@@ -1874,12 +1880,6 @@ def default(value, typ, t):
 
 DECLARE.append(declare_defops)
 DEFINE.append(define_defops)
-
-
-@typer('|>')
-def type_pipe(node, t):
-    """|> has the type of the call it stands for (DEFOP-31)."""
-    return type_of(next(w for n, w in t.facts.notes['pipes'] if n is node), t)
 
 
 @functools.lru_cache(maxsize=32)
