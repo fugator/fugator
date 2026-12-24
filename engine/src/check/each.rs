@@ -100,7 +100,9 @@ impl Checker<'_, '_> {
         node: usize,
         last: usize,
     ) {
-        let is_unit = self.types.now(inner) == UNIT;
+        // What fixed the type of the body did not fix that of the elements.
+        let inner = self.types.now(inner);
+        let is_unit = inner == UNIT;
         let kind = self.types.name(first);
         let is_a_pool = kind == Some(Name::Pool) && !is_unit;
         let on_the_gpu = is_a_pool && self.is_on_the_gpu(self.first_of(node));
@@ -418,30 +420,46 @@ impl Checker<'_, '_> {
         };
         let small = Small::new(tree, scoped, &self.places.bodies, &is_on_the_gpu);
         let (mut without, mut open) = (Vec::new(), Vec::new());
+        let mut is_misread = false;
+        // A `use` or a `module` that does not stand on the top level is like a hole (FIND-12), but not for the model.
+        let is_of_a_module = |k: usize| matches!(tree.head(k), Some("use" | "module"));
         for (each, role) in scoped.roles.iter().enumerate() {
-            // What a part that is like a hole holds, the checker does not know (FIND-03).
-            if let Role::ForEach {
+            let Role::ForEach {
                 key: Some(_), body, ..
             } = role
-                && !scoped.state_of_elements[each]
-                && !scoped.is_incomplete(tree, each)
+            else {
+                continue;
+            };
+            let mut inside = each..scoped.ends[each];
+            let holds_a_module = inside.clone().any(is_of_a_module);
+            // What a part that is like a hole holds, the checker does not know (FIND-03).
+            if scoped.state_of_elements[each]
+                || inside.any(|k| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k))
             {
-                match small.stands_for_each(body, each) {
-                    Ok(true) => {}
-                    Ok(false) => without.push(self.line(each)),
-                    Err(reason) => open.push(reason),
-                }
+                continue;
+            }
+            match small.stands_for_each(body, each) {
+                Ok(true) => {}
+                Ok(false) if holds_a_module => is_misread = true,
+                Ok(false) => without.push(self.line(each)),
+                Err(reason) => open.push(reason),
             }
         }
-        let (every_tick, more) = rates::every_tick(&small);
+        let every_tick = rates::every_tick(&small);
         for line in without {
             self.found_there("W-HINWEIS-01", line);
         }
-        for line in every_tick {
-            self.found_there("W-KOSTEN-02", line);
+        if let Some(every_tick) = &every_tick {
+            for &line in &every_tick.lines {
+                self.found_there("W-KOSTEN-02", line);
+            }
+            open.extend(&every_tick.open);
         }
-        for reason in open.into_iter().chain(more) {
+        for reason in open {
             self.leave_open(reason);
+        }
+        if every_tick.is_none() || is_misread {
+            self.unstated.get_or_insert(FAULT);
         }
     }
 

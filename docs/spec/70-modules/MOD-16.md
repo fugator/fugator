@@ -25,7 +25,19 @@ Zwischen zwei Modulen ist keine Island die zweite:
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
-In einem Modul steht er an der zweiten ([[ISLAND-16]]):
+Ebenso zwei `Stored`:
+
+```fuga finding=E-NAME-02@3,E-NAME-02@7
+(module haupt)
+(use takt)
+(Stored stand :type Int :else 0)
+(stored stand)
+;; ---
+(module takt)
+(Stored stand :type Int :else 5)
+```
+
+In einem Modul steht er an der zweiten ([[ISLAND-16]], [[STORE-12]]):
 
 ```fuga finding=E-NAME-02@2
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
@@ -63,11 +75,12 @@ In seinem Modul meint der Name die eigene Island ([[MOD-14]]); am `port` meldet 
 
 ```python
 @rule('MOD-16')
-def island_in_two_modules(facts):
-    nodes = facts.notes.get('island-names', []) if facts.modules else []
-    for node in nodes:
-        name = text_of(node.items[1])
-        same = [n for n in nodes if text_of(n.items[1]) == name]
-        if same[0] is node and any(module_of(n, facts) is not module_of(node, facts) for n in same):
-            yield Finding('E-NAME-02', node.line, f'die Island {name} hat ein anderes Modul auch')
+def one_in_two_modules(facts):
+    """The first of two islands and of two Stored; ISLAND-16 and STORE-12 report each later one."""
+    for nodes in (facts.notes.get(kind, []) if facts.modules else [] for kind in ('island-names', 'stored')):
+        for node in nodes:
+            name = text_of(node.items[1])
+            same = [n for n in nodes if text_of(n.items[1]) == name]
+            if same[0] is node and any(module_of(n, facts) is not module_of(node, facts) for n in same):
+                yield Finding('E-NAME-02', node.line, f'{name} hat ein anderes Modul auch')
 ```

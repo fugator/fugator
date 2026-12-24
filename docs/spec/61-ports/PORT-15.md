@@ -33,6 +33,14 @@ Aus F7, Antwort A ([[ADR-0056]]), als Satz N18; der Code ist neu. Ein Eingang is
 (port w p)
 ```
 
+Eine Deklaration, die keine Nachrichten nimmt, ist auch keins:
+
+```fuga finding=E-PORT-04@3
+(Control hell :default 0.5)
+(defisland w :tick 60 :out [(p Float :init 0.0)]
+  (send 1.0 -> hell))
+```
+
 ## Modell
 
 Benutzt das Modul ein Modul, das nicht im Programm steht, kann das Ziel von dort kommen, und der Prüfer meldet es nicht ([[MOD-52]]); das `use` selbst ist `E-MODUL-01`, wenn das Modul auch nicht zur Bibliothek gehört ([[MOD-46]]):
@@ -49,4 +57,6 @@ Benutzt das Modul ein Modul, das nicht im Programm steht, kann das Ziel von dort
 def unknown_target(facts):
     for node in facts.notes.get('unknown-targets', []):
         yield Finding('E-PORT-04', node.line, f'das Ziel {node.items[3].text} gibt es nicht')
+    for node, target in sends_to_none(facts, 'defisland'):
+        yield Finding('E-PORT-04', node.line, f'{target} nimmt keine Nachrichten')
 ```

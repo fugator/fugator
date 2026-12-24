@@ -88,7 +88,7 @@ use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
-use crate::reading::Reading;
+use crate::reading::{Edge, Filter};
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
@@ -423,7 +423,8 @@ pub(crate) enum Role {
     Texel {
         raster: usize,
         place: usize,
-        how: Reading,
+        edge: Option<Edge>,
+        filter: Option<Filter>,
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
@@ -746,16 +747,21 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        (node..self.ends[node]).any(|k| match self.roles[k] {
-            Role::Apart(_) => tree.leaf(k).is_none(),
+        (node..self.ends[node]).any(|k| self.is_like_a_hole(tree, k))
+    }
+
+    /// Whether the node itself is like one.
+    pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
                 delay: None,
                 ..
             } => true,
-            _ => self.holes.contains(&k),
-        })
+            _ => self.holes.contains(&node),
+        }
     }
 
     /// Whether the node stands under `:init` in the head of an island.
@@ -974,7 +980,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
-            let Role::Defop(defop) = self.out.roles[tree.tops()[top]] else {
+            let Role::Defop(defop) = self.out.roles[top] else {
                 unreachable!("only a sign that is read has calls")
             };
             return self.call(node, defop, children, context, false);

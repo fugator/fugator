@@ -24,6 +24,7 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+pub mod edit;
 mod effect;
 pub mod files;
 mod hints;
@@ -35,6 +36,7 @@ pub mod leaf;
 mod library;
 pub mod line;
 pub mod mcp;
+mod meaning;
 mod module;
 mod op;
 mod part;
@@ -526,7 +528,7 @@ fn version<'b>(
         scoped.versions = true;
         scoped.name_as(names);
     }
-    let checked = check::check(&tree, &scoped);
+    let checked = check::check(&tree, &program.modules, &scoped);
     match checked.unstated {
         Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
@@ -629,7 +631,7 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
-    let checked = check::check(&tree, &scoped);
+    let checked = check::check(&tree, &program.modules, &scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.nodes()[node].line;

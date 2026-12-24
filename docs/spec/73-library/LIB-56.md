@@ -77,6 +77,11 @@ def is_rewritten(node, facts):
     return Seq('(', (Atom('match', node.line, here), x, yes, no), node.line, here)
 
 
+def value_alone(node):
+    """What stands first in an is that is not written as one, but not a name that may be the case."""
+    return tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper()))
+
+
 def case_pattern(node, case, parts):
     """The pattern the rewrite writes for F, with one _ for each part, at the place of F; the branch with it stands
     there too, the other branch and the match at the place of the whole."""
@@ -92,7 +97,7 @@ def scan_is(node, scope, owner, facts):
     whole = is_rewritten(node, facts)
     if whole is None:
         facts.malformed.append((node.line, 'is ist nicht als (is wert Fall) geschrieben'))
-        return apart(node, tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper())), scope, owner, facts)    # that may be the case
+        return apart(node, value_alone(node), scope, owner, facts)
     facts.note('rewritten-is', (node, whole))
     scan(whole, scope, owner, facts)
 
