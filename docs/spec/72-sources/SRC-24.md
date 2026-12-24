@@ -54,6 +54,16 @@ Hat der Wert, den `show` vor dem Swap sandte, eine andere Art als der neue `:def
 (control w)
 ```
 
+Auch ohne `:slew`, denn bis zur nächsten Nachricht läse `(control w)` hier `1.0` als `Bool`:
+
+```fuga clean open=signatures ticks=4
+(Control w :default 1.0)
+(control w)
+;; === swap 2
+(Control w :default false)
+(if (control w) 1.0 2.0)
+```
+
 ## Modell
 
 ```python

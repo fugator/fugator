@@ -259,8 +259,7 @@ def costly(facts):
 
 def rate_parts(node, facts):
     """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
-    Stored, bits of contexts and state whose rate it gets (INCR-36 to INCR-39); a step of a |> reads the step before
-    it. The start value
+    Stored, bits of contexts and state whose rate it gets (INCR-36 to INCR-39). The start value
     of a prev gives none, since it runs in one tick only (PREV-06); neither does a control, a device, a trigger or
     the show (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085), nor tick-dt, tick-rate and what computes with
     them (INCR-35)."""
@@ -283,8 +282,7 @@ def rate_parts(node, facts):
     if node.path != defop_around(node.path, facts):      # what the text of a defop reads by its contexts, each call of it reads
         names |= {(word, s) for word, sites in (('entered?', entry_sites), ('state', state_sites)) for s in sites(facts)
                   if lies_in(s, node.path) and not any(lies_in(s, p) for p in starts)}
-    before, given = parts_of(step_before(node, facts), facts)
-    return own | before, names | given
+    return own, names
 
 
 def entry_sites(facts):
@@ -337,12 +335,6 @@ def resetting(path, facts, joined):
         elif form.items[0].text == 'xfade' and xfade_parts(form) is not None and resets(form) and form.items[k] in xfade_parts(form)[2]:
             out += deciding(form.items[k].path, facts, joined)
     return out
-
-
-def step_before(node, facts):
-    """The step of a |> before this one, whose value it gets as its first argument; none anywhere else."""
-    holder, k = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None, node.path[-1]
-    return [holder.items[k - 1]] if is_call(holder) and holder.items[0].text == '|>' and k > 1 else []
 
 
 def state_sites(facts):
@@ -409,8 +401,7 @@ def deciding(path, facts, joined):
     """What decides whether the contexts around this place run or begin anew (ENTER-01): the condition, the value, the
     weights or the collection of each form that makes one; joined, in a defop also of those around each place that
     names it."""
-    return [part for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS + ('match',) and k >= 2
-            for part in [form.items[1]] + step_before(form, facts)]
+    return [form.items[1] for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS + ('match',) and k >= 2]
 
 
 def name_parts(b, facts, joined):
@@ -424,7 +415,7 @@ def name_parts(b, facts, joined):
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
     if head == 'for-each':
-        pairs = each_parts(filled(form, facts))[0]
+        pairs = each_parts(form)[0]
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
@@ -458,7 +449,7 @@ def arguments_at(place, function, index, facts):
     holder = calling(place, facts)
     if holder is None:
         return ['instance'], None
-    arguments = list(filled(holder, facts).items[1:])
+    arguments = list(holder.items[1:])
     given = HANDED.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None

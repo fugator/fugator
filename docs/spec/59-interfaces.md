@@ -222,12 +222,14 @@ TYPE_NAMES.append(interface_names)
 
 
 def named_twice(facts):
-    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33)."""
+    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
+    a case that only the second of two enums of one name has."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
-    facts.notes.setdefault('like-holes', set()).update(name for name, found in places.items() if len(found) > 1)
+    second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
+    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1))
 
 
 AFTER.append(named_twice)
@@ -522,6 +524,7 @@ def where_holds(interface, typ, node, t):
     def check():
         whole = seen(typ, t)
         if is_variable(whole):
+            note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
                     wants_where(interface, whole, d, t)

@@ -493,7 +493,7 @@ def bound_expression(node, facts):
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
             if bound_by_let(use.binding, facts):
-                return as_read(let_parts(node_at(facts, use.binding.place))[1][use.binding.index], facts)
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
 
 
@@ -518,7 +518,6 @@ def kinds_of(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return {None} if e is None else kinds_of(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -575,7 +574,6 @@ def fixed_length(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return None
@@ -968,7 +966,6 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
         self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
@@ -990,8 +987,6 @@ class Following:
         return [self.follow(n, names, way) for n in nodes]
 
     def shape(self, node, names, way):
-        if node.path in self.pipes:
-            return self.follow(self.pipes[node.path], names, way)
         if not isinstance(node, Seq):
             return self.name(node, names) if node.path in self.meant else PLAIN
         if not is_call(node):
