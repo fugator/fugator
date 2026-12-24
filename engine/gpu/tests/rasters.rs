@@ -42,6 +42,74 @@ fn every_texel_is_the_same_on_the_gpu() {
     }
 }
 
+/// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
+/// shader that sees both numbers can lose it.
+#[test]
+fn a_zero_in_a_branch_keeps_its_sign() {
+    let numbers = [
+        "0.0",
+        "-0.0",
+        "1.0",
+        "-1.0",
+        "(float 0)",
+        "(float 1)",
+        "(float -1)",
+        "(- p.uv.x p.uv.x)",
+        "(* p.uv.x -0.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for one in numbers {
+            for other in numbers {
+                let text = format!("(generate (rel 1.0) (fn [p] (if (< p.px.x 1) {one} {other})))");
+                let program = rasters::program(&text);
+                let recording = Recording::ticks(1);
+                run_on(&program, &recording, &mut compared);
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        assert_eq!(compared.rasters, numbers.len() * numbers.len());
+    }
+}
+
+/// LIB-21, LIB-22: a number whose sign is turned or taken away is rounded to a whole one as on
+/// the CPU. The compiler of Windows gave up at `(round (- 1.0))` while a shader said it with `-`.
+#[test]
+fn a_number_without_its_sign_is_rounded() {
+    let numbers = [
+        "1.0",
+        "0.7",
+        "3.0",
+        "-0.3",
+        "-0.0",
+        "p.uv.x",
+        "(* p.uv.x -7.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for whole in ["floor", "ceil", "round"] {
+            for sign in ["-", "abs"] {
+                for number in numbers {
+                    let text = format!("(generate (rel 1.0) (fn [p] ({whole} ({sign} {number}))))");
+                    let program = rasters::program(&text);
+                    let recording = Recording::ticks(1);
+                    run_on(&program, &recording, &mut compared);
+                    assert!(
+                        !compared.differs() || !is_exact(compared.gpu()),
+                        "{text}: {}",
+                        compared.counted()
+                    );
+                }
+            }
+        }
+        assert_eq!(compared.rasters, 3 * 2 * numbers.len());
+    }
+}
+
 /// RASTER-10, RASTER-11: the place of a texel is the same in every row, layer and size, also where
 /// the texels take more than one row of workgroups.
 #[test]
@@ -143,7 +211,7 @@ fn what_the_gpu_cannot_compute_stops() {
         for (size, body) in [
             (
                 "(vox 2 1 1)",
-                "(sum (generate (vox (+ p.px.x 1) 1 1) (fn [q] 1)))",
+                "(count (iterate (range 2) 2 (fn [x i] (range 3))))",
             ),
             ("(vox 8388609 1 1)", "1"),
         ] {

@@ -53,7 +53,7 @@ struct Tool {
     takes: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool {
         name: "run",
         reads_only: true,
@@ -69,6 +69,15 @@ const TOOLS: [Tool; 5] = [
         says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
                outside comes in with send. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
+    },
+    Tool {
+        name: "swap",
+        reads_only: false,
+        says: "Lets the program that plays go on as another version of itself, without a stop: what the \
+               new one has a place for, such as the value of a name with prev, goes on. Gives \
+               \"swapped\" with the number of its first tick, or \"kept\" with the reason why the old \
+               one plays on: an error, something that would get lost, or a part that the engine lacks.",
+        takes: &["program", "file", "others", "confirm"],
     },
     Tool {
         name: "send",
@@ -123,9 +132,19 @@ fn schema(name: &str) -> Json {
             "The numbers of the ticks whose picture to give, counted from 1, at most eight. Without \
              them the picture of the last tick.",
         ),
+        "confirm" => Json::object([
+            ("type", "boolean".into()),
+            ("default", Json::Bool(false)),
+            (
+                "description",
+                "Whether what the program holds may get lost where the new one has no place for it. \
+                 Whoever plays the program decides that."
+                    .into(),
+            ),
+        ]),
         "record" => text(
             "A new file *.fuga in that folder, for the program and what came in: run computes it \
-             again.",
+             again. In a folder that others names, a later call takes it for a module.",
         ),
         _ => list("string", "The lines, in their order."),
     }
@@ -221,6 +240,11 @@ impl Server {
                 let performing = Performing::begin(project, size(given)?, device, record);
                 Ok(self.performing.insert(performing).begun())
             }
+            "swap" => {
+                let project = self.project(given)?;
+                let confirm = given.get("confirm") == Some(&Json::Bool(true));
+                self.playing()?.swapped(project, confirm)
+            }
             "send" => {
                 let lines = given.get("lines").and_then(Json::items).unwrap_or_default();
                 let lines = lines.iter().filter_map(Json::text).map(str::to_string);
@@ -297,10 +321,12 @@ impl Server {
             paths.collect::<Result<Vec<PathBuf>, String>>()
         };
         // A link in a folder can lead out of it.
-        let others = inside(files_of(&inside(others.collect())?)?)?;
+        let record = self.performing.as_ref().and_then(Performing::record);
+        let others = inside(files_of(&inside(others.collect())?, record)?)?;
         gathered(
             root,
             &others,
+            record,
             self.folder.as_deref().unwrap_or(Path::new("")),
         )
     }
@@ -376,6 +402,7 @@ impl Tool {
                         && value.items().is_some_and(|of| of.len() <= PICTURES)
                 }
                 "others" | "lines" => is_list_of(|of| of.text().is_some()),
+                "confirm" => matches!(value, Json::Bool(_)),
                 _ => value.text().is_some(),
             };
             if !is_right {

@@ -15,7 +15,8 @@ A fault is noticed if, with it, a test of the workspace fails, the tests of a st
 as long as without it, and more than 60 seconds, or use more than 1.5 GB, or the report of the comparison is not the
 same, line for line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is
 counted, not listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
-more programs or at fewer, as long as the reason stands in `../conformance/stops.txt`.
+more programs or at fewer, as long as the reason stands in `../conformance/stops.txt`, or in
+`../conformance/device.txt` for a stop with a device only.
 
 There are three stages, and each takes exactly the faults the one before it left. The first runs only the comparison, on
 the examples, the corpus and the damaged programs: a few seconds, and it notices most faults. The second runs every

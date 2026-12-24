@@ -84,7 +84,7 @@ def entries(head, side):
     return found
 ```
 
-Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf liest der Prüfer auf oberster Ebene; was es lesen darf, sagt [[PORT-22]].
+Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf und das `:size` liest der Prüfer auf oberster Ebene; was ein `:init` lesen darf, sagt [[PORT-22]].
 
 ```python
 @dataclass
@@ -166,6 +166,8 @@ def scan_defisland(node, scope, owner, facts):
     for entry in entries(head, ':in') + entries(head, ':out'):
         if entry.get(':init') is not None:
             scan(entry.get(':init'), scope, None, facts)
+    if head.get(':size') is not None:
+        scan(head.get(':size'), scope, None, facts)
     inputs = entries(head, ':in')
     frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
     facts.bindings.extend(frame.bindings)

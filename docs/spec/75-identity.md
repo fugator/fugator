@@ -46,6 +46,20 @@ def resumed_first(before, after, names):
 
 
 RESUMED.append(resumed_first)
+
+
+def counted_on(s, new):
+    """A swap begins no run: an island counts its ticks on, also at another rate; one that is gone does not come back,
+    and a later one of its name begins at 0 (RAND-03, SWAP-03)."""
+    starts = new.islands.starts = s.islands.starts
+    for name, first in list(starts):
+        if name in new.done:
+            starts[(name, first)] += new.done[name] - s.done[name]
+        else:
+            del starts[(name, first)]
+
+
+SWAPPED.append(counted_on)
 ```
 
 Die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).

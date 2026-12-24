@@ -25,7 +25,7 @@ use super::held::{Held, What};
 use super::instances::Types;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
 use super::outside::Type;
-use super::{Task, Walk, add, both, raster};
+use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
@@ -93,7 +93,7 @@ pub(super) struct Elements<'w> {
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
     /// and that.
-    cells: BTreeMap<At, (usize, Held)>,
+    cells: BTreeMap<(At, Vec<&'w str>), (usize, Held)>,
     /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
     entering: BTreeMap<At, usize>,
     /// For each `every-when` the step that says whether its body runs, and the one that says whether it
@@ -269,7 +269,7 @@ impl Walk<'_, '_, '_> {
         built?;
         let value = builder.given(result);
         let leaves = builder.leaves_that_count(&value)?;
-        let (mut gives, mut more) = leaves.ok_or(NO_KERNEL)?;
+        let (gives, mut more) = leaves.ok_or(NO_KERNEL)?;
         // The binders run with the body.
         if builder.has_cells(id) {
             let mark = builder.push(Step::Mark)?;
@@ -277,13 +277,7 @@ impl Walk<'_, '_, '_> {
             let elements = builder.elements.as_mut().expect("it has some");
             elements.marks.insert((body, id), mark);
         }
-        // What else counts goes with the first of them. A value of the program from outside has none.
-        if gives.is_empty() {
-            gives.push(builder.push(Step::Literal(Scalar::Bool(true)))?);
-        }
-        if !more.is_empty() {
-            gives[0] = builder.push(Step::With(gives[0], more))?;
-        }
+        let gives = builder.with_the_first(gives, more)?;
         let Notes { notes, after, .. } = builder.what_it_writes()?;
         let calls = builder.bodies.iter();
         let calls = calls.map(|body| body.state.and_then(|state| state.call));
@@ -399,7 +393,7 @@ impl Walk<'_, '_, '_> {
                 }
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
-                    add(&mut runs, &self.cells.runs_after_a_swap(here, &ran)?);
+                    self.cells.run_after_a_swap(here, &mut runs, &ran);
                     let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
@@ -687,9 +681,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// What the cell at this place holds of each element, which is like this value: the step that says
     /// whether it holds one, and that.
-    fn cell_of_each(&mut self, at: At, like: &Held) -> Result<(usize, Held), &'static str> {
+    fn cell_of_each(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        like: &Held,
+    ) -> Result<(usize, Held), &'static str> {
+        let fields = used.into_iter().flat_map(|used| self.fields_of(used));
+        let fields: Vec<&str> = fields.collect();
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
-        if let Some(cell) = elements.cells.get(&at) {
+        if let Some(cell) = elements.cells.get(&(at, fields.clone())) {
             return Ok(cell.clone());
         }
         let (body, node) = at;
@@ -710,7 +711,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;
                 let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
-                self.of_each_element(&cell.data.pick(&lanes))?
+                self.of_each_element(&cell.data.behind(fields.iter().copied()).pick(&lanes))?
             }
             None => {
                 let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
@@ -719,16 +720,21 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         self.round = round;
         let elements = self.elements.as_mut().expect("it has some");
-        elements.cells.insert(at, (held, value.clone()));
+        elements.cells.insert((at, fields), (held, value.clone()));
         Ok((held, value))
     }
 
     /// A `prev` that looks back at the cell at this place, with this start value (PREV-06).
-    pub(super) fn looks_back(&mut self, at: At, start: &Held) -> Result<Held, &'static str> {
+    pub(super) fn looks_back(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        start: &Held,
+    ) -> Result<Held, &'static str> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, start)?;
+        let (held, value) = self.cell_of_each(at, used, start)?;
         self.either(held, &value, start)
     }
 
@@ -746,15 +752,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, value)?;
+        let (held, last) = self.cell_of_each(at, None, value)?;
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);
         let due = self.push(Step::Call(or, vec![holds, empty]))?;
         let mut runs = due;
-        let (_, node) = at;
-        let cells = &self.walk.cells;
-        if let Some(waiting) = cells.waiting(node) {
+        let (body, node) = at;
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let forced = &self.walk.cells.forced;
+        if let Some(waiting) = state.instance.and_then(|of| forced.get(&(of, node))) {
             let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
             runs = self.push(Step::Call(or, vec![due, waits]))?;
         }
@@ -765,7 +772,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The beat of a `pulse-every` that counts to `n` (EVERY-14).
-    pub(super) fn pulse(&mut self, at: At, n: u32) -> Result<Held, &'static str> {
+    pub(super) fn pulse(&mut self, at: At, n: usize) -> Result<Held, &'static str> {
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
         let walk = self.walk;
@@ -774,7 +781,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .and_then(|of| walk.cells.counts.get(&(of, node)));
         let beats = self.flag(|lane| {
             let count = counts.and_then(|counts| counts.get(lane));
-            count.is_none_or(|count| count % u64::from(n) == 0)
+            count.is_none_or(|count| count % n as u64 == 0)
         })?;
         self.unless_reset(at, beats, true).map(Held::of_step)
     }
@@ -904,7 +911,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }));
                 }
                 Role::Prev {
-                    target: Target::Expression(of) | Target::Given(of),
+                    target: Target::Expression(of) | Target::Unsaid(of),
                     ..
                 } => cells.push((mark, at, None, (body, *of))),
                 Role::ResetWhen { condition, .. } => {
@@ -997,14 +1004,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let not = self.push(Step::Call(Op::Not, vec![holds]))?;
                 vec![(*then, Some(holds)), (*otherwise, Some(not))]
             }
-            Role::Fade { .. } => {
+            Role::Match { .. } | Role::Fade { .. } => {
                 let branches = self.bodies[body].taken(node).iter();
                 let branches: Vec<usize> = branches.map(|of| of.branch).collect();
                 let of = branches.into_iter();
                 let of = of.map(|branch| Ok((branch, self.takes(at, branch)?)));
                 of.collect::<Result<_, &'static str>>()?
             }
-            // The branch of a `match` is no context (ENTER-01).
             _ => return Ok(()),
         };
         for (branch, taking) in branches {
