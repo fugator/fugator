@@ -486,6 +486,20 @@ Lässt schon ein anderer Aufruf dort etwas stehen, fragt das nicht mehr; lässt 
   (+ (mit f) (fold 0 [1 2] (fn [a x] (+ a (f x))))))
 ```
 
+Ob ein Aufruf klein ist, sagt der Körper des `fn`, auch wo ihn ein zweiter Name desselben `let` nennt:
+
+```fuga finding=W-HINWEIS-01@3 value=[2|3]
+(let [f (fn [x] (+ x 1))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
+```fuga clean value=[2|3]
+(let [f (fn [x] (sum [x 1]))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
 Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es nicht; dort hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
@@ -597,13 +611,13 @@ def body_called(use, facts, seen):
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
         return []
-    if is_call(form) and form.items[0].text == 'let' and use.binding.place not in seen:
+    if is_call(form) and form.items[0].text == 'let' and id(use.binding) not in seen:
         value = let_parts(form)[1][use.binding.index]
         if is_call(value) and value.items[0].text == 'fn' and fn_parts(value):
             return fn_parts(value)[1]
         named = next((u for u in facts.uses if u.path == value.path and u.binding is not None), None)
         if named is not None:
-            return body_called(named, facts, seen + (use.binding.place,))
+            return body_called(named, facts, seen + (id(use.binding),))
     not_modelled('small-instances', f'welche Funktion {use.name} in Zeile {use.line} nennt')
 
 
