@@ -237,6 +237,7 @@ fn each(texels: &Texels) -> Vec<String> {
         Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
         Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
         Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+        Texels::Others(texels) => texels.iter().map(|value| of(value.clone())).collect(),
     }
 }
 
@@ -336,6 +337,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
                     Texels::Int(texels) => Value::Int(texels[k]),
                     Texels::Float(texels) => Value::Float(texels[k]),
                     Texels::Bool(texels) => Value::Bool(texels[k]),
+                    Texels::Others(texels) => texels[k].clone(),
                 };
                 for other in self::others(&Some(one)) {
                     let mut given = given.clone();

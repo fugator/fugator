@@ -129,19 +129,20 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 
 It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
-their issue; and it counts the programs that stop for `types of rasters` on the CPU and for
-`non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
+their issue; and it counts the programs that stop for `signatures` on the CPU and for
+`non-finite` with the GPU, as a `sum` over nothing does whose type nobody knows. What the model gives them is judged in
 [../conformance/](../conformance/README.md), not here.
 
 One more stop is no fault of the GPU, and none of these programs has it: the engine computes what a
 name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
-programs such a one counts as a difference, so it has to be looked at. In this program, with a size of
-2 by 1, the pool is empty, so no texel reads `s`, and only with a GPU does the engine stop at that `sum`
-for `types of rasters` (#361):
+programs such a one counts as a difference, so it has to be looked at. In this program no texel reads
+`s`, and only with a GPU does the engine stop for `signatures` at that `sum`, over a port that no one
+sends to:
 
 ```
-(let [ps (pool Float :capacity 3 :domain :cpu) s (sum ps)]
-  (generate (rel 1.0) (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y))))
+(Pen stift)
+(let [s (sum (port stift pen))]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.y 0.0) s 1))))
 ```
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:

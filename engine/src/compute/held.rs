@@ -35,7 +35,7 @@ pub(super) enum What {
     Record(Rc<Record>),
     /// A value of an enum.
     Case(Rc<Case>),
-    /// A raster from outside, by its number.
+    /// A raster from outside, by the number of its image ([`super::outside::Image`]).
     Raster(usize),
     /// One of two rasters, or of two values that no kernel computes with: the first one where this
     /// step holds.
@@ -243,6 +243,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         Ok(Some((leaves, more)))
+    }
+
+    /// These leaves of a value, with what else counts beside the first of them. A value of the program from
+    /// outside has none.
+    pub(super) fn with_the_first(
+        &mut self,
+        mut leaves: Vec<usize>,
+        more: Vec<usize>,
+    ) -> Result<Vec<usize>, &'static str> {
+        if leaves.is_empty() {
+            leaves.push(self.push(Step::Literal(Scalar::Bool(true)))?);
+        }
+        if !more.is_empty() {
+            leaves[0] = self.push(Step::With(leaves[0], more))?;
+        }
+        Ok(leaves)
     }
 
     /// This step, where the condition holds, else this value.
@@ -477,6 +493,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// What this path reads of a value: a field of a place or a record (RASTER-10, REC-04), a
     /// component of a vector (LIB-32), or one after another.
     pub(super) fn field(&mut self, held: Held, path: &str) -> Result<Held, &'static str> {
+        if let What::Raster(_) | What::Either(..) = held.what {
+            return self.field_of_a_raster(&held, path);
+        }
         let mut held = held;
         let mut path = path;
         while !path.is_empty() {
@@ -501,6 +520,33 @@ impl<'t> Builder<'_, 't, '_, '_> {
             path = rest;
         }
         Ok(held)
+    }
+
+    /// The raster of the field that this path reads of each texel (RASTER-08, RASTER-81), or of one of the two
+    /// rasters.
+    fn field_of_a_raster(&mut self, of: &Held, path: &str) -> Result<Held, &'static str> {
+        self.more_parts(1)?;
+        if path.is_empty() {
+            return Ok(of.clone());
+        }
+        let what = match &of.what {
+            &What::Raster(image) => {
+                let raster = Data::Raster(vec![self.image_of(image).raster.clone()]);
+                match raster.behind(path.split('.')).into_owned() {
+                    Data::Raster(mut rasters) => What::Raster(self.image(rasters.remove(0))?),
+                    _ => unreachable!("a field of a raster is one"),
+                }
+            }
+            What::Either(condition, two) => {
+                let [a, b] = [&two[0], &two[1]].map(|of| self.field_of_a_raster(of, path));
+                What::Either(*condition, Rc::new([a?, b?]))
+            }
+            _ => return Err(NO_KERNEL),
+        };
+        Ok(Held {
+            what,
+            step: of.step,
+        })
     }
 
     fn vector_of_a_place(&mut self, field: Field, count: usize) -> Result<Held, &'static str> {

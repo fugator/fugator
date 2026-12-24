@@ -42,6 +42,7 @@ fn parts(value: &Value) -> Vec<Value> {
             Texels::Int(of) => of.iter().copied().map(Value::Int).collect(),
             Texels::Float(of) => of.iter().copied().map(Value::Float).collect(),
             Texels::Bool(of) => of.iter().copied().map(Value::Bool).collect(),
+            Texels::Others(of) => of.clone(),
         },
         Value::List(of) => {
             let each = of.iter().map(|of| match of {
@@ -313,5 +314,32 @@ fn a_gpu_body_knows_how_long_a_list_can_be() {
         assert!(!found.is_empty(), "{open}");
         let known: Vec<Value> = values(&of_a_texel(known)).iter().flat_map(parts).collect();
         assert_eq!(known, values(&program(open)), "{open}");
+    }
+}
+
+/// SWAP-02, SWAP-08: a swap to the same text leaves a raster and what is on its way back from the GPU where
+/// it is, as far as the engine follows it there; it never goes on with other values.
+#[test]
+fn a_swap_never_loses_what_lies_on_the_gpu() {
+    let summed = "(sum (generate (vox 2 1 1) (fn [p] (+ t p.px.x))))";
+    for last in [
+        "(let [r (+ (prev r (generate (vox 2 1 1) (fn [p] 0))) t)] r)".to_string(),
+        format!("(readback {summed} 0 :delay 3)"),
+        format!("(let [s (+ (prev s {summed}) 1)] s)"),
+    ] {
+        let text = format!("(let [t (+ (prev t 0) 1)] {last})");
+        let plain: Vec<String> = values(&text).iter().map(shown).collect();
+        for k in [1, 3] {
+            match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
+                Outcome::Stop { reason, findings } => {
+                    assert_eq!((&reason[..], findings.len()), ("gpu-state", 0), "{text}");
+                }
+                Outcome::Values { ticks, .. } => {
+                    let given = ticks.iter().filter_map(|tick| tick.value.as_ref());
+                    assert_eq!(given.map(shown).collect::<Vec<_>>(), plain, "{text}");
+                }
+                other => panic!("{text}: {other:?}"),
+            }
+        }
     }
 }

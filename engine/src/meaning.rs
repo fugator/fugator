@@ -684,10 +684,11 @@ mod tests {
         let Ok(program) = module::read(text, &tree, 0) else {
             return 0;
         };
-        let Ok(scoped) = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown)
-        else {
+        let scoped = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown);
+        if scoped.unstated.is_some() {
             return 0;
-        };
+        }
+        let (mut doubts, mut has_two) = (0, false);
         for of in &scoped.uses {
             let binding = &scoped.bindings[of.binding];
             let binder = binding.name;
@@ -698,14 +699,16 @@ mod tests {
                 .filter(|b| b.form() == binding.form());
             let is_it = |b: &&scope::Binding| tree.leaf(b.name) == tree.leaf(binder);
             if of_one_form.filter(is_it).count() > 1 {
+                has_two = true;
                 continue;
             }
             let means = meanings.means(of.node);
             let agrees = match means {
-                Meaning::Bound(node) => node == binder && !of.ambiguous,
-                Meaning::Doubt => of.ambiguous,
+                Meaning::Bound(node) => node == binder,
+                Meaning::Doubt => of.in_prev,
                 Meaning::Free => false,
             };
+            doubts += usize::from(means == Meaning::Doubt);
             assert!(
                 agrees,
                 "{:?} of line {} means {means:?} and not {binder} in\n{text}",
@@ -713,6 +716,10 @@ mod tests {
                 tree.nodes()[of.node].line
             );
         }
+        // Where two could be meant is an error of its own (LET-04).
+        let ambiguous = scoped.findings.iter().filter(|of| of.code == "E-NAME-03");
+        let ambiguous = ambiguous.count();
+        assert!(has_two || ambiguous == doubts, "{ambiguous} in\n{text}");
         scoped.uses.len()
     }
 

@@ -101,6 +101,8 @@ pub(crate) struct Island {
     pub(crate) boxes: Vec<&'static str>,
     /// What stands behind its `:resume`.
     pub(crate) resume: Option<usize>,
+    /// What stands behind its `:size`.
+    pub(crate) size: Option<usize>,
     pub(crate) inputs: Vec<Entry>,
     pub(crate) outputs: Vec<Entry>,
     pub(crate) body: Vec<usize>,
