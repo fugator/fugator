@@ -14,7 +14,7 @@ needs:
 
 `reset-when` lässt Zustand neu beginnen. Was ein `prev` danach liest, sagt [[PREV-01]]: beim ersten Mal und nach einem Reset den Startwert. Dieses Kapitel sagt, wann ein Reset geschieht und welchen Zustand er trifft.
 
-Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen für `(reset-when (entered?) k)`. `:inactive` steht an `xfade` ([[FADE-25]]); an welcher Form `:on-enter` steht, sagt kein Text, und das Modell kennt es nicht. Die ausgeschriebene Form rechnet es ([[46-entered]]).
+Die Umschreibung `:inactive :reset` aus kern 1.2 steht an `xfade` für `(reset-when (entered?) k)` ([[FADE-25]]); `:on-enter :reset` aus derselben Zeile gibt es nicht ([[RESET-06]]). Mit `(entered?)` rechnet [[46-entered]].
 
 ## Die Form
 
@@ -46,6 +46,8 @@ Ein `every-when` im Körper hat Lauf-Zustand ([[EVERY-03]]). Im Tick des Resets 
 ### Ein gezählter Schlag im Körper
 
 ![[RESET-05]]
+
+![[RESET-06]]
 
 ![[NR-49]]
 

@@ -238,7 +238,7 @@ Eine Deklaration, die nicht so dasteht oder nicht auf oberster Ebene steht, kenn
 (Control c :default)
 ```
 
-Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, eine Lese-Art, die es nicht gibt, ein `:offset`, das keine Zahl ist, und `:on` an einem Eingang sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). `:read :all` an einem Control meldet die Signatur auch ([[PORT-41]]).
+Wo das Modell anhält, weil es eine Quelle, eine Angabe oder einen Typ nicht kennt, legt es fest, wenn der Gang fertig ist: `:read :interpolated` am Kasten `library` in [[20-expressions]]. Was das Modell von einer Deklaration `Control` nicht kennt, sagt [[72-sources]]. Eine Angabe, die zweimal steht, eine, die ein Leser nicht kennt, ein `:offset`, das keine Zahl ist, und `:on` an einem Eingang sagt die Signatur von `port`, und die kennt das Modell nicht (Kasten `signatures` in [[20-expressions]]). `:read :all` an einem Control meldet die Signatur auch ([[PORT-41]]).
 
 ```python
 READS = (':read', ':init', ':offset')
@@ -250,14 +250,14 @@ def twice(pairs):
 
 
 def how_read(pairs, facts, what):
-    """The way of reading after :read; where the model stops: :interpolated and every other keyword."""
+    """The way of reading after :read; where the model stops: :interpolated and a hole. Any other is a finding (DATA-47)."""
     how = option(pairs, ':read')
     if how is None or (is_keyword(how) and how.text in (':latest', ':all')):
         return
-    if is_keyword(how) and how.text == ':interpolated':
+    if text_of(how) == ':interpolated':
         leave_open(facts, 'library', f':read :interpolated an {what}')
-    else:
-        leave_open(facts, 'signatures', f':read {text_of(how)} an {what}')
+    elif is_blank(how):
+        leave_open(facts, 'holes', f':read _ an {what}')
 
 
 def options_known(pairs, known, facts, what):
@@ -324,17 +324,19 @@ Was `system` liefert und was es nimmt, auch über `:to`, kennt das Modell nicht 
 (defisland a :tick 60 :out [(x (Events Int) :to system)] (send 1 -> x))
 ```
 
-Eine Lese-Art, die es nicht gibt, eine Angabe zum zweiten Mal und ein `:offset`, das keine Zahl ist:
+Eine Lese-Art, die es nicht gibt ([[DATA-47]]):
 
-```fuga open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (port a n :read :manchmal)
 ```
 
-```fuga open=signatures
+```fuga finding=E-TYP-09@2
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (port a n :read (+ 1 2))
 ```
+
+Eine Angabe zum zweiten Mal und ein `:offset`, das keine Zahl ist:
 
 ```fuga open=signatures
 (defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))

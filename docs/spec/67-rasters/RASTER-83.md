@@ -81,9 +81,9 @@ Was dort herauskäme, weiß der Prüfer dann nicht, und kein zweiter Befund folg
   (and x true))
 ```
 
-Was hinter `:edge` steht, prüft der Prüfer mit:
+Was hinter `:edge` steht, prüft der Prüfer mit; hier ist die Summe falsch, und eine Randregel ist sie auch nicht ([[DATA-47]]):
 
-```fuga finding=E-TYP-09@1 size=2x1
+```fuga finding=E-TYP-09@1,E-TYP-09@1 size=2x1
 (texel (fill (rel 1.0) 0.5) (ivec2 0 0) :edge (+ 1 true))
 ```
 

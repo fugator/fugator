@@ -331,10 +331,6 @@ def type_pool(node, t):
     options = got[1]
     expect_option(INT, options, ':capacity', node, t)
     expect_option(fn_type([INT], e), options, ':init', node, t)
-    for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
-        given = call_parts(node)[1].get(option)
-        if given is not None and text_of(given) not in words:
-            leave_open(t.facts, 'library', f'{option} {text_of(given)} in Zeile {node.line}')
     return Con('Pool', (e,))
 ```
 

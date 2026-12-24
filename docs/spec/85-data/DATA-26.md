@@ -39,6 +39,13 @@ PLACE_IN = Signature('at', [LIST_T, INT], {}, option(T), {'t': T})
 EDGE_PLACES = {':clamp': lambda i, n: min(max(i, 0), n - 1), ':wrap': lambda i, n: i % n}    # DATA-27
 
 
+def no_word_of(words, node, facts):
+    """Is this none of the words? A hole may become one (TYPE-35), and a name read before its binding has its finding
+    already (TYPE-36)."""
+    early = any(u.path == node.path and u.how == 'forward' for u in facts.uses)
+    return text_of(node) not in words and not is_blank(node) and not early
+
+
 @scanner('at')
 def scan_at(node, scope, owner, facts):
     parts = call_parts(node)
@@ -54,7 +61,7 @@ def type_at_place(node, t):
     args, options = parts
     if ':edge' in options:
         edge = options[':edge']
-        if text_of(edge) not in EDGE_PLACES:                   # DATA-29
+        if no_word_of(EDGE_PLACES, edge, t.facts):             # DATA-29
             t.report('E-TYP-09', edge.line, f'die Randregel {text_of(edge)} an at; {" oder ".join(EDGE_PLACES)}')
             t.give_up(type_of(edge, t))
     return call_with(PLACE_IN, replace(node, items=node.items[:3]), t, pure=True)
