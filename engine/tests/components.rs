@@ -407,18 +407,23 @@ fn a_raster_hands_vectors_over_component_by_component() {
                 (&[3, 2, 1][..], &Texels::Vector(components))
             );
             assert_eq!((texels.len(), texels.values().count()), (6, 6));
-            for (k, value) in texels.values().enumerate() {
+            let each: Vec<Value> = texels.values().collect();
+            assert_eq!(format!("{texels:?}"), format!("Vector({each:?})"));
+            for (k, value) in each.into_iter().enumerate() {
                 let of = |of: &Vec<(Vec<u32>, Texels)>| of[tick].1.value(k);
                 assert_eq!(value, Value::Vector(alone.iter().map(of).collect()));
             }
         }
         let pool = "ps (pool Int :capacity 2 :init (fn [i] i))";
-        for (size, texels) in texels_of(&format!("{pool}] (sum (for-each [i ps] {first}))")) {
-            let Texels::Vector(components) = &texels else {
-                panic!("no vector: {texels:?}")
-            };
-            assert_eq!((size.len(), texels.len()), (0, 1));
-            assert_eq!(components.len(), kind.fields.len());
+        let sum = format!("{pool} b (sum (for-each [i ps] {first}))");
+        let alone = kind.fields.iter().map(|field| {
+            let of = format!("(fn [p] (let [v b] v.{field}))");
+            texels_of(&format!("{sum}] (generate (vox 1 1 1) {of})"))
+        });
+        let alone: Vec<_> = alone.collect();
+        for (tick, (size, texels)) in texels_of(&format!("{sum}] b")).iter().enumerate() {
+            let components = alone.iter().map(|of| of[tick].1.clone()).collect();
+            assert_eq!((&size[..], texels), (&[][..], &Texels::Vector(components)));
         }
     }
 }

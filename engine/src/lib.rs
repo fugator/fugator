@@ -59,6 +59,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::fmt;
 use std::ops::ControlFlow;
 
 use block::Versions;
@@ -248,7 +249,7 @@ pub enum Value {
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Texels {
     /// `Int`.
     Int(Vec<i32>),
@@ -261,6 +262,22 @@ pub enum Texels {
     Vector(Vec<Texels>),
     /// Values of any other type (RASTER-08).
     Others(Vec<Value>),
+}
+
+/// Texel by texel, also where the components lie apart: `fugator run` prints a value like this.
+impl fmt::Debug for Texels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Texels::Int(of) => f.debug_tuple("Int").field(of).finish(),
+            Texels::Float(of) => f.debug_tuple("Float").field(of).finish(),
+            Texels::Bool(of) => f.debug_tuple("Bool").field(of).finish(),
+            Texels::Vector(_) => {
+                let each: Vec<Value> = self.values().collect();
+                f.debug_tuple("Vector").field(&each).finish()
+            }
+            Texels::Others(of) => f.debug_tuple("Others").field(of).finish(),
+        }
+    }
 }
 
 impl Texels {

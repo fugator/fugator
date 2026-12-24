@@ -48,6 +48,8 @@ const VALUES: &[&str] = &[
     "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
     "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
     "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
+    "(generate (vox 3 2 1) (fn [p] (vec3 p.uvw.x 0.1 -7.0)))",
+    "(let [n (+ (prev n 0) 1)] (sum (generate (vox 3 2 1) (fn [p] (ivec2 p.px.x n)))))",
     "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
     "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
     "(vec3 0.1 (prev 0.5 -0.0) 7.0)",
