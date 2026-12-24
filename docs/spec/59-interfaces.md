@@ -541,6 +541,7 @@ def where_holds(interface, typ, node, t):
         written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
+    t.facts.note('asks', (node, interface, typ))          # whose instance the run takes there (instances_taken)
 
 
 def define_instances(t):
@@ -613,12 +614,22 @@ Ein Aufruf einer Methode nimmt die Instanz für den Typ, der an der Stelle des T
 
 Welchen Typ eine Stelle im Lauf hat, sagt erst das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
+Zum Code, den eine Stelle im Lauf aufruft, gehört also von einer Methode nur die Instanz, die der Aufruf dort nimmt. `Code` ist er mit allem, was er aufruft, auch über andere, und vergleicht ihn Aufruf für Aufruf: Tauschen zwei Instanzen ihre Körper, ist es an jedem Aufruf ein anderer. Der Swap fragt danach, wenn er einen `every-when`-Körper vergleicht ([[EVERY-20]]). `lerp` und was in der Bibliothek mischt, wie `mix` und `xfade`, rufen die Instanzen von `Lerp` auf, die für ihre Werte gelten ([[IFACE-28]], [[FADE-52]]).
+
 ```python
 @functools.lru_cache(maxsize=32)
 def instances_in(trees):
-    """For the run: the types each use of a defop or a method fixed for its type variables, and the instances."""
+    """For the run: the types each use of a defop or a method fixed for its type variables, the instances, and what each
+    use asks of its types, but for that of a defop, whose body asks itself."""
     facts = typing(gather(trees)).facts
-    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {})
+    defops = {use.path for use, defop in operator_names(facts)}
+    asks = [ask for ask in facts.notes.get('asks', []) if named_there(ask[0]).path not in defops]
+    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
+
+
+def named_there(node):
+    """The name at a use: the head of a call, or the name as a value."""
+    return node.items[0] if is_call(node) else node
 
 
 @functools.lru_cache(maxsize=32)
@@ -627,18 +638,22 @@ def lifted_calls(trees):
     return {node.path for node, items in typing(gather(trees)).lifts}
 
 
-def type_at(path, name, trees):
-    """The type a type variable has at the place of a use, in the run: each call on the way from main to the use
-    fixed the type variables of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
-    uses = instances_in(trees)[0]
-    parts, bindings = [[]], {}
+def types_at(path, trees):
+    """What the type variables stand for around a place in the run: each call on the way from main to the place fixed
+    those of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
+    uses, parts, bindings = instances_in(trees)[0], [[]], {}
     for k in path:
         parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
     for call in parts[:-1]:
         bindings = {n: substituted(typ, bindings) for n, typ in uses.get(tuple(call), {}).items()}
-    place = tuple(parts[-1])
+    return bindings
+
+
+def type_at(path, name, trees):
+    """The type a type variable has at the place of a use, in the run."""
+    uses, place = instances_in(trees)[0], written(path)
     fresh = uses[place] if place in uses else uses[place[:-1]]       # a name as a value, or the head of a call
-    return substituted(fresh[name], bindings)
+    return substituted(fresh[name], types_at(path, trees))
 
 
 @dataclass
@@ -651,7 +666,7 @@ class Method:
     env: object
 
     def at(self, node):
-        uses, table, sigs = instances_in(self.trees)
+        table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
         typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
@@ -685,6 +700,70 @@ def define_methods(trees, env):
             for m, params, result in interface_parts(tree)[2]:
                 env.values[m.items[0].text] = Method(tree.items[1].text, m.items[0].text, trees, env)
                 env.places[m.items[0].text] = tree.path
+
+
+def instances_at(interface, typ, trees):
+    """The instances the program writes that compute at a type: its own; without one, for a raster, a value on the GPU,
+    a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52)."""
+    own = instances_in(trees)[1].get((interface, show_type(typ)))
+    if own is not None:
+        return [own]
+    parts = typ.args if shape(typ) or typ.name == 'Pair' else fields_in(trees).get(typ.name, {}).values()
+    return [inst for part in parts for inst in instances_at(interface, part, trees)]
+
+
+def instances_taken(path, trees):
+    """For the run: each use in the part of the program at this place that takes instances, with the place where a method of
+    them computes: the method it names, or that of Lerp where a form of the library such as mix asks for it."""
+    uses, table, sigs, asks = instances_in(trees)
+    return [(node, place_beside(path, node.path) + (AT,) + m.path) for node, interface, typ in asks if lies_in(node.path, written(path))
+            for inst in instances_at(interface, substituted(typ, types_at(path, trees)), trees)
+            for m, params, body in instance_parts(inst)[2]
+            if m.items[0].text == named_there(node).text or named_there(node).text not in sigs[interface][1]]
+
+
+def place_beside(path, place):
+    """The place in the run of what stands at this written place in the body the path lies in: of the program, of a defop or
+    of a method."""
+    return path[:len(path) - len(written(path))] + place
+
+
+@dataclass(eq=False)
+class Code:
+    """The code that computes at some places of the run: the text(place) of what stands there, and what each call in it
+    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to."""
+    places: list
+    text: object
+    calls: object
+    trees: tuple
+
+    def called(self, place):
+        """What is called there, in the order in which it is written, beside where in the text the call stands."""
+        begin = len(written(place))
+        return [(use[begin:], led) for use, led in sorted(self.calls(place), key=lambda call: call[0])]
+
+    def __eq__(self, other):
+        """The same text everywhere, and call by call the same code: two operators that change their bodies are another
+        code. Each place is compared once for the types its instance can tell apart."""
+        todo, seen = [(list(enumerate(self.places)), list(enumerate(other.places)))], []
+        while todo:
+            mine, theirs = todo.pop()
+            if [call for call, p in mine] != [call for call, p in theirs]:
+                return False
+            for p, q in zip([p for call, p in mine], [q for call, q in theirs]):
+                here = [(written(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
+                if here not in seen:
+                    seen.append(here)
+                    if self.text(p) != other.text(q):
+                        return False
+                    todo.append((self.called(p), other.called(q)))
+        return True
+
+
+def told_apart(types, trees):
+    """What of these types an instance of the program can tell apart: only what computes at each. So a defop that calls
+    itself with ever larger types comes to an end."""
+    return {n: {(i, inst.path) for i, of in instances_in(trees)[1] for inst in instances_at(i, typ, trees)} for n, typ in types.items()}
 
 
 DEFINED.append(define_methods)

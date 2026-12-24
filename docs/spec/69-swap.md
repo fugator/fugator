@@ -28,8 +28,10 @@ Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen
 ```python
 @dataclass
 class SwapSide:
-    """One version of a swap: its program as the rewritings leave it (REWRITE-02), what the checker gathered from it, the
-    type of each expression, each node by its written place, and the place of each |> by that of its last stage."""
+    """One version of a swap: its program as it is written, and as the rewritings leave it (REWRITE-02), what the checker
+    gathered from it, the type of each expression, each node by its written place, and the place of each |> by that of its
+    last stage."""
+    program: tuple
     trees: list
     facts: object
     types: dict
@@ -52,7 +54,7 @@ def side_of(trees):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
     pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
     nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
-    return structured(SwapSide(plain, facts, types_of(trees), nodes, pipes))
+    return structured(SwapSide(trees, plain, facts, types_of(trees), nodes, pipes))
 
 
 def rewritten(node, whole):
@@ -431,24 +433,27 @@ def on_gpu(cells, side):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
-def called(places, facts):
-    """These places and the bodies of each defop and fn that they call by name, also through those (EVERY-20)."""
-    named = facts.notes.get('defops', []) + [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
-    todo, seen = list(places), []
-    while todo:
-        p = todo.pop()
-        if p not in seen:
-            seen.append(p)
-            todo += [node.path for call, head in facts.notes.get('calls', []) if lies_in(call.path, p)
-                     for node, owner in named if head.binding is owner]
-    return seen
+def code_at(places, side):
+    """The code that computes at these places of the run: what stands there and the bodies of each defop, fn and method that
+    it calls by name, also through those (EVERY-20); of a method that of the instance the call takes (IFACE-11)."""
+    facts = side.facts
+    fns = [(call.path, node.path) for call, head in facts.notes.get('calls', []) for node, owner in facts.notes.get('fns', [])
+           if owner is not None and head.binding is owner]
+
+    def calls(p):
+        return ([(call, place_beside(p, body)) for call, body in fns if lies_in(call, written(p))]
+                + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
+                + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
+    return Code(places, lambda p: text_of(side.nodes[written(p)]), calls, side.program)
 
 
-def changed(here, there, a, b):
-    """Does the swap change the code of the body of an every-when: itself, its literals or what it calls?"""
-    def code(node, side):
-        return sorted(text_of(side.nodes[q]) for q in called([side.place(n) for n in every_when_parts(node)[1]], side.facts))
-    return code(here, a) != code(there, b)
+def changed(cell, there, a, b):
+    """Does the swap change the code of the body of an every-when, the cells of which these are: itself, its literals or
+    what it calls?"""
+    def body(cell, side):
+        path = tuple(k for k in cell[0] if not isinstance(k, tuple))
+        return code_at([place_beside(path, side.place(n)) for n in every_when_parts(side.nodes[site(cell)])[1]], side)
+    return body(cell, a) != body(there, b)
 
 
 def pure_body(node, side):
@@ -509,7 +514,7 @@ def swap(s, trees, confirm):
                 continue
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
             waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
-            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(here, now, a, b)) and pure_body(now, b):
+            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(cell, there, a, b)) and pure_body(now, b):
                 new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
