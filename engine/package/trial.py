@@ -3,10 +3,11 @@
     python engine/package/trial.py ZIP [--pictures FOLDER]
     python engine/package/trial.py ZIP --defects
 
-unpacks it into a new folder with a space and an umlaut in its name and looks at four things: whether each program
-asks only for libraries that a bare Windows has; whether both commands compute every program of the folder; whether the
-window opens as at a double click, shows a program, takes a fader, a saved file, F11 and a closed window; and whether
-it stays where there is no such file. With --pictures it writes what the screen showed. With --defects it builds defects
+unpacks it into a new folder with a space and an umlaut in its name and looks at five things: whether a licence stands
+there for each crate; whether each program asks only for libraries that a bare Windows has; whether both commands
+compute every program of the folder; whether the window opens as at a double click, shows a program, takes a fader, a
+saved file, F11 and a closed window; and whether one is told where there is no such file, and where there is no window.
+With --pictures it writes what the screen showed. With --defects it builds defects
 into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
 
 It takes the mouse and the screen for a minute, so it is made for a computer that nobody uses, such as those of GitHub.
@@ -16,6 +17,7 @@ import argparse
 import json
 import os
 import pathlib
+import re
 import shutil
 import struct
 import subprocess
@@ -29,6 +31,7 @@ import desktop
 WINDOWS = pathlib.Path(os.environ.get('SystemRoot', 'C:/Windows'))
 # What some program brought to the computer, as the tools of GitHub do; a bare Windows does not have it.
 BROUGHT = ('vcruntime', 'msvcp', 'msvcr1', 'concrt', 'vcomp', 'mfc', 'libgcc', 'libstdc', 'libwinpthread')
+CONSOLES = ('ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS')
 SCREEN = (1920, 1080)
 F11 = 0x7A
 
@@ -56,8 +59,9 @@ def main():
             passed = defects(folder)
         else:
             trial = Window(folder, args.pictures)
-            passed = [tried('libraries', lambda: libraries(folder)), tried('commands', lambda: commands(folder))]
-            passed += [tried(name, step) for name, step in trial.steps()]
+            steps = [('licences', lambda: licences(folder)), ('libraries', lambda: libraries(folder)),
+                     ('commands', lambda: commands(folder)), *trial.steps()]
+            passed = [tried(name, step) for name, step in steps]
     print('Result:', 'ok' if all(passed) else 'failed')
     return not all(passed)
 
@@ -71,6 +75,19 @@ def tried(name, step):
         return False
     print(f'ok      {name}: {says} ({time.time() - began:.0f} s)', flush=True)
     return True
+
+
+def licences(folder):
+    """The crates that LIZENZEN.txt lists, and whose text stands below."""
+    file = folder / 'LIZENZEN.txt'
+    holds(file.exists(), f'there is no {file.name}')
+    listed, *below = re.split(r'^=+\n(.*)\n=+$', file.read_text(encoding='utf-8'), flags=re.M)
+    crates = re.findall(r'^(\S+ \d\S*): ', listed, flags=re.M)
+    holds(crates, f'{file.name} lists no crate')
+    there = {name for names, text in zip(below[::2], below[1::2]) if text.strip() for name in names.split(', ')}
+    for crate in crates:
+        holds(crate in there, f'no licence stands there for {crate}')
+    return f'{len(crates)} crates'
 
 
 def libraries(folder):
@@ -122,10 +139,11 @@ def commands(folder, ticks=30):
                                       timeout=120)
             except subprocess.TimeoutExpired:
                 raise Failed(f'{whose} is not done after two minutes') from None
-            holds(done.returncode == 0, f'{whose} ends with {done.returncode}: {done.stderr.strip()}')
-            answer = json.loads(done.stdout)
+            answer = json.loads(done.stdout or '{}')
             holds('stops' not in answer, f'{whose} stops: {answer.get("stops")}')
-            holds(not any(of['error'] for of in answer['findings']), f'{whose} finds {answer["findings"]}')
+            errors = [of for of in answer.get('findings', []) if of['error']]
+            holds(not errors, f'{whose} finds {errors}')
+            holds(done.returncode == 0, f'{whose} ends with {done.returncode}: {done.stderr.strip()}')
             written = len(list(pictures.glob('*.png')))
             holds(written == ticks, f'{whose} gives {written} pictures instead of {ticks}')
     return f'{len(programs)} programs, each with both'
@@ -148,22 +166,20 @@ class Window:
     def steps(self):
         return [('double click', self.opens), ('a program of the first page', self.chooses), ('close', self.closes),
                 ('a program that is given to it', self.is_given), ('a fader', self.moves), ('a saved file', self.saves),
-                ('F11', self.fills), ('close with a recording', self.closes), ('a broken file', self.says)]
+                ('F11', self.fills), ('close with a recording', self.closes), ('a file that is not there', self.says),
+                ('no window', self.fails)]
 
     def starts(self, *parameters):
         self.ends()
-        before = {of.handle for of in desktop.windows()}
+        self.before = {of.handle for of in desktop.windows()}
         os.environ['PATH'] = bare()['PATH']
         self.process = desktop.open_as_a_click(self.folder / 'Fugator.exe', *parameters)
         self.window = self.waits(lambda: next(self.its_windows(), None), 'no window comes', 60)
-        others = [of for of in desktop.windows() if of.handle not in before and of.process != self.window.process]
-        consoles = [of for of in others if of.kind in ('ConsoleWindowClass', 'CASCADIA_HOSTING_WINDOW_CLASS')]
-        holds(not consoles, f'beside it opens {consoles}')
 
     def its_windows(self):
         for of in desktop.windows(self.process):
             left, top, right, bottom = of.place
-            if right - left > 200 and bottom - top > 200:
+            if of.kind not in CONSOLES and right - left > 200 and bottom - top > 200:
                 yield of
 
     def waits(self, until, says, seconds=20):
@@ -172,6 +188,9 @@ class Window:
         while time.time() < end:
             if found := until():
                 return found
+            if self.process is None:
+                time.sleep(0.1)
+                continue
             code = desktop.ended(self.process, 0.1)
             holds(code is None, f'{says}: it has ended with {code}')
         self.shot('failed')
@@ -201,6 +220,9 @@ class Window:
         self.starts()
         self.waits(lambda: self.title() == 'Fugator', 'it does not begin with its first page')
         time.sleep(1)
+        # A console of Windows counts as a window of the program in it, one of the Terminal as its own.
+        consoles = [of for of in desktop.windows() if of.kind in CONSOLES and of.handle not in self.before]
+        holds(not consoles, f'beside it opens {consoles}')
         self.shot('1-first-page')
         return 'the first page is there, and no console'
 
@@ -271,9 +293,24 @@ class Window:
         self.starts(self.folder / 'fehlt.fuga')
         self.waits(lambda: self.title() == 'Fugator', 'the first page does not come')
         time.sleep(1)
-        self.shot('6-broken')
+        self.shot('6-not-there')
         self.closes()
         return 'the first page comes, and stays'
+
+    def fails(self):
+        """Where no window opens, here because of a wrong call, the editor says why."""
+        before = {of.handle for of in desktop.windows()}
+        code = desktop.ended(desktop.open_as_a_click(self.folder / 'Fugator.exe', '--wrong'), 20)
+        holds(code == 2, f'it ends with {code}, not with 2')
+
+        def editor():
+            new = [of for of in desktop.windows() if of.handle not in before]
+            return next((of for of in new if 'fugator-window' in of.title), None)
+        there = self.waits(editor, 'no editor opens')
+        time.sleep(1)
+        self.shot('7-editor')
+        desktop.close(there)
+        return f'the editor opens {there.title!r}'
 
     def ends(self):
         if self.process is not None:
@@ -292,13 +329,19 @@ def defects(folder):
         print(f'FAILED  {name}: nobody notices', flush=True)
         return False
     passed = []
+    text = folder / 'LIZENZEN.txt'
+    whole = text.read_text(encoding='utf-8')
+    text.write_text(whole[:whole.index('\n====')], encoding='utf-8')
+    passed.append(notices('licences that are missing', lambda: licences(folder)))
+    text.write_text(whole, encoding='utf-8')
     extra = folder / 'befehle' / 'fugator.exe'
     kept = extra.read_bytes()
     # Python itself is a program that asks for the runtime of Visual C++.
     shutil.copyfile(sys.executable, extra)
     passed.append(notices('a library that a bare Windows lacks', lambda: libraries(folder)))
     extra.write_bytes(kept)
-    for name, text in [('an error', '(+ 1 true)'), ('no picture', '(+ 1 2)')]:
+    for name, text in [('an error', '(+ 1 true)'), ('no picture', '(+ 1 2)'),
+                       ('a name that is not there', '(generate (rel 1.0) (fn [p] hel))')]:
         broken = folder / 'beispiele' / '0-defect.fuga'
         broken.write_text(text, encoding='utf-8')
         passed.append(notices(f'a program with {name}', lambda: commands(folder)))
@@ -308,8 +351,13 @@ def defects(folder):
     window.opens()
     passed.append(notices('a picture that stands still', window.chooses))
     window.ends()
-    (folder / 'Fugator.exe').write_bytes(kept)
-    passed.append(notices('a program of the console in the place of the window', window.opens))
+    program = bytearray((folder / 'Fugator.exe').read_bytes())
+    # What Windows opens for it stands in its head: 2 is a window, 3 a console.
+    place = struct.unpack_from('<I', program, 0x3C)[0] + 24 + 68
+    holds(program[place] == 2, 'Fugator.exe is no program with a window')
+    program[place] = 3
+    (folder / 'Fugator.exe').write_bytes(program)
+    passed.append(notices('a console beside the window', window.opens))
     window.ends()
     return passed
 

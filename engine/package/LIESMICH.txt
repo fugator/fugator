@@ -2,7 +2,9 @@ Fugator für Windows
 Stand: COMMIT
 
 STARTEN
-  Doppelklick auf Fugator.exe. Es muss nichts installiert werden.
+  Zuerst die Zip-Datei auspacken: Rechtsklick darauf, dann „Alle extrahieren“. In der Zip-Datei selbst findet das
+  Programm seine Beispiele nicht. Dann im ausgepackten Ordner ein Doppelklick auf Fugator.exe. Es muss nichts
+  installiert werden.
 
   Beim ersten Mal kann Windows melden: „Der Computer wurde durch Windows geschützt“. Das kommt, weil das Programm
   keine Unterschrift hat, die Windows kennt. Auf „Weitere Informationen“ klicken, dann auf „Trotzdem ausführen“.
@@ -14,13 +16,16 @@ SPIELEN
 
 ÄNDERN
   Eine Datei aus beispiele mit dem Editor öffnen, eine Zahl ändern, speichern: Das Bild läuft als das neue Programm
-  weiter. Steht ein Fehler darin, läuft das alte weiter, und unten steht, in welcher Zeile er ist.
+  weiter. Steht ein Fehler darin, läuft das alte weiter, und unten steht, was nicht stimmt, bei den meisten Fehlern mit
+  der Zeile. „unknown name“ heißt: Ein Name ist falsch geschrieben. Welcher, steht noch nicht da.
   Ein Programm, das aus dem Bild davor rechnet, wie 3-spuren und 5-leben, lässt sich noch nicht ändern, während es
   läuft. Dann über „programs“ neu öffnen.
 
 EIGENE PROGRAMME
-  Einen Ordner neben Fugator.exe anlegen und Dateien mit der Endung .fuga hineinlegen: Sie stehen dann auf der ersten
-  Seite. Oder eine Datei auf das Fenster ziehen.
+  Einen Ordner neben Fugator.exe anlegen und darin sammeln: Was dort liegt, steht auf der ersten Seite. Am einfachsten
+  eine Datei aus beispiele hineinkopieren und umbenennen, dann stimmt die Endung .fuga. Oder eine Datei auf das Fenster
+  ziehen. Gespeichert wird als UTF-8, wie es der Editor von selbst macht. Ist eine Datei anders gespeichert, öffnet sich
+  kein Programm aus ihrem Ordner, und die rote Zeile nennt sie.
 
 WENN ETWAS NICHT GEHT
   Unten auf der ersten Seite stehen der Stand und die Grafikkarte. Beides hilft bei der Suche, dazu die rote Zeile,
