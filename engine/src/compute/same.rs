@@ -9,12 +9,12 @@ use std::rc::Rc;
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
+use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
 use crate::time::Moment;
-use crate::{Texels, Value};
 
 /// What the CPU computes over such values.
 type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
@@ -93,22 +93,68 @@ impl Builder<'_, '_, '_, '_> {
         });
         let last = all.len() - 1;
         let kernel = Kernel {
-            steps: steps.chain([Step::Give(vec![last], Vec::new())]).collect(),
+            steps: steps
+                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
+                .collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
-            texels: of.texels.slice(),
+            texels: of.texels().slice(),
         });
         let outside = Outside {
             values: &self.outside,
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.texels.pop()? {
-            Texels::Int(values) => Data::Int(values),
-            Texels::Float(values) => Data::Float(values),
-            Texels::Bool(values) => Data::Bool(values),
-        })
+        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.given.texels.pop()?))
+    }
+
+    /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
+    /// it hangs on what is not computed yet.
+    pub(super) fn alike(&mut self, held: &Held) -> Result<Option<Data>, &'static str> {
+        match &held.what {
+            What::Same(data) => return Ok(Some(Data::clone(data))),
+            What::Place(_) => return Err(NO_KERNEL),
+            _ => {}
+        }
+        let Some(leaves) = self.leaves(held)? else {
+            return Ok(None);
+        };
+        let parts = leaves.iter().map(|&leaf| self.known(leaf).map(Rc::new));
+        let parts = parts.collect::<Option<Vec<_>>>().ok_or(NO_KERNEL)?;
+        let parts = &mut parts.into_iter();
+        Ok(Some(self.walk.data_of(held, parts, 1)))
+    }
+
+    /// Whether a mark was made on the way to this value.
+    pub(super) fn is_marked(&self, held: &Held) -> bool {
+        let (mut todo, mut parts) = (Vec::new(), vec![held]);
+        while let Some(held) = parts.pop() {
+            todo.extend(held.step);
+            match &held.what {
+                What::Record(of) => parts.extend(&of.fields),
+                What::Case(of) => {
+                    todo.push(of.case);
+                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
+                }
+                What::Either(condition, two) => {
+                    todo.push(*condition);
+                    parts.extend(two.iter());
+                }
+                _ => {}
+            }
+        }
+        let mut met = BTreeSet::new();
+        while let Some(step) = todo.pop() {
+            match self.steps.get(step) {
+                Some(Step::Mark) => return true,
+                Some(of) if met.insert(step) => {
+                    todo.extend(of.takes().into_iter().map(|(step, _)| step));
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// The size with these sides.
@@ -150,6 +196,14 @@ impl Builder<'_, '_, '_, '_> {
         match &value.what {
             // An enum without a payload is the number of its case.
             What::Case(of) => self.push(Step::Hash(hash, of.case)),
+            // A vector is its components, one after the other.
+            What::Record(of) => {
+                let mut hash = hash;
+                for component in &of.fields {
+                    hash = self.mixed(hash, component)?;
+                }
+                Ok(hash)
+            }
             // Of the two that a texel chooses between, each.
             What::Either(condition, two) => {
                 self.more_parts(1)?;
@@ -168,20 +222,17 @@ impl Builder<'_, '_, '_, '_> {
             }
             What::Keyword => {
                 let word = value.step.expect("a value has a step");
-                if let Some(text) = self.stranger(word) {
-                    let same = Held::the_same(Data::Keyword(vec![text]));
-                    return self.mixed(hash, &same);
-                }
-                // One of those that stand in the text.
-                self.looks_up = true;
+                // One of those that stand in the text, or of the strangers.
                 let mut all = BTreeSet::new();
                 let mut mixed = None;
-                let keywords: Vec<(usize, &str)> = self.keywords().collect();
+                let keywords = self.keywords().map(|(first, text)| (first, text.into()));
+                let mut keywords: Vec<(usize, Rc<str>)> = keywords.collect();
+                keywords.extend(self.walk.strangers());
                 for (first, text) in keywords {
-                    if !all.insert(text) {
-                        continue;
-                    }
-                    let here = self.mixed_with(hash, text)?;
+                    let here = match all.insert(Rc::clone(&text)) {
+                        true => self.mixed_with(hash, &text)?,
+                        false => continue,
+                    };
                     mixed = Some(match mixed {
                         None => here,
                         Some(others) => {
@@ -200,20 +251,7 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The keyword that this step gives in all texels, if it does not stand in the text.
-    fn stranger(&self, step: usize) -> Option<Rc<str>> {
-        let Step::Outside(value) = self.steps[step] else {
-            return None;
-        };
-        let Scalar::Int(number) = self.outside_of(value) else {
-            return None;
-        };
-        let number = usize::try_from(number).ok()?;
-        let stranger = number.checked_sub(self.walk.tree.nodes().len())?;
-        self.strangers.get(stranger).cloned()
-    }
-
-    /// The same after a keyword that stands in the text.
+    /// The same after a keyword.
     fn mixed_with(&mut self, hash: usize, text: &str) -> Result<usize, &'static str> {
         let mut hash = hash;
         for word in words(&Value::Keyword(text.into())) {

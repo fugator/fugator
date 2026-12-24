@@ -232,7 +232,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 for site in self.sites_in(node) {
                     let is_inside = site.through.is_some_and(|branch| branch > node);
                     let cells = match self.out.roles[site.node] {
-                        Role::Bare { .. } => 0,
                         Role::Call { defop, .. } if !self.out.defops[defop].stateful => {
                             usize::from(self.out.defops[defop].reads && is_inside)
                         }
@@ -529,7 +528,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 impl Scoped {
     /// Each `defop` in whose body something of this kind stands, or in that of one that it calls or names, also
     /// through others.
-    pub(super) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
+    pub(crate) fn reaching(&self, is_it: impl Fn(usize, &Role) -> bool) -> Vec<bool> {
         self.reaching_through(is_it, |role| match *role {
             Role::Call { defop, .. } | Role::Bare { defop, .. } => Some(defop),
             _ => None,

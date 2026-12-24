@@ -3,17 +3,9 @@
 
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
-use std::collections::HashSet;
-
-use super::raster::SIGNATURES;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
-use crate::part::FAULT;
-use crate::scope::{Declared, Dimensions, Parts};
-
-/// The reason to stop where a pool holds values of a type of which the model does not know whether a texel
-/// has it (box `texel-types` of `64-collections`).
-const TEXELS: &str = "texel-types";
+use crate::scope::{Declared, Dimensions, Holder, Parts};
 
 impl Checker<'_, '_> {
     /// A list that is written out.
@@ -23,7 +15,6 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
-        self.beside.push(items.to_vec());
         for &item in items {
             let got = self.typ(item);
             if self.expect(element, got, item, MISFIT) {
@@ -66,9 +57,8 @@ impl Checker<'_, '_> {
     /// The elements of a list, a pool or events; an element where a collection is expected is `E-TYP-07`
     /// (COLL-61).
     pub(super) fn element(&mut self, collection: Type, node: usize, out: Type) {
-        // Of a raster an aggregate takes the texels (RASTER-54); what else does not, [`super::sides`] says.
         let kind = self.types.name(collection);
-        if let Some(Name::List | Name::Pool | Name::Events | Name::Raster(_)) = kind {
+        if let Some(Name::List | Name::Pool | Name::Events) = kind {
             let element = self.types.args(collection)[0];
             self.becomes(element, out, node);
             return;
@@ -80,6 +70,27 @@ impl Checker<'_, '_> {
         let mut given_up = vec![out];
         given_up.extend(self.types.args(collection));
         self.give_up(&given_up);
+    }
+
+    /// The types that must be known before it is which collection this is: none for a number, and none for what
+    /// may be a raster of values that are no collection.
+    pub(super) fn open_kind(&self, of: Type) -> Vec<u32> {
+        let (mut open, mut at) = (Vec::new(), of);
+        while let Some(v) = self.types.root(at) {
+            if self.types.is_number(at) {
+                return Vec::new();
+            }
+            open.push(v);
+            match self.types.open_texel(at) {
+                Some(texel) => at = texel,
+                None => return open,
+            }
+        }
+        let is_one = matches!(
+            self.types.name(at),
+            Some(Name::List | Name::Pool | Name::Events | Name::Any)
+        );
+        if is_one { open } else { Vec::new() }
     }
 
     /// What an operation gives that has the type of its collection; any type where that is none (TYPE-30).
@@ -124,8 +135,7 @@ impl Checker<'_, '_> {
         // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
         // delegate (COLL-46).
         if of.needs_else() && named[0].is_none() && !args.is_empty() {
-            self.over_a_collection
-                .push(("E-SAMMLUNG-01", args[0], line));
+            self.found_there("E-SAMMLUNG-01", line);
         }
         if of == Operation::IterateUntil && named[0].is_none() {
             self.found_there("E-SCHLEIFE-01", line);
@@ -142,16 +152,10 @@ impl Checker<'_, '_> {
             self.unplaced
                 .extend(options.iter().map(|&(_, value)| value));
             if more {
-                match self.tree.head(args[1]) {
-                    // Also one that is not written as its chapter says.
-                    Some("fn") => self
-                        .over_a_collection
-                        .push(("E-SAMMLUNG-07", args[0], line)),
-                    _ => self.soon(Later::Delegate {
-                        of: self.typ(args[1]),
-                        node: id,
-                    }),
-                }
+                self.soon(Later::Delegate {
+                    of: self.typ(args[1]),
+                    node: id,
+                });
             }
             return self.of_a_wrong_call(of);
         }
@@ -182,39 +186,6 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The findings on aggregates that are ones only over a collection, which the text or its type shows:
-    /// `E-SAMMLUNG-07` with a `fn` behind it (COLL-46), `E-SAMMLUNG-01` without a value over an empty one
-    /// (COLL-49).
-    pub(super) fn aggregates_over_a_collection(&mut self) {
-        let of = std::mem::take(&mut self.over_a_collection);
-        let mut lines = HashSet::new();
-        let mut again = of
-            .iter()
-            .filter(|&&(code, _, line)| code == "E-SAMMLUNG-07" && !lines.insert(line));
-        if again.next().is_some() {
-            // One for a line (TYPE-21), but the model gives one for each.
-            self.unstated.get_or_insert(FAULT);
-        }
-        for (code, of, line) in of {
-            let typ = self.typ(of);
-            let is_one = match self.types.is_any(typ) {
-                true => self.types.is_raster(typ),
-                false => matches!(
-                    self.types.name(typ),
-                    Some(Name::List | Name::Pool | Name::Raster(_))
-                ),
-            };
-            let is_shown = || match self.scoped.shown_on_the_gpu(of) {
-                Some(dimensions) => dimensions != Dimensions::Zero,
-                None => self.kinds[of].only().is_some(),
-            };
-            match is_one || is_shown() {
-                true => self.found_there(code, line),
-                false => self.leave_open(SIGNATURES),
-            }
-        }
-    }
-
     /// A call whose arguments and options fit in number.
     fn fitting(
         &mut self,
@@ -228,13 +199,13 @@ impl Checker<'_, '_> {
         let typ = |k: usize| self.typ(args[k]);
         match of {
             Operation::Range => {
-                self.expect(INT, typ(0), args[0], MISFIT);
-                self.option_is(INT, option);
+                self.is_a_count(args[0]);
+                self.are_steps(option);
                 self.types.list(INT)
             }
             Operation::Bounded => {
                 let first = typ(0);
-                self.expect(INT, typ(1), args[1], MISFIT);
+                self.is_a_count(args[1]);
                 let element = self.types.var(line);
                 let list = self.types.list(element);
                 self.expect(list, first, args[0], MISFIT);
@@ -260,10 +231,10 @@ impl Checker<'_, '_> {
                 start
             }
             Operation::Iterate | Operation::IterateAll => {
-                let (start, count, delegate) = (typ(0), typ(1), typ(2));
-                self.expect(INT, count, args[1], MISFIT);
+                let (start, delegate) = (typ(0), typ(2));
+                self.is_a_count(args[1]);
                 self.takes_and_gives(&[start, INT], start, delegate, args[2]);
-                self.option_is(INT, option);
+                self.are_steps(option);
                 match of {
                     Operation::IterateAll => self.types.list(start),
                     _ => start,
@@ -272,8 +243,10 @@ impl Checker<'_, '_> {
             Operation::IterateUntil => {
                 let (start, step, done) = (typ(0), typ(1), typ(2));
                 self.takes_and_gives(&[start, INT], start, step, args[1]);
-                self.takes_and_gives(&[start], BOOL, done, args[2]);
-                self.option_is(INT, option);
+                // A condition on the GPU GPU-27 names.
+                let is_done = self.types.one_or_raster(line, BOOL, false);
+                self.takes_and_gives(&[start], is_done, done, args[2]);
+                self.are_steps(option);
                 start
             }
             Operation::Retain => self.retained(id, args[0], named),
@@ -294,6 +267,19 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// A count is an `Int`; one that lies on the GPU GPU-27 names.
+    fn is_a_count(&mut self, node: usize) {
+        let of = self.types.texel_view(self.typ(node));
+        self.expect(INT, of, node, MISFIT);
+    }
+
+    /// So is what stands behind `:max`.
+    fn are_steps(&mut self, option: Option<usize>) {
+        if let Some(value) = option {
+            self.is_a_count(value);
+        }
+    }
+
     /// The function that an operation calls takes values of these types and gives one of this.
     fn takes_and_gives(&mut self, params: &[Type], result: Type, got: Type, node: usize) {
         let want = self.types.function(params, result);
@@ -304,22 +290,66 @@ impl Checker<'_, '_> {
     fn aggregate(&mut self, id: usize, of: Operation, over: usize, option: Option<usize>) -> Type {
         let line = self.line(id);
         let collection = self.typ(over);
-        let element = self.element_type(collection, over, line);
+        let element = self.types.left(line, Left::Waits);
+        self.soon(Later::Aggregated {
+            collection,
+            node: over,
+            out: element,
+        });
         let want = match of {
-            Operation::Count => return INT,
+            Operation::Count => return self.given_by_an_aggregate(INT, id, over),
             Operation::Any | Operation::All => BOOL,
             Operation::Sum | Operation::Mean => self.types.added(line), // COLL-71
             _ => self.types.number(line),
         };
         let fits = self.expect(want, element, over, MISFIT);
         if want == BOOL {
-            return BOOL;
+            return self.given_by_an_aggregate(BOOL, id, over);
         }
         self.option_is(element, option);
-        match fits {
-            true => element,
-            false => ANY, // TYPE-30
+        let of = if fits { element } else { ANY }; // TYPE-30
+        self.given_by_an_aggregate(of, id, over)
+    }
+
+    /// The texels of a raster, once it is known that this is one, else the elements.
+    pub(super) fn aggregated(&mut self, collection: Type, node: usize, out: Type) {
+        match self.types.texel_of(collection) {
+            Some(texel) if self.types.has_sides(collection) => self.becomes(texel, out, node),
+            _ => self.soon(Later::Element {
+                collection,
+                node,
+                out,
+            }),
         }
+    }
+
+    fn given_by_an_aggregate(&mut self, of: Type, node: usize, over: usize) -> Type {
+        let out = self.types.near(self.line(node), of);
+        self.soon(Later::Aggregate {
+            of,
+            collection: self.typ(over),
+            over,
+            node,
+            out,
+        });
+        out
+    }
+
+    pub(super) fn is_aggregated(
+        &mut self,
+        of: Type,
+        collection: Type,
+        over: usize,
+        node: usize,
+        out: Type,
+    ) {
+        let on_the_gpu = self.types.has_sides(collection)
+            || self.types.name(collection) == Some(Name::Pool) && self.is_on_the_gpu(over);
+        let of = match on_the_gpu {
+            true => self.types.raster(Dimensions::Zero, of),
+            false => of,
+        };
+        self.becomes(of, out, node);
     }
 
     /// `(retain xs :key f :for t)` holds the elements of a list that are missing for some time more
@@ -360,6 +390,7 @@ impl Checker<'_, '_> {
         of: Option<&Declared>,
         capacity: usize,
         init: Option<usize>,
+        on_the_gpu: bool,
     ) -> Type {
         let written = self.args(id)[0];
         let element = match of {
@@ -368,6 +399,7 @@ impl Checker<'_, '_> {
                 self.soon(Later::FixedSize {
                     of: element,
                     node: written,
+                    on_the_gpu,
                 });
                 element
             }
@@ -383,36 +415,18 @@ impl Checker<'_, '_> {
         self.types.made(Name::Pool, &[element])
     }
 
-    /// A pool holds no collection and no function, also not in a field or a payload; which other types a
-    /// texel can have, the model does not know.
-    pub(super) fn fixed_size(&mut self, of: Type, node: usize) {
-        let has_none = |types: &Checker<'_, '_>, of: Type| {
-            matches!(
-                types.types.name(of),
-                Some(Name::List | Name::Pool | Name::Events | Name::Function)
-            )
+    /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73).
+    pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: bool) {
+        let by = match on_the_gpu {
+            true => Holder::PoolOnTheGpu,
+            false => Holder::Pool,
         };
-        if self.holds(of, true, has_none) {
+        // A `T` that is an `Id` itself has no other finding (GPU-84).
+        let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
+        if is_an_id || !self.is_held(by, of) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
-            return;
-        }
-        let is_no_texel = |checker: &Checker<'_, '_>, of: Type| match checker.types.name(of) {
-            Some(Name::Defined(of)) => matches!(checker.scoped.types[of].parts, Parts::Enum(_)),
-            Some(
-                Name::Int
-                | Name::Float
-                | Name::Bool
-                | Name::Id
-                | Name::Unit
-                | Name::Any
-                | Name::AnyRaster,
-            )
-            | None => false,
-            Some(_) => true,
-        };
-        if self.holds(of, false, is_no_texel) {
-            self.leave_open(TEXELS);
         }
     }
 

@@ -23,3 +23,5 @@ N11 zu F3, Karte 3 ([[ADR-0073]]).
 (module stat)
 (defop sum [(xs (List Int))] -> Int 0)
 ```
+
+Ein eigenes Rechenzeichen ist kein Name; das eines anderen Moduls verdeckt das eingebaute nicht ([[SIGN-02]]).

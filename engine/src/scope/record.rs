@@ -15,6 +15,7 @@ use crate::check::LARGE_TYPES;
 use crate::column::Names;
 use crate::leaf::{self, Initial};
 use crate::module::{self, Modules};
+use crate::part::FAULT;
 use crate::read::Tree;
 
 /// The reason to stop at a keyword where a field or a part of a payload takes its value.
@@ -25,7 +26,9 @@ pub(crate) const KEYWORD_AS_VALUE: &str = "keyword as the value of a field";
 const DEEPEST: usize = 64;
 
 /// The heads of the types that hold a value of one other type, but for a list (TYPE-11).
-const HOLDERS: [&str; 5] = ["Events", "Option", "Curve", "Mesh", "Anim"];
+const HOLDERS: [&str; 8] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
+];
 
 /// A record or an enum that the program defines. Its name holds in the whole program (REC-14).
 #[derive(Debug)]
@@ -76,7 +79,9 @@ impl Scoped {
             | Declared::Vector(_) => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
             // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) | Declared::Events(_) => Equality::Lacks,
+            Declared::Unit | Declared::Function(_) | Declared::Events(_) | Declared::Raster(..) => {
+                Equality::Lacks
+            }
             // What `=` does at a type variable, NR-95 asks.
             Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
             Declared::List(_) => Equality::OfTheLibrary,
@@ -198,7 +203,7 @@ impl Tree<'_> {
         let options = self.keyword_pairs(items, &[":version"])?;
         let mut fields = Vec::new();
         for &item in &items[options..] {
-            let &[field, of, ref options @ ..] = self.call_of(item)? else {
+            let &[field, of, ref options @ ..] = self.part_of(item)? else {
                 return None;
             };
             self.name(field)?;
@@ -220,7 +225,7 @@ impl Tree<'_> {
         self.name(name)?;
         let mut cases = Vec::new();
         for &item in items {
-            let (&case, payload) = self.call_of(item)?.split_first()?;
+            let (&case, payload) = self.part_of(item)?.split_first()?;
             self.leaf(case)?;
             cases.push((case, payload.to_vec()));
         }
@@ -287,9 +292,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.tree.keyword(node)
     }
 
-    /// What stands in a round bracket that is not empty.
-    pub(super) fn call_of(&self, node: usize) -> Option<&'t [usize]> {
-        self.tree.call_of(node)
+    /// [`Tree::part_of`].
+    pub(super) fn part_of(&self, node: usize) -> Option<&'t [usize]> {
+        self.tree.part_of(node)
     }
 
     /// The records and enums on the top level: their names hold everywhere, before the walk begins. Of two
@@ -305,6 +310,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => continue,
             };
             let children = tree.children(top);
+            // The model does not write out a `|>` that stands for a case (DEFOP-31).
+            if !is_record && children.iter().any(|&item| tree.is_a_chain(item)) {
+                self.unstated(FAULT);
+            }
             let written = match is_record {
                 true => tree.record_parts(children),
                 false => tree.enum_parts(children),
@@ -416,7 +425,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The type of a part of a payload: `(id StrokeId)` names its field, a type alone does not
     /// (ENUM-01, ENUM-03).
     fn payload_part(&self, node: usize) -> usize {
-        match self.call_of(node) {
+        match self.part_of(node) {
             Some(&[name, of]) if self.leaf(name).is_some_and(begins_small) => of,
             _ => node,
         }
@@ -443,10 +452,33 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// TYPE-11: a type that holds itself, not only in a list, is `E-TYP-15` at its definition.
     fn types_in_types(&mut self, written: &[Definition<'a>]) {
+        let circles = self.in_circles(written, |_, _| true);
+        // Of two cases with one name the model sees only the payload of the last.
+        let last = self.in_circles(written, |of, part| {
+            let name = |(name, _): &(usize, Vec<usize>)| self.leaf(*name);
+            let mut later = of.written.parts[part + 1..].iter();
+            of.is_record || later.all(|later| name(later) != name(&of.written.parts[part]))
+        });
+        if circles != last {
+            self.unstated(FAULT);
+        }
+        for (of, _) in written.iter().zip(circles).filter(|&(_, circle)| circle) {
+            self.of_a_type("E-TYP-15", self.line(of.top));
+        }
+    }
+
+    /// Whether each of these types holds itself, not only in a list, by the parts that count.
+    fn in_circles(
+        &self,
+        written: &[Definition<'a>],
+        counts: impl Fn(&Definition<'a>, usize) -> bool,
+    ) -> Vec<bool> {
         let mut holds: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
         for is_record in [true, false] {
             for of in written.iter().filter(|of| of.is_record == is_record) {
-                let types = of.written.parts.iter().flat_map(|(_, types)| types);
+                let parts = of.written.parts.iter().enumerate();
+                let parts = parts.filter(|&(k, _)| counts(of, k));
+                let types = parts.flat_map(|(_, (_, types))| types);
                 let types = types.map(|&k| if is_record { k } else { self.payload_part(k) });
                 holds.insert(of.name, types.flat_map(|k| self.held_by(k)).collect());
             }
@@ -462,11 +494,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|name| holds[name].iter().map(|held| number[held]).collect())
             .collect();
         let circles = circles(&edges);
-        for of in written {
-            if circles[number[of.name]].is_some() {
-                self.of_a_type("E-TYP-15", self.line(of.top));
-            }
-        }
+        let written = written.iter();
+        written
+            .map(|of| circles[number[of.name]].is_some())
+            .collect()
     }
 
     /// How deep the types hold one another, where none holds itself.

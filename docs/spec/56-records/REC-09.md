@@ -45,9 +45,9 @@ Der neue Wert hat den Typ des Felds ([[TYPE-05]]):
   (with d :x true))
 ```
 
-Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Ein Wert auf der GPU ist auf oberster Ebene kein Wert der CPU ([[GPU-82]]):
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (with (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) :x 2.0)
 ```
 
@@ -57,9 +57,6 @@ Einen Wert auf der GPU sieht der Prüfer nicht (Kasten `raster-signatures` in [[
 @form('with')
 def eval_with(node, env, run):
     r = evaluate(node.items[1], env, run)
-    one_kind('with', (r,), ('Record',))
     new = {k.text[1:]: evaluate(v, env, run) for k, v in zip(node.items[2::2], node.items[3::2])}
-    for check in BUILDING:
-        check(r.name, new.values(), node)
     return Record(r.name, tuple((f, new.get(f, v)) for f, v in r.fields))
 ```

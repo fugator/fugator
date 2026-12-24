@@ -5,7 +5,8 @@ use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::part::LIBRARY;
-use crate::scope::{Declared, Equality, Parts};
+use crate::scope::{Declared, Dimensions, Equality, Parts};
+use std::rc::Rc;
 
 impl Checker<'_, '_> {
     /// `<` compares two numbers (NUM-07) or two times (TIME-06), never two functions (FN-27) nor two
@@ -42,7 +43,9 @@ impl Checker<'_, '_> {
                 }
             }
             Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
-            Some(Name::Unit | Name::Events | Name::Retained) => Equality::Lacks,
+            Some(Name::Unit | Name::Events | Name::Retained | Name::Size(_) | Name::Place(_)) => {
+                Equality::Lacks
+            }
             _ => Equality::Has,
         };
         match has {
@@ -71,7 +74,9 @@ impl Checker<'_, '_> {
     }
 
     /// The type that a type variable stands for needs an instance of an interface (IFACE-03): a type of its
-    /// own has one, else `E-TYP-12`; a type variable of the definition around needs it in its `:where`.
+    /// own has one, else `E-TYP-12`; a type variable of the definition around needs it in its `:where`. To mix
+    /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
+    /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
         if let Some(Name::Rigid(variable)) = self.types.name(of) {
             if !self.scoped.variables[variable].needs.contains(&interface) {
@@ -82,16 +87,34 @@ impl Checker<'_, '_> {
         if self.types.is_any(of) {
             return;
         }
-        let interface = &self.scoped.interfaces[interface];
-        let has = self.types.written(of).is_some_and(|of| {
-            interface.instances.contains_key(&of)
-                || self
-                    .scoped
-                    .is_maybe_given(&interface.name, &self.scoped.written(&of))
-        });
-        if !has {
-            self.report("E-TYP-12", self.line(node));
+        if self.has_an_instance(interface, of) {
+            return;
         }
+        match self.types.texel_of(of) {
+            Some(of) if interface == self.scoped.lerp => self.soon(Later::Needs {
+                interface,
+                of,
+                node,
+            }),
+            Some(texel) if !self.types.has_sides(of) && self.has_an_instance(interface, texel) => {
+                self.sides.push((node, "E-TYP-12"));
+            }
+            _ => self.report("E-TYP-12", self.line(node)),
+        }
+    }
+
+    /// Whether there is an instance of the interface for a type, also for a value of it on the GPU, or may be one
+    /// that only the library knows.
+    fn has_an_instance(&self, interface: usize, of: Type) -> bool {
+        let interface = &self.scoped.interfaces[interface];
+        let is_there = |of: &Declared| interface.instances.contains_key(of);
+        self.types.is_any(of)
+            || self.types.written(of).is_some_and(|of| {
+                let maybe = self
+                    .scoped
+                    .is_maybe_given(&interface.name, &self.scoped.written(&of));
+                maybe || is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
+            })
     }
 
     /// Whether a type is a key: `Int`, `String`, `Id`, and an enum whose payloads are keys (EACH-20,
@@ -112,18 +135,17 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `lerp` over a raster is of the library, over another type it needs `Lerp` (FADE-18, FADE-19).
-    pub(super) fn over_a_raster(&mut self, of: Type) {
-        if self.types.is_raster(of) {
-            self.leave_open(LIBRARY);
-        }
-    }
-
-    /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29).
-    pub(super) fn mixed(&mut self, id: usize, args: &[(Type, usize)]) -> Type {
+    /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29), or
+    /// one texel of each where the call `lifts`.
+    pub(super) fn mixed(&mut self, id: usize, lifts: bool) -> Type {
+        let whole = self.given(self.args(id));
+        let args = match lifts {
+            true => self.seen_as_texels(&whole),
+            false => whole.clone(),
+        };
         let fresh = self.types.left(self.line(id), Left::Call);
         let mut known = fresh;
-        for (&want, &(got, arg)) in [fresh, fresh, FLOAT].iter().zip(args) {
+        for (&want, (got, arg)) in [fresh, fresh, FLOAT].iter().zip(args) {
             if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
                 known = ANY;
             }
@@ -137,8 +159,10 @@ impl Checker<'_, '_> {
             of: known,
             node: id,
         });
-        self.soon(Later::Lerped { of: known });
-        known
+        match lifts {
+            true => self.per_texel(known, &whole, id),
+            false => known,
+        }
     }
 
     /// The types that a value of this one holds, where it is a record or an enum.

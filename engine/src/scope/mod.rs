@@ -14,7 +14,8 @@
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
-//! - [`gpu`]: what computes on the GPU (`66-gpu`);
+//! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
+//! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
 //! - [`matching`]: `match`, its patterns (`58-match`) and `xfade` (`63-transitions`);
@@ -61,12 +62,12 @@ mod raster;
 pub(crate) mod rates;
 mod record;
 mod renew;
-mod shown;
 mod sign;
 mod small;
 mod source;
 mod state;
 mod stored;
+mod texel;
 mod time;
 mod unknown;
 
@@ -91,20 +92,18 @@ use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
-use gpu::GpuBody;
-pub(crate) use gpu::makes_a_collection;
 use purity::Site;
-use shown::Shown;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
-pub(crate) use shown::{Dimensions, Texel};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
+pub(crate) use texel::{Dimensions, Holder};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
 /// small letter (`leaf::initial`).
@@ -180,6 +179,17 @@ pub(crate) const KERN_FORMS: [&str; 30] = [
     "repeat",
     "together",
 ];
+
+/// What is like a hole, as far as something is known of it all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hole {
+    Anything,
+    /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
+    Builder,
+    /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
+    /// of it is one of some type.
+    Defop,
+}
 
 /// What a node is for the checker and the tick.
 #[derive(Clone, Debug, Default)]
@@ -264,12 +274,7 @@ pub(crate) enum Role {
     /// checker looks at these parts of it (FIND-09, FIND-10).
     Apart(Vec<usize>),
     /// A name that is like a hole, or a call of one, or `_`: the checker looks at these arguments.
-    Hole {
-        args: Vec<usize>,
-        /// Whether it is the name of a `defop` that is not written as it must be: nothing says what type it
-        /// has, but each use of it is one of some type.
-        is_a_defop: bool,
-    },
+    Hole { args: Vec<usize>, of: Hole },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
     /// A `send` with its value (PORT-13).
@@ -279,8 +284,6 @@ pub(crate) enum Role {
     /// A reader of a port (PORT-13): this one of [`Outside::reads`]; for an input the leaf of its
     /// name, the expression of its binding.
     Read(usize),
-    /// `(count e)` over the events that `e` gives.
-    Count(usize),
     /// A declaration on the top level that the engine reads: for a Control this one of
     /// [`Sources::controls`](crate::source::Sources).
     Source(Option<usize>),
@@ -410,6 +413,8 @@ pub(crate) enum Role {
     SizeOf(usize),
     /// `(generate size delegate)`: a raster of this size, each texel from its place (RASTER-09).
     Generate { size: usize, delegate: usize },
+    /// `(fill size value)`: a raster of this size, each texel of which is the value (RASTER-89).
+    Fill { size: usize, value: usize },
     /// `(select c a b)`: for each texel that of `a` where `c` holds, else that of `b` (RASTER-35).
     Select([usize; 3]),
     /// `(texel r place)` and `(sample r place)`: what is read of a raster at a place (RASTER-42 to
@@ -430,11 +435,13 @@ pub(crate) enum Given {
     Unit,
     /// What this operation gives whatever its arguments are (TYPE-30).
     Of(Operation),
-    /// A pool of this type, which is written there.
+    /// A pool of this type, which is written there. Where its options cannot be told apart, one may say that
+    /// it lies on the CPU.
     Pool {
         of: Declared,
         written: Option<usize>,
         on_the_gpu: bool,
+        is_read: bool,
     },
     /// Nobody knows.
     Hole,
@@ -463,6 +470,7 @@ impl Role {
                 | Role::Sides(_)
                 | Role::SizeOf(_)
                 | Role::Generate { .. }
+                | Role::Fill { .. }
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Vector { .. }
@@ -594,8 +602,9 @@ pub(crate) struct Scoped {
     pub(crate) bare_names: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
-    /// The names that are like holes (FIND-12).
-    holes: HashSet<String>,
+    /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
+    /// output, of a port or of a case in a pattern is none.
+    holes: HashSet<usize>,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -611,6 +620,8 @@ pub(crate) struct Scoped {
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
     defaults: HashSet<usize>,
+    /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
+    pub(crate) texels: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -631,11 +642,9 @@ pub(crate) struct Scoped {
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
     pub(crate) delegates: HashSet<usize>,
-    /// The bodies that compute on the GPU, and those their calls reach.
-    pub(crate) gpu_bodies: Vec<GpuBody>,
-    /// Where something goes to the GPU: what stands as the delegate in a `generate`, the body of a `for-each`
-    /// and each call that lifts an operator.
-    pub(crate) goes_to_the_gpu: HashSet<usize>,
+    /// For each node whether it stands in a body that is written to compute on the GPU; empty where there is
+    /// none.
+    in_written_bodies: Vec<bool>,
     /// Each `prev` that looks back at a name that no form of the program binds: its cell belongs to nothing
     /// here.
     pub(crate) unbound: HashSet<usize>,
@@ -651,11 +660,6 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
-    /// What the text shows of its rasters.
-    shown: Shown,
-    /// For each node the kinds a collection there can have, before the types are known; empty where no
-    /// pool lies on the GPU.
-    pub(crate) kinds: Vec<Kinds>,
 }
 
 impl Scoped {
@@ -724,10 +728,15 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        let is_a_hole = |name: &str| self.holes.contains(name.split('.').next().unwrap_or(""));
-        (node..self.ends[node]).any(|k| match tree.leaf(k) {
-            Some(name) => is_a_hole(name),
-            None => matches!(self.roles[k], Role::Apart(_)),
+        (node..self.ends[node]).any(|k| match self.roles[k] {
+            Role::Apart(_) => tree.leaf(k).is_none(),
+            // E-ZUSTAND-02.
+            Role::Prev {
+                start: None,
+                delay: None,
+                ..
+            } => true,
+            _ => self.holes.contains(&k),
         })
     }
 
@@ -966,6 +975,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
                 return self.meant(node, meaning, children, context);
             }
+            // Such a head is no name, also where an island elsewhere is called that.
+            self.meant.remove(&children[0]);
             if module::is_prefixed(head) {
                 return self.apart(node, &[], context);
             }
@@ -999,9 +1010,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "pulse-every" => self.pulse_call(node, children, context),
             "entered?" => self.entered_call(node, children, context),
             "do" => self.do_form(node, children, context),
-            "rel" | "vox" | "pixels" | "size-of" | "generate" | "select" | "texel" | "sample" => {
-                self.raster_form(node, head, children, context);
-            }
+            "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
+            | "sample" => self.raster_form(node, head, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);
@@ -1020,9 +1030,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) => self.hole(node, part::LIBRARY),
             _ if self.is_timed(node, head) || self.is_made(node, head) => {
-                self.children(node, &children[1..], context);
-            }
-            "count" if self.counts_events(node, children) => {
                 self.children(node, &children[1..], context);
             }
             _ if collections::is_of_collections(head) => {
@@ -1132,6 +1139,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_circle: Vec::new(),
                 findings: Vec::new(),
                 of_types: Vec::new(),
+                texels: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
@@ -1156,8 +1164,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
-                gpu_bodies: Vec::new(),
-                goes_to_the_gpu: HashSet::new(),
+                in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
                 unbound: HashSet::new(),
@@ -1165,8 +1172,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
-                shown: Shown::default(),
-                kinds: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1192,6 +1197,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.gather_definitions(unmet);
         self.outside();
         self.define();
+        self.types_of_ports();
         let tree = self.tree;
         let tops = tree.tops().iter().chain(tree.values()).rev();
         self.steps = tops
@@ -1204,6 +1210,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
         self.names_of_definitions();
+        self.types_of_texels();
         self.circles();
         self.purity();
         self.own_signs();

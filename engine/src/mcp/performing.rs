@@ -8,7 +8,7 @@ use std::thread::JoinHandle;
 use super::request::Given;
 use super::{in_brief, named};
 use crate::Size;
-use crate::command::{Performance, Told, perform};
+use crate::command::{Keep, Opened, Performance, Told, computes, perform};
 use crate::files::Record;
 use crate::json::Json;
 use crate::picture::Picture;
@@ -77,7 +77,12 @@ pub(super) struct Performing {
 }
 
 impl Performing {
-    pub(super) fn begin(project: Project, size: Size, mut record: Option<Record>) -> Performing {
+    pub(super) fn begin(
+        project: Project,
+        size: Size,
+        mut device: Option<Opened>,
+        mut record: Option<Record>,
+    ) -> Performing {
         let (send, lines) = channel();
         let shared = Arc::new(Shared::default());
         let ending = Ending(Arc::clone(&shared));
@@ -116,7 +121,9 @@ impl Performing {
                     false => Ok(()),
                 }
             };
-            let ended = perform(&project, &performance, in_brief, Some(&mut keep), &mut hear);
+            let device = computes(&mut device);
+            let keep = Some(&mut keep as Keep<'_>);
+            let ended = perform(&project, &performance, device, in_brief, keep, &mut hear);
             shared.change(|known| {
                 let ended = if known.is_to_end { Ok(()) } else { ended };
                 known.ended = Some(ended);
@@ -208,7 +215,7 @@ mod tests {
             text: "1".to_string(),
         };
         let project = Project::new(file, Vec::new()).unwrap();
-        let performing = Performing::begin(project, Size::Unknown, None);
+        let performing = Performing::begin(project, Size::Unknown, None, None);
         performing.begun();
         assert!(performing.goes_on());
         let shared = Arc::clone(&performing.shared);

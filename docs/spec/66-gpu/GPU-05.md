@@ -6,7 +6,7 @@ status: decided
 source: "W7 Regel 1"
 decisions:
   - "[[ADR-0058]]"
-implementation: "gpu_bodies mit pool_bodies in [[66-gpu]], raster_bodies in [[67-rasters]] und den GPU-Slots von `draw` und `draw-strokes` ([[DRAW-31]]); :gpu am defop hält am Kasten options ([[GPU-21]])."
+implementation: "gpu_bodies mit pool_bodies in [[66-gpu]], den Delegates von `generate` in [[67-rasters]] und den GPU-Slots von `draw` und `draw-strokes` ([[DRAW-31]]); :gpu am defop hält am Kasten options ([[GPU-21]])."
 ---
 # GPU-05 Die GPU-Körper
 

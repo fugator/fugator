@@ -12,15 +12,14 @@ implementation: "lifted_condition in [[GPU-30]]."
 
 > Kein Lifting für `if` und `match`; pro Pixel wählt `select`.
 
-Der Satz aus E9 Regel 8, wörtlich ([[ADR-0058]], Z1.29). `if` über ein Raster ist die Zeile `E-LIFT-01` von 9.2 ([[GPU-30]]); pro Texel wählt `select` ([[RASTER-35]]):
+Der Satz aus E9 Regel 8, wörtlich ([[ADR-0058]], Z1.29). `if` über ein Raster ist die Zeile `E-LIFT-01` von 9.2 ([[GPU-30]]); pro Texel wählt `select` ([[RASTER-35]]). Das Raster `a` neben `0.0` in den Zweigen des `if` ist dazu `E-TYP-09` ([[TYPE-04]], [[RASTER-92]]):
 
-```pycon
->>> facts = gather(read('(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]\n  (if (< 2.5 a) a 0.0))'))
->>> [(f.code, f.line) for f in RULES['GPU-30'](facts)], typing(facts).found, facts.undetermined
-([('E-LIFT-01', 2)], {}, ['raster-signatures: die Zweige des if in Zeile 2: ein Raster neben einem Wert, dessen Typ dazu der Prüfer nicht sieht'])
+```fuga finding=E-LIFT-01@2,E-TYP-09@2 size=2x2
+(let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]
+  (if (< 2.5 a) a 0.0))
 ```
 
-Das Modell meldet `E-LIFT-01` in Zeile 2. Ob das Raster `a` neben `0.0` in den Zweigen des `if` dazu ein Fehler ist ([[TYPE-04]]), sagen die Typen der Raster, die der Prüfer nicht kennt, und dort hält es an (Kasten `raster-signatures` in [[67-rasters]]); ein Beispiel der Sprache kann nicht beides zugleich erwarten, darum hier der Prüfer selbst mit der Regel aus [[GPU-30]].
+Mit `select` rechnet es jeden Texel für sich:
 
 ```fuga clean value=2x2[0.0;0.0|3.0;4.0] size=2x2
 (let [a (generate (rel 1.0) (fn [p] (+ (* 2.0 p.uv.x) (- (* 4.0 p.uv.y) 0.5))))]

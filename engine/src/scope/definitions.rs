@@ -25,6 +25,9 @@ pub(super) enum Meaning {
     /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
     /// the first of the name, where it is written as one.
     Hole(Option<usize>),
+    /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
+    /// in it (INCR-20).
+    Unbuilt,
     /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -139,24 +142,19 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The names that are like holes: of a definition that is not written as one or does not stand on the
-    /// top level, and of two definitions (TYPE-33). A definition where the checker does not look counts only
-    /// where its name means it.
+    /// top level, and of two definitions (TYPE-33). None of a definition where the checker does not look: a
+    /// value or a call that names it has no type ([`Walk::give_meanings`]), and that is all.
     fn names_like_holes(&self, unmet: &HashSet<usize>) -> HashSet<&'a str> {
         let mut holes = HashSet::new();
         let mut places: HashMap<&'a str, usize> = HashMap::new();
-        let mut first: HashSet<(&'a str, bool)> = HashSet::new();
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
-            let is_first = first.insert((text, of.sort == Sort::Operator));
-            let is_met = !unmet.contains(&of.node);
-            let is_read = of.node == of.top && self.is_well_written(of);
-            // Only a value or a call finds one that is not met: the name of a `defop` or of a record.
-            let is_meant = is_first && matches!(of.sort, Sort::Operator | Sort::Record);
-            if !is_read && (is_met || is_meant) && self.is_a_hole_unread(of) {
-                holes.insert(text);
-            }
-            if !is_met {
+            if unmet.contains(&of.node) {
                 continue;
+            }
+            let is_read = of.node == of.top && self.is_well_written(of);
+            if !is_read && self.is_a_hole_unread(of) {
+                holes.insert(text);
             }
             let mut names = vec![text];
             if is_read {
@@ -231,9 +229,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             meanings.entry(name).or_insert(meaning);
         }
-        let hole_or = |name, meaning| match holes.contains(name) {
-            true => Meaning::Hole(None),
-            false => meaning,
+        let built = |name, builder| match holes.contains(name) {
+            true => Meaning::Unbuilt,
+            false => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
         let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
@@ -243,14 +241,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let name = self.leaf(of.name).expect("a name");
             let meaning = match types.get(&of.node) {
-                Some(&of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
-                None => Meaning::Hole(None),
+                Some(&of) => built(name, Builder { of, case: None }),
+                None => Meaning::Unbuilt,
             };
             meanings.entry(name).or_insert(meaning);
         }
         for (&name, &(of, number)) in &self.definitions.cases {
             let case = Some(number);
-            let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
+            let meaning = built(name, Builder { of, case });
             meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
@@ -259,7 +257,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let name = self.out.interfaces[interface].name_of(number);
             let name = self.leaf(name).expect("a name");
-            let meaning = hole_or(name, Meaning::Operator(k));
+            let meaning = match holes.contains(name) {
+                true => Meaning::Hole(None),
+                false => Meaning::Operator(k),
+            };
             meanings.entry(name).or_insert(meaning);
         }
         self.definitions.meanings = meanings;
@@ -289,12 +290,6 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
     /// definition (FIND-07).
     pub(super) fn names_of_definitions(&mut self) {
-        self.out.holes = self
-            .definitions
-            .holes
-            .iter()
-            .map(|name| name.to_string())
-            .collect();
         let mut operators: Vec<(&'a str, u32)> = Vec::new();
         let mut methods: Vec<(&'a str, u32)> = Vec::new();
         let (mut types, mut interfaces) = (Vec::new(), Vec::new());
@@ -415,7 +410,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_)) => {
+            Some(Meaning::Hole(_) | Meaning::Unbuilt) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

@@ -14,9 +14,8 @@
 //!
 //! - [`UNREACHED`]: a module behind the first line `;; ---` without a `(module …)`: ADR-0075 does not
 //!   allow such a block.
-//! - [`BRACKETS`]: two brackets where names of modules stand: whether they are the same name, which MOD-23 and
-//!   MOD-41 would have to know, no rule says.
-//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
+//! - [`part::FAULT`]: where the model does what a rule of the modules contradicts, also at two brackets of the
+//!   same tree where names of modules stand: it takes them for one name, although a bracket is none.
 
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -30,9 +29,6 @@ use crate::{Finding, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
-
-/// The reason to stop at two brackets where names of modules stand.
-const BRACKETS: &str = "brackets as names of modules";
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -83,7 +79,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      nothing output port control fired? Control Trigger Pen list range count append filter fold \
      iterate iterate-until iterate-all any all sum mean min-of max-of bounded pool event-id \
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
-     Moved readback generate pixels size-of rel vox select texel sample camera curve over mesh \
+     Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba Result";
 
 /// The interfaces that decided text gives the library.
@@ -405,6 +401,16 @@ pub(crate) fn is_a_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|of| of.0 == name)
 }
 
+/// What the tree of a bracket holds, in the order of the text, whatever stands between its leaves.
+fn parts_of(bracket: &str) -> Vec<String> {
+    let tree = read::read(bracket).expect("it stands in a text that is read");
+    let of = |node: &read::Node<'_>| match &node.item {
+        Item::Leaf(leaf) => leaf.to_string(),
+        Item::Seq { bracket, children } => format!("{bracket:?} {}", children.len()),
+    };
+    tree.nodes().iter().map(of).collect()
+}
+
 /// Reads the modules of a text (MOD-33). The last `values` forms are those of a script, which belong
 /// to the root.
 pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written, &'static str> {
@@ -418,8 +424,10 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let used = block.iter().flat_map(|m| &m.uses);
     let used = used.flat_map(|used| used.modules.iter().copied());
     let names = block.iter().filter_map(|m| m.name).chain(used);
-    if names.filter(|name| name.starts_with(['(', '['])).count() > 1 {
-        return Err(BRACKETS);
+    let brackets = names.filter(|name| name.starts_with(['(', '[', '{']));
+    let mut trees = HashSet::new();
+    if !brackets.map(parts_of).all(|parts| trees.insert(parts)) {
+        return Err(part::FAULT);
     }
     let program = reached(&block);
     let many = program.len() > 1;
@@ -849,16 +857,17 @@ impl<'t, 'a> View<'t, 'a> {
                 !is_prefixed(of.name) && is_prefixed(&in_program(m, of.name, of.sort, many))
             };
             // It leaves the words of a port called `module` or `use` as they are, as if that were the
-            // form (MOD-21).
-            let taken_for_a_form = |&form: &usize| {
-                self.tree.head(form) == Some("defisland")
-                    && self
-                        .entries(self.tree.children(form))
-                        .iter()
-                        .any(|&entry| matches!(self.tree.head(entry), Some("module" | "use")))
+            // form (MOD-21), also a word with a prefix (MOD-23).
+            let taken_for_a_form = |&entry: &usize| {
+                let mut words = entry..self.tree.end(entry);
+                matches!(self.tree.head(entry), Some("module" | "use"))
+                    && (many || words.any(|k| self.tree.leaf(k).is_some_and(is_prefixed)))
             };
+            let islands = m.forms.iter().copied();
+            let islands = islands.filter(|&form| self.tree.head(form) == Some("defisland"));
+            let mut ports = islands.flat_map(|form| self.entries(self.tree.children(form)));
             if m.carried.iter().any(taken_for_a_prefix)
-                || many && m.forms.iter().any(taken_for_a_form)
+                || ports.any(|entry| taken_for_a_form(&entry))
             {
                 unstated = Some(part::FAULT);
             }

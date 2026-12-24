@@ -14,8 +14,8 @@
 use std::rc::Rc;
 
 use super::held::{Held, What, number_of};
-use super::kernel::{Builder, STEPS};
-use super::loops;
+use super::kernel::{Builder, NO_KERNEL, STEPS};
+use super::{Walk, loops};
 use crate::check::FromOutside;
 use crate::column::{Data, Extent, Lists, Names, Raster};
 use crate::identity::Id;
@@ -66,6 +66,55 @@ pub(super) enum Shape {
     Case(Rc<Names>, usize, Vec<(usize, Vec<Shape>)>),
 }
 
+impl Shape {
+    /// One of the rasters it is made of, which all have one size; none where it is made of nothing.
+    pub(super) fn first(&self) -> Option<usize> {
+        match self {
+            Shape::Value(raster) | Shape::Keyword(raster) | Shape::Case(_, raster, _) => {
+                Some(*raster)
+            }
+            Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
+        }
+    }
+
+    /// Whether a texel is a colour or holds one.
+    pub(super) fn has_a_colour(&self) -> bool {
+        match self {
+            Shape::Value(_) | Shape::Keyword(_) | Shape::Case(..) => false,
+            Shape::Record(names, fields) => {
+                *names == Vector::COLOR.names() || fields.iter().any(Shape::has_a_colour)
+            }
+        }
+    }
+}
+
+/// A raster from outside, and of which others it is made for a kernel, that has only numbers and `Bool`: of
+/// one for each part of a texel.
+pub(super) struct Image {
+    pub(super) raster: Raster,
+    pub(super) shape: Rc<Shape>,
+}
+
+impl Walk<'_, '_, '_> {
+    /// The number of a stranger: they come behind the nodes of the text.
+    fn stranger(&self, word: &Rc<str>) -> usize {
+        let mut strangers = self.strangers.borrow_mut();
+        let known = strangers.iter().position(|stranger| stranger == word);
+        let place = known.unwrap_or_else(|| {
+            strangers.push(Rc::clone(word));
+            strangers.len() - 1
+        });
+        self.tree.nodes().len() + place
+    }
+
+    /// The strangers that are known by now, each with its number.
+    pub(super) fn strangers(&self) -> Vec<(usize, Rc<str>)> {
+        let strangers = self.strangers.borrow();
+        let first = self.tree.nodes().len();
+        (first..).zip(strangers.iter().cloned()).collect()
+    }
+}
+
 impl<'t> Builder<'_, 't, '_, '_> {
     /// What this lane of a column outside the delegate gives, which is of this type.
     pub(super) fn held_outside(
@@ -81,7 +130,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         Ok(match data {
             Data::Function(functions) => What::Function(self.walk.outside(functions[lane])?).into(),
-            Data::Raster(rasters) => What::Raster(self.raster(rasters[lane].clone())).into(),
+            Data::Raster(rasters) => What::Raster(self.image(rasters[lane].clone())?).into(),
             Data::List(lists) => match self.list_outside(lists, None, lane, of)? {
                 Some(list) => list,
                 None => What::Other.into(),
@@ -132,18 +181,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Float(values) => Scalar::Float(values[lane]),
             Data::Bool(values) => Scalar::Bool(values[lane]),
             // By the place where it stands first in the text: two are equal where that is the same
-            // one. One that stands there no more, since a swap, comes behind the text.
+            // one. A stranger comes behind the text.
             Data::Keyword(words) => {
                 let word = &words[lane];
                 let first = self.keywords().find(|(_, text)| **text == **word);
-                let number = first.map(|(place, _)| place).unwrap_or_else(|| {
-                    let known = self.strangers.iter().position(|stranger| stranger == word);
-                    self.walk.tree.nodes().len()
-                        + known.unwrap_or_else(|| {
-                            self.strangers.push(Rc::clone(word));
-                            self.strangers.len() - 1
-                        })
-                });
+                let number = first.map(|(place, _)| place);
+                let number = number.unwrap_or_else(|| self.walk.stranger(word));
                 return Some((What::Keyword, number_of(number)));
             }
             _ => return None,
@@ -233,11 +276,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             Data::Case(_) => {
                 let cases = data.cases().expect("it is an enum");
-                let numbers = cases.iter().map(|&case| match number_of(case) {
-                    Scalar::Int(case) => case,
-                    _ => unreachable!("the number of a case is an Int"),
-                });
-                let numbers = self.row(Data::Int(numbers.collect()))?;
+                let numbers = self.row(numbers_of(cases))?;
                 let mut payloads = Vec::new();
                 for (number, payload, types) in self.payloads_of(data, cases, of)? {
                     match self.shapes_of(&payload, types)? {
@@ -264,6 +303,38 @@ impl<'t> Builder<'_, 't, '_, '_> {
         shapes.transpose()
     }
 
+    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
+        let shape = Rc::new(self.shape_of_a_raster(&raster)?);
+        self.images.push(Image { raster, shape });
+        Ok(self.images.len() - 1)
+    }
+
+    fn shape_of_a_raster(&mut self, raster: &Raster) -> Result<Shape, &'static str> {
+        self.more_parts(1)?;
+        Ok(match raster.texels() {
+            Data::Int(_) | Data::Float(_) | Data::Bool(_) => {
+                Shape::Value(self.raster(raster.clone()))
+            }
+            Data::Record(of) => {
+                let fields = 0..raster.texels().fields().len();
+                let fields = fields.map(|k| self.shape_of_a_raster(&raster.part(k)));
+                Shape::Record(Rc::clone(of.names()), fields.collect::<Result<_, _>>()?)
+            }
+            texels => {
+                let (names, cases) = texels
+                    .names_of_cases()
+                    .zip(texels.cases())
+                    .ok_or(NO_KERNEL)?;
+                let numbers = numbers_of(cases);
+                let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
+                // Those of a texel have no payload (RASTER-90).
+                let every = (0..names.parts.len()).map(|case| (case, Vec::new()));
+                Shape::Case(Rc::clone(names), numbers, every.collect())
+            }
+        })
+    }
+
     /// The raster of one row with these texels.
     pub(super) fn row(&mut self, texels: Data) -> Result<usize, &'static str> {
         let sides = [u32::try_from(texels.len()).map_err(|_| STEPS)?, 1];
@@ -273,7 +344,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The element of this shape at this place, which a list has or not.
     pub(super) fn element_at(&mut self, of: &Shape, place: usize) -> Result<Held, &'static str> {
         let row = self.push(Step::Literal(Scalar::Int(0)))?;
-        self.read_by(of, &|raster| in_a_row(raster, place, row))
+        self.read_by(of, &mut |builder, raster| {
+            builder.push(in_a_row(raster, place, row))
+        })
     }
 
     /// The number that stands at this place in a raster of one row.
@@ -284,28 +357,31 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The element of this shape at the place of the texel.
     pub(super) fn at_the_place(&mut self, of: &Shape) -> Result<Held, &'static str> {
-        self.read_by(of, &Step::Texel)
+        self.read_by(of, &mut |builder, raster| builder.push(Step::Texel(raster)))
     }
 
-    /// The element of this shape whose parts these steps read of the rasters.
-    fn read_by(&mut self, of: &Shape, step: &dyn Fn(usize) -> Step) -> Result<Held, &'static str> {
-        let mut read = |raster: usize| self.push(step(raster));
+    /// The value of this shape whose parts these steps read, each of its raster.
+    pub(super) fn read_by(
+        &mut self,
+        of: &Shape,
+        read: &mut dyn FnMut(&mut Self, usize) -> Result<usize, &'static str>,
+    ) -> Result<Held, &'static str> {
         match of {
-            Shape::Value(raster) => read(*raster).map(Held::of_step),
+            Shape::Value(raster) => read(self, *raster).map(Held::of_step),
             Shape::Keyword(raster) => Ok(Held {
                 what: What::Keyword,
-                step: Some(read(*raster)?),
+                step: Some(read(self, *raster)?),
             }),
             Shape::Record(names, fields) => {
-                let fields = fields.iter().map(|field| self.read_by(field, step));
+                let fields = fields.iter().map(|field| self.read_by(field, read));
                 let fields = fields.collect::<Result<_, _>>()?;
                 self.record(Rc::clone(names), fields)
             }
             Shape::Case(names, number, payloads) => {
-                let number = read(*number)?;
+                let number = read(self, *number)?;
                 let mut held = Vec::new();
                 for (case, payload) in payloads {
-                    let parts = payload.iter().map(|part| self.read_by(part, step));
+                    let parts = payload.iter().map(|part| self.read_by(part, read));
                     held.push((*case, parts.collect::<Result<_, _>>()?));
                 }
                 self.case(names, number, held)
@@ -390,7 +466,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// Any value of this type, for a place where no one reads it, as a column of one lane. None for a
     /// function, and where the type holds itself.
-    fn anything(&mut self, of: &Declared, depth: usize) -> Result<Option<Data>, &'static str> {
+    pub(super) fn anything(
+        &mut self,
+        of: &Declared,
+        depth: usize,
+    ) -> Result<Option<Data>, &'static str> {
         // Asked before the value is there: types of types multiply.
         self.more_parts(1)?;
         if depth > DEEPEST {
@@ -408,7 +488,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
-                match word.or_else(|| self.strangers.first().cloned()) {
+                match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {
                     Some(word) => Data::Keyword(vec![word]),
                     None => return Ok(None),
                 }
@@ -440,6 +520,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             &Declared::Vector(of) => any_vector(of),
             Declared::Function(_)
             | Declared::Events(_)
+            | Declared::Raster(..)
             | Declared::Variable(_)
             | Declared::Untyped => return Ok(None),
         }))
@@ -489,6 +570,15 @@ impl Builder<'_, '_, '_, '_> {
         let each: Option<Result<Vec<Data>, _>> = each.collect();
         each.transpose()
     }
+}
+
+/// The numbers of these cases, as a kernel holds them.
+fn numbers_of(cases: &[usize]) -> Data {
+    let numbers = cases.iter().map(|&case| match number_of(case) {
+        Scalar::Int(case) => case,
+        _ => unreachable!("the number of a case is an Int"),
+    });
+    Data::Int(numbers.collect())
 }
 
 fn in_a_row(raster: usize, place: usize, row: usize) -> Step {

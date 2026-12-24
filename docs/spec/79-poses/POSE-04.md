@@ -10,7 +10,7 @@ decisions:
 
 > Hat die Achse die Länge 0, ist `(turn achse w)` die `Quat` (1, 0, 0, 0).
 
-Satz N4 ([[ADR-0105]], P4). Die Drehung um nichts, wie eine Richtung der Länge 0 bei [[DRAW-82]] (0, 0, 0) ist; hier braucht `turn` weder `sin` noch `cos`, und das Modell hält nicht an. Die Länge ist die von `length` ([[LIB-37]]), in binary32 gerechnet: Eine Achse, deren Quadrat zu 0 rundet, hat die Länge 0.
+Satz N4 ([[ADR-0105]], P4). Die Drehung um nichts, wie eine Richtung der Länge 0 bei [[DRAW-82]] (0, 0, 0) ist; hier braucht `turn` weder `sin` noch `cos`. Die Länge ist die von `length` ([[LIB-37]]), in binary32 gerechnet: Eine Achse, deren Quadrat zu 0 rundet, hat die Länge 0.
 
 ```pycon
 >>> first_value('(turn (vec3 0.0 0.0 0.0) 1.0)')
@@ -25,8 +25,8 @@ Satz N4 ([[ADR-0105]], P4). Die Drehung um nichts, wie eine Richtung der Länge 
 
 Eine kurze Achse ist eine Achse:
 
-```fuga clean open=NR-77
-(turn (vec3 0.0 0.0 0.001) 1.0)
+```fuga clean value=0.8775825500488281
+(let [q (turn (vec3 0.0 0.0 0.001) 1.0)] q.w)
 ```
 
 ## Modell

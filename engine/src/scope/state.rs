@@ -13,6 +13,13 @@ use crate::read::Item;
 /// model does not know (`60-islands`).
 const TIME_VALUES: &str = "time-values";
 
+/// A name of the program that a `prev` can look back at.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Named<'a> {
+    Binding(usize),
+    Definition(&'a str),
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(prev e start)` (PREV-01). With more than these, it is a rewrite (`40-state`).
     pub(super) fn state_form(&mut self, node: usize, children: &[usize], context: Context) {
@@ -95,21 +102,38 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// W-HINWEIS-02 at each `prev` whose start value is written in another way than that of the first one that
-    /// looks back at the same name (PREV-04, PREV-14).
+    /// looks back at the same name (PREV-04, PREV-14), which may be that of a definition.
     pub(super) fn start_values(&mut self) {
-        let mut first: HashMap<usize, usize> = HashMap::new();
+        let mut first: HashMap<Named<'a>, usize> = HashMap::new();
         for node in 0..self.out.roles.len() {
-            if let Role::Prev {
-                target: Target::Name(used),
+            let Role::Prev {
+                target,
                 start: Some(start),
                 delay: None,
             } = self.out.roles[node]
-            {
-                let earlier = *first.entry(self.out.uses[used].binding).or_insert(start);
-                if !self.is_written_alike(earlier, start) {
-                    self.found("W-HINWEIS-02", self.line(node));
-                }
+            else {
+                continue;
+            };
+            let Some(named) = self.named(target) else {
+                continue;
+            };
+            let earlier = *first.entry(named).or_insert(start);
+            if !self.is_written_alike(earlier, start) {
+                self.found("W-HINWEIS-02", self.line(node));
             }
+        }
+    }
+
+    /// The name that a `prev` looks back at, where the program binds or defines it.
+    fn named(&self, target: Target) -> Option<Named<'a>> {
+        match target {
+            Target::Name(used) => Some(Named::Binding(self.out.uses[used].binding)),
+            Target::Unsaid(leaf) => {
+                let name = self.leaf(leaf).and_then(name_before)?;
+                let is_defined = self.definitions.meanings.contains_key(name);
+                is_defined.then_some(Named::Definition(name))
+            }
+            Target::Expression(_) => None,
         }
     }
 

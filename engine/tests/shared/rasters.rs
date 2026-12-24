@@ -118,7 +118,7 @@ const BODIES: &[&str] = &[
     "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
     "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
     "(length (- p.uvw 0.5))",
-    "(let [q (max p.uvw p.uvw.x)] (- q.y (* q.z h)))",
+    "(let [q (max (vec3 0.25 0.6 -1.0) p.uvw.x)] (- q.y (* q.z h)))",
     "(let [q (clamp (* 2.0 p.uvw) (vec3 h) (vec3 1.0))] (- q.x (* q.y 0.5)))",
     "(distance (vec2 p.uvw.x h) (vec2 p.uvw.y 0.1))",
     "(let [q (normalize (- p.uvw (vec3 -1.0 h 2.0)))] (- q.x (* q.y q.z)))",
@@ -136,6 +136,10 @@ const BODIES: &[&str] = &[
     "(= (rgb p.uvw.x 1.0 h) (rgba p.uvw.x 1.0 h (if (< p.uvw.y 0.5) 1.0 0.5)))",
     "(let [f (fn [c i] (+ c (* 0.25 (rgb p.uvw.x (float i) h)))) q (fold (rgb h 0.0 0.0) (range 3) f)] \
      (- q.r (* q.g q.a)))",
+    // They as salts, and vectors of random numbers.
+    "(hash p.px p.uvw.y)",
+    "(hash-float (rgb p.uvw.x h 0.2) (* p.uvw 2.0))",
+    "(let [q (random2 p.px.x) w (random3 p.px count)] (- (+ q.x w.z) (* q.y w.x)))",
 ];
 
 /// Rasters that the bodies of [`READING`] read, of sizes of their own.
@@ -256,6 +260,8 @@ const WHOLE: &[&str] = &[
     // A cell that holds no number: its start value is computed in the first tick only.
     "(let [k :a t (+ (prev t 0) 1) z (if (< t 2) 1.0 0.0) f (fn [x y] y)] (generate (vox 1 1 1) \
      (fn [p] (f (prev k (reset-when (< (/ p.uvw.x z) 1.0) :c)) 1.0))))",
+    "(defrecord P (a Float) (at Vec2)) (let [t (+ (prev t 0) 1) q (P :a 0.3 :at (vec2 (float t) 1.0))] \
+     (generate (vox 3 1 1) (fn [p] (+ (* (prev q.a 2.0) p.uvw.x) (prev q.at.x 0.5)))))",
     // Fields of a record, a name that a pattern binds, and an operator for any type.
     "(defrecord P (a Float) (b Int)) (let [q (P :a 0.3 :b 3)] (generate (vox 3 1 1) \
      (fn [p] (if (< p.px.x q.b) (* q.a p.uvw.x) q.a))))",
@@ -317,6 +323,11 @@ const WHOLE: &[&str] = &[
     "(generate (vox 3 1 1) (fn [p] (if (= now now) p.px.x 2)))",
     "(generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x (seconds now)) (seconds (+ now tick-dt)))))",
     "(defop f [(x Int)] -> Int (if (= now now) x 1)) (f (generate (vox 2 1 1) (fn [p] p.px.x)))",
+    // A loop whose value so far begins as an operator over a vector that a texel reads, and goes on as another.
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
+     (let [v (iterate (- (texel r p.px)) 2 (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
+    "(let [r (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x 2.0)))] (generate (vox 3 1 1) (fn [p] \
+     (let [v (fold (* (texel r p.px) 0.3) (range 2) (fn [a i] (vec2 0.5 p.uvw.x)))] (- v.x v.y)))))",
     // Rasters in cells, in lists and as the value so far outside a delegate; a `readback` (GPU-51).
     "(let [start (generate (vox 3 2 1) (fn [p] p.px.y)) img (generate (vox 3 2 1) (fn [p] \
      (+ (* 3 (texel (prev img start) p.px)) p.px.x)))] img)",
@@ -337,6 +348,101 @@ const WHOLE: &[&str] = &[
      (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
     "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
      (select (< r w) (* r t) w)))",
+];
+
+/// What the bodies of [`HEARD`] read: ports of an island that sends in every tick, from its fifth one on
+/// and in every third; a Control and a trigger.
+const PORTS: &str =
+    "(defisland i :tick 60 :out [(o Float :init 0.5) (late Int :init 2) (e (Events Int))]
+  (let [u (+ (prev u 0) 1) a (if (< 4 u) (do (send u -> late) 1) 0)
+        b (if (= (mod u 3) 0) (do (send u -> e) 1) 0)]
+    (send (/ 1.0 (float u)) -> o)))
+(Control c :default 0.5)
+(Trigger go)
+";
+
+/// The script of such a program ([`fugator::Recording::of_block`]).
+const SCRIPT: &str = "
+;; @ 2 go
+;; @ 3 c 0.25
+;; @ 5 go
+;; @ 9 go
+;; @ 9 c 0.75";
+
+/// Bodies of a delegate that read random numbers and what comes from outside the island (RAND-04,
+/// PORT-04, PORT-05, SRC-20), each with its definitions; and calls that are lifted and read it.
+const HEARD: &[(&str, &str)] = &[
+    ("", "(random p.px.x)"),
+    ("", "(random p.px.x p.uvw.y (< p.px.y 1) :word)"),
+    (
+        "",
+        "(let [a (random p.px.x) b (random p.px.x 1)] (if (< a b) a (- b)))",
+    ),
+    ("", "(let [k (hash p.px.x p.px.y)] (* p.uvw.x (random k)))"),
+    (
+        "(defenum E (A) (B))",
+        "(random p.px.x (if (< p.px.y 1) (A) (B)))",
+    ),
+    (
+        "(defop wide [(k Int)] -> Float (- (random k) (* 2.0 (random k 1))))",
+        "(+ (wide p.px.x) (* 2.0 (wide p.px.y)))",
+    ),
+    (
+        "(defop one [(k Int)] -> Float (random k)) (defop two [(k Int)] -> Float (+ (one k) (one 1)))",
+        "(if (< (two p.px.x) 1.0) (two p.px.y) (one p.px.x))",
+    ),
+    ("", "(random p.px.x (port i late) (control c) (fired? go))"),
+    ("", "(port i o)"),
+    ("", "(+ (port i late) p.px.x)"),
+    ("", "(let [x (port i late :init (+ 1 2))] (* x p.px.x))"),
+    ("", "(* (- p.uvw.x (control c)) (port i o :init 0.125))"),
+    ("", "(if (fired? go) p.px.x 0)"),
+    ("", "(+ (count (port i e)) p.px.x)"),
+    ("", "(count (if (< p.px.x 1) (port i e) (port i e)))"),
+    ("", "(let [s (fn [k] (+ k (port i late)))] (s (s p.px.x)))"),
+    // Start values that no texel reads, or none once a message has come.
+    (
+        "",
+        "(if (< p.px.x 9) p.px.x (port i late :init (- p.px.x)))",
+    ),
+    (
+        "",
+        "(if (= (port i late) 2) p.px.x (port i late :init p.px.x))",
+    ),
+    (
+        "(defop low [(k Int)] -> Int (if (< k 3) (port i late) 4))",
+        "(+ p.px.x (port i late :init (low (port i late))))",
+    ),
+    (
+        "",
+        "(* p.uvw.x (if (< p.px.x 1) (port i o) (port i o :init (/ 1.0 (control c)))))",
+    ),
+];
+
+/// Programs that lift an operator which reads the same.
+const HEARD_LIFTED: &[&str] = &[
+    "(defop heard [(x Float)] -> Float (+ (* x (port i o)) (control c)))
+     (heard (generate (vox 3 2 1) (fn [p] p.uvw.x)))",
+    "(defop heard [(n Int)] -> Int (if (fired? go) (- n) (+ n (port i late :init 3))))
+     (heard (generate (vox 3 2 1) (fn [p] p.px.x)))",
+    "(defop wide [(k Int)] -> Float (random k (port i late)))
+     (let [r (generate (vox 3 2 1) (fn [p] p.px.x)) a (wide r) b (wide r)] (- a b))",
+];
+
+/// Programs whose Controls give no numbers, also one that has no value before its script sets it.
+const OF_CONTROLS: &[&str] = &[
+    "(Control w :default :red) (Control v)
+     (generate (vox 3 2 1) (fn [p] (if (= (control w) (control v :init :green)) p.uvw.x (hash-float (control w) :blue))))
+;; @ 4 w :blue
+;; @ 5 v :blue",
+    "(defenum E (A) (B Float Int)) (Control w :default (A)) (Control v)
+     (generate (vox 3 2 1) (fn [p] (+ (match (control w) ((A) p.uvw.x) ((B x n) x))
+       (match (control v :init (B 0.5 2)) ((A) p.uvw.x) ((B x n) (* x (float n)))))))
+;; @ 4 w (B 0.75 1)
+;; @ 5 v (A)",
+    "(defrecord R (x Float) (n Int)) (Control w)
+     (generate (vox 3 2 1) (fn [p] (let [r (control w :init (R :x 0.5 :n 2))] (+ r.x (* p.uvw.x (float r.n))))))
+;; @ 4 w (R :x 0.75 :n 1)",
 ];
 
 /// Rasters of one size, each with the body of its delegate: two of `Float`, one of `Int` and one of
@@ -409,15 +515,141 @@ const LIFTED_DEFOPS: &str =
   (let [y (scaled (twice x) :k 0.7)] (if up (if (< n 2) y (- x)) (first x y))))
 ";
 
+/// Types for texels that are no numbers (RASTER-08), and operators over them.
+const OTHER_DEFOPS: &str = "(defenum K (Ka) (Kb) (Kc)) (defrecord P (pos Vec2) (n Int))
+(defrecord Q (p P) (on Bool) (k K))
+(defop shift [(v Vec2) (x Float)] -> Vec2 (vec2 (+ v.x x) (* v.y x)))
+(defop len [(v Vec2)] -> Float (+ (* v.x v.x) (* v.y v.y)))
+(defop kind [(e K)] -> Float (match e ((Ka) 0.5) ((Kb) 1.5) ((Kc) -2.0)))
+(defop moved [(p P) (d Float)] -> P (with p :pos (vec2 (+ p.pos.x d) p.pos.y)))
+";
+
+/// Rasters of numbers and of those types, as in [`RASTERS`].
+const OTHERS: &[(&str, &str)] = &[
+    ("f", "(- (* p.uvw.x h) p.uvw.y)"),
+    ("i", "(- (+ p.px.x (* 3 p.px.y)) count)"),
+    ("m", "(< p.uvw.x (/ h 4.0))"),
+    ("v", "(vec2 (* p.uvw.x h) p.uvw.y)"),
+    ("w", "(vec2 p.uvw.y (- h p.uvw.x))"),
+    ("r", "(P :pos (vec2 p.uvw.x h) :n p.px.x)"),
+    (
+        "q",
+        "(Q :p (P :pos (vec2 p.uvw.x h) :n p.px.x) :on (< p.px.x 1) :k (if (< p.px.x count) (Ka) (Kb)))",
+    ),
+    (
+        "e",
+        "(if (< p.px.x 1) (Ka) (if (< p.px.x count) (Kb) (Kc)))",
+    ),
+    ("c", "(rgba p.uvw.x h 0.7 p.uvw.y)"),
+    ("g", "(rgb 40000.0 p.uvw.x h)"),
+];
+
+/// Expressions over those rasters: they compute texel by texel, or over all texels of one.
+const LIFTED_OTHERS: &[&str] = &[
+    "(+ v w)",
+    "(* 2.0 v w)",
+    "(- v)",
+    "(= e (Ka))",
+    "(= q.k e)",
+    // What a field path reads of each texel (RASTER-81).
+    "v.y",
+    "q.p.pos.x",
+    "(+ r.pos.x (float r.n))",
+    "(select q.on v.x w.y)",
+    "(select m v w)",
+    "(select m r (P :pos (vec2 0.0 h) :n 7))",
+    "(select m e (Kb))",
+    // Values that are put together.
+    "(vec2 f 1.0)",
+    "(vec3 v f)",
+    "(ivec2 i 2)",
+    "(shift v f)",
+    "(shift v 0.5)",
+    "(len (vec2 f f))",
+    "(kind e)",
+    "(moved r f)",
+    "(moved r 0.5)",
+    "(moved (P :pos (vec2 1.0 2.0) :n 1) f)",
+    // Random numbers for each texel (RAND-02).
+    "(random i)",
+    "(random i count :seed 3)",
+    "(random q.k i)",
+    "(hash e i)",
+    // Over all texels.
+    "(sum v)",
+    "(sum r.pos)",
+    "(sum r.n)",
+    // Colours, which a raster holds with fewer digits than a body (RASTER-50).
+    "(* c 0.3)",
+    "c.g",
+    "(rgb f h f)",
+    "(lerp c (fill (size-of f) (rgb h 0.1 1.0)) f)",
+    "(select m c (rgb 0.1 h 0.3))",
+    "(sum c)",
+    "(* (sum c) 0.3)",
+    "(random2 i)",
+    "(random3 v c)",
+    "(hash c v)",
+    "(dot v w)",
+    // Beyond what it holds of one.
+    "(+ g g)",
+    "(sum g)",
+    // One value for all texels (RASTER-89).
+    "(fill (size-of f) h)",
+    "(+ f (fill (size-of f) 0.5))",
+    "(shift v (fill (size-of f) h))",
+    "(moved (fill (size-of f) (P :pos (vec2 h 1.0) :n count)) f)",
+    // Transitions (FADE-52), and the raster of the tick before.
+    "(lerp v w 0.25)",
+    "(let [z (prev z v)] (+ (* z 0.5) w))",
+];
+
+/// Bodies of a delegate that read those rasters.
+const READING_OTHERS: &[&str] = &[
+    "(texel v p.px)",
+    "(texel r.pos p.px)",
+    "(texel q p.px)",
+    "(texel e (ivec3 5 0 0) :edge :zero)",
+    "(texel q (ivec3 -1 0 0) :edge :zero)",
+    "(texel q (ivec3 p.px.x -1 0) :edge :wrap)",
+    "(sample v (* p.uvw 1.5))",
+    "(sample v (vec3 -0.2 p.uvw.y 0.5) :edge :zero)",
+    "(kind (texel e p.px))",
+    "(let [x (texel r p.px)] (+ x.pos.x (float x.n)))",
+    "(random (texel e p.px) p.px.y)",
+    "(with (texel r p.px) :n p.px.y)",
+    "(fold (vec2 0.0 h) (range 3) (fn [a k] (+ a (texel v (ivec3 k 0 0) :edge :clamp))))",
+    "(fold (texel q p.px) (range 3) (fn [a k] (with a :on (not a.on) :p (texel r p.px))))",
+    "(if (< p.px.x 1) (texel e p.px) (Ka))",
+    "(+ (texel v p.px) (sum w))",
+    "(* (texel c p.px) 0.3)",
+    "(let [x (texel c p.px) y (sum c)] (- (+ x.r y.g) x.a))",
+    "(+ (sample c p.uvw :filter :nearest) (sum c))",
+    "(let [x (sum g)] (if (< p.px.x 9) h x.r))",
+    "(let [x (sum g)] x.g)",
+];
+
 /// Sizes that begin, fill and leave a row of 4096 texels.
 const SIZES: &[&str] = &["1 1 1", "3 2 2", "count 2 1", "70 61 1"];
 
-/// The programs of [`programs`], those of [`reading`] and of [`loops`], those whole ones and those of
-/// [`lifted`].
+/// The programs of [`programs`], those of [`reading`], of [`loops`] and of [`heard`], those whole ones,
+/// those of [`lifted`] and those of [`others`].
 pub fn all_programs() -> impl Iterator<Item = String> {
     let whole = WHOLE.iter().map(|text| text.to_string());
     let delegates = programs().chain(reading()).chain(loops());
-    delegates.chain(whole).chain(lifted())
+    let whole = delegates.chain(heard()).chain(whole);
+    whole.chain(lifted()).chain(others())
+}
+
+/// The bodies that read random numbers and what comes from outside the island, each in one `generate`,
+/// the calls that are lifted and read it, and those of [`OF_CONTROLS`]. Each has a script.
+pub fn heard() -> impl Iterator<Item = String> {
+    let bodies = HEARD.iter().map(|(definitions, body)| {
+        format!("{definitions}(let [t (+ (prev t 0) 1) h (float t)] (generate (vox 3 2 1) (fn [p] {body})))")
+    });
+    let bodies = bodies.chain(HEARD_LIFTED.iter().map(|text| text.to_string()));
+    let bodies = bodies.map(|text| format!("{PORTS}{text}{SCRIPT}"));
+    bodies.chain(OF_CONTROLS.iter().map(|text| text.to_string()))
 }
 
 /// The bodies that read rasters, each in one `generate`.
@@ -439,16 +671,34 @@ pub fn loops() -> impl Iterator<Item = String> {
 pub fn lifted() -> impl Iterator<Item = String> {
     SIZES.iter().flat_map(|size| {
         LIFTED.iter().map(move |expression| {
-            let words = expression.split(['(', ')', '[', ']', ' ']);
-            let named = RASTERS
-                .iter()
-                .filter(|(name, _)| words.clone().any(|word| word == *name));
-            let rasters: String = named
-                .map(|(name, body)| format!(" {name} (generate (vox {size}) (fn [p] {body}))"))
-                .collect();
+            let rasters = named(RASTERS, size, expression);
             format!("{DEFOPS}{LIFTED_DEFOPS}(let [{OUTSIDE}{rasters}] {expression})")
         })
     })
+}
+
+/// The expressions over rasters whose texels are no numbers alone, and the bodies that read those rasters.
+pub fn others() -> impl Iterator<Item = String> {
+    let size = "3 2 1";
+    let lifted = LIFTED_OTHERS.iter().map(|text| text.to_string());
+    let reading = READING_OTHERS
+        .iter()
+        .map(move |body| format!("(generate (vox {size}) (fn [p] {body}))"));
+    lifted.chain(reading).map(move |expression| {
+        let rasters = named(OTHERS, size, &expression);
+        format!("{DEFOPS}{OTHER_DEFOPS}(let [{OUTSIDE}{rasters}] {expression})")
+    })
+}
+
+/// Bindings of those of these rasters that the expression names, each in this size.
+fn named(rasters: &[(&str, &str)], size: &str, expression: &str) -> String {
+    let words = expression.split(['(', ')', '[', ']', ' ', '.']);
+    let named = rasters
+        .iter()
+        .filter(|(name, _)| words.clone().any(|word| word == *name));
+    let bindings =
+        named.map(|(name, body)| format!(" {name} (generate (vox {size}) (fn [p] {body}))"));
+    bindings.collect()
 }
 
 /// The bodies in those sizes, each in one `generate`.

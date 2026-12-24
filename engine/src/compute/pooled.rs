@@ -25,7 +25,7 @@ use super::held::{Held, What};
 use super::instances::Types;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
 use super::outside::Type;
-use super::{Task, Walk, add, both, raster};
+use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
@@ -93,7 +93,7 @@ pub(super) struct Elements<'w> {
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
     /// and that.
-    cells: BTreeMap<At, (usize, Held)>,
+    cells: BTreeMap<(At, Vec<&'w str>), (usize, Held)>,
     /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
     entering: BTreeMap<At, usize>,
     /// For each `every-when` the step that says whether its body runs, and the one that says whether it
@@ -197,7 +197,10 @@ impl Walk<'_, '_, '_> {
                 let lanes = each.lanes.as_ref().expect("the elements have their lanes");
                 let lanes = &lanes[elements.clone()];
                 let given = &each.given;
-                let built = self.kernel_of_elements(at, device, given, (lanes, elements))?;
+                let built = self.built(|builder| {
+                    let elements = elements.clone();
+                    self.kernel_of_elements(builder, at, device, given, (lanes, elements))
+                })?;
                 let of = match built {
                     Built::Needs(tasks) => {
                         device.outside = tasks;
@@ -218,14 +221,14 @@ impl Walk<'_, '_, '_> {
 
     /// The kernel of the body for these elements of one lane around it, whose binders have these
     /// values; or what must be computed before.
-    fn kernel_of_elements(
+    fn kernel_of_elements<'w>(
         &self,
+        mut builder: Builder<'w, '_, '_, '_>,
         (instance, id): Key,
-        device: &OnTheDevice,
+        device: &'w OnTheDevice,
         given: &[Data],
-        (lanes, elements): (&[usize], Range<usize>),
+        (lanes, elements): (&'w [usize], Range<usize>),
     ) -> Result<Built, &'static str> {
-        let mut builder = Builder::new(self);
         builder.elements = Some(Elements {
             lanes,
             new: &device.new,
@@ -247,6 +250,7 @@ impl Walk<'_, '_, '_> {
             around: Around::Outside(instance, device.done),
             entered: Entered::Inside,
             slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
+            call: None,
         };
         let body = builder.body(of, given)?;
         // In a `fn` there is none, and the CPU writes nothing down (FN-02).
@@ -265,7 +269,7 @@ impl Walk<'_, '_, '_> {
         built?;
         let value = builder.given(result);
         let leaves = builder.leaves_that_count(&value)?;
-        let (mut gives, mut more) = leaves.ok_or(NO_KERNEL)?;
+        let (gives, mut more) = leaves.ok_or(NO_KERNEL)?;
         // The binders run with the body.
         if builder.has_cells(id) {
             let mark = builder.push(Step::Mark)?;
@@ -273,13 +277,7 @@ impl Walk<'_, '_, '_> {
             let elements = builder.elements.as_mut().expect("it has some");
             elements.marks.insert((body, id), mark);
         }
-        // What else counts goes with the first of them. A value of the program from outside has none.
-        if gives.is_empty() {
-            gives.push(builder.push(Step::Literal(Scalar::Bool(true)))?);
-        }
-        if !more.is_empty() {
-            gives[0] = builder.push(Step::With(gives[0], more))?;
-        }
+        let gives = builder.with_the_first(gives, more)?;
         let Notes { notes, after, .. } = builder.what_it_writes()?;
         let calls = builder.bodies.iter();
         let calls = calls.map(|body| body.state.and_then(|state| state.call));
@@ -305,8 +303,7 @@ impl Walk<'_, '_, '_> {
         let (_, notes) = of.ready.kernel.gives();
         let mut texels = texels.into_iter();
         let mut of_the_value = texels.by_ref().take(of.texels);
-        let strangers = &of.ready.strangers;
-        let value = self.data_of(&of.value, strangers, &mut of_the_value, lanes.len());
+        let value = self.data_of(&of.value, &mut of_the_value, lanes.len());
         of_the_value.for_each(drop);
         // Of each note, for which elements it holds and what it gives.
         let mut notes: Vec<_> = notes
@@ -358,7 +355,7 @@ impl Walk<'_, '_, '_> {
                     let elements = elements.unwrap_or_default();
                     let texels: Vec<Rc<Data>> = (0..*parts).map(|_| next()).collect();
                     let mut texels = texels.iter().map(|of| Rc::new(of.pick(&elements)));
-                    some.map(|_| self.data_of(held, strangers, &mut texels, many))
+                    some.map(|_| self.data_of(held, &mut texels, many))
                 }
                 _ => None,
             };
@@ -396,7 +393,7 @@ impl Walk<'_, '_, '_> {
                 }
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
-                    add(&mut runs, &self.cells.runs_after_a_swap(here, &ran)?);
+                    self.cells.run_after_a_swap(here, &mut runs, &ran);
                     let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
                     let context = Some(((context, branch), None));
                     self.cells.run(here, context, &runs);
@@ -610,7 +607,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// One more mark. It stands before every loop.
-    fn mark(&mut self) -> Result<usize, &'static str> {
+    pub(super) fn mark(&mut self) -> Result<usize, &'static str> {
         let round = std::mem::take(&mut self.round);
         let mark = self.push(Step::Mark);
         self.round = round;
@@ -684,9 +681,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// What the cell at this place holds of each element, which is like this value: the step that says
     /// whether it holds one, and that.
-    fn cell_of_each(&mut self, at: At, like: &Held) -> Result<(usize, Held), &'static str> {
+    fn cell_of_each(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        like: &Held,
+    ) -> Result<(usize, Held), &'static str> {
+        let fields = used.into_iter().flat_map(|used| self.fields_of(used));
+        let fields: Vec<&str> = fields.collect();
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
-        if let Some(cell) = elements.cells.get(&at) {
+        if let Some(cell) = elements.cells.get(&(at, fields.clone())) {
             return Ok(cell.clone());
         }
         let (body, node) = at;
@@ -707,7 +711,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;
                 let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
-                self.of_each_element(&cell.data.pick(&lanes))?
+                self.of_each_element(&cell.data.behind(fields.iter().copied()).pick(&lanes))?
             }
             None => {
                 let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
@@ -716,16 +720,21 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         self.round = round;
         let elements = self.elements.as_mut().expect("it has some");
-        elements.cells.insert(at, (held, value.clone()));
+        elements.cells.insert((at, fields), (held, value.clone()));
         Ok((held, value))
     }
 
     /// A `prev` that looks back at the cell at this place, with this start value (PREV-06).
-    pub(super) fn looks_back(&mut self, at: At, start: &Held) -> Result<Held, &'static str> {
+    pub(super) fn looks_back(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        start: &Held,
+    ) -> Result<Held, &'static str> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, start)?;
+        let (held, value) = self.cell_of_each(at, used, start)?;
         self.either(held, &value, start)
     }
 
@@ -743,15 +752,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, value)?;
+        let (held, last) = self.cell_of_each(at, None, value)?;
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);
         let due = self.push(Step::Call(or, vec![holds, empty]))?;
         let mut runs = due;
-        let (_, node) = at;
-        let cells = &self.walk.cells;
-        if let Some(waiting) = cells.waiting(node) {
+        let (body, node) = at;
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let forced = &self.walk.cells.forced;
+        if let Some(waiting) = state.instance.and_then(|of| forced.get(&(of, node))) {
             let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
             runs = self.push(Step::Call(or, vec![due, waits]))?;
         }
@@ -994,14 +1004,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let not = self.push(Step::Call(Op::Not, vec![holds]))?;
                 vec![(*then, Some(holds)), (*otherwise, Some(not))]
             }
-            Role::Fade { .. } => {
+            Role::Match { .. } | Role::Fade { .. } => {
                 let branches = self.bodies[body].taken(node).iter();
                 let branches: Vec<usize> = branches.map(|of| of.branch).collect();
                 let of = branches.into_iter();
                 let of = of.map(|branch| Ok((branch, self.takes(at, branch)?)));
                 of.collect::<Result<_, &'static str>>()?
             }
-            // The branch of a `match` is no context (ENTER-01).
             _ => return Ok(()),
         };
         for (branch, taking) in branches {

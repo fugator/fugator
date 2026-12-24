@@ -26,7 +26,6 @@ impl<'a> Walk<'_, 'a> {
             self.gather_outside(&faults.iter().map(|fault| fault.0).collect());
             self.out.outside.faults = faults;
         }
-        self.types_of_ports();
     }
 
     fn gather_outside(&mut self, faulty: &HashSet<usize>) {
@@ -149,7 +148,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types that the entries name (PORT-17). The checker reads that of an input only where it knows what
     /// the input reads: what the show sends to it, or an output of an island.
-    fn types_of_ports(&mut self) {
+    pub(super) fn types_of_ports(&mut self) {
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
             for entry in &mut island.outputs {
@@ -200,15 +199,6 @@ impl<'a> Walk<'_, 'a> {
         let declared = self.declared(of, 0, &mut reading);
         self.read_types(&reading);
         declared
-    }
-
-    /// Whether a `count` may count events: then it is one that does.
-    pub(super) fn counts_events(&mut self, node: usize, children: &[usize]) -> bool {
-        let counts = children.len() == 2 && !self.out.outside.outputs.is_empty();
-        if counts {
-            self.out.roles[node] = Role::Count(children[1]);
-        }
-        counts
     }
 
     /// The entries under `:in` or `:out` (PORT-01); none where one of them is not written as one.

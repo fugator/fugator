@@ -1,7 +1,7 @@
 //! The body of an island, of an operator or of a `for-each`, and where in it each form stands: the
 //! branches around it (SWAP-09, SWAP-21, SWAP-22) and the binding in whose expression it is (SWAP-08).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Side;
 use crate::module;
@@ -38,9 +38,21 @@ pub(super) struct Spot<'v> {
     pub(super) name: &'v str,
 }
 
+/// Which names a body binds.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Names {
+    /// All but those of a `for-each`.
+    All,
+    /// Those with a cell. The names of a `for-each` are cells of its elements, and so names in the body
+    /// that these compute (SWAP-07).
+    Kept,
+}
+
 /// What a node is for the form around it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Part {
+    /// The form whose body it is, the `defisland` or the `for-each`: it only binds names.
+    Head,
     /// A branch.
     Branch,
     /// The whole value of a binding.
@@ -58,8 +70,8 @@ pub(super) struct Place<'v> {
     pub(super) part: Part,
     /// The place around it, by its number in the body.
     pub(super) around: Option<usize>,
-    /// It stands in a `fn`.
-    pub(super) in_fn: bool,
+    /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
+    pub(super) is_stateless: bool,
 }
 
 impl<'v> Place<'v> {
@@ -80,14 +92,21 @@ pub(super) struct Body<'v> {
     pub(super) places: Vec<Place<'v>>,
     /// The number of the place of each node.
     at: HashMap<usize, usize>,
-    /// The places of the forms that bind a name at this spot, one for each time.
-    names: HashMap<Spot<'v>, Vec<usize>>,
-    /// How often it binds each name, and the first spot of that.
-    by_name: HashMap<&'v str, (usize, Spot<'v>)>,
+    /// Its names: all, and those with a cell.
+    names: [Bound<'v>; 2],
     /// The expression that a `let` binds to a name.
     values: HashMap<(usize, &'v str), usize>,
     /// The name of the operator whose body it is.
     operator: Option<&'v str>,
+}
+
+/// The names that a body binds.
+#[derive(Default)]
+struct Bound<'v> {
+    /// The places of the forms that bind a name at this spot, one for each time.
+    at: HashMap<Spot<'v>, Vec<usize>>,
+    /// How often each name is bound, and the first spot of that.
+    by_name: HashMap<&'v str, (usize, Spot<'v>)>,
 }
 
 /// What a body is walked with.
@@ -95,13 +114,15 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) side: Side<'v>,
     /// The bindings of each form.
     pub(super) forms: &'c HashMap<usize, Vec<usize>>,
+    /// Which bindings have a cell.
+    pub(super) cells: &'c HashSet<usize>,
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
     pub(super) branches: &'c mut Branches,
 }
 
 impl<'v> Walker<'v, '_> {
-    /// The body of these expressions; `head` is the `defisland` whose inputs they see.
+    /// The body of these expressions; `head` is the `defisland` or the `for-each` whose names they see.
     pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize]) -> Body<'v> {
         let mut out = Body::default();
         let top = |node: usize| Place {
@@ -110,10 +131,11 @@ impl<'v> Walker<'v, '_> {
             bound: None,
             part: Part::Other,
             around: None,
-            in_fn: false,
+            is_stateless: false,
         };
         if let Some(head) = head {
-            self.enter(&mut out, top(head));
+            let part = Part::Head;
+            self.enter(&mut out, Place { part, ..top(head) });
         }
         let mut todo: Vec<Place<'v>> = roots.iter().rev().map(|&root| top(root)).collect();
         while let Some(place) = todo.pop() {
@@ -153,14 +175,19 @@ impl<'v> Walker<'v, '_> {
             let name = tree.children(place.node)[1];
             out.operator = Some(self.side.local(name, self.by_module));
         }
+        let is_a_loop = matches!(scoped.roles[place.node], Role::ForEach { .. });
+        let within = !is_a_loop || place.part == Part::Head;
         for &k in self.forms.get(&place.node).into_iter().flatten() {
             let name = self.name(&scoped.bindings[k]);
             if name == "_" {
                 continue;
             }
             let spot = place.spot(name);
-            out.names.entry(spot).or_default().push(number);
-            out.by_name.entry(name).or_insert((0, spot)).0 += 1;
+            let holds = [!is_a_loop, within && self.cells.contains(&k)];
+            for (names, _) in out.names.iter_mut().zip(holds).filter(|(_, holds)| *holds) {
+                names.at.entry(spot).or_default().push(number);
+                names.by_name.entry(name).or_insert((0, spot)).0 += 1;
+            }
         }
         number
     }
@@ -179,7 +206,7 @@ impl<'v> Walker<'v, '_> {
         let inside = Place {
             part: Part::Other,
             around: Some(number),
-            in_fn: place.in_fn || matches!(role, Role::Fn { .. }),
+            is_stateless: place.is_stateless || matches!(role, Role::Fn { .. }),
             ..place
         };
         let head = tree.head(place.node);
@@ -213,6 +240,12 @@ impl<'v> Walker<'v, '_> {
             Role::Fade { branches, .. } => children.len() - branches.len(),
             _ => 2,
         };
+        // The brackets of a `for-each` hold its key.
+        let of_the_brackets = tree.parent(place.node).map(|of| &scoped.roles[of]);
+        let key = match of_the_brackets {
+            Some(Role::ForEach { key, .. }) => *key,
+            _ => None,
+        };
         for (k, &node) in read.iter().enumerate() {
             let branch = match head {
                 Some("if" | "when") if k > 1 => Some(Branch::Argument(k)),
@@ -221,7 +254,11 @@ impl<'v> Walker<'v, '_> {
                 }
                 _ => None,
             };
-            let inside = Place { node, ..inside };
+            let inside = Place {
+                node,
+                is_stateless: inside.is_stateless || key == Some(node),
+                ..inside
+            };
             todo.push(match branch {
                 None => inside,
                 Some(branch) => Place {
@@ -256,14 +293,28 @@ impl<'v> Walker<'v, '_> {
 }
 
 impl<'v> Body<'v> {
+    /// The places in it, each with its number.
+    pub(super) fn inside(&self) -> impl Iterator<Item = (usize, &Place<'v>)> {
+        let places = self.places.iter().enumerate();
+        places.filter(|(_, place)| place.part != Part::Head)
+    }
+
     /// The place of a node of this body.
     pub(super) fn place_of(&self, node: usize) -> Option<usize> {
         self.at.get(&node).copied()
     }
 
+    fn names(&self, of: Names) -> &Bound<'v> {
+        let [all, kept] = &self.names;
+        match of {
+            Names::All => all,
+            Names::Kept => kept,
+        }
+    }
+
     /// The places of the forms that bind a name at this spot.
-    pub(super) fn binders(&self, spot: Spot<'v>) -> &[usize] {
-        self.names.get(&spot).map_or(&[], Vec::as_slice)
+    pub(super) fn binders(&self, spot: Spot<'v>, of: Names) -> &[usize] {
+        self.names(of).at.get(&spot).map_or(&[], Vec::as_slice)
     }
 
     /// The expression that the `let` at this node binds to this name.
@@ -272,8 +323,8 @@ impl<'v> Body<'v> {
     }
 
     /// The spot of this name, where the body binds it once alone.
-    pub(super) fn only(&self, name: &str) -> Option<Spot<'v>> {
-        let of = self.by_name.get(name);
+    pub(super) fn only(&self, name: &str, of: Names) -> Option<Spot<'v>> {
+        let of = self.names(of).by_name.get(name);
         of.filter(|(count, _)| *count == 1).map(|&(_, spot)| spot)
     }
 

@@ -1,10 +1,10 @@
 //! The types of the values that cells can hold, as a swap compares them (`69-swap`, SWAP-11).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Dimensions, Role, Scoped};
+use crate::scope::{Declared, Role, Scoped};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -20,6 +20,8 @@ pub(crate) struct Written {
     pub(crate) function: bool,
     /// It holds a variable of the operator around it.
     pub(crate) variable: bool,
+    /// It holds a value on the GPU that is no pool.
+    pub(crate) raster: bool,
     parts: usize,
 }
 
@@ -53,46 +55,44 @@ impl Written {
                 self.add(&scoped.variables[*of].name);
                 self.variable = true;
             }
-            Declared::List(_) | Declared::Events(_) | Declared::Function(_) | Declared::Untyped => {
-                return None;
-            }
+            Declared::List(_)
+            | Declared::Raster(..)
+            | Declared::Events(_)
+            | Declared::Function(_)
+            | Declared::Untyped => return None,
         }
         Some(())
-    }
-
-    /// The types that the variables of an operator stand for in a call of it, each in its order; none
-    /// where one is too large.
-    pub(crate) fn of_all(scoped: &Scoped, types: &[Declared]) -> Option<Written> {
-        let mut out = Written::default();
-        for of in types {
-            out.declared(scoped, of, 0)?;
-        }
-        Some(out)
-    }
-
-    fn declared(&mut self, scoped: &Scoped, of: &Declared, deep: usize) -> Option<()> {
-        if deep > DEEPEST || self.parts > LARGEST {
-            return None;
-        }
-        match of {
-            Declared::List(element) => {
-                self.add("(");
-                self.add("List");
-                self.declared(scoped, element, deep + 1)?;
-                self.add(")");
-                Some(())
-            }
-            plain => self.plain(scoped, plain),
-        }
     }
 }
 
 impl Checker<'_, '_> {
+    /// For each call of an operator with type variables what they stand for in it, in their order.
+    pub(super) fn variables_written(&mut self) -> HashMap<usize, Written> {
+        let instances = self.instantiated.iter().map(|(&id, fresh)| {
+            let mut variables: Vec<(usize, Type)> = fresh.iter().map(|(&k, &of)| (k, of)).collect();
+            variables.sort_unstable_by_key(|&(k, _)| k);
+            (id, variables)
+        });
+        let instances: Vec<(usize, Vec<(usize, Type)>)> = instances.collect();
+        let mut out = HashMap::new();
+        for (id, variables) in instances {
+            let mut written = Written::default();
+            let mut variables = variables.into_iter();
+            if variables.all(|(_, of)| self.write(of, 0, &mut written).is_some()) {
+                out.insert(id, written);
+            }
+        }
+        out
+    }
+
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it is not known. And those of them that are a value on the
-    /// GPU.
-    pub(super) fn held_types(&mut self) -> (HashMap<usize, Written>, HashSet<usize>) {
-        let bindings = self.scoped.bindings.iter().map(|of| of.expression);
+    /// output its type, by its node; none where it is not known. And the plain ones of those that hold a
+    /// value on the GPU that is no pool.
+    pub(super) fn held_types(
+        &mut self,
+    ) -> (HashMap<usize, Written>, HashMap<usize, Option<Declared>>) {
+        let bindings = self.scoped.bindings.iter().zip(&self.own);
+        let names = bindings.filter_map(|(binding, own)| Some((binding.expression, (*own)?)));
         let roles = self.scoped.roles.iter().enumerate();
         let unnamed = roles.filter(|(_, role)| {
             matches!(role, Role::Prev { .. } | Role::EveryWhen { .. }) || role.cells() > 0
@@ -109,16 +109,13 @@ impl Checker<'_, '_> {
         });
         let outputs = self.scoped.outside.outputs.iter();
         let sent = outputs.filter_map(|output| output.first);
-        let nodes: Vec<usize> = bindings
-            .chain(unnamed.map(|(node, _)| node))
-            .chain(faded)
-            .chain(sent)
-            .collect();
-        let (mut out, mut on_the_gpu) = (HashMap::new(), HashSet::new());
-        for node in nodes {
-            let of = self.typ(node);
-            if self.lies_there.contains(&node) || self.types.is_raster(of) {
-                on_the_gpu.insert(node);
+        let others = unnamed.map(|(node, _)| node).chain(faded).chain(sent);
+        let others = others.map(|node| (node, self.typ(node)));
+        let types: Vec<(usize, Type)> = names.chain(others).collect();
+        let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
+        for (node, of) in types {
+            if self.types.has_a_raster(of) {
+                on_the_gpu.insert(node, self.types.written(of));
             }
             let mut written = Written::default();
             if self.write(of, 0, &mut written).is_some() {
@@ -140,8 +137,10 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Retained => "Retained",
-            Name::Raster(Dimensions::Two) => "Texture",
-            Name::Raster(Dimensions::Three) => "Volume",
+            Name::Raster(of) => {
+                out.raster = true;
+                of.name()
+            }
             // The engine carries no events in a cell.
             _ => return out.plain(self.scoped, &self.types.written(of)?),
         };

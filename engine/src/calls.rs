@@ -9,6 +9,9 @@
 //!
 //! Every body is looked at by itself, so the work is that of the bodies times the program; it is
 //! counted, and too much of it stops the engine.
+//!
+//! The same way of a function says where its body computes: outside every GPU body or only in some
+//! ([`Runs`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -93,56 +96,130 @@ impl Inside {
     }
 }
 
-/// Whether what stands here computes on the CPU: outside of every body, or in a `fn` or a `defop` that
-/// something there calls or gets, other than what takes it to the GPU (GPU-05).
-pub(crate) fn runs_on_the_cpu(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    node: usize,
-) -> Result<bool, &'static str> {
-    let mut program = Program::new(tree, scoped);
-    let is_a_body = |&k: &usize| {
-        let is_a_function = match scoped.roles[k] {
+/// Where the functions of a program compute (GPU-80): what stands in the body of one has the place of each
+/// call of it, and of each place where a value that stands for it goes with no call to see.
+pub(crate) struct Runs<'s, 'a> {
+    program: Program<'s, 'a>,
+    /// Which calls lift an operator over a raster: that computes in a GPU body.
+    lifted: HashSet<usize>,
+    /// For each node whether it lies in a body that is written to compute on the GPU.
+    written: Vec<bool>,
+    /// For each node the innermost function around it.
+    around: Vec<Option<usize>>,
+    /// For the method of an instance, among [`Scoped::defops`], the one that its interface declares.
+    declared: HashMap<usize, usize>,
+    /// The functions that compute on the top level, too.
+    on_top: HashSet<usize>,
+}
+
+impl<'s, 'a> Runs<'s, 'a> {
+    /// Looks at every function of the program, or says why the engine stops.
+    pub(crate) fn new(
+        tree: &'s Tree<'a>,
+        scoped: &'s Scoped,
+        lifted: HashSet<usize>,
+        written: Vec<bool>,
+    ) -> Result<Runs<'s, 'a>, &'static str> {
+        let is_a_function = |node: usize| match scoped.roles[node] {
             Role::Fn { .. } => true,
-            Role::Defop(defop) => !scoped.defops[defop].free,
+            Role::Defop(defop) => scoped.defops[defop].method.is_none(),
             _ => false,
         };
-        is_a_function || scoped.gpu_bodies.iter().any(|body| body.node == k)
-    };
-    let (mut todo, mut seen) = (vec![node], HashSet::new());
-    while let Some(place) = todo.pop() {
-        let mut around = std::iter::successors(tree.parent(place), |&k| tree.parent(k));
-        let Some(body) = around.find(is_a_body) else {
-            return Ok(true);
+        let mut around: Vec<Option<usize>> = Vec::with_capacity(scoped.roles.len());
+        for node in 0..scoped.roles.len() {
+            // What is around a node comes before it.
+            let up = tree.parent(node);
+            around.push(up.and_then(|up| match is_a_function(up) {
+                true => Some(up),
+                false => around[up],
+            }));
+        }
+        let mut runs = Runs {
+            program: Program::new(tree, scoped),
+            lifted,
+            written,
+            around,
+            declared: declared(scoped),
+            on_top: HashSet::new(),
         };
-        if !seen.insert(body) {
-            continue;
-        }
-        let (mut places, mut functions) = (Vec::new(), Vec::new());
-        match scoped.roles[body] {
-            Role::Fn { .. } => functions.push(body),
-            Role::Defop(defop) => {
-                places.extend(&program.called[defop]);
-                let is_bare = |&&k: &&usize| matches!(scoped.roles[k], Role::Bare { .. });
-                functions.extend(program.met[defop].iter().filter(is_bare));
+        let mut todo = Vec::new();
+        let mut inside: HashMap<usize, Vec<usize>> = HashMap::new();
+        for function in (0..scoped.roles.len()).filter(|&node| is_a_function(node)) {
+            for place in runs.places_of(function) {
+                match runs.around[place] {
+                    _ if runs.written[place] => {}
+                    None => todo.push(function),
+                    Some(other) => inside.entry(other).or_default().push(function),
+                }
             }
-            // The body of a loop over a pool has no name.
-            _ => {}
+            if runs.program.is_large() {
+                return Err(LARGE);
+            }
         }
-        for function in functions {
-            let (calls, others) = program.goes_to(function, &mut Vec::new());
-            places.extend(calls.into_iter().chain(others));
+        while let Some(function) = todo.pop() {
+            if runs.on_top.insert(function) {
+                todo.extend(inside.remove(&function).into_iter().flatten());
+            }
         }
-        if program.is_large() {
-            return Err(LARGE);
-        }
-        todo.extend(
-            places
-                .into_iter()
-                .filter(|place| !scoped.goes_to_the_gpu.contains(place)),
-        );
+        Ok(runs)
     }
-    Ok(false)
+
+    /// Whether what stands here computes on the top level, outside every GPU body (GPU-07).
+    pub(crate) fn is_on_top(&self, node: usize) -> bool {
+        !self.written[node]
+            && self.around[node].is_none_or(|function| self.on_top.contains(&function))
+    }
+
+    /// Where the function at this node is called, but for the calls that lift it, and where a value that
+    /// stands for it goes with no call to see (FN-05).
+    pub(crate) fn places_of(&mut self, function: usize) -> Vec<usize> {
+        let scoped = self.program.scoped;
+        let Role::Defop(defop) = scoped.roles[function] else {
+            return self.goes_to(function);
+        };
+        // A method is called by the name that its interface declares.
+        if let Some(&method) = self.declared.get(&defop) {
+            return self.program.met[method].clone();
+        }
+        let met = self.program.met[defop].clone().into_iter();
+        let (calls, names): (Vec<usize>, Vec<usize>) =
+            met.partition(|&node| matches!(scoped.roles[node], Role::Call { .. }));
+        let calls = calls.into_iter();
+        let mut places: Vec<usize> = calls.filter(|call| !self.lifted.contains(call)).collect();
+        for name in names {
+            places.extend(self.goes_to(name));
+        }
+        places
+    }
+
+    /// The calls of the function that this value is, and each place where it goes anywhere else.
+    pub(crate) fn goes_to(&mut self, node: usize) -> Vec<usize> {
+        let (mut places, others) = self.program.goes_to(node, &mut Vec::new());
+        places.extend(others);
+        places
+    }
+
+    pub(crate) fn is_large(&self) -> bool {
+        self.program.is_large()
+    }
+}
+
+/// For each method of an instance the one that its interface declares.
+fn declared(scoped: &Scoped) -> HashMap<usize, usize> {
+    let defops = scoped.defops.iter().enumerate();
+    let methods = defops.filter_map(|(k, defop)| Some((defop.method?, k)));
+    let methods: HashMap<(usize, usize), usize> = methods.collect();
+    let mut declared = HashMap::new();
+    for (number, interface) in scoped.interfaces.iter().enumerate() {
+        for of_a_type in interface.instances.values() {
+            for (method, defop) in of_a_type.iter().enumerate() {
+                if let (Some(defop), Some(&of)) = (defop, methods.get(&(number, method))) {
+                    declared.insert(*defop, of);
+                }
+            }
+        }
+    }
+    declared
 }
 
 impl<'s, 'a> Program<'s, 'a> {

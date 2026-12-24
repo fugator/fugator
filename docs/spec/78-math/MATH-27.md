@@ -52,7 +52,7 @@ fixed_name('smoothstep', (FLOAT, FLOAT, FLOAT), FLOAT)
 
 @form('smoothstep')
 def eval_smoothstep(node, env, run):
-    a, b, x = library_values('smoothstep', node, env, run)
+    a, b, x = library_values(node, env, run)
     if a == b:
         return step_at(a, x)
     t = f_clamp(f_over(f_minus(x, a), f_minus(b, a)), 0.0, 1.0)

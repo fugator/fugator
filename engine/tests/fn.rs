@@ -133,6 +133,37 @@ fn a_function_lies_where_it_stands() {
     }
 }
 
+/// CYCLE-01: functions that call each other without a `prev` between them are a circle wherever a call of one
+/// stands, and the engine finds it instead of going round it, also where each calls the next more than once.
+#[test]
+fn a_circle_of_functions_is_found_wherever_it_is_called() {
+    let of_many = |count: usize| {
+        let of = |k: usize| {
+            let next = (k + 1) % count;
+            format!("u{k} (fn [q] (+ (u{next} q) (u{next} 1)))")
+        };
+        (0..count).map(of).collect::<Vec<_>>().join(" ")
+    };
+    for functions in ["u0 (fn [q] (u0 1))", &of_many(2), &of_many(40)] {
+        for call in [
+            "(u0 1)",
+            "(for-each [r [1 2]] (u0 r))",
+            "(for-each [r [1 2] :key r] (u0 r))",
+            "(fold 0 [1 2] (fn [a b] (u0 a)))",
+            "(every 2 (u0 1))",
+            "(generate (vox 2 1 1) (fn [p] (u0 p.px.x)))",
+        ] {
+            let text = format!("(let [{functions}] {call})");
+            let findings = match run(&Program::new(&text), &Recording::ticks(2)) {
+                Outcome::Error { findings } => findings,
+                other => panic!("{text}: {other:?}"),
+            };
+            let circles = findings.iter().filter(|of| of.code == "E-KAUSAL-01");
+            assert_eq!(circles.count(), 1, "{text}");
+        }
+    }
+}
+
 /// DEFOP-31: a chain is the calls written out, also with state in a stage.
 #[test]
 fn a_chain_is_its_calls_written_out() {

@@ -13,8 +13,22 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
+    /// The record of this name. A name with two definitions names both, a record and an enum, so that a value
+    /// of the enum has the fields of the record beside the finding on the names (E-NAME-02).
+    fn record_of(&self, of: usize) -> usize {
+        let types = &self.scoped.types;
+        let is_it = |other: &usize| {
+            !types[*other].is_an_enum() && types[*other].names.name == types[of].names.name
+        };
+        match types[of].is_an_enum() {
+            true => (0..types.len()).find(is_it).unwrap_or(of),
+            false => of,
+        }
+    }
+
     /// The type of the field of this name in a record (REC-04).
     pub(super) fn field_of_a_record(&mut self, of: usize, name: &str) -> Option<Type> {
+        let of = self.record_of(of);
         let number = self.scoped.types[of].field(name)?;
         let declared = &self.fields_of_type(of)?[number];
         Some(self.declared(declared))
@@ -91,12 +105,16 @@ impl<'t> Checker<'t, '_> {
             unreachable!("only `with` waits so")
         };
         let given: Vec<Type> = values.iter().map(|&(_, value)| self.typ(value)).collect();
+        let of = self.one_texel(of, *record);
         if self.types.is_any(of) {
             self.give_up(&given);
             return;
         }
         let defined = match self.types.name(of) {
-            Some(Name::Defined(of)) => self.fields_of_type(of).map(|fields| (of, fields)),
+            Some(Name::Defined(of)) => {
+                let of = self.record_of(of);
+                self.fields_of_type(of).map(|fields| (of, fields))
+            }
             _ => None,
         };
         let Some((number, fields)) = defined else {

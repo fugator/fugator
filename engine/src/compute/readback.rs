@@ -1,13 +1,14 @@
 //! `readback` (`66-gpu`): it gives what the value it reads was so many ticks ago, and its start value
 //! until there is one (GPU-53, GPU-55, GPU-57, GPU-59). No tick waits for a device here: the value is
-//! there when its time has come, so no deadline is missed (GPU-50).
+//! there when its time has come, so no deadline is missed (GPU-50). `:scale` stands at a texture alone
+//! (RASTER-80), of which the checker does not know yet what it gives (GPU-51).
 
 use std::collections::BTreeMap;
 
 use super::cells::Key;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
-use crate::scope::{RASTER_SIGNATURES, Target};
+use crate::scope::Target;
 
 /// As how many elements of lists a tick counts each value that a `readback` holds: it is a column of
 /// its own.
@@ -102,14 +103,9 @@ impl Walk<'_, '_, '_> {
         delay: usize,
         active: &[bool],
     ) -> Result<Column, &'static str> {
-        let (instance, id) = at;
-        // What comes back of anything but a value of no dimension or a pool, the library or an open question says,
-        // and of a value of the CPU the types (GPU-51, GPU-71). `:scale` stands at a texture alone.
-        if !self.typed.readbacks.contains(&id) || self.scoped.scales.contains_key(&id) {
-            return Err(RASTER_SIGNATURES);
-        }
+        let (instance, _) = at;
         let read = match target {
-            Target::Name(used) => self.cell(&self.cell_of_name(instance, used)),
+            Target::Name(used) => self.held_by_name(instance, used),
             Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));

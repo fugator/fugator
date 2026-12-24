@@ -22,7 +22,7 @@ Im `fn` legt `(prev x 0 :reset true)` eine Zelle auf seinen Parameter an; der Sa
 
 F47 aus der Probe ohne seine Kopfzeilen: `:hold` im Delegate von `fold` ist eine Zelle, und der Satz verlangt E-REIN-01 in Zeile 2 ([[PURE-11]]). Das Modell kennt `try` nicht:
 
-```fuga open=library
+```fuga open=library size=2x1
 (let [xs (list 1.0 2.0 3.0)
       s  (fold 0.0 xs (fn [acc x] (+ acc (try (at! xs 5) :hold 0.0))))]
   (output main (fill (rel 1.0) s)))

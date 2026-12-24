@@ -35,7 +35,7 @@ In der Bedingung eines `if` steht `(entered?)` in keinem eigenen Zweig (kern 4.4
   (f))
 ```
 
-Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. Der `for-each` läuft hier über eine Liste im Operator; über einen Parameter hielte das Modell dazu an, weil es die Länge der Sammlung dort nicht kennt ([[NR-54]]):
+Ebenso ein `for-each` mit Zustand im Körper und nativer Zustand: [[FN-13]] verlangt E-REIN-01 am Aufruf in Zeile 2 und in Zeile 4. Der `for-each` läuft hier über eine Liste im Operator; über einen Parameter käme dazu `W-ZUSTAND-02`, weil die Länge der Sammlung dort nicht feststeht ([[COLL-68]]):
 
 ```fuga finding=E-REIN-01@2
 (defop verzoegere [] -> (List Int) (for-each [x [1 2]] (prev x 0)))

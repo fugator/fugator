@@ -15,21 +15,23 @@ use gpus::gpus;
 /// and the same state, also what a program holds that takes over after a swap (SWAP-02).
 #[test]
 fn every_element_is_the_same_on_the_gpu() {
-    let recording = Recording::ticks(7);
-    let all = pools::programs(":domain :gpu").chain(pools::in_a_raster());
-    let all: Vec<String> = all.collect();
+    let side = ":domain :gpu";
+    let all: Vec<String> = pools::programs(side).chain(pools::in_a_raster()).collect();
     let swapped = all.windows(2).step_by(5).map(|two| {
         let [text, other] = two else {
             unreachable!("there are two")
         };
         format!("{text}\n;; === swap 4\n{other}")
     });
-    let changed = pools::swapped(":domain :gpu");
-    let all: Vec<String> = all.iter().cloned().chain(swapped).chain(changed).collect();
+    let others = swapped
+        .chain(pools::swapped(side))
+        .chain(pools::heard(side));
+    let all: Vec<String> = all.iter().cloned().chain(others).collect();
     for gpu in gpus() {
         let is_exact = gpu.is_software();
         let mut compared = Compared::on(gpu);
         for text in &all {
+            let recording = Recording::of_block(text, 7);
             let program = Program::new(text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);

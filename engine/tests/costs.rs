@@ -79,6 +79,23 @@ fn a_call_costs_what_its_operator_costs() {
     assert_eq!(last(&behind(1)), last(&behind(5_000)));
 }
 
+/// INCR-17, INCR-28: a loop over texels or elements is not small, also where it is called with too few or too
+/// many arguments.
+#[test]
+fn a_wrong_call_costs_what_a_loop_costs() {
+    for call in [
+        "(generate VALUE)",
+        "(generate VALUE (fn [p] (sum [1.0])) 2)",
+        "(append VALUE)",
+        "(sum VALUE 2 3)",
+    ] {
+        let with = |value: &str| hints(&program(&call.replace("VALUE", value)));
+        let right = |value: &str| hints(&program(&format!("(range (int {value}))")));
+        assert_eq!(with("(seconds now)"), right("(seconds now)"), "{call}");
+        assert_eq!(with("0.5"), right("0.5"), "{call}");
+    }
+}
+
 /// INCR-30: nothing in the body of an `every-when` gets the hint.
 #[test]
 fn what_runs_now_and_then_costs_nothing_in_every_tick() {

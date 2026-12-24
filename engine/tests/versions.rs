@@ -108,7 +108,9 @@ fn a_new_cell_begins_as_at_the_start() {
 
 /// The definitions that [`ALIKE`] uses, and those of the patterns below.
 const DEFINED: &str = "(defenum Weg (Halt) (Geh Int))\n(defenum Eingang (Stift Float) (Bote Weg))\n\
-                       (defop zaehle [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n";
+                       (defop zaehle [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
+                       (defop fuelle [(k Int)] -> Int\n\
+                       \x20 (let [ps (append (prev ps (pool Int :capacity k :domain :cpu)) [1])] (count ps)))\n";
 
 /// Forms with state that the spot does not tell apart where two of them stand side by side: a `let`, an
 /// `if`, a `match`, an `xfade`, the bit of a branch, a `prev` and an `every-when` without a name, and the
@@ -192,6 +194,41 @@ fn forms_keep_their_state_when_they_change_places() {
     }
 }
 
+/// Forms with state in which the number at `#` is structure: a capacity, also by a name, by a parameter or
+/// by a calculation, a number of steps, a limit, and what decides about keys.
+const BY_STRUCTURE: &[&str] = &[
+    "(let [ps (append (prev ps (pool Int :capacity # :domain :cpu)) [1])] (count ps))",
+    "(let [k # ps (append (prev ps (pool Int :capacity (+ k 0) :domain :cpu)) [1])] (count ps))",
+    "(fuelle #)",
+    "(fuelle (* 1 #))",
+    "(let [n (+ (prev n 0) (count (range #)))] n)",
+    "(let [n (+ (prev n 0) (count (range 1 :max #)))] (* n n))",
+    "(sum (for-each [x [1 #] :key x] (let [n (+ (prev n 0) x)] n)))",
+    "(sum (for-each [x [1 4] :key (* x #)] (let [n (+ (prev n 0) x)] n)))",
+];
+
+/// SWAP-05, SWAP-24 to SWAP-27: a number that is structure tells two forms apart that are the same without
+/// it, so they keep their state when they change places, also where a number that is a value changes with
+/// the swap.
+#[test]
+fn structure_tells_forms_apart() {
+    for form in BY_STRUCTURE {
+        let with = |n: i32, factor: i32| {
+            let form = form.replace('#', &n.to_string());
+            format!("(let [own (+ (prev own 0) {factor})] (+ own {form}))")
+        };
+        let old = [with(2, 1), with(5, 10)];
+        let exchanged = [with(5, 10), with(2, 1)];
+        assert_eq!(swapped([&old, &exchanged]), swapped([&old, &old]), "{form}");
+        let [first, second] = [(2, 7), (5, 30)].map(|(n, factor)| with(n, factor));
+        assert_eq!(
+            swapped([&old, &[second.clone(), first.clone()]]),
+            swapped([&old, &[first, second]]),
+            "{form}"
+        );
+    }
+}
+
 /// SWAP-02, SWAP-09, SWAP-20 to SWAP-23: what a branch is called does not depend on the names in its pattern
 /// nor on the branches beside it, and an expression at `_` lies where it would lie without a binding. So a
 /// swap between two of these goes on as if there had been none.
@@ -234,6 +271,100 @@ fn what_does_not_name_a_spot_may_change() {
                 let block = format!("{}\n;; === swap 4\n{}", whole(old), whole(new));
                 assert_eq!(ticks(&block), plain, "{block}");
             }
+        }
+    }
+}
+
+/// A pool of this capacity to which each tick adds its number.
+fn filled(capacity: usize) -> String {
+    format!(
+        "(let [t (+ (prev t 0) 1)\n\
+         \x20     ps (append (prev ps (pool Int :capacity {capacity} :domain :cpu)) [t])] ps)"
+    )
+}
+
+fn places(text: &str) -> Vec<Vec<Option<Value>>> {
+    let places = |tick: Tick| match tick.value {
+        Some(Value::Pool { places, .. }) => places,
+        other => panic!("{text}: {other:?}"),
+    };
+    ticks(text).into_iter().map(places).collect()
+}
+
+/// SWAP-28: a pool with more places after a swap keeps what it holds where it is, and the new places are
+/// free, so it fills up as before.
+#[test]
+fn a_pool_that_grows_keeps_its_places() {
+    for (old, new) in [(1, 2), (2, 5), (3, 12), (0, 3)] {
+        for k in [1, 4, 8] {
+            let given = places(&format!(
+                "{}\n;; === swap {k}\n{}",
+                filled(old),
+                filled(new)
+            ));
+            let mut held: Vec<Option<Value>> = vec![None; old];
+            for (at, places) in given.into_iter().enumerate() {
+                held.resize(if at < k { old } else { new }, None);
+                if let Some(free) = held.iter_mut().find(|place| place.is_none()) {
+                    *free = Some(Value::Int(at as i32 + 1));
+                }
+                assert_eq!(places, held, "{old} to {new}, {k}, tick {at}");
+            }
+        }
+    }
+}
+
+/// SWAP-14, SWAP-28, SWAP-29, SWAP-31: fewer places need a word that confirms them, whether something would
+/// be lost or not; then the first ones stay as they are.
+#[test]
+fn a_pool_that_shrinks_needs_a_word() {
+    for (old, new) in [(2, 1), (5, 2), (12, 3), (3, 0)] {
+        let plain = places(&filled(old));
+        for k in [1, 4, 8] {
+            let swap = |word: &str| {
+                let line = format!(";; === swap {k}{word}");
+                places(&format!("{}\n{line}\n{}", filled(old), filled(new)))
+            };
+            assert_eq!(swap(""), plain, "{old} to {new}, {k}");
+            let confirmed = swap(" confirm");
+            assert_eq!(confirmed[..k], plain[..k], "{old} to {new}, {k}");
+            // A place that was free takes the next number, as in the pool that has not shrunk.
+            for (at, places) in confirmed.iter().enumerate().skip(k) {
+                assert_eq!(
+                    places[..],
+                    plain[at][..new],
+                    "{old} to {new}, {k}, tick {at}"
+                );
+            }
+        }
+    }
+}
+
+/// SWAP-30: where the state of an island is exact, only what lies beyond the new capacity in the tick of the
+/// swap needs the word.
+#[test]
+fn an_exact_pool_shrinks_where_nothing_is_lost() {
+    let version = |capacity: usize, factor: i32| {
+        format!(
+            "(defisland a :tick 60 :replicate :exact :out [(n Int :init 0)]\n\
+             \x20 (let [ps (append (prev ps (pool Int :capacity {capacity} :domain :cpu)) [1])]\n\
+             \x20   (send (* {factor} (count ps)) -> n)))\n\
+             (port a n)"
+        )
+    };
+    let plain = numbers(&version(6, 1));
+    for new in 1..6 {
+        // `main` reads a tick later what the island sends.
+        for k in 1..TICKS - 1 {
+            let swap = |word: &str| {
+                let line = format!(";; === swap {k}{word}");
+                numbers(&format!("{}\n{line}\n{}", version(6, 1), version(new, 10)))
+            };
+            let confirmed = swap(" confirm");
+            // After k ticks k places are taken.
+            let expected = if k <= new { &confirmed } else { &plain };
+            assert_eq!(&swap(""), expected, "{new}, {k}");
+            assert_ne!(confirmed[k..], plain[k..], "{new}, {k}");
         }
     }
 }
@@ -299,8 +430,7 @@ fn what_is_saved_stays_over_a_restart() {
 }
 
 /// STORE-21, SWAP-02: what an island gets from another one is no state of the program: it begins anew
-/// with a restart, and a swap to the same text leaves it alone. Where the model takes the input for a
-/// cell, the engine stops.
+/// with a restart, and a swap to the same text leaves it alone.
 #[test]
 fn an_input_goes_on_as_the_rest() {
     let text = "(defisland b :tick 60 :out [(m Int :init 1)] (let [k (+ (prev k 0) 1)] (send k -> m)))\n\
@@ -311,11 +441,8 @@ fn an_input_goes_on_as_the_rest() {
     for k in [1, 4, 8] {
         let anew = [&plain[..k], &plain[..TICKS - k]].concat();
         assert_eq!(ticks(&format!("{text}\n;; === restart {k}\n")), anew, "{k}");
-        match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
-            Outcome::Values { ticks, .. } => assert_eq!(ticks, plain, "{k}"),
-            Outcome::Stop { findings, .. } => assert!(findings.is_empty(), "{k}"),
-            other => panic!("{k}: {other:?}"),
-        }
+        let same = ticks(&format!("{text}\n;; === swap {k}\n{text}"));
+        assert_eq!(same, plain, "{k}");
     }
 }
 
@@ -377,12 +504,10 @@ fn every_version_is_checked() {
         "(prev 1 2)",
         "(",
     ];
-    // What a swap does with a cell without a name, no rule says (NR-60), so some of these stop, with
-    // the findings beside.
     let found = |text: &str, before: u32| {
-        let (Outcome::Error { findings }
-        | Outcome::Values { findings, .. }
-        | Outcome::Stop { findings, .. }) = answer(text);
+        let (Outcome::Error { findings } | Outcome::Values { findings, .. }) = answer(text) else {
+            panic!("{text}")
+        };
         let found = findings.into_iter().map(|f| (f.line + before, f.code));
         found.collect::<Vec<_>>()
     };

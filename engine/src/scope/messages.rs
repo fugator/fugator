@@ -140,10 +140,12 @@ impl<'s, 'a> Messages<'s, 'a> {
         let Some(source) = from.next().and_then(|pair| self.tree.leaf(pair[1])) else {
             return false; // The show sends it (SRC-08).
         };
-        // The model takes an island whose head has a fault for something outside of the program.
-        self.has_a_fault |= read.events && outside.hidden.contains(source);
+        // The model takes an island whose head has a fault, or is not written as one, for something outside of the
+        // program.
+        let is_a_head = outside.islands.iter().any(|island| island.name == source);
+        self.has_a_fault |= read.seen && !is_a_head && outside.written.contains(source);
         let is_inside = matches!(source, "main" | "show") || outside.written.contains(source);
-        read.events && !is_inside && !outside.sources.triggers.contains_key(source)
+        read.seen && !is_inside && !outside.sources.triggers.contains_key(source)
     }
 
     /// Whether the value of a name is events from outside: of an input that reads them, or what a `let` binds.

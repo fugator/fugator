@@ -6,20 +6,20 @@
 //! so far, before the first the start value (PORT-04, PORT-06), and events those delivered to this
 //! tick (PORT-05). A message is dropped once no island can read it again.
 //!
-//! What a reader reads has the type of the port (PORT-17), but the model does not know that when
-//! it checks a program (box `signatures` of `20-expressions`). `check/port.rs` says what the engine
-//! makes of that. A tick stops where it sends a value of another type than its port has, or reads
-//! such a start value.
+//! What a reader reads has the type of the port (PORT-17). The checker sees that of an output of an
+//! island; what one of `main` carries, and a Control, it sees in a second view ([`crate::check`]). A tick
+//! stops where it reads a start value or a value of a script that the port does not carry
+//! ([`crate::carried`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::Value;
+use crate::carried;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
-use crate::effect::{Goal, SIGNATURES};
+use crate::effect::Goal;
 use crate::island::{Clock, Island};
 use crate::kernel::Device;
-use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
@@ -28,91 +28,18 @@ use crate::stored::{Declarations, SHAPES, Store};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
-/// The reason to stop where more than [`MOST_LETTERS`] messages are on their way.
+/// The reason to stop where more messages are on their way than [`Load`] allows.
 pub(crate) const MANY_LETTERS: &str = "more messages than the engine keeps";
 /// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
 /// time and those that some tick may still read.
-pub(crate) const MOST_LETTERS: usize = 1 << 20;
+const MOST_LETTERS: usize = 1 << 20;
+/// How much they hold at most, written out: a record that holds the last message twice is twice as large in
+/// every tick.
+pub(crate) const MOST_IN_LETTERS: usize = 1 << 22;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
-
-/// The type of the values of a port, as far as the engine carries them through it (PORT-17).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub(crate) enum Element {
-    Int,
-    Float,
-    Bool,
-    String,
-    Unit,
-    /// These, vectors and colours only a Control has: the model does not carry them through a port of an
-    /// island.
-    Keyword,
-    Id,
-    ShowTime,
-    Duration,
-    Vector(Vector),
-    /// A record or an enum of the program: this one of [`Scoped::types`].
-    Defined(usize),
-    /// A type whose values the engine does not carry through a port, or that nobody knows.
-    Other,
-}
-
-impl Element {
-    pub(crate) fn of(declared: &Declared) -> Element {
-        match *declared {
-            Declared::Int => Element::Int,
-            Declared::Float => Element::Float,
-            Declared::Bool => Element::Bool,
-            Declared::String => Element::String,
-            Declared::Unit => Element::Unit,
-            Declared::Keyword => Element::Keyword,
-            Declared::Id => Element::Id,
-            Declared::ShowTime => Element::ShowTime,
-            Declared::Duration => Element::Duration,
-            Declared::Vector(of) => Element::Vector(of),
-            Declared::Named(of) => Element::Defined(of),
-            _ => Element::Other,
-        }
-    }
-
-    /// Whether an output of `main` carries it.
-    fn is_plain(self) -> bool {
-        matches!(
-            self,
-            Element::Int | Element::Float | Element::Bool | Element::String | Element::Unit
-        )
-    }
-
-    /// Whether the model carries it through a port of an island.
-    pub(crate) fn is_of_a_port(self) -> bool {
-        !matches!(self, Element::Keyword | Element::Id | Element::Vector(_))
-    }
-
-    /// Whether the column holds values of this type.
-    pub(crate) fn holds(self, data: &Data, scoped: &Scoped) -> bool {
-        match self {
-            Element::Defined(of) => return data.is_of(&scoped.types[of].names),
-            Element::Vector(of) => {
-                return data.vector().is_some_and(|names| **names == *of.names());
-            }
-            _ => {}
-        }
-        matches!(
-            (self, data),
-            (Element::Int, Data::Int(_))
-                | (Element::Float, Data::Float(_))
-                | (Element::Bool, Data::Bool(_))
-                | (Element::String, Data::String(_))
-                | (Element::Unit, Data::Unit(_))
-                | (Element::Keyword, Data::Keyword(_))
-                | (Element::ShowTime, Data::ShowTime(_))
-                | (Element::Duration, Data::Duration(_))
-                | (Element::Id, Data::Id(_))
-        )
-    }
-}
 
 /// Who has an output, or computes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -325,12 +252,46 @@ pub(crate) fn to_input(island: &str, input: &str) -> String {
     format!("{island} {input}")
 }
 
+/// How many messages a run keeps, and how much they hold.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Load {
+    letters: usize,
+    written: usize,
+}
+
+impl Load {
+    pub(crate) fn of(sizes: impl Iterator<Item = usize>) -> Load {
+        sizes.fold(Load::default(), |all, size| Load {
+            letters: all.letters + 1,
+            written: all.written + size,
+        })
+    }
+
+    /// Takes one more message, where that is not too much.
+    pub(crate) fn take(&mut self, size: usize) -> Result<(), &'static str> {
+        self.letters += 1;
+        self.written += size;
+        match self.letters > MOST_LETTERS || self.written > MOST_IN_LETTERS {
+            true => Err(MANY_LETTERS),
+            false => Ok(()),
+        }
+    }
+
+    fn with(self, other: Load) -> Load {
+        Load {
+            letters: self.letters + other.letters,
+            written: self.written + other.written,
+        }
+    }
+}
+
 /// A message on its way.
 #[derive(Clone, Debug)]
 struct Letter {
     sent: i128,
     leaves: i128,
     value: Value,
+    size: usize,
 }
 
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
@@ -344,9 +305,9 @@ pub(crate) struct Post {
     gone: HashSet<(String, String)>,
     /// The latest `:offset` of the program.
     latest: u64,
-    /// How many messages it holds, and at how many it looks next for some to drop.
-    held: usize,
-    full: usize,
+    /// What it holds, and at how much it looks next for messages to drop.
+    held: Load,
+    full: Load,
 }
 
 impl Post {
@@ -360,8 +321,8 @@ impl Post {
             store: Store::default(),
             gone: HashSet::new(),
             latest,
-            held: 0,
-            full: 0,
+            held: Load::default(),
+            full: Load::default(),
         })
     }
 
@@ -373,14 +334,13 @@ impl Post {
         leaves: i128,
         value: &Value,
     ) -> Result<(), &'static str> {
-        if self.held >= MOST_LETTERS {
-            return Err(MANY_LETTERS);
-        }
-        self.held += 1;
+        let size = carried::size(value);
+        self.held.take(size)?;
         self.letters[output].push_back(Letter {
             sent,
             leaves,
             value: value.clone(),
+            size,
         });
         Ok(())
     }
@@ -389,7 +349,8 @@ impl Post {
     /// whether it reads it or not. It looks only once there are twice as many as it left, so that
     /// a run looks at each message a few times.
     pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<(Clock, u64)>) {
-        if self.held + self.store.len() < self.full {
+        let held = self.held.with(self.store.load());
+        if held.letters < self.full.letters && held.written < self.full.written {
             return;
         }
         let islands = islands();
@@ -405,8 +366,13 @@ impl Post {
             }
         }
         self.store.forget(behind);
-        self.held = self.letters.iter().map(VecDeque::len).sum();
-        self.full = 2 * (self.held + self.store.len()) + self.letters.len() + 1;
+        self.held = self.load();
+        let left = self.held.with(self.store.load());
+        let more = self.letters.len() + 1;
+        self.full = Load {
+            letters: 2 * left.letters + more,
+            written: 2 * left.written + more,
+        };
     }
 }
 
@@ -476,8 +442,12 @@ impl Post {
                 None => _ = self.gone.insert((island.to_string(), from.name.clone())),
             }
         }
-        self.held = self.letters.iter().map(VecDeque::len).sum();
+        self.held = self.load();
         Ok(())
+    }
+
+    fn load(&self) -> Load {
+        Load::of(self.letters.iter().flatten().map(|letter| letter.size))
     }
 
     /// The last message that a run holds of an output.
@@ -529,7 +499,8 @@ pub(crate) struct Turn<'r> {
     pub(crate) samples: bool,
     /// It has `:replicate :exact` (ISLAND-28).
     pub(crate) exact: bool,
-    pub(crate) elements: &'r [Element],
+    /// For each output of the program the type of its values; none where the engine sends none of it.
+    pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
     /// What computes the texels of rasters, where the CPU does not.
     pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
@@ -585,16 +556,22 @@ impl Turn<'_> {
             letters.partition_point(|l| clock.arrival(l.sent, l.leaves, offset) <= by)
         };
         if !read.events {
-            let last = arrived(self.k, 0).checked_sub(1);
-            let last = last.map(|last| Column::of(&letters[last].value, active, &scoped.types));
-            // Which type a Control without a `:default` has, no rule says (#388).
-            if last
-                .as_ref()
-                .is_some_and(|last| !self.elements[output].holds(&last.data, scoped))
-            {
-                return Err(TYPE_AT_A_PORT);
-            }
-            return Ok(last);
+            let Some(last) = arrived(self.k, 0).checked_sub(1) else {
+                return Ok(None);
+            };
+            let value = &letters[last].value;
+            let is_seen = match &self.elements[output] {
+                None => false,
+                // Which type a Control without a `:default` has, no rule says (#388), and one of a script may
+                // have another.
+                Some(element) => {
+                    of.owner != Owner::Show || element.is_type_of(value, &scoped.types)
+                }
+            };
+            return match is_seen {
+                true => Ok(Some(Column::of(value, active, &scoped.types))),
+                false => Err(TYPE_AT_A_PORT),
+            };
         }
         // ISLAND-33: on the sample clock the events of a port come a block later, or as many
         // samples as `:offset` says.
@@ -605,7 +582,7 @@ impl Turn<'_> {
         let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
         let here = letters.range(before..arrived(self.k, offset));
         let here: Vec<Value> = here.map(|letter| letter.value.clone()).collect();
-        if !here.is_empty() && self.elements[output] == Element::Other {
+        if !here.is_empty() && self.elements[output].is_none() {
             return Err(TYPE_AT_A_PORT);
         }
         let events = Data::Events(vec![here; active.len()]);
@@ -622,35 +599,29 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
-        let element = self.elements[output];
-        let is_carried = match of.owner {
-            Owner::Main => element.is_plain(),
-            Owner::Island(_) => element.is_of_a_port(),
-            Owner::Show if of.first.is_none() => return Ok(()),
-            Owner::Show | Owner::Device => true,
+        let takes = |element: &Declared| {
+            let mut lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
+            lanes.all(|lane| {
+                let value = start.value(lane);
+                element.is_type_of(&value, &scoped.types)
+                    && match of.owner {
+                        Owner::Main => element.is_plain(),
+                        Owner::Island(_) => carried::is_carried(&value),
+                        Owner::Show | Owner::Device => true,
+                    }
+            })
         };
-        match is_carried && element.holds(&start.data, scoped) {
-            true => Ok(()),
-            false => Err(SIGNATURES),
+        match &self.elements[output] {
+            Some(element) if takes(element) => Ok(()),
+            None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
+            _ => Err(TYPE_AT_A_PORT),
         }
     }
 
-    /// A message of an island has the type of the port (PORT-17); an output of `main` has the type
-    /// of its messages (PORT-34).
-    pub(crate) fn fits(
-        &self,
-        scoped: &Scoped,
-        goal: Goal,
-        value: &Column,
-    ) -> Result<(), &'static str> {
+    /// Whether the engine sends what goes there.
+    pub(crate) fn carries(&self, goal: Goal) -> Result<(), &'static str> {
         match goal {
-            Goal::Own(output) => {
-                let element = self.elements[output];
-                match element.is_of_a_port() && element.holds(&value.data, scoped) {
-                    true => Ok(()),
-                    false => Err(SIGNATURES),
-                }
-            }
+            Goal::Own(output) if self.elements[output].is_none() => Err(TYPE_AT_A_PORT),
             _ => Ok(()),
         }
     }

@@ -5,13 +5,13 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use super::Checker;
 use super::operators::Call;
+use super::raster::ByRaster;
 use super::types::{Type, Types};
-use crate::op::Op;
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
 pub(super) enum Later<'a> {
-    /// The field of a value.
+    /// The field of a value, or of each texel of a raster.
     Field {
         of: Type,
         field: &'a str,
@@ -45,10 +45,6 @@ pub(super) enum Later<'a> {
     With {
         of: Type,
         node: usize,
-    },
-    /// `lerp` over a raster is of the library.
-    Lerped {
-        of: Type,
     },
     /// Every value fits a branch of a `match`, or of an `xfade` over these cases (MATCH-06).
     Covered {
@@ -91,6 +87,20 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
+    /// What an aggregate goes over: the elements, or the texels of a raster (RASTER-54).
+    Aggregated {
+        collection: Type,
+        node: usize,
+        out: Type,
+    },
+    /// What it gives: over a raster or a pool on the GPU a value there (RASTER-84, GPU-61).
+    Aggregate {
+        of: Type,
+        collection: Type,
+        over: usize,
+        node: usize,
+        out: Type,
+    },
     /// The type of a collection, for an operation that gives another one of it.
     Same {
         collection: Type,
@@ -120,6 +130,7 @@ pub(super) enum Later<'a> {
     FixedSize {
         of: Type,
         node: usize,
+        on_the_gpu: bool,
     },
     /// `hash` mixes the value (RAND-05).
     Mixed {
@@ -130,31 +141,58 @@ pub(super) enum Later<'a> {
     PartOfAnId {
         of: Type,
     },
-    /// What a `readback` reads.
+    /// What a `readback` reads, and what it holds.
     ReadBack {
-        read: Type,
+        got: Type,
         cell: Type,
+        read: usize,
+        start: usize,
+        node: usize,
     },
-    /// The type of a form of rasters ([`super::texels`]).
-    Raster {
+    /// Whether a call that gives this for one texel each gives a raster (RASTER-30).
+    PerTexel {
+        texel: Type,
+        args: Vec<Type>,
         node: usize,
         out: Type,
     },
-    /// An operator that computes over texels as over values.
-    OverTexels {
-        op: Op,
+    /// A raster among the arguments of a call stands beside texel types alone (RASTER-31).
+    BesideTexels {
         args: Vec<(Type, usize)>,
+        values: Vec<Type>,
+    },
+    /// A call of a method of an interface that has an instance for a raster: whether it is that one, or
+    /// the call is lifted (IFACE-36).
+    Method {
+        interface: usize,
+        values: Vec<Type>,
         node: usize,
         out: Type,
     },
-    /// A call of a definition that may be lifted.
-    Lifted {
+    /// What a use in a GPU body takes of a name is a texture or a volume as it is.
+    Images {
+        want: Type,
+        either: Type,
+        node: usize,
+    },
+    /// What a size says of a raster, or a raster of a size.
+    ByRaster {
+        what: ByRaster,
+        got: Type,
+        item: usize,
         node: usize,
         out: Type,
     },
-    /// A raster holds this for each texel.
+    /// A raster holds this for each texel (GPU-84).
     Texel {
         of: Type,
+        node: usize,
+    },
+    /// What `texel` and `sample` read of a raster.
+    TexelOf {
+        got: Type,
+        node: usize,
+        out: Type,
     },
     /// A value at a port has the type of the port.
     AtAPort {
@@ -192,7 +230,6 @@ impl Later<'_> {
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::With { .. }
-                | Later::Lerped { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
                 | Later::Ordering { .. }
@@ -203,6 +240,9 @@ impl Later<'_> {
                 | Later::Mixed { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
+                | Later::ByRaster { .. }
+                | Later::Texel { .. }
+                | Later::TexelOf { .. }
         )
     }
 }
@@ -223,11 +263,16 @@ impl<'a> Checker<'_, 'a> {
             false => Vec::new(),
         };
         match check {
-            Later::Field { of, .. }
-            | Later::Chosen { got: of, .. }
+            Later::Field { of, .. } => {
+                let waits = root(&mut self.types, *of);
+                match self.types.texel_of(*of) {
+                    Some(texel) => root(&mut self.types, texel),
+                    None => waits,
+                }
+            }
+            Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
             | Later::With { of, .. }
-            | Later::Lerped { of }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
             | Later::Ordering { of, .. }
@@ -237,16 +282,38 @@ impl<'a> Checker<'_, 'a> {
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
             | Later::PartOfAnId { of }
-            | Later::ReadBack { read: of, .. } => root(&mut self.types, *of),
-            Later::Element { collection: of, .. }
-            | Later::Same { collection: of, .. }
-            | Later::Delegate { of, .. }
-            | Later::Texel { of } => plain(&mut self.types, *of),
+            | Later::ReadBack { got: of, .. }
+            | Later::ByRaster { got: of, .. }
+            | Later::Texel { of, .. }
+            | Later::TexelOf { got: of, .. } => root(&mut self.types, *of),
+            Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
+                self.open_kind(*of)
+            }
+            Later::Delegate { of, .. } => plain(&mut self.types, *of),
             Later::Each { first, inner, .. } => {
                 let mut waits = plain(&mut self.types, *inner);
-                waits.extend(plain(&mut self.types, *first));
+                waits.extend(self.open_kind(*first));
                 waits
             }
+            Later::Aggregated { collection: of, .. } | Later::Aggregate { collection: of, .. } => {
+                self.open_shapes(&[*of])
+            }
+            Later::PerTexel { args, .. } => match self.has_an_image(args) {
+                true => Vec::new(),
+                false => self.open_shapes(args),
+            },
+            Later::BesideTexels { args, .. } => {
+                let args: Vec<Type> = args.iter().map(|&(of, _)| of).collect();
+                self.open_shapes(&args)
+            }
+            Later::Method { values, .. } => {
+                let values = values.iter();
+                values.flat_map(|&of| self.types.open(of)).collect()
+            }
+            Later::Images { want, either, .. } => match self.has_an_image(&[*want, *either]) {
+                true => Vec::new(),
+                false => self.open_shapes(&[*want, *either]),
+            },
             Later::Held { got, .. } => {
                 match self.types.is_open(*got) || !self.types.has_function(*got) {
                     true => self.types.open(*got),
@@ -264,19 +331,6 @@ impl<'a> Checker<'_, 'a> {
                 args.flat_map(|&(of, _)| self.types.open(of)).collect()
             }
             Later::Own { call, .. } => self.own_waits_for(call),
-            Later::Raster { node, .. } => {
-                let needed = self.needed_of_a_raster(*node).into_iter();
-                needed.flat_map(|of| plain(&mut self.types, of)).collect()
-            }
-            Later::OverTexels { args, .. } => {
-                let args = args.iter();
-                args.flat_map(|&(of, _)| plain(&mut self.types, of))
-                    .collect()
-            }
-            Later::Lifted { node, .. } => {
-                let args = self.args_of_a_call(*node).into_iter();
-                args.flat_map(|of| plain(&mut self.types, of)).collect()
-            }
             Later::AtAPort { .. } | Later::Cell { .. } => Vec::new(),
         }
     }
@@ -314,6 +368,9 @@ impl<'a> Checker<'_, 'a> {
     /// Notes the checks that wait for what has been fixed since.
     fn note_changes(&mut self) {
         for of in std::mem::take(&mut self.types.fixed) {
+            if let Some(names) = self.unmet.by.remove(&of) {
+                self.unmet.changed.extend(names);
+            }
             if let Some(checks) = self.waiting.by.remove(&of) {
                 self.waiting.changed.extend(checks);
             }
@@ -392,7 +449,6 @@ impl<'a> Checker<'_, 'a> {
                 node,
             } => self.needs(interface, of, node),
             Later::With { of, node } => self.with_of(of, node),
-            Later::Lerped { of } => self.over_a_raster(of),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Ordering { of, node } => self.ordering(of, node),
@@ -420,28 +476,55 @@ impl<'a> Checker<'_, 'a> {
                 last,
             } => self.each(first, inner, element, out, node, last),
             Later::Key { of, node } => self.key(of, node),
-            Later::FixedSize { of, node } => self.fixed_size(of, node),
+            Later::FixedSize {
+                of,
+                node,
+                on_the_gpu,
+            } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node } => self.mixes(of, node),
             Later::PartOfAnId { of } => self.part_of_an_id(of),
-            Later::ReadBack { read, cell } => self.read_back(read, cell),
-            Later::Raster { node, out } => {
-                let of = self.raster_form(node);
-                self.becomes(of, out, node);
-            }
-            Later::OverTexels {
-                op,
+            Later::ReadBack {
+                got,
+                cell,
+                read,
+                start,
+                node,
+            } => self.read_back(got, cell, read, start, node),
+            Later::PerTexel {
+                texel,
                 args,
                 node,
                 out,
-            } => {
-                let of = self.over_texels(node, op, &args);
-                self.becomes(of, out, node);
-            }
-            Later::Lifted { node, out } => {
-                let of = self.may_be_lifted(node);
-                self.becomes(of, out, node);
-            }
-            Later::Texel { of } => self.is_a_texel(of),
+            } => self.lifted(texel, &args, node, out),
+            Later::BesideTexels { args, values } => self.beside_texels(&args, &values),
+            Later::Method {
+                interface,
+                values,
+                node,
+                out,
+            } => self.which_method(interface, &values, node, out),
+            Later::Images { want, either, node } => self.is_an_image(want, either, node),
+            Later::ByRaster {
+                what,
+                got,
+                item,
+                node,
+                out,
+            } => self.is_by_raster(what, got, item, node, out),
+            Later::Texel { of, node } => self.only_texels(of, node),
+            Later::TexelOf { got, node, out } => self.is_read_of(got, node, out),
+            Later::Aggregated {
+                collection,
+                node,
+                out,
+            } => self.aggregated(collection, node, out),
+            Later::Aggregate {
+                of,
+                collection,
+                over,
+                node,
+                out,
+            } => self.is_aggregated(of, collection, over, node, out),
             Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
             Later::Cell {
                 cell,

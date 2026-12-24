@@ -85,14 +85,16 @@ mod trace;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
+use crate::half::in_format;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
-use crate::scope::{Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -194,6 +196,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
+    /// How much is in the values of the effects, written out.
+    sent: usize,
     /// Whether it has computed an `(entered?)` or a function value.
     asked: bool,
     /// How many steps it has made, and how many elements of lists.
@@ -206,6 +210,9 @@ struct Walk<'t, 'a, 'r> {
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
+    /// The strangers: keywords that kernels take from outside, as from a message or a cell, and that do
+    /// not stand in the text.
+    strangers: RefCell<Vec<Rc<str>>>,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -254,12 +261,14 @@ pub(crate) fn tick(
         generated: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
+        sent: 0,
         asked: false,
         steps: 0,
         elements: 0,
         on_the_device: 0,
         texels: 0,
         aggregates: RefCell::default(),
+        strangers: RefCell::default(),
     };
     walk.no_events_from_before()?;
     walk.walk(roots)?;
@@ -277,12 +286,11 @@ pub(crate) fn tick(
     }
     let value = last.map(|&last| {
         let value = walk.computed((TOP, last)).value(0);
-        match typed.on_the_gpu.contains(&last) {
-            true => on_the_gpu(value),
-            false => Ok(value),
+        match typed.on_the_gpu.get(&last) {
+            Some(of) => on_the_gpu(value, of, &scoped.types),
+            None => value,
         }
     });
-    let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))
@@ -330,6 +338,7 @@ impl<'t> Walk<'t, '_, '_> {
                 active: active.clone(),
                 ..self.compute(at, active)?
             };
+            let column = self.in_its_format(at, column)?;
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             if !column.is_finite() {
@@ -504,6 +513,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Fill { size, value } => Task::each(instance, [*size, *value], active),
             Role::Generate { size, delegate } => {
                 let needs = self.needs_of_the_texels(at);
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
@@ -519,7 +529,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
             }
-            Role::Send { value, .. } | Role::Save { value, .. } | Role::Count(value) => {
+            Role::Send { value, .. } | Role::Save { value, .. } => {
                 Task::each(instance, [*value], active)
             }
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
@@ -550,7 +560,7 @@ impl<'t> Walk<'t, '_, '_> {
                 literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, *op, active)?,
-            Role::Name(used) => self.compute_name(at, *used, active),
+            Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
                 condition,
@@ -588,7 +598,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pulse(n) => self.compute_pulse(at, *n, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(instance, *branch, *reader, active)?
+                self.compute_entered(at, *branch, *reader, active)?
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -601,7 +611,16 @@ impl<'t> Walk<'t, '_, '_> {
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {
-                self.compute_operation(at, *of, args, options, active)?
+                let column = self.compute_operation(at, *of, args, options, active)?;
+                let is_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
+                match &self.computed((instance, args[0])).data {
+                    // What is on the GPU gives a value there (GPU-61), also to a GPU body.
+                    Data::Pool(pools) if of.is_aggregate() && is_there(pools) => {
+                        let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                        Column::new(data, column.active)
+                    }
+                    _ => column,
+                }
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active),
@@ -609,6 +628,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
+            Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
@@ -619,7 +639,6 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) => self.compute_read(at, *read, active)?,
             Role::Content { of, .. } => self.compute_content(at, *of, active),
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
-            Role::Count(of) => self.compute_count((instance, *of), active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
@@ -628,9 +647,25 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Texel { raster, place, how } => {
                 self.compute_texel(instance, [*raster, *place], *how, active)?
             }
-            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active),
+            Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
+    }
+
+    /// The column of a node as a value on the GPU holds it: colours in fewer digits (RASTER-50), which only what
+    /// computes on the GPU has all.
+    fn in_its_format(&self, at: Key, column: Column) -> Result<Column, &'static str> {
+        let of = self.typed.gpu_values.get(&at.1);
+        let Some(of) = of.filter(|_| !self.is_on_the_gpu(at)) else {
+            return Ok(column);
+        };
+        match self.stands_for(at.0, of) {
+            Declared::Raster(Dimensions::Zero, _) => {
+                let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                Ok(Column::new(data, column.active))
+            }
+            _ => Ok(column),
+        }
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).

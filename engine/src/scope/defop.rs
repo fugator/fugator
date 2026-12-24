@@ -10,7 +10,8 @@ use std::rc::Rc;
 
 use super::definitions::Meaning;
 use super::interface::Variable;
-use super::{Context, Frame, LETTERS, Role, Step, Walk};
+use super::texel::Dimensions;
+use super::{Context, Frame, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
@@ -41,6 +42,8 @@ pub(crate) enum Declared {
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
+    /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
+    Raster(Dimensions, Rc<Declared>),
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -82,7 +85,9 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) | Declared::Events(of) => of.holds_a_function(),
+            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
+                of.holds_a_function()
+            }
             _ => false,
         }
     }
@@ -115,6 +120,8 @@ pub(super) struct Reading<'a> {
     is_open: bool,
     /// Why the engine cannot read a type that the model knows.
     lacks: Option<&'static str>,
+    /// What each raster is written to be one of, with the node of its type.
+    texels: Vec<(Declared, usize)>,
 }
 
 impl<'a> Reading<'a> {
@@ -199,6 +206,8 @@ pub(crate) struct Defop {
     pub(crate) is_counted: bool,
     /// A call of it stands in a branch, which may rest.
     pub(super) rests: bool,
+    /// A call of it computes over rasters texel by texel (RASTER-31, IFACE-36).
+    pub(crate) is_lifted: bool,
 }
 
 impl Defop {
@@ -230,18 +239,13 @@ impl Defop {
             circle: None,
             is_counted: false,
             rests: false,
+            is_lifted: false,
         }
     }
 
     /// How many parameters stand by their position (DEFOP-22).
     pub(crate) fn positional(&self) -> usize {
         self.params.len() - self.named.len()
-    }
-
-    /// Whether a call can lift it over a raster: what it takes and gives are texels (RASTER-31).
-    pub(crate) fn takes_texels(&self) -> bool {
-        let mut types = self.types.iter().chain([&self.result]);
-        types.all(|of| matches!(of, Declared::Int | Declared::Float | Declared::Bool))
     }
 
     /// The parameter that this keyword names.
@@ -274,7 +278,7 @@ impl Tree<'_> {
     /// does.
     pub(crate) fn is_a_defop(&self, children: &[usize]) -> bool {
         let is_parameter = |&entry: &usize| {
-            let named = self.call_of(entry).filter(|of| of.len() > 1);
+            let named = self.part_of(entry).filter(|of| of.len() > 1);
             self.keyword(entry).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
         };
         children.len() > BODY
@@ -296,7 +300,7 @@ impl Tree<'_> {
                 Some(_) => *entries.next()?,
                 None => entry,
             };
-            let (name, of, default) = match *self.call_of(written)? {
+            let (name, of, default) = match *self.part_of(written)? {
                 [name, of] => (name, of, None),
                 [name, of, word, default]
                     if keyword.is_some() && self.leaf(word) == Some(":default") =>
@@ -530,6 +534,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
+        self.out.texels.extend(reading.texels.iter().cloned());
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
         }
@@ -561,7 +566,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(name) = self.name(node) {
             return self.named_type(node, name, reading);
         }
-        let written = self.call_of(node).and_then(|children| {
+        let written = self.part_of(node).and_then(|children| {
             let (&head, args) = children.split_first()?;
             Some((self.name(head)?, args))
         });
@@ -571,6 +576,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some((head, &[of]))
+                if let Some(raster) = Dimensions::of(head)
+                    && !self.definitions.types.contains_key(head) =>
+            {
+                let texel = self.declared(of, depth + 1, reading);
+                reading.texels.push((texel.clone(), node));
+                Declared::Raster(raster, Rc::new(texel))
             }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();
@@ -771,11 +784,15 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
-                let is_a_defop = matches!(meaning, Meaning::Unread);
-                self.out.roles[node] = Role::Hole { args, is_a_defop };
+                let of = match meaning {
+                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unread => Hole::Defop,
+                    _ => Hole::Anything,
+                };
+                self.out.roles[node] = Role::Hole { args, of };
             }
         }
     }
@@ -790,7 +807,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
         for &step in &children[first..] {
-            match self.call_of(step).map(|call| (self.leaf(call[0]), call)) {
+            let call = self.tree.call_of(step);
+            match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
                 Some((Some(_), call)) => parts.extend(&call[1..]),
                 _ => parts.push(step),

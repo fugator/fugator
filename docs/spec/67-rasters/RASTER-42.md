@@ -25,7 +25,7 @@ Der Satz aus E9 Regel 3, wörtlich ([[ADR-0058]], Z1.21). In den Beispielen zu d
   (texel r (ivec3 -1 0 0) :edge :zero))
 ```
 
-Eine andere Randregel kennen die Typen nicht:
+Was eine andere Randregel ist, sagt kein Text (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures
 (let [r (generate (vox 3 1 1) (fn [p] (* 10 (+ p.px.x 1))))]
@@ -64,7 +64,6 @@ def edge_of(options, node):
 def texel_at(r, place, edge, run=None):
     """The texel of a raster at a place; outside the raster as the edge rule says, None from it meaning the neutral value
     (neutral in RASTER-69)."""
-    read_texels(r, f'texel und sample mit der Randregel {edge}')
     index, step = 0, 1
     for i, n in zip(place, r.size):
         j = EDGES[edge](i, n)

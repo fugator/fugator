@@ -18,6 +18,7 @@
 mod arithmetic;
 mod block;
 mod calls;
+mod carried;
 mod check;
 mod collection;
 mod column;
@@ -25,6 +26,7 @@ pub mod command;
 mod compute;
 mod effect;
 pub mod files;
+mod half;
 mod hints;
 mod identity;
 mod island;
@@ -32,6 +34,7 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+pub mod line;
 pub mod mcp;
 mod module;
 mod op;
@@ -68,11 +71,6 @@ const UNREADABLE: &str = "E-READ-01";
 /// The reason to stop at a leaf that begins with a character of which the model does not know
 /// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
 const UNICODE: &str = "unicode";
-
-/// The reason to stop where the first error of reading touches two lines and no rule says in which
-/// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
-/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26). Issue #330 asks it as a question.
-const UNPLACED: &str = "line of a reading error";
 
 /// The reason to stop at a text with more lines than a line of a finding counts.
 const LINES: &str = "more lines than the engine counts";
@@ -251,6 +249,8 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Values of any other type (RASTER-08).
+    Others(Vec<Value>),
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -390,7 +390,6 @@ fn of_versions(
         match read::read(text) {
             Ok(tree) => trees.push((k, tree)),
             Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
-            Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
             Err(read::Failure::Lines) => return Err(nothing(LINES)),
         }
     }
@@ -400,7 +399,8 @@ fn of_versions(
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
     let mut versions = Vec::new();
-    // Why the program is not computed.
+    // Why the program is not computed, and why its script cannot be read, which matters only beside no error.
+    let mut unread = None;
     let mut open = None;
     for ((_, read), program) in trees.iter().zip(&programs) {
         let tree = program.tree(read);
@@ -410,7 +410,10 @@ fn of_versions(
         // Values go from one version to the next.
         scoped.name_as(versions.iter().map(|of: &Version<'_>| &of.scoped));
         if texts.len() == 1 {
-            script = Script::of(&tree, &scoped, recording).map_err(nothing)?;
+            match Script::of(&tree, &scoped, recording) {
+                Ok(lines) => script = lines,
+                Err(reason) => unread = Some(reason),
+            }
         }
         let checked = check::check(&tree, &scoped);
         if let Some(reason) = checked.unstated {
@@ -439,7 +442,7 @@ fn of_versions(
     if findings.iter().any(Finding::is_error) {
         return Ok(Outcome::Error { findings });
     }
-    if let Some(reason) = open {
+    if let Some(reason) = open.or(unread) {
         return Err(stop(reason, findings));
     }
     match computed(&versions, &script, &findings) {

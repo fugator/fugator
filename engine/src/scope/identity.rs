@@ -214,6 +214,12 @@ enum Reads {
 /// RAND-08: a `random` in the delegate of a `generate`, no salt of which reads the place of the texel, gives
 /// each texel the same number.
 fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
+    if !scoped.roles.iter().any(is_random) {
+        return;
+    }
+    let uses = scoped.uses.iter();
+    let mut uses: Vec<(usize, usize)> = uses.map(|used| (used.node, used.binding)).collect();
+    uses.sort_unstable();
     let (mut found, mut is_beyond) = (Vec::new(), false);
     for role in &scoped.roles {
         let Role::Generate { delegate, .. } = *role else {
@@ -223,7 +229,7 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
             Role::Name(used) => scoped.bindings[scoped.uses[used].binding].expression,
             _ => delegate,
         };
-        let Role::Fn { params, .. } = &scoped.roles[written] else {
+        let Role::Fn { .. } = scoped.roles[written] else {
             // The model follows no more than one name to the `fn`, the rule each.
             let mut inside = scoped.delegates.iter().map(|&of| of..scoped.ends[of]);
             let is_random = |node: usize| is_random(&scoped.roles[node]);
@@ -234,7 +240,7 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
         for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
             let salts = tree.children(node)[1..].iter();
             let reads: Vec<Reads> = salts
-                .map(|&salt| reads_the_first(scoped, salt, written, params))
+                .map(|&salt| reads_the_first(scoped, &uses, salt, written))
                 .collect();
             if reads.contains(&Reads::Yes) {
                 continue;
@@ -259,19 +265,30 @@ fn is_random(role: &Role) -> bool {
     matches!(role, Role::Make(maker) if maker.is_random())
 }
 
-/// Whether what stands here reads the first of these parameters of the `fn` at a node, also through a name
-/// that a `let` in it binds.
-fn reads_the_first(scoped: &Scoped, node: usize, function: usize, params: &[usize]) -> Reads {
+/// Whether what stands here reads the first parameter of a `fn`, also through a name that a `let` in it
+/// binds. The uses of names stand in their order, each with its binding.
+fn reads_the_first(
+    scoped: &Scoped,
+    uses: &[(usize, usize)],
+    node: usize,
+    function: usize,
+) -> Reads {
+    let Role::Fn { params, .. } = &scoped.roles[function] else {
+        unreachable!("a function")
+    };
     let (mut todo, mut seen, mut unknown) = (vec![node], HashSet::new(), false);
     let inside = function + 1..scoped.ends[function];
     while let Some(at) = todo.pop() {
-        let here = at..scoped.ends[at];
-        for used in scoped.uses.iter().filter(|used| here.contains(&used.node)) {
-            let binding = &scoped.bindings[used.binding];
+        let from = uses.partition_point(|&(used, _)| used < at);
+        let here = uses[from..]
+            .iter()
+            .take_while(|&&(used, _)| used < scoped.ends[at]);
+        for &(_, used) in here {
+            let binding = &scoped.bindings[used];
             if binding.form() == function && params.first() == Some(&binding.name) {
                 return Reads::Yes;
             }
-            if !inside.contains(&binding.form()) || !seen.insert(used.binding) {
+            if !inside.contains(&binding.form()) || !seen.insert(used) {
                 continue;
             }
             match scoped.roles[binding.form()].is_let() {

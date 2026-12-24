@@ -57,7 +57,7 @@ Ohne das `readback` läuft derselbe Kreis durch nichts:
 
 Ebenso, wo ein Name in seinem eigenen Ausdruck die Größe eines `generate` ist, auch im Körper eines Operators:
 
-```fuga finding=E-KAUSAL-01@1
+```fuga finding=E-KAUSAL-01@1,E-TYP-09@1
 (defop z [] -> Float (let [n (+ (generate n 0.0) 1.0)] n))
 (z)
 ```

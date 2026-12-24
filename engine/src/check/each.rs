@@ -10,7 +10,8 @@ use super::{Checker, Step};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
-use crate::scope::{Declared, Given, Kinds, Role, Small, rates};
+use crate::part::FAULT;
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -71,7 +72,6 @@ impl Checker<'_, '_> {
         let last = *body.last().expect("a body has an expression");
         let element = self.types.var(line);
         let out = self.types.left(line, Left::Waits);
-        self.types.unify(element, inner);
         self.soon(Later::Each {
             first: self.typ(pairs[0].1),
             inner,
@@ -89,7 +89,8 @@ impl Checker<'_, '_> {
     }
 
     /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
-    /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15).
+    /// the first one (EACH-03), and over a pool one whose elements are of a fixed size (COLL-15). Over a pool on
+    /// the GPU the body is a GPU body, and a value there is its texel (GPU-79).
     pub(super) fn each(
         &mut self,
         first: Type,
@@ -99,17 +100,24 @@ impl Checker<'_, '_> {
         node: usize,
         last: usize,
     ) {
-        if self.types.now(inner) == UNIT {
+        let is_unit = self.types.now(inner) == UNIT;
+        let kind = self.types.name(first);
+        let is_a_pool = kind == Some(Name::Pool) && !is_unit;
+        let on_the_gpu = is_a_pool && self.is_on_the_gpu(self.first_of(node));
+        let inner = match on_the_gpu {
+            true => self.types.texel_view(inner),
+            false => inner,
+        };
+        self.types.unify(element, inner);
+        if is_unit {
             self.becomes(UNIT, out, node);
             return;
         }
-        let kind = self.types.name(first).filter(|_| !self.types.is_any(first));
         let of = match kind {
             Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
             Some(Name::Events) => self.types.made(Name::Events, &[element]),
             // What a hole gives is a list.
-            None if self.types.is_any(first) => self.types.list(element),
-            Some(Name::List) => self.types.list(element),
+            Some(Name::Any | Name::List) => self.types.list(element),
             // It has its finding (COLL-61), and the result has no kind (TYPE-30).
             _ => {
                 self.give_up(&[out]);
@@ -117,8 +125,20 @@ impl Checker<'_, '_> {
             }
         };
         self.becomes(of, out, node);
-        if kind == Some(Name::Pool) {
-            self.fixed_size(inner, last);
+        if is_a_pool {
+            self.soon(Later::FixedSize {
+                of: element,
+                node: last,
+                on_the_gpu,
+            });
+        }
+    }
+
+    /// The first collection of a `for-each`.
+    fn first_of(&self, each: usize) -> usize {
+        match &self.scoped.roles[each] {
+            Role::ForEach { pairs, .. } => pairs[0].1,
+            _ => unreachable!("a for-each"),
         }
     }
 
@@ -324,11 +344,26 @@ impl Checker<'_, '_> {
             }
             if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
                 self.leave_open(SIGNATURES);
+                if self.has_events_in_a_wrong_match() {
+                    self.unstated.get_or_insert(FAULT);
+                }
             }
         }
         for line in lines.into_iter().flatten() {
             self.found_there("E-ZUSTAND-01", line);
         }
+    }
+
+    /// Whether a `match` that is not written as one may give events: it is like a hole (FIND-12), but the model
+    /// reads its branches all the same.
+    fn has_events_in_a_wrong_match(&self) -> bool {
+        let mut roles = self.scoped.roles.iter().enumerate();
+        roles.any(|(id, role)| {
+            let mut inside = id..self.scoped.ends[id];
+            matches!(role, Role::Apart(_))
+                && self.tree.head(id) == Some("match")
+                && inside.any(|node| self.tree.head(node) == Some("port"))
+        })
     }
 
     /// The kind of a collection that the text does not show, as far as its type says it. A `Seq` has the
@@ -348,6 +383,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// What gives a `for-each` its elements is a collection (COLL-61). At a `_`, which binds nothing, the model
+    /// does not look and fails in the tick.
+    pub(super) fn without_a_binder(&mut self) {
+        let all = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::ForEach { pairs, .. } => Some(pairs),
+            _ => None,
+        });
+        let unbound = all
+            .flatten()
+            .filter(|(name, _)| !self.bound.contains_key(name));
+        let kinds: Vec<Option<Name>> = unbound
+            .map(|&(_, k)| self.types.name(self.typ(k)))
+            .collect();
+        let is_one = |of: &Name| matches!(of, Name::Any | Name::List | Name::Pool | Name::Events);
+        if !kinds.iter().flatten().all(is_one) {
+            self.leave_open(FAULT);
+        }
+    }
+
     /// The hints on what stands from tick to tick and what does not: a `:key` where the elements have no state and
     /// nothing stands for them (COLL-56), and what is not small and runs in every tick (INCR-28).
     pub(super) fn what_stands(&mut self) {
@@ -362,7 +416,7 @@ impl Checker<'_, '_> {
             };
             Ok(side == Some(Kinds::GPU_POOL))
         };
-        let small = Small::new(tree, scoped, &is_on_the_gpu);
+        let small = Small::new(tree, scoped, &self.places.bodies, &is_on_the_gpu);
         let (mut without, mut open) = (Vec::new(), Vec::new());
         for (each, role) in scoped.roles.iter().enumerate() {
             // What a part that is like a hole holds, the checker does not know (FIND-03).
@@ -396,25 +450,45 @@ impl Checker<'_, '_> {
         let mut sides = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Pool { kind, .. } => Some(Self::lies_there(*kind)),
             Role::Miscalled {
-                gives: Given::Pool {
-                    on_the_gpu: true, ..
-                },
+                gives:
+                    Given::Pool {
+                        on_the_gpu,
+                        is_read: true,
+                        ..
+                    },
                 ..
-            } => Some(Kinds::GPU_POOL),
-            Role::Miscalled {
-                gives: Given::Pool { .. },
-                ..
-            } => Some(Kinds::POOL),
+            } => Some(match on_the_gpu {
+                true => Kinds::GPU_POOL,
+                false => Kinds::POOL,
+            }),
             _ => None,
         });
         let first = sides.next()?;
         sides.all(|side| side == first).then_some(first)
     }
 
-    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do.
-    pub(super) fn lies_on_the_gpu(&self, pool: usize) -> Option<bool> {
-        let side = self.kinds[pool].only().or_else(|| self.side_of_all_pools());
-        side.map(|side| side == Kinds::GPU_POOL)
+    /// Whether the pool here lies on the GPU, as the text shows it or as all pools of the program do. Where
+    /// neither says it, the model stops.
+    pub(super) fn is_on_the_gpu(&mut self, pool: usize) -> bool {
+        if self.sides_of_pools.is_none() {
+            // A `for-each` that gives nothing gives no pool.
+            self.sides_of_pools = Some(scope::kinds(self.tree, self.scoped, |_| true));
+        }
+        let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
+        let side = shown.or_else(|| self.side_of_all_pools());
+        if side.is_none() && self.makes_a_pool() {
+            self.leave_open(DOMAINS);
+        }
+        side == Some(Kinds::GPU_POOL)
+    }
+
+    fn makes_a_pool(&self) -> bool {
+        let is_one = |role: &Role| {
+            let is_a_wrong_one = |of: &Given| matches!(of, Given::Pool { is_read: true, .. });
+            matches!(role, Role::Pool { .. })
+                || matches!(role, Role::Miscalled { gives, .. } if is_a_wrong_one(gives))
+        };
+        self.scoped.roles.iter().any(is_one)
     }
 
     /// The length of each collection that is fixed before the program runs (COLL-66 to COLL-68).

@@ -2,12 +2,13 @@
 
 The key words MUST, MUST NOT, SHOULD and MAY are used as in RFC 2119 and RFC 8174.
 
-Draft 0.3, from the first step of the engine on. Fugator is an engine for GPU live coding
-(Rust, wgpu); Fuga is its language. This repository holds the design, a specification that runs,
-and the engine, which begins as a reference on the CPU that the model judges (ADR-0053 to
-ADR-0055). Beside them, the spikes S1 to S3 measure on real hardware what the architecture
-assumes; they are not the engine (ADR-0084). Draft 0.1 (`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules
-the larger engine will need.
+Draft 0.3, from the first step of the engine on. Fuga is a general, visual and functional
+programming language; Fugator is the engine that runs it on CPU and GPU (Rust, wgpu). Installations,
+shows, live coding and projection painting are applications of it (ADR-0120, `docs/product/PRD.md`).
+This repository holds the design, a specification that runs, and the engine, which begins as a
+reference on the CPU that the model judges (ADR-0053 to ADR-0055). Beside them, the spikes S1 to S3
+measure on real hardware what the architecture assumes; they are not the engine (ADR-0084). Draft 0.1
+(`docs/brainstorming/agents-draft-0.1.md`) stays the source for the rules the larger engine will need.
 
 ## Authority
 
@@ -93,7 +94,9 @@ Run from the repository root. Python 3.11 or newer, standard library only; `spec
 PyPy. The tools write nothing to disk.
 
 - `python model/spec.py check`: the vault, every example, wording, seals, coverage, drivers,
-  guarantees, and this file with the skills. Minutes, almost all of them for the small programs.
+  guarantees, and this file with the skills. Minutes, almost all of them for the small programs;
+  at GitHub four computers work those out before it, each with `spec.py share K/4`, and
+  `check --share` reads their files. That is the full `check` too (ADR-0142).
 - `python model/spec.py check --no-drivers`: the same without the drivers and the cases of the
   guarantees they count. Seconds.
 - `python model/spec.py queue`: what waits for Johannes. `python model/spec.py gaps`: what the

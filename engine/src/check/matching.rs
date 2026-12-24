@@ -67,7 +67,8 @@ impl Checker<'_, '_> {
         };
         let of = match self.cases.get(&form) {
             Some(&cases) => cases,
-            None => self.typ(value),
+            // A value on the GPU has the type of its texel (GPU-79).
+            None => self.types.texel_view(self.typ(value)),
         };
         self.pattern(pattern, of);
     }
@@ -129,17 +130,16 @@ impl Checker<'_, '_> {
 
     /// What the branches have together; none where they do not fit, and then that is all the form says
     /// (TYPE-25).
-    fn of_the_branches(&mut self, id: usize, branches: &[usize]) -> Option<Type> {
-        let expressions = branches.iter().map(|&branch| self.expression_of(branch));
-        self.beside.push(expressions.collect());
+    fn of_the_branches(&mut self, id: usize) -> Option<Type> {
         let (result, fit) = self.shared.remove(&id).expect("the branches are behind");
         fit.then_some(result)
     }
 
-    pub(super) fn leave_match(&mut self, id: usize, value: usize, branches: &[usize]) -> Type {
-        let result = self.of_the_branches(id, branches);
+    pub(super) fn leave_match(&mut self, id: usize, value: usize) -> Type {
+        let result = self.of_the_branches(id);
+        let of = self.types.texel_view(self.typ(value));
         self.soon(Later::Covered {
-            of: self.typ(value),
+            of,
             cases: None,
             node: id,
         });
@@ -151,11 +151,11 @@ impl Checker<'_, '_> {
 
     /// An `xfade`: its first argument is a value of the enum whose cases the patterns name (FADE-22), and
     /// what its branches give has `Lerp` (FADE-18).
-    pub(super) fn leave_fade(&mut self, id: usize, value: usize, branches: &[usize]) -> Type {
+    pub(super) fn leave_fade(&mut self, id: usize, value: usize) -> Type {
         let cases = self.cases.remove(&id).expect("the branches are behind");
         let got = self.typ(value);
         self.expect(cases, got, value, MISFIT);
-        let result = self.of_the_branches(id, branches);
+        let result = self.of_the_branches(id);
         self.soon(Later::Covered {
             of: got,
             cases: Some(cases),
@@ -164,7 +164,7 @@ impl Checker<'_, '_> {
         let Some(result) = result else {
             return ANY;
         };
-        self.soon(Later::Lerped { of: result });
+        self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
         self.soon(Later::Needs {
             interface: self.scoped.lerp,
             of: result,

@@ -1,12 +1,28 @@
-//! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`).
+//! Readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`), also in a kernel.
 
 use super::cells::Key;
+use super::held::{Held, What};
+use super::instances::TOP;
+use super::kernel::{At, Builder, NO_KERNEL};
+use super::outside::Type;
 use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
+use crate::port::Read;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
+
+/// A reader in a kernel for which there is no value. The kernel computes it for every texel, also where
+/// none of them needs it, and there the CPU would not stop.
+pub(super) struct Reader {
+    /// The reason to stop.
+    reason: &'static str,
+    /// The mark that each texel needs which needs the reader.
+    pub(super) mark: usize,
+    /// Whether every texel does; else the kernel says whether one of them does.
+    pub(super) always: bool,
+}
 
 impl Walk<'_, '_, '_> {
     /// Looks what the tick reads.
@@ -79,19 +95,139 @@ impl Walk<'_, '_, '_> {
         let fired = events.iter().map(|events| !events.is_empty()).collect();
         Column::new(Data::Bool(fired), active)
     }
+}
 
-    pub(super) fn compute_count(&self, of: Key, active: Vec<bool>) -> Result<Column, &'static str> {
-        let counts: Option<Vec<i32>> = match &self.computed(of).data {
-            Data::Events(events) => {
-                let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
-                events.iter().map(count).collect()
+/// The reason to stop at the first of these readers that a texel needs, by what the kernel says of the ones
+/// that not every texel does.
+pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'static str> {
+    let mut needed = needed.iter();
+    let mut readers = readers.iter();
+    let is_needed = |reader: &&Reader| {
+        reader.always || *needed.next().expect("the kernel says it of each other one")
+    };
+    readers.find(is_needed).map(|reader| reader.reason)
+}
+
+/// How many events each lane has.
+pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
+    let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
+    let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+    Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
+}
+
+/// All texels are of one tick, so what a message brings comes from outside. A start value that the reader
+/// names is computed at every read (PORT-40), and so for each texel.
+impl Builder<'_, '_, '_, '_> {
+    /// What the tick reads there; none where that is the start value.
+    fn message(&self, read: &Read) -> Result<Option<Data>, &'static str> {
+        let walk = self.walk;
+        let read = walk.turn.read(walk.tree, walk.scoped, read, &[true])?;
+        Ok(read.map(|column| column.data))
+    }
+
+    pub(super) fn read_a_port(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
+        let (body, node) = at;
+        let of = &self.walk.scoped.outside.reads[read];
+        let reason = match self.message(of) {
+            Ok(Some(there)) => return self.held_outside(&there, 0, self.type_of(node)),
+            Ok(None) => {
+                let start = match of.init {
+                    Some(init) => self.start_of_its_own(self.given((body, init)))?,
+                    None => self.start_at_the_port(of, node)?,
+                };
+                if let What::Unknown = start.what {
+                    return Ok(start);
+                }
+                let any = self.any_of(&start)?;
+                let any = Column::new(any, vec![true]);
+                match self.walk.turn.begins_with(self.walk.scoped, of, &any) {
+                    Ok(()) => return Ok(start),
+                    Err(reason) => reason,
+                }
             }
-            _ => {
-                let lists = self.elements_in(of);
-                let count = |lane| i32::try_from(lists.length(lane)).ok();
-                (0..active.len()).map(count).collect()
-            }
+            Err(reason) => reason,
         };
-        Ok(Column::new(Data::Int(counts.ok_or(MANY_EVENTS)?), active))
+        // Any value, for the texels that do not need it. Only the port could say of which type it is where
+        // nobody knows that at the reader.
+        let any = self.any_at(node, of)?.ok_or(NO_KERNEL)?;
+        let held = self.held_outside(&any, 0, self.type_of(node))?;
+        let mark = self.mark()?;
+        self.readers.push(Reader {
+            reason,
+            mark,
+            always: false,
+        });
+        self.with(held, [mark])
+    }
+
+    /// A start value that stands at the reader. One that all texels have alike comes from outside, as what a
+    /// message brings: so the kernel stays the same when that comes.
+    fn start_of_its_own(&mut self, start: Held) -> Result<Held, &'static str> {
+        if self.is_marked(&start) {
+            return Ok(start);
+        }
+        match self.alike(&start) {
+            Ok(Some(there)) => self.held_outside(&there, 0, Type::Unknown),
+            Ok(None) => Ok(What::Unknown.into()),
+            Err(_) => Ok(start),
+        }
+    }
+
+    /// The start value that stands at the port, or [`What::Unknown`] where it must be computed before.
+    fn start_at_the_port(&mut self, read: &Read, node: usize) -> Result<Held, &'static str> {
+        let walk = self.walk;
+        let start = read.start(walk.scoped, TOP);
+        match walk.column(start).filter(|column| column.active[0]) {
+            Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
+            None => {
+                let active = vec![true];
+                self.needs.push(Task { at: start, active });
+                Ok(What::Unknown.into())
+            }
+        }
+    }
+
+    /// Some value of the type of this one, as a column of one lane.
+    fn any_of(&mut self, held: &Held) -> Result<Data, &'static str> {
+        match &held.what {
+            What::Same(data) => Ok(Data::clone(data)),
+            What::Either(_, two) => self.any_of(&two[0]),
+            _ => self.anything_like(held)?.ok_or(NO_KERNEL),
+        }
+    }
+
+    /// Any value that this reader can give, as a column of one lane; none where nobody knows its type.
+    fn any_at(&mut self, node: usize, read: &Read) -> Result<Option<Data>, &'static str> {
+        match self.type_of(node) {
+            _ if read.events => Ok(Some(Data::Events(vec![Vec::new()]))),
+            Type::Of(of) => self.anything(of, 0),
+            _ => Ok(None),
+        }
+    }
+
+    pub(super) fn fired(&mut self, at: At, read: usize) -> Result<Held, &'static str> {
+        let events = self.read_a_port(at, read)?;
+        self.computed_before(&[events], &mut |_, args| {
+            let Data::Events(events) = args[0] else {
+                unreachable!("a trigger gives events")
+            };
+            Ok(Data::Bool(vec![!events[0].is_empty()]))
+        })
+    }
+
+    /// `count` over events (COLL-18).
+    pub(super) fn counted(&mut self, events: Held) -> Result<Held, &'static str> {
+        self.computed_before(&[events], &mut |_, args| match args[0] {
+            Data::Events(events) => count(events),
+            _ => unreachable!("both are events"),
+        })
+    }
+}
+
+pub(super) fn shows_events(held: &Held) -> bool {
+    match &held.what {
+        What::Same(data) => matches!(**data, Data::Events(_)),
+        What::Either(_, two) => two.iter().any(shows_events),
+        _ => false,
     }
 }

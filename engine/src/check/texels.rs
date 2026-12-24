@@ -1,254 +1,193 @@
-//! Rasters with their types (`67-rasters`). The rules give the forms of rasters no signature, and what the
-//! checker finds rests on none ([`super::raster`]). But a tick must know before it computes that a size is a
-//! size and that each texel is a number or a `Bool`. So the engine types a program without an error once more,
-//! and here a raster has its dimensions and the type of its texels, a place that of its raster, and what is
-//! lifted over rasters gives one (RASTER-30, RASTER-31, RASTER-35). Where something does not fit then, the
-//! engine stops, as the model does once it comes there (box `raster-signatures`).
+//! What computes over texels as over values (RASTER-30, RASTER-31, LIB-59): it sees of a raster the type of
+//! its texels, and gives a raster where it takes one. Where a type is open, the value may still be either, and
+//! what the type of its texels is, is known before that ([`super::types::Types::texel_view`]).
 //!
-//! A value on the GPU without a dimension has the type of its texel here; on which side it lies says
-//! [`super::sides`].
+//! A value on the GPU without a dimension stands where a value of the CPU does only in a GPU body (GPU-79).
+//! That the two have met at a place, the checker notes there; whether that is wrong, the GPU bodies say once
+//! all types are known ([`super::places`]).
 
-use super::raster::SIGNATURES;
-use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, Name, STRING, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::library::Vector;
-use crate::op::Op;
-use crate::part::LIBRARY;
-use crate::reading::Filter;
-use crate::scope::{Dimensions, Role};
+use crate::scope::{Dimensions, Holder, Role};
 
-/// Values with their types, each with the expression that gives it.
-type Given = Vec<(Type, usize)>;
+/// How deep a type may be of which one use in a GPU body takes each part from either side.
+const DEEPEST: usize = 256;
 
 impl Checker<'_, '_> {
-    /// Whether this way through the program gives rasters their types.
-    pub(super) fn types_rasters(&self) -> bool {
-        self.known.is_some_and(|known| known.rasters)
+    /// Values as something sees them that computes over texels: each with the type of one texel.
+    pub(super) fn seen_as_texels(&mut self, args: &[(Type, usize)]) -> Vec<(Type, usize)> {
+        let seen = |&(of, node): &(Type, usize)| (self.types.texel_view(of), node);
+        args.iter().map(seen).collect()
     }
 
-    /// A form of rasters: it waits until the type of what it computes over is known.
-    pub(super) fn typed_raster(&mut self, id: usize) -> Type {
-        let out = self.types.left(self.line(id), Left::Waits);
-        self.soon(Later::Raster { node: id, out });
+    /// The type of this call, whose value for one texel each has the type `texel`: a raster where an argument
+    /// is one, and of its dimensions, for another raster beside it has as many or none (RASTER-26).
+    pub(super) fn per_texel(&mut self, texel: Type, args: &[(Type, usize)], node: usize) -> Type {
+        let mut shapes = args.iter().map(|&(of, _)| self.types.shape(of));
+        if shapes.all(|of| of == Shape::One) {
+            return texel;
+        }
+        self.lifts.insert(node);
+        let out = self.types.maybe_lifted(self.line(node), texel);
+        self.soon(Later::PerTexel {
+            texel,
+            args: args.iter().map(|&(of, _)| of).collect(),
+            node,
+            out,
+        });
         out
     }
 
-    /// What must be known before the form at this node has its type.
-    pub(super) fn needed_of_a_raster(&self, node: usize) -> Vec<Type> {
-        match &self.scoped.roles[node] {
-            Role::SizeOf(raster) | Role::Texel { raster, .. } => vec![self.typ(*raster)],
-            Role::Generate { size, .. } => vec![self.typ(*size)],
-            Role::Select(args) => args.iter().map(|&arg| self.typ(arg)).collect(),
-            _ => Vec::new(),
+    /// Whether a texture or a volume is among these.
+    pub(super) fn has_an_image(&self, args: &[Type]) -> bool {
+        args.iter().any(|&of| self.types.has_sides(of))
+    }
+
+    /// Those of which it is open whether they are rasters.
+    pub(super) fn open_shapes(&self, args: &[Type]) -> Vec<u32> {
+        let open = args
+            .iter()
+            .filter(|&&of| self.types.shape(of) == Shape::Open);
+        open.filter_map(|&of| self.types.root(of)).collect()
+    }
+
+    /// Whether the arguments hold a raster is known, or that one is a texture or a volume.
+    pub(super) fn lifted(&mut self, texel: Type, args: &[Type], node: usize, out: Type) {
+        let rasters = args.iter().filter_map(|&of| match self.types.shape(of) {
+            Shape::Raster(of) => Some(of),
+            _ => None,
+        });
+        // Of two with different dimensions the finding is another one (RASTER-26).
+        let widest = rasters.max();
+        let is_known = widest.is_some_and(Dimensions::has_sides)
+            || !args.iter().any(|&of| self.types.is_any(of));
+        if is_known {
+            let of = widest.map_or(texel, |over| self.types.raster(over, texel));
+            self.becomes(of, out, node);
+        } else if let Some(v) = self.types.root(out) {
+            // A hole may be a raster; what is known of the texels stays.
+            self.types.bind(v, ANY);
         }
     }
 
-    /// The type of a form of rasters.
-    pub(super) fn raster_form(&mut self, node: usize) -> Type {
-        match self.scoped.roles[node] {
-            Role::Rel(k) => {
-                self.expect(FLOAT, self.typ(k), k, MISFIT);
-                self.types.atom(Name::Size(Dimensions::Two))
-            }
-            Role::Sides(ref sides) => {
-                for &side in sides {
-                    self.expect(INT, self.typ(side), side, MISFIT);
-                }
-                self.types.atom(Name::Size(dimensions(sides.len())))
-            }
-            Role::SizeOf(raster) => match self.types.name(self.typ(raster)) {
-                Some(Name::Raster(of)) => self.types.atom(Name::Size(of)),
-                _ => self.no_raster(raster),
-            },
-            Role::Generate { size, delegate } => self.generated(size, delegate),
-            Role::Select([condition, a, b]) => {
-                let args = [condition, a, b].map(|arg| (self.typ(arg), arg));
-                let (over, texels) = self.lifting(&args);
-                self.expect(BOOL, texels[0].0, condition, MISFIT);
-                self.expect(texels[1].0, texels[2].0, b, MISFIT);
-                self.soon(Later::Texel { of: texels[1].0 });
-                self.lifted(over, texels[1].0)
-            }
-            Role::Texel { raster, place, how } => {
-                let Some(Name::Raster(over)) = self.types.name(self.typ(raster)) else {
-                    return self.no_raster(raster);
-                };
-                let texel = self.types.args(self.typ(raster))[0];
-                let place_of = self.types.atom(Name::Vector(Vector {
-                    of_int: how.filter == Filter::None,
-                    count: count(over),
-                }));
-                self.expect(place_of, self.typ(place), place, MISFIT);
-                if how.filter == Filter::Linear {
-                    self.expect(FLOAT, texel, raster, MISFIT); // GPU-40
-                }
-                texel
-            }
-            _ => unreachable!("a form of rasters"),
+    /// A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of
+    /// another type is wrong.
+    pub(super) fn only_beside_texels(&mut self, args: &[(Type, usize)], values: Vec<Type>) {
+        let mut shapes = args.iter().map(|&(of, _)| self.types.shape(of));
+        if !shapes.all(|of| of == Shape::One) {
+            let args = args.to_vec();
+            self.soon(Later::BesideTexels { args, values });
         }
     }
 
-    /// What stands here is not of the type that the form needs.
-    fn no_raster(&mut self, node: usize) -> Type {
-        self.report(MISFIT, self.line(node));
-        ANY
-    }
-
-    /// A raster of the texels that the delegate gives from their places (RASTER-09).
-    fn generated(&mut self, size: usize, delegate: usize) -> Type {
-        let Some(Name::Size(over)) = self.types.name(self.typ(size)) else {
-            return self.no_raster(size);
-        };
-        let place = self.types.atom(Name::Place(over));
-        let texel = self.types.var(self.line(delegate));
-        let wanted = self.types.function(&[place], texel);
-        self.expect(wanted, self.typ(delegate), delegate, MISFIT);
-        self.soon(Later::Texel { of: texel });
-        self.types.made(Name::Raster(over), &[texel])
-    }
-
-    /// The dimensions of the rasters among these values, where one is a raster, and the values with the texels
-    /// of each raster in its place.
-    fn lifting(&mut self, args: &[(Type, usize)]) -> (Option<Dimensions>, Given) {
-        let (mut over, mut texels) = (None, Vec::new());
+    pub(super) fn beside_texels(&mut self, args: &[(Type, usize)], values: &[Type]) {
+        let mut is_beside_another = false;
+        for &of in values {
+            let texel = self.types.texel_view(of);
+            is_beside_another |= !self.is_a_texel_type(texel);
+        }
         for &(of, node) in args {
-            let Some(Name::Raster(dimensions)) = self.types.name(of) else {
-                texels.push((of, node));
+            if is_beside_another && matches!(self.types.shape(of), Shape::Raster(_)) {
+                self.report(MISFIT, self.line(node));
+            }
+        }
+    }
+
+    /// Whether the texels of a raster can have the type (RASTER-90): in the body of a definition, a type variable
+    /// too that its signature puts behind that of a raster (RASTER-88). What is open is no other type yet.
+    pub(super) fn is_a_texel_type(&self, of: Type) -> bool {
+        match self.types.name(of) {
+            None => true,
+            Some(Name::Rigid(variable)) => self.scoped.variables[variable].of_texels,
+            Some(_) => self.is_held(Holder::Raster, of),
+        }
+    }
+
+    /// Whether this holds values of the type.
+    pub(super) fn is_held(&self, by: Holder, of: Type) -> bool {
+        let written = self.types.written(of);
+        self.types.is_any(of) || written.is_some_and(|of| self.scoped.is_held(by, &of))
+    }
+
+    /// What stands as the texels of a raster at this node has a texel type (GPU-84). What the delegate of a
+    /// `generate` gives as a `String` or a list, is looked at once all types are known.
+    pub(super) fn only_texels(&mut self, of: Type, node: usize) {
+        let waits = matches!(self.scoped.roles[node], Role::Generate { .. })
+            && (self.types.now(of) == STRING || self.types.name(of) == Some(Name::List));
+        if !waits && !self.is_a_texel_type(of) {
+            self.report(MISFIT, self.line(node));
+        }
+    }
+
+    /// The type a use in a GPU body wants of a name: there a `T` is a `(GpuValue T)` too, and what another use
+    /// on the top level may still fix is which of the two it is (GPU-79). Where the type of the use is open, it
+    /// is not known yet whether it is a texture or a volume, which the name then takes as it is.
+    pub(super) fn on_either_side(&mut self, want: Type, node: usize) -> Type {
+        self.on_either_side_in(want, node, 0)
+    }
+
+    fn on_either_side_in(&mut self, want: Type, node: usize, depth: usize) -> Type {
+        let (want, line) = (self.types.now(want), self.line(node));
+        let args = self.types.args(want).to_vec();
+        match (want, self.types.shape(want)) {
+            (_, Shape::Raster(of)) if of.has_sides() => want,
+            (_, Shape::Raster(_)) => self.types.one_or_raster(line, args[0], true),
+            (Type::Var(_), Shape::One) => want,
+            (Type::Var(_), _) => {
+                let texel = self.types.texel_view(want);
+                let either = self.types.one_or_raster(line, texel, false);
+                self.soon(Later::Images { want, either, node });
+                either
+            }
+            _ if args.is_empty() => self.types.one_or_raster(line, want, true),
+            _ if depth > DEEPEST => want,
+            _ => {
+                let args: Vec<Type> = args
+                    .into_iter()
+                    .map(|of| self.on_either_side_in(of, node, depth + 1))
+                    .collect();
+                let name = self.types.name(want).expect("it has arguments");
+                self.types.made(name, &args)
+            }
+        }
+    }
+
+    pub(super) fn is_an_image(&mut self, want: Type, either: Type, node: usize) {
+        if self.has_an_image(&[want, either]) {
+            self.expect(either, want, node, MISFIT);
+        }
+    }
+
+    /// What nothing has shown to be a raster is one value of the CPU. In a `fn` that nobody uses it stays
+    /// either: no call says what a parameter is, and nothing more follows from it.
+    pub(super) fn one_value(&mut self) {
+        if !self.types.has_texels() {
+            return;
+        }
+        for binding in 0..self.own.len() {
+            let Some(own) = self.own[binding] else {
                 continue;
             };
-            if *over.get_or_insert(dimensions) != dimensions {
-                self.report(MISFIT, self.line(node)); // RASTER-22
-            }
-            texels.push((self.types.args(of)[0], node));
-        }
-        if over.is_some() {
-            for &(of, _) in &texels {
-                self.soon(Later::Texel { of });
+            let form = self.scoped.bindings[binding].form();
+            for v in self.types.open_rasters(own) {
+                if self.is_unused(form) {
+                    self.types.bind(v, ANY);
+                }
             }
         }
-        (over, texels)
-    }
-
-    /// What is lifted over rasters of these dimensions gives one of them.
-    fn lifted(&mut self, over: Option<Dimensions>, texel: Type) -> Type {
-        match over {
-            Some(over) => self.types.made(Name::Raster(over), &[texel]),
-            None => texel,
+        self.run_waiting();
+        let mut open = Vec::new();
+        for &node in &self.seen {
+            open.extend(self.types.open_rasters(self.typ(node)));
         }
-    }
-
-    /// Whether one of these values is a raster with dimensions.
-    pub(super) fn has_a_raster(&self, args: &[(Type, usize)]) -> bool {
-        args.iter()
-            .any(|&(of, _)| matches!(self.types.name(of), Some(Name::Raster(_))))
-    }
-
-    /// `<`, `=`, `not` and `mod`, each over texels as over values (RASTER-30).
-    pub(super) fn over_texels(&mut self, node: usize, op: Op, args: &[(Type, usize)]) -> Type {
-        let (over, texels) = self.lifting(args);
-        let of = self.of_the_eight(node, op, &texels);
-        self.lifted(over, of)
-    }
-
-    /// The same of a call that computes from the left.
-    pub(super) fn lifted_call(&mut self, call: &super::operators::Call) -> Type {
-        let (over, args) = self.lifting(&call.args);
-        let call = super::operators::Call {
-            args,
-            ..call.clone()
-        };
-        let of = self.typed_call(&call);
-        self.lifted(over, of)
-    }
-
-    /// The arguments that a call of a definition writes, each with its type and that of its parameter.
-    fn written_args(&mut self, node: usize) -> (Given, Vec<Type>) {
-        let Role::Call { defop, args, .. } = &self.scoped.roles[node] else {
-            unreachable!("a call of a definition")
-        };
-        let types = &self.scoped.defops[*defop].types;
-        let (mut given, mut wanted) = (Vec::new(), Vec::new());
-        for (&arg, declared) in args.iter().zip(types) {
-            if !self.scoped.is_default(arg) {
-                given.push((self.typ(arg), arg));
-                wanted.push(self.declared(declared));
+        for v in open {
+            if let Some(texel) = self.types.open_texel(Type::Var(v))
+                && self.types.root(Type::Var(v)) == Some(v)
+            {
+                self.types.unify(Type::Var(v), texel);
+                self.run_waiting();
             }
         }
-        (given, wanted)
-    }
-
-    /// The types that must be known before a call that may be lifted has its own.
-    pub(super) fn args_of_a_call(&mut self, node: usize) -> Vec<Type> {
-        let (given, _) = self.written_args(node);
-        given.into_iter().map(|(of, _)| of).collect()
-    }
-
-    /// A call of a definition whose parameters and result are texels: lifted where an argument is a raster
-    /// (RASTER-31).
-    pub(super) fn may_be_lifted(&mut self, node: usize) -> Type {
-        let Role::Call { defop, .. } = self.scoped.roles[node] else {
-            unreachable!("a call of a definition")
-        };
-        let (given, wanted) = self.written_args(node);
-        let (over, texels) = self.lifting(&given);
-        for (want, (got, arg)) in wanted.into_iter().zip(texels) {
-            self.expect(want, got, arg, MISFIT);
-        }
-        let result = self.declared(&self.scoped.defops[defop].result);
-        self.lifted(over, result)
-    }
-
-    /// What a raster holds for each texel is a number or a `Bool` (RASTER-09).
-    pub(super) fn is_a_texel(&mut self, of: Type) {
-        if self.types.vector(of).is_some() {
-            self.leave_open(LIBRARY);
-        } else if !(self.types.is_number(of) || self.types.now(of) == BOOL) {
-            self.leave_open(SIGNATURES);
-        }
-    }
-
-    /// A `readback` reads the texel of a value on the GPU, whose type its start value has (GPU-51, GPU-58),
-    /// or the elements of a pool (GPU-71). What it gives of a raster, the library says.
-    pub(super) fn read_there(&mut self, read: Type, cell: Type) {
-        let read = match self.types.name(read) {
-            Some(Name::Raster(_)) => return self.leave_open(LIBRARY),
-            Some(Name::Pool) => {
-                let element = self.types.args(read)[0];
-                self.types.list(element)
-            }
-            _ => read,
-        };
-        if !self.types.unify(cell, read) {
-            self.leave_open(SIGNATURES);
-        }
-    }
-
-    /// The field of a place (RASTER-10, RASTER-11).
-    pub(super) fn field_of_a_place(&mut self, over: Dimensions, field: &str) -> Option<Type> {
-        let of_int = match (field, over) {
-            ("px" | "size", _) => true,
-            ("uv", Dimensions::Two) | ("uvw", Dimensions::Three) => false,
-            _ => return None,
-        };
-        let count = count(over);
-        Some(self.types.atom(Name::Vector(Vector { of_int, count })))
-    }
-}
-
-/// The dimensions of a size with so many sides.
-fn dimensions(sides: usize) -> Dimensions {
-    match sides {
-        3 => Dimensions::Three,
-        _ => Dimensions::Two,
-    }
-}
-
-/// How many sides a size of these has.
-fn count(of: Dimensions) -> usize {
-    match of {
-        Dimensions::Zero => 0,
-        Dimensions::Two => 2,
-        Dimensions::Three => 3,
     }
 }

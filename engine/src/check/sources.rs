@@ -24,11 +24,13 @@ const WRONG_OPERATOR: &str = "value of an operator with a finding";
 pub(super) const ALONE: u32 = 1 << 31;
 
 impl<'t, 'a> Checker<'t, 'a> {
-    /// Types a declaration beside the definitions alone.
+    /// Types a declaration beside the definitions alone. What the walk over the names left open in it, `known` of
+    /// the [`Control`] says; anywhere else it does not matter.
     fn of_a_control(tree: &'t Tree<'a>, scoped: &'t Scoped, node: usize) -> Checker<'t, 'a> {
         let checker = Checker::new(tree, scoped, None, Types::new(), HashMap::new());
         let checker = Checker {
             alone: Some(node..scoped.ends[node]),
+            open: None,
             ..checker
         };
         checker.rounds()
@@ -90,6 +92,10 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
         let calls = roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
         if calls && checked.findings.iter().any(Finding::is_error) {
             stop(WRONG_OPERATOR);
+            continue;
+        }
+        if let Some(reason) = checked.open.filter(|_| calls) {
+            stop(reason);
             continue;
         }
         let of = checker.types.now(checker.typ(default));

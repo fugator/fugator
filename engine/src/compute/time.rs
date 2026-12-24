@@ -9,6 +9,7 @@ use super::cells::Key;
 use super::instances::Context;
 use super::{Walk, over, put};
 use crate::column::{Column, Data};
+use crate::island::SECOND;
 use crate::op::Op;
 use crate::time::{self, LONG, Moment, RATE, Timed};
 
@@ -93,7 +94,7 @@ impl Walk<'_, '_, '_> {
 fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Result<Data, &'static str> {
     // A lane that does not compute has a value of no meaning.
     let lanes = length.iter().zip(active);
-    let of = lanes.map(|(&length, &active)| if active { length } else { 1 });
+    let of = lanes.map(|(&length, &active)| if active { length } else { SECOND });
     Ok(match moment {
         Moment::TickRate => {
             let rates = of.map(|length| time::rate(length).ok_or(RATE));

@@ -27,40 +27,31 @@ impl Checker<'_, '_> {
     pub(super) fn make(&mut self, id: usize, maker: Maker) -> Type {
         let nodes = self.args(id);
         let gives = self.declared(&maker.declared());
-        let is_a_hole = |&arg: &usize| self.types.is_any(self.typ(arg));
-        let on_a_hole = nodes.iter().any(is_a_hole);
+        let whole = self.given(nodes);
+        // Numbers it makes for each texel (LIB-59), ids it does not.
+        let is_lifted = !matches!(maker, Maker::NewId | Maker::IdOf | Maker::EventId);
+        let args = match is_lifted {
+            true => self.seen_as_texels(&whole),
+            false => whole.clone(),
+        };
+        let on_a_hole = self.has_a_hole(&args);
         if maker == Maker::EventId && nodes.len() == 1 {
             self.leave_open(EVENT_IDS);
         }
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);
-        } else {
-            self.over_a_raster_there(nodes);
-            if !on_a_hole {
-                self.wait_for_parts(maker, nodes);
+        } else if !on_a_hole {
+            for (of, node) in args {
+                self.soon(match is_lifted {
+                    true => Later::Mixed { of, node },
+                    false => Later::PartOfAnId { of },
+                });
             }
         }
-        match maker {
-            Maker::NewId | Maker::IdOf | Maker::EventId if on_a_hole => ANY,
-            _ => gives,
-        }
-    }
-
-    /// Over a raster only the library knows these names.
-    fn over_a_raster_there(&mut self, nodes: &[usize]) {
-        let is_one = |&arg: &usize| self.types.is_raster(self.typ(arg));
-        if nodes.iter().any(is_one) {
-            self.leave_open(LIBRARY);
-        }
-    }
-
-    fn wait_for_parts(&mut self, maker: Maker, nodes: &[usize]) {
-        for &node in nodes {
-            let of = self.typ(node);
-            self.soon(match maker {
-                Maker::NewId | Maker::IdOf | Maker::EventId => Later::PartOfAnId { of },
-                _ => Later::Mixed { of, node },
-            });
+        match is_lifted {
+            true => self.of_the_library_per_texel(gives, &whole, id),
+            false if on_a_hole => ANY,
+            false => gives,
         }
     }
 

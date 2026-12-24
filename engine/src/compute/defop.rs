@@ -53,6 +53,9 @@ impl<'t> Walk<'t, '_, '_> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            Declared::Raster(raster, of) => {
+                return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
+            }
             _ => return of.clone(),
         };
         loop {
@@ -83,7 +86,8 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        if written.any(|&k| raster(k)) {
+        // One whose parameters take rasters takes them whole (RASTER-31, RASTER-87).
+        if self.typed.lifted.contains(&id) && written.any(|&k| raster(k)) {
             return self.begin_lifted(at, defop, args, active);
         }
         let (branch, reader) = self.context(instance, branch, reader);
@@ -99,6 +103,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
+        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
+        {
+            self.calls_on_the_gpu(at);
+        }
         Ok(true)
     }
 

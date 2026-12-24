@@ -50,6 +50,7 @@ fn shown(value: &Value, most: usize) -> String {
                 Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
                 Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
                 Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+                Texels::Others(v) => v.iter().map(shown_value).collect(),
             };
             // A value on the GPU is a raster of no dimension.
             if size.is_empty() {

@@ -2,7 +2,7 @@
 //! single numbers (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with
 //! the model judges that.
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Outcome, Program, Recording, Texels, Value, run};
 
 const TICKS: usize = 5;
 
@@ -236,6 +236,62 @@ fn a_colour_has_the_channels_it_is_built_of() {
         let half = with(&format!("(let [c (rgba f 0.3 2.5 0.6)] c.{field})"));
         assert_eq!(values(&half), values(&with(value)));
     }
+}
+
+/// RASTER-50 to RASTER-52: a raster, and a value on the GPU, holds each channel of a colour in binary16,
+/// however it came about, so with at most eleven digits; what the body of a delegate computes has all.
+#[test]
+fn a_raster_holds_colours_in_sixteen_bits() {
+    let bits_of = |body: &str| {
+        let picture = "(generate (vox 3 2 1) (fn [p] (rgba p.uvw.x f 0.3 0.7)))";
+        let text = format!("(defrecord P (c Color)) (let [{COUNT} b {picture}] {body})");
+        let Outcome::Values { ticks, .. } = answer(&text) else {
+            panic!("no values for {text}")
+        };
+        let mut floats: Vec<u32> = Vec::new();
+        for tick in ticks {
+            let Some(Value::Raster { texels, .. }) = tick.value else {
+                panic!("no raster: {text}")
+            };
+            match texels {
+                Texels::Float(texels) => {
+                    floats.extend(texels.iter().map(|x| x.to_bits()));
+                }
+                Texels::Others(texels) => {
+                    let texels = texels.iter().flat_map(bits);
+                    floats.extend(texels.map(|x| u32::from_str_radix(&x, 16).expect("a Float")));
+                }
+                other => panic!("no colours: {other:?}"),
+            }
+        }
+        floats
+    };
+    let is_binary16 = |bits: &u32| {
+        // None after the 24th place.
+        let digits = f64::from(f32::from_bits(*bits)) * 2f64.powi(24);
+        bits & 0x1fff == 0 && digits.fract() == 0.0
+    };
+    for colours in [
+        "b",
+        "(* b 0.3)",
+        "(rgb b.r 0.1 b.a)",
+        "(lerp b (fill (vox 3 2 1) (rgb f 0.1 0.2)) 0.3)",
+        "(fill (vox 3 2 1) (rgb f 0.1 0.2))",
+        "(let [r (fill (vox 3 2 1) (P :c (rgb f 0.1 0.2)))] r.c)",
+        "(sum b)",
+        "(* (sum b) 0.3)",
+        "(texel b (ivec3 1 0 0))",
+        "(sample b (vec3 0.4 0.3 0.2))",
+        "(generate (vox 3 2 1) (fn [p] (* (texel b p.px) 0.3)))",
+    ] {
+        let given = bits_of(colours);
+        assert!(
+            !given.is_empty() && given.iter().all(is_binary16),
+            "{colours}"
+        );
+    }
+    let in_a_body = "(generate (vox 3 2 1) (fn [p] (let [c (rgb 0.1 f 0.2)] c.r)))";
+    assert!(!bits_of(in_a_body).iter().any(is_binary16));
 }
 
 /// LIB-40: `lerp` over them is the one over `Float` for each component.

@@ -50,6 +50,18 @@ Ein `Vec2` sind zwei Komponenten, nicht drei:
 (vec3 (vec2 1.0 2.0))
 ```
 
+Aus einem Fehler folgt kein zweiter: Die Zahl in `(sum 1)` ist keine Sammlung, und die 1 daneben bleibt eine Komponente, wie neben jedem anderen Argument:
+
+```fuga finding=E-TYP-07@1
+(vec2 1 (sum 1))
+```
+
+Nimmt der Fehler einem Argument seinen Typ, könnte es ein Vektor sein, und dass Komponenten fehlen, steht nicht fest. Hier braucht `texel` ein Raster ([[RASTER-83]]), und das bleibt der einzige Befund:
+
+```fuga finding=E-TYP-09@1
+(vec3 (texel 1 2) 0.5)
+```
+
 Ein Argument, das kein Typ neben einem anderen haben darf, ist falsch, was das andere auch wird; das meldet der Prüfer auch in einem `fn`, den niemand benutzt ([[FN-09]]):
 
 ```fuga finding=E-TYP-09@1
@@ -84,11 +96,24 @@ Eine Zahl oder ein Vektor seiner Art kann neben `y` stehen, denn `y` kann eine K
   1)
 ```
 
+Dasselbe sagt der Prüfer, wo erst `if` den Typ von `r` festlegt. Ist `r` hier ein `Vec3`, hat `vec3` zu viele Komponenten, ist es ein `Float`, zu wenige; ohne Aufruf legt nichts ihn fest, und der Prüfer sagt nichts:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  (f 1.0))
+```
+
+```fuga clean value=1
+(let [f (fn [r] (if true r (vec3 r 2.0)))]
+  1)
+```
+
 ## Modell
 
 ```python
 BUILDS = {'vec2': VEC2, 'vec3': VEC3, 'ivec2': IVEC2, 'ivec3': IVEC3}
 library_calls(*BUILDS)
+ALWAYS.update(BUILDS)
 
 
 @typer(*BUILDS)
@@ -97,8 +122,8 @@ def type_build(node, t):
     head = node.items[0].text
     whole = BUILDS[head]
     kind, n = COMPONENTWISE[whole.name]
-    return library_typed(head, node, t, 1, None, lambda args: waiting_type(node, t, args, lambda: built_type(head, whole, kind, n, args, node, t),
-                                                                           lambda k, x: x == kind or isinstance(x, Var) or of_kind(x, kind)))
+    return library_typed(head, node, t, 1, None, lambda args: built_type(head, whole, kind, n, args, node, t),
+                         lambda k, x: isinstance(x, Var) or x == kind or of_kind(x, kind))
 
 
 def of_kind(typ, kind):
@@ -107,18 +132,15 @@ def of_kind(typ, kind):
 
 
 def built_type(head, whole, kind, n, args, node, t):
-    count = 0
+    vectors = [of_kind(seen(a, t), kind) for a in args]
+    count = sum(COMPONENTWISE[seen(a, t).name][1] if vector else 1 for a, vector in zip(args, vectors))    # 1 also where it is not of this kind: that is its only fault
     unseen = any(seen(a, t) == ANY for a in args)
-    for a, item in zip(args, node.items[1:]):
-        got = seen(a, t)
-        if of_kind(got, kind):
-            count += COMPONENTWISE[got.name][1]
-        elif t.expect(kind, a, item.line, f'eine Komponente von {head}'):
-            count += 1
-        else:
-            return whole
     if count != n and not (len(args) == 1 and count == 1) and not (unseen and count < n):     # an argument of any type may be a vector
-        t.report('E-AUFRUF-01', node.line, f'{head} hat {n} Komponenten, nicht {count}')
+        t.miscalled(node, f'{head} hat {n} Komponenten, nicht {count}')
+        return whole                                      # and nothing of its arguments (FIND-16)
+    for a, vector, item in zip(args, vectors, node.items[1:]):
+        if not vector:
+            t.expect(kind, a, item, f'eine Komponente von {head}')
     return whole
 
 
@@ -128,10 +150,7 @@ def built_type(head, whole, kind, n, args, node, t):
 @form('ivec3')
 def eval_build(node, env, run):
     head = node.items[0].text
-    values = library_values(head, node, env, run)
+    values = library_values(node, env, run)
     parts = [c for v in values for c in (components(v) or (v,))]
-    kind, n = COMPONENTWISE[BUILDS[head].name]
-    if len(parts) not in (1, n) or not all(is_int(c) if kind == INT else isinstance(c, float) for c in parts):
-        not_modelled('raster-signatures', f'{head} mit {" ".join(show_value(c) for c in parts)} in Zeile {node.line}')     # from p, whose type the checker does not know
-    return Vector(tuple(parts * n if len(parts) == 1 else parts))
+    return Vector(tuple(parts * COMPONENTWISE[BUILDS[head].name][1] if len(parts) == 1 else parts))
 ```

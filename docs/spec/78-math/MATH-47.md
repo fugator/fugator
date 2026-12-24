@@ -55,11 +55,8 @@ Ein Keyword an der Stelle einer Farbe ist `E-TYP-09`, ebenso ein `Int` an der St
 ```python
 @typer('gradient-map')
 def type_gradient_map(node, t):
-    args = library_types('gradient-map', node, t, 3, None)
-    if args is None:
-        return ANY
-    float_in(args[0], t, node, 'gradient-map')
-    for a in args[1:]:
-        t.expect(COLOR, a, node.line, 'gradient-map')
-    return COLOR
+    return library_placed('gradient-map', node, t, 3, None, [FLOAT] + [COLOR] * len(node.items))
+
+
+ALWAYS['gradient-map'] = COLOR
 ```

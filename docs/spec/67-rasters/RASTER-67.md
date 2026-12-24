@@ -53,7 +53,8 @@ def no_size(value):
 
 def no_size_at(value, facts):
     """Is this, behind :size at the head of an island, no size with two axes?"""
-    return no_size(value) or dims_of_size(value, facts, ()) == 3
+    source = size_source(value, facts)
+    return no_size(value) or source is not None and source.items[0].text == 'vox'
 
 
 @rule('RASTER-67')

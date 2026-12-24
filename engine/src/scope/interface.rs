@@ -11,11 +11,13 @@ use std::rc::Rc;
 
 use super::defop::Reading;
 use super::record::{Derived, Equality, begins_small};
-use super::{Declared, Defop, Parts, Role, Scoped, Walk};
+use super::{Declared, Defop, Dimensions, Parts, Role, Scoped, Walk};
 use crate::library::Vector;
 use crate::part::{self, LIBRARY};
 use crate::read::Tree;
 
+/// The question whether a program may have an instance for a value on the GPU.
+const ON_THE_GPU: &str = "NR-153";
 /// The interface of `lerp`, `mix` and `xfade` (FADE-19, FADE-20).
 const LERP: &str = "Lerp";
 
@@ -63,6 +65,8 @@ pub(crate) struct Variable {
     pub(crate) of_the_library: Vec<String>,
     /// The signature can say what it needs: that of a `defop`, and not that of a method.
     pub(crate) bounded: bool,
+    /// In the signature it stands for the type of a texel (RASTER-88).
+    pub(crate) of_texels: bool,
 }
 
 impl Variable {
@@ -73,6 +77,7 @@ impl Variable {
             needs: Vec::new(),
             of_the_library: Vec::new(),
             bounded,
+            of_texels: false,
         }
     }
 }
@@ -127,7 +132,7 @@ impl<'a> Tree<'a> {
         let parameters = self.square(*vector)?;
         let mut methods = Vec::new();
         for &form in forms {
-            let &[method, vector, arrow, result] = self.call_of(form)? else {
+            let &[method, vector, arrow, result] = self.part_of(form)? else {
                 return None;
             };
             self.name(method)?;
@@ -136,7 +141,7 @@ impl<'a> Tree<'a> {
             }
             let mut params = Vec::new();
             for &param in self.square(vector)? {
-                let &[param, of] = self.call_of(param)? else {
+                let &[param, of] = self.part_of(param)? else {
                     return None;
                 };
                 self.name(param)?;
@@ -164,7 +169,7 @@ impl<'a> Tree<'a> {
     pub(crate) fn bounds(&self, node: usize) -> Option<Vec<(&'a str, &'a str)>> {
         let entries = self.square(node)?.iter();
         let pair = |&entry: &usize| {
-            let &[interface, variable] = self.call_of(entry)? else {
+            let &[interface, variable] = self.part_of(entry)? else {
                 return None;
             };
             let variable = self.name(variable).filter(|name| begins_small(name))?;
@@ -329,7 +334,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut methods = Vec::new();
         for &node in forms {
-            let [name, vector, body @ ..] = self.call_of(node)? else {
+            let [name, vector, body @ ..] = self.part_of(node)? else {
                 return None;
             };
             self.name(*name)?;
@@ -348,7 +353,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a method stands here, a call of a name with a small letter first (IFACE-10), and so no type.
     fn is_a_method(&self, node: usize) -> bool {
-        let head = self.call_of(node).and_then(|call| self.name(call[0]));
+        let head = self.part_of(node).and_then(|call| self.name(call[0]));
         head.is_some_and(begins_small)
     }
 
@@ -373,6 +378,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         match meant {
             Meant::Hole => {}
             Meant::Interface(interface) => {
+                // Which one a GPU body takes, no rule says.
+                if let Declared::Raster(Dimensions::Zero, _) = of {
+                    self.open(ON_THE_GPU);
+                }
                 second = self.out.interfaces[interface].instances.contains_key(&of);
                 if second {
                     self.of_a_type("E-TYP-14", line);
@@ -605,6 +614,7 @@ impl Scoped {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
+            Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
@@ -623,7 +633,9 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of) | Declared::Events(of) => of.holds(variable),
+            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
+                of.holds(variable)
+            }
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -642,11 +654,14 @@ impl Declared {
     }
 
     /// The type with this one for a type variable.
-    fn with(&self, variable: usize, of: &Declared) -> Declared {
+    pub(super) fn with(&self, variable: usize, of: &Declared) -> Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
+            Declared::Raster(raster, texel) => {
+                Declared::Raster(*raster, Rc::new(texel.with(variable, of)))
+            }
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));
                 let result = parts.1.with(variable, of);

@@ -11,15 +11,15 @@ implementation: "`main_reach` in [[67-rasters]] folgt den Aufrufen von `main` in
 
 > Ein `(rel k)` im Körper eines `defop` und das Ziel eines `draw` oder `draw-strokes` dort ohne `:size` und `:into` messen an der Bezugsgröße der Island, in der der Aufruf des `defop` rechnet.
 
-Satz S14 aus F6 ([[ADR-0104]], Karte 2, „A: An der Island, die ruft“; beantwortet [[NR-06]]). Ein `defop` ist ein Operator wie `draw` selbst, und eine Bezugsgröße hat eine Island, kein Text ([[RASTER-16]]). Derselbe `defop` gibt an `main` mit 4 × 1 die Breite 4, mit 2 × 1 die Breite 2:
+Satz S14 aus F6 ([[ADR-0104]], Karte 2, „A: An der Island, die ruft“; beantwortet [[NR-06]]). Ein `defop` ist ein Operator wie `draw` selbst, und eine Bezugsgröße hat eine Island, kein Text ([[RASTER-16]]). Derselbe `defop` gibt an `main` mit 4 × 1 die Breite 4, mit 2 × 1 die Breite 2; `texel` gibt sie als Wert auf der GPU ([[GPU-81]]):
 
 ```fuga clean value=gpu[4] size=4x1
-(defop breite [] -> Int (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
+(defop breite [] -> (GpuValue Int) (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
 (breite)
 ```
 
 ```fuga clean value=gpu[2] size=2x1
-(defop breite [] -> Int (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
+(defop breite [] -> (GpuValue Int) (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
 (breite)
 ```
 
@@ -38,7 +38,7 @@ Auch wo der `defop` in einem Modul ohne Island steht, wie `lib/pinsel.fuga` im P
 Ruft ihn eine andere Island als `main`, misst er an deren Bezugsgröße; die kennt das Modell nicht, und es hält an (Kasten `island-rasters` in [[67-rasters]]):
 
 ```fuga open=island-rasters
-(defop breite [] -> Int (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
+(defop breite [] -> (GpuValue Int) (texel (generate (rel 1.0) (fn [p] p.size.x)) (ivec2 0 0)))
 (defisland a :tick 60 :out [(n Int :init 0)]
   (let [b (breite)] (send 1 -> n)))
 ```

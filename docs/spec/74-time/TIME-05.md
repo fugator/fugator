@@ -55,9 +55,9 @@ Neben einer Zeit kann ein Typ stehen, den nichts festlegt; er wartet, bis er bek
   1)
 ```
 
-Den Typ von `p` im Delegate von `generate` kennt der Prüfer nicht (Kasten `raster-signatures` in [[67-rasters]]), und das Modell hält beim Rechnen an:
+Der Parameter `p` im Delegate von `generate` hat die Felder aus [[RASTER-10]] und ist keine Zeit:
 
-```fuga clean open=raster-signatures
+```fuga finding=E-TYP-09@1
 (generate (vox 2 1 1) (fn [p] (+ now p)))
 ```
 
@@ -77,7 +77,7 @@ def time_pair(head, a, b, node, t):
 
 
 def time_value(head, a, b):
-    if not all(isinstance(x, (ShowTime, Duration)) for x in (a, b)):       # else p or a value on the GPU stands beside it (one_kind)
+    if not isinstance(a, (ShowTime, Duration)):           # beside a time stands a time (TIME-05)
         return None
     kind = Duration if head == '-' and type(a) is type(b) is ShowTime else ShowTime if ShowTime in (type(a), type(b)) else Duration
     units = a.units + b.units if head == '+' else a.units - b.units

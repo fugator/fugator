@@ -281,8 +281,11 @@ impl<'a> Walk<'_, 'a> {
                 let bound = parts.filter(|&part| self.is_bound_outside(part, &reading));
                 found.extend(bound.map(|_| ("E-FREI-01", control.node)));
                 let is_bound = |part: usize| self.is_bound_to_its_place(part, &needing);
+                // A name that its module does not see (MOD-12, MOD-23) has no value.
+                let mut declared = control.node..self.out.ends[control.node];
                 if control.computed().any(is_bound)
                     || self.out.is_incomplete(self.tree, control.node)
+                    || declared.any(|node| self.meant.contains(&node))
                 {
                     unknown.push(k);
                 }

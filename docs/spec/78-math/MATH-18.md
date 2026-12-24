@@ -23,7 +23,7 @@ Satz N50 zu P19 ([[ADR-0107]]). Eine Null mit Vorzeichen zählt wie die ohne ([[
 
 Mit einem positiven Exponenten hat die Funktion einen Wert:
 
-```fuga clean open=NR-77
+```fuga clean value=0.0
 (pow 0.0 2.0)
 ```
 

@@ -112,9 +112,10 @@ pub enum Step {
     /// outside every loop, and what needs it names it beside its value ([`Step::With`]), or in place of
     /// one where it has none.
     Mark,
-    /// What the kernel gives for a texel: the values of these steps, and its notes. It is the last step,
-    /// and gives none itself.
-    Give(Vec<usize>, Vec<Note>),
+    /// What the kernel gives for a texel: the values of these steps, and its notes; and for all texels
+    /// together it says of each of these marks whether one of them needs it. It is the last step, and
+    /// gives no value itself.
+    Give(Vec<usize>, Vec<Note>, Vec<usize>),
 }
 
 /// What a kernel tells about a texel beside its values: first whether it needs this [`Step::Mark`], and
@@ -159,7 +160,7 @@ impl Step {
             | Step::After(..)
             | Step::Mark => Vec::new(),
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
-            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, _) => all(of),
+            Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
             Step::HashFloat(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
@@ -183,8 +184,9 @@ impl Step {
             | Step::Mark => {}
             Step::Read(read) => read.at.iter_mut().for_each(|(step, _)| of(step)),
             Step::Call(_, steps) | Step::Loop(steps) => steps.iter_mut().for_each(of),
-            Step::Give(steps, notes) => {
+            Step::Give(steps, notes, asked) => {
                 steps.iter_mut().for_each(of);
+                asked.iter_mut().for_each(of);
                 for note in notes {
                     of(&mut note.mark);
                     note.gives.iter_mut().for_each(of);
@@ -240,7 +242,15 @@ impl Kernel {
     /// The steps whose values it gives for a texel, and its notes.
     pub fn gives(&self) -> (&[usize], &[Note]) {
         match self.steps.last() {
-            Some(Step::Give(steps, notes)) => (steps, notes),
+            Some(Step::Give(steps, notes, _)) => (steps, notes),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
+    }
+
+    /// The marks of which it says whether any texel needs them.
+    pub fn asks(&self) -> &[usize] {
+        match self.steps.last() {
+            Some(Step::Give(.., asked)) => asked,
             _ => unreachable!("a kernel ends with what it gives"),
         }
     }
@@ -288,6 +298,37 @@ impl Kernel {
         let mut used: Vec<bool> = needs.iter().map(|needs| !needs.is_empty()).collect();
         used[self.steps.len() - 1] = true;
         used
+    }
+
+    /// The steps outside its loops that every texel needs, whatever the values are.
+    pub(crate) fn always_needed(&self) -> Vec<bool> {
+        let last = self.steps.len() - 1;
+        let mut always = vec![false; self.steps.len()];
+        always[last] = true;
+        // A loop can make no round.
+        let mut in_a_round = vec![false; self.steps.len()];
+        for of in self.loops() {
+            in_a_round[of.begin + 1..of.next].fill(true);
+        }
+        for (step, needs) in self.needs().iter().enumerate().take(last).rev() {
+            let by_all = |need: &Need| {
+                let in_a_round = match self.steps[need.by] {
+                    Step::Next(begin, _) => begin != step,
+                    _ => false,
+                };
+                need.under.is_none() && always[need.by] && !in_a_round
+            };
+            always[step] = !in_a_round[step] && needs.iter().any(by_all);
+        }
+        always
+    }
+
+    /// Lets it say of one more mark whether any texel needs it.
+    pub(crate) fn ask(&mut self, mark: usize) {
+        match self.steps.last_mut() {
+            Some(Step::Give(.., asked)) => asked.push(mark),
+            _ => unreachable!("a kernel ends with what it gives"),
+        }
     }
 
     /// The same where the last step needs these as well.
@@ -350,26 +391,37 @@ pub enum Slice<'a> {
     Bool(&'a [bool]),
 }
 
+/// What a device computes for a raster.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Given {
+    /// The texels, those of the first row first and in a volume those of the first layer (RASTER-10).
+    /// For each value that the kernel gives ([`Kernel::gives`]) they are a raster of their own, in that
+    /// order: after those of its values for each note one of `Bool` and those of its steps.
+    pub texels: Vec<Texels>,
+    /// For each mark that the kernel asks for ([`Kernel::asks`]) whether any texel needs it.
+    pub needed: Vec<bool>,
+}
+
 /// Why there are no texels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Refusal {
-    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`).
-    NotFinite,
+    /// A number that some texel needs left the finite ones (box `non-finite` of `20-expressions`). For
+    /// each mark that the kernel asks for whether any texel needs it, as [`Given::needed`].
+    NotFinite(Vec<bool>),
     /// The raster is larger than what computes it takes.
     TooLarge,
+    /// The device is gone, for this reason, as after a crash of its driver. It computes nothing more.
+    Lost(String),
 }
 
 /// What computes rasters in the place of the CPU (ADR-0119). The part for the GPU is one; it has a
 /// crate of its own, because it needs crates from outside (ADR-0117).
 pub trait Device {
-    /// The texels of a raster with these two or three sides, those of the first row first and in a
-    /// volume those of the first layer (RASTER-10), each by the kernel with this from outside. For each
-    /// value that the kernel gives ([`Kernel::gives`]) they are a raster of their own, in that order:
-    /// after those of its values for each note one of `Bool` and those of its steps.
+    /// The texels of a raster with these two or three sides, each by the kernel with this from outside.
     fn texels(
         &mut self,
         kernel: &Kernel,
         sides: &[u32],
         outside: Outside<'_>,
-    ) -> Result<Vec<Texels>, Refusal>;
+    ) -> Result<Given, Refusal>;
 }
