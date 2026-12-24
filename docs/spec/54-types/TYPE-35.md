@@ -136,6 +136,30 @@ Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das 
 (let [x (+ (prev x _) 1)] x)
 ```
 
+Ebenso, wenn der Typ des Startwerts erst aus dem Loch folgt: Mit `[1]` dort hat er einen, nur kein `Bool` wird aus einer Summe. Was ohne das Loch offen bleibt, wie die Elemente von `[]`, bleibt es ([[TYPE-29]]):
+
+```fuga clean open=holes
+(let [n (prev n (sum _))]
+  (+ n 1))
+```
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [n (prev n (sum _))]
+  (if n 1 2))
+```
+
+```fuga finding=E-TYP-01@1 open=holes
+(let [p (prev p (pair [] (sum _)))]
+  1)
+```
+
+Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):
+
+```fuga clean open=holes
+(Control c :default (sum _))
+(+ (control c) 1)
+```
+
 Ein `prev` liest die Zelle seiner Bindung; ist sein Startwert ein Loch, ist es also immer noch, was `y` ist:
 
 ```fuga finding=E-TYP-09@3 open=holes

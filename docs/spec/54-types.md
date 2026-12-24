@@ -1017,8 +1017,13 @@ def still_open(path, typ, t):
     """E-TYP-01 for what nothing has fixed in the type at this place, unless it lies in a fn that nobody uses (N1)."""
     if not any(lies_in(path, place) for place in t.exempt):
         for v in open_vars(typ):
-            if {o.left for o in t.vars if resolved(o) is v} != {WAITS}:
+            if not only_waits(v, t):
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
+
+
+def only_waits(v, t):
+    """Is this open type only what comes of another that is not known yet (WAITS)?"""
+    return {o.left for o in t.vars if resolved(o) is v} == {WAITS}
 
 
 def one_value(t):
@@ -1478,7 +1483,7 @@ def type_prev(node, t):
     meet_in(start.path, t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t)
-    hole = any(v in left_to_holes(t) for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
+    hole = any(v in left_to_holes(start.path, t) for v in open_vars(own))         # an expression there says more of the start value (TYPE-35)
     found = t.starts.get(node.path) or t.var(node.line)
     cell = seen(own, t) if hole or closed(own, t) else t.var(node.line, number=True) if found == NUMBER else found
     if has_function(cell):
@@ -1504,15 +1509,18 @@ def meet_in(place, t):
     waiting(t)
 
 
-def left_to_holes(t):
-    """The open types that an expression in a hole may still fix (TYPE-35)."""
-    return [v for typ in beside(t.holes, t) for v in open_vars(typ)]
+def left_to_holes(place, t):
+    """The open types that an expression in a hole may still fix (TYPE-35): that of the hole and those beside it, and where
+    one of them stands in the expression at this place, also what comes there of a type that is not known yet."""
+    free = {v for typ in beside(t.holes, t) for v in open_vars(typ)}
+    there = {v for path, typ in t.types.items() if lies_in(path, place) for v in open_vars(typ)}
+    return free | {v for v in there if free & there and only_waits(v, t)}
 
 
 def fixed_alone(typ, place, what, t):
     """What stands at this place alone gives this type, of the cell of a prev or of a Control (SRC-25): nothing outside
     fixes what is open in it, and a number without a point is an Int, as settle says it too (PREV-08)."""
-    free = left_to_holes(t)
+    free = left_to_holes(place, t)
     numbers_are_int([v for n, v in t.literals if lies_in(n.path, place) and resolved(v) not in free], t)
     for v in open_vars(typ):
         if not (has_function(typ) or v.texel or v in free):            # whether it is a raster, settle says
