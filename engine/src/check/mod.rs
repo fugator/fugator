@@ -57,6 +57,7 @@ mod signs;
 mod sizes;
 mod sources;
 mod state;
+mod stateful;
 mod swap;
 mod texels;
 mod text;
@@ -633,7 +634,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
                 args.clone()
             }
-            Role::List(items) => items.clone(),
+            Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
                 parts.extend(options.iter().map(|&(_, value)| value));
@@ -759,6 +760,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::List(items) => self.list_of(id, items),
+            Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
                 let element = self.declared(of);
                 self.types.list(element)
@@ -911,6 +913,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Unit => UNIT,
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
+            Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
                 of,
                 written,

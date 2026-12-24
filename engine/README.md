@@ -20,9 +20,9 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
   and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
   `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`,
-  `shift-hue` and the like, poses, the operators with state, such as `history` and `smooth`, and `not=`
-  (#326); lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`,
-  and `prev` with `:reset` (#612);
+  `shift-hue` and the like, poses, `became?` of the operators with state, and `not=` (#326); lists and
+  records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with
+  `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -52,6 +52,13 @@ in the first tick in which it is computed, where its condition holds, and in the
 `reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03);
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
+
+**Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
+each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
+ends with the context around it like that of a `prev`. What `added` and `removed` keep is found by its key and
+its rank (STATE-14), as in a `retain`. Whether a value is the one before, they ask of its bits (STATE-06,
+STATE-27, STATE-28). `smooth` takes `exp` as `src/exact.rs` computes it, the `Float` nearest to the exact value
+(STATE-24, MATH-12).
 
 **Functions.** A call of a `defop` computes the body with cells of its own (DEFOP-02, DEFOP-03): a cell
 is found by the way of calls that leads to it and then by its place in the program; a `for-each` with
@@ -201,7 +208,8 @@ needs it:
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
   gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
-  in the body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it
+  in the body of a `for-each` over a pool at a `smooth` whose time is another one from element to element or
+  that lies in an `every-when`, at a `changed?` over a time or a list from outside, and at a swap that asks more of a second `for-each` than whether it
   had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
   CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
   also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
@@ -266,9 +274,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 `library`, `draw`, `camera`, `sequence`, `anim`, `device`, `file`, `maps`, `rewrites` and `time of day` say
 themselves which one it is. The others are:
 
-- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
-  beside `=` on the last two, which the engine computes; its checker knows which types have each of them
-  (IFACE-20 to IFACE-35);
+- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp`, and with it `smooth`, do at a list, a text,
+  a record or an enum, beside `=` on the last two, which the engine computes; its checker knows which types have
+  each of them (IFACE-20 to IFACE-35);
+- `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
+  places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `outputs` (#510): `output`, and what a program sends to an output that it declares;
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
@@ -322,7 +332,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `unicode` | `10-reading`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
-| `NR-125` | `83-state-operators` |
+| `NR-121`, `NR-125` | `83-state-operators` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
 (TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
@@ -406,6 +416,8 @@ src/kernel.rs         a kernel, and what a device has to do that computes one an
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
+src/exact.rs          `exp`, rounded from as many digits as it takes, and in exact/ the whole numbers for that
+src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
@@ -451,6 +463,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |
 | `prev` | `state.rs` | `state.rs` | `state.rs` |
 | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | `renew.rs` | `state.rs` | `renew.rs` |
+| the operators with state of the library, such as `rising` and `history` | `stateful.rs` | `stateful.rs` | `stateful.rs` |
 | `fn` and the calls of its value | `function.rs` | `function.rs` | `function.rs` |
 | `defop`, its calls and those of a method | `defop.rs` | `function.rs` | `defop.rs` |
 | lists, pools and the operations over them | `collections.rs` | `collections.rs`, `following.rs` | `collections.rs` |
