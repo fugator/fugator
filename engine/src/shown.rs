@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Texels, Value};
+use crate::{Effect, Value};
 
 /// What the model shows of a value, for the values the engine computes. A Float is shown as its
 /// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
@@ -46,12 +46,7 @@ fn shown(value: &Value, most: usize) -> String {
             format!("{}[…]", shown_value(&Value::Size(size.clone())))
         }
         Value::Raster { size, texels } => {
-            let texels: Vec<String> = match texels {
-                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
-                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
-                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
-                Texels::Others(v) => v.iter().map(shown_value).collect(),
-            };
+            let texels: Vec<String> = texels.values().map(|texel| shown_value(&texel)).collect();
             // A value on the GPU is a raster of no dimension.
             if size.is_empty() {
                 return format!("gpu[{}]", texels.concat());
