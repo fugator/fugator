@@ -63,6 +63,22 @@ Jeder der beiden Fälle hat genau einen Teil, nach Position ([[ENUM-05]]):
   (match a ((Ok v) (size-of v)) ((Err _) 0)))
 ```
 
+Aus diesem Fehler folgt kein zweiter, auch wo den Typ eines Teils nichts festlegt ([[TYPE-20]]):
+
+```fuga finding=E-AUFRUF-02@1
+(let [a (Ok [] [])]
+  1)
+```
+
+Steht ein Fall im Payload, zählt der Prüfer wie bei jedem Enum Teil für Teil ([[MATCH-06]]); hier hat jeder Fall einen Zweig:
+
+```fuga clean value=1
+(match (catch (at! [(Some 1)] 0))
+  ((Ok (Some x)) x)
+  ((Ok (None)) 0)
+  ((Err _) 0))
+```
+
 `Result`, `Ok` und `Err` sind Namen der Sprache ([[MOD-31]]):
 
 ```fuga finding=E-NAME-02@1

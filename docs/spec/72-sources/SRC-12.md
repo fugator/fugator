@@ -37,6 +37,13 @@ Der Befund nennt den `:default` und den Bereich, wie der Prüfer sie rechnet:
 [Finding(code='E-QUELLE-01', line=1, text='der :default 1.5 liegt außerhalb von :range [0.0 1.0]')]
 ```
 
+Hat eine der Zahlen keinen Wert, vergleicht der Prüfer nicht ([[FAIL-02]]):
+
+```fuga clean value=_
+(Control hell :default (at! [1.5] 1) :range [0 1])
+(control hell)
+```
+
 ## Modell
 
 ```python

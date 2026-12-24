@@ -192,6 +192,45 @@ Woher der Wert fehlt, ist gleich: aus dem letzten Ausdruck eines Körpers, durch
   (prev y 0))
 ```
 
+Auch der Name eines Elements oder eines Musters kann eine Zelle haben ([[EACH-13]]). Sie bleibt stehen, wo das fehlt, woraus er seinen Wert hat, und nicht, wo erst der Körper scheitert:
+
+```fuga finding=W-HINWEIS-30@2 value=_
+(for-each [x
+           (at! [[1] [2]] 5) :key x]
+  (prev x 0))
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_
+(match
+  (at! [(Some 1)] 5)
+  ((Some x) (prev x 0))
+  ((None) 0))
+```
+
+```fuga clean value=_
+(match (Some 1)
+  ((Some x) (+ (at! [1] x) (prev x 0)))
+  ((None) 0))
+```
+
+Eine Wirkung im Körper eines `defop`, die vor dem steht, was scheitert, geschieht ([[EFFECT-12]]):
+
+```fuga clean value=_ effects=1x1[0.5]->main
+(defop malt [(h Float)] -> Int
+  (do (output main (fill (pixels 1 1) h))
+      (at! [1] 1)))
+(malt 0.5)
+```
+
+Sind zwei Größen schon im Text verschieden, ist das ein Fehler ([[RASTER-22]]) und kein Hinweis; einer in einer anderen Zeile bleibt:
+
+```fuga finding=E-GROESSE-01@2,W-HINWEIS-30@3 size=2x1
+(let [n (+ (prev n 0) 1)
+      a (+ (fill (rel 1.0) 1.0) (fill (rel 0.5) 1.0))
+      z (+ (prev z (fill (pixels 1 1) 0.0)) (fill (pixels n 1) 1.0))]
+  z)
+```
+
 Auf oberster Ebene steht nichts darum herum:
 
 ```fuga finding=W-HINWEIS-30@1 effects=2->p
@@ -203,6 +242,7 @@ Wie die Hinweise nennen, was stehen bliebe:
 ```pycon
 >>> for p in ('(output main (at! [(fill (pixels 1 1) 1.0)] 1))',
 ...           '(defop malt [(h Float)] -> Unit (output main (fill (pixels 1 1) h)))\n(malt (at! [0.5] 1))',
+...           '(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))\n(send (at! [1] 1) -> q)',
 ...           '(hold-when true (at! [1] 1) :init 0)',
 ...           '(defisland a :tick 60 :out [(n Int :init (at! [1] 1))] (send 1 -> n))',
 ...           '(let [z (|> (at! [[1]] 1) (for-each [x] (let [n (+ (prev n 0) x)] n)))] z)',
@@ -215,6 +255,7 @@ Wie die Hinweise nennen, was stehen bliebe:
 ...     [f.text.partition('ohne neuen Wert: ')[2] for f in fails_unseen(gather(read(p)))]
 ['der Ausgang main']
 ['die Wirkung in malt']
+['die Wirkung an q']
 ['die Zelle eines hold-when']
 ['der Port n']
 ['die Zelle n']

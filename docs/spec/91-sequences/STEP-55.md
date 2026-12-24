@@ -86,6 +86,22 @@ Der Zweig eines `if`, den der Ablauf nicht nahm, liegt nicht hinter ihm:
 (sequence (together (send 1 -> p) (wait 0.05)) (send 3 -> p))
 ```
 
+Ein neuer Teil, in dem ein Loch steht, ist kein geendeter; der Ablauf wartet dort, bis ein Swap es füllt ([[STEP-31]]):
+
+```fuga clean effects=1->p,-,-,2->p,-,- unfinished=3
+(sequence (send 1 -> p) (wait 0.05) (send 3 -> p))
+;; === swap 1
+(sequence (together _ (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+```
+
+```fuga clean effects=1->p,-,-,2->p,-,4->p;3->p unfinished=3
+(sequence (send 1 -> p) (wait 0.05) (send 3 -> p))
+;; === swap 1
+(sequence (together _ (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+;; === swap 5
+(sequence (together (send 4 -> p) (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+```
+
 ## Modell
 
 ```python
@@ -110,8 +126,8 @@ def parts_done(at, ended, running, steps, before, p):
 
 
 def leaves(steps, side):
-    """The places of the actions, the waiting steps and the steps that last among these steps, each `do` taken apart."""
-    return [q for what, node in steps if what in ('waits', 'lasts', None) for q in taken_apart(side.nodes[written_at(node, side.facts)])]
+    """The places of the actions, the waiting steps, the steps that last and the holes among these steps, each `do` taken apart."""
+    return [q for what, node in steps if what in ('waits', 'lasts', 'unknown', None) for q in taken_apart(side.nodes[written_at(node, side.facts)])]
 
 
 def taken_apart(node):

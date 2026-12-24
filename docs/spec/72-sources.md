@@ -226,8 +226,8 @@ def computed_options(declaration, program):
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
-    return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+    numbers = [None if x is None else tried(evaluate, x, defined_env(facts.top), run) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
+    return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
 
 
 def by_itself(node, facts):
@@ -313,11 +313,12 @@ def control_value(islands, declared, k):
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     turn = turn_of(islands, 'show', k, ())
-    start = None if default is None else once(islands, default, turn)
+    start = None if default is None else tried(once, islands, default, turn)
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
-    if start is not None and type(f) is not type(start):
+    all_of([f])
+    if not isinstance(start, (NoValue, type(None), type(f))):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if bounds is None:
         return f
@@ -335,7 +336,9 @@ def show_sends(islands, k):
     sent = []
     for declared in islands.controls:
         name = declared.items[1].text
-        value = control_value(islands, declared, k)
+        value = tried(control_value, islands, declared, k)
+        if isinstance(value, NoValue):                    # it has nothing to send (FAIL-02)
+            continue
         if not same_value(islands.shown.get(name), value):
             sent.append((name, value))
         islands.shown[name] = value

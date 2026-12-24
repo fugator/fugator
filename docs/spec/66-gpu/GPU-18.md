@@ -19,6 +19,13 @@ Satz N4 zu F2 ([[ADR-0058]]). Für `catch` sagt NE3 Nr. 3 nur „in einem GPU-K�
     (+ p.uv.x (raise fehler)))))
 ```
 
+Steht der Text gleich hinter `raise`, ist er dazu ein String im GPU-Körper ([[GPU-41]]):
+
+```fuga finding=E-GPU-04@2,E-GPU-05@2 size=2x1
+(generate (rel 1.0) (fn [p]
+  (+ p.uv.x (raise "kaputt"))))
+```
+
 ```fuga finding=E-GPU-05@2,W-HINWEIS-31@2 size=2x1
 (generate (rel 1.0) (fn [p]
   (try 1.0 :else 0.0)))

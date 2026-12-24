@@ -38,3 +38,23 @@ In einem Muster heißt `_` „egal“ (kern 2 Nr. 5) und ist kein Loch ([[MATCH-
 (let [_ 1]
   (match (Blau) ((Rot) 1) (_ 7)))
 ```
+
+Welche Instanz einer Methode gilt, sagt der Typ ihres Arguments ([[IFACE-11]]). Lässt ein Loch ihn offen, gilt noch keine, und der Aufruf hat keinen Wert. Dass eine fehlt, meldet der Prüfer nicht ([[TYPE-07]]):
+
+```fuga clean value=_ unfinished=3
+(definterface Mass [t] (groesse [(a t)] -> Int))
+(instance Mass Int (groesse [a] a))
+(groesse _)
+```
+
+```fuga clean value=_ unfinished=3
+(definterface Neutral [t] (leer [] -> t))
+(instance Neutral Int (leer [] 0))
+(+ (leer) _)
+```
+
+```fuga clean value=_ unfinished=3
+(definterface Wachsen [t] (wachsen [(x t)] -> t))
+(instance Wachsen (List Int) (wachsen [x] (append x [1])))
+(append (wachsen [1]) _)
+```

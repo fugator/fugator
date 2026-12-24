@@ -74,7 +74,7 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]). `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]), `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
 
 ```fuga clean open=library
 (defrecord Dot (x Float))

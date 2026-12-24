@@ -69,6 +69,14 @@ Ein Vorgabewert zählt nur, wo der Aufruf ihn braucht ([[FAIL-34]]):
  (try (f :x 3) :else 0)]
 ```
 
+Unter einem anderen Namen kann der Operator dasselbe:
+
+```fuga finding=W-HINWEIS-31@3 value=1
+(defop f [(a Int) :z (z Int :default 0)] -> Int (+ a z))
+(let [g f]
+  (try (g 1) :else 0))
+```
+
 ## Modell
 
 ```python

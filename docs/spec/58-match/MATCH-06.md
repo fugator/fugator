@@ -19,3 +19,11 @@ Bestätigt als Z12 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F2: "Fehlende Zwe
   ((Ruhe) 0)
   ((Wild) 1))
 ```
+
+Fehlt ein Fall mit Payload ganz, ist das ein Loch, gleich wie viele Werte der Payload haben kann:
+
+```fuga clean value=_ unfinished=2
+(defenum Look (Hell) (Dunkel))
+(match (first [(Hell)])
+  ((None) 0))
+```

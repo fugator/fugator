@@ -54,6 +54,20 @@ Hat der Wert, den `show` vor dem Swap sandte, eine andere Art als der neue `:def
 (control w)
 ```
 
+Fehlt dem `:default`, von dem `:slew` ausgeht, der Wert, hat auch der nächste Schritt keinen, und `show` sendet nichts; ebenso, wenn eine Grenze oder die Zeit scheitert ([[FAIL-02]]):
+
+```fuga clean value=_,_,_,_
+(Control c :default (at! [0.8] 3) :range [0 1] :slew 0.2)
+(control c)
+;; @ 1 c 0.5
+```
+
+```fuga clean value=0.25,0.25,0.25,0.25
+(Control c :default 0.25 :range [0 1] :slew (at! [0.2] 3))
+(control c)
+;; @ 1 c 0.5
+```
+
 ## Modell
 
 ```python
@@ -64,7 +78,7 @@ def slew_from(islands, name, start):
         return islands.shown[name]
     earlier = islands.letters.get(('show', name))
     if not earlier:
-        return start
+        return all_of([start])[0]
     if type(earlier[-1].value) is not type(start):
         not_modelled('signatures', f'show sandte {show_value(earlier[-1].value)} von {name}, der :default ist {show_value(start)}')
     return earlier[-1].value

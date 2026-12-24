@@ -41,6 +41,20 @@ Neben einer Zahl erwarten die Rechenzeichen eine Zahl dieses Typs oder einen Vek
 (+ (raise "x") (vec2 1.0 2.0))
 ```
 
+Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist kein Fehler ([[TYPE-07]]):
+
+```fuga clean value=_ unfinished=1
+(+ _ (raise "x"))
+```
+
+```fuga clean value=_ unfinished=1
+(= (raise "x") _)
+```
+
+```fuga clean value=_ unfinished=1
+(max _ (raise "x"))
+```
+
 ## Modell
 
 ```python

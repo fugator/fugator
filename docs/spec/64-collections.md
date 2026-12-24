@@ -282,7 +282,7 @@ def aggregate_type(result, collection, node, t):
     def check():
         whole = seen(collection, t)
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
-        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+        t.becomes(ANY if whole == ANY else Con('GpuValue', (result,)) if on_gpu else result, out, node)    # a hole may be on the GPU
     t.soon(check, lambda: shape(collection) is not None)
     return out
 
@@ -886,7 +886,7 @@ Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankom
 @dataclass(frozen=True)
 class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
-    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives, or a hole
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the number of the names around it (Following.fn)
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
@@ -896,7 +896,7 @@ class Shape:
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
-UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
+UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
@@ -984,7 +984,7 @@ class Following:
         if node.path in self.pipes:
             return self.follow(self.pipes[node.path], names, way)
         if not isinstance(node, Seq):
-            return self.name(node, names) if node.path in self.meant else PLAIN
+            return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
             return Shape(inside=one_of(self.each(node.items, names, way)))
         head, args = node.items[0], node.items[1:]

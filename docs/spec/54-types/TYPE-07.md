@@ -24,3 +24,35 @@ Ist `p` ein `Int`, hat es kein Feld `farbe`, und das ist ein Fehler ([[REC-04]])
 (let [p 1]
   p.farbe)
 ```
+
+Ebenso ein Aggregat über einem Loch und was seinen Wert liest:
+
+```fuga clean value=[] unfinished=1
+(let [m (mean _ :else 0.0)]
+  (for-each [x (list Float)] (= m x)))
+```
+
+```fuga clean value=false unfinished=1
+(let [ps _]
+  (changed? (readback (count ps) 0)))
+```
+
+Über einem Loch sagt auch ein `for-each` nicht, ob es eine Liste oder Events gibt. Es passt an beide Stellen:
+
+```fuga clean value=1 unfinished=1
+(defop f [(es (Events Int))] -> (Events Int) (for-each [e _] (+ e 1)))
+1
+```
+
+```fuga clean value=1 unfinished=1
+(defop f [(xs (List Int))] -> (List Int) (for-each [x _] (+ x 1)))
+1
+```
+
+Der Prüfer sieht einen Operator auch dort, wo ein `fn` ihn nur mit einem Loch ruft; der andere Aufruf bringt eine Textur:
+
+```fuga clean value=_ size=3x1 unfinished=2
+(let [f (fn [t k] (texel t k))
+      g (fn [b] (let [m (f b (ivec2 0 0))] (generate (rel 1.0) (fn [p] (f _ p.px)))))]
+  (g (generate (rel 1.0) (fn [p] p.uv.x))))
+```

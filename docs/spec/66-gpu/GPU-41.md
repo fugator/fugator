@@ -440,6 +440,18 @@ Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die 
 
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
+Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-07]]):
+
+```fuga clean value=_ size=3x1 unfinished=2
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(generate (rel 1.0) (fn [p] (summe _)))
+```
+
+```fuga clean value=_ size=3x1 unfinished=2
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
+```
+
 ## Modell
 
 ```python

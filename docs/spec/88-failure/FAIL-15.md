@@ -35,6 +35,10 @@ Ein `raise` nimmt genau ein Argument ([[DEFOP-34]]):
 (+ 1 (raise))
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(+ 1 (raise "ein" "zwei"))
+```
+
 Auch allein und an einer Liste, deren Typ offen ist, ist es nur dieser Fehler:
 
 ```fuga finding=E-TYP-09@1

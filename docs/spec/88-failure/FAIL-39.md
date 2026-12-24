@@ -92,6 +92,17 @@ Sagt der Ersatz nur, ob etwas läuft, geht er in keine Zelle:
 (port licht n)
 ```
 
+Ein Name, den ein `let` darunter an anderes bindet, bringt ihn nicht mit:
+
+```fuga clean value=0
+(defisland licht :tick 4 :replicate :exact :out [(n Int :init 0)]
+  (let [i (+ (prev i 0) 1)]
+    (send (sum (for-each [x (try (at! [[1] [2]] i) :else [0]) :key x]
+                 (let [y i
+                       s (+ (prev s 0) y)] s))) -> n)))
+(port licht n)
+```
+
 ## Modell
 
 ```python

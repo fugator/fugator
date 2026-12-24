@@ -249,7 +249,7 @@ def way_in_sequence(node, k, facts):
 
 
 def places_kept(facts):
-    return [Stays(step.path, f'der Zustand von sequence in Zeile {s.line}', 'cell', what != 'asked')
+    return [Stays(step.path, f'der Zustand von sequence in Zeile {s.line}', 'cell')
             for s, steps in sequences(facts) for what, step in steps if what in ('waits', 'asked')]
 
 

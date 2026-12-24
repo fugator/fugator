@@ -25,6 +25,15 @@ Satz S8b zu P8 ([[ADR-0125]]), Regel 7 in `ne-abschluss.md` 5.2b: „`e` oder, w
        :else (let [n (+ (prev n 0) 1)] n)))
 ```
 
+Ein Swap, der ein `try` mit `:else` um etwas legt, lässt darin alles, wie es ist, auch die Zelle eines `hold-when`:
+
+```fuga finding=W-HINWEIS-31@4 value=0,2,2,2,2
+(let [t (+ (prev t 0) 1)] (hold-when (= t 2) t :init 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (try (hold-when (= t 2) t :init 0) :else 0))
+```
+
 Scheitert auch der Ersatz, fehlt der Wert:
 
 ```fuga clean value=_

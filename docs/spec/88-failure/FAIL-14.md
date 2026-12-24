@@ -66,5 +66,5 @@ def type_raise(node, t):
 @form('raise')
 def eval_raise(node, env, run):
     (e,) = library_values(node, env, run)
-    raise Missing(NoValue(*(v for f, v in e.fields)) if isinstance(e, Record) else NoValue(e))
+    raise Missing(NoValue(*(v for f, v in e.fields)) if isinstance(e, Record) else NoValue(e, False))
 ```

@@ -193,6 +193,13 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht; dort hält es 
 0
 ```
 
+Sendet `main` ein Loch, trägt der Port einen Typ, den noch nichts festlegt; dann passt jeder Startwert ([[TYPE-07]]):
+
+```fuga clean value=0 unfinished=1
+(send _ -> p)
+(port main p :init 0)
+```
+
 ## Modell
 
 Den Typ eines Ports liest der Prüfer der Typen aus seinem Eintrag, wie den eines Parameters ([[54-types]]), einmal je Eintrag; ein Event-Port hat den Typ `(Events T)`, und ein Wert, den eine Island an ihn sendet, ist ein Event vom Typ `T`. Diesen Typ gibt er einem Leser, der einen Ausgang einer Island des Programms liest, und dem Namen eines Eingangs, der von einer Island liest oder an den die Show sendet ([[PORT-20]], [[SRC-08]]), mit `:read :all` als `(Events T)`; wohin Events kommen dürfen, sagt [[61-ports]]. Am Wert eines `send` an einen eigenen Ausgang und am `:init` eines Wert-Ports erwartet er den Typ des Ports; was nicht passt, ist `E-TYP-09` ([[TYPE-04]]). Er wartet damit, bis alles, was das Programm sonst mit dem Wert tut, dessen Typ bestimmt hat; ist es dann noch eine Zahl ohne Punkt und der Port ein `Float`, hält das Modell an ([[NR-136]]). In einem Programm, das Events liest, wartet auch die Prüfung der Zelle eines `prev` so lange, denn über Events meldet [[PREV-13]] das `prev`. Nennt ein Kopf zwei Ausgänge gleich, ist das `E-NAME-02` ([[PORT-02]]), und ihr Typ sagt nichts. Ein Funktionstyp an einem Port hält das Modell an, ebenso ein Eingang, der einen anderen Typ nennt als der Port, den er liest ([[NR-135]]). Was ein Leser von `main`, von `show`, von einem Control, einem Trigger oder einem Gerät liest, hat für den Prüfer jeden Typ; das sagt [[72-sources]] nicht. Sind es Events, weiß er das, nur nicht, wovon; ein `for-each` darüber gibt also wieder Events ([[EACH-03]]), hier neben den Events eines Ports:
@@ -413,6 +420,8 @@ def port_kind(entry):
 def of_port(entry, value, what, trees):
     """The value, where it has the type of the port; else the model stops. trees: those whose records and enums the
     port carries; None for a port of main, which carries only KINDS (carried_from)."""
+    if text_of(carried(entry)) == ANY.name:               # it carries what a hole gives: which type, nothing says yet (TYPE-06)
+        return value
     if (type(value) is not port_kind(entry)) if trees is None else holds(value, carried(entry), program_types(trees)) is not True:
         not_modelled('signatures', f'{what}: {show_value(value)} an den Port {entry.name.text} vom Typ {text_of(entry.type)}')
     return value

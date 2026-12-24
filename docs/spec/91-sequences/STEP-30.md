@@ -21,6 +21,15 @@ S30 des Pakets ([[ADR-0134]], P10). In Tick 0 hat ein Sensor noch nichts gemelde
       (nothing))))
 ```
 
+Was dahinter wartet, zählt genau von dem Tick an, in dem die Bedingung ihren Wert hat:
+
+```pycon
+>>> trees = read('(sequence (when true (wait 1.0)))')
+>>> wert, cells, wirkungen = tick(trees, {((0,), PLACE): RUNNING_ON, ((0, 1, 1), BEFORE): BEFORE})
+>>> cells[((0, 1, 2), STANDS)]
+0
+```
+
 Ist der Ablauf von einem anderen Typ, hat er keinen Wert, solange er vor dem `if` steht; hier fehlt der Bedingung in den ersten zwei Ticks der Wert, weil sie scheitert:
 
 ```fuga finding=W-HINWEIS-30@3 value=_,_,7,7,7,7

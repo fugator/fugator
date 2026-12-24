@@ -93,7 +93,7 @@ Was nicht zum Rest eines Startwerts passt, in dem ein Loch steht, ist falsch, wo
 (let [x "a"]
   (prev
     x
-    [_ 1]))
+    [_]))
 ```
 
 Auch neben einem Loch kommt in eine Zelle keine Funktion ([[FN-29]]):

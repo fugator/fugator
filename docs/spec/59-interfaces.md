@@ -536,7 +536,7 @@ def where_holds(interface, typ, node, t):
 
     def has_instance(whole):
         """None where only the library knows."""
-        if whole == ANY or may_give(interface, whole, t.facts):
+        if ANY in parts_of(whole) or may_give(interface, whole, t.facts):
             return True
         written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
         return written or interface in HAS and has(interface, whole, node, t)
@@ -654,6 +654,8 @@ class Method:
         uses, table, sigs = instances_in(self.trees)
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
         typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
+        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+            raise Missing(HOLE, node)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)

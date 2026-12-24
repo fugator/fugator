@@ -44,6 +44,12 @@ Scheitert `f`, hat `and-then` keinen Wert; es fängt nicht ([[FAIL-26]]):
 (match (and-then (Some 3) (fn [x] (Some (at! [1] x)))) ((Some y) y) ((None) 0))
 ```
 
+Über einem Loch weiß niemand, ob es ein `Result` oder eine `Option` ist; auch ein Fall mit einem Feld des Fehlers ist dann kein Fehler ([[TYPE-07]]):
+
+```fuga clean value=_ unfinished=1
+(match (and-then _ (fn [x] (Ok (* x 10)))) ((Ok v) "ok") ((Err f) f.text))
+```
+
 ## Modell
 
 ```python

@@ -155,7 +155,7 @@ def computed_at(use, facts):
     defaults of what it gives."""
     call = next((call for call, head in facts.notes.get('calls', []) if head is use), None)
     return [e.path for form in led_to(use, facts)
-            for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[3:], *defaults_run(call, form)])]
+            for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[BODY_FROM['defop']:], *defaults_run(call, form)])]
 
 
 def failing(facts):
@@ -254,8 +254,6 @@ def way_on(q, facts, outward, into):
     b = let_binding(q, facts)
     if b is not None:
         return used_at(b, facts), [], []
-    if any(p.path == q[:-1] for defop, own in facts.notes.get('defops', []) for word, p in param_parts(defop_parts(defop)[1])[1]):
-        return [call.path for call, defop in operator_calls(facts) if outward and any(p.path == q[:-1] for p in defaults_run(call, defop))], [], []
     up = around(q, facts)
     k = next((k for k, e in enumerate(up.items) if e.path == q), 1)      # what a chain gives a for-each goes to its binders
     head, last = built_in(up, facts), q == up.items[-1].path
@@ -274,7 +272,7 @@ def way_on(q, facts, outward, into):
         return [up.path], [], []
     if head == 'fn':
         calls, elsewhere = goes_to(up, facts)
-        return [c for c, args in calls] + [around(e, facts).path for e in elsewhere if outward and len(e) > 1], [], []
+        return [c for c, args in calls] + [e[:-1] for e in elsewhere if outward], [], []
     if head == 'defop':
         return [call.path for call, callee in operator_calls(facts) if callee is up and outward and last], [], []
     if up.path in effect_places(facts):
@@ -304,11 +302,13 @@ def cells_kept(facts):
     out = []
     for p in facts.notes.get('prevs', []):
         b = p.target and p.target.binding
-        if b is not None and bound_by_let(b, facts):
-            hidden = b.name.partition(' von ')[2]
-            out.append(Stays(b.place + (1, 2 * b.index + 1), f'die Zelle eines {hidden}' if hidden else f'die Zelle {b.name}', 'cell'))
-        elif p.target is None:
+        if p.target is None:
             out.append(Stays(p.of.path, f'die Zelle des {p.head} in Zeile {p.line}', 'cell'))
+        elif b is not None and built_in(form := tree_at(facts, b.place), facts) != 'defop':
+            pairs = built_in(form, facts) in ('let', 'for-each')
+            source = b.place + (1, 2 * b.index + 1) if pairs else b.place[:-1] + (1,)      # of a branch what its match looks at
+            hidden = b.name.partition(' von ')[2]
+            out.append(Stays(source, f'die Zelle eines {hidden}' if hidden else f'die Zelle {b.name}', 'cell'))
     out += [Stays(w.items[-1].path, f'was das every-when in Zeile {w.line} hält', 'cell') for w in facts.notes.get('every-whens', [])]
     out += [Stays(n.path, f'der Zustand von {n.items[0].text} in Zeile {n.line}', 'cell', True) for n, what in library_cells(facts)]
     return out + [Stays(call.path, f'der Zustand in {callee.items[1].text}', 'cell', True) for call, callee in operator_calls(facts)

@@ -63,8 +63,8 @@ def before_the_last(path, facts):
     if len(path) == 1:
         return path != expressions(facts.top)[-1].path
     up = around(path, facts)
-    head, k = built_in(up, facts), next((k for k, e in enumerate(up.items) if e.path == path), 0)
-    if head == 'if' and k > 1 or head == 'when' and k > 1 and path == up.items[-1].path:
+    head = built_in(up, facts)
+    if head == 'if' and path != up.items[1].path or head == 'when' and path == up.items[-1].path:
         return before_the_last(up.path, facts)
     body = [e.path for e in island_head(up).body] if head == 'defisland' else [e.path for e in up.items[BODY_FROM.get(head, len(up.items)):]]
     return path in body[:-1]

@@ -412,6 +412,15 @@ class Typing:
                 unify(v, ANY, self.trail)
 
 
+    def unknown(self, args):
+        """Does one of these arguments depend on a hole or on what only the library knows? Then the checker checks the call no
+        further (TYPE-07), and an argument whose type nothing else fixes stays open: the hole may fix it."""
+        if not any(seen(a, self) == ANY for a in args):
+            return False
+        self.at_end.append(lambda: self.give_up(*[v for a in args for v in open_vars(a) if not v.number]))
+        return True
+
+
 def by_entries(code, got):
     """What a map where a collection is expected should be instead (DATA-16)."""
     return '; (entries m) gibt ihre Einträge' if code == 'E-TYP-07' and getattr(resolved(got), 'name', None) == 'Map' else ''
@@ -699,7 +708,7 @@ def of_texels(head, node, args, t):
         return always(head, args, t)
     if head in ('not', 'mod'):
         return each_of(ALWAYS[head], args, node, t)
-    if any(seen(a, t) == ANY for a in args):           # depends on a hole or on what only the library knows (TYPE-07)
+    if t.unknown(args):
         return ANY
     if head in OPERATOR_TYPES:
         return OPERATOR_TYPES[head](head, node, args, t)      # + - * / the library types (chapter 73)
@@ -1074,7 +1083,7 @@ def on_either_side(want, node, t):
     level may still fix is which of the two it is. Where the type of the use is open, it is not known yet whether it is
     a texture or a volume, which the name then takes as it is."""
     want = resolved(want)
-    if shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
+    if want == ANY or shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
         return want
     if isinstance(want, Var):
         either = one_or_raster(node.line, texel_view(want, t), near=False)
@@ -1582,10 +1591,10 @@ def type_for_each(node, t):
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
-        elif first:
+        elif first and first != ANY.name:
             t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:
-            t.give_up(result)                             # E-TYP-07 (element_of), and no kind for the result (TYPE-30)
+            t.give_up(result)                             # E-TYP-07 (element_of) or a hole, and no kind for the result (TYPE-30)
         if whole != UNIT_TYPE and first == 'Pool':
             fixed_size(element, body[-1], on_gpu, t)
     t.soon(check, ready)

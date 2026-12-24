@@ -739,8 +739,8 @@ Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick i
 @dataclass(frozen=True)
 class NoValue:
     """What stands where a name, or main, has no value in this tick: the text of the error, and whether a hole lacks (FAIL-17)."""
-    text: str = field(compare=False)
-    unfinished: bool = field(default=False, compare=False)
+    text: str
+    unfinished: bool
 
     def __str__(self):
         return '_'
@@ -754,7 +754,6 @@ class Missing(Exception):
     of an instance in which nothing holds state or has an effect (chapter 53)."""
 
     def __init__(self, error, node=None, pure=None):
-        super().__init__(error.text)
         self.error, self.node, self.pure = error, node, pure
 
 
@@ -764,7 +763,7 @@ LACKING = []              # functions(run), told that an expression has no value
 
 def failed(text):
     """An expression fails: it has no value, and its error says this."""
-    raise Missing(NoValue(text))
+    raise Missing(NoValue(text, False))
 
 
 def tried(compute, *args):

@@ -70,8 +70,7 @@ KERNEL = 'kernel'         # the run's types name each call with a GPU body in wh
 @functools.lru_cache(maxsize=32)
 def unfinished_kernels(trees):
     """For the run: the calls with a GPU body, or one it reaches, in which a hole stands or a case is missing."""
-    facts = facts_of(trees)
-    typing(facts)
+    facts = typing(facts_of(trees)).facts                # the typing notes the cases that are missing
     holes = [node.path for node in facts.notes.get('holes', [])] + list(facts.notes.get('missing-cases', {}))
     behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
     kernels = [(node.path[:-1], fn.path) for node, fn in behind]

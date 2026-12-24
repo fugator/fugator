@@ -51,6 +51,8 @@ def over_either(head, of_option, of_a_result):
         args, out = [(a, type_of(a, t)) for a in node.items[1:]], t.var(node.line, left=WAITS)
 
         def check():
+            if of_option.positional[1:] != of_a_result.positional[1:] and t.unknown([got for a, got in args]):
+                return t.becomes(ANY, out, node)          # beside a hole it may be either
             t.given.update({a.path: got for a, got in args})
             sig = of_a_result if of_result(seen(args[0][1], t), t) else of_option
             t.becomes(call_with(sig, node, t), out, node)

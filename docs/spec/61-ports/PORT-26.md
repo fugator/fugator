@@ -86,9 +86,9 @@ def read_control(turn, name, init, env, run, reader):
 def control_start(turn, name, init, default, env, run):
     """The start value of a reader of a control: of the kind of the :default, like a start value at a port of an
     island (PORT-17)."""
-    start = None if default is None else once(turn.islands, default, turn)
-    value = start if init is None else evaluate(init, env, run)
-    if start is not None and type(value) is not type(start):
+    start = None if default is None else tried(once, turn.islands, default, turn)
+    value = all_of([start])[0] if init is None else evaluate(init, env, run)
+    if not isinstance(start, (NoValue, type(None), type(value))):
         not_modelled('signatures', f'Startwert: {show_value(value)} am Control {name} mit dem :default {show_value(start)}')
     return value
 

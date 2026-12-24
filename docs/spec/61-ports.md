@@ -942,6 +942,8 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
+    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+        return False                                     # a hole does not say it, and that is no fault (TYPE-07)
     return None if b is None else bound_events(b, facts, heads, seen)
 
 
