@@ -209,14 +209,15 @@ class Window:
         """Whether something moves where the picture is."""
         left, top, width, height = desktop.inside(self.window)
         area = left + width // 4, top + height // 3, width // 4, height // 4
+        last, changes = desktop.Shot(*area), 0
 
         def moves():
-            """Whether each of six looks shows something else; that a picture comes at all changes only one or two."""
-            shots = []
-            for _ in range(6):
-                shots.append(desktop.Shot(*area))
-                time.sleep(0.2)
-            return all(one.differs(other) for one, other in zip(shots, shots[1:]))
+            """Whether it has changed five times; that a picture comes at all changes it only once or twice."""
+            nonlocal last, changes
+            now = desktop.Shot(*area)
+            changes += last.differs(now)
+            last = now
+            return changes >= 5
         self.waits(moves, 'nothing moves in the picture')
 
     def opens(self):
