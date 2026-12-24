@@ -96,6 +96,14 @@ fn a_kernel_is_made_in_time() {
     }
 }
 
+/// RASTER-50: the channels of a colour are rounded the same way.
+#[test]
+fn a_colour_is_rounded_as_ever() {
+    let program = rasters::program(rasters::ROUNDED);
+    let outcome = both_ways(&program, rasters::TICKS_OF_ROUNDED);
+    assert!(matches!(outcome, Outcome::Values { .. }));
+}
+
 /// The same for rasters with more texels than a thread takes at once.
 #[test]
 fn large_rasters_give_the_same() {

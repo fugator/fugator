@@ -132,6 +132,15 @@ Ohne `:size` und `:into` misst die Regel das Ziel wie [[RASTER-17]] ein `(rel k)
 [('E-GROESSE-02', 1)]
 ```
 
+Im Lauf braucht das Modell dort die Größe des Ausgangs und hält an (Kasten `output-size` in [[67-rasters]]):
+
+```pycon
+>>> run_program(read('(output main (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))'), 1)
+Traceback (most recent call last):
+    ...
+NotModelled: output-size: draw in Zeile 1
+```
+
 Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft ([[RASTER-62]]): einen, den `main` aufruft, an `main`, und der Befund steht an der Zeile des `draw` ([[RASTER-63]]); einen, den keine Island aufruft, misst sie nicht ([[RASTER-64]]):
 
 ```fuga finding=E-GROESSE-02@1
@@ -191,19 +200,19 @@ def target_of(options, node, run):
     depth, blend = options.get(':depth') is True, blend_of(options, node)
     drawn = run.types[(TARGET, written(node.path))]
     if ':into' in options:
-        return canvas_from(options[':into'], drawn, depth, blend)
-    size = options[':size'] if ':size' in options else Size(tuple(run.size))       # (rel 1.0) is the reference size
+        return canvas_from(options[':into'], drawn, depth, blend, run)
+    size = options[':size'] if ':size' in options else Size(tuple(reference_size(node, run)))       # (rel 1.0) is the reference size
     far = dict(options[':camera'].fields)['far'] if ':camera' in options else CANVAS.far
     return empty_canvas(size.dims, drawn, depth, far, blend)
 
 
-def canvas_from(z, drawn, depth, blend):
+def canvas_from(z, drawn, depth, blend, run):
     """A new raster with the content of z: each probe begins with the value of its texel, and with :depth true with
     the depth from the field depth of z (DRAW-50); the value of :fragment mixes into the fields of z that DRAW-91 names,
     and the others stay as they are. A raster of records is a record of rasters too (RASTER-08)."""
     record = z.texels[0] if isinstance(z, Raster) and isinstance(z.texels[0], Record) else None
     names = None if isinstance(z, Raster) and record is None else tuple(name for name, _ in (record or z).fields)
-    fields = {None: z} if names is None else {name: field_of(z, name) for name in names}
+    fields = {None: z} if names is None else {name: field_of(z, name, run) for name in names}
     depths = fields.pop('depth') if depth else None
     kinds = into_fields(fields, drawn)
     return Canvas(next(iter(fields.values())).size, kinds, {name: [probes_of(v) for v in fields[name].texels] for name in kinds},
@@ -213,7 +222,7 @@ def canvas_from(z, drawn, depth, blend):
 
 def probes_of(v):
     """The 16 probes of a texel and its middle, each with the value v (DRAW-40)."""
-    return [v] * MIDDLE + [v]
+    return copies(v, MIDDLE) + [v]
 
 
 def empty_canvas(size, kinds, depth, far, blend):

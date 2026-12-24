@@ -4,7 +4,8 @@
 //!
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
-//! - [`library`]: calls of the names of the library over single numbers and `Bool` (`73-library`);
+//! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
+//!   of those that go over all the components of a vector (`73-library`, `79-poses`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -17,7 +18,7 @@
 //! - [`effect`]: `send` and `(nothing)` (`62-effects`);
 //! - [`port`]: readers of ports, `count` over events (`61-ports`) and `fired?` (`72-sources`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
-//! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
+//! - [`identity`]: `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
@@ -51,6 +52,7 @@ mod blocks;
 mod branch;
 mod cells;
 mod collections;
+mod components;
 mod defop;
 mod each;
 mod effect;
@@ -90,12 +92,14 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use crate::check::{NON_FINITE, Typed};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
+use crate::half::in_format;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
-use crate::scope::{Role, Scoped};
+use crate::reading::Reading;
+use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -372,6 +376,7 @@ impl<'t> Walk<'t, '_, '_> {
                     ..column
                 },
             };
+            let column = self.in_its_format(at, column)?;
             // What it has copied.
             self.more_steps(column.data.entries(false))?;
             if !column.is_finite() {
@@ -675,7 +680,16 @@ impl<'t> Walk<'t, '_, '_> {
             Role::List(items) => self.compute_list(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {
-                self.compute_operation(at, *of, args, options, active)?
+                let column = self.compute_operation(at, *of, args, options, active)?;
+                let is_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
+                match &self.computed((instance, args[0])).data {
+                    // What is on the GPU gives a value there (GPU-61), also to a GPU body.
+                    Data::Pool(pools) if of.is_aggregate() && is_there(pools) => {
+                        let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                        Column::new(data, column.active)
+                    }
+                    _ => column,
+                }
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
@@ -699,12 +713,34 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Select(args) => self.compute_select(instance, args, active)?,
-            Role::Texel { raster, place, how } => {
-                self.compute_texel(instance, [*raster, *place], *how, active)?
+            Role::Texel {
+                raster,
+                place,
+                edge,
+                filter,
+            } => {
+                let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
+                self.compute_texel(instance, [*raster, *place], how, active)?
             }
             Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),
         })
+    }
+
+    /// The column of a node as a value on the GPU holds it: colours in fewer digits (RASTER-50), which only what
+    /// computes on the GPU has all.
+    fn in_its_format(&self, at: Key, column: Column) -> Result<Column, &'static str> {
+        let of = self.typed.gpu_values.get(&at.1);
+        let Some(of) = of.filter(|_| !self.is_on_the_gpu(at)) else {
+            return Ok(column);
+        };
+        match self.stands_for(at.0, of) {
+            Declared::Raster(Dimensions::Zero, _) => {
+                let data = in_format(column.data, &column.active).ok_or(NON_FINITE)?;
+                Ok(Column::new(data, column.active))
+            }
+            _ => Ok(column),
+        }
     }
 
     /// The tick has ended: the cells take over what it wrote (TICK-02).

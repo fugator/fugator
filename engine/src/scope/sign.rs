@@ -15,7 +15,10 @@ impl Walk<'_, '_> {
         let mut same: HashMap<&Sign, Vec<usize>> = HashMap::new();
         for (&node, sign) in &signs {
             if let Some(sign) = sign
-                && !matches!(self.out.roles[node], Role::Other)
+                && !matches!(
+                    self.out.roles[node],
+                    Role::Other | Role::Pattern { .. } | Role::Hole { .. }
+                )
             {
                 same.entry(sign).or_default().push(node);
             }

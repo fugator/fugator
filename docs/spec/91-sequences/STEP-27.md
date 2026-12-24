@@ -79,12 +79,12 @@ def ending(node, facts, seen=()):
     behind a call that of the operator. In the body of an operator the place goes on after AT, as in the run."""
     head = head_of(node) if noted(node, 'forms', facts) else None
     if not like_hole(node, facts) and (head == 'let' or head in ('do', 'reset-when') and len(node.items) > 1):
-        return ending(written_out(node.items[-1], facts), facts, seen)
+        return ending(node.items[-1], facts, seen)
     callee = next((defop for call, defop in operator_calls(facts) if call is node), None)
     body = callee and callee.path not in seen and split_options(defop_parts(callee)[3])
     if not body:
         return node.path, node
-    below, last = ending(written_out(body[1][-1], facts), facts, seen + (callee.path,))
+    below, last = ending(body[1][-1], facts, seen + (callee.path,))
     return node.path + (AT,) + below, last
 
 

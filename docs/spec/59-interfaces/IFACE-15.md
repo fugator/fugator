@@ -43,20 +43,20 @@ So geht auch ein Record ohne `(derive Eq …)` über eine Typvariable nicht an s
 (gleich (D :id 1) (D :id 1))
 ```
 
-Nennt `:where` das Interface `Eq`, sagt die Bibliothek, was `=` dort tut, und das Modell hält an `library` an:
+Nennt `:where` das Interface `Eq`, vergleicht `=` wie an dem Typ, den der Aufruf gibt ([[IFACE-35]]):
 
-```fuga clean open=library
+```fuga clean value=false
 (defop gleich [(x t) (y t)] -> Bool :where [(Eq t)]
   (= x y))
 (gleich 1 2)
 ```
 
-`Ord` bringt `Eq` nicht mit; kein Text sagt es. `<=` ist `<` oder `=` ([[LIB-12]]), und mit `(Ord t)` allein fehlt `(Eq t)`; der Vorschlag nennt nur, was fehlt. Was `<` dort tut, sagt `Ord` der Bibliothek, und daneben hält das Modell an `library` an:
+`Ord` bringt `Eq` nicht mit; kein Text sagt es. `<=` ist `<` oder `=` ([[LIB-12]]), und mit `(Ord t)` allein fehlt `(Eq t)`; der Vorschlag nennt nur, was fehlt:
 
 ```pycon
 >>> facts = gather(read('(defop f [(x t) (y t)] -> Bool :where [(Ord t)]\n  (<= x y))\n(f 1 2)'))
 >>> [f.text for f in typing(facts).found.values()], facts.undetermined
-(['f braucht (Eq t); schreibe :where [(Eq t)]'], ['library: das Interface Ord in Zeile 1'])
+(['f braucht (Eq t); schreibe :where [(Eq t)]'], [])
 ```
 
 Ohne Typvariable fragt der Satz nichts; `=` vergleicht zwei Zahlen ([[IFACE-01]]):

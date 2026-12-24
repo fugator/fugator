@@ -48,11 +48,17 @@ Das Beispiel des Dokuments: Ändert sich der Fader in Tick 5 von `show` (41,667 
 [0.800000011920929, 0.800000011920929, 0.800000011920929, 0.30000001192092896]
 ```
 
-Vor der ersten Nachricht hat der Wert, den ein Leser liest, die Art des `:default`, wie ein Startwert an einem Port einer Island die Art des Ports ([[PORT-17]]). Hat das `:init` am Leser eine andere, hält das Modell am Kasten `signatures` an:
+Vor der ersten Nachricht hat der Wert, den ein Leser liest, den Typ des `:default`, wie ein Startwert an einem Port einer Island den des Ports ([[SRC-25]], [[PORT-43]]). Einen anderen meldet der Prüfer; kommt das `:init` von `main`, hält das Modell am Kasten `signatures` an, weil der Prüfer dessen Typ noch nicht meldet ([[61-ports]]):
 
-```fuga open=signatures
+```fuga finding=E-TYP-09@2
 (Control helligkeit :default 0.5)
-(control helligkeit :init 1)
+(control helligkeit :init true)
+```
+
+```fuga clean open=signatures
+(Control helligkeit :default 0.5)
+(send 1 -> p)
+(control helligkeit :init (port main p :init 1))
 ```
 
 Ohne Fader liest `main` immer den `:default`:
@@ -84,13 +90,10 @@ def read_control(turn, name, init, env, run, reader):
 
 
 def control_start(turn, name, init, default, env, run):
-    """The start value of a reader of a control: of the kind of the :default, like a start value at a port of an
-    island (PORT-17)."""
-    start = None if default is None else once(turn.islands, default, turn)
-    value = start if init is None else evaluate(init, env, run)
-    if start is not None and type(value) is not type(start):
-        not_modelled('signatures', f'Startwert: {show_value(value)} am Control {name} mit dem :default {show_value(start)}')
-    return value
+    """The start value of a reader of a control: its :init, which has the type of the :default (PORT-43), else that."""
+    if init is not None:
+        return evaluate(init, env, run)
+    return None if default is None else once(turn.islands, default, turn)
 
 
 def once(islands, node, turn):

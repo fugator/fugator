@@ -168,6 +168,7 @@ impl Checker<'_, '_> {
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the
     /// types are known.
     fn reads_events(&self) -> bool {
-        self.scoped.outside.reads.iter().any(|read| read.events)
+        let reads = &self.scoped.outside.reads;
+        reads.iter().any(|read| read.seen)
     }
 }

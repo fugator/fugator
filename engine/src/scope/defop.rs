@@ -38,7 +38,7 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
-    /// A vector (LIB-30).
+    /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
@@ -77,8 +77,7 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
-            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
-            _ => return None,
+            _ => Declared::Vector(Vector::named(name)?),
         })
     }
 
@@ -104,7 +103,7 @@ fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
         ("Option", true) | ("Anim", _) => part::LIBRARY,
         ("Camera", false) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
-        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
+        ("StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
         _ => return None,
     })
 }
@@ -775,6 +774,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
     ) {
         self.out.defined.push(node);
+        if let Meaning::Hole(Some(of)) = meaning
+            && !self.out.defops[of].is_typed
+        {
+            // Of two definitions the model takes the first for one that nothing is wrong with, where that has an
+            // option that no rule explains (TYPE-33).
+            self.unstated(part::FAULT);
+        }
         match (meaning, children) {
             (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),

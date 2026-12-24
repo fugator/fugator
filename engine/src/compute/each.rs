@@ -292,8 +292,8 @@ impl<'t> Walk<'t, '_, '_> {
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at);
         let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
-        let on_the_device =
-            self.turn.by.is_a_device() && each.pools.as_ref().is_some_and(lie_there);
+        let on_the_gpu = each.pools.as_ref().is_some_and(lie_there);
+        let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
         if stateless {
             let elements = each.around.len();
             if on_the_device {
@@ -303,12 +303,16 @@ impl<'t> Walk<'t, '_, '_> {
                 let given = given.into_iter().map(|data| Column::new(data, all.clone()));
                 let callee = self.element_of_each(at, each.around.iter().copied(), true);
                 self.enter(at, callee, given.collect(), &all)?;
+                if on_the_gpu {
+                    self.calls_on_the_gpu(at);
+                }
             }
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
         let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
-        let apart = are_apart(&each.around, &keys);
+        // Only a key that the program gives can be there twice.
+        let apart = self.each(id).key.is_none() || are_apart(&each.around, &keys);
         let elements: Vec<Element> = each
             .around
             .iter()
@@ -356,6 +360,9 @@ impl<'t> Walk<'t, '_, '_> {
                 .collect();
             let callee = self.element_of_each(at, around.into_iter(), false);
             self.enter(at, callee, given.collect(), &on)?;
+            if on_the_gpu {
+                self.calls_on_the_gpu(at);
+            }
             // The body is a context, which a new element enters (EACH-14).
             let body = (inner, self.each(id).body[0]);
             add(self.entering.entry(body).or_default(), &new);

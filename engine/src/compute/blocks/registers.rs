@@ -4,6 +4,7 @@
 use super::plan::{Plan, Register};
 use super::{Block, Here, Lanes, middle};
 use crate::arithmetic;
+use crate::half::half;
 use crate::identity::Hash;
 use crate::kernel::{Field, Kind, Read, Scalar, Step};
 use crate::library::Head;
@@ -157,6 +158,10 @@ impl<const N: usize> Registers<N> {
             Step::HashFloat(hash) => {
                 let (to, hash) = (&mut self.floats[to.number], &self.ints[of(*hash)]);
                 each(to, hash, |hash| Hash::after(hash).float());
+            }
+            Step::Half(value) => {
+                let (all, to) = split(&mut self.floats, to.number);
+                each(to, &all[of(*value)], |x| half(x).unwrap_or(f32::INFINITY));
             }
             Step::Call(op, args) => {
                 let mut registers = [to; MOST_ARGS];

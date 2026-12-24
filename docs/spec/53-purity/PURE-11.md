@@ -39,12 +39,10 @@ Ein Delegate, der nur rechnet, bleibt sauber:
 
 F50 aus der Probe ohne seine Kopfzeilen; der Satz verlangt E-REIN-01 in Zeile 2:
 
-```fuga finding=E-REIN-01@2 open=outputs size=2x1
+```fuga finding=E-REIN-01@2 size=2x1
 (let [xs (list 1.0 2.0)
       s  (fold 0.0 xs (fn [acc x] (if (> x 1.5) (if (entered?) (+ acc 10.0) (+ acc x)) acc)))]
   (output main (fill (rel 1.0) s)))
 ```
-
-`fill` kennt das Modell nicht (Kasten `library` in [[20-expressions]]), `output` auch nicht (Kasten `outputs` in [[62-effects]]), und an ihnen hält es dazu an ([[FIND-01]]).
 
 Seit das Modell `fold` kennt ([[ADR-0052]]), meldet der Treiber des Korpus diesen Fehler auch in der Datei der Probe, dort in Zeile 8. [[ADR-0042]] hält darum unter `expects` fest, dass F50 dort E-REIN-01 nach diesem Satz bekommt, wie [[ADR-0037]] es vorsieht.

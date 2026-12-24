@@ -1,26 +1,7 @@
-//! A device for the tests that compute a program in more than one way.
+//! The device of the comparison with the model, for the tests that compute a program in more than one
+//! way. It lies there because a part of the comparison judges the engine (ADR-0060 sentence 1).
 
-use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+#[path = "../../conformance/src/device.rs"]
+mod step_by_step;
 
-/// Computes the steps of a kernel on the CPU, texel by texel.
-#[derive(Default)]
-pub struct StepByStep {
-    pub kernels: Vec<Kernel>,
-}
-
-impl Device for StepByStep {
-    fn texels(
-        &mut self,
-        kernel: &Kernel,
-        sides: &[u32],
-        outside: Outside<'_>,
-    ) -> Result<Given, Refusal> {
-        self.kernels.push(kernel.clone());
-        let all = sides.iter().map(|&side| side as usize).product();
-        let traced = kernel.trace(sides, outside, 0..all);
-        match traced.not_finite.contains(&true) {
-            true => Err(Refusal::NotFinite(traced.given.needed)),
-            false => Ok(traced.given),
-        }
-    }
-}
+pub use step_by_step::StepByStep;

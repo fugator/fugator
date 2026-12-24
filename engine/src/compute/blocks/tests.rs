@@ -60,6 +60,11 @@ impl Compared {
 /// How many kernels it computes, how many need something, and how many it refuses, over these programs with
 /// everything in blocks that can be.
 fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
+    compared_for(3, programs)
+}
+
+/// The same for so many ticks.
+fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 3] {
     COMPARED.set(Some(Compared::default()));
     let blocks = Blocks {
         from: 1,
@@ -68,7 +73,7 @@ fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
         rounds: 0,
     };
     for text in programs {
-        let recording = Recording::of_block(&text, 3);
+        let recording = Recording::of_block(&text, ticks);
         run_in_blocks(&rasters::program(&text), &recording, blocks);
     }
     let of = COMPARED.take().expect("it is there");
@@ -172,6 +177,14 @@ impl Compared {
 fn blocks_give_what_the_steps_give() {
     let of = compared(rasters::all_programs().chain(late::programs()));
     assert!(!of.contains(&0), "{of:?}");
+}
+
+/// They round a colour as the steps do, at every number of `binary16` and between two of them (RASTER-50).
+#[test]
+fn blocks_round_a_colour_as_the_steps_do() {
+    let program = String::from(rasters::ROUNDED);
+    let of = compared_for(rasters::TICKS_OF_ROUNDED, std::iter::once(program));
+    assert!(of[0] >= rasters::TICKS_OF_ROUNDED, "{of:?}");
 }
 
 /// The same for the loops outside a GPU body: a kernel gives the value of each of them that it can compute.

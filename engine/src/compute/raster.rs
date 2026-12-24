@@ -330,6 +330,7 @@ impl<'t> Walk<'t, '_, '_> {
         });
         let mut leaves = texels.map(Rc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
+        // The kernel gives them in their format.
         Ok(Raster::new(size, Rc::new(texels)))
     }
 
@@ -535,8 +536,8 @@ impl<'t> Walk<'t, '_, '_> {
         let first = current.done;
         let lanes = AT_ONCE.min(current.size.texels() as usize - first);
         if lanes == 0 {
-            let texels = Rc::new(one_of(current.parts));
-            generated.rasters[current.lane] = Some(Raster::new(current.size, texels));
+            let raster = Raster::held(current.size, one_of(current.parts));
+            generated.rasters[current.lane] = Some(raster.ok_or(NON_FINITE)?);
             return Ok(None);
         }
         let active = vec![true; lanes];
@@ -578,6 +579,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.more_steps((1 + given.len()) * APPLIED * lanes)?;
         self.enter(at, callee, given, &active)?;
+        self.calls_on_the_gpu(at);
         current.lanes = lanes;
         Ok(Some(current))
     }
@@ -616,7 +618,7 @@ impl<'t> Walk<'t, '_, '_> {
             self.count(sizes[lane])?;
             let lanes = vec![lane; sizes[lane].texels() as usize];
             let texels = self.computed((instance, value)).data.pick(&lanes);
-            rasters[lane] = Raster::new(sizes[lane], Rc::new(texels));
+            rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
         }
         Ok(Column::new(Data::Raster(rasters), active))
     }

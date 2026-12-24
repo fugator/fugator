@@ -39,6 +39,17 @@ fn a_kernel_gives_what_the_delegate_gives() {
     assert!(stops > 0, "some of the programs leave the finite numbers");
 }
 
+/// RASTER-50: a kernel gives the channels of a colour in binary16, whatever number they are of.
+#[test]
+fn a_kernel_rounds_the_channels_of_a_colour() {
+    let program = rasters::program(rasters::ROUNDED);
+    let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
+    let outcome = run(&program, &recording);
+    assert!(matches!(outcome, Outcome::Values { .. }));
+    let with = run_on(&program, &recording, &mut StepByStep::default());
+    assert!(shown(&with) == shown(&outcome));
+}
+
 /// GPU-13: a value from outside is no part of the kernel, so every tick has the same one; only in
 /// the first a `prev` in the delegate gives its start value (PREV-06).
 #[test]

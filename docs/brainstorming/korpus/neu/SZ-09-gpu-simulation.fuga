@@ -3,7 +3,7 @@
 
 (Venue Foyer (Output wand :display 1))                   ; LED-Wand, 2048 x 2048
 (Tracker leute :api :azure-kinect)                       ; (List Body), jeder mit .id und .hand
-(DmxOut licht :universe 1)
+(DmxOut licht :universe 1 :in [(saal Float :at 1)])
 
 (Control zufuhr   :default 0.037 :range [0.01 0.08])     ; F: wie schnell Stoff a nachfließt
 (Control abbau    :default 0.060 :range [0.04 0.07])     ; k: wie schnell Stoff b zerfällt
@@ -48,5 +48,5 @@
                (let [z (iterate (prev z leer) n (fn [c i] (schritt c f k haende)) :max 16)] z))
       ;; ein Raster von Records ist ein Record aus Rastern: feld.b ist das Raster von b
       hell   (readback (mean feld.b :else 0.0) 0.0 :delay 2)]
-  (send (dmx-level hell) -> licht)
+  (output licht.saal hell)
   (output wand (farbe feld.b)))

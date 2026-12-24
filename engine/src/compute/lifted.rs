@@ -110,7 +110,7 @@ impl Walk<'_, '_, '_> {
             }
             parts.push(column.data);
         }
-        Ok(Raster::new(size, Rc::new(one_of(parts))))
+        Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
     }
 
     /// What this gives for so many texels, of which these are the arguments.

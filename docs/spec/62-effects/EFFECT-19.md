@@ -5,7 +5,7 @@ title: "send, output und emit haben den Typ Unit"
 status: decided
 decisions:
   - "[[ADR-0098]]"
-implementation: "kein eigener Code: `eval_send` ([[62-effects]]) und `eval_emit` ([[EFFECT-02]]) geben `UNIT`, und `unit_kind_of_forms` ([[62-effects]]) zählt `send`, `emit` und `output` zu dem, was sicher den Typ `Unit` hat; `output` rechnet das Modell nicht (Kasten `outputs`)"
+implementation: "kein eigener Code: `eval_send` ([[62-effects]]) und `eval_emit` ([[EFFECT-02]]) geben `UNIT`, und `unit_kind_of_forms` ([[62-effects]]) zählt `send`, `emit` und `output` zu dem, was sicher den Typ `Unit` hat; `eval_output` ([[62-effects]]) gibt `UNIT`"
 ---
 # EFFECT-19 `send`, `output` und `emit` haben den Typ `Unit`
 
@@ -15,7 +15,7 @@ Der Satz aus [[ADR-0098]]. Bis dahin nannte kein entschiedener Satz den Typ, abe
 
 Die andere Lesart war, dass eine Wirkung den Wert liefert, den sie sendet, wie eine Zuweisung in C. Dann wäre `(send a -> p)` vor dem letzten Ausdruck nach [[LET-12]] ein Fehler, und keines der Programme oben ginge.
 
-Vor dem letzten Ausdruck stehen alle drei ohne Fehler. `p` ist ein Ausgang von `main` ([[PORT-32]]); an den Zielen von `output` und `emit` hält das Modell an (Kästen `outputs` und `builtin-targets` in [[62-effects]]):
+Vor dem letzten Ausdruck stehen alle drei ohne Fehler. `p` ist ein Ausgang von `main` ([[PORT-32]]); am Ziel von `emit` hält das Modell an (Kasten `builtin-targets` in [[62-effects]]):
 
 ```fuga clean value=2,2 effects=2->p,2->p
 (let [a 2]
@@ -23,9 +23,9 @@ Vor dem letzten Ausdruck stehen alle drei ohne Fehler. `p` ist ein Ausgang von `
   a)
 ```
 
-```fuga clean open=outputs
+```fuga clean value=2 effects=2x1[1.0;1.0]->main size=2x1
 (let [a 2]
-  (output main a)
+  (output main (generate (rel 1.0) (fn [p] 1.0)))
   a)
 ```
 

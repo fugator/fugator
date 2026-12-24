@@ -5,13 +5,13 @@ title: "Ein Feld ist keine Bindung"
 status: decided
 decisions:
   - "[[ADR-0040]]"
-implementation: "folgt aus dem Gerüst: Ein Record baut seine Felder aus Keywords (`build_record` in [[56-records]]), ein Feldpfad liest sie hinter dem Punkt (`fields_of` in [[54-types]]), und [[LET-10]] liest nur, was das Programm bindet; Maps kennt das Modell noch nicht (Kasten `values` in [[20-expressions]])"
+implementation: "folgt aus dem Gerüst: Ein Record baut seine Felder aus Keywords (`build_record` in [[56-records]]), ein Feldpfad liest sie hinter dem Punkt (`fields_of` in [[54-types]]), und [[LET-10]] liest nur, was das Programm bindet; an einer Map ist ein Keyword kein Schlüssel ([[DATA-08]])"
 ---
 # READ-11 Ein Feld ist keine Bindung
 
 > Ein Feld eines Records ist keine Bindung im Programm: Beim Bauen heißt es mit einem Keyword, beim Lesen steht es hinter dem Punkt eines Feldpfads.
 
-"Ein Blatt, das mit `:` beginnt, ist ein Keyword." ([[READ-03]]) Ein Feld darf deshalb heißen wie eine Kernform, und [[LET-10]] meldet nichts; so bleiben Felder wie `:when` und `:every` gültig, etwa in `korpus/03-foyer.fuga` und `korpus/11-zwei-rechner.fuga`. Ein Record mit solchen Feldern rechnet das Modell; an einer Map hält es an, weil es Maps nicht kennt:
+"Ein Blatt, das mit `:` beginnt, ist ein Keyword." ([[READ-03]]) Ein Feld darf deshalb heißen wie eine Kernform, und [[LET-10]] meldet nichts; so bleiben Felder wie `:when` und `:every` gültig, etwa in `korpus/03-foyer.fuga` und `korpus/11-zwei-rechner.fuga`. Ein Record mit solchen Feldern rechnet das Modell. In einer Map ist `:if` ebenso ein Keyword und kein Kopf einer Form; ein Keyword ist aber kein Schlüssel ([[DATA-08]]):
 
 ```fuga clean value=1
 (defrecord Regel (if Int) (when Bool))
@@ -19,7 +19,7 @@ implementation: "folgt aus dem Gerüst: Ein Record baut seine Felder aus Keyword
   r.if)
 ```
 
-```fuga clean open=values
+```fuga finding=E-TYP-02@1
 (let [p {:if 1}]
   p)
 ```
