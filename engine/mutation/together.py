@@ -29,8 +29,8 @@ QUICK = 1                             # seconds: tests that take less run in one
 ALONE = ('--quiet', '--test-threads=1', '--exact')      # and the names of the tests to run
 NOTICED, TIME = 'CaughtMutant', 'Timeout'      # as cargo-mutants calls them
 SILENT, TELLS, SLOW, ENDS = range(4)      # faults of its own (switch/src/fault.rs); the numbers of the others follow
-# Errors that come from the form a switch needs, not from the fault: every other error at what the fault puts there
-# would be the same if it stood there alone.
+# Errors that come from the form a switch needs, not from the fault: every other error with a number, at what the
+# fault puts there, would be the same if it stood there alone.
 OF_THE_SWITCH = {'E0004', 'E0282', 'E0283', 'E0381', 'E0382', 'E0499', 'E0502', 'E0503', 'E0505', 'E0506', 'E0507',
                  'E0515', 'E0597', 'E0716'}
 
@@ -143,7 +143,10 @@ class Together:
                 if not inside:
                     continue
                 place = min(inside, key=lambda place: place.end - place.start)
-                own = place.kind == 'instead' and code not in OF_THE_SWITCH
+                # A lint, such as `arithmetic_overflow`, depends on the code around too, which may stand behind other
+                # switches: whether it is there without them only a build of its own can say.
+                is_a_lint = code is not None and code.islower()
+                own = place.kind == 'instead' and code not in OF_THE_SWITCH and not is_a_lint
                 (self.unbuilt if own else self.alone).update(place.faults)
                 hit = True
             if hit:
