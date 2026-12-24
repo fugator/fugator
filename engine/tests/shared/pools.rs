@@ -282,7 +282,8 @@ const HEARD: &[&str] = &[
     "(prev (int-of (port i late)) i)",
     "(fold x (range 3) (fn [a k] (float-of (+ a (* (control c) (float k))))))",
     "(int-of (port i late :init (if (< 1 2) (port i late) 5)))",
-    // How long the ticks of an `every-when` are where a `reset-when` takes away what has passed.
+    // The ticks of an `every-when` in another one, where a `reset-when` takes away what has passed and
+    // the weights with it.
     "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (every-when (= (mod t 3) 0)
        (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
     "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (every-when (= (mod t 3) 0)

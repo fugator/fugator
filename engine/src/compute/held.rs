@@ -173,18 +173,28 @@ impl Held {
         matches!(&self.what, What::List(list) if list.has_gaps)
     }
 
+    /// Whether some part of it has no step, such as a raster.
+    pub(super) fn has_no_step(&self) -> bool {
+        match &self.what {
+            What::Record(of) => of.fields.iter().any(Held::has_no_step),
+            What::Case(of) => {
+                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.any(Held::has_no_step)
+            }
+            _ => self.step.is_none(),
+        }
+    }
+
     /// Whether two rasters, or two values that no kernel computes with, are the same one.
     fn is_that_one(&self, other: &Held) -> bool {
         match (&self.what, &other.what) {
             (What::Raster(a), What::Raster(b)) => a == b,
             // No kernel reads any of them.
             (What::Other, What::Other) => true,
-            (What::Same(a), What::Same(b)) => {
-                let of_a_time = |of: &Data| {
-                    matches!(of, Data::ShowTime(_) | Data::Duration(_) | Data::String(_))
-                };
-                Rc::ptr_eq(a, b) || of_a_time(a) && of_a_time(b) && a.equal(b, 1)[0]
-            }
+            (What::Same(a), What::Same(b)) => match (&**a, &**b) {
+                (Data::Size(a), Data::Size(b)) => a == b,
+                (a, b) => a.equal(b, 1)[0],
+            },
             _ => false,
         }
     }
@@ -425,6 +435,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     extent: of.extent,
                 }))
             }
+            What::Same(of) if !is_told(of) => return Err(NO_KERNEL),
             What::Raster(_) | What::Same(_) | What::Either(..) | What::Other => {
                 let (of, left) = match among {
                     Among::Those(Held {
@@ -647,14 +658,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// What this path reads of a value: a field of a place or a record (RASTER-10, REC-04), a
     /// component of a vector (LIB-32), or one after another.
     pub(super) fn field(&mut self, held: Held, path: &str) -> Result<Held, &'static str> {
-        if let What::Raster(_) | What::Either(..) = held.what {
-            return self.field_of_a_raster(&held, path);
-        }
         let mut held = held;
         let mut path = path;
         while !path.is_empty() {
             let (name, rest) = path.split_once('.').unwrap_or((path, ""));
             let field = match &held.what {
+                What::Raster(_) | What::Either(..) => return self.field_of_a_raster(&held, path),
                 What::Place(directions) => {
                     let (field, direction) = Field::of(path);
                     let place = match direction {
@@ -927,4 +936,12 @@ impl Walk<'_, '_, '_> {
 /// The number of a case, or of a keyword, as a kernel holds it.
 pub(super) fn number_of(of: usize) -> Scalar {
     Scalar::Int(i32::try_from(of).expect("a program has fewer nodes than an Int counts"))
+}
+
+/// Whether the engine can tell two of these from each other, which no kernel computes with.
+fn is_told(of: &Data) -> bool {
+    matches!(
+        of,
+        Data::ShowTime(_) | Data::Duration(_) | Data::String(_) | Data::Id(_) | Data::Size(_)
+    )
 }

@@ -60,9 +60,9 @@ pub(super) enum Move {
     /// From here on a round comes to the place that is left when its own is divided by this step, so
     /// that a list of this length begins again at its end (EACH-10).
     Around(usize),
-    /// From here on a round comes to the place that the last element has among those that are there, so
-    /// that a list goes beside one with gaps.
-    Beside,
+    /// From here on a round comes to the place that an element has among those that are there, so that a
+    /// list goes beside one with gaps: the element so many before the last one.
+    Beside(usize),
     /// Up to here.
     Straight,
     /// Of the last two the first one, where this step holds, else the second.
@@ -289,12 +289,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
         let (mut moves, mut lengths) = (Vec::new(), Vec::new());
         let others = (0..all.len()).filter(|&k| k != leads);
-        for k in std::iter::once(leads).chain(others) {
+        for (before, k) in std::iter::once(leads).chain(others).enumerate() {
             let list = &all[k];
             lengths.extend(&list.lengths);
             let mut ways = Vec::new();
             if k != leads && gaps > 0 {
-                ways.push(Move::Beside);
+                ways.push(Move::Beside(before - 1));
             }
             if k > 0 && in_a_circle {
                 ways.push(Move::Around(self.length_of(list)?));
@@ -359,7 +359,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Move::Source(of) => lengths.push(Some(of.length)),
                 Move::Straight => *lengths.last_mut().expect("it has a length") = None,
                 Move::Around(_) => {}
-                Move::Beside => unreachable!("the list has no gaps"),
+                Move::Beside(_) => unreachable!("the list has no gaps"),
                 Move::Choose(condition) => {
                     let [b, a] = [lengths.pop(), lengths.pop()].map(|of| of.flatten());
                     let [a, b] =
@@ -667,10 +667,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let rest = self.push(Step::Call(Op::Modulo, vec![at, length]))?;
                     making.at.push(rest);
                 }
-                Move::Beside => {
-                    let mut element = making.elements.pop().expect("it has an element");
+                Move::Beside(before) => {
+                    let leads = making.elements.len() - 1 - before;
+                    let mut element = making.elements.remove(leads);
                     let place = self.place_of(&mut making, &mut element)?;
-                    making.elements.push(element);
+                    making.elements.insert(leads, element);
                     making.at.push(place);
                 }
                 Move::Straight => {
@@ -1053,7 +1054,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.close(&making)?;
         let after = (1..=parts).map(|state| self.after(&making, state));
         let after: Vec<usize> = after.collect::<Result<_, _>>()?;
-        self.of_leaves(&first, &mut after.into_iter()).map(Some)
+        let held = self.of_leaves(&first, &mut after.into_iter())?;
+        // A part of which there is only one has no state, and hangs on the rounds as well.
+        if !self.facts[making.begin].counts || !held.has_no_step() {
+            return Ok(Some(held));
+        }
+        let ends = self.after(&making, 0)?;
+        self.with(held, [ends]).map(Some)
     }
 
     /// The end of an aggregate over this element in each round (COLL-46, COLL-52), and its value.

@@ -317,12 +317,15 @@ impl Builder<'_, '_, '_, '_> {
                 }
             }
         };
-        let seconds = self.outside(Scalar::Float(in_seconds(length)))?;
-        let mut step = self.number(&seconds)?;
+        if inside.is_empty() {
+            let seconds = self.outside(Scalar::Float(in_seconds(length)))?;
+            return self.number(&seconds);
+        }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
         let mut lengths = vec![length; lanes.len()];
-        for every in inside.into_iter().rev() {
-            let (body, node) = every;
+        // Where a `reset-when` takes away what has passed, it takes the weights as well, and this counts
+        // for nothing.
+        for (body, node) in inside {
             let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
             // What has passed since it was last due (`Walk::add_up`).
             let sums = &self.walk.cells.sums;
@@ -330,15 +333,10 @@ impl Builder<'_, '_, '_, '_> {
             for (length, &lane) in lengths.iter_mut().zip(lanes) {
                 *length += sums.and_then(|sums| sums.get(lane)).unwrap_or(&0);
             }
-            let seconds = lengths.iter().map(|&length| in_seconds(length)).collect();
-            let row = self.row(Data::Float(seconds))?;
-            let since = self.push(Step::Texel(row))?;
-            step = match self.resets(every)? {
-                None => since,
-                Some(resets) => self.push(Step::If(resets, step, since))?,
-            };
         }
-        Ok(step)
+        let seconds = lengths.iter().map(|&length| in_seconds(length)).collect();
+        let row = self.row(Data::Float(seconds))?;
+        self.push(Step::Texel(row))
     }
 
     /// Whether one of these steps holds; none where there is none.

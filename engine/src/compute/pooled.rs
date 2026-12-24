@@ -24,7 +24,7 @@ use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Held, What};
 use super::instances::Types;
-use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
+use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
 use super::outside::Type;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
@@ -97,7 +97,7 @@ pub(super) struct Elements<'w> {
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
     /// and that.
-    cells: BTreeMap<(At, Vec<&'w str>), (usize, Held)>,
+    cells: BTreeMap<(At, &'w str), (usize, Held)>,
     /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
     entering: BTreeMap<At, usize>,
     /// For each `every-when` the step that says whether its body runs, and the one that says whether it
@@ -716,13 +716,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn cell_of_each(
         &mut self,
         at: At,
-        used: Option<usize>,
+        path: &'t str,
         like: &Held,
     ) -> Result<(usize, Held), &'static str> {
-        let fields = used.into_iter().flat_map(|used| self.fields_of(used));
-        let fields: Vec<&str> = fields.collect();
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
-        if let Some(cell) = elements.cells.get(&(at, fields.clone())) {
+        if let Some(cell) = elements.cells.get(&(at, path)) {
             return Ok(cell.clone());
         }
         let (body, node) = at;
@@ -743,7 +741,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;
                 let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
-                self.of_each_element(&cell.data.behind(fields.iter().copied()).pick(&lanes))?
+                self.of_each_element(&cell.data.behind(fields_of(path)).pick(&lanes))?
             }
             None => {
                 let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
@@ -752,7 +750,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         self.round = round;
         let elements = self.elements.as_mut().expect("it has some");
-        elements.cells.insert((at, fields), (held, value.clone()));
+        elements.cells.insert((at, path), (held, value.clone()));
         Ok((held, value))
     }
 
@@ -760,13 +758,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn looks_back(
         &mut self,
         at: At,
-        used: Option<usize>,
+        path: &'t str,
         start: &Held,
     ) -> Result<Held, &'static str> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, used, start)?;
+        let (held, value) = self.cell_of_each(at, path, start)?;
         self.either(held, &value, start)
     }
 
@@ -784,7 +782,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, None, value)?;
+        let (held, last) = self.cell_of_each(at, "", value)?;
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);

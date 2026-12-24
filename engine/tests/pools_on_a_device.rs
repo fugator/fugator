@@ -252,6 +252,7 @@ fn what_has_no_kernel_stops() {
         "(count (iterate (range 2) 2 (fn [y i] (range 3))))",
         "(every-when (< x 1.0) (seconds tick-dt))",
         "(seconds (iterate (seconds 1.0) 2 (fn [d i] (seconds x))))",
+        "(seconds (let [d (if (< x 1.0) (seconds 0.5) (prev d (seconds 5.0)))] d))",
         "(let [near (fn [by] (bounded (filter (range 3) (fn [i] (< (float i) (+ x by)))) 3))]
            (sum (for-each [a (near 1.0) b (near 2.0)] (* a b))))",
     ] {
