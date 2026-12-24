@@ -366,3 +366,48 @@ Beim Beispiel aus H15 mit dem Grund „[main pegl] nennt in der neuen Fassung ni
 - **Ein Operator in der Schreibweise mit Modul**, `[f/glow n]`: hält am Kasten `hints` an. Einen Operator aus einem Modul nennt man, wie sein `defop` ihn schreibt; haben zwei Module einen mit diesem Namen, nennt die Stelle mehreres (H15).
 - **Ein umbenannter Fall, dessen Enum in einer Zelle liegt** oder den ein `xfade` mit `:time` gerade überblendet, wie in SZ-11: Der Zweig findet mit H9 seinen Partner, aber die Zelle hält einen Wert, dessen Fall es nicht mehr gibt. Das hält weiter am Kasten `shapes` an (E17).
 - **Der Plan vor dem Swap** und ein Wert auf der GPU (Kasten `gpu-state`).
+
+## Nachtrag 1, 24.12.2026, 13:40 UTC: was die Durchsicht des Baus ergab
+
+K1 ist beantwortet; Johannes wählte am 24.12.2026 um 13:33:02 UTC „A: Eckige Klammern“. K2 steht noch aus; an der Frage, ihrem Beispiel und den Werten unter beiden Antworten ändert dieser Nachtrag nichts. Eine Durchsicht mit frischem Blick hat an zwei Stellen gefunden, dass die Sätze oben nicht halten, was „Kurz“ 2 verspricht.
+
+**Ein Node, der auf seinen Eingang zurückschaut.** `tempo` liest mit `prev`, wo `ort` im letzten Tick war. Gruppierst du nicht `ort`, wie im Beispiel zu H17, sondern `tempo`, steht dieses `prev` in der neuen Definition und schaut auf deren Eingang. Das ist eine neue Zelle, und kein Satz oben gibt ihr einen Wert: `tempo` spränge in Tick 3 von 5 auf 15. Sieht außen niemand mehr zurück, wäre die alte Zelle von `ort` verloren und der Swap abgelehnt. Dazu kommt ein neunzehnter Satz.
+
+### H19 Eingänge
+
+> Geht nur eine der beiden Stellen durch einen Aufruf, gehört zu jedem Eingang dieses Aufrufs, dessen Argument ein Name ist, die Zelle dieses Namens: Der Eingang der neuen Fassung beginnt mit ihrem Wert, und der Wert eines Eingangs der alten geht an sie über.
+
+```
+(let [ort (+ (prev ort 0) 5)
+      tempo (- ort (prev ort 0))]
+  [ort tempo])
+;; === swap 2
+(Moved [main tempo] [main tempo g tempo])
+(defop g [(ort Int)] -> Int
+  (let [tempo (- ort (prev ort 0))] tempo))
+(let [ort (+ (prev ort 0) 5)
+      tempo (g ort)]
+  [ort tempo])
+```
+
+gibt `[5 5], [10 5], [15 5], [20 5]`, und ebenso der Weg zurück mit `(Moved [main tempo g tempo] [main tempo])`. Der eine Zuordnungshinweis der Geste genügt. Ist das Argument kein Name, etwa bei `(g (* 2 t))`, beginnt der Eingang von vorn; der Editor gibt dem Draht dann zuerst einen Namen, mit einem Swap davor.
+
+Der Punkt ist ein Zweifel ohne Karte wie R6: kein entschiedener Text sagt etwas dazu, und ohne den Satz verlöre das Gruppieren, was es nach dem Auftrag behält. **Gegenposition:** Der Editor nennt den Eingang selbst, `(Moved [main ort] [main tempo g ort])`. Dann ist `ort` außen nach H2 eine neue Zelle und beginnt von vorn, wo noch jemand auf sie zurückschaut.
+
+**H16, neu gefasst.** Der Satz oben nennt zwei Namen „verschieden, wenn nur einer es tut“. Das trifft auch Namen, die niemand angefasst hat. In
+
+```
+(let [t (+ (prev t 0) 1) c t h (every-when (= t 1) (* 10 t))] h)
+;; === swap 2
+(Moved [main c] [main c g c])
+(defop g [(t Int)] -> Int (let [c t] c))
+(let [t (+ (prev t 0) 1) c (g t) h (every-when (= t 1) (* 10 t))] h)
+```
+
+hat das alte `t` genau den Wert des genannten `c`, das neue nach dem Wortlaut nicht, und `h` würde neu geholt, obwohl nur `c` gruppiert ist. Der Satz heißt jetzt:
+
+> Vergleicht der Swap den Text beider Fassungen, bleibt ein Name, der in beiden steht und den kein Zuordnungshinweis nennt, er selbst; zwei andere sind genau dann gleich, wenn beide nach einem Zuordnungshinweis dasselbe nennen oder etwas, das genau dessen Wert hat.
+
+Das Beispiel gibt damit `10, 10, 10, 10`. Alle Beispiele oben bleiben, wie sie sind, auch die unter K2. Nennen zwei Zuordnungshinweise in einer Fassung denselben Wert, wie bei `k` mit dem Ausdruck `ort`, zählen sie für den Vergleich als einer.
+
+**Berichtigt.** Der dritte Vergleich unter „Geprüft“ hat genau die Programme übergangen, in denen ein `prev` in der neuen Definition auf deren Eingang schaut, ohne es zu sagen; „nichts geht verloren“ galt für sie nicht. Er läuft mit H19 noch einmal, mit ihnen.
