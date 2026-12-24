@@ -504,7 +504,10 @@ impl<'x, 'a> Program<'x, 'a> {
             let given: &[&[usize]] = match tree.head(call) {
                 _ if is_at_the_head => &[],
                 Some("fold") => &[&[0, 1, 2], &[1]],
-                Some("filter" | "find" | "find-last" | "remove-where" | "update-where") => &[&[0]],
+                Some(
+                    "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
+                    | "removed",
+                ) => &[&[0]],
                 _ => &[],
             };
             let has_a_keyword = || arguments.iter().any(|&arg| tree.keyword(arg).is_some());
@@ -581,7 +584,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     Some(found)
 }
 
-/// Whether a form with this head goes over a collection or the texels of a raster, `for-each` among them.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text, `for-each` among them.
 fn goes_over_something(head: &str) -> bool {
     head == "for-each" || is_a_word_for_a_loop(head)
 }

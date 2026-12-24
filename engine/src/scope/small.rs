@@ -13,6 +13,8 @@ use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
 use crate::read::{Bracket, Item, Tree};
+use crate::stateful::Stateful;
+use crate::text::goes_over_a_text;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -152,11 +154,19 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection or the texels of a raster.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
-        || is_of_collections(head)
+        || is_over_a_collection(head)
+        || goes_over_a_text(head)
+        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+}
+
+/// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
+fn is_over_a_collection(head: &str) -> bool {
+    is_of_collections(head)
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
+        || Stateful::of(head).is_some_and(Stateful::compares_lists)
 }
 
 /// What is still to be looked at.
@@ -450,21 +460,31 @@ impl<'x, 'a> Small<'x, 'a> {
         }
     }
 
-    /// Whether a node is a list, or goes over a collection or the texels of a raster (INCR-17).
+    /// Whether a node is a list, or goes over a collection, the texels of a raster or a text (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(role, Role::Generate { .. })
+            || matches!(
+                role,
+                Role::Generate { .. } | Role::Text(_) | Role::Format(_)
+            )
+            || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
 
     /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
-    /// `for-each`, whose body is none, and not a `generate`.
+    /// `for-each`, whose body is none, a `generate`, or a form over a text.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
-        let is_another = matches!(self.out.roles[id], Role::ForEach { .. })
-            || self.tree.head(id) == Some("generate");
-        self.tree.call_of(id).is_some() && self.is_a_loop(id) && !is_another
+        let is_one = match &self.out.roles[id] {
+            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
+            Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
+            role => match role.stateful() {
+                Some(of) => of.compares_lists(),
+                None => self.is_a_loop(id),
+            },
+        };
+        is_one && self.tree.call_of(id).is_some()
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.

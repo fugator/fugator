@@ -126,7 +126,7 @@ impl Operation {
 }
 
 /// What a pool is by the place where it is made.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct PoolKind {
     /// A new value replaces the oldest where the pool is full (COLL-26).
     pub(crate) ring: bool,

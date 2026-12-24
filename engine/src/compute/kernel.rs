@@ -624,6 +624,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let b = self.push(Step::Call(Op::Multiply, vec![w, b]))?;
                 self.push(Step::Call(Op::Add, vec![a, b]))?
             }
+            (Op::Library(head @ (Head::EaseIn | Head::EaseOut | Head::EaseInOut)), &[x]) => {
+                self.curve(head, x)?
+            }
             // One step for the three of them.
             (Op::Library(Head::Clamp), _) => self.push(Step::Call(op, args))?,
             _ => {
@@ -636,6 +639,32 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 so_far
             }
         }))
+    }
+
+    /// A curve over 0 to 1 (STATE-36 to STATE-39). Every step that rounds stands in the kernel.
+    fn curve(&mut self, of: Head, x: usize) -> Result<usize, &'static str> {
+        let numbers = [0.0, 0.5, 1.0, 2.0].map(|of| self.push(Step::Literal(Scalar::Float(of))));
+        let [zero, half, one, two] = numbers;
+        let (zero, half, one, two) = (zero?, half?, one?, two?);
+        let mut call = |op, args: &[usize]| self.push(Step::Call(op, args.to_vec()));
+        let x = call(Op::Library(Head::Clamp), &[x, zero, one])?;
+        let square = call(Op::Multiply, &[x, x])?;
+        match of {
+            Head::EaseIn => Ok(square),
+            Head::EaseOut => {
+                let rest = call(Op::Subtract, &[two, x])?;
+                call(Op::Multiply, &[x, rest])
+            }
+            _ => {
+                let begins = call(Op::Less, &[x, half])?;
+                let below = call(Op::Multiply, &[two, square])?;
+                let rest = call(Op::Subtract, &[one, x])?;
+                let rest = call(Op::Multiply, &[rest, rest])?;
+                let rest = call(Op::Multiply, &[two, rest])?;
+                let above = call(Op::Subtract, &[one, rest])?;
+                self.push(Step::If(begins, below, above))
+            }
+        }
     }
 
     /// What a `texel` or a `sample` reads of this raster at this place (RASTER-42 to RASTER-49,
@@ -987,6 +1016,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
                 body: last,
@@ -1363,6 +1393,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.every_when(at, &condition, &value)?
             }
             Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
+            Role::Stateful { of, args, .. } => {
+                let args: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
+                self.stateful(at, *of, &args)?
+            }
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {

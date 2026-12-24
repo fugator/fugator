@@ -17,6 +17,7 @@
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
 //!   `65-stored`, `72-sources`); [`sources`]: the numbers in a Control;
 //! - [`time`]: times, ids and random numbers (`74-time`, `75-identity`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
@@ -57,8 +58,10 @@ mod signs;
 mod sizes;
 mod sources;
 mod state;
+mod stateful;
 mod swap;
 mod texels;
+mod text;
 mod time;
 mod types;
 mod waiting;
@@ -619,6 +622,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Vector { .. }
             | Role::Timed(_)
             | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_)
             | Role::Pulse { .. }
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
@@ -631,7 +636,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
             | Role::Hole { args, .. } => args.clone(),
-            Role::List(items) => items.clone(),
+            Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
                 parts.extend(options.iter().map(|&(_, value)| value));
@@ -759,6 +764,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
+            Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
                 let element = self.declared(of);
                 self.types.list(element)
@@ -783,6 +789,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Moment(moment) => self.moment(id, *moment),
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
+            Role::Text(of) => self.text(id, *of),
+            Role::Format(parts) => self.format(id, parts),
             Role::Rel(k) => self.rel(*k),
             Role::Sides(sides) => self.size_of_sides(sides),
             Role::SizeOf(raster) => self.size_of(id, *raster),
@@ -920,6 +928,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Unit => UNIT,
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
+            Given::State(of) => self.of_a_wrong_stateful(*of),
             Given::Pool {
                 of,
                 written,
