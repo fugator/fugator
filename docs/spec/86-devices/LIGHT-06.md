@@ -40,6 +40,11 @@ Der Host fragt immer wieder, wie die Norm es vorschreibt: Ein Gerät, das erst w
 ## Modell
 
 ```python
-WITHOUT_ADDRESS['Art-Net'] = lambda tree, net: [address for address, taken in net.items()
-                                                if integer(options_of(tree)[':universe']) in taken]
+def takers(tree, net):
+    """The addresses of the devices that answer that they take the universe of a DmxOut."""
+    number = integer(options_of(tree)[':universe'])
+    return [address for address, taken in net.items() if number in taken]
+
+
+WITHOUT_ADDRESS['Art-Net'] = takers
 ```

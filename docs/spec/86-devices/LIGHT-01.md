@@ -28,7 +28,7 @@ An dem, was ein Programm rechnet, ändert das Protokoll nichts:
 ## Modell
 
 ```python
-DEVICES['DmxOut'].left_out[':protocol'] = ':sacn'
+MORE_DEVICES['DmxOut'].left_out[':protocol'] = ':sacn'
 PROTOCOLS = {':sacn': 'sACN'}      # by what stands behind :protocol
 
 
