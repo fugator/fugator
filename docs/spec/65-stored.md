@@ -327,6 +327,7 @@ def restart(s, trees, confirm):
     carried = {n: (s.cells[n], s.done[n]) for n, head in s.islands.heads.items() if resumes(head)}
     again = begin(s.islands.trees, left(s.islands), now, carried)
     again.size = s.size
+    again.islands.computed = s.islands.computed
     again.islands.forced = s.islands.forced              # what waits runs on; in an island that begins anew every body runs first anyway
     for note in RESUMED:
         note(s.islands, again.islands, carried)

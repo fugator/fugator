@@ -214,6 +214,8 @@ Ein Zuordnungshinweis `(Moved [alt] [neu])` sagt dem Swap, was in Fassung B das 
 
 ![[SWAP-56]]
 
+![[SWAP-67]]
+
 ![[NR-208]]
 
 ![[SWAP-38]]
@@ -1150,7 +1152,7 @@ def swap(s, trees, confirm):
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
     new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
-    lost, asked, bare = False, None, Run({}, {}, size=s.size)
+    lost, bare = False, Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
@@ -1169,11 +1171,11 @@ def swap(s, trees, confirm):
         cells_of_b.update({cell: None for cell in state if awaited(cell, a) and not cells_of_b.get(awaited(cell, a))})
         more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
         inputs = handed_over(state, top)
-        own, given = {there: cell for cell, there in cells_of_b.items() if there}, {}
-        for cell, there in more + inputs:
-            if there not in own and show_value(state[given.setdefault(there, cell)]) != show_value(state[cell]):
-                asked = asked or f'welcher Wert auf die Zelle in Zeile {b.nodes[site(there)].line} übergeht'
-        pairs = given | own
+        given, when = {}, s.islands.computed.get(name, {})
+        for cell, there in more + inputs:                # the value computed last (SWAP-67)
+            given[there] = max(given.get(there, cell), cell, key=when.get)
+        pairs = given | {there: cell for cell, there in cells_of_b.items() if there}
+        new.islands.computed[name] = {there: when[cell] for there, cell in pairs.items() if cell in when}
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs} - light)
         for there, cell in pairs.items():
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
@@ -1194,8 +1196,6 @@ def swap(s, trees, confirm):
         side_by_side(new.cells[name], b)
     if lost and not confirm:
         return s
-    if asked:
-        open_question('NR-208', asked)
     for told in SWAPPED:
         told(s, new)
     return new

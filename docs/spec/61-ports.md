@@ -1239,6 +1239,7 @@ class Islands:
     kept: dict = field(default_factory=dict)        # name of a Stored -> what it held when the run began (65-stored)
     forced: dict = field(default_factory=dict)      # island -> the places of each every-when that runs once after a swap, in each instance and element (69-swap)
     resized: dict = field(default_factory=dict)     # island -> {cell: its rasters of before a swap that changed the size in its start value, with the sizes there} (69-swap)
+    computed: dict = field(default_factory=dict)    # island -> {cell: the time of the tick that computed its value} (69-swap)
     walls: list = field(default_factory=list)       # (time, WallTime, time zone) for each line of the script that sets the wall clock (74-time)
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
@@ -1277,6 +1278,10 @@ class Turn:
             env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
             kept_in((place, e.name.text), env.values[e.name.text], run)
+
+    def leave(self, run):
+        if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
+            self.islands.computed.setdefault(self.name, {}).update(dict.fromkeys(run.fresh, self.clock.begins(self.k)))
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
