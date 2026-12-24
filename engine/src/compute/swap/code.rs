@@ -13,13 +13,15 @@ use super::Side;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::Role;
+use crate::stateful::Stateful;
 
 /// The numbers of the codes of both versions.
 #[derive(Default)]
 pub(super) struct Codes {
     words: HashMap<String, u32>,
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
-    /// An `is` and the `match` that it stands for have one code (LIB-56).
+    /// An `is` and the `match` that it stands for have one code (LIB-56), and so do a `became?` and the
+    /// `rising` over them (STATE-09).
     is_as_a_match: bool,
 }
 
@@ -146,6 +148,14 @@ impl Codes {
                 out[id - first] = self.of_an_is(&asked, |node| out[node - first]);
                 continue;
             }
+            if self.is_as_a_match
+                && let Some(is) = side.is_of_an_edge(id)
+            {
+                let is = self.of_a_form(side, is, |node| out[node - first]);
+                let rising = self.word("rising");
+                out[id - first] = self.bracket(*bracket, vec![rising, is]);
+                continue;
+            }
             let mut parts: Vec<u32> = children.iter().map(|&child| out[child - first]).collect();
             if let Some(&sign) = signs.get(&id) {
                 parts[0] = sign;
@@ -174,12 +184,18 @@ impl Codes {
         self.bracket(Bracket::Round, parts)
     }
 
-    /// The code of a form that has a cell or a branch at this node, by that of the node: at the `n` of an
-    /// `every` stands its `pulse-every`.
-    pub(super) fn of_a_form(&mut self, side: Side<'_>, node: usize, code: u32) -> u32 {
-        match side.is_a_beat(node) {
-            true => self.beat(code),
-            false => code,
+    /// The code of a form that has a cell or a branch at this node, by those of the nodes: at the `n` of an
+    /// `every` stands its `pulse-every`, and at the case of a `became?` its `is`.
+    pub(super) fn of_a_form(
+        &mut self,
+        side: Side<'_>,
+        node: usize,
+        code: impl Fn(usize) -> u32,
+    ) -> u32 {
+        match side.is_in_an_edge(node).then(|| side.asked(node)).flatten() {
+            Some(asked) if self.is_as_a_match => self.of_an_is(&asked, code),
+            _ if side.is_a_beat(node) => self.beat(code(node)),
+            _ => code(node),
         }
     }
 
@@ -201,7 +217,7 @@ impl Codes {
         for k in order {
             let form = forms[k];
             if form >= nodes.end {
-                nodes = form..ends[form];
+                nodes = side.nodes_of(form);
                 let leaf = |id: usize| match side.is_a_literal(id) {
                     true => literal(id),
                     false => code.whole[id],
@@ -212,7 +228,7 @@ impl Codes {
                 };
                 of = self.within(side, &code.signs, nodes.clone(), leaf, known);
             }
-            out[k] = self.of_a_form(side, form, of[form - nodes.start]);
+            out[k] = self.of_a_form(side, form, |node| of[node - nodes.start]);
         }
         out
     }
@@ -237,13 +253,60 @@ impl<'v> Side<'v> {
         matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
     }
 
+    /// The `is` of the `became?` at this node, which lies at its case.
+    pub(super) fn is_of_an_edge(&self, node: usize) -> Option<usize> {
+        match &self.scoped.roles[node] {
+            Role::Stateful {
+                of: Stateful::Became,
+                args,
+                ..
+            } => args.first().copied(),
+            _ => None,
+        }
+    }
+
+    /// Whether the `is` of a `became?` lies at this node.
+    pub(super) fn is_in_an_edge(&self, node: usize) -> bool {
+        matches!(self.scoped.roles[node], Role::Is { .. }) && self.tree.leaf(node).is_some()
+    }
+
+    /// The value that the `match` asks which this node is, or which the `rising` here is over.
+    pub(super) fn looked(&self, node: usize) -> usize {
+        let is = match self.is_of_an_edge(node) {
+            Some(is) => is,
+            None if self.tree.head(node) == Some("rising") => self.tree.children(node)[1],
+            None => node,
+        };
+        self.asked(is).expect("what asks for a case").value
+    }
+
+    /// The nodes of an `is` that stand for the branches of its `match`, `((F _ …) true)` and `(_ false)`: its
+    /// case and its head, and in a `became?` the head of that for both.
+    pub(super) fn branches_of_an_is(&self, is: usize) -> [usize; 2] {
+        match *self.tree.children(is) {
+            [head, _, case] => [case, head],
+            _ => {
+                let edge = self.tree.parent(is).expect("a `became?`");
+                [self.tree.children(edge)[0]; 2]
+            }
+        }
+    }
+
+    /// The nodes that hold all of the form at this node.
+    pub(super) fn nodes_of(&self, node: usize) -> Range<usize> {
+        match self.scoped.roles[node] {
+            Role::Is { value, .. } if self.is_in_an_edge(node) => value..node + 1,
+            _ => node..self.scoped.ends[node],
+        }
+    }
+
     /// What the `is` at this node asks, or the `match` of the same shape.
     pub(super) fn asked(&self, node: usize) -> Option<Asked> {
         let tree = self.tree;
         match &self.scoped.roles[node] {
             Role::Is { value, case } => Some(Asked {
                 value: *value,
-                case: tree.children(node)[2],
+                case: tree.children(node).get(2).map_or(node, |&case| case),
                 parts: case.map_or(0, |(of, case)| self.scoped.types[of].parts_of(case)),
                 gives: [true, false],
             }),

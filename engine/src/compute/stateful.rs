@@ -63,11 +63,11 @@ impl Walk<'_, '_, '_> {
         let before = before.map(|cell| cell.data);
         let lanes = || 0..active.len();
         let (data, held) = match of {
-            Stateful::Rising | Stateful::Falling => {
+            Stateful::Rising | Stateful::Falling | Stateful::Became => {
                 let now = bools(&given[0].data);
                 let is_an_edge = |lane: usize| {
                     let was = before.as_ref().map(|before| bools(before)[lane]);
-                    ran[lane] && was != Some(now[lane]) && now[lane] == (of == Stateful::Rising)
+                    ran[lane] && was != Some(now[lane]) && now[lane] == (of != Stateful::Falling)
                 };
                 (
                     Data::Bool(lanes().map(is_an_edge).collect()),

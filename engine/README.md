@@ -17,9 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, `became?` of the
-  operators with state, and a name that stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs
-  and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611); `hold-when`, and
+  `prev` with `:reset` (#612);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
@@ -248,14 +248,13 @@ needs it:
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
-  in the body of a `for-each` over a pool at a `smooth` whose time is another one from element to element or
-  that lies in an `every-when`, at a `changed?` over a time or a list from outside, and at a swap that asks more of a second `for-each` than whether it
-  had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
-  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
-  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
-  where no texel is read; and at a call of what calls itself, which the checker finds in the text of a GPU
-  body (GPU-37), but as the model not behind `lerp`, `mix` and `xfade` (#600) nor in a method that is
-  lifted over a raster;
+  in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
+  that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
+  branches they came, and where the pool goes over to the CPU, which ones they were; at a reader of a port or
+  a Control of which nobody knows the type (NR-137), also where no texel needs it; and at a reading with an
+  `:edge` or a `:filter` that no text names, also where no texel is read; and at a call of what calls itself,
+  which the checker finds in the text of a GPU body (GPU-37), but as the model not behind `lerp`, `mix` and
+  `xfade` (#600) nor in a method that is lifted over a raster;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
@@ -345,7 +344,8 @@ others are:
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
-  `(entered?)`, or in an `every-when` where the case gets another payload;
+  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
+  over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
   programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or

@@ -12,10 +12,10 @@
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
 //! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
 //! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
-//! `find-last`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`,
-//! `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over
-//! one, and the operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among
-//! them, and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `find-last`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
+//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -80,7 +80,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
-        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "became?" => LIBRARY,
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

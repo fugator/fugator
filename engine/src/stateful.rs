@@ -7,6 +7,8 @@ pub(crate) enum Stateful {
     Rising,
     Falling,
     Changed,
+    /// `(became? x F)` is `(rising (is x F))` (STATE-09), and the name of the case stands for the `is` in it.
+    Became,
     First,
     TimeTrue,
     SinceEnter,
@@ -26,6 +28,7 @@ impl Stateful {
             "rising" => Stateful::Rising,
             "falling" => Stateful::Falling,
             "changed?" => Stateful::Changed,
+            "became?" => Stateful::Became,
             "first?" => Stateful::First,
             "time-true" => Stateful::TimeTrue,
             "since-enter" => Stateful::SinceEnter,

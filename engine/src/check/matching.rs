@@ -117,11 +117,16 @@ impl Checker<'_, '_> {
         value: usize,
         case: Option<(usize, usize)>,
     ) -> Type {
+        // In a `became?` the name of the case stands for the `is`.
+        let form = match self.tree.leaf(id) {
+            Some(_) => self.tree.parent(id).expect("the case stands in a form"),
+            None => id,
+        };
         // A value on the GPU has the type of its texel (GPU-79).
         let of = self.types.texel_view(self.typ(value));
         if let Some((number, case)) = case {
-            let (whole, _) = self.payload(number, case, self.line(id));
-            self.expect(of, whole, id, "E-MUSTER-02");
+            let (whole, _) = self.payload(number, case, self.line(form));
+            self.expect(of, whole, form, "E-MUSTER-02");
         }
         BOOL
     }

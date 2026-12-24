@@ -135,7 +135,7 @@ struct Undone {
 struct Reading {
     /// Modules are told apart by their names, not by their numbers in the block.
     by_module: bool,
-    /// An `is` is the `match` that it stands for.
+    /// An `is` is the `match` that it stands for, and a `became?` the `rising` over one.
     is_as_a_match: bool,
 }
 
@@ -270,16 +270,21 @@ impl<'v> Side<'v> {
         }
     }
 
+    /// Whether an `is` stands in it, or a `became?`, which is a `rising` over one.
     fn has_an_is(&self) -> bool {
         let mut roles = self.scoped.roles.iter();
         roles.any(|role| matches!(role, Role::Is { .. }))
     }
 
     /// Whether this node stands for a branch of the `match` that an `is` stands for: every one in it but the
-    /// value.
+    /// value; and in a `became?` its head.
     fn is_branch_of_an_is(&self, node: usize) -> bool {
-        let around = self.tree.parent(node).map(|of| &self.scoped.roles[of]);
-        matches!(around, Some(Role::Is { value, .. }) if *value != node)
+        let around = self.tree.parent(node);
+        let is = around.and_then(|of| match self.scoped.roles[of] {
+            Role::Is { .. } => Some(of),
+            _ => self.is_of_an_edge(of),
+        });
+        is.is_some_and(|is| self.branches_of_an_is(is).contains(&node))
     }
 
     /// Whether an `every-when` stands around this node.
@@ -1229,6 +1234,11 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Whether this form of the old version has state or an `(entered?)`.
     fn holds_state(&self, form: usize) -> bool {
         let old = &self.versions[OLD];
+        let form = match old.side.scoped.roles[form] {
+            // That of a `became?` holds what its value does.
+            Role::Is { value, .. } => value,
+            _ => form,
+        };
         holds_state(old.side.scoped, &old.stateful, form)
     }
 
