@@ -289,6 +289,34 @@ Ob etwas auf der GPU liegt, ob es Events sind oder ein Pool, und ob ein Körper 
   xs)
 ```
 
+```fuga clean open=library
+(defop f [(es Quatsch)] -> (Events Int)
+  (for-each [e es] (+ e 1)))
+1
+```
+
+Auch eine Liste fester Länge ([[COLL-66]]) kann im Loch stehen, und das `for-each` darüber behielte sie ([[COLL-67]]):
+
+```fuga clean open=holes
+(let [xs _]
+  (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
+```fuga clean open=holes
+(let [xs (for-each [x _] 1.0)]
+  (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
+```fuga clean open=library
+(let [_ [0.5 0.25]]
+  (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
+```fuga finding=E-GPU-04@2 open=holes
+(let [xs (append _ [1.0])]
+  (generate (px 2 1) (fn [p] (or-else (first xs) 0.0))))
+```
+
 Gibt der Körper einen Wert, ist das Ergebnis über jeder Sammlung eine Sammlung und nie `Unit`:
 
 ```fuga finding=E-TYP-06@2 open=holes
@@ -406,6 +434,25 @@ Ebenso im Texel eines Rasters ([[RASTER-08]]), in `with`, als Schlüssel einer A
 ```fuga clean open=holes
 (let [a _]
   (pair (with a :n 1) (mesh [a])))
+```
+
+In einem Operator, den jemand aufruft, und in einem GPU-Körper gilt dasselbe; dort könnte in das Loch auch ein `String`, aber eben auch ein `Int`:
+
+```fuga clean open=holes
+(defop f [(x Int)] -> Int
+  (hash _))
+(f 1)
+```
+
+```fuga clean open=holes
+(generate (px 2 1) (fn [p] (float (hash _))))
+```
+
+Was `+` hier gibt, ist nie ein `Bool`; das steht einmal da, wo der `Bool` verlangt ist, und nicht auch am `+`:
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [t (+ (prev t _) 1)]
+  (not t))
 ```
 
 Eine Zahl ist auch ein neuer Record nicht:

@@ -567,16 +567,19 @@ def pool_domain(node, t):
 POOL_KINDS.append(pool_domain)
 
 
-def fixed_length(node, facts, seen=()):
-    """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68)."""
+def fixed_length(node, facts, seen=(), unknown=None):
+    """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68).
+    unknown: what counts as that of a hole and of a name nothing binds, where one of a fixed length may stand (TYPE-35)."""
     if node.path in seen:
         return None
+    if is_blank(node) or is_name(node) and any(use.path == node.path and use.binding is None for use in facts.uses):
+        return unknown
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
         return written_length(node.items, facts)
     if is_name(node):
         e = bound_expression(node, facts)
-        return None if e is None else fixed_length(e, facts, seen)
+        return None if e is None else fixed_length(e, facts, seen, unknown)
     head = built_in(node, facts)
     if head is None:
         return None
@@ -587,7 +590,7 @@ def fixed_length(node, facts, seen=()):
         return max(integer(args[0].text), 0)
     if head == 'for-each' and each_parts(node) is not None and gives_collection(node, facts):
         pairs, options, body = each_parts(node)
-        lengths = [fixed_length(c, facts, seen) for name, c in pairs]
+        lengths = [fixed_length(c, facts, seen, unknown) for name, c in pairs]
         return None if None in lengths else lengths[0] if ':wrap' in options and all(lengths) else min(lengths)
     return None
 

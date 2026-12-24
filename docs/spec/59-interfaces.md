@@ -494,11 +494,13 @@ def wants_where(interface, whole, node, t):
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
-            first, lacking = t.facts.notes.setdefault('lacking', {}).setdefault(d.line, (d, []))
+            lines = t.facts.notes.setdefault('lacking', {})
+            first, lacking = lines.get(d.line, (d, ()))
             if first is not d:
                 continue                                 # one finding per code and line (54-types)
             if (interface, whole.name) not in lacking:
-                lacking.append((interface, whole.name))
+                lacking = (*lacking, (interface, whole.name))
+            lines[d.line] = d, lacking
             named = ' '.join(f'({i} {v})' for i, v in lacking)
             hidden = any(n.items[1].text != interface == written_name(n.items[1].text) for n in t.facts.notes.get('interfaces', []))
             t.found[('E-TYP-13', d.line)] = Finding('E-TYP-13', d.line, f'{b.name} braucht {named}; ' + (

@@ -16,6 +16,7 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 Der Prüfer bestimmt die Typen eines Programms, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund mit dem Code der Stelle, die den Typ erwartet ([[TYPE-24]]), in der Zeile des Ausdrucks, der nicht passt ([[TYPE-26]] bis [[TYPE-28]]). Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen ([[TYPE-21]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch hat eine Variable wie ein Parameter ([[TYPE-06]], [[TYPE-35]]). Was nur die Bibliothek kennt und was nach einem Befund keinen Typ hat ([[TYPE-36]]), hat den Typ `ANY`: Er passt zu jedem und legt keinen fest (Kasten `library` in [[20-expressions]]).
 
 ```python
+import copy
 from dataclasses import replace
 
 
@@ -1102,11 +1103,11 @@ def shapes(line, path, t):
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
     start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
-    signs = dict(t.facts.notes.get('own-calls', {}))      # which own sign a call means (84-own-signs)
+    notes, t.facts.notes = t.facts.notes, {name: copy.copy(noted) for name, noted in t.facts.notes.items()}
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
-    t.places, t.facts.notes['own-calls'] = places, signs
+    t.places, t.facts.notes = places, notes
     undo(t.trail, start)
     del t.facts.undetermined[stops:]
     return wrong
@@ -1154,6 +1155,7 @@ def meet(b, t):
         if not any(lies_in(node.path, now[at][1]) or lies_in(now[at][1], value) for at in more):
             before = now
         else:
+            more = [at for at in more if lies_in(node.path, now[at][1])] or more     # where the use stands, not also where the name does
             t.found = {at: now[at][0] for at in more} | t.found
             t.places = {at: now[at][1] for at in more} | t.places
             undo(t.trail, mark)
@@ -1710,12 +1712,14 @@ def type_for_each(node, t):
         whole, first, wanted = seen(inner, t), collection_kind_of(kinds[0], t), seen(result, t)
         if wanted == UNIT_TYPE and (whole == ANY or whole in left_to_holes(node.path, t)):     # an expression there may be one (TYPE-35)
             whole = UNIT_TYPE
-        if first == ANY.name and getattr(wanted, 'name', '') in ('Pool', 'Events'):
-            first = wanted.name
+        if first == ANY.name and getattr(wanted, 'name', '') == 'Pool':
+            first = 'Pool'
         on_gpu = first == 'Pool' and whole != UNIT_TYPE and pool_on_gpu(pairs[0][1], t)
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
+        elif first == ANY.name:
+            t.becomes(t.listed(element, node), result, node)     # of what nobody knows: a list or events (COLL-75)
         elif first:
             t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:
@@ -1909,6 +1913,8 @@ def lower_names(node):
 def substituted(typ, fresh):
     """The type with each type variable replaced by what fresh gives for it."""
     typ = resolved(typ)
+    if isinstance(typ, Var):
+        return typ                                       # nothing has fixed it
     if typ.args:
         return Con(typ.name, tuple(substituted(a, fresh) for a in typ.args))
     return fresh.get(typ.name, typ)
