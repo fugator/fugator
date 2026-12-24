@@ -62,7 +62,7 @@ Hinter `:key` steht es nicht ([[COLL-58]]):
 (for-each [x [1 2] :key (if (pulse-every 2) x x)] (prev x 0))
 ```
 
-`n` nimmt es und sonst nur `:phase`, das zur Bibliothek gehört (NM):
+`n` nimmt es und sonst nur `:phase` ([[EVERY-23]]):
 
 ```fuga finding=E-AUFRUF-01@1
 (pulse-every)
@@ -72,7 +72,7 @@ Hinter `:key` steht es nicht ([[COLL-58]]):
 (pulse-every 2 3)
 ```
 
-```fuga clean open=library
+```fuga clean value=false,true,false,true
 (pulse-every 2 :phase 1)
 ```
 
@@ -87,9 +87,9 @@ Was in einem Aufruf mit falschen Angaben steht, prüft der Prüfer trotzdem ([[F
 Die Zahl liegt in einer Zelle am Ort der Form; jede Aktivierung, in der die Form rechnet, zählt eins dazu. Ein Reset leert die Zelle mit allem anderen im Körper ([[RESET-02]]). Wo `n` keine ganze Zahl im Text ist, mindestens 1, meldet der Prüfer `E-FORM-03` ([[EVERY-21]]). Den Typ gibt [[54-types]]; den Zustand sehen die Regeln über `fn`, Startwert und Operator ([[40-state]]).
 
 ```python
-def counted(n):
-    """An Int in the text, at least 1: the n with which the model computes (EVERY-21)."""
-    return is_number(n) and '.' not in n.text and integer(n.text) >= 1
+def counted(n, least=1):
+    """An Int in the text, at least 1 for the n with which the model computes (EVERY-21), at least 0 for a :phase (EVERY-24)."""
+    return is_number(n) and '.' not in n.text and integer(n.text) >= least
 
 
 def phased(node):
@@ -99,14 +99,17 @@ def phased(node):
 
 @scanner('pulse-every')
 def scan_pulse_every(node, scope, owner, facts):
-    if len(node.items) == 2 and not counted(node.items[1]):
+    wrong_count = (len(node.items) == 2 or phased(node)) and not counted(node.items[1])
+    wrong_phase = phased(node) and not counted(node.items[3], 0)
+    if wrong_count:
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
+    if wrong_phase:
+        facts.note('misphased', node)                    # E-FORM-03 (EVERY-24)
+    if wrong_count or wrong_phase:
         return apart(node, node.items[1:], scope, owner, facts)
     facts.note('pulses', node)
     for item in node.items[1:]:
         scan(item, scope, owner, facts)
-    if phased(node):
-        leave_open(facts, 'library', f':phase an pulse-every in Zeile {node.line}')
 
 
 CELLS.append(lambda facts: [(n, 'pulse-every zählt die Aktivierungen') for n in facts.notes.get('pulses', [])])
@@ -117,5 +120,6 @@ def eval_pulse_every(node, env, run):
     cell = (node.path, 'pulse')
     count = run.cells.get(cell, 0) + 1
     run.fresh[cell] = count
-    return (count - 1) % integer(node.items[1].text) == 0
+    phase = integer(node.items[3].text) if phased(node) else 0          # EVERY-23
+    return (count - 1 - phase) % integer(node.items[1].text) == 0
 ```

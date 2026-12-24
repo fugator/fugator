@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-11
 decisions:
   - "[[ADR-0036]]"
+  - "[[ADR-0121]]"
 ---
 # REC-04 Ein Feldpfad auf ein fehlendes Feld
 

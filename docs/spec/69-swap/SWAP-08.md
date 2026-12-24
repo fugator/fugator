@@ -92,6 +92,8 @@ Eine Instanz unter `_` hat keine Bindung, die ihre Stelle nennen könnte; ihre S
 ```python
 def found(key, a, b):
     """The Stelle in B of a name that A binds at this Stelle, each given by its names; None where B has none."""
+    if any(name and name[:1] == '[' for name in key[1:]):
+        raise Unspecified('NR-120', 'eine Zelle in dem Ausdruck, dessen Paar ein Vektor zerlegt, hat keine Bindung mit einem Namen')
     if key in b:
         return key
     same_a, same_b = ([q for k in names if k[2] == key[2] for q in names[k]] for names in (a, b))

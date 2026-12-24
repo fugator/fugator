@@ -137,8 +137,13 @@ impl<'s, 'a> Messages<'s, 'a> {
             .expect("an input stands in its entry");
         let words = self.tree.children(entry).windows(2);
         let mut from = words.filter(|pair| self.tree.leaf(pair[0]) == Some(":from"));
-        let Some(source) = from.next().and_then(|pair| self.tree.leaf(pair[1])) else {
+        let Some(from) = from.next() else {
             return false; // The show sends it (SRC-08).
+        };
+        let Some(source) = self.tree.leaf(from[1]) else {
+            // The model takes a bracket for a device.
+            self.has_a_fault |= read.seen;
+            return false;
         };
         // The model takes an island whose head has a fault, or is not written as one, for something outside of the
         // program.

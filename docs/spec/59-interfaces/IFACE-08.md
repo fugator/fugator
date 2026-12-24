@@ -56,9 +56,22 @@ Mit `(derive Eq Dot)` hat jeder Payload `=` ([[IFACE-02]]), und der Wert ist `tr
 (= (Bei (Dot :id 1)) (Bei (Dot :id 1)))
 ```
 
-Hat ein Payload einen Typ, dessen `=` nur die Bibliothek kennt, wie eine Liste, hält das Modell an:
+Eine Liste hat `=`, wenn ihre Elemente es haben ([[DATA-38]]); ein Payload aus einer Liste ist so viel wert wie sein Element:
+
+```fuga clean value=true
+(defenum Spur (Bei (List Int)) (Nirgends))
+(= (Nirgends) (Nirgends))
+```
+
+```fuga finding=E-TYP-12@3
+(defrecord Dot (id Int))
+(defenum Spur (Bei (List Dot)) (Nirgends))
+(= (Nirgends) (Nirgends))
+```
+
+Was `=` an einer Kurve ist, kennt nur die Bibliothek ([[IFACE-12]]), und dort hält das Modell an:
 
 ```fuga clean open=library
-(defenum Spur (Bei (List Int)) (Nirgends))
+(defenum Spur (Bei (Curve Vec2)) (Nirgends))
 (= (Nirgends) (Nirgends))
 ```

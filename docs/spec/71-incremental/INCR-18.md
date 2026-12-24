@@ -146,6 +146,14 @@ Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß 
   (for-each [x [1 2] :key x] (mit f x)))
 ```
 
+Ein `fn`, der über einen Pool auf der GPU läuft und in seinem Körper wieder bei demselben Aufruf ankommt, ist rekursiv wie ein Operator ([[INCR-07]]) und nicht klein; er ist auch ein Kreis ([[CYCLE-01]]):
+
+```fuga finding=E-KAUSAL-01@2,W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@3
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.5))
+      f (fn [p] (< (count (filter ps f)) (floor-int (seconds now))))]
+  (filter ps f))
+```
+
 Bindet ein `let` den `fn` an einen Namen, rechnet er dort, wo der Name aufgerufen wird ([[INCR-20]]): Ruft ihn `main` auf, bleibt die Liste je Element stehen; bekommt ihn ein `fold`, bleibt nichts stehen ([[INCR-21]]), ebenso, wenn ein `fold` den Namen eines Operators bekommt:
 
 ```fuga clean value=2,2,2,2
@@ -200,16 +208,17 @@ def recursive(defop, facts):
     return any(lies_in(u.path, p) for p in reach(defop.path, facts) for u, d in operator_names(facts) if d is defop)
 
 
-def not_small(node, facts):
-    """Is this expression not small: a list literal, a form that runs over a collection, or a call of a defop that is
-    recursive or computes something in its body that is not small?"""
-    if any(v is node for v in facts.notes.get('vectors', [])):
+def not_small(node, facts, seen=()):
+    """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop that is
+    recursive or computes something in its body that is not small? seen holds the forms on the way to it: one that comes
+    back to itself is recursive too."""
+    if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
         return True
     if not is_call(node):
         return False
     head = node.items[0]
     if built_in(node, facts) in LOOPS:
-        return not fixed_work(node, facts)
+        return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
     return any(recursive(d, facts) or any(computes_not_small(computing(b), facts) for b in defop_parts(d)[3])
@@ -255,7 +264,7 @@ def body_called(use, facts, seen):
 def computes_not_small(nodes, facts, seen=()):
     """Does something that is not small compute where these nodes compute, also in the bodies they call?"""
     for n in nodes:
-        if not_small(n, facts):
+        if not_small(n, facts, seen):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
         if use is not None and id(use.binding) not in seen and any(

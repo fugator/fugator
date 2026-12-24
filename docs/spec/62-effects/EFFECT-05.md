@@ -29,11 +29,12 @@ Im Körper eines `when` ist der `for-each` gültig, wie die Karte zu F2 sagt:
     (for-each [x xs] (send x -> p))))
 ```
 
-Aus 35-speichern, gekürzt: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Das Modell hält an `WriteImage` an (Kasten `library` in [[20-expressions]]), an den beiden `port` (Kasten `sources` in [[61-ports]]) und an `output` (Kasten `outputs` in [[62-effects]]); `files` ist ein Ausgang von `main` ([[PORT-32]]):
+Aus 35-speichern, gekürzt und mit einem Trigger und einem Bild des Programms statt der beiden Ports: ein `for-each` über Wirkungen vor dem letzten Ausdruck. Sein Körper, ein `send`, hat den Typ `Unit` ([[LET-12]]); nach dem Satz hat der `for-each` ihn auch, und das Programm bleibt, wie es ist. Im ersten Tick ist noch kein Event da; `files` ist hier ein Ausgang von `main` ([[PORT-32]]), in eine Datei schreibt erst ein `Folder` ([[FILE-88]]):
 
-```fuga clean open=library
-(let [pic (port painting canvas)]
-  (for-each [_ (port foto fired)]
+```fuga clean value=() effects=2x1[1.0;1.0]->main size=2x1
+(Trigger foto)
+(let [pic (generate (rel 1.0) (fn [p] 1.0))]
+  (for-each [_ (port show foto)]
     (send (WriteImage "out/bild.png" pic) -> files))
   (output main pic))
 ```

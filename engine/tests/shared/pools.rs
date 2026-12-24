@@ -193,7 +193,7 @@ const SWAPPED: &[[&str; 2]] = &[
         "(let [n (every-when (< (mod (+ t i) 3) 1) t)] (if (< x 1.0) 0 n))",
         "(let [n (every-when (< (mod (+ t i) 3) 1) t)] (if (< x 1.0) n 0))",
     ],
-    // In one element: the model lets a changed body run in no other one (issue #471).
+    // In one element.
     [
         "(if (< x 1.0) (every-when (< (mod (+ t i) 3) 1) t) i)",
         "(if (< x 1.0) (every-when (< (mod (+ t i) 3) 1) (+ t 1)) i)",
