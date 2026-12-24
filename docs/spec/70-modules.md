@@ -666,9 +666,9 @@ def looked_at(place, facts):
 
 
 def unseen(facts):
-    """The words with a prefix that mean a name the module does not see, as the reader left them: a use is like a hole
-    (FIND-12)."""
-    return [word for code, place, word, m in (facts.modules.forced if facts.modules else ()) if code == 'E-NAME-07' and is_prefixed(word)]
+    """The words with a prefix that mean nothing the program names, as the reader left them: a use is like a hole (FIND-12),
+    also where only the library knows the name; the reader stops there."""
+    return [word for code, place, word, m in (facts.modules.forced if facts.modules else ()) if is_prefixed(word)]
 
 
 LIKE_HOLES.append(unseen)

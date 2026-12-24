@@ -134,6 +134,17 @@ Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem
 (Control h :default 1.0)
 ```
 
+In der Klammer eines Payloads steht hinter seinem Namen ein Typ; `h` ist dort keiner ([[TYPE-09]]) und liest auch kein Control:
+
+```fuga finding=E-TYP-03@2
+(use m :as x)
+(defenum Regler (Dreh (control h)))
+1
+;; ---
+(module m)
+(Control h :default 1.0)
+```
+
 Eine Deklaration ohne Namen macht nichts zu einem; die `1` hinter `Save` hat nur den Befund von [[STORE-13]]:
 
 ```fuga finding=E-SPEICHER-02@6 open=library
