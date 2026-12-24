@@ -96,6 +96,7 @@ def where_it_lies(value, line, old, new):
 def comes_back(cell, there, value, p):
     """Does a pool on the GPU, or a cell in one of its elements, lie on the CPU in B? Then nothing takes it over."""
     if isinstance(value, Pool):
-        return value.gpu and all(written_pool(*x, p.b).cpu for x in cell_sources(there, p.b, True))
+        [(node, calls)] = cell_sources(there, p.b, False)
+        return value.gpu and 'gpu-pool' not in kinds_of(node, p.b.facts)
     return in_gpu_body(cell[0], p.a) and not in_gpu_body(there[0], p.b)
 ```
