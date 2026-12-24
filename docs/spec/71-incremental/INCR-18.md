@@ -492,6 +492,20 @@ Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es n
 (for-each [x [1 2] :key x] (no-such-op x))
 ```
 
+Ebenso hält es an, wo es den Körper eines `defop` nicht liest (Kasten `options` in [[52-defop]]). Hier ist der Aufruf nicht klein, und `W-HINWEIS-01` wäre falsch:
+
+```fuga clean open=options
+(defop summe [(k Int)] -> Int :gpu (iterate k 3 (fn [a i] (+ a i))))
+(for-each [x [1 2] :key x] (summe x))
+```
+
+Die Liste um einen solchen Aufruf ist nicht klein, gleich was `k` rechnet, und der Prüfer meldet sie:
+
+```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 open=options
+(defop k [(x Int)] -> Int :gpu (* x 2))
+(count [(k (round-int (seconds now)))])
+```
+
 ## Modell
 
 Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
@@ -520,7 +534,10 @@ def comes_back(form, to, facts):
 
 def written_body(form):
     """What a defop, which lies on the top level, or a method, which lies in its instance, computes."""
-    return split_options(defop_parts(form)[3])[1] if len(form.path) == 1 else form.items[2:]
+    if len(form.path) > 1:
+        return form.items[2:]
+    body = split_options(defop_parts(form)[3])
+    return body[1] if body else not_modelled('options', f'ob ein Aufruf des defop in Zeile {form.line} klein ist')
 
 
 def large(form, facts):
