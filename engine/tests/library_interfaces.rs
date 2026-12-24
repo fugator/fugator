@@ -407,6 +407,27 @@ fn a_smooth_mixes_with_what_it_gave_last() {
     }
 }
 
+/// STATE-24, STATE-27: a record that holds a raster is smoothed as its field alone where a method of the program
+/// mixes whole rasters (RASTER-32), and it has arrived where the raster has.
+#[test]
+fn a_smooth_over_a_record_smooths_the_raster_in_it() {
+    for method in [
+        "(if (< w 0.5) b a)",
+        "(generate (size-of a) (fn [p] (+ w (texel b p.px))))",
+    ] {
+        let definitions = format!(
+            "(defrecord Held (of (Volume Float))) (derive Lerp Held)\n\
+             (instance Lerp (Volume Float) (lerp [a b w] {method}))"
+        );
+        let raster = "(generate (vox 3 1 1) (fn [p] (if (< t 3) p.uvw.x (* 0.5 p.uvw.x))))";
+        for time in ["0.0", "0.1", "(* 0.02 (float t))"] {
+            let alone = ticking(&definitions, &format!("(smooth {raster} {time})"));
+            let held = format!("(let [z (smooth (Held :of {raster}) {time})] z.of)");
+            alike(&alone, &ticking(&definitions, &held));
+        }
+    }
+}
+
 /// A method can ask for a value of its own type to be mixed, without an end: the engine stops, and nothing
 /// overflows.
 #[test]
