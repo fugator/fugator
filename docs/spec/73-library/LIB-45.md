@@ -36,5 +36,4 @@ Typ und Wert rechnet [[FAIL-31]], das `or-else` auch einem `Result` gibt.
 
 ```python
 OR_ELSE = Signature('or-else', [option(Con('t')), Con('t')], {}, Con('t'), {'t': Con('t')})
-library_calls('or-else')
 ```
