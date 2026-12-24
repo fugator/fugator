@@ -12,11 +12,16 @@ use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
-use crate::scope::{Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most};
+use crate::scope::{
+    Common, Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
+};
 use crate::stateful::Stateful;
 
 /// Whether a cell in a GPU body may hold a time, is an open question.
 const TIME_IN_A_CELL: &str = "NR-125";
+
+/// Whether a GPU body may compare values that hold a list in a field or a payload, is an open question.
+const LISTS_IN_WHAT_IT_COMPARES: &str = "NR-123";
 
 /// The heads of the forms with a condition, or with a value that says which branch computes (GPU-30).
 const CONDITIONS: [&str; 6] = ["if", "when", "every-when", "reset-when", "match", "is"];
@@ -50,6 +55,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.unstated.get_or_insert(FAULT);
         }
         self.times_there();
+        self.comparisons_there();
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
@@ -82,6 +88,31 @@ impl<'t, 'a> Checker<'t, 'a> {
             .collect();
         if !self.lines_on_the_gpu(&cells).is_empty() {
             self.leave_open(TIME_IN_A_CELL);
+        }
+    }
+
+    /// Where a GPU body compares values that hold a list, and are none.
+    fn comparisons_there(&mut self) {
+        let mut found = Vec::new();
+        for met in self.interfaces_met.clone() {
+            let Met {
+                interface,
+                node,
+                of,
+                ..
+            } = met;
+            let is_a_list = |types: &Types, of| types.name(of) == Some(Name::List);
+            let mut element = of;
+            while is_a_list(&self.types, element) {
+                element = self.types.args(element)[0];
+            }
+            if interface == Common::Eq && self.carries(element, is_a_list) {
+                found.push(node);
+            }
+        }
+        found.sort_unstable();
+        if !self.lines_on_the_gpu(&found).is_empty() {
+            self.leave_open(LISTS_IN_WHAT_IT_COMPARES);
         }
     }
 
