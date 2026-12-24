@@ -111,6 +111,15 @@ Durch einen Aufruf geht der Weg in den Körper seines `defop`: `[main licht weic
   (+ 100 takt))
 ```
 
+Ein `hold-when` steht dort als `let` ([[REWRITE-03]]) und heißt in einer Stelle so. Von zweien bekommt das erste einen Namen:
+
+```fuga clean value=0,2,6,8,110,112
+(let [t (+ (prev t 0) 1) x (+ (hold-when (> t 1) t :init 0) (hold-when (> t 2) t :init 0))] x)
+;; === swap 4
+(Moved [main x (let 1)] [main draht])
+(let [t (+ (prev t 0) 1) draht (hold-when (> t 1) t :init 0) x (+ draht (hold-when (> t 2) t :init 0))] (+ 100 x))
+```
+
 Ebenso heißt ein `when` dort `if`, und `[main when]` nennt nichts:
 
 ```fuga clean effects=1->p,2->p,12->p,22->p

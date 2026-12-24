@@ -206,6 +206,15 @@ Nennt das innere den Namen eines Elements oder einen Eingang, die hinter einem `
   x)
 ```
 
+Auch was ein `hold-when` hält, geht mit, obwohl der Text seiner Zelle keinen Namen gibt; vertauscht der Swap die beiden dabei, findet jedes seines ([[SWAP-19]]):
+
+```fuga clean value=0,2,6,8,110,112
+(let [t (+ (prev t 0) 1) x (+ (hold-when (> t 1) t :init 0) (hold-when (> t 2) t :init 0))] x)
+;; === swap 4
+(Moved [main x] [main y])
+(let [t (+ (prev t 0) 1) y (+ (hold-when (> t 2) t :init 0) (hold-when (> t 1) t :init 0))] (+ 100 y))
+```
+
 ```fuga clean value=1,2,30,0,10
 (defop schritt [(s Int)] -> Int
   (let [n (+ (prev n 0) s)] (mod n 4)))
