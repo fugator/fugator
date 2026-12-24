@@ -155,14 +155,15 @@ pub fn play(
         if !matches!(block::versions(text), Ok(None)) {
             return Err(nothing(VERSIONS));
         }
-        let pairs = pairs.keep(apart::Names::of(text));
-        let read = match crate::read_as_far(text, pairs).map_err(nothing)? {
+        let read = match crate::read_as_far(text).map_err(nothing)? {
             Ok(read) => read,
             Err(finding) => {
                 let findings = vec![finding];
                 return Err(Outcome::Error { findings });
             }
         };
+        let pairs = pairs.keep(apart::Names::of(&read));
+        let read = read.with_pairs_apart(pairs).map_err(nothing)?;
         let program = modules.keep(module::read(text, &read, 0).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
         let version = version.map_err(|of| crate::stop(of, Vec::new()))?;

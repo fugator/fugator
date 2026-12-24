@@ -5,48 +5,47 @@
 //! …)`, and the body of a `fn` or a `for-each` stands in a `let` of the two fields. So everything behind it knows
 //! only names.
 
+use std::collections::HashMap;
+use std::slice::Chunks;
+
 use super::{Bracket, Item, Tree};
 use crate::part;
-
-/// What each name of a pair ends with, behind one or more `[`. No text has such a leaf (READ-01).
-const PAIR: &str = "]";
 
 /// The reason to stop where the name of a pair that is taken apart counts, which no rule gives: in a call site
 /// (RAND-02) and in the place of a cell that a swap looks for (SWAP-08).
 pub(crate) const UNNAMED: &str = "NR-120";
 
-/// The names of the pairs that a program takes apart: `[]` for the first in a form, `[[]` for the second, and so
-/// on. That those of another form are called alike does not matter, as nothing but the fields right behind it reads
-/// such a name.
-pub(crate) struct Names {
-    first: String,
-    second: String,
-}
+/// The names of the fields of each pair that a program takes apart, by the vector that does. The pair is called as
+/// the vector is written, which no leaf of a text is (READ-01), and so is a second one alike in the same form with a
+/// `#` behind it.
+pub(crate) struct Names(HashMap<usize, [String; 2]>);
 
 impl Names {
-    /// As many as this text can need.
-    pub(crate) fn of(text: &str) -> Self {
-        let brackets = "[".repeat(text.matches('[').count());
-        Names {
-            first: format!("{brackets}{PAIR}.first"),
-            second: format!("{brackets}{PAIR}.second"),
+    /// Those of a tree as it is read.
+    pub(crate) fn of(tree: &Tree<'_>) -> Self {
+        let mut names = HashMap::new();
+        for form in 0..tree.nodes.len() {
+            let mut alike: HashMap<String, usize> = HashMap::new();
+            for of in tree.bound_in(form).into_iter().flatten() {
+                if tree.takes_apart(of[0]) {
+                    // A `/` would name a module.
+                    let text = tree.text(of[0]).replace('/', "(");
+                    let marks = "#".repeat(*alike.get(&text).unwrap_or(&0));
+                    let fields = ["first", "second"].map(|field| format!("{text}{marks}.{field}"));
+                    names.insert(of[0], fields);
+                    *alike.entry(text).or_default() += 1;
+                }
+            }
         }
+        Names(names)
     }
 
-    /// The name of this pair of a form, counted from 1, and those of its two fields.
-    fn at(&self, number: usize) -> Name<'_> {
-        let end = self.first.len() - ".first".len();
-        let begin = end - PAIR.len() - number;
-        Name {
-            pair: &self.first[begin..end],
-            fields: [&self.first[begin..], &self.second[begin..]],
-        }
+    /// The name of the pair that this vector takes apart and those of its two fields.
+    fn at(&self, vector: usize) -> Option<(&str, [&str; 2])> {
+        let fields = self.0.get(&vector)?;
+        let (pair, _) = fields[0].split_once('.').expect("it names a field");
+        Some((pair, fields.each_ref().map(String::as_str)))
     }
-}
-
-struct Name<'a> {
-    pair: &'a str,
-    fields: [&'a str; 2],
 }
 
 /// Whether this is the name of a pair that is taken apart.
@@ -75,9 +74,8 @@ impl Tree<'_> {
         })
     }
 
-    /// What stands in the vector of a `let`, a `fn` or a `for-each` with a body, each binder with what is behind it,
-    /// if one of them takes a pair apart.
-    fn apart_in(&self, form: usize) -> Option<std::slice::Chunks<'_, usize>> {
+    /// What stands in the vector of a `let`, a `fn` or a `for-each` with a body, each binder with what is behind it.
+    fn bound_in(&self, form: usize) -> Option<Chunks<'_, usize>> {
         let &[head, vector, _, ..] = self.call_of(form)? else {
             return None;
         };
@@ -86,21 +84,21 @@ impl Tree<'_> {
             "fn" => 1,
             _ => return None,
         };
-        let bound = self.square(vector)?.chunks(step);
-        let is_one = bound.clone().any(|of| self.takes_apart(of[0]));
-        is_one.then_some(bound)
+        Some(self.square(vector)?.chunks(step))
     }
 
-    /// Whether this `for-each` with such binders is a stage of a chain that puts its value before others of them, or
-    /// before the expression of `:key`. The model takes the pairs apart before it writes the chain out, and so
-    /// misses them there; by DEFOP-31 the chain says the same as the call.
+    /// Whether this is a `for-each` in a chain that puts its value before other binders that take a pair apart, or
+    /// before the expression of `:key` where one does. The model takes the pairs apart before it writes the chain
+    /// out, and so misses them there; by DEFOP-31 the chain says the same as the call.
     fn is_misread(&self, form: usize) -> bool {
-        let is_a_stage = self
-            .parent(form)
-            .is_some_and(|chain| self.head(chain) == Some("|>"))
-            && self.head(form) == Some("for-each");
+        let is_a_stage = self.head(form) == Some("for-each")
+            && self.bound_in(form).is_some()
+            && (self.parent(form)).is_some_and(|chain| self.head(chain) == Some("|>"));
+        if !is_a_stage {
+            return false;
+        }
         let vector = self.children(form)[1];
-        let Some(free) = self.free_binder(vector).filter(|_| is_a_stage) else {
+        let Some(free) = self.free_binder(vector) else {
             return false;
         };
         let (before, behind) = self.children(vector).split_at(free + 1);
@@ -145,14 +143,10 @@ impl<'a> Tree<'a> {
     where
         'a: 'b,
     {
-        let nodes = 0..self.nodes.len();
-        let mut forms = nodes
-            .filter(|&form| self.apart_in(form).is_some())
-            .peekable();
-        if forms.peek().is_none() {
+        if names.0.is_empty() {
             return Ok(self);
         }
-        if forms.any(|form| self.is_misread(form)) {
+        if (0..self.nodes.len()).any(|form| self.is_misread(form)) {
             return Err(part::FAULT);
         }
         let mut out = Tree::default();
@@ -166,9 +160,11 @@ impl<'a> Tree<'a> {
                 continue;
             };
             let part = match part {
-                Part::Old(form) => match self.apart_in(form) {
-                    Some(bound) => self.written_apart(form, bound, names),
-                    None => part,
+                Part::Old(form) => match self.bound_in(form) {
+                    Some(bound) if bound.clone().any(|of| names.at(of[0]).is_some()) => {
+                        self.written_apart(form, bound, names)
+                    }
+                    _ => part,
                 },
                 part => part,
             };
@@ -210,41 +206,27 @@ impl<'a> Tree<'a> {
 
     /// A form with one name for each pair that it takes apart, and the names in the vectors as names for the fields:
     /// in a `let` behind the pair, else in a `let` around the body and around the expression of `:key`.
-    fn written_apart<'b>(
-        &self,
-        form: usize,
-        bound: std::slice::Chunks<'_, usize>,
-        names: &'b Names,
-    ) -> Part<'b>
+    fn written_apart<'b>(&self, form: usize, bound: Chunks<'_, usize>, names: &'b Names) -> Part<'b>
     where
         'a: 'b,
     {
         let binders: Vec<usize> = bound.clone().map(|of| of[0]).collect();
-        let mut count = 0;
-        let ones: Vec<Option<Name<'b>>> = (binders.iter())
-            .map(|&binder| {
-                self.takes_apart(binder).then(|| {
-                    count += 1;
-                    names.at(count)
-                })
-            })
-            .collect();
-        let name = |k: usize| match &ones[k] {
-            Some(one) => Part::Word(one.pair, binders[k]),
-            None => Part::Old(binders[k]),
+        let name = |binder: usize| match names.at(binder) {
+            Some((pair, _)) => Part::Word(pair, binder),
+            None => Part::Old(binder),
         };
         // The names in the vector, each with its field; `_` binds nothing.
-        let fields = |k: usize| {
-            let of = ones[k].iter().flat_map(|one| {
-                let parts = self.children(binders[k]).iter().zip(one.fields);
+        let fields = |binder: usize| {
+            let of = names.at(binder).into_iter().flat_map(|(_, fields)| {
+                let parts = self.children(binder).iter().zip(fields);
                 parts.filter(|(name, _)| self.name(**name).is_some())
             });
             of.flat_map(|(&name, field)| [Part::Old(name), Part::Word(field, name)])
                 .collect::<Vec<_>>()
         };
         let under_let = |body: Vec<Part<'b>>| {
-            (0..binders.len()).rev().fold(body, |body, k| {
-                let (fields, binder) = (fields(k), binders[k]);
+            binders.iter().rev().fold(body, |body, &binder| {
+                let fields = fields(binder);
                 if fields.is_empty() {
                     return body;
                 }
@@ -259,14 +241,14 @@ impl<'a> Tree<'a> {
         let (head, vector, body) = (parts[0], parts[1], &parts[2..]);
         let is_a_let = self.leaf(head) == Some("let");
         let mut within = Vec::new();
-        for (k, of) in bound.enumerate() {
-            within.push(name(k));
+        for of in bound {
+            within.push(name(of[0]));
             let behind = olds(&of[1..]);
-            match self.leaf(binders[k]) {
+            match self.leaf(of[0]) {
                 Some(":key") if !is_a_let => within.extend(under_let(behind)),
                 _ if is_a_let && !behind.is_empty() => {
                     within.extend(behind);
-                    within.extend(fields(k));
+                    within.extend(fields(of[0]));
                 }
                 _ => within.extend(behind),
             }
