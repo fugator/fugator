@@ -44,6 +44,18 @@ Eine Zahl ist es auf der CPU wie auf der GPU, und kein Text passt dazu:
   (+ "a" (count ps)))
 ```
 
+Ein Loch am Kopf eines Aufrufs sagt nichts über die Argumente. `p` ist die 1 und bekommt von ihm keinen anderen Typ:
+
+```fuga finding=E-TYP-11@2 unfinished=1
+(let [p 1 f _]
+  [(f p) p.x])
+```
+
+```fuga finding=E-FORM-04@1,E-TYP-11@2
+(let [p 1 z (defop g [(x Float)] -> Float x)]
+  (+ p.x (g p)))
+```
+
 Über einem Loch sagt auch ein `for-each` nicht, ob es eine Liste oder Events gibt. Es passt an beide Stellen:
 
 ```fuga clean value=1 unfinished=1
