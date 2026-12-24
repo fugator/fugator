@@ -17,11 +17,11 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
-  and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
-  `parse-int` and `parse-float`, poses, `became?` of the operators with state, and a name that stands where a
-  value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and `lerp`
-  (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
+- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) the names
+  over lists, such as `first`, `find` and `take`, `parse-int` and `parse-float`, poses, `became?` of the
+  operators with state, and a name that stands where a value does, as in `(let [f sin] (f 1.0))` (#326); lists
+  and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with
+  `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -73,6 +73,10 @@ recurse with them. A function lies in the calls around the place where it stands
 A `|>` it writes out before it checks (DEFOP-31). A call with an own sign (`84-own-signs`) becomes a call
 of its `defop` once the types say which one it means (`src/sign.rs`); then the program is checked again.
 Which body a method takes, the types say as well (IFACE-11).
+
+**Option.** `(Option T)` is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and
+a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
+they ask for the parts of an enum (`Declared::Option`).
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -333,7 +337,11 @@ themselves which one it is. The others are:
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
   module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. Those of #572 are about
+  port is called `module` or `use`. For an `Option` it is so
+  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
+  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
+  events in a field or a payload (STORE-07). Those of #572 are about
   drawing: `:depth true` at a target whose fields all have one probe for a texel, as the model gives no
   depths there (DRAW-47, DRAW-49), an `id` of a type without equality, of which no rule says when two are the
   same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
@@ -444,8 +452,8 @@ src/calls.rs          the two hints of reset-when and every-when where a body re
 src/sign.rs           own signs: which `defop` a call of `+`, `-`, `*` or `/` means
 src/op.rs             the eight operators and how many arguments each takes
 src/collection.rs     the operations over collections and what each takes
-src/library.rs        the names of the library over numbers, Bool, vectors and colours, and how many
-                      arguments each takes
+src/library.rs        the names of the library over numbers, Bool, vectors and colours, and those over
+                      values of any type, such as an Option, and how many arguments each takes
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
 src/check/            the checker of types, and all findings together
 src/exact.rs          sin, exp, pow and their like, rounded exactly
@@ -509,6 +517,7 @@ which matches the head or the role of a node and calls into the file of its part
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
+| `Option`, `or-else` and `flatten` | `generic.rs` | `generic.rs` | `generic.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |

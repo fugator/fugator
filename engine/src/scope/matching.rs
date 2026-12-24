@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use super::definitions::Sort;
 use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -174,8 +175,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             if Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
-            self.out.roles[node] = match self.definitions.cases.get(case) {
-                Some(&(of, case)) => Role::Pattern {
+            let of_the_library = || Some((self.out.option, Generic::of(case)?.case()?));
+            let known = self.definitions.cases.get(case).copied();
+            self.out.roles[node] = match known.or_else(of_the_library) {
+                Some((of, case)) => Role::Pattern {
                     of,
                     case,
                     parts: parts.to_vec(),
@@ -183,11 +186,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
                     // How many parts a case of the library has, the engine does not know (MATCH-04).
-                    match (case, part::of_head(case)) {
-                        ("Some" | "None", part) => self.unstated_at(node, part),
-                        (_, part @ (part::DEVICES | part::CALENDAR)) => {
-                            self.unstated_at(node, part)
-                        }
+                    match part::of_head(case) {
+                        part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
                         _ => self.open_at(node, part::LIBRARY),
                     }
                     Role::Hole {

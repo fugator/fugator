@@ -37,7 +37,7 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::Head;
+use crate::library::{Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
@@ -980,7 +980,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 nodes
             }
             Role::Call { args, .. } => handed_on(args),
-            Role::Case { parts, .. } => here(parts),
+            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => here(parts),
             Role::Vector { parts, .. } => here(parts),
             Role::Record { values, .. } => here(&values_of(values)),
             Role::With { record, values, .. } => {
@@ -1234,10 +1234,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Case { of, case, parts } => {
                 let parts = parts.iter().map(|&part| self.given((body, part)));
-                let payload: Vec<Held> = parts.collect();
-                let number = self.push(Step::Literal(number_of(*case)))?;
-                let names = &walk.scoped.types[*of].names;
-                self.case(names, number, vec![(*case, payload)])?
+                let payload = parts.collect();
+                self.case_of(*of, *case, payload)?
+            }
+            Role::Generic { of, args } => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                match (of.case(), &args[..]) {
+                    (Some(case), _) => self.case_of(walk.scoped.option, case, args)?,
+                    (None, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    // The CPU puts lists together.
+                    _ => return Err(NO_KERNEL),
+                }
             }
             Role::With { record, values, .. } => {
                 let held = self.given((body, *record));
@@ -1473,6 +1480,35 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
+    /// This case of an enum, with its payload.
+    fn case_of(
+        &mut self,
+        of: usize,
+        case: usize,
+        payload: Vec<Held>,
+    ) -> Result<Held, &'static str> {
+        let number = self.push(Step::Literal(number_of(case)))?;
+        let names = &self.walk.scoped.types[of].names;
+        self.case(names, number, vec![(case, payload)])
+    }
+
+    /// What is in a `Some`, else the other value (LIB-45). Both are computed.
+    fn or_else(&mut self, option: &Held, otherwise: &Held) -> Result<Held, &'static str> {
+        let held = match &option.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Case(of) => match of.payload(SOME) {
+                None => otherwise.clone(),
+                Some(held) if of.payloads.len() == 1 => held[0].clone(),
+                Some(held) => {
+                    let is_there = self.is_the_case(of.case, SOME)?;
+                    self.either(is_there, &held[0], otherwise)?
+                }
+            },
+            _ => return Err(NO_KERNEL),
+        };
+        self.with(held, option.step.into_iter().chain(otherwise.step))
+    }
+
     /// One of two values by a condition, both computed (RASTER-36).
     fn selected(&mut self, args: &[Held]) -> Result<Held, &'static str> {
         let [condition, a, b] = args else {
@@ -1639,6 +1675,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
+            Declared::Option(of) => return Declared::Option(Rc::new(self.stands_for(body, of))),
             Declared::Raster(raster, of) => {
                 return Declared::Raster(*raster, Rc::new(self.stands_for(body, of)));
             }

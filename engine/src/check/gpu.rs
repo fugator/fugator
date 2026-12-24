@@ -3,10 +3,10 @@
 //! are says [`super::places`], what is wrong with the rasters themselves [`super::sizes`].
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::BTreeSet;
 
 use super::following::{FLOW, Following, makes_a_seq};
-use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type};
+use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT, Met};
 use crate::collection::Operation;
 use crate::part::FAULT;
@@ -244,23 +244,37 @@ impl<'t, 'a> Checker<'t, 'a> {
         let bounded = self.bounded();
         let mut found = Vec::new();
         for &id in typed {
-            if !self.is_a_path(id) {
-                continue;
-            }
-            let of = self.typ(id);
-            let is_a_list = self.types.name(of) == Some(Name::List);
-            let is_one = |checker: &Checker<'_, '_>, of: Type| {
-                let name = checker.types.name(of);
-                matches!(
-                    name,
-                    Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
-                )
-            };
-            if self.holds(of, true, is_one) && !(is_a_list && bounded.contains(&id)) {
+            let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
+            if self.is_an_unfixed_field(id) && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
             }
         }
         self.found_at("E-GPU-03", &found);
+    }
+
+    /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
+    fn is_an_unfixed_field(&mut self, id: usize) -> bool {
+        let is_one = |types: &Types, of: Type| {
+            matches!(
+                types.name(of),
+                Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
+            )
+        };
+        self.is_a_path(id) && self.carries(self.typ(id), is_one)
+    }
+
+    /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,
+    /// also through further names: the field has its own finding (GPU-28).
+    fn is_out_of_a_field(&mut self, id: usize) -> bool {
+        let (mut at, mut seen) = (id, BTreeSet::new());
+        while !self.is_an_unfixed_field(at) {
+            let is_new = matches!(self.scoped.roles[at], Role::Name(_)) && seen.insert(at);
+            let Some(&of) = self.gives_on(at).first().filter(|_| is_new) else {
+                return false;
+            };
+            at = of;
+        }
+        true
     }
 
     /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24).
@@ -279,6 +293,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         let loose = self.loose();
         let is_first = |&id: &usize| loose[id] && !self.is_a_path(id) && !self.makes_one(id);
         let first: Vec<usize> = typed.iter().copied().filter(is_first).collect();
+        let mut of_a_field = first.clone();
+        of_a_field.retain(|&id| self.is_out_of_a_field(id));
         let gives_on: Vec<Vec<usize>> = first.iter().map(|&id| self.gives_on(id)).collect();
         let mut asked = first.iter().chain(gives_on.iter().flatten());
         let is_asked = asked.any(|&id| loose[id] && self.is_unclear(id));
@@ -293,7 +309,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 is_open = true;
                 continue;
             };
-            if here.is_empty() {
+            if here.is_empty() || of_a_field.contains(&id) {
                 continue;
             }
             // Whether one of those comes from before it, as far as somebody can say so.
@@ -367,10 +383,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         is_square || makes_a_collection(&self.scoped.roles[id])
     }
 
-    /// The expressions whose value or whose elements this one gives on, as far as it stands in the same GPU body.
+    /// The expressions whose value or whose elements this one gives on, as far as it stands in the same GPU body: for
+    /// a name in the pattern of a `match` the value that is matched.
     fn gives_on(&self, id: usize) -> Vec<usize> {
         let scoped = self.scoped;
-        if let Some(of) = scoped.expression_of(self.tree, id) {
+        let matched = || scoped.matched_by(self.tree, id);
+        if let Some(of) = scoped.expression_of(self.tree, id).or_else(matched) {
             let holds = |node: usize, k: usize| (node..scoped.ends[node]).contains(&k);
             let mut bodies = self.places.bodies.iter();
             let is_beside = bodies.any(|body| holds(body.node, id) && holds(body.node, of));
@@ -450,7 +468,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 items.any(|&item| self.of[item].is_some() && is_one(self, item))
             };
             let is_wanted = self.types.now(of) == wanted;
-            if is_wanted && !stands_beside() || !is_wanted && self.carries(of, wanted) {
+            if is_wanted && !stands_beside()
+                || !is_wanted && self.carries(of, |types, of| types.now(of) == wanted)
+            {
                 match met.is_unsure {
                     true => unsure.push(node),
                     false => found.push(node),
@@ -464,25 +484,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         found.sort_unstable();
         self.found_at(code, &found);
-    }
-
-    /// Whether a value of this type has one of the other in a field, in a payload or in a collection.
-    fn carries(&mut self, of: Type, wanted: Type) -> bool {
-        let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some(of) = todo.pop() {
-            let held = match self.types.name(of) {
-                Some(Name::List | Name::Pool | Name::Events) => self.types.args(of).to_vec(),
-                Some(Name::Defined(number)) if met.insert(number) => {
-                    self.parts_of(of).unwrap_or_default()
-                }
-                _ => continue,
-            };
-            if held.iter().any(|&of| self.types.now(of) == wanted) {
-                return true;
-            }
-            todo.extend(held);
-        }
-        false
     }
 
     /// E-GPU-08 at a pool on the GPU whose elements have an `Id` in a field (GPU-33). No `fold` goes over such a
