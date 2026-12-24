@@ -127,6 +127,14 @@ Ein `every` gibt weiter, was sein Körper gibt:
 (append (every 2 (range 2)) [1])
 ```
 
+Einer falsch geschriebenen Form folgt er in die Teile, die der Prüfer an ihr noch ansieht ([[FIND-09]]):
+
+```fuga finding=E-FORM-02@2,E-SAMMLUNG-08@3
+(let [f (fn [xs] (append xs [1]))]
+  (if true
+    (f (range 2))))
+```
+
 Ein Operator, der sich selbst aufruft, gibt seine Folge weiter:
 
 ```fuga finding=E-SAMMLUNG-08@2
