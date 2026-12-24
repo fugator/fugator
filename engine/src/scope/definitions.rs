@@ -28,6 +28,8 @@ pub(super) enum Meaning {
     /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
     /// in it (INCR-20).
     Unbuilt,
+    /// A case of the second of two enums that have one name: only the first is built.
+    OfASecond,
     /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -101,6 +103,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
             };
+            if tree.is_a_branch(node) {
+                return None;
+            }
             Some((
                 node,
                 tree.leaf(head).and_then(Sort::of)?,
@@ -124,7 +129,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     .flat_map(|sign| &sign.types)
                     .any(|of| breaks(of))
                 {
-                    self.unstated(FAULT);
+                    self.unstated_at(node, FAULT);
                 }
                 self.definitions.signs.insert(node, written);
                 continue;
@@ -242,8 +247,17 @@ impl<'t, 'a> Walk<'t, 'a> {
             false => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
-        let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
+        let types: HashMap<usize, usize> =
+            types.filter_map(|(k, of)| Some((of.node?, k))).collect();
+        let mut of_a_second = Vec::new();
         for of in &self.definitions.all {
+            let is_on_the_top = of.node == of.top;
+            if of.sort == Sort::Enum && is_on_the_top && !types.contains_key(&of.node) {
+                let parts = self.tree.enum_parts(self.tree.children(of.node));
+                for (case, _) in parts.into_iter().flat_map(|parts| parts.parts) {
+                    of_a_second.extend(self.leaf(case));
+                }
+            }
             if of.sort != Sort::Record {
                 continue;
             }
@@ -257,6 +271,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (&name, &(of, number)) in &self.definitions.cases {
             let case = Some(number);
             let meaning = built(name, Builder { of, case });
+            meanings.entry(name).or_insert(meaning);
+        }
+        for name in of_a_second {
+            let meaning = match holes.contains(name) {
+                true => Meaning::Unbuilt,
+                false => Meaning::OfASecond,
+            };
             meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
@@ -457,7 +478,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_) | Meaning::Unbuilt) => {
+            Some(Meaning::Hole(_) | Meaning::Unbuilt | Meaning::OfASecond) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

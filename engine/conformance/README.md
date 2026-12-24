@@ -14,7 +14,8 @@ The comparison of the engine with the model ([ADR-0054](../../docs/decisions/ADR
   asks it. Where a finding lies in a module that `uses` reaches, `korpus.py` then counts it to the
   file it was reached from ([ADR-0075](../../docs/decisions/ADR-0075.md)); that is how the driver
   reports, not what the model says to the program, so the comparison takes the model's own answer.
-- `src/` is the program `conformance`: it runs the engine on every line and judges each answer.
+- `src/` is the program `conformance`: it runs the engine on every line, in each of the two ways in which
+  the CPU computes the texels of a raster ([../README.md](../README.md)), and judges each answer.
   `tests/` runs that program on answers made up there, to see that it fails where it has to.
 
 Nothing here says what a program gives: every value, finding and effect the engine must give
@@ -36,10 +37,12 @@ reject the copy.
   it still shows the difference, and why it is kept. They are compared in every run. What they give
   says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
   difference at a damaged copy, or at a program that the comparison does not hold, adds its smallest
-  program here.
+  program here. Others are kept because without them nothing noticed a fault that
+  [../mutation/](../mutation/README.md) built into the engine.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
-  it. At such a program nothing is compared, except that the engine must not panic. A failure
+  it. At such a program nothing is compared, except that the engine must not panic and that it says
+  the same with a device. A failure
   that is not in the list fails the comparison, and so does a line at which the model fails
   nowhere any more; it is struck when `../spec-commit` moves to a model that is repaired. A line
   names a place, not a cause: a second fault that fails in the same function with the same error
@@ -75,7 +78,7 @@ cores. `model.py CHECKOUT kept examples korpus damaged` leaves the small program
 look of less than a minute; the comparison with the model is only the one over all of them.
 `--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
 [../gpu/](../gpu/README.md) compares.
-`conformance` takes `--stops FILE` and `--crashes FILE` for other lists and `--report`, after which
+`conformance` takes `--stops FILE`, `--crashes FILE` and `--device FILE` for other lists and `--report`, after which
 it fails at nothing; `.github/workflows/engine.yml` uses `--report` for the run on `main` against
 the newest model.
 
@@ -128,6 +131,18 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
 | came to no end with a damaged copy | is not asked | allowed and counted |
 
+The engine computes a large raster in blocks and a small one without them, a long loop as a kernel and a
+short one round by round, and the programs here have small and short ones. So it answers each program twice:
+once without blocks and once with every raster in blocks, on two threads, and every loop as a kernel. What
+the table says of its answer holds for both, and where the two are not judged alike, that is a deviation, too.
+
+Every program with a `generate` or a `pool` in its text runs a second time, with a device that takes
+the steps of each kernel on the CPU (`src/device.rs`), and the engine must say the same as without it,
+whatever the model says to the program: what computes on the GPU means what it means on the CPU
+(GPU-16). It may stop there for a reason in `device.txt`, with the same findings. Anything else is a
+deviation, a panic too. What a GPU computes of the same kernels is compared in
+[../gpu/](../gpu/README.md).
+
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,
 and at every line of the list at which the engine stops nowhere, among all programs (sentence 7).
@@ -145,3 +160,14 @@ records #323
 A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no
 space. The list has no other lines, and no reason stands in it twice. Striking a line is class A, any other change class B
 (ADR-0060 sentences 3 and 4).
+
+## device.txt
+
+The reasons for which the engine stops only with a device, in the form of `stops.txt`, each with the
+issue that brings what is missing. `../README.md` says where that is ("Nothing falls back to the CPU in
+silence"), and names more reasons than this list: a line belongs here only once a program of the
+comparison needs it, and it fails the comparison where the engine stops for it nowhere. So a new program
+at which only a device stops fails first. If the README names the reason for what the program does, the
+line comes with the program; if not, it is a fault of the engine. The other way round, where a device
+computes what is too much for a tick on the CPU, there is nothing to compare: such a program does not
+belong here, or it asks for fewer texels.

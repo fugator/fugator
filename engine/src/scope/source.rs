@@ -1,20 +1,20 @@
-//! Controls, triggers and devices (`72-sources`): how their declarations are written, what
-//! `control` and `fired?` read, and what the checker finds on that without types.
+//! Controls and triggers (`72-sources`): how their declarations are written, what `control` and
+//! `fired?` read, and what the checker finds on that without types.
 //!
 //! The model is not determined at a declaration that is not written as its chapter says or that does not
-//! stand on the top level, and at the words of a Control that another package brings (box `library`); nor at
-//! the words of a device (box `sources`).
+//! stand on the top level, and at the words of a Control that another package brings (box `library`).
 
 use std::collections::HashMap;
 
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
 use crate::port::{How, Output, Owner, Read};
 use crate::read::Tree;
-use crate::source::{Control, DEVICES};
+use crate::source::Control;
 
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
 const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
@@ -24,9 +24,10 @@ const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
 const BUILT_IN_NAMES: &str = "NR-156";
 
-/// Whether a declaration with this head brings something that islands read.
+/// Whether a declaration with this head is one of the engine that brings something into the program or takes
+/// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger") || DEVICES.iter().any(|&(kind, _)| kind == head)
+    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -35,7 +36,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn source(&mut self, node: usize, head: &str, children: &[usize]) {
         // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it here.
         if self.definitions.meanings.contains_key(head) {
-            return self.unstated(part::FAULT);
+            return self.unstated_at(node, part::FAULT);
         }
         let Some(name) = children.get(1).and_then(|&k| self.name(k)) else {
             return;
@@ -67,14 +68,10 @@ impl<'a> Walk<'_, 'a> {
                 triggers.entry(name.to_string()).or_insert(index);
             }
             _ => {
-                let device = DEVICES.iter().find(|&&(kind, _)| kind == head);
-                let port = device.map_or("", |of| of.1);
-                self.out.outside.outputs.push(Output {
-                    events: true,
-                    ..Output::new(Owner::Device, port)
-                });
-                let devices = &mut self.out.outside.sources.devices;
-                devices.entry(name.to_string()).or_insert((port, index));
+                let pairs = self.tree.pairs(&children[2..]);
+                if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
+                    self.device(node, kind, name, &pairs);
+                }
             }
         }
     }
@@ -110,13 +107,17 @@ impl<'a> Walk<'_, 'a> {
     /// A declaration where the walk meets it: what stands in a Control is read on the top level.
     pub(super) fn source_form(&mut self, node: usize, children: &[usize], context: Context) {
         let tree = self.tree;
+        match tree.head(node) {
+            Some("Control" | "Trigger") => {}
+            Some("Venue") => return self.venue_form(node, children),
+            _ => return self.device_form(node, context),
+        }
         let controls = &self.out.outside.sources.controls;
         let control = controls.iter().position(|c| c.node == node);
         let name = children.get(1).and_then(|&k| self.name(k));
         let is_written = match tree.head(node) {
             Some("Control") => control.is_some(),
-            Some("Trigger") => name.is_some() && children.len() == 2,
-            _ => name.is_some(),
+            _ => name.is_some() && children.len() == 2,
         };
         let Some(name) = name.filter(|_| is_written) else {
             return self.hole(node, part::LIBRARY);
@@ -128,15 +129,12 @@ impl<'a> Walk<'_, 'a> {
             .push((node, name.to_string()));
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
-            if children.len() > 2 {
-                self.unstated(part::DEVICES);
-            }
             return self.out.order.push(node);
         };
         self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
         if !of.known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut read: Vec<usize> = Vec::new();
         let mut words = Vec::new();
@@ -171,15 +169,15 @@ impl<'a> Walk<'_, 'a> {
         let is_brought = self.may_be_brought(children[1]);
         let options = reader_options(self.tree, &pairs, &[":init", ":read"]);
         if options.unknown {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         match options.how {
             How::Latest => {}
             // PORT-41.
-            How::All => self.open(SIGNATURES),
-            How::Else(reason) => self.open(reason),
+            How::All => self.open_at(node, SIGNATURES),
+            How::Else(reason) => self.open_at(node, reason),
         }
-        self.beside_a_show(name);
+        self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let is_a_trigger = outside.sources.triggers.contains_key(name);
@@ -214,11 +212,11 @@ impl<'a> Walk<'_, 'a> {
 
     /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
     /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
-    pub(super) fn beside_a_show(&mut self, port: &str) {
+    pub(super) fn beside_a_show(&mut self, node: usize, port: &str) {
         let outside = &self.out.outside;
         let mut islands = outside.islands.iter();
         if islands.any(|island| island.name == "show") && outside.is_of_the_show(port) {
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
     }
 
@@ -272,8 +270,8 @@ impl<'a> Walk<'_, 'a> {
             let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
             unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
         };
-        if declared.any(has_the_name_of_an_island) {
-            self.open(BUILT_IN_NAMES);
+        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+            self.open_at(top, BUILT_IN_NAMES);
         }
         let sources = &self.out.outside.sources;
         if !self.tree.values().is_empty() {

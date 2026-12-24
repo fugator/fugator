@@ -29,14 +29,14 @@ impl Checker<'_, '_> {
         let gives = self.declared(&maker.declared());
         let whole = self.given(nodes);
         // Numbers it makes for each texel (LIB-59), ids it does not.
-        let is_lifted = matches!(maker, Maker::Random | Maker::Hash | Maker::HashFloat);
+        let is_lifted = !matches!(maker, Maker::NewId | Maker::IdOf | Maker::EventId);
         let args = match is_lifted {
             true => self.seen_as_texels(&whole),
             false => whole.clone(),
         };
         let on_a_hole = self.has_a_hole(&args);
         if maker == Maker::EventId && nodes.len() == 1 {
-            self.leave_open(EVENT_IDS);
+            self.leave_open_at(id, EVENT_IDS);
         }
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);

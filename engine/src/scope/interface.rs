@@ -92,6 +92,15 @@ struct Method {
     variables: Range<usize>,
 }
 
+impl Method {
+    /// The types of its parameters and of what it gives, where the type parameter of its interface is this type.
+    fn for_a_type(&self, of: &Declared) -> (Vec<Declared>, Declared) {
+        let parameter = self.variables.start;
+        let types = self.types.iter().map(|k| k.with(parameter, of));
+        (types.collect(), self.result.with(parameter, of))
+    }
+}
+
 /// A type variable of a signature (TYPE-08).
 #[derive(Debug)]
 pub(crate) struct Variable {
@@ -439,11 +448,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Meant::Hole => {}
             Meant::Derived => self.of_a_type("E-TYP-16", line),
             // What it says of the types that only the library knows, nobody knows (IFACE-07).
-            Meant::Library => self.open(LIBRARY),
+            Meant::Library => self.open_at(top, LIBRARY),
             Meant::Interface(interface) => {
                 // Which one a GPU body takes, no rule says.
                 if let Declared::Raster(Dimensions::Zero, _) = of {
-                    self.open(ON_THE_GPU);
+                    self.open_at(top, ON_THE_GPU);
                 }
                 let of_the_library = self.out.interfaces[interface].common;
                 second = self.out.interfaces[interface].instances.contains_key(&of)
@@ -453,7 +462,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.of_a_type("E-TYP-14", line);
                     // The model takes all that is no type for one.
                     if of == Declared::Untyped {
-                        self.unstated(part::FAULT);
+                        self.unstated_at(top, part::FAULT);
                     }
                 }
             }
@@ -488,6 +497,21 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.roles[method.node] = Role::Defop(index);
         }
         if let Some(interface) = interface {
+            // Two methods of one name are one that is defined twice (IFACE-10, DEFOP-11).
+            let methods = &self.out.interfaces[interface].methods;
+            let mut is_unlike = false;
+            for (number, method) in methods.iter().enumerate() {
+                let first = methods.iter().position(|of| of.called == method.called);
+                let Some(first) = first.filter(|&first| first < number) else {
+                    continue;
+                };
+                is_unlike |= method.for_a_type(&of) != methods[first].for_a_type(&of);
+                defined[number] = defined[first];
+            }
+            // Where they differ, the model takes the last one.
+            if is_unlike {
+                self.unstated_at(top, part::FAULT);
+            }
             if !is_whole || defined.contains(&None) {
                 self.of_a_type("E-TYP-16", line);
             }
@@ -520,16 +544,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ..Defop::new(written.node, params, types, Declared::Untyped)
             };
         };
-        let parameter = wanted.variables.start;
-        let types = wanted.types.iter().map(|of| of.with(parameter, instance));
+        let (types, result) = wanted.for_a_type(instance);
         Defop {
             variables: wanted.variables.clone(),
-            ..Defop::new(
-                written.node,
-                params,
-                types.collect(),
-                wanted.result.with(parameter, instance),
-            )
+            ..Defop::new(written.node, params, types, result)
         }
     }
 
@@ -601,7 +619,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.find_equalities();
         for (top, common, of) in again {
-            let code = match self.out.has(common, &of) {
+            let has_it = self.out.has(common, &of);
+            if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
+                self.open_at(top, LIBRARY);
+                continue;
+            }
+            let code = match has_it {
                 true => "E-TYP-14",
                 // IFACE-31.
                 false => "E-TYP-12",
@@ -612,15 +635,29 @@ impl<'t, 'a> Walk<'t, 'a> {
         for common in Common::ALL {
             let derived = &self.out.interfaces[self.out.common(common)].derived;
             for (of, top) in derived.clone() {
+                let is_open = |held| self.out.has(common, held) && self.out.holds_a_drawing(held);
+                let is_open = common == Common::Eq && self.out.types[of].held().any(is_open);
                 let lacks = |held: &&Declared| !self.out.has(common, held);
                 let held = self.out.types[of].held().filter(lacks);
                 let (rasters, others): (Vec<_>, Vec<_>) = held.partition(|held| {
                     matches!(held, Declared::Raster(_, texel)
                         if common == Common::Lerp && self.out.has(common, texel))
                 });
+                // Such a type is a type variable to the model, as in [`Self::derive`].
+                let is_small = |held: &&Declared| {
+                    matches!(held.innermost(), Declared::Named(of)
+                    if self.out.types[*of].begins_small())
+                };
+                let is_unsure = others.iter().any(is_small);
                 let (rasters, others) = (rasters.is_empty(), others.is_empty());
+                if is_unsure {
+                    self.unstated_at(top, part::FAULT);
+                }
+                if is_open {
+                    self.open_at(top, LIBRARY);
+                }
                 if !rasters {
-                    self.open(RASTERS_IN_FIELDS);
+                    self.open_at(top, RASTERS_IN_FIELDS);
                 }
                 if !others {
                     self.of_a_type("E-TYP-12", self.line(top));
@@ -643,7 +680,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return None;
         }
         let Some(common) = Common::named(name) else {
-            self.open(LIBRARY);
+            self.open_at(interface, LIBRARY);
             return None;
         };
         let number = self.out.common(common);
@@ -658,6 +695,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => return Some(common),
         };
         let is_an_enum = self.out.types[of].is_an_enum();
+        if self.out.types[of].begins_small() && !(is_an_enum && common == Common::Eq) {
+            // To the model a type with a small letter first (`E-NAME-04`) is a type variable, which has it.
+            self.unstated_at(top, part::FAULT);
+        }
         if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
             return Some(common);
         }
@@ -690,6 +731,21 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
+    /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
+    /// (IFACE-28).
+    pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let method = lerp.instances.get(of)?.first().copied().flatten()?;
+        Some(self.defops[method].node)
+    }
+
+    /// Whether the program has one.
+    pub(crate) fn has_an_own_lerp(&self) -> bool {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let methods = lerp.instances.values();
+        methods.flatten().any(Option::is_some)
+    }
+
     /// Whether the values of a type have what this interface of the library asks for: of themselves (IFACE-01,
     /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-38), by a `derive`, or by an instance. A hole has it, and
     /// so may what a form that is no `derive` names (FIND-15).
@@ -706,8 +762,11 @@ impl Scoped {
                 true
             }
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
-            (Common::Eq, Declared::List(of)) => self.has(common, of),
+            // An `Option` is an enum that holds it (LIB-44).
+            (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             (Common::Eq, Declared::Id) => true,
+            // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
+            (Common::Eq, Declared::Geometry(..)) => true,
             (
                 Common::Eq | Common::Hash,
                 Declared::Bool | Declared::Keyword | Declared::Vector(_),
@@ -721,12 +780,28 @@ impl Scoped {
                 | Declared::Duration,
             ) => true,
             (Common::Lerp, Declared::Float) => true,
-            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3"].contains(&of.name()),
+            (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
             _ => false,
         };
         is_there
             || interface.instances.contains_key(of)
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
+    }
+
+    /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
+    /// library says. A record has its own `derive`, and the question is asked there.
+    pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
+        let (mut todo, mut met) = (vec![of], HashSet::new());
+        while let Some(of) = todo.pop() {
+            match of.innermost() {
+                Declared::Geometry(..) => return true,
+                Declared::Named(of) if self.types[*of].is_an_enum() && met.insert(*of) => {
+                    todo.extend(self.types[*of].held());
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether a form that is no instance and no `derive` names this interface or this type, and no other
@@ -742,8 +817,10 @@ impl Scoped {
     pub(crate) fn written(&self, of: &Declared) -> String {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
+            Declared::Option(of) => format!("(Option {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
+            Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
@@ -762,9 +839,11 @@ impl Declared {
     pub(crate) fn holds(&self, variable: usize) -> bool {
         match self {
             Declared::Variable(v) => *v == variable,
-            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
-                of.holds(variable)
-            }
+            Declared::List(of)
+            | Declared::Option(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of)
+            | Declared::Geometry(_, of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -773,10 +852,10 @@ impl Declared {
         }
     }
 
-    /// What lies in a list of lists in the end; of another type, itself.
+    /// What lies in a list or an `Option` of others in the end; of another type, itself.
     pub(crate) fn innermost(&self) -> &Declared {
         let mut at = self;
-        while let Declared::List(of) = at {
+        while let Declared::List(of) | Declared::Option(of) = at {
             at = of;
         }
         at
@@ -787,9 +866,13 @@ impl Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
+            Declared::Option(value) => Declared::Option(Rc::new(value.with(variable, of))),
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
             Declared::Raster(raster, texel) => {
                 Declared::Raster(*raster, Rc::new(texel.with(variable, of)))
+            }
+            Declared::Geometry(kind, vertex) => {
+                Declared::Geometry(*kind, Rc::new(vertex.with(variable, of)))
             }
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));

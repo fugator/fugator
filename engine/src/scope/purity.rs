@@ -26,10 +26,13 @@ const MOST_FINDINGS: usize = 10_000;
 const INSTANCES: &str = "instances";
 
 /// The forms that read something of their surroundings (PORT-22, RAND-07).
-const READERS: [&str; 6] = ["port", "control", "stored", "fired?", "random", "new-id"];
+const READERS: [&str; 11] = [
+    "port", "control", "stored", "fired?", "random", "random2", "random3", "new-id", "ok?",
+    "ready?", "age",
+];
 
 /// The forms that act (PORT-22).
-const ACTS: [&str; 3] = ["send", "emit", "Save"];
+const ACTS: [&str; 4] = ["send", "output", "emit", "Save"];
 
 /// A place where a form has state, reads the bit of a context or names a `defop`, which may do both.
 #[derive(Clone, Copy)]
@@ -41,6 +44,8 @@ pub(super) struct Site {
     fns: Reach,
     /// Whether a `fn` is around.
     is_in_a_fn: bool,
+    /// Whether a branch or a step of a `sequence` is around.
+    pub(super) is_in_a_branch: bool,
 }
 
 /// How many of the start values, or of the `fn` and the `:key`, around a place hold what arises there.
@@ -99,6 +104,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 bit: fns,
             },
             is_in_a_fn: self.fns.len() > self.keys,
+            is_in_a_branch: context.is_in_a_branch,
         });
     }
 
@@ -322,9 +328,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (of, circle) in circles(&every).into_iter().enumerate() {
             self.out.defops[of].is_counted = circle.is_some();
         }
-        let mut defops = self.out.defops.iter().zip(calls);
-        if defops.any(|(of, calls)| of.stateful && calls > 1 && of.rests) {
-            self.open(INSTANCES);
+        let several = self.out.defops.iter().zip(calls);
+        let mut several = several.filter(|(of, calls)| of.stateful && *calls > 1);
+        if let Some(call) = several.find_map(|(of, _)| of.resting) {
+            self.open_at(call, INSTANCES);
         }
     }
 

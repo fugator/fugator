@@ -1,6 +1,7 @@
 # check and the self-test on Linux and Windows, with CPython 3.11, the oldest the tools support (#242),
 # once a week on main, Sunday 01:00 UTC, and by hand: Actions, all-platforms, Run workflow, on any branch;
-# spec.yml runs PyPy 3.11 and CPython 3.13. Until ADR-0101 it ran after every push to main that changed
+# spec.yml runs CPython 3.13 and, for the small programs, PyPy 3.11. Beside them the examples run under PyPy 3.11
+# on Windows, as they did on every pull request until ADR-0148. Until ADR-0101 it ran after every push to main that changed
 # model/ and held two runners for 3.5 to 6 hours each time; on 91d0ef9 Windows did not finish in 360 minutes. Until #213 it
 # also ran Python 3.10, from #213 to #242 only 3.13. Like spec.yml, the job may run up to 360 minutes
 # and only reports a time past its budget, here check and the self-test together, 60 and 45 minutes
@@ -34,7 +35,8 @@ jobs:
       LABEL: check and selftest (${{ matrix.os }}, ${{ matrix.python }})
       BUDGET: 105
     steps:
-      - name: Note when the job began
+      - &begin
+        name: Note when the job began
         run: echo "BEGAN=$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v7
@@ -42,7 +44,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - run: python model/spec.py check
       - run: python model/selftest.py
-      - name: Report the time
+      - &report
+        name: Report the time
         if: ${{ !cancelled() }}
         run: |
           minutes=$(( ($(date +%s) - ${BEGAN:?}) / 60 ))
@@ -50,3 +53,20 @@ jobs:
           if [ "$minutes" -gt "$BUDGET" ]; then
             echo "::warning title=Time budget::$LABEL ran $minutes minutes, its budget is $BUDGET. Only reported: the result stays as it is."
           fi
+
+  # Every example under PyPy (ADR-0148): it traces every line and never gets warm, so the time varies much, from
+  # 10 to 98 minutes on Windows on 2026-12-23.
+  examples-pypy:
+    runs-on: windows-latest
+    timeout-minutes: 360
+    env:
+      LABEL: check --no-drivers (windows-latest, pypy3.11)
+      BUDGET: 105
+    steps:
+      - *begin
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: pypy3.11
+      - run: python model/spec.py check --no-drivers
+      - *report

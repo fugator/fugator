@@ -11,7 +11,10 @@ impl<'a> Walk<'_, 'a> {
     /// value to, or a field path that begins with it.
     pub(super) fn given_name(&mut self, node: usize, name: &'a str) {
         let Some(moment) = Moment::of(name) else {
-            return self.unknown_name(node, name);
+            if !self.is_constant(node, name) {
+                self.unknown_name(node, name);
+            }
+            return;
         };
         self.out.roles[node] = Role::Moment(moment);
         self.out.order.push(node);
@@ -49,8 +52,8 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: the `every-when` around each node.
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
-    // weight an element of a `retain` loses (FADE-31, FADE-44), and so does a waiting step of a `sequence`
-    // (STEP-08).
+    // weight an element of a `retain` loses (FADE-31, FADE-44), what an operator with state counts
+    // (ISLAND-35), and how long a waiting step of a `sequence` waits (STEP-08).
     let rests_on_it = |role: &Role| {
         matches!(
             role,
@@ -61,7 +64,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
                     of: Operation::Retain,
                     ..
                 }
-        )
+        ) || matches!(role, Role::Stateful { of, .. } if of.rests_on_the_tick())
     };
     if scoped.roles.iter().any(rests_on_it) {
         scoped.slower = slower(tree, scoped);

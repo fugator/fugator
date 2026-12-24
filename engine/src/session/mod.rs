@@ -22,15 +22,16 @@ use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
-use crate::kernel::Device;
+use crate::kernel::By;
+use crate::light::Lights;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
-use crate::source::{Happens, Show};
+use crate::source::{Halt, Happens, Show};
 use crate::{Input, Recording, Tick};
 
-pub(crate) use live::play;
+pub(crate) use live::{Judged, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -99,6 +100,7 @@ struct Session {
     running: Vec<Running>,
     show: Show,
     post: Post,
+    lights: Lights,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
@@ -111,11 +113,13 @@ pub(crate) fn run(
     stages: &[Stage],
     recording: &Recording,
     script: Vec<Happens>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
-) -> Result<(), &'static str> {
+) -> Result<(), Halt> {
     let mut version = &versions[0];
-    let mut session = Session::begin(version, 0, 0, script, !stages.is_empty())?;
+    let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
+    let show = &mut session.show;
+    show.follow(script, &version.scoped, &version.checked)?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
     let mut wanted = 0;
@@ -142,7 +146,7 @@ pub(crate) fn run(
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(version, now, &mut ticks, device.as_deref_mut())?;
+            session.compute(version, now, &mut ticks, by.again())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget(None);
@@ -162,7 +166,6 @@ impl Session {
         version: &Version<'_>,
         number: u32,
         now: i128,
-        script: Vec<Happens>,
         keeps: bool,
     ) -> Result<Self, &'static str> {
         let Version {
@@ -205,8 +208,9 @@ impl Session {
         Ok(Session {
             number,
             running,
-            show: Show::begin(tree, scoped, checked, script, now)?,
-            post: Post::new(tree, scoped)?,
+            show: Show::begin(tree, scoped, checked, now)?,
+            post: Post::new(tree, scoped, now)?,
+            lights: Lights::default(),
             gone: HashSet::new(),
         })
     }
@@ -240,13 +244,14 @@ impl Session {
         version: &Version<'_>,
         now: i128,
         ticks: &mut Vec<Tick>,
-        mut device: Option<&mut (dyn Device + 'static)>,
-    ) -> Result<(), &'static str> {
+        mut by: By<'_>,
+    ) -> Result<(), Halt> {
         let Session {
             number,
             running,
             show,
             post,
+            lights,
             ..
         } = self;
         if show.begins() == now {
@@ -254,7 +259,8 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
+                let out = (&mut *post, &mut *lights);
+                let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -281,7 +287,7 @@ impl Session {
     /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28).
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
-        let mut session = Session::begin(version, self.number + 1, now, Vec::new(), true)?;
+        let mut session = Session::begin(version, self.number + 1, now, true)?;
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
@@ -310,8 +316,8 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    post: &mut Post,
-    device: Option<&mut (dyn Device + 'static)>,
+    (post, lights): (&mut Post, &mut Lights),
+    by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -332,20 +338,26 @@ fn turn(
         longest: island.longest,
         elements: &checked.elements,
         post,
-        device,
+        by,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let outside = &scoped.outside;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
+                // PORT-45.
+                if let Some(sink) = outside.outputs[output].to {
+                    lights.give((sent, leaves), outside, sink, &effect.value);
+                }
             }
+            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
             Goal::Stored(stored) => {
-                let stored = &scoped.outside.stored.all[stored];
+                let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }

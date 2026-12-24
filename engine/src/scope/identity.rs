@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use super::matching::name_of_a_pattern;
-use super::{CORE_FORMS, Role, Scoped, Walk};
+use super::{CORE_FORMS, Role, Says, Scoped, Walk};
 use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
@@ -37,9 +37,20 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     if !scoped.roles.iter().any(placed) {
         return;
     }
+    let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
+    scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
     without_a_salt(tree, scoped);
-    without_a_place(tree, scoped);
+    let of_rasters = |role: &Role| match role {
+        Role::Generate { delegate, .. } => Some(*delegate),
+        _ => None,
+    };
+    without_a_place(tree, scoped, &of_rasters);
+    let of_drawings = |role: &Role| match role {
+        Role::Draw(drawing) => drawing.option(Says::Fragment),
+        _ => None,
+    };
+    without_a_place(tree, scoped, &of_drawings);
 }
 
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
@@ -130,7 +141,7 @@ fn sites(
             at[expression] = Some(way(Some(here), case.into()));
         }
         let kind = match scoped.roles[id] {
-            Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker),
+            Role::Make(maker) if maker.reads_its_place() => Kind::Maker(maker.numbered_with()),
             Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => Kind::Defop(defop),
             _ => continue,
         };
@@ -211,9 +222,13 @@ enum Reads {
     Unknown,
 }
 
-/// RAND-08: a `random` in the delegate of a `generate`, no salt of which reads the place of the texel, gives
-/// each texel the same number.
-fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
+/// RAND-08, DRAW-71: a `random` in the delegate of a `generate`, or in a `:fragment`, no salt of which reads the
+/// first parameter, gives each texel the same number.
+fn without_a_place(
+    tree: &Tree<'_>,
+    scoped: &mut Scoped,
+    delegate_of: &dyn Fn(&Role) -> Option<usize>,
+) {
     if !scoped.roles.iter().any(is_random) {
         return;
     }
@@ -222,7 +237,7 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
     uses.sort_unstable();
     let (mut found, mut is_beyond) = (Vec::new(), false);
     for role in &scoped.roles {
-        let Role::Generate { delegate, .. } = *role else {
+        let Some(delegate) = delegate_of(role) else {
             continue;
         };
         let written = match scoped.roles[delegate] {
@@ -231,10 +246,10 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
         };
         let Role::Fn { .. } = scoped.roles[written] else {
             // The model follows no more than one name to the `fn`, the rule each.
-            let mut inside = scoped.delegates.iter().map(|&of| of..scoped.ends[of]);
-            let is_random = |node: usize| is_random(&scoped.roles[node]);
+            let behind = scoped.behind_names(written);
+            let mut inside = behind..scoped.ends[behind];
             is_beyond |= matches!(scoped.roles[written], Role::Name(_))
-                && inside.any(|mut of| of.any(is_random));
+                && inside.any(|node| is_random(&scoped.roles[node]));
             continue;
         };
         for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
@@ -243,6 +258,19 @@ fn without_a_place(tree: &Tree<'_>, scoped: &mut Scoped) {
                 .map(|&salt| reads_the_first(scoped, &uses, salt, written))
                 .collect();
             if reads.contains(&Reads::Yes) {
+                // Of a chain the model asks only the stage before this one, without what a chain writes into that,
+                // against DEFOP-31.
+                let before = tree.value_of_a_stage(node);
+                let handed = before.and_then(|before| tree.value_of_a_stage(before));
+                is_beyond |= handed.is_some_and(|handed| {
+                    let before = before.expect("the stage that it is handed to");
+                    let salts = tree.children(node)[1..]
+                        .iter()
+                        .filter(|&&salt| salt != before);
+                    let parts = tree.children(before).iter().filter(|&&part| part != handed);
+                    let mut asked = salts.chain(parts);
+                    asked.all(|&part| reads_the_first(scoped, &uses, part, written) != Reads::Yes)
+                });
                 continue;
             }
             found.push((node, reads.contains(&Reads::Unknown)));

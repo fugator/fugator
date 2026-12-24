@@ -3,6 +3,7 @@
 
 use super::{Role, Scoped, Target, Walk, What};
 use crate::read::Tree;
+use crate::stateful::Stateful;
 
 /// How many nodes the walks visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 23;
@@ -102,7 +103,7 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
                 }
             }
             _ => match tree.head(node) {
-                Some("count" | "control") | None => {}
+                Some("count" | "control" | "gather") | None => {}
                 Some("if") => {
                     for &branch in children.get(2..).unwrap_or(&[]) {
                         leads[branch].push((node, true));
@@ -147,12 +148,12 @@ impl Scoped {
 impl Walk<'_, '_> {
     /// The findings where events stand and none may: at a `prev` that would carry them into a later tick
     /// (PREV-13), where a sequence would hold them that long (STEP-46), and at an `every-when` in whose body
-    /// the tick reads them (EVERY-11). Whether the text leaves open that such a body does.
+    /// the tick reads them (EVERY-11). The first one of which the text leaves open whether its body does, too.
     pub(super) fn events_elsewhere(
         &self,
         paths: &mut Paths<'_>,
         found: &mut Vec<(&'static str, usize)>,
-    ) -> bool {
+    ) -> Option<usize> {
         let (tree, scoped) = (self.tree, &self.out);
         let roles = || scoped.roles.iter().enumerate();
         // `(fired? t)` reads the events of a trigger (SRC-20).
@@ -161,7 +162,7 @@ impl Walk<'_, '_> {
             .map(|(node, _)| node)
             .collect();
         if fired.is_empty() && !scoped.outside.reads.iter().any(|read| read.seen) {
-            return false;
+            return None;
         }
         let shown = shown(tree, scoped);
         for (node, role) in roles() {
@@ -190,6 +191,14 @@ impl Walk<'_, '_> {
                 found.extend(held.map(|expression| ("E-ZUSTAND-01", expression)));
             }
         }
+        // STATE-29: these keep a value like a `prev`.
+        for (node, role) in roles() {
+            let keeps = role.stateful().is_some_and(Stateful::keeps_any_value);
+            let over = tree.children(node).get(1).filter(|_| keeps);
+            if over.is_some_and(|&of| shown[of] == Shown::Events) {
+                found.push(("E-ZUSTAND-01", node));
+            }
+        }
         // Each `port` and each name, also at the head of a call.
         let ports = scoped.outside.reads.iter().filter(|read| !read.is_input);
         let ports = ports.map(|read| (read.node, shown[read.node]));
@@ -213,9 +222,9 @@ impl Walk<'_, '_> {
             .chain(fired.iter().map(|&node| (node, Shown::Events)))
             .collect();
         if !read.iter().any(|&(_, shown)| shown == Shown::Events) {
-            return false;
+            return None;
         }
-        let mut is_open = false;
+        let mut unclear = None;
         for (node, role) in roles() {
             let Role::EveryWhen { body, .. } = role else {
                 continue;
@@ -224,10 +233,10 @@ impl Walk<'_, '_> {
             let there = read.iter().filter(|(node, _)| inside[*node]);
             match there.map(|&(_, shown)| shown).max() {
                 Some(Shown::Events) => found.push(("E-TAKT-01", node)),
-                Some(Shown::Unsaid) => is_open = true,
+                Some(Shown::Unsaid) => _ = unclear.get_or_insert(node),
                 _ => {}
             }
         }
-        is_open
+        unclear
     }
 }

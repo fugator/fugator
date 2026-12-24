@@ -21,7 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped};
 
 /// How often the checker looks for the types of the outputs of `main`: one of them can have the type
 /// of what `main` reads from another.
@@ -211,6 +211,7 @@ impl Checker<'_, '_> {
         self.on_the_gpu(&following);
         self.over_rasters();
         self.without_a_binder();
+        self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
     }
@@ -289,6 +290,23 @@ impl Checker<'_, '_> {
         instances.collect()
     }
 
+    /// The types of what is mixed ([`Typed::mixed`]).
+    fn mixed_types(&self) -> HashMap<usize, Declared> {
+        if !self.scoped.has_an_own_lerp() {
+            return HashMap::new();
+        }
+        let mixes = |node: usize| {
+            matches!(
+                self.scoped.roles[node],
+                Role::Operator(_) | Role::Fade { .. } | Role::Stateful { .. }
+            )
+        };
+        let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
+        let mixed =
+            mixed.filter_map(|(&node, &of)| self.types.written(of).map(|written| (node, written)));
+        mixed.collect()
+    }
+
     /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
     fn values_on_the_gpu(&mut self) -> HashMap<usize, Declared> {
         let last = self.scoped.main(self.tree).last().copied();
@@ -307,26 +325,56 @@ impl Checker<'_, '_> {
         there
     }
 
+    /// The type of each expression that is a value on the GPU or can be one ([`Typed::gpu_values`]).
+    fn gpu_values(&self) -> HashMap<usize, Declared> {
+        let nodes = 0..self.scoped.roles.len();
+        let values = nodes.filter_map(|id| {
+            let of = self.typ(id);
+            let can_be_one = matches!(
+                self.types.name(of),
+                Some(Name::Raster(Dimensions::Zero) | Name::Rigid(_))
+            );
+            let of = self.types.written(of).filter(|_| can_be_one)?;
+            Some((id, of))
+        });
+        values.collect()
+    }
+
+    /// What stands in a `fill` ([`Typed::filled`]).
+    fn filled(&self) -> HashSet<usize> {
+        let parts = self.scoped.roles.iter().filter_map(|role| match *role {
+            Role::Fill { size, value } => Some([size, value]),
+            _ => None,
+        });
+        let parts = parts.flatten();
+        parts
+            .flat_map(|part| part..self.scoped.ends[part])
+            .collect()
+    }
+
     /// The types of what kernels can get from outside ([`Typed::outside`]).
     fn types_outside(&self) -> HashMap<usize, FromOutside> {
         let mut types = HashMap::new();
-        if self.places.bodies.is_empty() {
+        // A long loop outside a GPU body can be a kernel, too.
+        let loops = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Operation { of, args, .. } if !of.delegates().is_empty() => Some(args),
+            _ => None,
+        });
+        let loops: Vec<usize> = loops.flatten().copied().collect();
+        if self.places.bodies.is_empty() && loops.is_empty() {
             return types;
         }
         let bindings = self.scoped.bindings.iter();
         let named = bindings.map(|binding| binding.expression);
-        let is_a_read = |role: &Role| matches!(role, Role::Read(_));
-        let cells = self
-            .scoped
-            .all(|role| matches!(role, Role::Prev { .. }) || is_a_read(role));
-        for node in named.chain(cells) {
+        let cells = |role: &Role| matches!(role, Role::Prev { .. } | Role::Read(_));
+        let cells = self.scoped.all(cells);
+        for node in named.chain(cells).chain(loops) {
             let of = self.types.off_the_gpu(self.typ(node));
             let held = match self.types.name(of) {
                 Some(Name::List | Name::Pool) => self.types.args(of)[0],
-                Some(Name::Defined(_)) => of,
                 // What stands for a value that is not there needs its type.
-                Some(_) if is_a_read(&self.scoped.roles[node]) => of,
-                _ => continue,
+                Some(_) => of,
+                None => continue,
             };
             let is_a_list = self.types.is_collection(of);
             let of = match self.types.vector(held).filter(|_| is_a_list) {
@@ -337,6 +385,16 @@ impl Checker<'_, '_> {
                 }),
             };
             types.extend(of.map(|of| (node, of)));
+        }
+        // That of a parameter of a definition stands in its signature.
+        for of in &self.scoped.defops {
+            for (&param, declared) in of.params.iter().zip(&of.types) {
+                let of = match declared {
+                    Declared::Raster(Dimensions::Zero, of) => of,
+                    of => of,
+                };
+                types.insert(param, FromOutside::Of(of.clone()));
+            }
         }
         types
     }
@@ -358,16 +416,22 @@ impl Checker<'_, '_> {
             findings: self.findings(),
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
+            place: self.place,
             typed: Typed {
                 floats: self.floats(),
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
+                mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
+                functions: self.functions_of_controls(),
+                gpu_values: self.gpu_values(),
+                filled: self.filled(),
                 outside: self.types_outside(),
+                drawn: self.kinds_drawn(),
             },
             elements: outputs.iter().map(element).collect(),
             held,

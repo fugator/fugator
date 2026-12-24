@@ -7,10 +7,14 @@ use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
 use super::defop::Defop;
+use super::matching::{branches_of_a_match, fading_of};
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::read::{Bracket, Item, Tree};
+use crate::stateful::Stateful;
+use crate::text::goes_over_a_text;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -150,9 +154,21 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection or the texels of a raster.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
-    head == "generate" || is_of_collections(head)
+    matches!(
+        head,
+        "generate" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+    ) || is_over_a_collection(head)
+        || goes_over_a_text(head)
+        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+}
+
+/// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
+fn is_over_a_collection(head: &str) -> bool {
+    is_of_collections(head)
+        || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
+        || Stateful::of(head).is_some_and(Stateful::compares_lists)
 }
 
 /// What is still to be looked at.
@@ -286,6 +302,8 @@ impl<'x, 'a> Small<'x, 'a> {
     fn parts_of(&self, id: usize) -> Option<Vec<usize>> {
         let (mut parts, branches) = match &self.out.roles[id] {
             Role::Fn { .. } => return Some(Vec::new()),
+            // The same where the checker does not look.
+            Role::Apart(_) | Role::Other => return self.parts_by_the_text(id),
             Role::Match { value, branches } => (vec![*value], branches),
             Role::Fade {
                 value,
@@ -299,6 +317,26 @@ impl<'x, 'a> Small<'x, 'a> {
         Some(parts)
     }
 
+    /// The same by the text alone. What is not written as a `match` or an `xfade` has no branches: all that stands
+    /// in it is read like everything else.
+    fn parts_by_the_text(&self, id: usize) -> Option<Vec<usize>> {
+        let (mut parts, branches) = match self.tree.head(id)? {
+            "fn" => return Some(Vec::new()),
+            "match" => {
+                let branches = branches_of_a_match(self.tree, id)?;
+                (vec![self.tree.children(id)[1]], branches)
+            }
+            "xfade" => {
+                let fading = fading_of(self.tree, id)?;
+                let parts = [fading.value].into_iter().chain(fading.time).collect();
+                (parts, fading.branches)
+            }
+            _ => return None,
+        };
+        parts.extend(branches.iter().map(|&k| self.tree.children(k)[1]));
+        Some(parts)
+    }
+
     /// What this node adds itself to what computes there.
     fn size_of(&self, id: usize) -> Result<Size<'x>, &'static str> {
         if self.is_a_loop(id) {
@@ -306,7 +344,11 @@ impl<'x, 'a> Small<'x, 'a> {
             return Ok(computed.map_or(Size::NotSmall, Size::OfThese));
         }
         let function = match &self.out.roles[id] {
-            Role::Hole { .. } if self.is_of_an_unread(id) => id,
+            // Where it is only named, nothing computes (INCR-20).
+            Role::Hole { .. } if self.is_of_an_unread(id) => match self.tree.leaf(id) {
+                Some(_) => return Ok(Size::Small),
+                None => id,
+            },
             Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
@@ -355,9 +397,9 @@ impl<'x, 'a> Small<'x, 'a> {
             && !self.out.is_like_a_hole(self.tree, name)
     }
 
-    /// What the `defop` whose name stands here, one with such an option, computes: it is not small where it comes
-    /// back to itself (INCR-18), by the names in the text of it and of those that it names. Whether what it calls
-    /// is small, nobody knows.
+    /// What the `defop` whose name stands here, one with such an option, computes in a call. Whether what it calls is
+    /// small, nobody knows; one that comes back to itself, by the names in the text of it and of those that it names,
+    /// is not small (INCR-18).
     fn size_of_an_unread(&self, id: usize) -> Result<Size<'x>, &'static str> {
         let tree = self.tree;
         let defops = tree.tops().iter().copied();
@@ -371,20 +413,21 @@ impl<'x, 'a> Small<'x, 'a> {
             defops.map(|defop| (name(defop), defop)).collect();
         let first = defops.get(&tree.leaf(id).or(tree.head(id)));
         let (mut todo, mut seen) = (Vec::from_iter(first), HashSet::new());
+        let mut is_a_circle = false;
         while let Some(&defop) = todo.pop() {
             for id in tree.children(defop)[1] + 1..self.out.ends[defop] {
                 let next = tree.leaf(id).and_then(|word| defops.get(&Some(word)));
-                if next.is_some() && next == first {
-                    return Ok(Size::NotSmall);
-                }
+                is_a_circle |= next.is_some() && next == first;
                 todo.extend(next.filter(|&next| seen.insert(next)));
             }
         }
-        let is_a_call = |&&node: &&usize| self.calls_by_a_name(node);
         let body = first.map(|&defop| tree.children(defop).get(5..).unwrap_or_default());
-        match body.unwrap_or_default().iter().find(is_a_call) {
-            Some(_) => Err(part::LIBRARY),
-            None => Ok(Size::Small),
+        let mut body = body.unwrap_or_default().iter();
+        match (body.any(|&node| self.calls_by_a_name(node)), is_a_circle) {
+            (true, _) => Err(part::LIBRARY),
+            // The model sees no circle through a `fn` or a name alone.
+            (false, true) => Err(part::FAULT),
+            (false, false) => Ok(Size::Small),
         }
     }
 
@@ -393,21 +436,13 @@ impl<'x, 'a> Small<'x, 'a> {
     fn calls_by_a_name(&self, node: usize) -> bool {
         let mut todo = vec![node];
         while let Some(node) = todo.pop() {
-            let children = self.tree.children(node);
             let head = self.tree.head(node);
-            if head == Some("fn") {
-                continue;
-            }
-            if head.is_some_and(|head| !is_of_an_expression(head)) {
+            if head.is_some_and(|head| head != "fn" && !is_of_an_expression(head)) {
                 return true;
             }
-            let has_patterns = matches!(head, Some("match" | "xfade"));
-            for &child in children {
-                let branch = self.tree.call_of(child).filter(|_| has_patterns);
-                match branch.filter(|_| Some(&child) != children.get(1)) {
-                    Some(branch) => todo.extend(branch.iter().skip(1)),
-                    None => todo.push(child),
-                }
+            match self.parts_by_the_text(node) {
+                Some(parts) => todo.extend(parts),
+                None => todo.extend(self.tree.children(node)),
             }
         }
         false
@@ -428,13 +463,37 @@ impl<'x, 'a> Small<'x, 'a> {
         }
     }
 
-    /// Whether a node is a list, or goes over a collection or the texels of a raster (INCR-17).
+    /// Whether a node is a list, or goes over a collection, the texels of a raster or a text (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(role, Role::Generate { .. })
+            || matches!(
+                role,
+                Role::Generate { .. } | Role::Text(_) | Role::Format(_)
+            )
+            || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
+    }
+
+    /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
+    /// `for-each`, whose body is none, a `generate`, a form that draws, or one over a text.
+    pub(super) fn runs_a_function(&self, id: usize) -> bool {
+        let is_one = match &self.out.roles[id] {
+            Role::ForEach { .. }
+            | Role::Generate { .. }
+            | Role::Geometry { .. }
+            | Role::FitCurve { .. }
+            | Role::Draw(_)
+            | Role::Text(_)
+            | Role::Format(_) => false,
+            Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
+            role => match role.stateful() {
+                Some(of) => of.compares_lists(),
+                None => self.is_a_loop(id),
+            },
+        };
+        is_one && self.tree.call_of(id).is_some()
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
@@ -589,11 +648,7 @@ impl<'x, 'a> Small<'x, 'a> {
                         Item::Seq { bracket: Bracket::Round, children } if children[0] == place
                     )
                 });
-                let is_given_to_one = holder.is_some_and(|holder| match self.out.roles[holder] {
-                    Role::Operation { .. } | Role::Pool { .. } => true,
-                    Role::Miscalled { .. } => self.tree.head(holder).is_some_and(is_of_collections),
-                    _ => false,
-                });
+                let is_given_to_one = holder.is_some_and(|holder| self.runs_a_function(holder));
                 match (is_the_head, is_given_to_one) {
                     (true, _) => called.push(place),
                     (false, true) => {}

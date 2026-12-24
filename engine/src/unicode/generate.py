@@ -3,21 +3,23 @@
     python engine/src/unicode/generate.py UCD > engine/src/unicode/table.rs
 
 UCD is a folder with the files of one version as Unicode gives them out, for 18.0.0 those of
-https://www.unicode.org/Public/18.0.0/ucd/: DerivedAge.txt, extracted/DerivedGeneralCategory.txt and
-extracted/DerivedNumericType.txt. To take a newer version, run this again and look at what changed.
+https://www.unicode.org/Public/18.0.0/ucd/: DerivedAge.txt, extracted/DerivedGeneralCategory.txt,
+extracted/DerivedNumericType.txt and auxiliary/GraphemeBreakProperty.txt. To take a newer version, run
+this again and look at what changed.
 """
 import hashlib
 import pathlib
 import re
 import sys
 
-FILES = ('DerivedAge.txt', 'extracted/DerivedGeneralCategory.txt', 'extracted/DerivedNumericType.txt')
+FILES = ('DerivedAge.txt', 'extracted/DerivedGeneralCategory.txt', 'extracted/DerivedNumericType.txt',
+         'auxiliary/GraphemeBreakProperty.txt')
 MODEL = (14, 0)                 # the Unicode of Python 3.11, the oldest that runs the model (AGENTS.md, "Checks")
 CODE_POINTS = range(0x110000)
 WIDTH = 99                      # of a line, as cargo fmt breaks it
 
 HEAD = '''\
-//! Two tables of the Unicode Character Database, version {version}, made by `generate.py`; not edited.
+//! Three tables of the Unicode Character Database, version {version}, made by `generate.py`; not edited.
 //!
 //! Each number says how many characters follow, from U+0000 on: first some that are not in the
 //! table, then some that are, and so on in turn. What follows the last number is in the table where
@@ -34,6 +36,9 @@ DIGITS = '''
 UNSURE = '''
 /// The characters beyond ASCII that Unicode {model} does not know, or that are no more than a space,
 /// a control, a format character or one for private use.
+'''
+EXTEND = '''
+/// The characters whose Grapheme_Cluster_Break is Extend: they belong to what stands before them.
 '''
 
 
@@ -69,14 +74,15 @@ def main(folder):
     versions = {re.match(r'# \w+-([\d.]+)\.txt\n', text).group(1) for text in texts}
     if len(versions) != 1:
         sys.exit(f'files of several versions: {sorted(versions)}')
-    age, category, numeric = map(values, texts)
+    age, category, numeric, cluster = map(values, texts)
     digits = {c for c, value in numeric.items() if value in ('Decimal', 'Digit')}
     known = {c for c, value in age.items() if tuple(map(int, value.split('.'))) <= MODEL}
     unsure = {c for c in CODE_POINTS if c > 0x7F and (c not in known or category.get(c, 'Cn')[0] in 'CZ')}
+    extend = {c for c, value in cluster.items() if value == 'Extend'}
     sources = '\n'.join(f'//! - `{name}`\n//!   {hashlib.sha256(d).hexdigest()}' for name, d in zip(FILES, data))
     model = '.'.join(map(str, MODEL))
     return (HEAD.format(version=versions.pop(), sources=sources) + table('DIGITS', DIGITS, digits)
-            + table('UNSURE', UNSURE.format(model=model), unsure))
+            + table('UNSURE', UNSURE.format(model=model), unsure) + table('EXTEND', EXTEND, extend))
 
 
 if __name__ == '__main__':

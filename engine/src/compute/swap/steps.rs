@@ -115,10 +115,19 @@ fn all_before(
         nodes.sort_by_key(|&node| tree.nodes()[node].range().start);
     }
     let mut before = HashMap::new();
-    let mut all = 0;
+    let (mut all, mut inside) = (0, 0..0);
     for node in nodes {
         before.insert(node, all);
-        let word = tree.leaf(node).map(|_| version.code.whole[node]);
+        if inside.contains(&node) {
+            continue;
+        }
+        // Where an `is` is the `match` that it stands for, both are one thing there (LIB-56).
+        let is_one =
+            version.is_as_a_match && version.side.asked(node).is_some_and(|of| of.is_an_is());
+        if is_one {
+            inside = node..version.side.scoped.ends[node];
+        }
+        let word = (is_one || tree.leaf(node).is_some()).then(|| version.code.whole[node]);
         let next = numbers.len() + 1;
         let one = (all, deep[&node], word, tree.bracket(node));
         all = *numbers.entry(one).or_insert(next);

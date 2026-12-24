@@ -332,6 +332,8 @@ impl Alike<'_, '_> {
                 let mut todo = vec![(*first.entry(form.masked).or_insert(here), here)];
                 while let Some((a, b)) = todo.pop() {
                     // The `n` of an `every` stands for the `pulse-every` that counts to it.
+                    // Where an `is` has its case, the `match` it stands for has the branch that gives `true`, so
+                    // only these `true` come together, and they are alike.
                     let is_a_leaf = |(side, node): (usize, usize)| trees[side].leaf(node).is_some();
                     let counted =
                         |(side, node): (usize, usize)| (side, trees[side].children(node)[1]);

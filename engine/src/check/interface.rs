@@ -4,8 +4,8 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
-use crate::part::{FAULT, INTERFACES, LIBRARY};
-use crate::scope::{Common, Declared, Dimensions, Parts, Role};
+use crate::part::{FAULT, LIBRARY};
+use crate::scope::{Common, Declared, Dimensions, Role};
 use std::rc::Rc;
 
 impl Checker<'_, '_> {
@@ -32,7 +32,7 @@ impl Checker<'_, '_> {
             return self.report("E-FUNKTION-04", line);
         }
         if !self.has(Common::Eq, of, node) {
-            self.report("E-TYP-12", line);
+            self.unfit(of, "E-TYP-12", line);
         }
     }
 
@@ -40,20 +40,44 @@ impl Checker<'_, '_> {
     /// the `:where` of its definition names it; where it does not, the finding is there (IFACE-15, IFACE-16),
     /// and nothing more is wrong here.
     pub(super) fn has(&mut self, interface: Common, of: Type, node: usize) -> bool {
+        let is_known = interface == Common::Eq && self.is_an_enum(of);
+        if !is_known && self.is_named_like_a_variable(of, node) {
+            return true;
+        }
         let has_it = self.has_inside(interface, of);
-        if has_it {
-            if interface != Common::Lerp {
-                self.interfaces_met.push(Met {
-                    node,
-                    of,
-                    is_unsure: false,
-                });
-            }
-            if !self.is_computed(interface, of) {
-                self.leave_open(INTERFACES);
-            }
+        if !has_it && !is_known && self.is_a_list_of_such(of) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        if has_it && interface != Common::Lerp {
+            self.interfaces_met.push(Met {
+                interface,
+                node,
+                of,
+                is_unsure: false,
+            });
         }
         has_it
+    }
+
+    /// Whether it is a type that the program defines with a small letter first (`E-NAME-04`). To the model that is a
+    /// type variable (TYPE-08), which has each interface: no rule says whether more is wrong. In a `defop` it
+    /// finds that the `:where` lacks it, against IFACE-03.
+    fn is_named_like_a_variable(&mut self, of: Type, node: usize) -> bool {
+        let is_one = matches!(self.types.name(of), Some(Name::Defined(of))
+            if self.scoped.types[of].begins_small());
+        if is_one && self.scoped.defop_around(node).is_some() {
+            self.unstated.get_or_insert(FAULT);
+        }
+        is_one
+    }
+
+    /// Whether it is a list or an `Option`, also one of others, that holds values of such a type.
+    fn is_a_list_of_such(&self, mut of: Type) -> bool {
+        while let Some(Name::List | Name::Option) = self.types.name(of) {
+            of = self.types.args(of)[0];
+        }
+        matches!(self.types.name(of), Some(Name::Defined(of))
+            if self.scoped.types[of].begins_small())
     }
 
     fn has_inside(&mut self, interface: Common, of: Type) -> bool {
@@ -72,14 +96,26 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
-            // DATA-38.
-            (Some(Name::List), written) if interface == Common::Eq => {
+            // DATA-38, and of an enum that holds one value (LIB-44).
+            (Some(Name::List | Name::Option), written) if interface == Common::Eq => {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
                 self.scoped.is_maybe_given(interface.name(), &named)
                     || self.has_inside(interface, self.types.args(of)[0])
             }
-            (_, Some(of)) => self.scoped.has(interface, &of),
+            // Whether two curves or two meshes compare, only the library says.
+            (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
+            (_, Some(of)) => {
+                let has_it = self.scoped.has(interface, &of);
+                // The same of an enum that holds one.
+                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                    self.leave_open(LIBRARY);
+                }
+                has_it
+            }
             _ if self
                 .scoped
                 .is_maybe_given(interface.name(), interface.name()) =>
@@ -91,25 +127,6 @@ impl Checker<'_, '_> {
                 true
             }
             _ => false,
-        }
-    }
-
-    /// Whether the engine computes with the values of this type what the interface asks for. It does not yet
-    /// compare lists, order texts, records and enums, nor mix or make a number of records and enums with
-    /// parts.
-    fn is_computed(&mut self, interface: Common, of: Type) -> bool {
-        let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
-        match interface {
-            Common::Eq => !self.holds(of, true, |checker, of| {
-                checker.types.name(of) == Some(Name::List)
-            }),
-            Common::Ord => !is_defined && self.types.now(of) != STRING,
-            Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
-            Common::Lerp => {
-                let lerp = &self.scoped.interfaces[self.scoped.common(interface)];
-                let own = self.types.written(of);
-                !is_defined && own.is_none_or(|of| !lerp.instances.contains_key(&of))
-            }
         }
     }
 
@@ -127,6 +144,13 @@ impl Checker<'_, '_> {
     /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
     /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
+        if interface == self.scoped.common(Common::Lerp) {
+            // To mix rasters it asks a second time, for their texels.
+            self.mixed.entry(node).or_insert(of);
+        }
+        if self.is_named_like_a_variable(of, node) {
+            return;
+        }
         let variable = match self.types.name(of) {
             Some(Name::Rigid(variable)) => Some(variable),
             _ => None,
@@ -163,7 +187,7 @@ impl Checker<'_, '_> {
                     self.holes_there.insert(node);
                 }
             }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
     }
 
@@ -181,7 +205,8 @@ impl Checker<'_, '_> {
             for met in &mut self.interfaces_met[before..] {
                 met.is_unsure = is_unsure;
             }
-            return has_it;
+            // An `=` finds that an enum lacks it all the same.
+            return has_it || is_unsure;
         }
         let is_there = |of: &Declared| interface.instances.contains_key(of);
         let of = match self.types.is_any(of) {
@@ -209,13 +234,20 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Any other type at `:key` is `E-TYP-02` (EACH-22).
+    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
+    /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
     pub(super) fn key(&mut self, of: Type, node: usize) {
-        if !self.is_a_key(of) {
+        let held = self.types.behind_options(of);
+        if self.types.is_open(held) {
+            self.unstated.get_or_insert(FAULT);
+        } else if !self.is_a_key(held) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report("E-TYP-02", line);
-            self.give_up(&[of]);
+        } else {
+            return;
         }
+        // Also after what only the model finds: a later round would not come here again.
+        self.give_up(&[of]);
     }
 
     /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29), or
@@ -261,8 +293,8 @@ impl Checker<'_, '_> {
         Some(held)
     }
 
+    /// Whether it is an enum of the program.
     pub(super) fn is_an_enum(&self, of: Type) -> bool {
-        matches!(self.types.name(of), Some(Name::Defined(of))
-            if matches!(self.scoped.types[of].parts, Parts::Enum(_)))
+        matches!(self.types.name(of), Some(Name::Defined(of)) if self.scoped.types[of].is_an_enum())
     }
 }

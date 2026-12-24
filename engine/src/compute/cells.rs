@@ -56,6 +56,51 @@ impl Hash for CaseName {
     }
 }
 
+/// How many lanes after the one of the element before it an element is looked for without a map.
+const NEAR: usize = 4;
+
+/// A quick hash for the keys of elements: they come from the program and its input, and no order of a
+/// map reaches a value.
+#[derive(Default)]
+pub(super) struct Mix(u64);
+
+pub(super) type Quick = std::hash::BuildHasherDefault<Mix>;
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(u64::from(x.cast_unsigned()));
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        let mixed = (self.0.rotate_left(5) ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+
 /// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
 /// EACH-14 over a pool).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -85,7 +130,7 @@ impl ElementKey {
     }
 }
 
-/// An element of a `for-each` that has state.
+/// An element of a `for-each` that has state, or in which a `new-id` can stand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Element {
     /// The lane of the instance around the `for-each` whose element it is.
@@ -120,10 +165,15 @@ impl Fading {
     pub(super) fn is_any(&self) -> bool {
         self.value.active.contains(&true)
     }
+
+    /// Whether this lane has it, which there may not be yet.
+    pub(super) fn has(&self, lane: usize) -> bool {
+        self.value.active.get(lane) == Some(&true)
+    }
 }
 
-/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
-/// and beside each its entry. The lanes that are active are those that have any.
+/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44), and an `added` or a `removed` of those of
+/// its list (STATE-14): their values in each lane, and beside each its entry. The lanes that are active are those that have any.
 #[derive(Clone, Debug)]
 pub(super) struct Retained {
     pub(super) values: Column,
@@ -176,7 +226,8 @@ pub(crate) struct Cells {
     pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
-    /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
+    /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
+    /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
@@ -188,7 +239,7 @@ pub(crate) struct Cells {
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
     pub(super) fades: BTreeMap<Key, Vec<Fading>>,
-    /// What each `retain` keeps.
+    /// What each `retain`, `added` and `removed` keeps.
     pub(super) retained: BTreeMap<Key, Retained>,
     /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
@@ -401,27 +452,37 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
-        // Most stand where they stood in the tick before.
-        let stays = |k: usize| held.get(k).and_then(Option::as_ref) == now.get(k);
-        let stays: Vec<bool> = (0..now.len()).map(stays).collect();
-        let mut before: HashMap<Element, usize> = HashMap::new();
-        for (lane, of) in held.iter_mut().enumerate() {
-            let stays = stays.get(lane) == Some(&true);
-            if let Some(element) = of.take_if(|element| !stays && active[element.around]) {
+        // Most elements come in the order of their lanes, as in the run before: those need no map.
+        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
+        let mut stays = vec![false; held.len()];
+        let mut next = 0;
+        for element in &now {
+            let near = next..held.len().min(next + NEAR);
+            let lane = near
+                .into_iter()
+                .find(|&lane| held[lane].as_ref() == Some(element));
+            if let Some(lane) = lane {
+                (stays[lane], next) = (true, lane + 1);
+            }
+            lanes.push(lane);
+        }
+        let mut before: HashMap<Element, usize, Quick> = HashMap::default();
+        for (lane, of) in held
+            .iter_mut()
+            .enumerate()
+            .filter(|&(lane, _)| !stays[lane])
+        {
+            if let Some(element) = of.take_if(|element| active[element.around]) {
                 before.insert(element, lane);
             }
         }
-        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for (k, element) in now.iter().enumerate() {
-            if stays[k] {
-                lanes.push(Some(k));
-                continue;
+        for (element, lane) in now.iter().zip(&mut lanes) {
+            if lane.is_none()
+                && let Some(there) = before.remove(element)
+            {
+                held[there] = Some(element.clone());
+                *lane = Some(there);
             }
-            let lane = before.remove(element);
-            if let Some(lane) = lane {
-                held[lane] = Some(element.clone());
-            }
-            lanes.push(lane);
         }
         let mut gone = vec![false; held.len()];
         for &lane in before.values() {

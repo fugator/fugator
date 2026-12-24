@@ -15,6 +15,7 @@ use super::instances::{Callee, INSTANCES, Types};
 use super::{Task, Walk, both};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
+use crate::library::SOME;
 use crate::part::FAULT;
 use crate::scope::{Limited, Role, Waiting, What};
 use crate::time;
@@ -187,7 +188,7 @@ impl<'t> Walk<'t, '_, '_> {
             names: BTreeMap::new(),
             ended: vec![None; active.len()],
         };
-        self.go_on(at, &mut running, active, None, |_| Event::Next)?;
+        self.advance_steps(at, &mut running, active, None, |_| Event::Next)?;
         self.loops.insert(at, Loop::Sequence(running));
         self.advance_sequence(at)?;
         Ok(true)
@@ -362,11 +363,20 @@ impl<'t> Walk<'t, '_, '_> {
         let value = match (what, self.waiting(visit.node), &visit.stays) {
             (Some(What::Waits), Some(waiting), None) => {
                 let stands = self.waits(place, running, &visit, waiting);
+                let unit = || Data::Unit(vec![(); lanes]);
                 let answer = match (waiting.limited, waiting.until) {
                     (Limited::Timeout, Some(until)) => {
                         self.computed((visit.callee, until)).data.clone()
                     }
-                    _ => Data::Unit(vec![(); lanes]),
+                    // What is in the `Some`; where there is none, no lane has ended.
+                    (Limited::Plainly, Some(until)) => {
+                        match &self.computed((visit.callee, until)).data {
+                            data @ Data::Case(_) => data.payload(SOME).1.first().cloned(),
+                            _ => None,
+                        }
+                        .unwrap_or_else(unit)
+                    }
+                    _ => unit(),
                 };
                 let is_a_stay = waiting.value.is_some() && stands.contains(&true);
                 visit.stays = Some(stands);
@@ -418,7 +428,7 @@ impl<'t> Walk<'t, '_, '_> {
         if ended.contains(&true) {
             self.take_branches(at, running, visit.node, &ended);
         }
-        self.go_on(at, running, &visit.lanes, value, |lane| {
+        self.advance_steps(at, running, &visit.lanes, value, |lane| {
             match stands[lane] {
                 true => Event::Stand,
                 false => Event::Past,
@@ -441,7 +451,8 @@ impl<'t> Walk<'t, '_, '_> {
             let of = |node: usize| &self.computed((visit.callee, node)).data;
             let comes = waiting.until.is_some_and(|until| match of(until) {
                 Data::Bool(comes) => comes[lane],
-                _ => unreachable!("the checker gives it the type Bool"),
+                of @ Data::Case(_) => of.payload(SOME).0[lane] == SOME,
+                _ => unreachable!("the checker gives it the type Bool or Option"),
             });
             let limit = waiting.limit.map(|limit| match of(limit) {
                 Data::Float(seconds) => i128::from(time::of_float(seconds[lane])),
@@ -552,7 +563,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Each of these lanes goes on until it comes to an expression, stands, or is at its end. This one is what the
     /// lanes are worth that stand in a `stay`.
-    fn go_on(
+    fn advance_steps(
         &mut self,
         at: Key,
         running: &mut Running,
@@ -830,7 +841,7 @@ impl<'t> Walk<'t, '_, '_> {
                 *next += 1;
                 let names = scoped.sequences.names(*node).iter();
                 let names = names.filter(|&&(_, of)| of == expression);
-                self.hold(instance, names, running, lane)?;
+                self.hold_names(instance, names, running, lane)?;
                 Event::Next
             }
             &mut Level::Choice(node) => match &scoped.roles[node] {
@@ -846,7 +857,7 @@ impl<'t> Walk<'t, '_, '_> {
                     let inside = branch..scoped.ends[branch];
                     let names = scoped.sequences.names(node).iter();
                     let names = names.filter(|(leaf, _)| inside.contains(leaf));
-                    self.hold(instance, names, running, lane)?;
+                    self.hold_names(instance, names, running, lane)?;
                     self.takes(thread, node, thread.taken)
                 }
                 _ => unreachable!("a form that chooses"),
@@ -892,7 +903,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// These names have their values from here on (STEP-22).
-    fn hold<'n>(
+    fn hold_names<'n>(
         &mut self,
         instance: usize,
         names: impl Iterator<Item = &'n (usize, usize)>,

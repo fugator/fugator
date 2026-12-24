@@ -6,7 +6,7 @@
 
 use std::collections::HashSet;
 
-use super::types::{ANY, BOOL, FLOAT, INT, Type, UNIT};
+use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::scope::{Limited, Role, Waiting, What};
@@ -101,9 +101,9 @@ impl Checker<'_, '_> {
             }
             InSequence::Stays(node, number) => {
                 let of = self.typ(node);
-                self.gives(number, of, node);
+                self.worth(number, of, node);
             }
-            InSequence::Gives(number, of, node) => self.gives(number, of, node),
+            InSequence::Gives(number, of, node) => self.worth(number, of, node),
             InSequence::Answers(node) => {
                 let of = self.answers(node);
                 self.of[node] = Some(of);
@@ -133,7 +133,7 @@ impl Checker<'_, '_> {
     }
 
     /// What a waiting step is worth while the sequence stands in it; all give one type (STEP-17).
-    fn gives(&mut self, number: usize, of: Type, node: usize) {
+    fn worth(&mut self, number: usize, of: Type, node: usize) {
         let value = self.sequences.given[number].value;
         let fits = self.expect(value, of, node, MISFIT);
         let given = &mut self.sequences.given[number];
@@ -217,7 +217,7 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The type of the answer of a waiting step, whose times are a `Float` and which waits for a `Bool`.
+    /// The type of the answer of a waiting step, whose times are a `Float` and which waits for a `Bool` or an `Option`.
     fn answers(&mut self, node: usize) -> Type {
         let Role::Waits(waiting) = self.scoped.roles[node] else {
             unreachable!("a waiting step")
@@ -238,10 +238,14 @@ impl Checker<'_, '_> {
 
     /// The answer, once it is known what the step waits for (STEP-14, STEP-47): with a `:timeout` what that is then.
     pub(super) fn answer(&mut self, of: Type, until: usize, limited: Limited, out: Type) {
-        self.expect(BOOL, of, until, MISFIT);
+        let is_an_option = self.types.name(of) == Some(Name::Option);
+        if !is_an_option {
+            self.expect(BOOL, of, until, MISFIT);
+        }
         let answer = match limited {
             Limited::For => UNIT,
             Limited::Timeout => of,
+            Limited::Plainly if is_an_option => self.types.args(of)[0],
             Limited::Plainly if self.types.is_any(of) => ANY,
             Limited::Plainly => UNIT,
         };

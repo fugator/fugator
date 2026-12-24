@@ -92,6 +92,8 @@ pub(super) enum Cell {
     Start(usize),
     /// No `prev`.
     Unread,
+    /// No `prev`, and the cell holds a pool only as a part of what it keeps, as that of a `changed?` does.
+    Within,
 }
 
 /// The forms that a start value may not go through on the way to its pool, if it shall fill new places: they
@@ -370,8 +372,12 @@ impl Refit<'_, '_> {
         lanes: &[usize],
     ) -> Result<Refitted, &'static str> {
         let types = &self.versions[OLD].side.scoped.types;
-        let is_a_pool = |data: &Data| matches!(data, Data::Pool(_));
-        let holds_one = |data: &Data, _: &[usize], _: Option<&Declared>| is_a_pool(data);
+        let holds_one =
+            |data: &Data, _: &[usize], _: Option<&Declared>| matches!(data, Data::Pool(_));
+        let pools = match &column.data {
+            Data::Pool(pools) if !matches!(cell, Cell::Within) => Some(pools),
+            _ => None,
+        };
         let mut out = Refitted {
             column: column.clone(),
             lost: false,
@@ -381,8 +387,8 @@ impl Refit<'_, '_> {
             return Ok(out);
         }
         let mut written = |side: usize| {
-            let (version, is_a_pool) = (self.versions[side], is_a_pool(&column.data));
-            self.ways[side].written(self.codes, version, begins[side], is_a_pool)
+            let version = self.versions[side];
+            self.ways[side].written(self.codes, version, begins[side], pools.is_some())
         };
         let (old, new) = (written(OLD)?, written(NEW)?);
         if new.iter().any(|of| of.on_the_gpu) {
@@ -392,7 +398,7 @@ impl Refit<'_, '_> {
             old.size.code == new.size.code && old.ring == new.ring
         };
         let are_same = old.len() == new.len() && old.iter().zip(&new).all(is_same);
-        let Data::Pool(pools) = &column.data else {
+        let Some(pools) = pools else {
             return if are_same { Ok(out) } else { Err(SHAPES) };
         };
         let (before, after) = (numbers(&old), numbers(&new));
@@ -469,7 +475,7 @@ impl Refit<'_, '_> {
         let (version, ways) = (self.versions[NEW], &mut self.ways[NEW]);
         let scoped = version.side.scoped;
         let begins: Vec<usize> = match cell {
-            Cell::Unread => Vec::new(),
+            Cell::Unread | Cell::Within => Vec::new(),
             Cell::Start(start) => vec![start],
             Cell::Named(binding) => (scoped.roles.iter())
                 .filter_map(|role| match role {

@@ -158,7 +158,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.site(node, context);
         self.steps.push(Step::Leave(node));
         for &step in steps.iter().rev() {
-            self.steps.push(Step::Enter(step, context.inside(step)));
+            self.steps.push(Step::Enter(step, context.in_a_step(step)));
         }
     }
 

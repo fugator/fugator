@@ -17,7 +17,16 @@ impl Context {
     pub(super) fn in_a_branch(self, branch: usize) -> Context {
         Context {
             rests: true,
-            ..self.inside(branch)
+            ..self.in_a_step(branch)
+        }
+    }
+
+    /// The context that this step of a `sequence`, or this branch in one, is in this one: there state begins anew
+    /// with each entry (STEP-18).
+    pub(super) fn in_a_step(self, place: usize) -> Context {
+        Context {
+            is_in_a_branch: true,
+            ..self.inside(place)
         }
     }
 }
@@ -56,7 +65,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn branch_of(&self, form: usize, branch: usize, context: Context) -> Context {
         match self.out.sequences.freezes(form) {
             true => context.in_a_branch(branch),
-            false => context.inside(branch),
+            false => context.in_a_step(branch),
         }
     }
 }

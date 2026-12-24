@@ -14,6 +14,7 @@ use super::cells::Key;
 use super::collections::Loop;
 use super::reading::on_the_gpu;
 use crate::column::{Column, Data};
+use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Value};
@@ -130,17 +131,23 @@ impl Walk<'_, '_, '_> {
         let (instance, id) = at;
         let from_the_gpu = self.typed.on_the_gpu.get(&value);
         self.turn.carries(goal)?;
-        let size = self.computed((instance, value)).written();
-        self.sent = self.sent.saturating_add(size);
+        let given = self.computed((instance, value));
+        // A picture that stays where it is given is no message, and all who hold it share its texels.
+        if !matches!((goal, &given.data), (Goal::Shown(_), Data::Raster(_))) {
+            self.sent = self.sent.saturating_add(given.written());
+        }
         if self.sent > MOST_IN_LETTERS {
             return Err(MANY_LETTERS);
         }
         let value = self.computed((instance, value));
+        value.data.bring_in(&active)?;
         let sent = |lane: usize| match from_the_gpu {
             Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
             None => value.value(lane),
         };
         let target = target_of(self.tree, id).unwrap_or_default();
+        let sinks = &self.scoped.outside.sinks;
+        let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts: Vec<Act> = acts
@@ -150,6 +157,7 @@ impl Walk<'_, '_, '_> {
                 effect: Effect {
                     target: target.to_string(),
                     value: sent(lane),
+                    is_shown,
                 },
             })
             .collect();

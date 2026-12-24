@@ -44,6 +44,22 @@ fn rehearsed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Answer 
     rehearse(&project(text), rehearsal, device, in_short, None).unwrap()
 }
 
+/// ADR-0119 sentence 3: nothing draws on the device yet, and nothing that ought to be computed there moves to the
+/// CPU by itself (GPU-09), so such a program stops before a slot is computed.
+#[test]
+fn a_device_does_not_draw() {
+    for text in [
+        "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 0.0 0.0) :color (rgb 1.0 1.0 1.0))]))",
+        "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))\n(draw-strokes (list S))",
+    ] {
+        assert_eq!(rehearsed(text, None).stops, None, "{text}");
+        let mut device = StepByStep::default();
+        let answer = rehearsed(text, Some(&mut device));
+        assert!(answer.stops.is_some() && answer.ticks.is_empty(), "{text}");
+        assert!(device.kernels.is_empty(), "{text}");
+    }
+}
+
 /// What is told of a performance, but for how late a tick was.
 fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Told> {
     let (_, lines) = channel();
@@ -196,7 +212,7 @@ fn a_device_that_goes_leaves_the_ticks_before() {
         for after in 0..device.kernels.len() {
             let mut goes = Goes::after(after);
             let answer = rehearsed(text, Some(&mut goes));
-            assert_eq!(answer.stops.as_deref(), Some("lost GPU"), "{text}");
+            assert_eq!(answer.stops, Some("lost GPU".into()), "{text}");
             let done = answer.ticks.len();
             assert!(done < all.ticks.len(), "{text}");
             assert_eq!(answer.ticks, all.ticks[..done], "{text}");
@@ -204,7 +220,7 @@ fn a_device_that_goes_leaves_the_ticks_before() {
             // One that plays says the same, and that at the end.
             let mut told = performed(text, None);
             told.truncate(told.len() - (all.ticks.len() - done));
-            told.push(Told::Stops("lost GPU".to_string()));
+            told.push(Told::Stops("lost GPU".into()));
             assert_eq!(performed(text, Some(&mut Goes::after(after))), told);
         }
         let mut goes = Goes::after(device.kernels.len() - 1);

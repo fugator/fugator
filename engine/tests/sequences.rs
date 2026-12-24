@@ -18,6 +18,7 @@ fn ticks(body: &str) -> Vec<Tick> {
 fn versions(bodies: &[&str], swaps: &[&str]) -> Vec<Tick> {
     let begin = "(defenum Weg (Halt) (Geh Int))\n\
                  (defop zaehle [(s Int)] -> Int (let [z (+ (prev z 0) s)] z))\n\
+                 (defop kante [(c Bool)] -> Bool (rising c))\n\
                  (defop pause [(t Float)] -> Unit (sequence (wait t)))\n\
                  (defop blinken [(k Int)] -> Unit\n\
                  \x20 (sequence (wait 0.03) (repeat :times k (wait 0.02) (stay (nothing) :for 0.03 :until (entered?)))))\n";
@@ -56,6 +57,8 @@ const WAITS: &[&str] = &[
     "(blinken 2)",
     "(reset-when (= n 2) (sequence (wait 0.04) (send n -> q)))",
     "(|> (pause 0.05) (do (send n -> q)))",
+    "(let [x (wait-for (if (= (mod n 4) 2) (Some (* 3 n)) (None)))] (send x -> q))",
+    "(stay (when (kante (= (mod n 3) 1)) (send n -> q)) :for 0.05)",
 ];
 
 const ACTIONS: &[&str] = &[
@@ -164,6 +167,45 @@ fn a_wait_is_a_stay_of_nothing() {
         ] {
             alike(&of.replace('#', wait), &of.replace('#', stay));
         }
+    }
+}
+
+/// STEP-12 to STEP-14, STEP-47: a step that waits for an `Option` ends with a `Some` as one that waits until there is one,
+/// and its answer is what is in it.
+#[test]
+fn a_wait_for_an_option_gives_what_is_in_it() {
+    for comes in ["(= (mod n 4) 3)", "(< 1 n)", "true", "false"] {
+        let option = format!("(if {comes} (Some (* 7 n)) (None))");
+        for step in ["(wait-for # @)", "(stay (send n -> q) :until # @)"] {
+            let steps = |step: &str, takes: &str, limit: &str, of: &str| {
+                let step = step.replace('#', of).replace('@', limit);
+                format!(
+                    "(sequence (send n -> r) {} (send n -> s))",
+                    takes.replace('%', &step)
+                )
+            };
+            let plain = |of: &str| steps(step, "(let [x %] (send (* 7 n) -> p))", "", of);
+            let taken = steps(step, "(let [x %] (send x -> p))", "", &option);
+            alike(&taken, &plain(&option));
+            alike(&taken, &plain(comes));
+            for time in ["0.0", "0.05", "9.0"] {
+                let limit = format!(":timeout {time}");
+                let of = |takes: &str, of: &str| steps(step, takes, &limit, of);
+                let asked = of(
+                    "(match % ((Some x) (send x -> p)) ((None) (send -1 -> p)))",
+                    &option,
+                );
+                alike(
+                    &asked,
+                    &of("(if % (send (* 7 n) -> p) (send -1 -> p))", comes),
+                );
+                let held = "(let [x %] (send (or-else x -1) -> p))";
+                alike(&asked, &of(held, &option));
+            }
+        }
+        let both =
+            format!("(sequence (stay (send n -> q) :until {option} :for 0.05) (send n -> s))");
+        alike(&both, &both.replace(&option, comes));
     }
 }
 
