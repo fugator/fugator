@@ -193,12 +193,53 @@ Steht eine Instanz für den Typ richtig da, zählt sie, was auch daneben steht:
 (Control hell :default (mehr 1) :range [0 1])
 ```
 
+```fuga finding=E-FORM-03@3,E-QUELLE-01@5
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(instance Mehr (mehr [x] 5))
+(defop groesser [(x a)] -> Int :where [(Mehr a)] (mehr x))
+(Control hell :default (groesser 1) :range [0 1])
+```
+
+Ein Record kann über eine Liste wieder sich selbst halten:
+
+```fuga finding=E-FORM-03@2
+(defrecord Baum (wert Int) (kinder (List Baum)))
+(derive Eq Baum 1)
+(defop blatt [(wert Int)] -> Baum (Baum :wert wert :kinder []))
+(Control c :default (if (= (blatt 1) (blatt 2)) 1 2) :range [5 6])
+```
+
+Was die Bibliothek ihrem Typ gibt, nimmt ihm auch ein falsch geschriebenes `derive` oder `instance` nicht, das keinen oder diesen Typ nennt: `Int` hat `<`, ein Enum `=` und `Float` `Lerp` ohne das Programm:
+
+```fuga finding=E-FORM-03@1,E-QUELLE-01@2
+(derive Ord)
+(Control c :default (max 1 2) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@2,E-QUELLE-01@3
+(defenum Stufe (Leise) (Laut))
+(derive Eq Stufe 1)
+(Control c :default (if (= (Leise) (Laut)) 1 2) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@1,E-QUELLE-01@2
+(instance Lerp Float _)
+(Control c :default (mix 0.0 4.0 0.5) :range [0 1])
+```
+
 Eine Instanz für ein `GpuValue` ist selbst der Fehler ([[IFACE-38]]), und was sie rechnete, weiß niemand:
 
 ```fuga finding=E-TYP-16@2 open=island-rasters
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell (GpuValue Float) (hell [x] (* 10.0 x)))
 (Control zahl :default (count (list (generate (rel 1.0) (fn [p] (hell p.uv.x))))) :range [5 6])
+```
+
+```fuga finding=E-TYP-16@2
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (GpuValue Float) (hell [x] 5.0))
+(Control zahl :default (hell 6.0) :range [0 1])
 ```
 
 Steht die für `Float` daneben, rechnet die:
@@ -270,6 +311,22 @@ Ein `fn`, den niemand braucht, darf offen lassen, welchen Typ sein Parameter hat
 (Control c :default (let [f (fn [k] (mehr k)) y 5] y) :range [0 1])
 ```
 
+Auch was er aufruft, zählt dann nicht:
+
+```fuga finding=E-FORM-03@2,E-QUELLE-01@4
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int _)
+(defop mehr-als [(x Int)] -> Int (mehr x))
+(Control c :default (let [f (fn [] (mehr-als 1)) y 5] y) :range [0 1])
+```
+
+Was `merge` gibt, hat den Typ seiner Argumente ([[73-library]]):
+
+```fuga finding=E-QUELLE-01@2
+(defop erst [(k Int) (g (Fn [(Events Int)] Int))] -> Int k)
+(Control c :default (erst 7 (fn [es] (count (merge es es)))) :range [0 1])
+```
+
 Hält das Modell erst beim Rechnen an, ist auch das kein Befund, und was sonst im Programm steht, meldet der Prüfer trotzdem ([[FIND-02]]):
 
 ```fuga finding=E-TYP-09@2 open=non-finite
@@ -277,12 +334,21 @@ Hält das Modell erst beim Rechnen an, ist auch das kein Befund, und was sonst i
 (+ 1 true)
 ```
 
-Hat der `:default` keinen Wert, liegt er auch nicht außerhalb ([[FAIL-02]]). `f` ruft sich endlos ([[PURE-59]]):
+```fuga open=depth
+(defop f [(n Int)] -> Int
+  (if (< n 1) 0
+      (|> (f (- n 1))
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1))))
+(Control c :default (f 999) :range [0 1])
+```
 
-```fuga clean value=_
+Hat der `:default` keinen Wert, hier an der Grenze der Tiefe ([[PURE-29]]), liegt er auch nicht außerhalb:
+
+```fuga clean
 (defop f [(x Int)] -> Int (f x))
 (Control c :default (f 1) :range [0 1])
-(control c)
 ```
 
 Auf einer Grenze liegt er im Bereich:
