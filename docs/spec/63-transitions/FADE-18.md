@@ -89,6 +89,14 @@ Verschieden groß dürfen die Raster dann sein, wie an jedem Aufruf einer Method
   ((Rechts) (fill (pixels 2 1) 7.0)))
 ```
 
+Eine Instanz für ein Raster mit anderen Texeln ändert daran nichts; diese hier mischt `xfade` Texel für Texel:
+
+```fuga finding=E-GROESSE-01@3 size=2x1
+(instance Lerp (Texture Int) (lerp [a b w] a))
+(defenum S (L) (R))
+(xfade (L) ((L) (fill (rel 1.0) 1.0)) ((R) (fill (rel 0.5) 2.0)))
+```
+
 ## Modell
 
 `lerp` ist ein Operator der Bibliothek mit dem Typparameter `t`, der `Lerp` braucht ([[FADE-19]], [[IFACE-03]]).

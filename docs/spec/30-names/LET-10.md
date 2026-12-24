@@ -142,6 +142,12 @@ In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund 
 (for-each [x] (defop if [] -> Int 1))
 ```
 
+Steht nur der `defop` selbst am falschen Ort, liest der Prüfer seinen Namen ([[FIND-11]]):
+
+```fuga finding=E-FORM-04@1,E-NAME-04@1
+(let [y (defop if [] -> Int 1)] 1)
+```
+
 ## Modell
 
 ```python

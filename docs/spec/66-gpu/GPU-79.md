@@ -98,6 +98,21 @@ Das `m` im `fn` ist zugleich der Wert des Texels und das Argument von `sin`; bei
   (f 0.5 (fill (rel 1.0) 0.5)))
 ```
 
+Auch wo den Typ des Namens erst das festlegt, was außen steht, gilt er an jedem Gebrauch. Der Parameter des Delegate hat an einem `vox` kein Feld `nix` ([[REC-04]]), auch wenn der Delegate einen Namen hat, und ein Float keines:
+
+```fuga finding=E-TYP-11@1
+(generate (vox 3 2 1) (let [z (fn [p] (- p.nix p.uvw.y))] z))
+```
+
+```fuga finding=E-TYP-11@2 size=2x2
+(let [t (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [q] (let [s (fn [u v] (+ (sample u v.uv) (texel u v.px)))] (s t 1.0)))))
+```
+
+```fuga clean value=1x1x1[1.0]
+(generate (vox 1 1 1) (let [z (fn [q] (let [g (fn [x] (+ x q.uvw.x))] (g q.uvw.x)))] z))
+```
+
 Ein Wert auf der GPU, den ein Record im Delegate trägt, ist dort sein Texel; auf der CPU nimmt ihn ein Feld vom Typ `Float` nicht:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
