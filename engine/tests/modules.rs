@@ -49,6 +49,28 @@ const PROGRAMS: &[(&str, &[&str], &str)] = &[
     ),
 ];
 
+/// The same with what a module declares: a Control, a trigger, something `Stored`, an island and its output. A
+/// definition may have the name of one of them.
+const DECLARATIONS: &[(&str, &[&str], &str)] = &[
+    ("(Control hell :default 3)", &["hell"], "(control hell)"),
+    (
+        "(Control hell :default 3)\n(defop hell [] -> Int 5)",
+        &["hell"],
+        "(+ (control hell) (hell))",
+    ),
+    ("(Trigger blitz)", &["blitz"], "(fired? blitz)"),
+    (
+        "(Stored stand :type Int :else 1)",
+        &["stand"],
+        "(let [n (+ (prev n 0) (stored stand))] (Save stand n) n)",
+    ),
+    (
+        "(defisland uhr :tick 30 :out [(n Int :init 0)]\n (let [c (+ (prev c 0) 1)] (send c -> n)))",
+        &["uhr"],
+        "(port uhr n)",
+    ),
+];
+
 /// The expression with a prefix before each of these names.
 fn prefixed(main: &str, names: &[&str], prefix: &str) -> String {
     let mut out = String::new();
@@ -73,7 +95,7 @@ fn prefixed(main: &str, names: &[&str], prefix: &str) -> String {
 /// does not matter how a name comes from there.
 #[test]
 fn definitions_can_stand_in_another_module() {
-    for (definitions, names, main) in PROGRAMS {
+    for (definitions, names, main) in PROGRAMS.iter().chain(DECLARATIONS) {
         let whole = ticks(&format!("{definitions}\n{main}"));
         let module = format!("(module teile)\n{definitions}");
         for root in [

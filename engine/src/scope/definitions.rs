@@ -288,6 +288,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         unmet.collect()
     }
 
+    /// The forms below the top level that would be an instance or a `derive`, where the walk did not come to
+    /// them for the same reason: which type they name says nothing (FIND-10).
+    pub(super) fn unmet_instances(&self) -> HashSet<usize> {
+        let all = 0..self.tree.size();
+        all.filter(|&node| self.is_for_an_instance(node) && !self.is_met(node))
+            .collect()
+    }
+
     /// Whether the checker looks at this definition: the walk came to it, and not as a pattern.
     fn is_met(&self, node: usize) -> bool {
         let is_there = !matches!(self.out.roles[node], Role::Other);

@@ -171,11 +171,6 @@ pub(crate) struct Cells {
     pub(super) seen: BTreeMap<(Key, Key), Vec<Option<u64>>>,
     /// Whether a tick has been computed: `(entered?)` on the top level (ENTER-03).
     pub(super) ran: bool,
-    /// Whether that tick, or one after it, has computed an `(entered?)` or a function value, which
-    /// can read that bit.
-    pub(super) asked: bool,
-    /// Whether a tick has computed an `(entered?)`.
-    pub(super) entered: bool,
     /// Whether another version of the program may take the state over: then also what no part of
     /// this one reads is kept.
     pub(super) keeps: bool,

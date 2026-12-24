@@ -139,7 +139,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            if Sort::of(case).is_some() {
+            if Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
             self.out.roles[node] = match self.definitions.cases.get(case) {

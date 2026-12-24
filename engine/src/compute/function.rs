@@ -28,7 +28,6 @@ impl Walk<'_, '_, '_> {
         reader: Option<usize>,
         active: Vec<bool>,
     ) -> Column {
-        self.asked = true;
         let (branch, reader) = self.context(instance, branch, reader);
         let place = |context: Option<Context>| context.map(|(place, _)| place);
         let origin = Origin {

@@ -196,8 +196,6 @@ struct Walk<'t, 'a, 'r> {
     acts: Vec<Act>,
     /// How much is in the values of the effects, written out.
     sent: usize,
-    /// Whether it has computed an `(entered?)` or a function value.
-    asked: bool,
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
@@ -260,7 +258,6 @@ pub(crate) fn tick(
         read: BTreeMap::new(),
         acts: Vec::new(),
         sent: 0,
-        asked: false,
         steps: 0,
         elements: 0,
         on_the_device: 0,
@@ -595,7 +592,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pulse { every, first } => self.compute_pulse(at, *every, *first, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(at, *branch, *reader, active)?
+                self.compute_entered(at.0, *branch, *reader, active)
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -655,7 +652,6 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
         self.cells.ran = true;
-        self.cells.asked |= self.asked;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

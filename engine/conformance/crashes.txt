@@ -6,3 +6,5 @@ KeyError in evaluate #557
 TypeError in bound_events #557
 TypeError in __call__ #593
 TypeError in apply #593
+IndexError in unique_words #593
+KeyError in of_name #593

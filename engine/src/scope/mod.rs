@@ -1122,7 +1122,9 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
     let unmet = walk.unmet_definitions();
-    if !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
+    let unmet_instances = walk.unmet_instances();
+    if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
+        let unmet = &unmet | &unmet_instances;
         walk = Walk::new(tree, modules, size, &ends);
         walk.through(&unmet);
     }
@@ -1195,11 +1197,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Reads the definitions, whose names hold everywhere, and walks over the program. The checker does not
-    /// meet these definitions.
+    /// meet these definitions and instances.
     fn through(&mut self, unmet: &HashSet<usize>) {
         self.gather_definitions(unmet);
         self.outside();
-        self.define();
+        self.define(unmet);
         self.types_of_ports();
         let tree = self.tree;
         let tops = tree.tops().iter().chain(tree.values()).rev();

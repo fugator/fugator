@@ -261,11 +261,6 @@ impl Walk<'_, '_> {
                 _ => {}
             }
         }
-        // COLL-30 names the delegate of `filter`, too. The model takes there only a `fn` for one.
-        let filters = self.nodes_in(|of| if of == Operation::Filter { &[1] } else { &[] });
-        let mut places = effects.whens.iter().chain(&effects.acts);
-        is_unsaid |=
-            places.any(|place| filters[place.node] && !place.in_fn && !delegates[place.node]);
         for (code, node) in found {
             self.found(code, self.line(node));
         }
@@ -281,7 +276,10 @@ impl Walk<'_, '_> {
     /// For each node whether it lies in a delegate, also in one that is no `fn` (COLL-30, RASTER-14), or in
     /// the `:init` of a pool.
     fn nodes_in_delegates(&self) -> Vec<bool> {
-        let mut inside = self.nodes_in(Operation::delegates);
+        let mut inside = self.nodes_in(|of| match of {
+            Operation::Filter => &[1],
+            of => of.delegates(),
+        });
         let others = self.delegates.iter().chain(&self.inits);
         self.fill(&mut inside, others.copied());
         inside

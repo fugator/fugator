@@ -864,6 +864,9 @@ impl Types {
             // A step also where it changes nothing: this place, too, said what the variable is.
             let before = std::mem::replace(&mut self.vars[w as usize].number, true);
             self.step(Step::Number(w, before));
+            if !before {
+                self.fixed.push(w);
+            }
         }
         todo.push(Join::Bind(v, b, by));
         match self.vars[v as usize].texel {
