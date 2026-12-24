@@ -1099,7 +1099,7 @@ def meet(b, t):
     value = b.place if b.index is None else (*b.place, 1, 2 * b.index + 1)      # where its own expression stands
     for want, node in uses:
         t.here = node.path
-        if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
+        if open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
             want = on_either_side(want, node, t)
         mark, met, joins = len(t.trail), t.trail.met, unify(own, want, t.trail, holes=False)
         now = findings_now(t) if joins and len(uses) > 1 else before
@@ -1147,8 +1147,8 @@ IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a G
 
 def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
-    level may still fix is which of the two it is. Where the type of the use is open, it is not known yet whether it is
-    a texture or a volume, which the name then takes as it is."""
+    level or a call may still fix is which of the two it is. Where the type of the use is open, it is not known yet
+    whether it is a texture or a volume, which the name then takes as it is, before anything else waits for that type."""
     want = resolved(want)
     if want == ANY or shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
         return want
@@ -1157,7 +1157,7 @@ def on_either_side(want, node, t):
 
         def images():
             return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
-        t.soon(lambda: t.expect(either, want, node, text_of(node)), images)
+        t.later = [(images, lambda: t.expect(either, want, node, text_of(node)), node.path), *t.later]
         t.at_end.append(lambda: open_vars(want) and t.expect(either, want, node, text_of(node)))    # no other use says it
         return either
     if want.args and shape(want) == '':

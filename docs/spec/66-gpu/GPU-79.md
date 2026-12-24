@@ -98,6 +98,35 @@ Das `m` im `fn` ist zugleich der Wert des Texels und das Argument von `sin`; bei
   (f 0.5 (fill (rel 1.0) 0.5)))
 ```
 
+Das gilt auch, wo der Name nur einmal steht. Neben einem Texel im GPU-Körper nimmt `m` beides, eine Zahl der CPU und einen Wert auf der GPU, eine Textur nicht:
+
+```fuga clean value=2x1[1.0;0.5] size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) m (texel r p.px)))))]
+  (f 1.0 (fill (rel 1.0) 0.5)))
+```
+
+```fuga clean value=2x1[1.0;1.5] size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) m (+ 1.0 (texel r p.px))))))]
+  (f 1.0 (fill (rel 1.0) 0.5)))
+```
+
+```fuga clean value=2x1[0.5;0.75] size=2x1
+(let [f (fn [m] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) m p.uv.x))))]
+  (f (mean (fill (rel 1.0) 0.5) :else 0.0)))
+```
+
+```fuga finding=E-TYP-09@2 size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) m (texel r p.px)))))]
+  (f (fill (rel 1.0) 0.25) (fill (rel 1.0) 0.5)))
+```
+
+Bringt der Aufruf einen Typ mit, der neben den Texel nicht passt, ist nur das ein Befund ([[TYPE-20]]); dass ein `Bool` kein `<` hat, kommt nicht dazu:
+
+```fuga finding=E-TYP-09@1 size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< m (texel r p.px)) 1.0 0.0))))]
+  (f true (fill (rel 1.0) 0.5)))
+```
+
 Auch wo den Typ des Namens erst das festlegt, was außen steht, gilt er an jedem Gebrauch. Der Parameter des Delegate hat an einem `vox` kein Feld `nix` ([[REC-04]]), auch wenn der Delegate einen Namen hat, und ein Float keines:
 
 ```fuga finding=E-TYP-11@1
