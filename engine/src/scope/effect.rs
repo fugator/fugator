@@ -5,13 +5,14 @@
 //! for the `(nothing)` that the rewrite puts in the other branch. Its findings are its own.
 //!
 //! The model is not determined at a `send` that is not written as `(send value -> target)`
-//! ([`SIGNATURES`]), at what `show` and `system` take ([`TARGETS`]), at a declaration as a target, at
-//! `emit` and at `output`, and at an effect where none may stand ([`PURITY`]). The findings of such a
-//! program hold: an error in it is still an error.
+//! ([`SIGNATURES`]), at what `show` and `system` take ([`TARGETS`]), at `emit`, and at an effect where none may
+//! stand ([`PURITY`]). The findings of such a program hold: an error in it is still an error. The engine lacks a
+//! declaration as a target and what an `output` shows, whose type its target says ([`OUTPUTS`]).
 
 use super::{Context, Given, Role, Step, Walk};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, head_of};
+use crate::leaf::{self, Kind};
 use crate::part::{self, FAULT};
 use crate::read::Tree;
 
@@ -19,7 +20,7 @@ use crate::read::Tree;
 const TARGETS: &str = "builtin-targets";
 /// The box of the model at the hint that an `emit` may have.
 const EMIT: &str = "emit-hint";
-/// The box of the model at what `output` puts out.
+/// The reason to stop at an `output`.
 const OUTPUTS: &str = "outputs";
 /// The box of the model at an effect where none may stand.
 const PURITY: &str = "effect-purity";
@@ -94,11 +95,16 @@ impl Walk<'_, '_> {
     /// `(emit value)` or `(output name …)`: the name of an output is no expression.
     fn acts(&mut self, place: Place, head: &str, children: &[usize], context: Context) {
         self.out.effects.acts.push(place);
-        let (read, reason) = match head {
-            "output" => (2, OUTPUTS),
-            _ => (1, EMIT),
+        let read = match head {
+            "output" => {
+                self.unstated(OUTPUTS);
+                2
+            }
+            _ => {
+                self.open(EMIT);
+                1
+            }
         };
-        self.open(reason);
         self.children(
             place.node,
             children.get(read..).unwrap_or_default(),
@@ -107,7 +113,7 @@ impl Walk<'_, '_> {
     }
 
     /// `(send value -> target)` (PORT-13): the target is a name, and no name that the program
-    /// binds (PORT-14).
+    /// binds (PORT-14), or an entry of a device by its name behind a point (PORT-47).
     fn send_form(&mut self, place: Place, children: &[usize], context: Context) {
         let node = place.node;
         let &[_, value, arrow, target] = children else {
@@ -116,17 +122,47 @@ impl Walk<'_, '_> {
         if self.leaf(arrow) != Some("->") {
             return self.nobody_knows(node, SIGNATURES);
         }
-        let Some(name) = self.name(target) else {
+        let name = self.name(target);
+        let entry = || {
+            let path = self.leaf(target)?;
+            let is_one = leaf::kind(path) == Kind::FieldPath && super::name_before(path).is_some();
+            is_one.then_some(path)
+        };
+        let Some(name) = name.or_else(entry) else {
             return self.broken(node, "E-FORM-03", &[value], context);
         };
         self.out.effects.acts.push(place);
-        let goal = self.goal(node, name);
+        let goal = match name.split_once('.') {
+            Some((device, _)) => self.entry_of_a_device(node, target, device),
+            None => self.goal(node, target, name),
+        };
         self.out.roles[node] = Role::Send { value, goal };
         self.children(node, &[value], context);
     }
 
+    /// An entry of a device as a target: without the device there is none (PORT-47), unless a module may bring it
+    /// (MOD-52).
+    fn entry_of_a_device(&mut self, node: usize, target: usize, device: &str) -> Goal {
+        if self.out.outside.declared.contains(device) {
+            self.unstated(part::DEVICES);
+        } else if !self.may_be_brought(target) {
+            self.found("E-PORT-04", self.line(node));
+            self.unknown_to_an_operator(node, target);
+        }
+        Goal::None
+    }
+
+    /// In the body of an operator nobody but a module brings such a target (EFFECT-20, MOD-52), whatever else is
+    /// wrong with it.
+    fn unknown_to_an_operator(&mut self, node: usize, target: usize) {
+        let is_there = head_of(self.tree, top_of(self.tree, node)) == Some("defop");
+        if is_there && !self.may_be_brought(target) {
+            self.found("E-PORT-04", self.line(node));
+        }
+    }
+
     /// What a target means where this `send` stands.
-    fn goal(&mut self, node: usize, name: &str) -> Goal {
+    fn goal(&mut self, node: usize, target: usize, name: &str) -> Goal {
         let top = top_of(self.tree, node);
         // Under `:init` in the head of an island it acts where nothing may (PORT-22), for no island.
         let is_in_a_head = self.out.is_in_a_head(node);
@@ -140,14 +176,20 @@ impl Walk<'_, '_> {
             return Goal::Own(output);
         }
         if self.out.outside.declared.contains(name) {
-            self.open(part::SOURCES);
+            self.unstated(part::DEVICES);
+            return Goal::None;
+        }
+        // What shows a picture takes no message (PORT-48).
+        if name == "main" {
+            self.found("E-PORT-04", self.line(node));
+            self.unknown_to_an_operator(node, target);
             return Goal::None;
         }
         let is_in_a_body = island.is_some() || head_of(self.tree, top) == Some("defop");
         // In the body of an operator (EFFECT-20) and of an island (PORT-15) such a target does not exist, unless a
         // module may bring it (MOD-52); and an island takes no message (PORT-33).
         let is_wrong = match is_in_a_body {
-            true => !self.may_be_brought(node),
+            true => !self.may_be_brought(target),
             false => self.out.outside.written.contains(name),
         };
         if is_wrong {
@@ -219,11 +261,6 @@ impl Walk<'_, '_> {
                 _ => {}
             }
         }
-        // COLL-30 names the delegate of `filter`, too. The model takes there only a `fn` for one.
-        let filters = self.nodes_in(|of| if of == Operation::Filter { &[1] } else { &[] });
-        let mut places = effects.whens.iter().chain(&effects.acts);
-        is_unsaid |=
-            places.any(|place| filters[place.node] && !place.in_fn && !delegates[place.node]);
         for (code, node) in found {
             self.found(code, self.line(node));
         }
@@ -239,7 +276,10 @@ impl Walk<'_, '_> {
     /// For each node whether it lies in a delegate, also in one that is no `fn` (COLL-30, RASTER-14), or in
     /// the `:init` of a pool.
     fn nodes_in_delegates(&self) -> Vec<bool> {
-        let mut inside = self.nodes_in(Operation::delegates);
+        let mut inside = self.nodes_in(|of| match of {
+            Operation::Filter => &[1],
+            of => of.delegates(),
+        });
         let others = self.delegates.iter().chain(&self.inits);
         self.fill(&mut inside, others.copied());
         inside

@@ -7,7 +7,7 @@ use crate::read::Tree;
 /// The units of show time in a second (ISLAND-01).
 pub(crate) const SECOND: i128 = 254_016_000_000;
 
-/// 100 ms, the longest `tick-dt` outside `:exact` (ISLAND-28).
+/// 100 ms, the longest `tick-dt` outside `:exact` where the head names no other (ISLAND-28).
 pub(crate) const MAX_DT: i128 = SECOND / 10;
 
 /// Where the ticks of an island lie in show time, and when they begin.
@@ -78,11 +78,11 @@ impl Clock {
     }
 
     /// `tick-dt` in tick `k`: the time since the tick before, in the first tick the time to the
-    /// second (ISLAND-27, ISLAND-29), outside `:exact` at most 100 ms (ISLAND-28).
-    pub(crate) fn tick_dt(&self, k: u64, exact: bool) -> i128 {
+    /// second (ISLAND-27, ISLAND-29), at most the longest, where there is one (ISLAND-28).
+    pub(crate) fn tick_dt(&self, k: u64, longest: Option<i128>) -> i128 {
         let k = k.max(1);
         let period = self.time(k) - self.time(k - 1);
-        if exact { period } else { period.min(MAX_DT) }
+        longest.map_or(period, |longest| period.min(longest))
     }
 }
 
@@ -97,6 +97,8 @@ pub(crate) struct Island {
     pub(crate) samples: bool,
     /// `:replicate :exact` (ISLAND-13).
     pub(crate) exact: bool,
+    /// The longest `tick-dt` outside `:exact`: 100 ms, or what stands behind `:max-dt` (ISLAND-40).
+    pub(crate) longest: i128,
     /// The boxes of the model at the words of its head.
     pub(crate) boxes: Vec<&'static str>,
     /// What stands behind its `:resume`.
@@ -109,6 +111,11 @@ pub(crate) struct Island {
 }
 
 impl Island {
+    /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
+    pub(crate) fn longest(&self) -> Option<i128> {
+        (!self.exact).then_some(self.longest)
+    }
+
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it
     /// is exact (STORE-22, STORE-24).
     pub(crate) fn resumes(&self, tree: &Tree<'_>) -> bool {

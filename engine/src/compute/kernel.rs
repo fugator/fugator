@@ -38,7 +38,6 @@ use crate::kernel::{Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Role, Target};
@@ -1209,15 +1208,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let [condition, value] = [*condition, last].map(|k| self.given((body, k)));
                 self.every_when(at, &condition, &value)?
             }
-            Role::Pulse(n) => self.pulse(at, *n)?,
+            Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {
                     let entered = match context {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
-                        // As on the CPU.
-                        [None, None] if walk.is_late(node) => return Err(FAULT),
                         // True in the first tick (ENTER-03).
                         [None, None] => !walk.cells.ran,
                     };

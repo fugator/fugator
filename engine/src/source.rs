@@ -12,6 +12,7 @@ use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
+use crate::part;
 use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Declared, Scoped, declared_name};
@@ -124,7 +125,10 @@ impl<'r> Script<'r> {
             let Input::Script(line) = input else {
                 continue;
             };
-            let line = line_of(tree, scoped, line).ok_or(NO_LINE)?;
+            let line = line_of(tree, scoped, line).ok_or_else(|| match sets_the_clock(line) {
+                true => part::CALENDAR,
+                false => NO_LINE,
+            })?;
             if lines.last().is_some_and(|before| before.k > line.k) {
                 return Err(NO_LINE);
             }
@@ -214,6 +218,11 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
     // A tick beyond every run is one that never comes.
     let k = tick.parse().unwrap_or(u64::MAX);
     Some(Line { k, moves, value })
+}
+
+/// Whether a line, which names nothing of the program, sets the wall clock (`74-time`).
+fn sets_the_clock(line: &str) -> bool {
+    line.split(is_space).filter(|word| !word.is_empty()).nth(3) == Some("wall-clock")
 }
 
 /// The first word of a text, at white space, and what stands behind it.

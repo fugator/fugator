@@ -139,7 +139,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            if Sort::of(case).is_some() {
+            if Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
             self.out.roles[node] = match self.definitions.cases.get(case) {
@@ -150,8 +150,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 },
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
-                    match case {
-                        "Some" | "None" => self.unstated(part::LIBRARY),
+                    // How many parts a case of the library has, the engine does not know (MATCH-04).
+                    match (case, part::of_head(case)) {
+                        ("Some" | "None", part) => self.unstated(part),
+                        (_, part @ (part::DEVICES | part::CALENDAR)) => self.unstated(part),
                         _ => self.open(part::LIBRARY),
                     }
                     Role::Hole {

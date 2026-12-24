@@ -132,14 +132,16 @@ pub(super) enum Later<'a> {
         node: usize,
         on_the_gpu: bool,
     },
-    /// `hash` mixes the value (RAND-05).
+    /// The function of the library in this call mixes the value (RAND-05).
     Mixed {
         of: Type,
         node: usize,
+        call: usize,
     },
-    /// The value is a part of an `Id`.
+    /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
         of: Type,
+        call: usize,
     },
     /// What a `readback` reads, and what it holds.
     ReadBack {
@@ -232,8 +234,6 @@ impl Later<'_> {
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
-                | Later::Ordering { .. }
-                | Later::Equality { .. }
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
@@ -275,13 +275,11 @@ impl<'a> Checker<'_, 'a> {
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
-            | Later::Ordering { of, .. }
-            | Later::Equality { of, .. }
             | Later::Result { out: of, .. }
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
-            | Later::PartOfAnId { of }
+            | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
@@ -321,6 +319,17 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
+            Later::Ordering { of, .. } | Later::Equality { of, .. } => {
+                match self.types.is_open(*of) || self.types.is_function(*of) {
+                    true => root(&mut self.types, *of),
+                    false => {
+                        let mut open = self.types.open(*of);
+                        open.retain(|&v| self.types.is_plain(Type::Var(v)));
+                        open
+                    }
+                }
+            }
             Later::Computed { call, .. } => {
                 let is_wrong = self.is_wrong_now(call);
                 let is_plain = |&(of, _): &(Type, usize)| self.types.is_plain(of);
@@ -350,7 +359,10 @@ impl<'a> Checker<'_, 'a> {
 
     fn wait(&mut self, check: usize, types: Vec<u32>) {
         let needs_one_type = match self.waiting.checks[&check] {
-            Later::Held { got: of, .. } | Later::Needs { of, .. } => self.types.is_open(of),
+            Later::Held { got: of, .. }
+            | Later::Needs { of, .. }
+            | Later::Ordering { of, .. }
+            | Later::Equality { of, .. } => self.types.is_open(of),
             ref check => check.needs_one_type(),
         };
         let by = match needs_one_type {
@@ -481,8 +493,8 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
-            Later::Mixed { of, node } => self.mixes(of, node),
-            Later::PartOfAnId { of } => self.part_of_an_id(of),
+            Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,
                 cell,

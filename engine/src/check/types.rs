@@ -572,13 +572,13 @@ impl Types {
         matches!(self.name(t), Some(Name::List | Name::Pool))
     }
 
-    /// The same, also where it is open and its texels are one, or a place may take a raster of them.
+    /// The same or events, also where it is open and its texels are one, or a place may take a raster of them.
     pub(super) fn is_many(&self, t: Type) -> bool {
         let mut at = t;
         while let Some(texel) = self.open_texel(at) {
             at = texel;
         }
-        self.is_collection(at)
+        self.is_collection(at) || self.name(at) == Some(Name::Events)
     }
 
     /// Whether what is made of others here may stand where only what may be added does (COLL-71).
@@ -647,11 +647,6 @@ impl Types {
     /// Whether something in it is open.
     pub(super) fn has_open(&mut self, t: Type) -> bool {
         self.first_open(t).is_some()
-    }
-
-    /// Whether it is a raster or holds some.
-    pub(super) fn has_a_raster(&mut self, t: Type) -> bool {
-        self.find(t, |types, t| matches!(types.name(t), Some(Name::Raster(_))))
     }
 
     /// Whether a function lies in it (FN-27).
@@ -869,6 +864,9 @@ impl Types {
             // A step also where it changes nothing: this place, too, said what the variable is.
             let before = std::mem::replace(&mut self.vars[w as usize].number, true);
             self.step(Step::Number(w, before));
+            if !before {
+                self.fixed.push(w);
+            }
         }
         todo.push(Join::Bind(v, b, by));
         match self.vars[v as usize].texel {
