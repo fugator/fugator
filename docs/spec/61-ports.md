@@ -842,7 +842,7 @@ def default_free(facts):
 
 ## Events im Körper eines `every-when`
 
-Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
+Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` und ein `match` haben Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, ein Name eines Musters hat keine, wenn der Wert, auf den das `match` blickt, keine hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
 
 Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
 
@@ -883,6 +883,8 @@ def has_events(node, facts, heads, seen=()):
         return False if b is None else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
+    if head == 'match':
+        return either([has_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
     if head in ('count', 'control', 'gather') or not is_call(node):
@@ -905,7 +907,8 @@ def bound_events(b, facts, heads, seen):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
     if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
-    return None
+    looked_at = [m.items[1] for m in facts.notes.get('matches', []) if any(x.path == b.place for x in m.items[2:])]
+    return False if any(has_events(x, facts, heads, seen) is False for x in looked_at) else None   # a name of a pattern
 
 
 @rule('EVERY-11')
@@ -998,7 +1001,7 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art
   s)
 ```
 
-Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
+Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if` oder ein `match`, dessen Zweige Events geben ([[EVERY-11]]), oder ein `let`, dessen Wert Events sind:
 
 ```fuga finding=E-TAKT-01@3
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
