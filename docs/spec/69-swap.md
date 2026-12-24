@@ -317,7 +317,9 @@ def inside_of(named, way):
     """The same seen from the end of this way: in an element the names around it still stand, in the body of a call only its
     own; None where no name there means it."""
     for step in way:
-        seen = farther([named], (step,)) if named.way else [named] * (step[1] != AT)
+        if step[1] != AT and [step[0]] != [at for at, key in named.way[:1]]:
+            continue
+        seen = farther([named], (step,))
         if not seen:
             return None
         named = seen[0]
