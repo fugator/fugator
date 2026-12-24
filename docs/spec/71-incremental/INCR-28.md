@@ -204,6 +204,13 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 
 Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). `tick-dt` und `tick-rate` geben keine Rate ([[INCR-35]]). Durch einen Port, ein `Stored`, `(entered?)` und einen Reset geht die Rate hindurch ([[INCR-36]] bis [[INCR-39]]). Wo das Modell die Rate je Ausprägung bräuchte, hält es am Kasten `rates` in [[71-incremental]] an.
 
+Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das Muster `count` den Wert ([[MATCH-02]]); die Hinweise stehen am `match`-Wert, an seinem `range` und an der Liste:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2 ticks=1
+(match (count (range (floor-int (seconds now))))
+  (count [now]))
+```
+
 ## Modell
 
 ```python

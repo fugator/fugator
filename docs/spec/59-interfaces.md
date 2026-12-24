@@ -377,7 +377,7 @@ def declare_instances(t):
         if shape(typ) == 'GpuValue':
             leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
         key = (iface.text, show_type(typ))
-        if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
+        if typ != ANY and (key in table or iface.text in HAS and has(iface.text, typ, node, t)):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node

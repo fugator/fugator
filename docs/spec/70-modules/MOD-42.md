@@ -23,6 +23,12 @@ N47 zu P4 ([[ADR-0073]]).
 1
 ```
 
+Dort gilt die Form wie ein Loch ([[FIND-12]]), und um sie herum meldet der Prüfer nichts:
+
+```fuga finding=E-FORM-04@1
+(for-each [x (use fx) :key 1] 1)
+```
+
 ## Modell
 
 Auf oberster Ebene meldet `use` nichts:

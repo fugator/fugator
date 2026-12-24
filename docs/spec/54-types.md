@@ -545,7 +545,7 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or use.binding in t.schemes and use.name in t.facts.notes.get('like-holes', ()))
+            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
 
 
 def circled(b, t):

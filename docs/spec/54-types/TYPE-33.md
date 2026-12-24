@@ -71,3 +71,11 @@ Stehen beide Fälle in einem Enum, ist es eine Definition, und der Typ von `(A)`
   (+ 1 true))
 1
 ```
+
+Auch wenn eine der beiden eine Angabe hat, die das Modell nicht kennt (Kasten `options` in [[52-defop]]):
+
+```fuga finding=E-NAME-02@2 open=options
+(defop d [(x Int)] -> Int :gpu (* x 2))
+(defop d [(x Int)] -> Int (* x 2))
+(+ (d 3) true)
+```

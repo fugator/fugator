@@ -64,6 +64,15 @@ Für einen Record ohne `=` ist `(derive Eq Dot)` die erste Instanz und gültig:
 (= (Dot :id 1) (Dot :id 1))
 ```
 
+Wo der Typ keiner ist, steht nicht fest, dass beide für denselben sind:
+
+```fuga finding=E-TYP-03@2,E-TYP-03@3
+(definterface N [t] (m [(x t)] -> Int))
+(instance N (List) (m [x] 1))
+(instance N (List) (m [x] 1))
+1
+```
+
 ## Modell
 
 Der Prüfer der Typen findet die zweite Instanz in `declare_instances` und das zweite `derive` in `declare_derives` ([[59-interfaces]]).

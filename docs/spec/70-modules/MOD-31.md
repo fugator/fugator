@@ -31,6 +31,18 @@ N36 zu F11, Karte 11 ([[ADR-0073]]).
 1
 ```
 
+Was die Sprache selbst schreibt, behält dabei seinen Typ. Wo das Programm den Namen gebraucht, zeigt erst die Reparatur, was er meint, und es bleibt bei dem einen Befund ([[TYPE-33]]):
+
+```fuga finding=E-NAME-02@1
+(defrecord Float (x Int))
+(+ 1 1.0)
+```
+
+```fuga finding=E-NAME-02@1
+(defrecord List (x Int))
+(= [1] [2])
+```
+
 ## Modell
 
 Heißen die Fälle anders, meldet der Prüfer nichts:
@@ -48,5 +60,13 @@ BUILT_IN = KNOWN + TYPE_HEADS + ('Option', 'Ok', 'Err', 'Some', 'None')     # th
 def named_like_built_in(facts):
     for name, kind, enum, line in type_names_of(facts):
         if name.text.split('{')[0] in BUILT_IN:
-            yield Finding('E-NAME-02', line, f'{name.text} heißt wie ein eingebauter Typ oder Fall')
+            yield Finding('E-NAME-02', line, f'{name.text.split("{")[0]} heißt wie ein eingebauter Typ oder Fall')
+
+
+def taken_from_the_language(facts):
+    """Which of the two a use of such a name means shows only the repair, so it is like a hole (TYPE-33)."""
+    facts.notes.setdefault('like-holes', set()).update(name.text for name, *_ in type_names_of(facts) if name.text.split('{')[0] in BUILT_IN)
+
+
+AFTER.append(taken_from_the_language)
 ```

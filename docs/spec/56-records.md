@@ -204,10 +204,10 @@ def declare_types(t):
                                for name, (node, fields) in found.records.items()}
     t.facts.notes['payloads'] = {case: [type_from(typ, t) for typ in found.enums[enum][1][case]]
                                  for case, enum in found.cases.items()}
-    for case, enum in found.cases.items():                # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)
-        for node, typ in zip(found.enums[enum][1][case], t.facts.notes['payloads'][case]):
-            if has_function(typ):
-                t.report('E-FUNKTION-02', node.line, f'der Payload von {case} hat einen Funktionstyp')
+    for case, payload in [entry for tree, by_case in found.enums.values() for entry in enum_parts(tree)[1]]:      # also of two cases of one name
+        for node in payload:                              # a payload is no field (ENUM-01): E-FUNKTION-02 (FN-27)
+            if has_function(type_from(node, t)):
+                t.report('E-FUNKTION-02', node.line, f'der Payload von {case.text} hat einen Funktionstyp')
     for b in t.facts.bindings:
         node = node_at(t.facts, b.place)
         if node is None or not is_call(node) or node.items[0].text not in ('defrecord', 'defenum'):

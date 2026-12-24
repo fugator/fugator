@@ -1059,9 +1059,9 @@ Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen
 
 ```python
 def sent_from_outside(sender, heads):
-    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
-    Control send through show (72-sources)."""
-    return sender not in heads and sender not in ('main', 'show')
+    """Is this sender a source outside the program: a device it declares (ISLAND-38)? An island whose head has a fault and
+    a name nothing declares are like holes (FIND-12)."""
+    return sender in heads.devices
 
 
 def outside_events(node, facts, heads, seen=()):
