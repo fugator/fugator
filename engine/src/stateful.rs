@@ -105,9 +105,11 @@ impl Stateful {
     /// Whether it keeps a value of any type to compare with it or to give it again: no function (STATE-28), and no
     /// events (STATE-29).
     pub(crate) fn keeps_any_value(self) -> bool {
-        matches!(
-            self,
-            Stateful::Changed | Stateful::Debounce | Stateful::History
-        )
+        self.compares_any_value() || self == Stateful::History
+    }
+
+    /// Whether it asks of a value of any type if it is the one before (STATE-06, STATE-28).
+    pub(crate) fn compares_any_value(self) -> bool {
+        matches!(self, Stateful::Changed | Stateful::Debounce)
     }
 }
