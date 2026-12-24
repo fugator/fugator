@@ -28,13 +28,12 @@ An dem, was ein Programm rechnet, ändert das Protokoll nichts:
 ## Modell
 
 ```python
-PROTOCOLS = {None: 'sACN'}      # by what stands behind :protocol; None where the DmxOut has none
+PROTOCOLS = {':sacn': 'sACN'}      # by what stands behind :protocol, or what holds where nothing does (MORE_DEVICES)
 
 
 def protocol_of(tree):
     """The protocol with which a DmxOut sends."""
-    written = option(read_parts(tree, 1)[1], ':protocol')
-    word = None if written is None else text_of(written)
+    word = options_of(tree)[':protocol']
     if word not in PROTOCOLS:
         open_question('NR-220', f':protocol {word} an {given_name(tree)}')
     return PROTOCOLS[word]

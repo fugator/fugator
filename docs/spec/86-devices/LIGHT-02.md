@@ -36,8 +36,8 @@ WITHOUT_ADDRESS = {'sACN': lambda tree, net: list(net)}
 
 
 def receivers(tree, net):
-    """The addresses to which a DmxOut sends. `net` has the address of every device for light in the net and, for
-    each, the universes it answers to take with Art-Net."""
-    written = option(read_parts(tree, 1)[1], ':address')
-    return WITHOUT_ADDRESS[protocol_of(tree)](tree, net) if written is None else [string_of(written.text)]
+    """The addresses to which a DmxOut sends that is set up (DEVICE-58). `net` has the address of every device for light
+    in the net and, for each, the universes it answers to take with Art-Net."""
+    address, everyone = options_of(tree).get(':address'), WITHOUT_ADDRESS[protocol_of(tree)]
+    return everyone(tree, net) if address is None else [string_of(address)]
 ```
