@@ -178,6 +178,18 @@ Ist es nur ein Teil des Werts, gilt dasselbe:
   x)
 ```
 
+Auch wo eine Form im Argument eines Aufrufs steht und beide einen Namen bekommen:
+
+```fuga clean value=5,10,150,200
+(defop f [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(let [b (f (every-when (entered?) 5))] b)
+;; === swap 2
+(Moved [main b f] [main u])
+(Moved [main b every-when] [main v])
+(defop f [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(let [v (every-when (entered?) 5) u (f v) b (* 10 u)] b)
+```
+
 Nennt das innere den Namen eines Elements oder einen Eingang, die hinter einem `for-each` oder einem Aufruf liegen, auch:
 
 ```fuga clean value=[1|2],[1|2],[1|2],[1|2]
