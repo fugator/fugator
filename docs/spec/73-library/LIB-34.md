@@ -32,6 +32,24 @@ Neben einer Zahl kann darum auch ein Vektor stehen, und `(* x 2.0)` legt den Typ
   v.y)
 ```
 
+Ebenso `min`, `max` und `clamp` ([[LIB-33]]). Im Körper eines `generate` steht der Typ von `p.uvw` erst später fest, und auch dort geht eine Zahl daneben:
+
+```fuga clean value=2.0
+(let [f (fn [x] (max x 2.0))
+      v (f (vec2 1.0 3.0))]
+  v.x)
+```
+
+```fuga clean value=1x1x1[0.125]
+(generate (vox 1 1 1) (fn [p] (let [q (min 0.125 (abs (- p.uvw 0.25)))] q.x)))
+```
+
+```fuga clean value=1.0
+(let [f (fn [x] (clamp x 0 1))
+      v (f (vec2 0.5 3.0))]
+  v.y)
+```
+
 Hier gibt `f` seinem Parameter durch den Gebrauch in `g` eine `Float`:
 
 ```fuga clean value=2.0

@@ -29,21 +29,28 @@ impl Builder<'_, '_, '_, '_> {
         if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
             return Ok(What::Unknown.into());
         }
-        // One of two such values gives one of two results.
-        for (k, arg) in args.iter().enumerate() {
-            let What::Either(condition, two) = &arg.what else {
-                continue;
-            };
+        // One of two such values gives one of two results, and all that the same condition chooses go
+        // together.
+        let chosen = args.iter().find_map(|arg| match arg.what {
+            What::Either(condition, _) => Some(condition),
+            _ => None,
+        });
+        if let Some(condition) = chosen {
             self.more_parts(args.len())?;
-            let mut each = two.iter().map(|one| {
-                let mut args = args.to_vec();
-                args[k] = one.clone();
-                self.computed_before(&args, of)
-            });
-            let [a, b] = [each.next(), each.next()].map(|of| of.expect("there are two"));
-            let (a, b) = (a?, b?);
-            let held = self.either(*condition, &a, &b)?;
-            return self.with(held, arg.step);
+            let mut steps = Vec::new();
+            let [mut firsts, mut seconds] = [args.to_vec(), args.to_vec()];
+            for (k, arg) in args.iter().enumerate() {
+                if let What::Either(by, two) = &arg.what
+                    && *by == condition
+                {
+                    (firsts[k], seconds[k]) = (two[0].clone(), two[1].clone());
+                    steps.extend(arg.step);
+                }
+            }
+            let a = self.computed_before(&firsts, of)?;
+            let b = self.computed_before(&seconds, of)?;
+            let held = self.either(condition, &a, &b)?;
+            return self.with(held, steps);
         }
         let known = args.iter().map(|arg| match &arg.what {
             What::Same(data) => Some(Data::clone(data)),

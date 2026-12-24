@@ -63,12 +63,14 @@ mod time;
 mod types;
 mod waiting;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use crate::Finding;
 use crate::draw::FieldDrawn;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
@@ -254,8 +256,8 @@ struct Checker<'t, 'a> {
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
-    /// The types of the uses of a `defop` that is not written as it must be.
-    unread: Vec<Type>,
+    /// Each `defop` that is not written as it must be, by its name, with the types of its uses.
+    unread: VecDeque<(&'a str, Vec<Type>)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -263,7 +265,7 @@ struct Checker<'t, 'a> {
     stored: Vec<Type>,
     is_blind: bool,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
-    alone: Option<std::ops::Range<usize>>,
+    alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
     /// something asks where a pool lies.
     kinds: Vec<Kinds>,
@@ -281,6 +283,8 @@ struct Checker<'t, 'a> {
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
     sides: Vec<(usize, &'static str)>,
+    /// Those of them at which a value on the GPU, whose type is a hole, needs an instance.
+    holes_there: HashSet<usize>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
     /// The names whose uses have still to meet, in the end of a round.
@@ -351,7 +355,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             cases: HashMap::new(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
-            unread: Vec::new(),
+            unread: VecDeque::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
             is_blind: false,
@@ -364,6 +368,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             lifts: HashSet::new(),
             drawn: Vec::new(),
             sides: Vec::new(),
+            holes_there: HashSet::new(),
             places: Places::default(),
             unmet: Unmet::default(),
             unstated: scoped.unstated,
@@ -787,7 +792,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
             Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
             Role::Draw(drawing) => self.drawing(id, drawing),
-            Role::Texel { raster, place, how } => self.texel(id, *raster, *place, how.filter),
+            Role::Texel {
+                raster,
+                place,
+                filter,
+                ..
+            } => self.texel(id, *raster, *place, *filter),
             _ => ANY,
         }
     }
@@ -1030,7 +1040,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Role::Body { body, .. }
                 | Role::ResetWhen { body, .. }
                 | Role::EveryWhen { body, .. } => *body.last().expect("a body has an expression"),
-                Role::Name(used) => match self.brought(node, *used) {
+                Role::Name(_) | Role::Other => match self.brought(node) {
                     Some(place) => {
                         code = place.code;
                         place.node
@@ -1059,7 +1069,14 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
     /// call, or the name of the `fn` where a function is expected.
-    fn brought(&self, node: usize, used: usize) -> Option<types::Place> {
+    fn brought(&self, node: usize) -> Option<types::Place> {
+        let around = self.tree.parent(node).map(|call| &self.scoped.roles[call]);
+        let used = match (&self.scoped.roles[node], around) {
+            (&Role::Name(used), _) => used,
+            // The head of a call that is a name.
+            (_, Some(&Role::Apply(used))) if self.scoped.uses[used].node == node => used,
+            _ => return None,
+        };
         let binding = self.scoped.uses[used].binding;
         let form = self.scoped.bindings[binding].form();
         if self.tree.leaf(node)?.contains('.')
@@ -1169,9 +1186,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         self.meet_all();
-        let unread = std::mem::take(&mut self.unread);
-        self.give_up(&unread);
-        self.run_waiting();
         for check in std::mem::take(&mut self.at_end) {
             self.run(check);
             self.run_waiting();
@@ -1196,7 +1210,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
-                // Among the sides of a `vox` the model does not look (#471).
+                // Among the sides of a `vox` the model does not look.
                 ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
                 _ => {}
             }
@@ -1307,7 +1321,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.found.extend(wrong[0].intersection(&other));
     }
 
-    /// The uses of the names meet, first those of each whose own type is known: it says what they are. The
+    /// The uses of the names meet, first those of each whose own type is known: it says what they are; then
+    /// those of a `defop` that is not written as it must be, for that is a hole. The
     /// model looks once more at those that have met in a start value; what it finds then at a use that has
     /// its finding, no rule says.
     fn meet_all(&mut self) {
@@ -1331,6 +1346,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
             let next = self.unmet.known.pop_first();
+            if next.is_none()
+                && let Some((_, uses)) = self.unread.pop_front()
+            {
+                self.give_up(&uses);
+                self.run_waiting();
+                continue;
+            }
             let Some(next) = next.or_else(|| self.unmet.open.pop_first()) else {
                 return;
             };
@@ -1403,6 +1425,50 @@ impl<'t, 'a> Checker<'t, 'a> {
         all_join
     }
 
+    /// Whether a line has a finding of its types twice in the model: that of RASTER-67 and that of MOD-50 it
+    /// counts beside any other, though TYPE-21 has one for a code and a line ([`FAULT`]).
+    fn is_counted_twice(&self) -> bool {
+        let mut once: HashSet<(u32, &str)> = self.found.iter().copied().collect();
+        let mut others = self.scoped.findings.iter();
+        others.any(|of| of.code.starts_with("E-TYP-") && !once.insert((of.line, &of.code)))
+    }
+
+    /// Whether the model says something else because it takes a type of the program for a built-in one with its name
+    /// (E-NAME-02 for most of them, MOD-31): beside a type that does not fit, in an operator, in a GPU body, and
+    /// wherever a value of an own `Fn` stands.
+    fn takes_two_types_for_one(&mut self) -> bool {
+        let scoped = self.scoped;
+        let name_of = |name: &str| ALIKE_BY_NAME.into_iter().find(|&of| of == written(name));
+        let own = scoped.types.iter().map(|of| name_of(&of.names.name));
+        let own: Vec<Option<&str>> = own.collect();
+        if own.iter().all(Option::is_none) {
+            return false;
+        }
+        let misfits = self.found.iter().chain(&self.there).copied();
+        let misfits = misfits.filter(|(_, code)| ["E-TYP-05", MISFIT, "E-TYP-12"].contains(code));
+        let misfits: HashSet<u32> = misfits.map(|(line, _)| line).collect();
+        let there = self.places.bodies.iter();
+        let there: Vec<Range<usize>> = there.map(|of| of.node..scoped.ends[of.node]).collect();
+        (0..scoped.roles.len()).any(|node| {
+            let of = self.typ(node);
+            let up = self.tree.parent(node).map(|up| &scoped.roles[up]);
+            let is_computed_with = matches!(up, Some(Role::Operator(_)));
+            match self.types.name(of) {
+                Some(Name::Defined(k)) if own[k].is_some() => {
+                    let is_there = || there.iter().any(|body| body.contains(&node));
+                    let is_beside_one = misfits.contains(&self.line(node));
+                    own[k] == Some("Fn") || is_computed_with || is_beside_one || is_there()
+                }
+                Some(Name::Float) => is_computed_with && own.contains(&Some("Float")),
+                Some(Name::List) => is_computed_with && own.contains(&Some("List")),
+                Some(Name::Int) if !matches!(scoped.roles[node], Role::Literal) => {
+                    is_computed_with && own.contains(&Some("Int"))
+                }
+                _ => false,
+            }
+        })
+    }
+
     /// Every finding, one for each code and line where the rules say so (TYPE-21, FIND-06), in the order
     /// of the text.
     fn findings(&self) -> Vec<Finding> {
@@ -1422,6 +1488,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         findings
     }
 }
+
+/// The built-in types that the model tells from one of the program by nothing but the name.
+const ALIKE_BY_NAME: [&str; 14] = [
+    "Int", "Float", "Bool", "String", "Keyword", "Unit", "Id", "List", "Fn", "Events", "Pool",
+    "GpuValue", "Texture", "Volume",
+];
 
 /// The code of a type that does not fit where no other rule names one (TYPE-04).
 const MISFIT: &str = "E-TYP-09";

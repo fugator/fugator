@@ -174,14 +174,23 @@ impl<'a> Checker<'_, 'a> {
     /// that nothing says which one shows only once the uses of all names meet.
     pub(super) fn unread(&mut self, id: usize) -> Type {
         let Some((&head, args)) = self.children(id).split_first() else {
-            let of = self.types.var(self.line(id));
-            self.unread.push(of);
+            let of = self.unread_name(id);
             return self.fields(id, of);
         };
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
-        let of = self.types.var(self.line(head));
-        self.unread.push(of);
+        let of = self.unread_name(head);
         self.called(id, of, &given)
+    }
+
+    fn unread_name(&mut self, leaf: usize) -> Type {
+        let of = self.types.var(self.line(leaf));
+        let text = self.tree.leaf(leaf).expect("a name");
+        let name = text.split('.').next().expect("a part of it");
+        match self.unread.iter_mut().find(|uses| uses.0 == name) {
+            Some((_, uses)) => uses.push(of),
+            None => self.unread.push_back((name, vec![of])),
+        }
+        of
     }
 
     /// Whether the text begins like the name of a field path.

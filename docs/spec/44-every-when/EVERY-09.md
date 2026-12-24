@@ -13,7 +13,7 @@ implementation: "`events_in_every_when` in [[61-ports]]: ein Leser von Events od
 
 > Events direkt im Körper zu lesen ist ein Fehler (außen sammeln, `gather`).
 
-Wortgleich aus E14, wie [[ADR-0056]] es unter Z1 zitiert (kern 7 Nr. 9). Der Code ist `E-TAKT-01`, wie in der Probe; was alles als Lesen im Körper zählt, sagen [[EVERY-10]] und [[EVERY-11]]. `gather` gehört der Bibliothek (Kasten `library`).
+Wortgleich aus E14, wie [[ADR-0056]] es unter Z1 zitiert (kern 7 Nr. 9). Der Code ist `E-TAKT-01`, wie in der Probe; was alles als Lesen im Körper zählt, sagen [[EVERY-10]] und [[EVERY-11]]. Was `gather` ergibt, sagt [[STATE-33]] ([[ADR-0113]]).
 
 Das Beispiel aus Z13, mit der Island `ohr` aus den Fällen F30 und F31 der Probe:
 
@@ -32,7 +32,7 @@ Außen gezählt, darf die Zahl hinein:
 
 Außen mit `gather` gesammelt (der Fall G05 der Probe):
 
-```fuga clean open=library
+```fuga clean value=0,0,0
 (defisland ohr :tick 120 :out [(beat (Events Float)) (pegel Float :init 0.0)] (send 0.0 -> pegel))
 (let [c (< 0.5 (port ohr pegel))
       gesammelt (gather c (port ohr beat))]

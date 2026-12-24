@@ -120,6 +120,11 @@ impl Fading {
     pub(super) fn is_any(&self) -> bool {
         self.value.active.contains(&true)
     }
+
+    /// Whether this lane has it, which there may not be yet.
+    pub(super) fn has(&self, lane: usize) -> bool {
+        self.value.active.get(lane) == Some(&true)
+    }
 }
 
 /// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
@@ -325,14 +330,22 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
+        // Most stand where they stood in the tick before.
+        let stays = |k: usize| held.get(k).and_then(Option::as_ref) == now.get(k);
+        let stays: Vec<bool> = (0..now.len()).map(stays).collect();
         let mut before: HashMap<Element, usize> = HashMap::new();
         for (lane, of) in held.iter_mut().enumerate() {
-            if let Some(element) = of.take_if(|element| active[element.around]) {
+            let stays = stays.get(lane) == Some(&true);
+            if let Some(element) = of.take_if(|element| !stays && active[element.around]) {
                 before.insert(element, lane);
             }
         }
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for element in &now {
+        for (k, element) in now.iter().enumerate() {
+            if stays[k] {
+                lanes.push(Some(k));
+                continue;
+            }
             let lane = before.remove(element);
             if let Some(lane) = lane {
                 held[lane] = Some(element.clone());

@@ -33,6 +33,14 @@ Auf der CPU aufgerufen geht es, in binary32 0.35:
 (let [w (Wind :a (anim (list Schwung)) :stark 1.0)] (generate (rel 1.0) (fn [p] (let [b w.a] p.uv.x))))
 ```
 
+Ebenso hinter `Some`:
+
+```fuga finding=E-GPU-03@3 size=2x1
+(defrecord Schwung (t Duration) (winkel Float))
+(defrecord Wind (a (Option (Anim Schwung))))
+(let [w (Wind :a (None))] (generate (rel 1.0) (fn [p] (if (is w.a None) p.uv.x 0.0))))
+```
+
 Ein Feld fester Größe daneben liest der GPU-Körper ([[GPU-28]]); was eine Animation gibt, rechnet ein Programm vorher auf der CPU, wie SZ-17 die Pose jedes Strichs ([[POSE-23]]):
 
 ```fuga clean value=2x1[1.25;1.75] size=2x1

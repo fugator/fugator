@@ -18,7 +18,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use crate::collection::Operation;
 use crate::hints::value_place;
 use crate::read::Tree;
-use crate::scope::{Role, Scoped, Target};
+use crate::scope::{Given, Role, Scoped, Target};
 
 /// How many nodes the two hints visit for one program before the engine stops.
 const MOST_VISITED: usize = 1 << 26;
@@ -204,6 +204,19 @@ impl<'s, 'a> Runs<'s, 'a> {
     }
 }
 
+/// Whether this is a call of `retain`, also one that does not fit.
+fn is_a_retain(role: &Role) -> bool {
+    let of = match role {
+        Role::Operation { of, .. } => of,
+        Role::Miscalled {
+            gives: Given::Of(of),
+            ..
+        } => of,
+        _ => return false,
+    };
+    *of == Operation::Retain
+}
+
 /// For each method of an instance the one that its interface declares.
 fn declared(scoped: &Scoped) -> HashMap<usize, usize> {
     let defops = scoped.defops.iter().enumerate();
@@ -264,6 +277,12 @@ impl<'s, 'a> Program<'s, 'a> {
         self.visited > MOST_VISITED
     }
 
+    /// Whether it is one of an interface: which instance a call of it takes, nobody follows here.
+    fn is_a_method(&self, defop: usize) -> bool {
+        let defop = &self.scoped.defops[defop];
+        defop.method.is_some() || defop.free
+    }
+
     /// The binding that the value at `node` is given to: the name of a `let`, or the parameter whose argument it is.
     fn holder(&self, node: usize) -> Option<usize> {
         if self.bound[node].is_some() {
@@ -308,10 +327,7 @@ impl<'s, 'a> Program<'s, 'a> {
                     continue;
                 }
                 // `retain` calls it with each element (FADE-42).
-                Role::Operation {
-                    of: Operation::Retain,
-                    ..
-                } => {
+                role if is_a_retain(role) => {
                     found.push(up);
                     continue;
                 }
@@ -329,7 +345,9 @@ impl<'s, 'a> Program<'s, 'a> {
                         Some(None) => return Ok(None),
                         None => return Err(up),
                     },
-                    Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                    Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
+                        self.called[*defop].clone()
+                    }
                     _ => return Ok(None),
                 }
             };
@@ -359,10 +377,7 @@ impl<'s, 'a> Program<'s, 'a> {
                     calls.push(up);
                     continue;
                 }
-                Role::Operation {
-                    of: Operation::Retain,
-                    ..
-                } => {
+                role if is_a_retain(role) => {
                     calls.push(up);
                     continue;
                 }
@@ -380,7 +395,9 @@ impl<'s, 'a> Program<'s, 'a> {
                                 others.extend(lost);
                                 given
                             }
-                            Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                            Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
+                                self.called[*defop].clone()
+                            }
                             _ => {
                                 others.push(at);
                                 continue;

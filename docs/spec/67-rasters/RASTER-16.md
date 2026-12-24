@@ -5,7 +5,7 @@ title: "Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "Run.size in [[20-expressions]], für die Ticks von main; :size am Kopf einer Island hält am Kasten island-rasters in [[67-rasters]], output am Kasten outputs."
+implementation: "Run.size in [[20-expressions]], für die Ticks von main; :size am Kopf einer Island hält am Kasten island-rasters in [[67-rasters]]."
 ---
 # RASTER-16 Die Bezugsgröße kommt aus :size, sonst vom ersten Ausgang
 
@@ -17,9 +17,9 @@ Satz N13 zu P4, Karte 7 „A: :size vor dem ersten Ausgang“ ([[ADR-0058]]). �
 (rel 1.0)
 ```
 
-Den Ausgang selbst und die Bezugsgröße einer Island außer `main` kennt das Modell nicht: Am Ausgang hält es am Kasten `outputs` ([[62-effects]]), an `:size` am Kopf einer Island am Kasten `island-rasters` ([[67-rasters]]). Eine feste Größe schreibt sich dort `(pixels 640 360)` ([[RASTER-65]]); als Liste `[640 360]`, wie das Beispiel hier vor [[ADR-0104]] schrieb, ist sie `E-TYP-09` ([[RASTER-67]]):
+Mit einem `output` ist es die Größe dieses Ausgangs. Die Bezugsgröße einer Island außer `main` kennt das Modell nicht: Es hält an `:size` am Kopf einer Island am Kasten `island-rasters` ([[67-rasters]]). Eine feste Größe schreibt sich dort `(pixels 640 360)` ([[RASTER-65]]); als Liste `[640 360]`, wie das Beispiel hier vor [[ADR-0104]] schrieb, ist sie `E-TYP-09` ([[RASTER-67]]):
 
-```fuga clean open=outputs size=2x1
+```fuga clean value=() effects=2x1[1.0;1.0]->main size=2x1
 (output main (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
