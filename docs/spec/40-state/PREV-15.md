@@ -57,6 +57,15 @@ Mit einem Namen davor liest es den aus Tick 3:
   (prev z 0 :reset (= t 3)))
 ```
 
+Die Bedingung darf ein Control lesen, wie jeder Ausdruck von `main`:
+
+```fuga clean value=1,2,1,1
+(Control neu :default false)
+(let [n (+ (prev n 0 :reset (control neu)) 1)]
+  n)
+;; @ 2 neu true
+```
+
 In einem `fn` ist es Zustand ([[FN-02]]):
 
 ```fuga finding=E-REIN-01@1
