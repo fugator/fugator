@@ -11,7 +11,8 @@ use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::half::half;
 use crate::identity::Hash;
-use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
+use crate::op::Op;
 use crate::reading;
 
 /// What the CPU gives in some texels, and what each of them meets on the way there.
@@ -50,6 +51,8 @@ struct Open {
 /// A kernel that is computed in some lanes.
 struct Trace<'k> {
     kernel: &'k Kernel,
+    /// What computes the functions that it does not round exactly.
+    near: Option<Near>,
     lanes: usize,
     loops: Vec<Loop>,
     /// For each step its last value.
@@ -64,12 +67,41 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
     pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
+        self.traced(sides, outside, texels, None)
+    }
+
+    /// The same with the functions of a device, which only comes near to what the CPU gives (AN-03): where it
+    /// rounds every other step as the CPU, what it gives has these bits.
+    pub fn trace_near(
+        &self,
+        sides: &[u32],
+        outside: Outside<'_>,
+        texels: Range<usize>,
+        near: Near,
+    ) -> Traced {
+        self.traced(sides, outside, texels, Some(near))
+    }
+
+    /// Whether a step calls such a function.
+    pub fn calls_near(&self) -> bool {
+        let mut steps = self.steps().iter();
+        steps.any(|step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once()))
+    }
+
+    fn traced(
+        &self,
+        sides: &[u32],
+        outside: Outside<'_>,
+        texels: Range<usize>,
+        near: Option<Near>,
+    ) -> Traced {
         let size = Extent::of(sides);
         let lanes = texels.len();
         let places = texels.clone().map(|texel| place(size, texel));
         let places: Vec<TexelPlace> = places.collect();
         let mut trace = Trace {
             kernel: self,
+            near,
             lanes,
             loops: self.loops(),
             columns: vec![None; self.steps().len()],
@@ -208,7 +240,14 @@ impl Trace<'_> {
             Step::Place(field, k) => field_of_a_place(places, *field, *k),
             Step::Call(op, args) => {
                 let args: Vec<&Column> = args.iter().map(|&k| self.column(k)).collect();
-                return apply(*op, &args, on);
+                match (op, self.near) {
+                    (Op::Library(head), Some(near)) if head.is_rounded_once() => {
+                        let of = |k: usize| floats(args.get(k).unwrap_or(&args[0]));
+                        let both = of(0).iter().zip(of(1));
+                        Data::Float(both.map(|(&a, &b)| near(*head, a, b)).collect())
+                    }
+                    _ => return apply(*op, &args, on),
+                }
             }
             Step::Hash(before, value) => {
                 let before = hashes(self.column(*before));
@@ -225,14 +264,8 @@ impl Trace<'_> {
             }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
             Step::Half(of) => {
-                let Data::Float(of) = &self.column(*of).data else {
-                    unreachable!("a channel is a Float")
-                };
-                Data::Float(
-                    of.iter()
-                        .map(|&x| half(x).unwrap_or(f32::INFINITY))
-                        .collect(),
-                )
+                let of = floats(self.column(*of)).iter();
+                Data::Float(of.map(|&x| half(x).unwrap_or(f32::INFINITY)).collect())
             }
             Step::If(condition, then, otherwise) => {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
@@ -391,6 +424,13 @@ fn holds(condition: &Column) -> &[bool] {
         unreachable!("the checker gives a condition the type Bool")
     };
     holds
+}
+
+fn floats(of: &Column) -> &[f32] {
+    let Data::Float(of) = &of.data else {
+        unreachable!("the checker gives it the type Float")
+    };
+    of
 }
 
 /// What `hash` has given so far in each lane.

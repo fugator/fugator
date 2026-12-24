@@ -121,6 +121,12 @@ Of the names of the library it says itself what WGSL leaves open: the sign of a 
 `ceil` or `round` gives, the root of a negative number, and a `Float` beyond the range of an `Int`. It
 turns the sign of a `Float` in its bits, since the compiler of Windows gives up at `round(-1.0)`.
 
+Of `sin`, `exp`, `pow` and their like (NUM-20) WGSL has functions, but its `sin` may miss the exact number by
+2^-11, and beyond half a turn by anything. So the shader has its own (`src/near.rs`), in steps of binary32 and
+of whole numbers, each written in Rust as well. What they give is at most 2 `Float` away from what the CPU
+gives, at `tan` 4 and at `pow` 6, which AN-03 allows: to round it exactly, as the CPU does, takes binary64. The
+noise and all that `78-math` says by other names compute step by step, as on the CPU.
+
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,
 and the index of a texel that is read likewise. So does one that no buffer of the device holds, and so
@@ -153,7 +159,11 @@ python engine/conformance/model.py ../fugator-model --with generate > ../program
 cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs.jsonl
 ```
 
-It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
+Of a function that the CPU rounds exactly the GPU has to give the bits of its own steps, which `Compared`
+computes in Rust; the run goes on with what the CPU gives. `tests/functions.rs` gives each of these functions
+half a million numbers.
+
+`compare` says how many programs reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
 their issue; and it counts the programs that stop for `raster-signatures` on the CPU and for
 `non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in

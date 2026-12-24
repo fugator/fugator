@@ -18,10 +18,15 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::Texels;
+use crate::library::Head;
 use crate::op::Op;
 
 pub use crate::compute::Traced;
 pub use crate::reading::Edge;
+
+/// One of the functions whose exact result the CPU rounds (NUM-20), as a device computes it: near to that
+/// (AN-03). One that takes one number passes over the second.
+pub type Near = fn(Head, f32, f32) -> f32;
 
 /// One value that a kernel computes with.
 #[derive(Clone, Copy, Debug, PartialEq)]

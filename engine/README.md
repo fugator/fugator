@@ -17,7 +17,7 @@ So far the engine reads every program and computes those of values (`Int`, `Floa
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`) and of
 the names of the library that compute with numbers, `Bool`, vectors and colours (`73-library`: `and or
 > >= <= min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix lerp
-dot length distance normalize rgb rgba`, and `cross` of `79-poses`), `let`,
+dot length distance normalize rgb rgba`, all of `78-math`, and `cross` of `79-poses`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
 `46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), lists, pools
@@ -43,12 +43,17 @@ What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as we
 and a colour are records of their components (LIB-30, LIB-32, LIB-42), so what computes over them per
 component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and a colour holds its
 channels multiplied with its opacity (RASTER-53). What of the library it lacks stands in
-`part::of_head` (`src/part.rs`): what `Option` and lists bring, what `79-poses` has beside `cross`, and
-names such as `not=`, `step`, `smoothstep`, `pi`, `angle-of`, `limit-length`, `rotate`, `shift-hue` and
-`noise2`; `sin`, `exp`, `pow` and their like wait for the decision on their bits (NR-77). `lerp`, and
+`part::of_head` (`src/part.rs`): what `Option` and lists bring, what `79-poses` has beside `cross`, and a
+name that stands where a value does, as in `(let [f sin] (f 1.0))`. `lerp`, and
 `mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18 writes it, for `Vec2`,
 `Vec3` and `Color` per component (LIB-40), and for the types with an `instance` of an interface `Lerp`
 that the program defines itself; an `instance` of the one of the library stops for `library`.
+
+`sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log` and `pow` give their exact result, rounded
+once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it, and where that leaves
+two `Float` open, whole numbers say which one is nearer. What `78-math` says by other names, such as `rotate`,
+`smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the columns and for the steps of a
+kernel. The noise is one step for both (`src/noise.rs`).
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -616,6 +621,8 @@ src/collection.rs     the operations over collections and what each takes
 src/library.rs        the names of the library over numbers, vectors and colours, and how many arguments
                       each takes
 src/check/            the checker of types, and all findings together
+src/exact.rs          sin, exp, pow and their like, rounded exactly
+src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
@@ -661,7 +668,9 @@ same name in all three:
 | --- | --- | --- | --- | --- |
 | `literal.rs` | leaves that are values | | x | x |
 | `operators.rs` | the eight operators | | x | x |
-| `library.rs` | the names of the library over single numbers and `Bool` | | x | x |
+| `library.rs` | the names of the library over single numbers and `Bool`, the noise, `pi` and `tau` | x | x | x |
+| `composed.rs` | the names of `78-math` that others say | | | x |
+| `grain.rs` | `paper-grain`, in `check/raster.rs` with the rasters | | | x |
 | `components.rs` | `dot`, `cross`, `length`, `distance`, `normalize`, `rgb`, `rgba` | | | x |
 | `names.rs` | names, field paths, `let`, `do` | x | x | x |
 | `branch.rs` | `if` | x | x | x |

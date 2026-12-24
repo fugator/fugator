@@ -351,6 +351,23 @@ impl Head {
         }
     }
 
+    /// Whether the CPU gives its exact result, rounded once (NUM-20). A device only comes near to that (AN-03).
+    pub(crate) fn is_rounded_once(self) -> bool {
+        matches!(
+            self,
+            Head::Sin
+                | Head::Cos
+                | Head::Tan
+                | Head::Asin
+                | Head::Acos
+                | Head::Atan
+                | Head::Atan2
+                | Head::Exp
+                | Head::Log
+                | Head::Pow
+        )
+    }
+
     /// Whether what it gives is made of what other names and operators give (`compute/composed.rs`).
     pub(crate) fn is_composed(self) -> bool {
         matches!(

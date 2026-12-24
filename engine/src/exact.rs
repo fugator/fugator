@@ -341,3 +341,88 @@ const RAYS: [f64; 9] = [
     0.7188299996216245,
     FRAC_PI_4,
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A function here, the same of the standard library in binary64, and which number is rounded.
+    type Function = (fn(f32, f32) -> f32, fn(f64, f64) -> f64, fn(f32, f32) -> Of);
+
+    const FUNCTIONS: [Function; 9] = [
+        (|x, _| sin(x), |x, _| x.sin(), |x, _| Of::Sin(x)),
+        (|x, _| cos(x), |x, _| x.cos(), |x, _| Of::Cos(x)),
+        (|x, _| tan(x), |x, _| x.tan(), |x, _| Of::Tan(x)),
+        (|x, _| asin(x), |x, _| x.asin(), |x, _| Of::Asin(x)),
+        (|x, _| acos(x), |x, _| x.acos(), |x, _| Of::Acos(x)),
+        (atan2, f64::atan2, |y, x| Of::Angle { y, x }),
+        (|x, _| exp(x), |x, _| x.exp(), |x, _| Of::Exp(x)),
+        (|x, _| log(x), |x, _| x.ln(), |x, _| Of::Log(x)),
+        (pow, f64::powf, Of::Pow),
+    ];
+
+    /// Two numbers above 0 by chance, the same ones in every run: of any size, or up to 1.
+    fn by_chance(count: usize) -> impl Iterator<Item = (f32, f32)> {
+        let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut word = move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            (state >> 16) as u32
+        };
+        let mut number = move |k: usize| match k % 2 {
+            0 => (word() >> 8) as f32 / (1 << 24) as f32,
+            _ => f32::from_bits(word() >> 1),
+        };
+        let both = (0..count).map(move |k| (number(k), number(k / 2)));
+        both.filter(|&(a, b)| a > 0.0 && b > 0.0 && a.is_finite() && b.is_finite())
+    }
+
+    /// The one `Float` that everything near this number is rounded to; none where it is not near to a finite one,
+    /// or two are possible.
+    fn clear(found: f64) -> Option<f32> {
+        let far = found.abs() * DOUBT_OF_POW;
+        let (low, high) = ((found - far) as f32, (found + far) as f32);
+        (low == high && low.is_finite()).then_some(low)
+    }
+
+    /// NUM-20: where the number is clear in binary64, it is the one that it is rounded to there.
+    #[test]
+    fn a_clear_result_is_that_of_binary64() {
+        for (k, (function, wide, _)) in FUNCTIONS.into_iter().enumerate() {
+            let mut seen = 0;
+            for (a, b) in by_chance(50_000) {
+                if let Some(due) = clear(wide(f64::from(a), f64::from(b))) {
+                    let given = function(a, b);
+                    assert_eq!(given.to_bits(), due.to_bits(), "{k} at {a}, {b}");
+                    seen += 1;
+                }
+            }
+            assert!(seen > 10_000, "{k}: {seen}");
+        }
+    }
+
+    /// NUM-20: in whole numbers it comes out the same, so that is right where the number is not clear, too.
+    #[test]
+    fn whole_numbers_find_the_same() {
+        for (k, (_, wide, of)) in FUNCTIONS.into_iter().enumerate() {
+            let mut seen = 0;
+            for (a, b) in by_chance(3_000) {
+                let found = wide(f64::from(a), f64::from(b));
+                let Some(due) = clear(found) else {
+                    continue;
+                };
+                // The two `Float` between which it lies.
+                let (low, high) = match f64::from(due) {
+                    near if near < found => (due, due.next_up()),
+                    near if near > found => (due.next_down(), due),
+                    _ => continue,
+                };
+                let given = whole::nearer(of(a, b), low, high);
+                assert_eq!(given.to_bits(), due.to_bits(), "{k} at {a}, {b}");
+                seen += 1;
+            }
+            assert!(seen > 500, "{k}: {seen}");
+        }
+    }
+}

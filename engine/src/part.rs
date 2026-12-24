@@ -42,14 +42,14 @@ pub(crate) const FAULT: &str = "fault of the model";
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
-        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
+        "anim" | "anim-at" | "fit-anim" => "anim",
         "Pen" => SOURCES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
-        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
         | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
         | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
