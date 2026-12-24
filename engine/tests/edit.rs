@@ -1296,6 +1296,32 @@ fn what_is_nested_stays() {
     }
 }
 
+/// LET-11, MOD-30: where the program gives the head of a form to something of its own, a gesture sees
+/// a call like any other.
+#[test]
+fn what_hides_a_form_is_a_call() {
+    let own_case = "(defenum Cmd (Save Int) (Load Int))\n\
+                    (let [q 3] (list (Save q) (Load q)))";
+    let parameter = "(defop ap [(every (Fn [Int Int] Int))] -> Int (every 2 (+ 1 1)))\n\
+                     (ap (fn [a b] (+ a b)))";
+    for (text, step, after) in [
+        (
+            own_case,
+            named("[«q» 3]", "zahl"),
+            "(defenum Cmd (Save Int) (Load Int))\n\
+             (let [zahl 3] (list (Save zahl) (Load zahl)))",
+        ),
+        (
+            parameter,
+            named("«(+ 1 1)»", "zwei"),
+            "(defop ap [(every (Fn [Int Int] Int))] -> Int (let [zwei (+ 1 1)] (every 2 zwei)))\n\
+             (ap (fn [a b] (+ a b)))",
+        ),
+    ] {
+        assert_eq!(changed(text, &step(text)).text, after);
+    }
+}
+
 /// A text with errors can be changed, too: whoever draws a program has one that is not done yet.
 #[test]
 fn a_broken_program_can_be_changed() {
