@@ -15,8 +15,9 @@ Johannes' Antwort vom 24.12.2026 ([[ADR-0152]]). Die Norm nennt für jedes Unive
 ```pycon
 >>> alle, eines = read('''(DmxOut alle :universe 1 :in [(front Float :at 1)])
 ... (DmxOut eines :universe 1 :address "10.0.0.7" :in [(front Float :at 1)])''')
->>> receivers(alle), receivers(eines)
-('alle', '10.0.0.7')
+>>> netz = {'10.0.0.7': [], '10.0.0.8': [1]}    # die Lichtgeräte im Netz; was in den Klammern steht, zählt nur für Art-Net
+>>> receivers(alle, netz), receivers(eines, netz)
+(['10.0.0.7', '10.0.0.8'], ['10.0.0.7'])
 ```
 
 Darum fehlt einem `DmxOut` ohne `:address` nichts, und er ist eingerichtet ([[DEVICE-58]]):
@@ -26,15 +27,17 @@ Darum fehlt einem `DmxOut` ohne `:address` nichts, und er ist eingerichtet ([[DE
 (ok? licht)
 ```
 
-Wohin Art-Net ohne Adresse geht, sagt der Satz nicht ([[NR-219]]).
+Wohin Art-Net ohne Adresse geht, sagt [[LIGHT-06]].
 
 ## Modell
 
 ```python
-def receivers(tree):
-    """To which devices for light a DmxOut sends: to the one at its address, or to all."""
+WITHOUT_ADDRESS = {'sACN': lambda tree, net: list(net)}
+
+
+def receivers(tree, net):
+    """The addresses to which a DmxOut sends. `net` has the address of every device for light in the net and, for
+    each, the universes it answers to take with Art-Net."""
     written = option(read_parts(tree, 1)[1], ':address')
-    if written is None and protocol_of(tree) == 'Art-Net':
-        open_question('NR-219', f'{given_name(tree)} in Zeile {tree.line}')
-    return 'alle' if written is None else string_of(written.text)
+    return WITHOUT_ADDRESS[protocol_of(tree)](tree, net) if written is None else [string_of(written.text)]
 ```

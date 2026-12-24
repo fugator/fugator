@@ -729,13 +729,15 @@ def sound_where(node, t):
 
 ![[DEVICE-99]]
 
-Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address`. `protocol_of` und `receivers` lesen es aus der Deklaration; das Senden selbst rechnet das Modell nicht.
+Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address` und, mit Art-Net, die Antworten der Geräte. `protocol_of` und `receivers` sagen es zu einer Deklaration; das Fragen und das Senden selbst rechnet das Modell nicht.
 
 ![[LIGHT-01]]
 
 ![[LIGHT-02]]
 
 ![[LIGHT-03]]
+
+![[LIGHT-06]]
 
 ![[NR-219]]
 
