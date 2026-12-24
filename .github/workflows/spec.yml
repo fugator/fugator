@@ -46,6 +46,9 @@
 # whether the tree of the new commit is the one the pull request passed this workflow with. If so, the jobs that
 # work are skipped, and check and mutation pass and name that run; if not, or if it cannot tell, everything runs.
 name: spec
+# The name of a run says what a pull request was compared with, since the job `known` asks for it: changing the
+# base of a pull request starts no new run. On main it is empty, and GitHub takes the message of the commit.
+run-name: "${{ github.event_name == 'pull_request' && format('against {0}: {1}', github.base_ref, github.event.pull_request.title) || '' }}"
 
 on:
   pull_request:
@@ -67,9 +70,9 @@ defaults:
 
 jobs:
   # On main only: the run of the pull request this commit came with, if that run passed on the same tree (ADR-0148).
-  # The pull request checked its head merged with main. Where its head contains the commit before the push, that is
-  # the tree of the head, and it was compared with the same main. Any answer that is missing leaves the output
-  # empty, and then everything runs.
+  # The pull request checked its head merged with main, which its run names. Where its head contains the commit
+  # before the push, that is the tree of the head, and it was compared with the same main. Any answer that is
+  # missing leaves the output empty, and then everything runs.
   known:
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
@@ -98,8 +101,9 @@ jobs:
           behind=$(gh api "repos/$REPO/compare/$BEFORE...$head" --jq .behind_by)
           if [ "$behind" != 0 ]; then say "$head does not contain $BEFORE: everything runs."; exit 0; fi
           run=$(gh api "repos/$REPO/actions/workflows/spec.yml/runs?event=pull_request&head_sha=$head&per_page=100" \
-            --jq '.workflow_runs | max_by(.run_number) | select(.status == "completed" and .conclusion == "success") | .html_url')
-          if [ -z "$run" ]; then say "The last run on $head did not pass: everything runs."; exit 0; fi
+            --jq '.workflow_runs | max_by(.run_number) | select(.status == "completed" and .conclusion == "success"
+                  and (.display_title | startswith("against main: "))) | .html_url')
+          if [ -z "$run" ]; then say "The last run on $head did not pass against main: everything runs."; exit 0; fi
           say "The same tree passed in $run: nothing runs again."
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
