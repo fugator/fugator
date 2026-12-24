@@ -650,7 +650,8 @@ def types_at(path, trees):
     for k in path:
         parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
     for call in parts[:-1]:
-        bindings = {n: substituted(typ, bindings) for n, typ in uses.get(tuple(call), {}).items()}
+        if tuple(call) in uses:                          # an element of a for-each is no use: there they stand for what they stood for
+            bindings = {n: substituted(typ, bindings) for n, typ in uses[tuple(call)].items()}
     return bindings
 
 
