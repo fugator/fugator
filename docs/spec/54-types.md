@@ -16,7 +16,6 @@ Woher ein Ausdruck seinen Typ bekommt, wo ein Typ erwartet wird und was an der S
 Der Prüfer bestimmt die Typen eines Programms, bevor es läuft, nach [[TYPE-01]] und [[TYPE-02]]: Innerhalb eines Ausdrucks werden sie gemeinsam bestimmt, und ein Name hat einen Typ für alle seine Gebräuche. Ein Typ, den noch nichts festlegt, ist eine Variable (`Var`); ein bekannter Typ hat einen Namen und Argumente (`Con`), etwa `(List Int)`. Zwei Typen werden eins (`unify`), oder sie passen nicht zueinander; dann gibt es einen Befund mit dem Code der Stelle, die den Typ erwartet ([[TYPE-24]]), in der Zeile des Ausdrucks, der nicht passt ([[TYPE-26]] bis [[TYPE-28]]). Je Code und Zeile meldet der Prüfer der Typen einen Befund, auch wo in einer Zeile zwei Fehler gleicher Art stehen ([[TYPE-21]]). So kommt, was aus einem Fehler folgt, etwa der Typ der Zweige nach einem falschen `not` in `(if true 1 (not 3))`, nicht dazu, denn es steht in derselben Zeile. Das gilt nur für die Befunde des Prüfers der Typen; was andere Regeln melden, fasst er nicht zusammen. Ein Loch hat eine Variable wie ein Parameter ([[TYPE-06]], [[TYPE-35]]). Was nur die Bibliothek kennt und was nach einem Befund keinen Typ hat ([[TYPE-36]]), hat den Typ `ANY`: Er passt zu jedem und legt keinen fest (Kasten `library` in [[20-expressions]]).
 
 ```python
-import copy
 from dataclasses import replace
 
 
@@ -1103,7 +1102,7 @@ def shapes(line, path, t):
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
     start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
-    notes, t.facts.notes = t.facts.notes, {name: copy.copy(noted) for name, noted in t.facts.notes.items()}
+    notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
