@@ -334,15 +334,16 @@ Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Oper
 Zum Körper einer Form gehören für manche Regeln auch die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden: für die zwei Hinweise eines Cues ([[RESET-05]], [[EVERY-15]] in [[63-transitions]]) und für die Wege von Events über die Grenze eines `every-when` ([[61-ports]], [[60-islands]]). Das weiß der Prüfer erst in diesem Kapitel, wenn der Gang fertig ist (`AFTER` in [[20-expressions]]).
 
 ```python
-def reached(places, facts):
-    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those."""
+def reached(places, facts, but=()):
+    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those;
+    what stands at one of the places of but calls nothing."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
     todo, seen = list(places), []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p)]
+            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p) and not any(lies_in(call.path, b) for b in but)]
             todo += [node.path for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, p)]
     return seen
 ```

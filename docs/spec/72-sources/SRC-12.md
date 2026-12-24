@@ -198,6 +198,32 @@ Steht eine Instanz für den Typ richtig da, zählt sie, was auch daneben steht:
 (Control hell :default (mehr 1) :range [0 1])
 ```
 
+```fuga finding=E-FORM-03@3,E-QUELLE-01@5
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(instance Mehr (mehr [x] 5))
+(defop groesser [(x a)] -> Int :where [(Mehr a)] (mehr x))
+(Control hell :default (groesser 1) :range [0 1])
+```
+
+Was die Bibliothek ihrem Typ gibt, nimmt ihm auch ein falsch geschriebenes `derive` oder `instance` nicht, das keinen oder diesen Typ nennt: `Int` hat `<`, ein Enum `=` und `Float` `Lerp` ohne das Programm:
+
+```fuga finding=E-FORM-03@1,E-QUELLE-01@2
+(derive Ord)
+(Control c :default (max 1 2) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@2,E-QUELLE-01@3
+(defenum Stufe (Leise) (Laut))
+(derive Eq Stufe 1)
+(Control c :default (if (= (Leise) (Laut)) 1 2) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@1,E-QUELLE-01@2
+(instance Lerp Float _)
+(Control c :default (mix 0.0 4.0 0.5) :range [0 1])
+```
+
 Für einen Wert auf der GPU gibt es die Instanz vielleicht nur für sein `GpuValue` ([[GPU-79]]); auch in ihr hält der Prüfer an:
 
 ```fuga open=NR-153
@@ -273,6 +299,22 @@ Ein `fn`, den niemand braucht, darf offen lassen, welchen Typ sein Parameter hat
 (definterface Mehr [t] (mehr [(x t)] -> Int))
 (instance Mehr Int (mehr [x] 5))
 (Control c :default (let [f (fn [k] (mehr k)) y 5] y) :range [0 1])
+```
+
+Auch was er aufruft, zählt dann nicht:
+
+```fuga finding=E-FORM-03@2,E-QUELLE-01@4
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int _)
+(defop mehr-als [(x Int)] -> Int (mehr x))
+(Control c :default (let [f (fn [] (mehr-als 1)) y 5] y) :range [0 1])
+```
+
+Was `merge` gibt, hat den Typ seiner Argumente ([[73-library]]):
+
+```fuga finding=E-QUELLE-01@2
+(defop erst [(k Int) (g (Fn [(Events Int)] Int))] -> Int k)
+(Control c :default (erst 7 (fn [es] (count (merge es es)))) :range [0 1])
 ```
 
 Hält das Modell erst beim Rechnen an, ist auch das kein Befund, und was sonst im Programm steht, meldet der Prüfer trotzdem ([[FIND-02]]):

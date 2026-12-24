@@ -251,12 +251,13 @@ def computed_options(declaration, program):
 def faulty(place, facts):
     """Does the checker report a fault in the declaration at this place and what it computes, or stop there, or does it
     compute something whose type the checker does not know, or ask for an instance that it does not read (FIND-12, FIND-15)?"""
-    places, t = computing_for([place], facts), typing(facts)
+    t = with_merges(typing(facts))
+    places = computing_for([place], facts, t)
     there = [n for place in places for n in inside(node_at(facts, place))]
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
     unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
-    unread += [typ for interface, typ in asked_at(places, t) if None in given_by(interface, typ, t)]
+    unread += [typ for interface, typ in asked_at(places, t) if None in givers(interface, typ, t)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
@@ -271,26 +272,54 @@ def asked_at(places, t):
     return [(interface, typ) for node, interface, typ in asks if in_use(node.path, t) and any(lies_in(node.path, p) for p in places)]
 
 
-def given_by(interface, typ, t, met=()):
+def givers(interface, typ, t):
     """The places of the instances and derives that give a type an interface, also one written for its value on the GPU
     (where_holds), and what a type in it has, where the library asks for that; None among them where the type is not known, or
     only one that is not written as it must be may say so (may_give)."""
-    typ, table, derived = resolved(typ), t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
-    if open_vars(typ) or typ == ANY:
-        return [None]
-    written = [table[(interface, name)].path for name in (show_type(typ), f'(GpuValue {show_type(typ)})') if (interface, name) in table][:1]
-    if written or typ in met:
-        return written
-    own = [derived[typ.name].path] if typ.name in derived else [None] if may_give(interface, typ, t.facts) else []
-    parts = [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args) if interface in HAS else ()
-    return own + [place for part in parts for place in given_by(interface, part, t, (*met, typ))]
+    table, derived = t.facts.notes['instance-of'], t.facts.notes['derived'].get(interface, {})
+    places, todo, seen = [], [typ], []
+    while todo:
+        typ = resolved(todo.pop())
+        if open_vars(typ) or typ == ANY:
+            return [None]
+        if typ in seen:
+            continue
+        seen.append(typ)
+        if (interface, show_type(typ)) in table:
+            places.append(table[(interface, show_type(typ))].path)
+            continue
+        if (interface, f'(GpuValue {show_type(typ)})') in table:
+            places.append(table[(interface, f'(GpuValue {show_type(typ)})')].path)
+        if typ.name in derived:
+            places.append(derived[typ.name].path)
+        elif asks_the_program(interface, typ, t) and may_give(interface, typ, t.facts):
+            places.append(None)
+        if interface in HAS:
+            todo += [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)
+    return places
 
 
-def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance and derive that something there asks for, again for those."""
-    places, t = reached(places, facts), typing(facts)
-    more = {place for interface, typ in asked_at(places, t) for place in given_by(interface, typ, t)} - {None, *places}
-    return computing_for(places + sorted(more), facts) if more else places
+def asks_the_program(interface, typ, t):
+    """Does only the program say whether this type has the interface? Any type may have one of its own, and what stands for a
+    type variable the call says; one of the library has a record, but for Eq (IFACE-01) an enum, and for Lerp any type the
+    library does not mix itself."""
+    if interface not in HAS:
+        return not is_variable(typ)
+    return is_record(typ, t) or is_enum(typ, t) and interface != 'Eq' or interface == 'Lerp' and (interface, show_type(typ)) not in LIBRARY_INSTANCES
+
+
+def with_merges(t):
+    """The types with what each merge gives, which the first typing leaves open (typed_readers in 61-ports)."""
+    merges = {port: None for port in t.facts.notes.get('unseen-reads', ()) if port[0] == 'merge'}
+    return typed_again(t, {'given-types': merges}) if merges else t
+
+
+def computing_for(places, facts, t):
+    """These places, the bodies they reach (52-defop), but for a fn that nobody uses, and each instance and derive that
+    something there asks for, again for those."""
+    places = reached(places, facts, t.exempt)
+    more = {place for interface, typ in asked_at(places, t) for place in givers(interface, typ, t)} - {None, *places}
+    return computing_for(places + sorted(more), facts, t) if more else places
 
 
 def by_itself(nodes, facts):
