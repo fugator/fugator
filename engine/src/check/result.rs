@@ -215,7 +215,8 @@ struct Counts {
 }
 
 impl Checker<'_, '_> {
-    /// What is found once every type is known.
+    /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
+    /// in the GPU bodies: a field of a name may have a type only in the second one.
     fn finish(&mut self) {
         self.find_kinds();
         self.each_by_kind();
@@ -227,6 +228,15 @@ impl Checker<'_, '_> {
         self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
+        let Some(mut before) = self.before.take() else {
+            return;
+        };
+        before.finish();
+        if (&before.found, &before.there) != (&self.found, &self.there) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        self.unstated = self.unstated.or(before.unstated);
+        self.open = self.open.or(before.open);
     }
 
     fn what_counts(&self) -> Counts {

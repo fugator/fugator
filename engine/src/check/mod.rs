@@ -289,6 +289,8 @@ struct Checker<'t, 'a> {
     is_blind: bool,
     /// Whether a name whose type is known only when its uses have met it says what those are ([`Checker::known_late`]).
     meets_again: bool,
+    /// The look before this one, whose findings hold ([`Checker::rounds`]).
+    before: Option<Box<Checker<'t, 'a>>>,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
     alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
@@ -392,6 +394,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             stored: Vec::new(),
             is_blind: false,
             meets_again: false,
+            before: None,
             alone: None,
             kinds: Vec::new(),
             sides_of_pools: None,
@@ -449,7 +452,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
         let second = Checker {
             is_blind: checker.is_blind,
-            alone: checker.alone,
+            alone: checker.alone.clone(),
             meets_again: true,
             ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
         };
@@ -457,6 +460,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if second.found != checker.found {
             second.unstated.get_or_insert(FAULT);
         }
+        second.before = Some(Box::new(checker));
         second
     }
 
@@ -1479,7 +1483,11 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet_all(&mut self) {
         self.unmet = Unmet::default();
         for k in 0..self.names.len() {
-            if self.met[self.names[k]] != Some(true) || self.has_an_open_use(self.names[k]) {
+            let name = self.names[k];
+            if self.met[name] != Some(true)
+                || self.has_an_open_use(name)
+                || self.has_a_use_at_a_hole(name)
+            {
                 self.unmet.open.insert(k);
                 self.unmet.changed.push(k);
             }
@@ -1556,6 +1564,15 @@ impl<'t, 'a> Checker<'t, 'a> {
             && (self.wanted[binding].clone().unwrap_or_default())
                 .into_iter()
                 .any(|(of, _)| self.types.has_open(of))
+    }
+
+    /// Whether the type of a name is open though a use that has met it knows that there is a hole (TYPE-06): what gave up
+    /// the one did not reach the other.
+    fn has_a_use_at_a_hole(&mut self, binding: usize) -> bool {
+        self.own[binding].is_some_and(|own| self.types.has_open(own))
+            && (self.wanted[binding].clone().unwrap_or_default())
+                .into_iter()
+                .any(|(of, _)| self.types.has_hole(of))
     }
 
     /// Whether a chain hands a name to itself there, as in `(|> f (f))`.
