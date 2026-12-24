@@ -114,6 +114,6 @@ def hint_not_written_as_one(facts):
     for node in facts.notes.get('moved', []):
         if len(node.path) > 1:
             yield Finding('E-FORM-04', node.line, 'ein Moved steht nur auf oberster Ebene')
-        elif not well_written(node):
+        elif len(node.items) != 3 or any(segments(n) is None for n in node.items[1:]):
             yield Finding('E-FORM-03', node.line, 'Moved ist nicht als (Moved [stelle] [stelle]) geschrieben')
 ```
