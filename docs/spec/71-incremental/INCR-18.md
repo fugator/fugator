@@ -303,6 +303,14 @@ Einen Operator, den niemand aufruft, prüft [[COLL-56]], wie er geschrieben steh
 1
 ```
 
+Einer genügt auch hinter einem zweiten Operator:
+
+```fuga clean value=6
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(defop zwei [(k Int)] -> Int (paare k))
+(+ (zwei 1) (fold 0 [1 2] (fn [a x] (+ a (zwei x)))))
+```
+
 Steht der `for-each` in einer Methode, gilt dasselbe für die Aufrufe, die zu ihrer Instanz führen. Kommen sie aus einem generischen Operator und lässt nur ein Teil seiner Aufrufe etwas stehen, hängt es an der Ausprägung, und das Modell hält am selben Kasten an, es sei denn, ein anderer Aufruf lässt es sicher stehen:
 
 ```fuga clean open=small-instances
@@ -348,6 +356,20 @@ Geht der `fn` als Wert weiter, an einen Parameter oder an einen anderen Namen, w
 (let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))
       g f]
   (g 1))
+```
+
+Lässt schon ein anderer Aufruf dort etwas stehen, fragt das nicht mehr; lässt der andere nichts stehen, bleibt es offen:
+
+```fuga clean value=4
+(defop mit [(f (Fn [Int] Int))] -> Int (f 1))
+(let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))]
+  (+ (mit f) (f 1)))
+```
+
+```fuga clean open=small-instances
+(defop mit [(f (Fn [Int] Int))] -> Int (f 1))
+(let [f (fn [k] (count (for-each [x [1 2] :key x] [x k])))]
+  (+ (mit f) (fold 0 [1 2] (fn [a x] (+ a (f x))))))
 ```
 
 Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es nicht; dort hält es an (Kasten `library` in [[20-expressions]]):
@@ -509,8 +531,9 @@ def stands_in(node, facts):
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)
-    if answers - {True, False} and True not in answers:
-        not_modelled('small-instances', min(answers - {False}))
+    unknown = [a for a in answers if isinstance(a, str)]
+    if unknown and True not in answers:
+        not_modelled('small-instances', min(unknown))
     return True in answers
 
 
