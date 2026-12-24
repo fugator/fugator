@@ -32,6 +32,12 @@ Satz N41 zu W2 ([[ADR-0112]]).
 (or-else (at [10 20 30] 1 :else 0) 0)
 ```
 
+Eine Angabe ohne Wert; `(list Int)` ist eine leere Liste ([[COLL-05]]):
+
+```fuga finding=E-AUFRUF-01@1
+(at (list Int) 0 :clamp)
+```
+
 ## Modell
 
 ```python
@@ -48,9 +54,9 @@ def no_word_of(words, node, facts):
 
 @scanner('at')
 def scan_at(node, scope, owner, facts):
-    parts = call_parts(node)
-    for item in parts[0] + [v for v in parts[1].values() if not is_keyword(v)] if parts is not None else ():
-        scan(item, scope, owner, facts)
+    for item in node.items[1:]:
+        if not is_keyword(item):
+            scan(item, scope, owner, facts)
 
 
 @typer('at')

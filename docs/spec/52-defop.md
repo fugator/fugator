@@ -466,7 +466,7 @@ def parameters_given(path, facts):
 
 def body_end(param, facts):
     """The place whose value a call of the defop or the fn with this parameter gives."""
-    return read_at(param.place, facts).items[-1].path
+    return node_at(facts, param.place).items[-1].path
 
 
 def gives_back(path, facts):
@@ -490,7 +490,7 @@ def called_elsewhere(param, facts, between, away, seen=()):
     away: the way here went through another context."""
     if (id(param), away) in seen:
         return None
-    node = read_at(param.place, facts)
+    node = node_at(facts, param.place)
     head = node.items[0].text
     own = node.items[1].text if head == 'defop' else f'{"der fn" if head == "fn" else "die Methode"} in Zeile {node.line}'
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
@@ -536,13 +536,15 @@ def hint_at_passing_call(facts):
 
 ## Die Pipe
 
-`|>` ist eine Umschreibung (kern 1.2, K2): Der Prüfer liest und der Lauf rechnet den Aufruf, für den sie steht.
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`written_out` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
 
 ![[DEFOP-29]]
 
 ![[DEFOP-31]]
 
 ![[DEFOP-32]]
+
+![[DEFOP-41]]
 
 ## Die beantworteten Fragen
 

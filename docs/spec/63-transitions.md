@@ -330,15 +330,9 @@ Ein Raster in einem Zweig neben einem Wert der CPU im anderen sind zwei Typen, w
 
 Zwei Fallen eines Cues zeigt `check` mit einem Hinweis: wo die Bedingung eines `every-when` im Körper eines `reset-when` Zustand dieses Körpers liest ([[RESET-05]]), und wo die Bedingung eines `reset-when` im Körper eines `every-when` einen Namen von außerhalb dieses Körpers liest ([[EVERY-15]]). Beides gilt auch für die Umschreibungen: für `(every n k)`, dessen Bedingung `(pulse-every n)` zählt ([[EVERY-14]]), und für einen Zweig unter `:inactive :reset`, der für `(reset-when (entered?) k)` steht ([[FADE-25]]). Den Code trägt dieses Kapitel, weil er dafür den Aufrufen eines `defop` und einer Funktion folgt und die Zweige eines `xfade` kennt.
 
-Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Was ein Glied einer Kette bekommt, macht alles, was vor ihm steht ([[DEFOP-31]]). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
+Zum Körper gehören die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden (`reached` in [[52-defop]]). Was eine Bedingung liest, sucht der Prüfer an ihrem Text und folgt jedem Namen, der im Körper gebunden ist, zu seinem Wert: zum Ausdruck seines `let`, zu dem Wert, den sein Muster trifft, zur Sammlung seines `for-each` und, für einen Parameter, zu dem, was jeder Aufruf im Körper ihm gibt. Einer Funktion folgt er zu ihren Aufrufen über die Namen, an die sie gebunden ist, über die Parameter, denen sie übergeben wird, und über das `let` oder `do`, die Funktion und den `defop`, deren Ergebnis sie ist; als `:key` eines `retain` ruft `retain` sie mit jedem Element auf ([[FADE-42]]). Zum Körper gehört auch jede Funktion, die er so aufruft, mit dem, was sie erreicht. Geht eine Funktion des Programms anders zu ihrem Aufruf, etwa über das Feld eines Records, als Argument des Aufrufs eines Parameters oder durch einen Operator der Bibliothek, und stehen im Programm ein `every-when` und ein Reset, hält das Modell an (Kasten `fn-flow`). Der Name eines `defop`, eines Records, eines Falls oder einer Methode liest nichts; was ein `defop` an seinen Parametern liest, steht in den Argumenten seines Aufrufs.
 
 ```python
-def makes(path, facts):
-    """The places whose text makes the value here: the place itself, and for a stage of a chain also what stands before it."""
-    chain = next((node for node, whole in facts.notes.get('pipes', []) if node.path == path[:-1]), None)
-    return [path] if chain is None else [e.path for e in chain.items[1:] if e.path <= path]
-
-
 def goes_to(fn, facts, outer=()):
     """Where this fn goes: each call of it, with the places of its arguments, where it stands at the head of a call or as
     the :key of a retain, through the names a let binds to it, the parameters it is given to, and the let, do, fn and
@@ -351,7 +345,7 @@ def goes_to(fn, facts, outer=()):
         if len(q) < 2:
             elsewhere.append(q)
             continue
-        up = around(q, facts)
+        up = node_at(facts, q[:-1])
         head = up.items[0].text if is_call(up) else None
         if q[-1] == 0 and q[:-1] in calls:
             found.append((q[:-1], [e.path for e in calls[q[:-1]].items[1:]]))
@@ -405,7 +399,7 @@ def belonging(places, facts):
 def value_places(b, inside, facts):
     """Where the value of a name bound in these parts comes from (see the text above). The model stops before any fn
     goes to its calls in another way (lost_fn)."""
-    node = read_at(b.place, facts)
+    node = node_at(facts, b.place)
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
@@ -418,19 +412,18 @@ def value_places(b, inside, facts):
     if head == 'for-each':
         pairs = each_parts(node)[0]
         return [pairs[b.index][1].path] if b.index < len(pairs) else []
-    return [read_at(b.place[:-1], facts).items[1].path]    # a pattern of a match or an xfade: the value it matches
+    return [node_at(facts, b.place[:-1]).items[1].path]    # a pattern of a match or an xfade: the value it matches
 
 
 def names_definition(b, facts):
     """Is this the name of a defop, a record, a case or a method? Such a name reads nothing."""
-    return b.index is None or text_of(read_at(b.place, facts).items[0]) in ('defenum', 'definterface')
+    return b.index is None or text_of(node_at(facts, b.place).items[0]) in ('defenum', 'definterface')
 
 
 def read_by(places, inside, facts):
     """What an expression at these places reads: the places whose values it reads, itself or through names bound in these
     parts, and the uses there of names bound elsewhere."""
-    todo = [q for p in places for q in makes(p, facts)]
-    seen, outer = list(todo), []
+    todo, seen, outer = list(places), list(places), []
     while todo:
         p = todo.pop()
         for u in facts.uses:
@@ -439,7 +432,7 @@ def read_by(places, inside, facts):
             if not any(lies_in(u.binding.place, i) for i in inside):
                 outer.append(u)
             elif not u.in_prev:                          # prev reads the cell of the name, not its value
-                for more in [q for place in value_places(u.binding, inside, facts) for q in makes(place, facts)]:
+                for more in value_places(u.binding, inside, facts):
                     if more not in seen:
                         seen.append(more)
                         todo.append(more)
@@ -449,7 +442,7 @@ def read_by(places, inside, facts):
 def bit_inside(node, inside, facts, seen=()):
     """Does (entered?) here, or a call that reads it here, read the bit of a context in these parts? It reads the bit of the
     nearest branch or element around it; where none is, the bit of the context in which its defop is called."""
-    top = read_at(min((i for i in inside if lies_in(node.path, i)), key=len), facts)
+    top = node_at(facts, min((i for i in inside if lies_in(node.path, i)), key=len))
     if branch_between(top, node, facts) or element_between(top, node):
         return True                                       # the bit of a branch, or of an element (EACH-39)
     return is_call(top) and top.items[0].text == 'defop' and id(top) not in seen and any(

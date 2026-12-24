@@ -99,7 +99,7 @@ class Pool:
 
 Ein `for-each` hat genau diese Schreibweise ([[FORM-01]]): `(for-each [name sammlung … :index name :key ausdruck :wrap true] körper)`. Im Vektor stehen Paare: mindestens ein Name mit seiner Sammlung und die Angaben `:index`, `:key` und `:wrap`, jede höchstens einmal; hinter `:index` steht ein Name oder `_`. Was anders geschrieben ist, meldet der Prüfer mit `E-FORM-03`. Der Körper ist wie jeder Körper eine Folge von Ausdrücken (kern 2 Nr. 12); vor dem letzten steht nur, was den Typ `Unit` hat ([[LET-12]]). Hinter `:wrap` steht nur `true` ([[EACH-04]]).
 
-Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Vektor aus zwei Namen an der Stelle eines Namens zerlegt ein Paar ([[DATA-04]]); jeder andere ist `E-FORM-03` ([[DATA-05]]). Zwei gleiche Namen meldet [[EACH-40]]. Steht ein `for-each` in einer Kette aus `|>`, liest der Prüfer ihn so, wie die Kette ihn ausschreibt ([[DEFOP-31]]); wer ihn später an seinem Ort sucht, findet ihn so (`for_each_at`).
+Die Sammlungen liest der Prüfer, wo der `for-each` steht. Die Namen gelten im Körper und im Ausdruck hinter `:key`: je Sammlung ihr Element, hinter `:index` der Index. `_` an der Stelle eines Namens bindet nichts ([[LET-15]]). Ein Vektor aus zwei Namen an der Stelle eines Namens zerlegt ein Paar ([[DATA-04]]); jeder andere ist `E-FORM-03` ([[DATA-05]]). Zwei gleiche Namen meldet [[EACH-40]]. Einen `for-each` in einer Kette aus `|>` schreibt der Leser vorher aus ([[DEFOP-31]]).
 
 ```python
 OPTIONS = (':index', ':key', ':wrap')
@@ -123,12 +123,6 @@ def each_parts(node):
     if not pairs or (':index' in options and not (is_name(options[':index']) or is_blank(options[':index']))):
         return None
     return pairs, options, node.items[2:]
-
-
-def for_each_at(facts, path):
-    """The for-each at this written place as the checker reads it; in a chain of |> as the chain writes it out, with
-    the value of the chain as a collection (DEFOP-31)."""
-    return next(e for e in facts.notes['for-eachs'] if e.path == path)
 
 
 def binders(pairs, options):

@@ -39,6 +39,12 @@ Steht dort keine Sammlung, ist das `E-TYP-07` ([[COLL-61]]):
 (for-each [x 5] x)
 ```
 
+Ebenso, wo `_` nichts bindet ([[LET-15]]):
+
+```fuga finding=E-TYP-07@1
+(for-each [_ 5] 0)
+```
+
 ## Modell
 
 ```python

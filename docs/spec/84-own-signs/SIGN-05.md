@@ -124,6 +124,26 @@ Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festle
 (+ (Meter :wert 1.0) [])
 ```
 
+Auch bei einem Namen mit mehreren Gebräuchen wartet er, und das Zeichen legt den Typ des Namens nicht fest: `(= k 0.5)` macht aus `k` ein `Float`, ob es davor oder danach steht. Falsch ist dann das Zeichen, nicht der Vergleich:
+
+```fuga finding=E-TYP-09@5
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      a (= k 0.5)
+      b (/ k (Bruch :z 1 :n 2))]
+  b)
+```
+
+```fuga finding=E-TYP-09@4
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      b (/ k (Bruch :z 1 :n 2))
+      a (= k 0.5)]
+  b)
+```
+
 Legt erst der Aufruf den Typ des Parameters fest, ist das Argument dort falsch und nicht das `x` im Körper ([[TYPE-32]]):
 
 ```fuga finding=E-TYP-09@5
@@ -468,7 +488,7 @@ def own_call(head, args, node, t):
         if not found:
             t.give_up(no_sign(head, args, node, t), out)
         elif len(found) == 1 and not asked():             # else a type is a hole, or two definitions have the same types (SIGN-03)
-            t.facts.notes.setdefault('own-calls', {})[(node.path, written_items(node))] = found[0].name
+            t.facts.notes.setdefault('own-calls', {})[(node.path, len(up_to(node).items))] = found[0].name
             t.becomes(own_result(found[0], node, t), out, node)
         else:
             t.give_up(out)
@@ -488,12 +508,6 @@ def numbers_first(t):
     if first:
         waiting(t)
         numbers_first(t)
-
-
-def written_items(node):
-    """How many items the call has as it is written up to this step: (+ (+ a b) c) is the last step of (+ a b c) (LIB-04)."""
-    left = node.items[1]
-    return written_items(left) + 1 if is_call(left) and left.path == node.path else len(node.items)
 
 
 def no_sign(head, args, node, t):

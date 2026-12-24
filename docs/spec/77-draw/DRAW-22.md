@@ -221,7 +221,7 @@ def canvas_from(z, drawn, depth, blend, run):
 
 def probes_of(v):
     """The 16 probes of a texel and its middle, each with the value v (DRAW-40)."""
-    return [v] * MIDDLE + [v]
+    return copies(v, MIDDLE) + [v]
 
 
 def empty_canvas(size, kinds, depth, far, blend, record):

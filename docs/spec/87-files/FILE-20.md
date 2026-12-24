@@ -87,6 +87,22 @@ Ein Raster macht keinen Ton leiser, auch kein Wert auf der GPU: Über Raster gel
 (* (generate (rel 1.0) (fn [p] 0.5)) (audio gong))
 ```
 
+```fuga finding=E-TYP-09@3 size=1x1
+(Sound gong :file "gong.wav")
+(* 0.5
+   (generate (rel 1.0) (fn [p] 0.5))
+   (audio gong))
+```
+
+Drei und mehr Werte rechnet auch der Ton von links ([[LIB-04]]):
+
+```fuga clean value=Ton[gong@0.0|gong@0.0|0.25*gong@0.0]
+(Sound gong :file "gong.wav")
+(let [leise (* 0.5 0.5 (audio gong))]
+  (+ (audio gong) (audio gong) leise))
+;; @ 0 gong (Sound :duration 1.5)
+```
+
 Auch in einem `fn`, dessen Parameter erst der Aufruf festlegt:
 
 ```fuga clean value=Ton[0.5*gong@0.0]
@@ -102,8 +118,9 @@ def audio_pair(head, a, b, node, t):
     """The two calculations with Audio: with a number a factor, with another Audio both at once."""
     A, B = seen(a, t), seen(b, t)
     if head == '+' and A == B == AUDIO or head == '*' and AUDIO in (A, B) and any(numeric(x) for x in (A, B)):
-        whole = [t.types[x.path] for x in node.items[1:]]
-        only_beside_texels(whole, whole, node, t)
+        call = up_to(node)
+        whole = [t.types[x.path] for x in call.items[1:]]
+        only_beside_texels(whole, whole, call, t)
         return AUDIO
     return None
 
