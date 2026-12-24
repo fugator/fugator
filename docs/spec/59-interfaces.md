@@ -559,10 +559,10 @@ def where_holds(interface, typ, node, t):
     def has_instance(whole):
         """None where only the library knows."""
         both = (whole, Con('GpuValue', (whole,)))         # NR-153
-        if ANY in parts_of(whole) or any(may_give(interface, typ, t.facts) for typ in both):
+        if ANY in parts_of(whole) or any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both):
             return True
-        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
-        return written or interface in HAS and has(interface, whole, node, t)
+        answer = interface in HAS and has(interface, whole, node, t)     # it notes what is compared, also where the derive is wrong
+        return any(may_give(interface, typ, t.facts) for typ in both) or answer
     t.soon(check, ready)
     t.facts.note('asks', (node, interface, typ))          # whose instance the run takes there (instances_taken)
 
