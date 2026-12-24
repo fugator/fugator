@@ -34,7 +34,7 @@ use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
-use crate::kernel::{Kernel, Note, Read, Scalar, Step};
+use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
@@ -44,9 +44,8 @@ use crate::scope::{Declared, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; a colour that a `sample` mixes; two lists with gaps beside each other; what a
-/// swap asks of a second `for-each` in the body; and a reading with an edge rule or a filter that no text
-/// names. The README says all of them.
+/// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each` in
+/// the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -390,6 +389,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The kernel that gives this value for each texel, part by part.
     fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
         self.round = 0;
+        let value = self.in_format(&value)?;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
         let leaves = self.with_the_first(leaves, more)?;
         Ok(OfATexel {
@@ -593,10 +593,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 builder.push(read(raster, texel.clone()))
             });
         }
-        // What is mixed of colours has fewer digits (RASTER-50), and no step rounds to them yet.
-        if how.filter == Filter::Linear && shape.has_a_colour() {
-            return Err(NO_KERNEL);
-        }
         // All of its rasters have one size.
         let first = shape.first().ok_or(NO_KERNEL)?;
         let floor = Op::Library(Head::Floor);
@@ -615,9 +611,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 way.push(self.push(Step::Call(Op::Subtract, vec![t, whole]))?);
             }
         }
-        self.read_by(shape, &mut |builder, raster| {
+        let value = self.read_by(shape, &mut |builder, raster| {
             // A filter mixes numbers of `Float`; of anything else it takes the texel before the place.
-            let mixes = matches!(builder.raster_of(raster).texels(), Data::Float(_));
+            let mixes = builder.raster_of(raster).texels().kind() == Some(kernel::Kind::Float);
             if how.filter == Filter::Nearest || !mixes {
                 return builder.push(read(raster, texel.clone()));
             }
@@ -643,7 +639,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 texels = mixed;
             }
             Ok(texels[0])
-        })
+        })?;
+        match how.filter {
+            // What it mixes of colours has more digits than a colour in a raster.
+            Filter::Linear => self.in_format(&value),
+            Filter::None | Filter::Nearest => Ok(value),
+        }
     }
 
     /// An aggregate over a raster (RASTER-54): the same for all texels, so the CPU computes it before.
@@ -1570,7 +1571,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 active[lane] = true;
                 self.needs.push(Task {
                     at: (instance, expression),
-                    active,
+                    active: active.into(),
                 });
                 What::Unknown.into()
             }

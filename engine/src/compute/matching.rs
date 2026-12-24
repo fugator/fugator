@@ -103,7 +103,7 @@ impl Walk<'_, '_, '_> {
         tasks
             .map(|(branch, taking)| Task {
                 at: (instance, self.expression_of(*branch)),
-                active: both(taking, active),
+                active: both(taking, active).into(),
             })
             .collect()
     }

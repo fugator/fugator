@@ -78,7 +78,7 @@ pub(super) struct Frame {
     /// How many instances lie around it in this way.
     outward: usize,
     /// A column for each node of its code that has been computed.
-    columns: Vec<Option<Column>>,
+    columns: Vec<Option<Rc<Column>>>,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
     /// level (ENTER-02).
     branch: Option<Context>,
@@ -154,7 +154,7 @@ impl Frame {
     }
 
     pub(super) fn column(&self, node: usize) -> Option<&Column> {
-        self.columns[node - self.base].as_ref()
+        self.columns[node - self.base].as_deref()
     }
 
     /// So many lanes, of which the new ones have computed nothing and see nothing yet.
@@ -170,14 +170,31 @@ impl Frame {
         grow(&mut self.reader, lanes);
         grow(&mut self.slower, lanes);
         for column in self.columns.iter_mut().flatten() {
-            column.grow(lanes);
+            Rc::make_mut(column).grow(lanes);
         }
         self.lanes = lanes;
     }
 
     /// The column takes over the lanes in which this one is computed.
     pub(super) fn set(&mut self, node: usize, column: Column) {
-        Column::keep(&mut self.columns[node - self.base], column);
+        match &mut self.columns[node - self.base] {
+            place @ None => *place = Some(Rc::new(column)),
+            place => {
+                let mut old = place.take().map(Rc::unwrap_or_clone);
+                Column::keep(&mut old, column);
+                *place = old.map(Rc::new);
+            }
+        }
+    }
+
+    /// The column that a node of its code shares with another one.
+    pub(super) fn shared(&self, node: usize) -> Option<&Rc<Column>> {
+        self.columns[node - self.base].as_ref()
+    }
+
+    /// A node that has not been computed takes the column of another one.
+    pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
+        self.columns[node - self.base] = Some(column);
     }
 
     /// What more lanes of a call see around them.
@@ -195,6 +212,58 @@ impl Frame {
         meet(&mut self.branch, of.branch, active);
         meet(&mut self.reader, of.reader, active);
         meet(&mut self.slower, of.slower, active);
+    }
+}
+
+/// The instances that a tick computes, by their numbers: those with state from 0 on, and those without
+/// from [`STATELESS`] on.
+#[derive(Default)]
+pub(super) struct Frames {
+    of: [Vec<Option<Box<Frame>>>; 2],
+    len: usize,
+}
+
+impl Frames {
+    fn place(instance: usize) -> (usize, usize) {
+        match instance.checked_sub(STATELESS) {
+            None => (0, instance),
+            Some(instance) => (1, instance),
+        }
+    }
+
+    pub(super) fn len(&self) -> usize {
+        self.len
+    }
+
+    pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
+        let (of, k) = Frames::place(*instance);
+        self.of[of].get_mut(k)?.as_deref_mut()
+    }
+
+    pub(super) fn insert(&mut self, instance: usize, frame: Frame) {
+        let (of, k) = Frames::place(instance);
+        let frames = &mut self.of[of];
+        if frames.len() <= k {
+            frames.resize_with(k + 1, || None);
+        }
+        self.len += usize::from(frames[k].is_none());
+        frames[k] = Some(Box::new(frame));
+    }
+
+    fn remove(&mut self, instance: &usize) -> Option<Box<Frame>> {
+        let (of, k) = Frames::place(*instance);
+        let frame = self.of[of].get_mut(k)?.take();
+        self.len -= usize::from(frame.is_some());
+        frame
+    }
+}
+
+impl std::ops::Index<&usize> for Frames {
+    type Output = Frame;
+
+    fn index(&self, instance: &usize) -> &Frame {
+        let (of, k) = Frames::place(*instance);
+        self.of[of][k].as_deref().expect("it computes")
     }
 }
 
@@ -228,7 +297,7 @@ pub(super) struct Callee {
 }
 
 /// How much of the memory of a tick these columns take, sixteen lanes as much as a place.
-fn weight(columns: &[Option<Column>], lanes: usize) -> usize {
+fn weight(columns: &[Option<Rc<Column>>], lanes: usize) -> usize {
     columns.len() * (1 + lanes / 16)
 }
 

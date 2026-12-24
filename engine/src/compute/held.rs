@@ -237,6 +237,26 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(Some(leaves))
     }
 
+    /// The same value as a raster holds it: each channel of a colour, also of one in a record, in binary16
+    /// (RASTER-50).
+    pub(super) fn in_format(&mut self, held: &Held) -> Result<Held, &'static str> {
+        let What::Record(of) = &held.what else {
+            return Ok(held.clone());
+        };
+        self.more_parts(of.fields.len())?;
+        let is_a_colour = of.names == Vector::COLOR.names();
+        let fields = of.fields.iter().map(|field| match is_a_colour {
+            true => {
+                let channel = self.number(field)?;
+                self.value(Step::Half(channel))
+            }
+            false => self.in_format(field),
+        });
+        let fields = fields.collect::<Result<_, _>>()?;
+        let rounded = self.record(Rc::clone(&of.names), fields)?;
+        self.with(rounded, held.step)
+    }
+
     /// The same leaves, but what stands in the payload of a case counts only where the value has that
     /// case: elsewhere it has no meaning, and may be no finite number, so there another value stands. Beside them the steps that were computed on the way to a
     /// part of the value, which count as well (IF-02).
@@ -890,13 +910,9 @@ impl Walk<'_, '_, '_> {
         texels: &mut dyn Iterator<Item = Rc<Data>>,
         lanes: usize,
     ) -> Data {
-        let ints = |texels: Option<Rc<Data>>| -> Vec<usize> {
-            let Some(Data::Int(of)) = texels.as_deref() else {
-                unreachable!("the number of a case or of a keyword is an Int")
-            };
-            let of = of.iter().map(|&n| usize::try_from(n));
-            of.map(|n| n.expect("no case has a number below 0"))
-                .collect()
+        let numbers = |texels: Option<Rc<Data>>| {
+            let texels = texels.expect("the kernel gives it");
+            texels.numbers_of_cases()
         };
         match &held.what {
             What::Value => {
@@ -904,7 +920,7 @@ impl Walk<'_, '_, '_> {
                 Rc::try_unwrap(texels).unwrap_or_else(|texels| Data::clone(&texels))
             }
             What::Keyword => {
-                let words = ints(texels.next()).into_iter();
+                let words = numbers(texels.next()).into_iter();
                 let words = words.map(|node| match node.checked_sub(self.tree.nodes().len()) {
                     Some(stranger) => Rc::clone(&self.strangers.borrow()[stranger]),
                     None => self.tree.leaf(node).expect("a keyword is a leaf").into(),
@@ -917,7 +933,12 @@ impl Walk<'_, '_, '_> {
                 Data::record(&of.names, fields.collect(), lanes)
             }
             What::Case(of) => {
-                let cases = ints(texels.next());
+                let cases = texels.next().expect("the kernel gives it");
+                if let Data::Away(cases) = &*cases {
+                    // Those of a texel have no payload (RASTER-90).
+                    return Data::Away(Rc::new(cases.of_an_enum(&of.names)));
+                }
+                let cases = cases.numbers_of_cases();
                 let payloads = of.payloads.iter().map(|(case, payload)| {
                     let parts = payload.iter();
                     let parts = parts.map(|part| self.data_of(part, texels, lanes));

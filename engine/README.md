@@ -18,11 +18,11 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
-  and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`, those
-  over texts, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`, `shift-hue` and the
-  like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326); lists and records
-  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset`
-  (#612); `src/part.rs` has the list;
+  and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
+  those over texts, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`, `shift-hue`
+  and the like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326);
+  lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and
+  `prev` with `:reset` (#612);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -119,7 +119,11 @@ one (GPU-53, GPU-59). The engine has each of them when its tick comes, so no dea
 A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
 come into a raster and where a value on the GPU arises, also those in the fields of a record
 (`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
-channel beyond binary16 stops for `non-finite`.
+channel beyond binary16 stops for `non-finite`. A kernel rounds with a step of its own (`Step::Half`): each
+channel of the colour that a texel becomes, of the one that a `sample` in the body mixes, and of the one
+that an aggregate over a pool on the GPU gives, for both are values on the GPU too (GPU-61). An aggregate
+over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
+nobody goes over its texels afterwards.
 
 ## On the GPU
 
@@ -147,6 +151,16 @@ in the delegate, which gives its start value in the first tick (PREV-06); a keyw
 does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
 at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
+A device may keep the texels of a raster where it computed them (`Device::keep`). Then a column holds what
+the device gave for them (`There` in `src/kernel.rs`) in the place of numbers, and so does a cell or a
+record, and the next kernel gets just that, in this tick or in a later one. So one raster is never taken for
+another by where it lies. The CPU asks for the texels once it reads one of them, all of that raster together
+and only once: for the value of `main`, for what is sent or an event carries, at a `texel`, a `sample` or an
+aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
+element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
+number is not finite the kernel says at once, so that stops the program in the same tick as without a device.
+What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
+
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
 in the cells of the CPU (`src/compute/pooled.rs`). The kernel gets what the cells of each element hold
@@ -167,16 +181,15 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps
-  from tick to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in
-  the payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
-  loop; at a `sample` that mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at
-  two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
-  list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a second `for-each`
-  than whether it had elements: where its body has an `if`, to which branches they came, and where the pool
-  goes over to the CPU, which ones they were; at a reader of a port or a Control of which nobody knows the
-  type (NR-137), also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text
-  names, also where no texel is read;
+  body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps from tick
+  to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
+  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
+  gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
+  in the body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it
+  had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
+  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
+  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
+  where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
@@ -190,8 +203,9 @@ needs it:
   `0.0`: a kernel says there what it says of a number that is not finite;
 - for `larger sizes than the engine counts` also at a raster that the device does not take, and where
   it takes each raster that one kernel gets, but not all of them in one buffer (`gpu/README.md`);
-- for `lost GPU` where the device goes while it computes, as after a crash of its driver or where memory
-  runs out in the middle of a pass: nothing moves to the CPU in its place (GPU-09);
+- for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
+  after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
+  (GPU-09);
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
@@ -364,7 +378,7 @@ src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
-src/kernel.rs         a kernel, and what a device has to do that computes one
+src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one

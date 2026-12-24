@@ -62,7 +62,10 @@ impl Walk<'_, '_, '_> {
             // The top level has one lane.
             false => vec![true],
         };
-        vec![Task { at: start, active }]
+        vec![Task {
+            at: start,
+            active: active.into(),
+        }]
     }
 
     pub(super) fn compute_read(
@@ -83,6 +86,7 @@ impl Walk<'_, '_, '_> {
                     false => of.over(&vec![0; active.len()]),
                 };
                 let start = Column { active, ..start };
+                start.bring()?;
                 self.turn.begins_with(self.scoped, read, &start)?;
                 start
             }
@@ -147,6 +151,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 let any = self.any_of(&start)?;
                 let any = Column::new(any, vec![true]);
+                any.bring()?;
                 match self.walk.turn.begins_with(self.walk.scoped, of, &any) {
                     Ok(()) => return Ok(start),
                     Err(reason) => reason,
@@ -188,7 +193,10 @@ impl Builder<'_, '_, '_, '_> {
             Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
             None => {
                 let active = vec![true];
-                self.needs.push(Task { at: start, active });
+                self.needs.push(Task {
+                    at: start,
+                    active: active.into(),
+                });
                 Ok(What::Unknown.into())
             }
         }

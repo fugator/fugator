@@ -137,13 +137,13 @@ pub(crate) struct Typed {
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
     /// with its type (RASTER-33).
     pub(crate) on_the_gpu: HashMap<usize, Declared>,
+    /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
+    pub(crate) functions: HashSet<usize>,
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
-    /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
-    pub(crate) functions: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it and it holds other values.
     pub(crate) outside: HashMap<usize, FromOutside>,
