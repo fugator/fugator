@@ -97,6 +97,16 @@ Eine Zelle im Körper eines `for-each` steht im Text einmal; ihre Werte gehen mi
   (let [u (+ (prev u (fill (rel 1.0) 0.0)) x)] u))
 ```
 
+Kommt das Bild erst in eine Schleife, sagt kein Text, welches Element es bekommt (Kasten `gpu-state`):
+
+```fuga finding=W-KOSTEN-01@5 open=gpu-state size=2x1 ticks=4
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  [s])
+;; === swap 2
+(for-each [x [1.0 2.0]]
+  (let [u (+ (prev u (fill (rel 1.0) 0.0)) 1.0)] u))
+```
+
 Auch eine Zelle ohne eigenen Namen findet so ihren Platz. Das gehaltene Bild bleibt mit allem, was das `every-when` sich dazu merkt ([[SWAP-58]]):
 
 ```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[4.0;4.0] size=2x1
@@ -107,6 +117,30 @@ Auch eine Zelle ohne eigenen Namen findet so ihren Platz. Das gehaltene Bild ble
 (let [t (+ (prev t 0.0) 1.0)
       standbild (every-when (= t 4.0) (+ (fill (rel 1.0) 0.0) t))]
   standbild)
+```
+
+Läuft es danach, zählt für `tick-dt` in ihm die Zeit seit dem letzten Lauf in Fassung A ([[EVERY-07]]), hier drei Ticks von je 1/60 s:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[0.0;0.0],2x1[1.0;1.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      b (every-when (= t 4.0) (fill (rel 1.0) (if (> (seconds tick-dt) 0.04) 1.0 0.0)))]
+  b)
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      standbild (every-when (= t 4.0) (fill (rel 1.0) (if (> (seconds tick-dt) 0.04) 1.0 0.0)))]
+  standbild)
+```
+
+Und in einem Zweig, der weiter rechnet, läuft es nicht, als wäre er neu betreten ([[ENTER-08]]):
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      b (if (< t 9.0) (every-when (= t 9.0) (fill (rel 1.0) t)) (fill (rel 1.0) 7.0))]
+  b)
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      c (if (< t 9.0) (every-when (= t 9.0) (fill (rel 1.0) t)) (fill (rel 1.0) 7.0))]
+  c)
 ```
 
 Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
@@ -137,9 +171,8 @@ def standing(side, island):
     """The cells that the text of an island holds: (the calls around it, its place, its name or None, its expression)."""
     facts = side.facts
     named = [(b.place, b.name, bound_value(side.nodes[b.place], b.name)) for b in facts.bindings if b.place in side.nodes]
-    forms = [place for place in state_places(facts) if place not in named_prevs(facts) and place in side.nodes]
     cells = [(place, name, value) for place, name, value in named if value and keeps_value((place, name), side)]
-    cells += [(place, None, side.nodes[place]) for place in forms]
+    cells += [(place, None, side.nodes[place]) for place in state_places(facts) if place in side.nodes]
     return [(calls, *cell) for root, calls in bodies_run(side, island) for cell in cells if lies_in(cell[0], root)]
 
 

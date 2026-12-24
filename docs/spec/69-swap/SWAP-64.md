@@ -86,6 +86,76 @@ Liest kein `prev` die Zelle gleich nach dem Swap, wird das Bild umgerechnet, sob
     (let [s (prev s (generate (rel 0.5) (fn [p] p.uv.x)))] s)))
 ```
 
+Scheitert der Startwert in dem Tick, steht die Größe noch nicht fest, und der Wert fehlt; im nächsten ist er da:
+
+```fuga finding=W-HINWEIS-30@7 value=2x1[0.25;0.75],2x1[0.25;0.75],_,1x1[0.5] size=2x1
+(let [t (+ (prev t 0) 1)
+      s (prev s (generate (rel 1.0) (fn [p] p.uv.x)))]
+  s)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      s (prev s (if (= t 3) (raise "x") (generate (rel 0.5) (fn [p] p.uv.x))))]
+  s)
+```
+
+Es geht um die Zelle, nicht um das Bild. Hier hält `u` dasselbe Bild wie `s`; der Swap schreibt nur die Größe von `s` anders, und `u` behält seine, obwohl sein Startwert ein einziger Texel ist:
+
+```fuga clean value=1x1[0.0],2x1[0.25;0.75],2x1[0.25;0.75],2x1[0.25;0.75] size=2x1
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)))
+      u s]
+  (prev u (fill (pixels 1 1) 0.0)))
+;; === swap 2
+(let [s (prev s (generate (pixels 2 1) (fn [p] p.uv.x)))
+      u s]
+  (prev u (fill (pixels 1 1) 0.0)))
+```
+
+Für ein Bild in einem Record gilt dasselbe:
+
+```fuga clean value=2x1[0.25;0.75],2x1[0.25;0.75],1x1[0.5] size=2x1
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (Lage :bild (prev s.bild (generate (rel 1.0) (fn [p] p.uv.x))) :n 1)]
+  s.bild)
+;; === swap 2
+(defrecord Lage (bild (Texture Float)) (n Int))
+(let [s (Lage :bild (prev s.bild (generate (rel 0.5) (fn [p] p.uv.x))) :n 1)]
+  s.bild)
+```
+
+Ist erst ein Record oder eine Liste mit Bildern der Startwert, rechnet das Modell nicht um. Es hält an, wenn sich darin eine Größe ändern kann (Kasten `gpu-state`):
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [bilder (prev bilder [(fill (rel 1.0) 1.0)])]
+  (count bilder))
+;; === swap 2
+(let [bilder (prev bilder [(fill (rel 0.5) 1.0)])]
+  (count bilder))
+```
+
+Ebenso, wenn erst der Tick sagt, welche Größe der Startwert in der alten Fassung gehabt hätte, und das Bild in der Zelle eine andere hat als der neue:
+
+```fuga clean open=gpu-state size=2x1 ticks=4
+(let [t (+ (prev t 0) 1)
+      start (if (< t 99) (fill (pixels 1 1) 0.0) (fill (rel 1.0) 0.0))
+      s (if (= t 1) (generate (rel 1.0) (fn [p] p.uv.x)) (prev s start))]
+  s)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      start (if (< t 99) (fill (pixels 1 2) 0.0) (fill (rel 1.0) 0.0))
+      s (if (= t 1) (generate (rel 1.0) (fn [p] p.uv.x)) (prev s start))]
+  s)
+```
+
+Und wenn zwei `prev` die Zelle lesen und ihr Startwert nicht dieselbe Größe hatte:
+
+```fuga finding=W-HINWEIS-02@2,W-HINWEIS-02@5 open=gpu-state size=2x1 ticks=4
+(let [s (prev s (generate (rel 1.0) (fn [p] p.uv.x)))]
+  [s (prev s (fill (rel 0.5) 0.0))])
+;; === swap 2
+(let [s (prev s (generate (rel 0.5) (fn [p] p.uv.x)))]
+  [s (prev s (fill (rel 0.5) 0.0))])
+```
+
 ## Modell
 
 `size_text` schreibt die Größe eines Rasters im Startwert als Text, soweit es ihr folgt. Ist er in beiden Fassungen gleich, hat der Swap an der Größe nichts geändert. Sonst legt der Swap das Raster als `Unsized` in die Zelle, mit dem alten Text, denn erst im Tick steht die Bezugsgröße fest; das nächste `prev` vergleicht die beiden Größen und rechnet um. Kann das Modell der alten Größe nicht folgen, hält es dort an, wenn das Raster in der Zelle eine andere Größe hat als der neue Startwert.

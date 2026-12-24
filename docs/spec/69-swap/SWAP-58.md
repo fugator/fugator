@@ -7,7 +7,7 @@ source: "korpus/befunde.md B1 Regel 1"
 ---
 # SWAP-58 Zustand auf der GPU ist flüchtig
 
-> GPU-Werte (`Texture`, `GpuValue`, Pool ohne `:domain :cpu`; Wortlaut nach W7) sind flüchtig.
+> GPU-Werte (`Texture`, `GpuValue`, Pool ohne `:domain :cpu`; Wortlaut nach W7) sind **flüchtig**.
 
 Aus B1 Regel 1, Satz 3. Flüchtig heißt: Ein Swap darf den Wert verlieren, ohne dass jemand es bestätigt (B1 Regel 3, letzte Zeile der Tabelle: „Verlust bestätigt: niemand“). Findet ein flüchtiger Wert in Fassung B seinen Platz, bleibt er wie jeder andere ([[SWAP-08]], [[SWAP-10]]). Ein Bild, das sich mit jedem Tick aufhellt, wächst weiter, auch wenn der Swap ändert, was daneben steht:
 
@@ -17,6 +17,18 @@ Aus B1 Regel 1, Satz 3. Flüchtig heißt: Ein Swap darf den Wert verlieren, ohne
 ;; === swap 2
 (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
   (* 10.0 s))
+```
+
+Ebenso eine Rückkopplung, die das vorige Bild Texel für Texel liest, wie ein Schweif, der ausklingt; der Swap ändert nur, wie hell er gezeigt wird:
+
+```fuga clean value=2x2[0.5;0.5|0.5;0.5],2x2[0.75;0.75|0.75;0.75],2x2[1.75;1.75|1.75;1.75] size=2x2
+(let [leer (generate (rel 1.0) (fn [p] 0.0))
+      r (generate (rel 1.0) (fn [p] (+ 0.25 (* 0.5 (texel (prev r leer) p.px)))))]
+  (* r 2.0))
+;; === swap 2
+(let [leer (generate (rel 1.0) (fn [p] 0.0))
+      r (generate (rel 1.0) (fn [p] (+ 0.25 (* 0.5 (texel (prev r leer) p.px)))))]
+  (* r 4.0))
 ```
 
 Fällt die Rückkopplung weg, gilt der Swap sofort:
@@ -76,6 +88,16 @@ Was ein `readback` länger zurück sah, als es in der neuen Fassung blickt ([[GP
 (let [t (+ (prev t 0.0) 1.0)
       g (mean (fill (rel 1.0) t) :else 0.0)]
   (readback g 0.0 :delay 3))
+```
+
+Bleibt der Pool auf der GPU, zählt er weiter ([[SWAP-07]]):
+
+```fuga clean value=gpu<1|1>,gpu<2|2>,gpu<30|30> size=2x1
+(for-each [p (pool Int :capacity 2 :init (fn [i] i))]
+  (let [n (+ (prev n 0) 1)] n))
+;; === swap 2
+(for-each [p (pool Int :capacity 2 :init (fn [i] i))]
+  (let [n (+ (prev n 0) 1)] (* 10 n)))
 ```
 
 Es zählt der Typ der Zelle (B1 Regel 1, Satz 1). Eine Liste ist ein Wert der CPU, auch eine aus Texturen; sie zu verlieren braucht eine Bestätigung:

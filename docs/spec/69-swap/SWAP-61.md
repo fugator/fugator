@@ -79,6 +79,16 @@ Die Zelle eines Namens und die einer Form sind zweierlei, auch wo beide denselbe
   [c (prev c (fill (rel 1.0) 0.0))])
 ```
 
+Wo nicht feststeht, ob ein geändertes Literal Struktur ist, steht auch der Hash nicht fest (Kasten `structure`); das Modell verfolgt einen Feldpfad nicht:
+
+```fuga clean open=structure size=2x1 ticks=4
+(let [s (+ (prev s (let [m (vec2 1.0 0.5)] (fill (rel m.x) 0.0))) 1.0)]
+  s)
+;; === swap 2
+(let [spur (+ (prev spur (let [m (vec2 1.0 0.25)] (fill (rel m.x) 0.0))) 1.0)]
+  spur)
+```
+
 ## Modell
 
 ```python

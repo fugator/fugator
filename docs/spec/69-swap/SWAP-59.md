@@ -40,6 +40,18 @@ Wird der gelesene Wert nur gezeigt, bleibt das Bild flüchtig, auch wenn daneben
   n)
 ```
 
+Auch ein Name neben dem Zähler ist noch kein Weg in ihn:
+
+```fuga clean value=1.0,3.0,5.0,4.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)
+      n (+ (prev n 0.0) 1.0)]
+  (+ n hell))
+;; === swap 3
+(let [n (+ (prev n 0.0) 1.0)]
+  n)
+```
+
 Ein Ereignis ist auch eine Nachricht, die nur gesendet wird, wenn der gelesene Wert groß genug ist:
 
 ```fuga clean value=0.0,1.0,2.0,3.0 effects=-,-,1->p,1->p size=2x1
@@ -49,6 +61,34 @@ Ein Ereignis ist auch eine Nachricht, die nur gesendet wird, wenn der gelesene W
   hell)
 ;; === swap 2
 7.0
+```
+
+```fuga clean effects=-,-,1->p,1->p size=2x1
+(when (> (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] (readback (mean s :else 0.0) 0.0)) 1.5)
+  (send 1 -> p))
+;; === swap 3
+(when true (send 2 -> p))
+```
+
+Eine Überblendung hält ihre Gewichte auf der CPU, auch zwischen zwei Bildern; hier wählt der gelesene Wert, wohin sie geht, und Fassung A läuft weiter:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[3.750000238418579;3.750000238418579],2x1[7.500000476837158;7.500000476837158],2x1[9.0;9.0] size=2x1
+(defenum E (A) (B))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (xfade (if (> hell 1.5) (B) (A)) :time 0.04 ((A) (fill (rel 1.0) 0.0)) ((B) (fill (rel 1.0) 9.0))))
+;; === swap 4
+(fill (rel 1.0) 0.0)
+```
+
+Ein `every-when`, das ein Bild hält, hat dagegen nichts auf der CPU ([[SWAP-58]]), auch wenn der gelesene Wert sagt, wann es läuft:
+
+```fuga clean value=2x1[0.0;0.0],2x1[0.0;0.0],2x1[2.0;2.0],2x1[5.0;5.0] size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      hell (readback (mean s :else 0.0) 0.0)]
+  (every-when (> hell 1.5) (fill (rel 1.0) hell)))
+;; === swap 3
+(fill (rel 1.0) 5.0)
 ```
 
 Der Weg darf über Namen, Aufrufe und weitere Bilder führen. Hier geht `s` in das Bild `b`, und erst dessen Mittelwert kommt zurück und zählt:
@@ -61,6 +101,30 @@ Der Weg darf über Namen, Aufrufe und weitere Bilder führen. Hier geht `s` in d
   (summe (readback (mean b :else 0.0) 0.0)))
 ;; === swap 2
 0.0
+```
+
+Ebenso über den Namen eines Elements, hier `b`, und über einen Namen aus einem Muster:
+
+```fuga finding=W-KOSTEN-01@2 value=[0.0],[0.0],[2.0],[4.0] size=2x1
+(for-each [b [(fill (rel 1.0) 2.0)]]
+  (let [alt (prev b (fill (rel 1.0) 0.0))
+        n (+ (prev n 0.0) (readback (mean alt :else 0.0) 0.0))]
+    n))
+;; === swap 3
+(for-each [b [(fill (rel 1.0) 2.0)]]
+  (let [n (+ (prev n 0.0) 1.0)]
+    n))
+```
+
+```fuga clean value=0.0,1.0,3.0,6.0 size=2x1
+(defenum Quelle (Bild (Texture Float)) (Leer))
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      q (Bild s)
+      n (+ (prev n 0.0) (match q ((Bild b) (readback (mean b :else 0.0) 0.0)) ((Leer) 0.0)))]
+  n)
+;; === swap 3
+(let [n (+ (prev n 0.0) 1.0)]
+  n)
 ```
 
 Zwei Aufrufe sind zwei Instanzen, und nur eine davon hat hier einen Weg in die Logik. Die andere verschwindet ohne Bestätigung:

@@ -3,6 +3,7 @@ type: rule
 id: SWAP-62
 title: "Was flüchtig ist und keinen Platz findet"
 status: proposed
+implementation: "`swap` in [[69-swap]]: Was keinen Platz findet, kommt nicht in die Zellen der neuen Fassung, und was `transient` in [[SWAP-58]] nennt, zählt nicht als Verlust."
 source: "nd-abschluss.md N2 bis N5, Schritt 6"
 ---
 # SWAP-62 Was flüchtig ist und keinen Platz findet
