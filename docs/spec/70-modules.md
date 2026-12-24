@@ -311,7 +311,7 @@ def unique_refs(node, taken=()):
 
 def targets(node):
     """The places of the targets of a send, counted from the form: an island, a declaration or an output (PORT-13)."""
-    return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
+    return {(i + 1,) for i, x in enumerate(node.items[:-1]) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
 
 
 def names_bound(node):
@@ -432,6 +432,9 @@ def modules_read(text, trees):
 
 
 PROGRAMS.append(modules_read)
+
+
+BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
 
 
 def read_beside(modules, tree, place):

@@ -91,7 +91,8 @@ def unseen_type(port, start, events, t):
     given = t.facts.notes.get('given-types', {})
     if port not in given:
         return SOME_EVENTS if events else ANY
-    return Con('Events', (given[port],)) if events else given[port] or start
+    seen = given[port] or start
+    return Con('Events', (seen,)) if events else seen
 
 
 def typed_readers(facts):

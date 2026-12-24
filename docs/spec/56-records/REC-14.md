@@ -26,6 +26,14 @@ Ein Record und ein Enum desselben Namens:
 (defenum P (A) (B))
 ```
 
+Welches der beiden Enums gemeint ist, zeigt erst die Reparatur. Ein Fall, den nur das zweite hat, gilt deshalb wie ein Loch ([[TYPE-33]]), und es bleibt bei dem einen Befund:
+
+```fuga finding=E-NAME-02@2
+(defenum Ampel (Rot))
+(defenum Ampel (Gruen))
+(let [a (Gruen)] a)
+```
+
 Zwei Fälle desselben Namens in einem Enum:
 
 ```fuga finding=E-NAME-02@1
