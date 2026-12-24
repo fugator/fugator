@@ -139,7 +139,8 @@ between two ticks. `:init`, `append`, `filter` and the aggregates over a pool ar
 (GPU-05), so the CPU computes them.
 
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
-without one it computes:
+without one it computes. Such a reason stands in `conformance/device.txt` once a compared program
+needs it:
 
 - for `GPU body without a kernel` (#517) at a list, a raster or a function as the value so far of a loop,
   and at a time there that the loop replaces; at a list from outside whose elements hold more than numbers,
@@ -350,7 +351,7 @@ src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
-conformance/          the comparison with the model, on whole and on broken programs, and the list of
+conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
                       crates from outside (ADR-0117)
@@ -670,7 +671,8 @@ stand in the arm itself. In this order:
    reason, `Walk::open_at`, `Walk::unstated_at` and `Checker::leave_open_at` keep it, so that a command can
    say the word and the line.
 5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
-   comparison then demands (ADR-0054 sentence 7).
+   comparison then demands (ADR-0054 sentence 7). So does a line of `conformance/device.txt` once the
+   part has its kernel.
 6. `tests/`: a file for the part, with relations every answer keeps and no expected value
    (`AGENTS.md` rule 30).
 
