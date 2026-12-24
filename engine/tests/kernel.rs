@@ -497,6 +497,11 @@ fn what_has_no_kernel_stops() {
         of_a_body(&format!(
             "(let [f0 (fn [x] x){calls} g (fn [x] 1)] (if (< p.px.x 2) 1 (g (f39 p))))"
         )),
+        // Mixed colours, which a value on the GPU holds in binary16 (RASTER-50).
+        format!(
+            "(let [c (fill (vox 2 1 1) (rgb 0.1 0.2 0.3))] {})",
+            of_a_body("(sample c p.uvw)")
+        ),
     ] {
         let program = rasters::program(&text);
         let without = run(&program, &recording);

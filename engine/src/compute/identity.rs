@@ -1,5 +1,5 @@
-//! `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`), lane by lane; and those of them
-//! that give a number, in a kernel.
+//! `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`), lane by
+//! lane; and those of them that give numbers, in a kernel.
 
 use super::Walk;
 use super::cells::Key;
@@ -10,6 +10,7 @@ use crate::Value;
 use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Maker};
 use crate::kernel::{Scalar, Step};
+use crate::library::Vector;
 use crate::scope::Role;
 
 /// The box of the model where an operator is called as the value of a name, or in a method: the way
@@ -73,7 +74,9 @@ impl Walk<'_, '_, '_> {
         at: Key,
     ) -> Result<Option<Hash>, &'static str> {
         match maker {
-            Maker::Random => Ok(Some(self.before_the_salts(&self.call_site(at)?))),
+            Maker::Random | Maker::RandomVector(_) => {
+                Ok(Some(self.before_the_salts(&self.call_site(at)?)))
+            }
             _ => Ok(None),
         }
     }
@@ -123,6 +126,31 @@ impl Walk<'_, '_, '_> {
             Maker::Random | Maker::HashFloat => {
                 Data::Float(each(&active, |lane| mixed(before, lane).float()))
             }
+            // The number of a component is its last salt (RAND-01).
+            Maker::RandomVector(count) => {
+                let salted = each(&active, |lane| mixed(before, lane));
+                let component = |k: usize| {
+                    Data::Float(
+                        salted
+                            .iter()
+                            .map(|&of| {
+                                let mut hash = of;
+                                hash.word(k as u32);
+                                hash.float()
+                            })
+                            .collect(),
+                    )
+                };
+                let of = Vector {
+                    of_int: false,
+                    count,
+                };
+                Data::record(
+                    &of.names(),
+                    (0..count).map(component).collect(),
+                    active.len(),
+                )
+            }
             Maker::NewId => {
                 let site = self.call_site(at)?;
                 let made = || Some((self.turn.run, site.clone(), self.turn.since));
@@ -162,8 +190,8 @@ impl Builder<'_, '_, '_, '_> {
         self.walk.site_behind(instance, parts)
     }
 
-    /// `random`, `hash` or `hash-float` over these arguments. What `random` has mixed before them is
-    /// another number at each call and in each tick, and the kernel the same.
+    /// `random`, `random2`, `random3`, `hash` or `hash-float` over these arguments. What the first three have
+    /// mixed before them is another number at each call and in each tick, and the kernel the same.
     pub(super) fn made(
         &mut self,
         at: At,
@@ -171,7 +199,9 @@ impl Builder<'_, '_, '_, '_> {
         args: &[Held],
     ) -> Result<Held, &'static str> {
         let before = match maker {
-            Maker::Random => Some(self.walk.before_the_salts(&self.call_site(at)?)),
+            Maker::Random | Maker::RandomVector(_) => {
+                Some(self.walk.before_the_salts(&self.call_site(at)?))
+            }
             _ => None,
         };
         self.mixed_behind(before, maker, args)
@@ -197,10 +227,25 @@ impl Builder<'_, '_, '_, '_> {
         for arg in args {
             hash = self.mixed(hash, arg)?;
         }
-        if maker != Maker::Hash {
-            hash = self.push(Step::HashFloat(hash))?;
-        }
-        self.with(Held::of_step(hash), args.iter().filter_map(|arg| arg.step))
+        let given = match maker {
+            Maker::Hash => Held::of_step(hash),
+            // The number of a component is its last salt (RAND-01).
+            Maker::RandomVector(count) => {
+                let mut components = Vec::new();
+                for k in 0..count {
+                    let k = self.push(Step::Literal(Scalar::Int(k as i32)))?;
+                    let salted = self.push(Step::Hash(hash, k))?;
+                    components.push(Held::of_step(self.push(Step::HashFloat(salted))?));
+                }
+                let of = Vector {
+                    of_int: false,
+                    count,
+                };
+                self.record(of.names(), components)?
+            }
+            _ => Held::of_step(self.push(Step::HashFloat(hash))?),
+        };
+        self.with(given, args.iter().filter_map(|arg| arg.step))
     }
 }
 

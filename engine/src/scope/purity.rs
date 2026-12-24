@@ -26,7 +26,9 @@ const MOST_FINDINGS: usize = 10_000;
 const INSTANCES: &str = "instances";
 
 /// The forms that read something of their surroundings (PORT-22, RAND-07).
-const READERS: [&str; 6] = ["port", "control", "stored", "fired?", "random", "new-id"];
+const READERS: [&str; 8] = [
+    "port", "control", "stored", "fired?", "random", "random2", "random3", "new-id",
+];
 
 /// The forms that act (PORT-22).
 const ACTS: [&str; 3] = ["send", "emit", "Save"];
