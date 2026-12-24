@@ -67,8 +67,8 @@ def search(part):
         return
     half = len(part) // 2
     search(part[:half]); search(part[half:])
-for k in range(0, len(texts), 250):
-    search(texts[k:k + 250])
+for k in range(0, len(texts), 14):
+    search(texts[k:k + 14])
 print(f'seed {seed}: {len(texts)} programs, {len(found)} break the compiler, {other} parts with other bits')
 for text in found[:4]:
     if '=== swap' in text:
