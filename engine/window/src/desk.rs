@@ -298,7 +298,7 @@ impl Desk {
             ui.ctx().set_cursor_icon(CursorIcon::None);
             return asked;
         }
-        egui::Panel::bottom("says").show(ui, |ui| self.says(ui, &mut asked));
+        egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
         let moves_nothing = self.faders.is_empty() && self.triggers.is_empty();
         let seen: &[Area] = if moves_nothing {
             &[Area::Picture]
@@ -367,7 +367,7 @@ impl Desk {
 
     /// What the engine has to say: what is wrong, and how the performance goes. However long the list is, the picture and
     /// what one can do about it keep their place.
-    fn says(&mut self, ui: &mut Ui, asked: &mut Vec<Asked>) {
+    fn says(&mut self, areas: &mut Areas, ui: &mut Ui, asked: &mut Vec<Asked>) {
         ui.add_space(4.0);
         let (red, yellow) = (ui.visuals().error_fg_color, ui.visuals().warn_fg_color);
         for problem in self.problem.iter().chain(&self.refused) {
@@ -415,6 +415,9 @@ impl Desk {
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("programs").clicked() {
                     asked.push(Asked::Programs);
+                }
+                if areas.text().is_some() && ui.button("areas as at first").clicked() {
+                    areas.reset();
                 }
                 ui.weak(format!("{}: only the picture", ALONE.name()));
             });

@@ -504,6 +504,101 @@ fn an_area_stays_where_one_drags_it() {
     assert!(table.place("controls") == put && table.shows("speed"));
 }
 
+/// What a window keeps of its areas brings them back in the next one, whatever they were (#674).
+#[test]
+fn the_areas_come_back_as_they_were_kept() {
+    let mut table = Table::new(PROGRAM);
+    let again = |table: &Table| {
+        let kept = table.areas.text().expect("nothing to keep");
+        let mut next = Table::new("1.0");
+        next.areas = Areas::read(&kept).unwrap_or_else(|| panic!("{kept} is not read"));
+        // The Controls come only after the first frames.
+        next.settles();
+        next.is_told(swapped(PROGRAM));
+        assert_eq!(next.areas.text(), Some(kept));
+        let places = |of: &Table| {
+            (
+                of.place("picture"),
+                of.place("controls"),
+                of.pictures.clone(),
+            )
+        };
+        assert_eq!(places(&next), places(table));
+        assert_eq!(next.shows("speed"), table.shows("speed"));
+    };
+    assert_eq!(table.areas.text(), None);
+    table.drags_an_area("controls", Pos2::new(500.0, 600.0));
+    again(&table);
+    let line = Pos2::new(700.0, table.place("controls").min.y - 6.0);
+    table.drags(line, line + Vec2::new(0.0, 100.0));
+    table.settles();
+    again(&table);
+    let picture = table.place("picture").center();
+    table.drags_an_area("controls", picture);
+    again(&table);
+    for tab in ["picture", "controls"] {
+        table.clicks(table.place(tab).center());
+        table.settles();
+        again(&table);
+    }
+    // Also what lies in front and has nothing to show just now.
+    let kept = table.areas.text();
+    table.is_told(swapped("1.0"));
+    assert_eq!(table.areas.text(), kept);
+}
+
+/// There is a way back to how the areas lay at first, but only where one was moved.
+#[test]
+fn the_areas_go_back_to_how_they_were() {
+    let mut table = Table::new(PROGRAM);
+    let (first, button) = (table.texts.clone(), "areas as at first");
+    assert!(!table.shows(button));
+    table.drags_an_area("picture", table.place("controls").center());
+    let at = table.place(button).center();
+    assert_eq!(table.clicks(at), []);
+    // Away from the button, which is gone.
+    table.frame(vec![Event::PointerGone]);
+    table.settles();
+    assert_eq!(table.areas.text(), None);
+    assert_eq!(table.texts, first);
+}
+
+/// A text that is damaged gives areas that can be shown, each of them once, or none.
+#[test]
+fn a_damaged_text_stops_no_window() {
+    let text = "(beside 0.2 (tabs 1 controls) 0.8 (above 0.5 (tabs 1 picture)))";
+    assert!(Areas::read(text).is_some());
+    let words = [
+        "(", ")", "tabs", "beside", "above", "picture", "controls", "0", "2", "1e9", "NaN", "-1",
+        "graph", "",
+    ];
+    let parts: Vec<&str> = text.split_inclusive([' ', '(', ')']).collect();
+    let mut read = 0;
+    let mut table = Table::new(PROGRAM);
+    for k in 0..parts.len() {
+        for word in words {
+            let mut parts = parts.clone();
+            parts[k] = word;
+            for damaged in [parts.join(" "), parts[..=k].join(" "), parts[k..].join(" ")] {
+                if let Some(areas) = Areas::read(&damaged) {
+                    read += 1;
+                    table.areas = areas;
+                    table.settles();
+                    assert!(table.shows("controls"), "{damaged}");
+                    table.place("picture");
+                }
+            }
+        }
+    }
+    assert!(read > 5, "only {read} were read");
+    let twice = "(tabs 1 picture controls picture)";
+    let too_much = "(tabs 1 picture controls) picture";
+    let deep = "(tabs 1 ".repeat(100_000);
+    for no_areas in ["", "(", "picture", twice, too_much, &deep] {
+        assert!(Areas::read(no_areas).is_none());
+    }
+}
+
 /// The picture is an area like any other.
 #[test]
 fn the_picture_is_dragged_too() {
