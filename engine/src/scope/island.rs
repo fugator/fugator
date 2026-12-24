@@ -89,6 +89,10 @@ impl Walk<'_, '_> {
         if exact && text(tick) == Some(":display") {
             boxes.push(OFFLINE);
         }
+        let entries = |side: &str, words: &[&str]| match of(side) {
+            Some(vector) => self.entries(vector, words),
+            None => Some(Vec::new()),
+        };
         Some(Island {
             node,
             name: name.to_string(),
@@ -99,8 +103,8 @@ impl Walk<'_, '_> {
             boxes,
             resume: of(":resume"),
             size: of(":size"),
-            inputs: self.entries(of(":in"), true)?,
-            outputs: self.entries(of(":out"), false)?,
+            inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
+            outputs: entries(":out", &[":init", ":to"])?,
             body: rest.to_vec(),
         })
     }
@@ -124,7 +128,7 @@ impl Walk<'_, '_> {
         }
         let seconds: f32 = text.parse().expect("a number with a point");
         if seconds.is_infinite() {
-            self.unstated(NON_FINITE);
+            self.unstated_at(node, NON_FINITE);
             return Some(MAX_DT);
         }
         (seconds > 0.0).then(|| time::of_float(seconds).into())
@@ -177,10 +181,10 @@ impl Walk<'_, '_> {
         let island = self.out.outside.islands[index].clone();
         self.out.roles[node] = Role::Island;
         for reason in &island.boxes {
-            self.open(reason);
+            self.open_at(node, reason);
         }
         if island.name == "show" {
-            self.open(CLUSTER);
+            self.open_at(node, CLUSTER);
         }
         // PORT-02.
         for side in [&island.inputs, &island.outputs] {

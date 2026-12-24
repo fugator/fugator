@@ -158,6 +158,16 @@ impl Held {
         }
     }
 
+    /// Of how many values it is made ([`crate::column::Data::size`]).
+    pub(super) fn size(&self) -> usize {
+        match &self.what {
+            What::Record(of) => of.extent.size,
+            What::Case(of) => of.extent.size,
+            What::Same(data) => data.size(),
+            _ => 1,
+        }
+    }
+
     /// Whether it is a raster, or one of two.
     pub(super) fn is_a_raster(&self) -> bool {
         matches!(self.one().what, What::Raster(_))

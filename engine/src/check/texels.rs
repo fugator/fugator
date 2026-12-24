@@ -124,7 +124,7 @@ impl Checker<'_, '_> {
         let waits = matches!(self.scoped.roles[node], Role::Generate { .. })
             && (self.types.now(of) == STRING || self.types.name(of) == Some(Name::List));
         if !waits && !self.is_a_texel_type(of) {
-            self.report(MISFIT, self.line(node));
+            self.unfit(of, MISFIT, self.line(node));
         }
     }
 

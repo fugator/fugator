@@ -219,14 +219,14 @@ fn a_client_of_mcp_gets_what_the_gpu_computes() {
             .get("structuredContent")
             .unwrap();
         let expected = Json::read(&on_the_cpu("program", text)).unwrap();
-        let value = |of: &Json| of.get("value").cloned();
+        // One entry stands for as many ticks as its `times` says.
+        let value = |of: &Json| {
+            let times = of.get("times").map_or(1, |of| of.int().unwrap());
+            vec![of.get("value").cloned(); times as usize]
+        };
         let values = |of: &Json| -> Vec<Option<Json>> {
-            of.get("ticks")
-                .and_then(Json::items)
-                .unwrap()
-                .iter()
-                .map(value)
-                .collect()
+            let ticks = of.get("ticks").and_then(Json::items).unwrap();
+            ticks.iter().flat_map(value).collect()
         };
         assert_eq!(values(given), values(&expected), "{text}");
     }

@@ -543,13 +543,17 @@ impl<'x, 'a> Program<'x, 'a> {
 /// Whether a call with this head has a rate that no name in it shows: what it reads may be another value in
 /// every tick (INCR-13), a port (INCR-36) or a `Stored` (INCR-37).
 pub(super) fn has_its_own_rate(head: Option<&str>) -> bool {
-    head.is_some_and(|head| RATED.contains(&head) || matches!(head, "port" | "stored"))
+    is_rated(head) || matches!(head, Some("port" | "stored"))
+}
+
+/// Whether this word gives another value in every tick by itself (INCR-13).
+pub(super) fn is_rated(word: Option<&str>) -> bool {
+    word.is_some_and(|word| RATED.contains(&word))
 }
 
 /// Whether the value here is another in every tick (INCR-13), where these brackets count as calls.
 fn ticks(small: &Small<'_, '_>, misread: &[usize], node: usize) -> bool {
     let tree = small.tree;
-    let is_rated = |word: Option<&str>| word.is_some_and(|word| RATED.contains(&word));
     match &small.out.roles[node] {
         Role::Moment(Moment::Now) => true,
         Role::Make(_) | Role::Miscalled { .. } => is_rated(tree.head(node)),
@@ -574,7 +578,11 @@ pub(crate) struct EveryTick {
 /// (`part::FAULT`): one of `count` for a loop, one of `random` for a value that is another in every tick.
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let mut found = every_tick_beside(small, &[]);
-    let misread = misread(small);
+    // Those with a word for a loop, for what is another value in every tick or for what an island gives or saves.
+    let is_word = |head: &str| {
+        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
+    };
+    let misread = misread(small.tree, small.out, is_word);
     if !misread.is_empty() {
         let other = every_tick_beside(small, &misread);
         if other.lines != found.lines {
@@ -592,13 +600,9 @@ fn goes_over_something(head: &str) -> bool {
     head == "for-each" || is_a_word_for_a_loop(head)
 }
 
-/// The brackets that are no calls but begin with a word for a loop, for what is another value in every tick or for
-/// what an island gives or saves: they compute nothing by themselves (MATCH-02, FADE-22, FIND-10).
-fn misread(small: &Small<'_, '_>) -> Vec<usize> {
-    let (tree, out) = (small.tree, small.out);
-    let is_word = |head: &str| {
-        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
-    };
+/// The brackets that are no calls but begin with such a word: they compute nothing by themselves (MATCH-02, FADE-22,
+/// FIND-10), and the model takes them for calls.
+pub(super) fn misread(tree: &Tree<'_>, out: &Scoped, is_word: impl Fn(&str) -> bool) -> Vec<usize> {
     let is_bound = |call: usize| {
         let head = tree.children(call).first();
         out.uses.iter().any(|used| Some(&used.node) == head)
@@ -611,7 +615,7 @@ fn misread(small: &Small<'_, '_>) -> Vec<usize> {
             Role::Defop(_) => tree.head(node) != Some("defop"),
             _ => false,
         };
-        is_no_call && tree.head(node).is_some_and(is_word) && is_looked_at(tree, out, node)
+        is_no_call && tree.head(node).is_some_and(&is_word) && is_looked_at(tree, out, node)
     };
     (0..out.roles.len()).filter(is_one).collect()
 }
