@@ -10,9 +10,9 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, with the vectors that are places in one.
+//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
+//! that get one, vectors, and own signs.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -26,13 +26,8 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-/// What a program says to a swap (box `hints` of `69-swap`).
-pub(crate) const HINTS: &str = "hints";
 /// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
 pub(crate) const SOURCES: &str = "sources";
-/// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
-/// question NR-88 asks it (`44-every-when`).
-pub(crate) const PULSE_COUNT: &str = "NR-88";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -42,31 +37,24 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The part a name brings that no `let` binds, at the head of a call or as a value.
+/// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        // A core form, or a name of the library, without a call: no value the rules give.
-        "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every"
-        | "entered?" | "fn" | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count"
-        | "append" | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any"
-        | "all" | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
-        | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
-        | "port" | "control" | "fired?" | "generate" | "select" | "size-of" | "rel" | "vox"
-        | "texel" | "sample" | "readback" => LIBRARY,
-        // A declaration that does not stand on the top level, and as a value what names a `Stored` or
-        // says something to a swap.
-        "Control" | "Trigger" | "Pen" | "Stored" | "stored" | "Save" | "Keep" | "Moved" => LIBRARY,
-        "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
-        | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
-        | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
-        | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
-        | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
-        | "find" | "find-last" | "is" | "merge" => LIBRARY,
-        // Called where it is a value, or a function named as one; and what gives a vector.
-        "seconds" | "cycle" | "now" | "tick-dt" | "tick-rate" | "new-id" | "id-of" | "event-id"
-        | "hash" | "hash-float" | "random" | "random2" | "random3" => LIBRARY,
-        "camera" => "camera",
+        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
+        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
+        "camera" | "project" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
+        "Pen" => SOURCES,
+        ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
+        | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
+        | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
+        | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
+        | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
+        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
+        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
+        | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
         _ => UNKNOWN,
     }
 }

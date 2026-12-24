@@ -387,6 +387,8 @@ def declare_instances(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             continue
         typ = type_from(typ_node, t)
+        if typ.name == 'Fn':
+            t.report('E-FUNKTION-03', node.line, f'eine Funktion erfüllt kein Interface, auch {iface.text} nicht')    # FN-27
         if shape(typ) == 'GpuValue':
             leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
         known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())

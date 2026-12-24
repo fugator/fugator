@@ -38,6 +38,21 @@ Sie geben einen `Int`:
 (not (floor-int 1.5))
 ```
 
+Der Typ des Ergebnisses steht fest, auch wo noch nichts den des Arguments nennt, hier in einem `fn`, den niemand benutzt:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [x] (+ (int x) 1.5))]
+  1)
+```
+
+Und ein Aufruf legt sein Argument fest, wo sonst nichts es festlegt; `x` ist eine `Float`:
+
+```fuga clean value=1
+(let [f (fn [x] (int x))
+      g (fn [h] 1)]
+  (g f))
+```
+
 ## Modell
 
 ```python

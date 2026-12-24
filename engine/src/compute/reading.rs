@@ -5,33 +5,37 @@
 //! What they give is a value on the GPU (RASTER-33). Here it is a value as every other,
 //! and only the value of the program shows where it lies.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::Walk;
-use super::collections::aggregate;
+use super::collections::{aggregate, aggregate_of_vectors};
+use super::lifted::Texel;
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Lists, Raster};
+use crate::column::{Column, Data, Raster};
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
+use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Texels, Value};
 
 /// What the aggregates of a tick gave. It holds the texels too: as long as they are there, no others
 /// lie in the same place.
 #[derive(Default)]
 pub(super) struct Aggregates {
-    /// By where the texels lie.
+    /// By where what holds the texels lies.
     given: HashMap<*const Data, Aggregated>,
     /// How much it holds, and how much of that there was when it last let texels go.
     holds: usize,
     held: usize,
 }
 
-/// The texels of a raster, and what each aggregate gave over them.
+/// What holds the texels of a raster, and what each aggregate gave over them: of a raster of records also
+/// over those of a field, which lie there too.
 struct Aggregated {
-    texels: Rc<Data>,
-    by: Vec<(Operation, Data)>,
+    holder: Rc<Data>,
+    by: Vec<(Operation, *const Data, Data)>,
 }
 
 /// What a raster of one texel weighs beside its texel, about.
@@ -40,29 +44,33 @@ const RASTER: usize = 32;
 const LEFT: usize = 1 << 20;
 
 impl Aggregates {
-    fn of(&self, of: Operation, texels: &Rc<Data>) -> Option<&Data> {
-        let given = self.given.get(&Rc::as_ptr(texels))?;
+    fn of(&self, of: Operation, raster: &Raster) -> Option<&Data> {
+        let given = self.given.get(&Rc::as_ptr(raster.holder()))?;
+        let texels: *const Data = raster.texels();
         let mut given = given.by.iter();
-        given.find(|(by, _)| *by == of).map(|(_, data)| data)
+        given
+            .find(|(by, over, _)| (*by, *over) == (of, texels))
+            .map(|(_, _, data)| data)
     }
 
-    fn keep(&mut self, of: Operation, texels: &Rc<Data>, data: Data) {
-        let weight = |texels: &Data| texels.len() + RASTER;
+    fn keep(&mut self, of: Operation, raster: &Raster, data: Data) {
+        let weight = |texels: &Data| texels.len().saturating_mul(texels.size()) + RASTER;
         // A raster that arises for a single texel is gone with that.
         if self.holds > self.held + LEFT {
-            let is_there = |of: &Aggregated| Rc::strong_count(&of.texels) > 1;
+            let is_there = |of: &Aggregated| Rc::strong_count(&of.holder) > 1;
             self.given.retain(|_, of| is_there(of));
-            self.holds = self.given.values().map(|of| weight(&of.texels)).sum();
+            self.holds = self.given.values().map(|of| weight(&of.holder)).sum();
             self.held = self.holds;
         }
-        let given = self.given.entry(Rc::as_ptr(texels)).or_insert_with(|| {
-            self.holds += weight(texels);
+        let holder = raster.holder();
+        let given = self.given.entry(Rc::as_ptr(holder)).or_insert_with(|| {
+            self.holds += weight(holder);
             Aggregated {
-                texels: Rc::clone(texels),
+                holder: Rc::clone(holder),
                 by: Vec::new(),
             }
         });
-        given.by.push((of, data));
+        given.by.push((of, raster.texels(), data));
     }
 }
 
@@ -70,27 +78,20 @@ impl Aggregates {
 type Corner = ([i64; 3], [f32; 3]);
 
 impl Walk<'_, '_, '_> {
-    /// A vector of these components, or of this one number for all of them (LIB-31).
+    /// A vector of these components, or of this one number for all of them (LIB-31); over rasters a raster of
+    /// such.
     pub(super) fn compute_vector(
-        &self,
+        &mut self,
         instance: usize,
         of: Vector,
         parts: &[usize],
         active: Vec<bool>,
-    ) -> Column {
-        let parts = parts
-            .iter()
-            .map(|&part| &self.computed((instance, part)).data);
-        let components = parts.flat_map(|part| match part {
-            Data::Record(_) => part.fields().to_vec(),
-            number => vec![number.clone()],
-        });
-        let mut components: Vec<Data> = components.collect();
-        if let [one] = &components[..] {
-            components = vec![one.clone(); of.count];
+    ) -> Result<Column, &'static str> {
+        if let Some(rasters) = self.over_rasters(&Texel::Vector(of), (instance, parts), &active)? {
+            return Ok(rasters);
         }
-        let data = Data::record(&of.names(), components, active.len());
-        Column::new(data, active)
+        let parts = parts.iter().map(|&part| self.computed((instance, part)));
+        Ok(vector(of, &parts.collect::<Vec<_>>(), active))
     }
 
     /// `(texel r place)` or `(sample r place)`, in each lane from its raster at its place.
@@ -105,50 +106,50 @@ impl Walk<'_, '_, '_> {
             Filter::None | Filter::Nearest => 1,
             Filter::Linear => 8,
         };
-        self.more_steps(texels * active.len())?;
-        let Data::Raster(rasters) = &self.computed((instance, raster)).data else {
-            unreachable!("the checker gives a reading its raster")
+        let rasters = |walk: &Self| match &walk.computed((instance, raster)).data {
+            Data::Raster(rasters) => rasters.clone(),
+            _ => unreachable!("the checker gives a reading its raster"),
         };
+        let rasters = rasters(self);
+        let first = active.iter().position(|&a| a).expect("one lane computes");
+        let parts = rasters[first].texels().size();
+        self.more_steps(texels * active.len() * parts)?;
         let place = self.computed((instance, place)).data.fields();
-        let lanes = || (0..active.len()).filter(|&lane| active[lane]);
-        let first = lanes().next().expect("one lane computes");
-        let data = if how.filter == Filter::Linear {
-            let mut values = vec![0.0; active.len()];
-            for lane in lanes() {
-                let raster = &rasters[lane];
-                let Data::Float(texels) = &*raster.texels else {
-                    unreachable!("the checker passes a filter only over Float")
-                };
-                let corner = corner(raster, place, lane).ok_or(NON_FINITE)?;
-                values[lane] = filtered(raster, texels, corner, how.edge);
+        // A lane that does not compute has a raster of another type.
+        let lanes = active.iter().enumerate();
+        let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
+        let of_lanes: Vec<&Raster> = of_lanes.collect();
+        let texels: Vec<&Data> = of_lanes.iter().map(|raster| raster.texels()).collect();
+        let mut at = vec![None; active.len()];
+        let mut corners = vec![Corner::default(); active.len()];
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let raster = of_lanes[lane];
+            let index = match how.filter {
+                Filter::None => index(raster, place, lane),
+                Filter::Nearest => nearest(raster, place, lane).ok_or(NON_FINITE)?,
+                Filter::Linear => {
+                    corners[lane] = corner(raster, place, lane).ok_or(NON_FINITE)?;
+                    corners[lane].0
+                }
+            };
+            at[lane] = texel(index, raster.size.sides(), how.edge);
+        }
+        if how.filter != Filter::Linear {
+            return Ok(Column::new(Data::texels_at(&texels, &at), active));
+        }
+        let is_finite = Cell::new(true);
+        let mixed = |lane: usize, texels: &[f32]| {
+            if !active[lane] {
+                return 0.0;
             }
-            Data::Float(values)
-        } else {
-            let mut at = vec![None; active.len()];
-            for lane in lanes() {
-                let raster = &rasters[lane];
-                let index = match how.filter {
-                    Filter::Nearest => nearest(raster, place, lane).ok_or(NON_FINITE)?,
-                    _ => index(raster, place, lane),
-                };
-                at[lane] = texel(index, raster.size.sides(), how.edge);
-            }
-            match &*rasters[first].texels {
-                Data::Int(_) => Data::Int(gathered(rasters, &at, |of| match of {
-                    Data::Int(texels) => texels,
-                    _ => &[],
-                })),
-                Data::Float(_) => Data::Float(gathered(rasters, &at, |of| match of {
-                    Data::Float(texels) => texels,
-                    _ => &[],
-                })),
-                Data::Bool(_) => Data::Bool(gathered(rasters, &at, |of| match of {
-                    Data::Bool(texels) => texels,
-                    _ => &[],
-                })),
-                _ => unreachable!("a texel is a number or a Bool"),
-            }
+            let value = filtered(of_lanes[lane], texels, corners[lane], how.edge);
+            is_finite.set(is_finite.get() && value.is_finite());
+            value
         };
+        let data = each_float(&texels, &at, &mixed);
+        if !is_finite.get() {
+            return Err(NON_FINITE);
+        }
         Ok(Column::new(data, active))
     }
 
@@ -161,14 +162,13 @@ impl Walk<'_, '_, '_> {
         rasters: &[Raster],
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let float = self.typed.floats[id];
         let mut values: Vec<Option<Data>> = vec![None; active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
-            let texels = &rasters[lane].texels;
-            if self.aggregates.borrow().of(of, texels).is_none() {
-                self.more_steps(texels.len())?;
+            let raster = &rasters[lane];
+            if self.aggregates.borrow().of(of, raster).is_none() {
+                self.more_steps(raster.texels().len())?;
             }
-            values[lane] = Some(self.aggregate_of_texels(of, texels, float));
+            values[lane] = Some(self.aggregate_of_texels(id, of, raster)?);
         }
         let some = values.iter().flatten().next().expect("one lane computes");
         let pieces = values
@@ -178,37 +178,66 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
-    /// An aggregate over these texels, in one lane; computed once in a tick, as long as they are
+    /// An aggregate over the texels of a raster, in one lane; computed once in a tick, as long as they are
     /// there.
     pub(super) fn aggregate_of_texels(
         &self,
+        id: usize,
         of: Operation,
-        texels: &Rc<Data>,
-        float: bool,
-    ) -> Data {
-        if let Some(given) = self.aggregates.borrow().of(of, texels) {
-            return given.clone();
+        raster: &Raster,
+    ) -> Result<Data, &'static str> {
+        if let Some(given) = self.aggregates.borrow().of(of, raster) {
+            return Ok(given.clone());
         }
-        let list = Lists {
-            spans: vec![(0, texels.len())],
-            of: Rc::clone(texels),
+        let texels = raster.texels();
+        let all = [(0, texels.len())];
+        let given = match self.typed.vectors.get(&id) {
+            Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
+            None => aggregate(of, (&all, texels), &[true], self.typed.floats[id]),
         };
-        let given = aggregate(of, &list, &[true], float);
-        self.aggregates.borrow_mut().keep(of, texels, given.clone());
-        given
+        self.aggregates.borrow_mut().keep(of, raster, given.clone());
+        Ok(given)
     }
 }
 
-/// The texel that each lane reads of its raster, the neutral value where it reads none.
-fn gathered<T: Copy + Default>(
-    rasters: &[Raster],
+/// The vector of these components, or of this one number for all of them, in each lane.
+pub(super) fn vector(of: Vector, parts: &[&Column], active: Vec<bool>) -> Column {
+    let components = parts.iter().flat_map(|part| match &part.data {
+        Data::Record(_) => part.data.fields().to_vec(),
+        number => vec![number.clone()],
+    });
+    let mut components: Vec<Data> = components.collect();
+    if let [one] = &components[..] {
+        components = vec![one.clone(); of.count];
+    }
+    let data = Data::record(&of.names(), components, active.len());
+    Column::new(data, active)
+}
+
+/// What a filter gives in each lane: each `Float` in the texels mixed for itself, and anything else that of
+/// this one texel (RASTER-49).
+fn each_float(
+    rasters: &[&Data],
     at: &[Option<usize>],
-    texels: impl Fn(&Data) -> &[T],
-) -> Vec<T> {
-    let lanes = rasters.iter().zip(at);
-    lanes
-        .map(|(raster, at)| at.map_or(T::default(), |at| texels(&raster.texels)[at]))
-        .collect()
+    mixed: &dyn Fn(usize, &[f32]) -> f32,
+) -> Data {
+    match rasters[0] {
+        Data::Float(_) => {
+            let lanes = rasters.iter().enumerate().map(|(lane, of)| match of {
+                Data::Float(texels) => mixed(lane, texels),
+                _ => unreachable!("the checker gives the rasters one type"),
+            });
+            Data::Float(lanes.collect())
+        }
+        Data::Record(first) => {
+            let fields = (0..rasters[0].fields().len()).map(|k| {
+                let fields: Vec<&Data> = rasters.iter().map(|of| &of.fields()[k]).collect();
+                each_float(&fields, at, mixed)
+            });
+            Data::record(first.names(), fields.collect(), at.len())
+        }
+        _ => Data::texels_at(rasters, at),
+    }
 }
 
 /// These texels of a raster, the neutral value where there is none.
@@ -276,28 +305,50 @@ fn filtered(raster: &Raster, texels: &[f32], (index, way): Corner, edge: Edge) -
     values[0]
 }
 
-/// The value of a program that lies on the GPU: a raster of no dimension with one texel (RASTER-33).
-/// Of a collection each element is one.
-pub(super) fn on_the_gpu(value: Value) -> Value {
-    let texels = match value {
-        Value::Int(of) => Texels::Int(vec![of]),
-        Value::Float(of) => Texels::Float(vec![of]),
-        Value::Bool(of) => Texels::Bool(vec![of]),
-        Value::List(of) => return Value::List(of.into_iter().map(on_the_gpu).collect()),
-        Value::Pool {
-            places,
-            on_the_gpu: lies_there,
-        } => {
-            let places = places.into_iter().map(|place| place.map(on_the_gpu));
-            return Value::Pool {
-                places: places.collect(),
-                on_the_gpu: lies_there,
-            };
-        }
-        other => return other,
+/// A value of this type, where each `(GpuValue T)` in it is a raster of no dimension with one texel
+/// (RASTER-33).
+pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Value {
+    let all = |values: Vec<Value>, of: &[Declared]| {
+        let values = values.into_iter().zip(of);
+        values
+            .map(|(value, of)| on_the_gpu(value, of, types))
+            .collect()
     };
-    Value::Raster {
-        size: Vec::new(),
-        texels,
+    match (value, of) {
+        (value, Declared::Raster(Dimensions::Zero, _)) => Value::Raster {
+            size: Vec::new(),
+            texels: match value {
+                Value::Int(of) => Texels::Int(vec![of]),
+                Value::Float(of) => Texels::Float(vec![of]),
+                Value::Bool(of) => Texels::Bool(vec![of]),
+                other => Texels::Others(vec![other]),
+            },
+        },
+        (Value::List(values), Declared::List(of)) => {
+            let values = values.into_iter();
+            Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
+        }
+        (Value::Record { name, fields }, &Declared::Named(number)) => {
+            let Parts::Record(of) = &types[number].parts else {
+                unreachable!("the checker gives a record its type")
+            };
+            let (names, values): (Vec<String>, Vec<Value>) = fields.into_iter().unzip();
+            Value::Record {
+                name,
+                fields: names.into_iter().zip(all(values, of)).collect(),
+            }
+        }
+        (Value::Case { name, payload }, &Declared::Named(number)) => {
+            let Parts::Enum(cases) = &types[number].parts else {
+                unreachable!("the checker gives a case its type")
+            };
+            let of = types[number].names.parts.iter().position(|of| *of == name);
+            let of = of.expect("the enum has the case");
+            Value::Case {
+                name,
+                payload: all(payload, &cases[of]),
+            }
+        }
+        (other, _) => other,
     }
 }

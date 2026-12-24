@@ -24,14 +24,13 @@ Die Umschreibungen `:on-enter :reset` und `:inactive :reset` aus kern 1.2 stehen
 
 ![[RESET-02]]
 
-Was kern 4.3 außerdem nennt, erreicht das Modell noch nicht, weil ihm die Formen dafür fehlen. Es hält vorher an, meist bei `library`, und das Wort eines Kastens steht deshalb noch in keinem Code. Jedes Beispiel ändert sein Urteil, sobald seine Form ins Modell kommt; dann ist sein Kasten aufzulösen.
+Was kern 4.3 außerdem nennt, sind native Operatoren. `delay` beginnt mit dem Reset neu ([[NATIVE-08]]); hier also in jedem Tick:
 
-> [!missing] native-state
-> Zustand in nativen Operatoren, über ihre Schnittstelle (kern 4.1 Nr. 9: anlegen, zurücksetzen, freigeben, Snapshot, wiederherstellen). Das Modell kennt keinen nativen Operator.
-
-```fuga clean open=library
+```fuga clean value=1,1,1
 (reset-when true (delay 1 3))
 ```
+
+Eine Instanz eines `defnative` auch ([[NATIVE-42]]), aber fremden Code rechnet das Modell nicht (Kasten `native-code` in [[89-native]]).
 
 ### Ein `every-when` im Körper
 
