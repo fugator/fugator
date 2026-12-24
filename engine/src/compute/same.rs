@@ -9,12 +9,12 @@ use std::rc::Rc;
 use super::held::{Held, What, number_of};
 use super::kernel::{Around, At, Builder, NO_KERNEL, Slower};
 use super::outside::Type;
+use crate::Value;
 use crate::column::Data;
 use crate::identity::words_of;
 use crate::kernel::{Kernel, Outside, Raster, Scalar, Step};
 use crate::op::Op;
 use crate::time::Moment;
-use crate::{Texels, Value};
 
 /// What the CPU computes over such values.
 type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
@@ -99,18 +99,14 @@ impl Builder<'_, '_, '_, '_> {
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
-            texels: of.texels.slice(),
+            texels: of.texels().slice(),
         });
         let outside = Outside {
             values: &self.outside,
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(match traced.given.texels.pop()? {
-            Texels::Int(values) => Data::Int(values),
-            Texels::Float(values) => Data::Float(values),
-            Texels::Bool(values) => Data::Bool(values),
-        })
+        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.given.texels.pop()?))
     }
 
     /// The value of all texels, as a column of one lane, where it is the same in all of them; none where
@@ -130,9 +126,25 @@ impl Builder<'_, '_, '_, '_> {
         Ok(Some(self.walk.data_of(held, parts, 1)))
     }
 
-    /// Whether a mark stands on the way to one of these steps, also in a branch that no texel takes.
-    pub(super) fn has_marks(&self, steps: &[usize]) -> bool {
-        let (mut todo, mut met) = (steps.to_vec(), BTreeSet::new());
+    /// Whether a mark was made on the way to this value.
+    pub(super) fn is_marked(&self, held: &Held) -> bool {
+        let (mut todo, mut parts) = (Vec::new(), vec![held]);
+        while let Some(held) = parts.pop() {
+            todo.extend(held.step);
+            match &held.what {
+                What::Record(of) => parts.extend(&of.fields),
+                What::Case(of) => {
+                    todo.push(of.case);
+                    parts.extend(of.payloads.iter().flat_map(|(_, payload)| payload));
+                }
+                What::Either(condition, two) => {
+                    todo.push(*condition);
+                    parts.extend(two.iter());
+                }
+                _ => {}
+            }
+        }
+        let mut met = BTreeSet::new();
         while let Some(step) = todo.pop() {
             match self.steps.get(step) {
                 Some(Step::Mark) => return true,

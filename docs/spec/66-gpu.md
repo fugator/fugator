@@ -348,10 +348,21 @@ def gpu_bodies(facts, beside=None):
     which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05),
     and so does an instance of Lerp with which the library mixes texel by texel (FADE-52).
     beside: the place of a defop whose calls are not followed."""
-    behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
-    found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
+    found = bodies_at([node for hook in GPU_BODIES for node in hook(facts)], facts)
     found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
     found += [(form.path, use.line) for use in mixes(facts) for form in one_way(use, facts, True)]
+    return with_called(found, facts, beside)
+
+
+def bodies_at(nodes, facts):
+    """These bodies as places that nothing had to call: of a name the fn it stands for, of any other node the node."""
+    behind = [(node, behind_names(node, facts)) for node in nodes]
+    return [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
+
+
+def with_called(found, facts, beside=None):
+    """These places, each with a line or None, and the bodies the calls there reach, each with the line of the first call.
+    beside: the place of a defop whose calls are not followed."""
     todo = list(found)
     while todo:
         place, line = todo.pop()

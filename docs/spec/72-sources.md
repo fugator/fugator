@@ -275,7 +275,7 @@ def computing_for(places, facts):
 def by_itself(nodes, facts):
     """These declarations beside the definitions alone, each part of them all on a line of its own: what else is wrong in
     the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(), [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
+    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top)]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 
@@ -397,6 +397,90 @@ Ebenso ein eigenes Rechenzeichen ([[84-own-signs]]), dessen Parameter nicht als 
 
 ![[SRC-10]]
 
+![[SRC-25]]
+
+![[NR-134]]
+
+Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder ist eine Zahl ohne Punkt nur einmal ein `Float`, hängt an der Antwort, was das Programm gibt.
+
+```python
+def typed_together(facts):
+    """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
+    second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
+    or a number literal of another type, and the model stops."""
+    bare = {n.path for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
+    if not bare:
+        return
+    first = typing(facts)
+    second = typed_again(first, {'open-controls': bare})
+    kinds = {n.path: resolved(v) for n, v in second.literals}
+    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
+               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
+               + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
+    if differs:
+        leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
+    given = second.facts.notes.get('control-types', {})
+    facts.notes['open-control-types'] = {path: show_type(given[path]) for path in bare if path in given and not open_vars(given[path])}
+
+
+AFTER.append(typed_together)
+
+
+@functools.lru_cache(maxsize=32)
+def open_controls(trees):
+    """For the run: the type the readers of a Control without a :default give it together (NR-134), by the place of the
+    declaration."""
+    return gather(trees).notes.get('open-control-types', {})
+
+
+TYPED.append(open_controls)
+```
+
+Den Typ, den ihm beim zweiten Mal seine Leser geben, gibt der Prüfer dem Lauf mit den Typen (`open_controls`); steht der Fader auf einem Wert eines anderen, hält `control_value` an. Liest niemand das Control, hat es keinen, und jeder Wert darf dort stehen:
+
+```fuga clean value=1,1
+(Control c)
+1
+;; @ 1 c :blau
+```
+
+Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
+
+```fuga clean value=[1|2],[1|2]
+(Control c)
+[(control c :init 1) 2]
+```
+
+```fuga clean value=true,true
+(Control c)
+(control c :init true)
+```
+
+```fuga clean open=NR-134
+(Control c)
+[(control c :init 1.0) 2]
+```
+
+Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein anderer Leser, hinge an der Antwort, ob der Befund bleibt, und das Modell nennt beides. Ebenso hängt an ihr, ob einem `match` ein Fall fehlt ([[MATCH-06]]):
+
+```fuga finding=E-TYP-01@2
+(Control c)
+(count (control c :init []))
+```
+
+```pycon
+>>> facts = gather(read('(Control c)\n(let [a (control c :init []) b (control c :init [1])] 1)'))
+>>> [code for code, line in typing(facts).found], [stop.split(':')[0] for stop in facts.undetermined]
+(['E-TYP-01'], ['NR-134'])
+```
+
+```fuga clean open=NR-134
+(defenum Tor (Auf) (Zu))
+(Control c)
+(match (control c :init (Auf))
+  ((Auf) 1))
+```
+
 ![[SRC-11]]
 
 ![[SRC-12]]
@@ -409,13 +493,27 @@ Ebenso ein eigenes Rechenzeichen ([[84-own-signs]]), dessen Parameter nicht als 
 
 ![[SRC-16]]
 
+![[SRC-28]]
+
 ![[SRC-17]]
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an wie ein gesendeter Wert ([[PORT-17]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben, und das Modell hält an der Frage an ([[NR-134]]).
 
 ```python
+def of_type(islands, place, value):
+    """Has the value the type the checker found at this place? None where the model does not know its values (PORT-17)."""
+    return holds(value, read(types_of(islands.trees)[place])[0], program_types(islands.trees))
+
+
+def of_control(islands, default, value, start):
+    """Has the value the type of the control, that of its :default (SRC-25)? Where the model does not know the values
+    of the type, it compares their kinds."""
+    known = of_type(islands, default.path, value)
+    return type(value) is type(start) if known is None else known
+
+
 def control_value(islands, declared, k):
     """The value show computes of a control in its tick k; None where it sends nothing (SRC-09)."""
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
@@ -425,16 +523,17 @@ def control_value(islands, declared, k):
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
-    if start is not None and type(f) is not type(start):
+    if start is not None and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
-    before = slew_from(islands, name, start)              # stops where show sent a value of another kind before a swap
+    if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
+        open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
     f = clamped(f, lo, hi)
     if slew is None:
         return f
-    return slewed(before, f, step_of(lo, hi, once(islands, slew, turn)))
+    return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
 
 
 def show_sends(islands, k):
@@ -694,7 +793,7 @@ Ist der Kopf der Island nicht so geschrieben, wie [[60-islands]] ihn liest, prü
 ;; @ 1 b x 5
 ```
 
-Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
+Wenn ein Lauf beginnt, rechnet das Modell die Werte des Drehbuchs: Ein Fader steht ab Tick `k` auf seinem Wert, und was `show` an einen Eingang schickt oder ein Trigger auslöst, sendet `show` in ihrem Tick `k` (`show_sends`). Was `faders=` an `island_values` sagt, gilt wie eine Zeile für einen Fader ([[61-ports]]); was dort steht, liest das Modell wie ein Literal ([[NUM-10]]). Eine Zahl ohne Punkt am Fader eines Controls vom Typ `Float` ist ein `Float` ([[SRC-28]]). Ein Wert hat den Typ des Ports, an den er geht, wie ein gesendeter Wert ([[PORT-17]]); was das Drehbuch schreibt, sieht der Prüfer der Typen nicht, und wo es nicht passt, hält das Modell an, wenn der Lauf beginnt.
 
 Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird zugestellt wie eine Nachricht ([[SRC-06]]). Werte vom Typ `PenEvent` kennt das Modell erst mit den Typen von [[SRC-04]] und hält an einer Zeile für den Stift an. Am Port eines Geräts zählen die Typen der Bibliothek, nicht die des Programms, auch wo das Programm einen Typ gleichen Namens definiert ([[MOD-04]]).
 
@@ -702,12 +801,18 @@ Was ein Gerät in Tick `k` von `show` liefert, geht mit dieser Zeit ab und wird 
 def begin_script(islands, text):
     """The script of the block, its values computed, when the islands of a run begin; the faders it moves added to
     those faders= names."""
-    faders = {c: {j: number_of(read(repr(v))[0]) for j, v in moves.items()} for c, moves in islands.faders.items()}
+    faders = {}
+    for c, moves in islands.faders.items():
+        for j, v in moves.items():
+            written = read(repr(v))[0]
+            faders.setdefault(c, {})[j] = as_float(written) if float_at(islands, c, written) else number_of(written)
     islands.present = {g: set_up(tree) and DEVICES[tree.items[0].text].content is None for g, tree in islands.heads.devices.items()}
     script = written_script(text, islands.trees) if text is not None else []
     own = set(checked(tuple(islands.trees) + (behind(islands.trees, read('0')[0]),))[0].undetermined) if script else set()
     for line in script:
-        if line.written is not None:
+        if line.kind == 'control' and float_at(islands, line.word, line.written):
+            line.value = as_float(line.written)
+        elif line.written is not None:
             line.value = script_value(islands, line, own)
         if line.kind in SCRIPT_WORDS:
             SCRIPT_WORDS[line.kind][1](islands, line)
@@ -984,12 +1089,26 @@ Traceback (most recent call last):
 NotModelled: non-finite: / mit 1.0 und 0.0
 ```
 
-Ein Fader, der einen Wert einer anderen Art hat als der `:default`, hält an:
+Ein Fader, der einen Wert eines anderen Typs hat als der `:default`, hält an, auch wo sich der Typ erst in einem `Option` unterscheidet:
 
 ```fuga open=signatures
 (Control c :default 0.5)
 (control c)
-;; @ 1 c 1
+;; @ 1 c true
+```
+
+```fuga open=signatures
+(Control c :default (Some 0.5))
+(or-else (control c) 0.0)
+;; @ 1 c (Some 1)
+```
+
+Wo das Modell die Werte eines Typs nicht kennt ([[PORT-17]]), hier `Keyword`, zählt ihre Art:
+
+```fuga value=:rot,:rot,:blau
+(Control c :default :rot)
+(control c)
+;; @ 2 c :blau
 ```
 
 Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:

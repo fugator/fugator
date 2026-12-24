@@ -109,7 +109,6 @@ fn a_swap_finds_what_the_elements_computed() {
 /// that no element takes reads the port.
 #[test]
 fn a_swap_finds_what_a_start_value_computed() {
-    let mut outcomes = [0, 0];
     for start in [
         "(if (< 1 2) 3 4)",
         "(low 3)",
@@ -138,10 +137,12 @@ fn a_swap_finds_what_a_start_value_computed() {
             let outcome = run(&Program::new(&text), &Recording::ticks(6));
             assert_eq!(with, shown(&outcome), "{text}");
             assert!(!kernels.is_empty(), "{text}");
-            outcomes[usize::from(matches!(outcome, Outcome::Values { .. }))] += 1;
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
         }
     }
-    assert!(!outcomes.contains(&0), "some stop and some go on");
 }
 
 /// ENTER-01: that some body read whether it was entered, or made a function that might, is known after a
@@ -250,9 +251,13 @@ fn what_has_no_kernel_stops() {
     for body in [
         "(xfade (if (< x 1.0) (N) (U x)) :time 0.1 ((N) 0.5) ((U y) y))",
         "(count (iterate (range 2) 2 (fn [y i] (range 3))))",
+        "(if (= (iterate (seconds 1.0) 2 (fn [y i] (seconds 2.0))) (seconds 2.0)) x 0.5)",
+        "(let [a (T :d (seconds 1.0) :x x) b (iterate a 2 (fn [y i] (with y :d (seconds 2.0))))]
+           (if (= b.d a.d) x 0.5))",
     ] {
         let text = format!(
             "(defenum M (N) (U Float))
+             (defrecord T (d Duration) (x Float))
              (let [xs (pool Float :capacity 3 :init (fn [i] (float i)))] (for-each [x xs] {body}))"
         );
         let alone = without(&text, 2);
