@@ -60,9 +60,8 @@ def scan_control(node, scope, owner, facts):
 
 @typer('port', 'control')
 def type_read(node, t):
-    """A reader of an output of an island of the program or of a device, or of a Control with a :default: what it reads
-    and its :init have the type of the port (PORT-17, PORT-43, SRC-25). Of main, a trigger and a Control without a
-    :default it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
+    """A reader of an output of an island of the program or of a device, or of a Control: what it reads and its :init
+    have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
     like any expression."""
     names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
     entry = island_output(names, t) if len(names) == 2 else None
@@ -166,7 +165,7 @@ Ein Eingang nennt den Typ selbst ([[PORT-42]]), und ein Control hat ihn ([[SRC-2
 (+ (control tempo) (if (port a n) 1 2))
 ```
 
-Liest ein Leser einen Ausgang einer Island des Programms, den eines Geräts, dessen Typ der Prüfer kennt, oder ein Control mit `:default`, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem Control ohne `:default`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Liest ein Leser einen Ausgang einer Island des Programms, den eines Geräts, dessen Typ der Prüfer kennt, oder ein Control, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]], [[SRC-29]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck. Ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)

@@ -456,14 +456,13 @@ def pure_body(node, side):
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
     input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
-    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    (PORT-34, SRC-25, SRC-29); ? for a Control without a :default that nobody reads."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
-    defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
-    out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
+    out.update({('show', t.items[1].text): types.get(t.path, '?') for t in trees if head_of(t) == 'Control'})
     return out
 
 
@@ -557,7 +556,7 @@ Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier
 (count (port a ps))
 ```
 
-Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo der `:default` in der neuen Fassung fehlt und ihr Control keinen bekannten Typ hat ([[NR-134]]). Ein anderer Wert desselben Typs ist erlaubt:
+Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo in der neuen Fassung der `:default` fehlt und die Leser dem Control einen anderen Typ geben ([[SRC-29]]) oder es keiner liest. Ein anderer Wert desselben Typs ist erlaubt:
 
 ```fuga clean open=shapes ticks=6
 (Control c :default 1)
@@ -573,6 +572,22 @@ Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, l�
 ;; === swap 3
 (Control c)
 [(control c :init 0.5) 0.5]
+```
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+2
+```
+
+```fuga clean value=1,1,1,1,1,1 ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+(control c :init 2)
 ```
 
 ```fuga clean value=1,1,1,1,2,2 ticks=6
