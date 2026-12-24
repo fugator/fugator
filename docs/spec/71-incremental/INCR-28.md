@@ -448,7 +448,7 @@ def deciding(path, facts, joined, bit=False):
 def name_parts(b, facts, joined):
     """What gives a name its value, as groups of expressions, each with the word for how its rate comes: the value of a
     let, a collection of a for-each, what a match or an xfade looks at, the start value and the source of an input of
-    an island, a defop by its text, a method by that in every instance, a record or an enum by nothing, a parameter by its arguments. Any other name has
+    an island, a defop by its text, a record or an enum by nothing, a method too, which reads nothing but its parameters (E-FREI-01), a parameter by its arguments. Any other name has
     a rate only an instance knows (kern 9.4)."""
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
@@ -462,11 +462,7 @@ def name_parts(b, facts, joined):
         return [([around.items[1]], None)]
     if head == 'defop' and b.index is None:
         return [([form], None)]
-    if head == 'definterface':
-        written = [m for i in facts.notes.get('instance-forms', []) if text_of(i.items[1]) == text_of(form.items[1])
-                   for m in i.items[3:] if text_of(m.items[0]) == b.name]
-        return [(written, 'over' if len(written) > 1 else None)]
-    if head in ('defrecord', 'defenum'):
+    if head in ('defrecord', 'defenum', 'definterface'):
         return []
     if head == 'defisland':
         entry = next(e for i, e in facts.notes.get('inputs', []) if i is b)

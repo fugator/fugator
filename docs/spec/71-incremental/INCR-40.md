@@ -186,14 +186,14 @@ L S S S  [1]
 L S L S  (count ps)
 ```
 
-Ändert der Swap den Körper einer Methode, steht darin weiter, was der Swap wiederfindet, wie im Körper eines `defop`:
+Ändert der Swap den Körper einer Methode, steht darin weiter, was der Swap wiederfindet, wie im Körper eines `defop`, auch wo der Aufruf danach an einer anderen Stelle steht:
 
 ```pycon
 >>> report('''(defop plus [(a Int)] -> Int (+ a (count (range 3))))
 ... (plus 1)
 ... ;; === swap 2
 ... (defop plus [(a Int)] -> Int (+ 1 (+ a (count (range 3)))))
-... (plus 1)''')
+... (+ 1 (plus 1))''')
 L S S S  (count (range 3))  (im Aufruf (plus 1))
 L S S S  (range 3)  (im Aufruf (plus 1))
 L S L S  (plus 1)
@@ -203,7 +203,7 @@ L S L S  (plus 1)
 ... ;; === swap 2
 ... (definterface M [t] (plus [(a t)] -> t))
 ... (instance M Int (plus [a] (+ 1 (+ a (count (range 3))))))
-... (plus 1)''')
+... (+ 1 (plus 1))''')
 L S S S  (count (range 3))  (im Aufruf (plus 1))
 L S S S  (range 3)  (im Aufruf (plus 1))
 L S L S  (plus 1)
@@ -218,17 +218,17 @@ Ebenso in einer Instanz, mit der die Bibliothek mischt, bei jedem ihrer Aufrufe 
 >>> mischen = '(let [a (pair (S :n 1.0) (S :n 3.0)) m (mix a a 0.5)] m.second.n)'
 >>> report(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + mehr + mischen)
 L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
-L S S S  (sum [a.n b.n])  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5) zum 2. Mal)
 L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5))
-L S S S  [a.n b.n]  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5) zum 2. Mal)
 L S L S  (mix a a 0.5)
 >>> both_runs(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + mehr + mischen)
 ([(6.0, []), (6.0, []), (7.0, []), (7.0, [])], [(6.0, []), (6.0, []), (7.0, []), (7.0, [])])
 >>> report(kopf + summe + mischen + '\n;; === swap 2\n' + kopf + '(derive Lerp S)\n' + mischen)
 L S - -  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
-L S - -  (sum [a.n b.n])  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L S - -  (sum [a.n b.n])  (im Aufruf (mix a a 0.5) zum 2. Mal)
 L S - -  [a.n b.n]  (im Aufruf (mix a a 0.5))
-L S - -  [a.n b.n]  (zum 2. Mal, im Aufruf (mix a a 0.5))
+L S - -  [a.n b.n]  (im Aufruf (mix a a 0.5) zum 2. Mal)
 L S - -  (mix a a 0.5)
 ```
 
@@ -252,7 +252,7 @@ def swapped(report, trees):
 def expression_in_b(place, top):
     """The place in B of an expression of A that is not small, or of a call around it: an instance as the swap finds it
     (SWAP-04), another form as its state; None where the swap finds none."""
-    if place[-1:] and isinstance(place[-1], tuple) and place[-1][0] == PART:
+    if isinstance(place[-1], tuple):
         there = expression_in_b(place[:-1], top)
         return there and there + place[-1:]                   # the how manieth call of an instance in a mix (INCR-19)
     f = frame(place, top)

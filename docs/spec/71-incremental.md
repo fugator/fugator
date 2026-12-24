@@ -527,7 +527,17 @@ Hier geht ein `fn` als Wert an `ruf`, und hier rechnet eine Methode mit ihrem Pa
 (+ (round-int (seconds now)) (groesse 3))
 ```
 
-Was eine Methode ohne ihre Parameter liest, steht in ihrem Text wie bei einem `defop`; hier ist das nichts, also hat ihr Aufruf keine Rate und die Liste auch nicht:
+Ebenso hält es an, wo eine Instanz ihre Parameter weiter mischt und die Instanz dafür nicht klein ist:
+
+```fuga clean open=rates
+(defrecord S (n Float))
+(defrecord T (m Float))
+(instance Lerp T (lerp [a b w] (T :m (sum [1.0 2.0]))))
+(instance Lerp S (lerp [a b w] (let [q (mix (T :m a.n) (T :m b.n) w)] (S :n q.m))))
+(let [m (mix (S :n 1.0) (S :n 1.0) 0.5)] (+ (seconds now) m.n))
+```
+
+Eine Methode liest nur ihre Parameter. Hat keins der Argumente eine Rate, hat auch ihr Aufruf keine, und die Liste ebenso wenig:
 
 ```fuga clean
 (definterface Groesse [t] (groesse [(x t)] -> Int))
