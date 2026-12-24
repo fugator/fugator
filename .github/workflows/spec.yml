@@ -51,7 +51,7 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
   push:
-    branches: [main]
+    branches: [main, tool/563-check-once]
 
 concurrency:
   group: spec-${{ github.event.pull_request.number || github.sha }}
@@ -88,6 +88,7 @@ jobs:
           REPO: ${{ github.repository }}
           BEFORE: ${{ github.event.before }}
         run: |
+          GITHUB_SHA=f62532b57ea9a8c105354c693c3a1d7034ae7113 BEFORE=1215798d6a23a65739f4fd0a4045ce1127da73e3    # trial
           tree() { gh api "repos/$REPO/git/commits/$1" --jq .tree.sha; }
           say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
           head=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" \
