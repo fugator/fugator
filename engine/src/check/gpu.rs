@@ -118,7 +118,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
     /// sends nothing for each element (GPU-36), calls nothing that calls itself (GPU-37), and the text gives
-    /// each of its loops a number of steps or a `:max` (GPU-43).
+    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         // Of these forms the engine has none, so they are like holes.
@@ -143,6 +143,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.where_a_body_has("E-GPU-12", &sends);
         self.where_a_body_has("E-GPU-06", &recursive);
         self.where_a_body_has("E-SCHLEIFE-02", &endless);
+        // Each `sequence` has a finding of its own (STEP-36).
+        for sequence in &scoped.sequences.all {
+            for line in self.lines_on_the_gpu(&[sequence.node]) {
+                self.found_there("E-ABLAUF-01", line);
+            }
+        }
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.

@@ -58,12 +58,13 @@ enum Bound<'v> {
     Lost,
 }
 
-/// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one. Any
-/// other is computed anew in each tick, and so it is nothing to take over (SWAP-12).
-pub(super) fn cells(side: Side<'_>) -> HashSet<usize> {
+/// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one, or a
+/// sequence holds it (STEP-22). Any other is computed anew in each tick, and so it is nothing to take over
+/// (SWAP-12).
+pub(super) fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
     let bindings = side.scoped.bindings.iter().enumerate();
     bindings
-        .filter(|(_, of)| of.looked)
+        .filter(|(_, of)| of.looked || held.contains(&of.name))
         .map(|(k, _)| k)
         .collect()
 }
@@ -76,6 +77,10 @@ pub(super) struct Version<'v> {
     pub(super) forms: HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
     pub(super) cells: HashSet<usize>,
+    /// The leaves of the names that a sequence holds.
+    pub(super) held: HashSet<usize>,
+    /// The steps in which a sequence can stand: those that wait and those that last.
+    pub(super) steps: HashSet<usize>,
     /// Of each operator, whether it has state or reads the context of its call.
     pub(super) stateful: Vec<bool>,
     /// What its `every-when` run.
@@ -163,6 +168,9 @@ impl<'v> Version<'v> {
         let mut out = Vec::new();
         if place.part == Part::Branch {
             out.push(Kind::Branch);
+        }
+        if place.is_a_step {
+            return out;
         }
         match self.sort(place.node) {
             Some("let") => {
@@ -271,7 +279,12 @@ impl<'v> Forms<'v> {
     }
 
     /// Finds the forms again (SWAP-19, SWAP-20).
-    fn pairs(&self, codes: &mut Codes, versions: [&Version<'v>; 2]) -> Result<Pairs, &'static str> {
+    fn pairs(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        is_between: bool,
+    ) -> Result<Pairs, &'static str> {
         let homes = [OLD, NEW].map(|side| {
             let all = self.all[side].iter();
             all.map(|form| self.around[side][form.place])
@@ -293,7 +306,7 @@ impl<'v> Forms<'v> {
             _ => false,
         };
         let unnamed = self.unnamed.each_ref().map(Vec::as_slice);
-        alike::paired(codes, versions, unnamed, at_home, |texts| {
+        alike::paired(codes, versions, is_between, unnamed, at_home, |texts| {
             self.by(texts, &inside)
         })
     }
@@ -345,11 +358,13 @@ pub(super) struct Found<'v> {
 }
 
 impl<'v> Found<'v> {
+    /// `is_between` where the bodies are what lies between the steps in which a sequence can stand.
     pub(super) fn new(
         codes: &mut Codes,
         versions: [&Version<'v>; 2],
         bodies: [Rc<Body<'v>>; 2],
         by_module: bool,
+        is_between: bool,
     ) -> Result<Found<'v>, &'static str> {
         let mut out = Found {
             bodies,
@@ -368,7 +383,12 @@ impl<'v> Found<'v> {
                 }
                 let bound = out.bound(side, place.bound)?;
                 let node = place.node;
-                let masked = codes.of_a_form(version.side, node, version.code.masked[node]);
+                let code = &version.code;
+                let masked = match is_between && !version.steps.is_empty() {
+                    true => code.between[node],
+                    false => code.masked[node],
+                };
+                let masked = codes.of_a_form(version.side, node, masked);
                 for kind in kinds {
                     all[side].push(Form { kind, place: k });
                     unnamed[side].push(Unnamed {
@@ -381,11 +401,14 @@ impl<'v> Found<'v> {
         }
         let bodies = out.bodies.each_ref().map(|body| &**body);
         let forms = Forms::of(versions, bodies, all, unnamed);
-        let pairs = forms.pairs(codes, versions);
-        out.calls = match &pairs {
-            Ok(pairs) => out.found_calls(codes, versions, &forms, pairs)?,
-            Err(reason) => Err(reason),
-        };
+        let pairs = forms.pairs(codes, versions, is_between);
+        // No instance of a call lies there: a sequence computes each expression in one of its own.
+        if !is_between {
+            out.calls = match &pairs {
+                Ok(pairs) => out.found_calls(codes, versions, &forms, pairs)?,
+                Err(reason) => Err(reason),
+            };
+        }
         out.forms = pairs.map(|pairs| {
             let pairs = forms.all[OLD].iter().zip(&pairs.to);
             let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
@@ -457,7 +480,7 @@ impl<'v> Found<'v> {
             calls[OLD][a].around == calls[NEW][b].around
         };
         let lists = unnamed.each_ref().map(Vec::as_slice);
-        let found = alike::paired(codes, versions, lists, at_home, |texts| {
+        let found = alike::paired(codes, versions, false, lists, at_home, |texts| {
             calls_by(&calls, &unnamed, texts)
         });
         Ok(found.map(|pairs| {
@@ -510,6 +533,11 @@ impl<'v> Found<'v> {
             let place = &new.places[there];
             place.part != Part::Branch && versions[NEW].head(place.node) != Some("let")
         }))
+    }
+
+    /// Whether it is told which of the forms go together; the reason to stop where not.
+    pub(super) fn are_told(&self) -> Result<(), &'static str> {
+        self.forms.as_ref().map(|_| ()).map_err(|reason| *reason)
     }
 
     /// The place in the new body of the form or the branch at this place.

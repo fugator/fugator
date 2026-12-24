@@ -91,6 +91,8 @@ pub(super) struct Frame {
     /// The call of an operator that computes it; none for the top level, a `fn` and the elements of
     /// a `for-each`.
     call: Option<Key>,
+    /// For a step of a `sequence`, the node of that, and how many steps it has come to before in this tick.
+    step: Option<(usize, usize)>,
     /// For the elements of a `for-each` without state which one each lane is, where a `new-id` asks for it.
     pub(super) for_ids: Vec<Element>,
 }
@@ -113,8 +115,20 @@ impl Frame {
             reader: None,
             slower: None,
             call: None,
+            step: None,
             for_ids: Vec::new(),
         }
+    }
+
+    /// Now it computes a step of this `sequence`, the one with this number in the tick.
+    pub(super) fn is_a_step(&mut self, sequence: usize, number: usize) {
+        self.step = Some((sequence, number));
+    }
+
+    /// The `sequence` of which it computes a step, and the number of that in the tick. Its lanes are those of the
+    /// instance around it.
+    pub(super) fn step(&self) -> Option<(usize, usize)> {
+        self.step
     }
 
     pub(super) fn base(&self) -> usize {
@@ -314,9 +328,11 @@ impl<'t> Walk<'t, '_, '_> {
         let mut seen: Option<Lanes> = None;
         loop {
             let frame = &self.frames[&instance];
-            // The node of its code itself stands around it.
-            let inside = node > frame.base && node - frame.base < frame.columns.len();
+            // The node of its code itself stands around it, but a step is that node.
+            let first = frame.base + usize::from(frame.step.is_none());
+            let inside = node >= first && node - frame.base < frame.columns.len();
             match &frame.around {
+                Some((around, _)) if !inside && frame.step.is_some() => instance = *around,
                 Some((around, lanes)) if !inside => {
                     seen = Some(match seen {
                         None => Rc::clone(lanes),
@@ -440,8 +456,8 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Forgets the instances that the call at this place has in this tick, with all that is called
-    /// from them: nobody reads them any more. They have no state. Gives how many of the elements of the
-    /// tick were parts of the values in them.
+    /// from them: nobody reads them any more. What the cells hold of them stays. Gives how many of the
+    /// elements of the tick were parts of the values in them.
     pub(super) fn leave(&mut self, at: Key) -> usize {
         fn clear<V>(map: &mut BTreeMap<Key, V>, instance: usize) -> Vec<V> {
             let range = (instance, 0)..=(instance, usize::MAX);
@@ -467,6 +483,11 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.read, instance);
             clear(&mut self.loops, instance);
             clear(&mut self.generated, instance);
+            clear(&mut self.runs, instance);
+            clear(&mut self.shares, instance);
+            clear(&mut self.entering, instance);
+            clear(&mut self.since, instance);
+            clear(&mut self.lengths, instance);
             clear(&mut self.drawn, instance);
         }
         elements
@@ -585,6 +606,7 @@ impl<'t> Walk<'t, '_, '_> {
             reader: of.reader,
             slower: of.slower,
             call: matches!(scoped.roles[base], Role::Defop(_)).then_some(at),
+            step: None,
             for_ids: Vec::new(),
         };
         self.frames.insert(callee, frame);

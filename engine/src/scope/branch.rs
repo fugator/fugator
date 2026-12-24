@@ -17,7 +17,16 @@ impl Context {
     pub(super) fn in_a_branch(self, branch: usize) -> Context {
         Context {
             rests: true,
-            ..self.inside(branch)
+            ..self.in_a_step(branch)
+        }
+    }
+
+    /// The context that this step of a `sequence`, or this branch in one, is in this one: there state begins anew
+    /// with each entry (STEP-18).
+    pub(super) fn in_a_step(self, place: usize) -> Context {
+        Context {
+            is_in_a_branch: true,
+            ..self.inside(place)
         }
     }
 }
@@ -31,7 +40,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands behind its condition is a branch all the same.
             let contexts = items.iter().enumerate().map(|(k, &item)| match k {
                 0 => (item, context),
-                _ => (item, context.in_a_branch(item)),
+                _ => (item, self.branch_of(node, item, context)),
             });
             return self.apart_in(node, &contexts.collect::<Vec<_>>());
         };
@@ -41,14 +50,22 @@ impl<'t, 'a> Walk<'t, 'a> {
             otherwise,
         };
         self.steps.push(Step::Leave(node));
-        self.branch(otherwise, context);
-        self.branch(then, context);
+        self.branch(node, otherwise, context);
+        self.branch(node, then, context);
         self.steps.push(Step::Enter(condition, context));
     }
 
     /// Enters a branch of an `if` (ENTER-02).
-    pub(super) fn branch(&mut self, branch: usize, context: Context) {
-        self.steps
-            .push(Step::Enter(branch, context.in_a_branch(branch)));
+    pub(super) fn branch(&mut self, form: usize, branch: usize, context: Context) {
+        let context = self.branch_of(form, branch, context);
+        self.steps.push(Step::Enter(branch, context));
+    }
+
+    /// The context that a branch of this form is, where the form stands in this one.
+    pub(super) fn branch_of(&self, form: usize, branch: usize, context: Context) -> Context {
+        match self.out.sequences.freezes(form) {
+            true => context.in_a_branch(branch),
+            false => context.in_a_step(branch),
+        }
     }
 }

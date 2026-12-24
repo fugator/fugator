@@ -9,13 +9,13 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
-//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
-//! ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last`, the
-//! operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
-//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
-//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
-//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
+//! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
+//! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
+//! `find-last`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`,
+//! `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over
+//! one, and the operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among
+//! them, and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -61,7 +61,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
