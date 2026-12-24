@@ -11,7 +11,7 @@ implementation: "`frame` ([[69-swap]]) fragt zuerst `by_hint`; `Body` lässt weg
 
 > Ein Zuordnungshinweis geht jedem anderen Schritt der Zuordnung vor: Was er nennt, findet der Swap nur durch ihn.
 
-Satz 2 ([[ADR-0144]]), nach Schritt 1 („Hinweise“) und E16 Regel 3. Hier tauschen zwei Zähler die Namen. Nach den Namen ginge `a` an `a` ([[SWAP-08]]); die beiden Zuordnungshinweise gehen vor:
+Satz 2 ([[ADR-0144]]), nach Schritt 1 der Zuordnung („Hinweise: `Moved`, `:was`, der Name aus `:keep`“). Hier tauschen zwei Zähler die Namen. Nach den Namen ginge `a` an `a` ([[SWAP-08]]); die beiden Zuordnungshinweise gehen vor:
 
 ```fuga clean value=101,202,304,406
 (let [a (+ (prev a 0) 1)

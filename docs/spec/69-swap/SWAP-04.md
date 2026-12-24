@@ -116,7 +116,7 @@ def instances(p):
         given = {p.old.spots[0].node.path: p.new.spots[0].node}      # the hint names both (SWAP-37)
     else:
         given = {}
-    many, mates = twins(p)
+    many, mates = p.once(twins, lambda: twins(p))
     pairs = mated(p, ia, ib, lambda x, _: home(x[1].around, many, mates), [
         (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)])      # at a binding, whatever its operator (SWAP-06)
     return {x[1].node.path: y[1].node for x, y in pairs.items()} | given

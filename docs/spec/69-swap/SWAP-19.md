@@ -310,6 +310,6 @@ def twins(p):
 
 def twin(kind, s, p):
     """The spot of B that takes over the state of this form or branch of A; None where none is left for it."""
-    x = twins(p)[1].get(((kind, s.labels, p.bound(s, p.old)), s))
+    x = p.once(twins, lambda: twins(p))[1].get(((kind, s.labels, p.bound(s, p.old)), s))
     return x and x[1]
 ```

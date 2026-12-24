@@ -64,6 +64,22 @@ Wo sein Fall einen Zweig nicht allein nennt, steht sein ganzes Muster da ([[SWAP
   ((Sturm (Stark v)) (let [m (+ (prev m 0) 10)] m)))
 ```
 
+Wo der Fall allein genügt, nennt das ganze Muster nichts, und ebenso eines, in dem ein Name nicht `_` ist:
+
+```fuga finding=W-SWAP-01@6,W-SWAP-01@7 value=1,2,3,4
+(defenum Wetter (Klar) (Sturm (kmh Int)))
+(match (Sturm 90)
+  ((Klar) 0)
+  ((Sturm v) (let [n (+ (prev n 0) 1)] n)))
+;; === swap 2
+(Moved [main (Sturm _) n] [main (Sturm _) m])
+(Moved [main (Sturm v) n] [main (Sturm v) m])
+(defenum Wetter (Klar) (Sturm (kmh Int)))
+(match (Sturm 90)
+  ((Klar) 0)
+  ((Sturm v) (let [m (+ (prev m 0) 10)] m)))
+```
+
 Ein Fall, der gebaut wird, ist ein Aufruf ([[SWAP-40]]); im Muster ist er keiner. `[main (Sturm (Stark _)) Stark]` nennt darum genau eines:
 
 ```fuga clean value=1,2,12,22
@@ -171,7 +187,16 @@ Ein Zweig und der Aufruf, der sein ganzer Ausdruck ist, sind zweierlei. Der Aufr
     0))
 ```
 
-Wer nur einen der beiden Zweige nennt, lässt dem Zustand des anderen keinen Platz, und der Swap wird abgelehnt, sobald beide gelaufen sind, auch wenn da nur steht, ob der Zweig betreten ist:
+Wer nur einen der beiden Zweige nennt, lässt dem anderen keinen Platz. Was der andere hält, geht verloren, und der Swap ist abgelehnt. Zum Zustand eines Zweigs gehört auch, ob er betreten ist; das zählt überall, wo im `if` Zustand oder ein `(entered?)` steht ([[SWAP-34]]), und so auch bei einem Zweig, der noch nie lief:
+
+```fuga clean value=1,2,3,4
+(let [an true]
+  (if an (let [n (+ (prev n 0) 1)] n) 0))
+;; === swap 2
+(Moved [main (then)] [main (else)])
+(let [an true]
+  (if (not an) 0 (let [n (+ (prev n 0) 10)] n)))
+```
 
 ```fuga clean value=true,false,true,false,true
 (let [t (+ (prev t 0) 1)]
@@ -195,7 +220,7 @@ Wer nur einen der beiden Zweige nennt, lässt dem Zustand des anderen keinen Pla
     (let [n (+ (prev n 0) 1)] n)))
 ```
 
-Fällt das `if` weg, geht mit, was in dem Zweig steht. Dass er betreten war, hat aber keinen Platz mehr, und steht ein `(entered?)` in ihm, ist das ein Verlust ([[SWAP-34]]); der Swap wird abgelehnt:
+Fällt das `if` weg, geht mit, was in dem Zweig steht. Dass er betreten war, hat aber keinen Platz mehr. Steht Zustand oder ein `(entered?)` in dem `if`, ist das ein Verlust ([[SWAP-34]]), und der Swap wird abgelehnt:
 
 ```fuga clean value=1,1,1,1
 (let [t (+ (prev t 0) 1)]

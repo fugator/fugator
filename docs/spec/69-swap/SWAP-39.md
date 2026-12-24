@@ -111,6 +111,22 @@ Durch einen Aufruf geht der Weg in den Körper seines `defop`: `[main licht weic
   (+ 100 takt))
 ```
 
+Ebenso heißt ein `when` dort `if`, und `[main when]` nennt nichts:
+
+```fuga clean effects=1->p,2->p,12->p,22->p
+(when true (send (let [n (+ (prev n 0) 1)] n) -> p))
+;; === swap 2
+(Moved [main if] [main a])
+(let [a (when true (send (let [n (+ (prev n 0) 10)] n) -> p))] a)
+```
+
+```fuga finding=W-SWAP-01@3 effects=1->p,2->p,3->p,4->p
+(when true (send (let [n (+ (prev n 0) 1)] n) -> p))
+;; === swap 2
+(Moved [main when] [main a])
+(let [a (when true (send (let [n (+ (prev n 0) 10)] n) -> p))] a)
+```
+
 In einem Programm aus Modulen nennt eine Stelle einen Operator, wie sein `defop` ihn schreibt:
 
 ```fuga clean value=1.0,2.0,12.0,22.0

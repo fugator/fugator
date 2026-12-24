@@ -26,6 +26,35 @@ Satz 17 ([[ADR-0144]]). Beim Gruppieren wird aus einer Zelle oft zwei. `ort` lä
   [ort tempo])
 ```
 
+Das gilt neben jedem anderen Zuordnungshinweis, auch wenn der etwas mit demselben Wert nennt. `k` ist `ort` und heißt jetzt `l`:
+
+```fuga clean value=[5|5],[5|10],[7|17],[7|24]
+(let [ort (+ (prev ort 0) 5)
+      k ort]
+  [(- ort (prev ort 0)) k])
+;; === swap 2
+(Moved [main k] [main l])
+(Moved [main ort] [main ort fahrt x])
+(defop fahrt [] -> Int (let [x (+ (prev x 0) 7)] x))
+(let [ort (fahrt)
+      l ort]
+  [(- ort (prev ort 0)) l])
+```
+
+```fuga clean value=[5|5|0],[10|10|5],[115|15|10],[120|20|15]
+(let [a (let [n (+ (prev n 0) 5)] n)
+      b a]
+  [a b (prev a 0)])
+;; === swap 2
+(Moved [main b] [main b h y])
+(Moved [main a] [main a g x])
+(defop g [] -> Int (let [x (let [n (+ (prev n 0) 5)] n)] x))
+(defop h [(v Int)] -> Int (let [y v] y))
+(let [a (g)
+      b (h a)]
+  [(+ 100 a) b (prev a 0)])
+```
+
 Beim Auflösen werden aus den zweien wieder eine, und verloren geht nichts:
 
 ```fuga clean value=1,3,5,1007,1009

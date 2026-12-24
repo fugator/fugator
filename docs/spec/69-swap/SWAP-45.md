@@ -136,3 +136,35 @@ Ebenso wenig eine Zelle, die jedes Element hat, und eine, die es einmal gibt:
 (Moved [main for-each n] [main n])
 (let [n (+ (prev n 0) 1)] [n n])
 ```
+
+Passen beide zusammen, kann es trotzdem sein, dass der Swap nichts zuzuordnen findet; dann warnt niemand. `[f n]` und `[g m]` nennen die Zelle in jeder Instanz. Aber die Aufrufe von `f` haben hier keinen Namen, an dem der Swap sieht, welcher Aufruf von `g` welcher war. Es fehlt `(Moved [f] [g])` ([[SWAP-43]]), und der Swap ist abgelehnt:
+
+```fuga clean value=11,22,33,44
+(defop f [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(+ (f 1) (f 10))
+;; === swap 2
+(Moved [f n] [g m])
+(defop g [(s Int)] -> Int (let [m (+ (prev m 0) s)] m))
+(+ 100 (g 1) (g 10))
+```
+
+```fuga clean value=11,22,133,144
+(defop f [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(+ (f 1) (f 10))
+;; === swap 2
+(Moved [f] [g])
+(Moved [f n] [g m])
+(defop g [(s Int)] -> Int (let [m (+ (prev m 0) s)] m))
+(+ 100 (g 1) (g 10))
+```
+
+Ebenso, wenn die Stellen zwei Formen verschiedener Art nennen: Ein `prev` ist kein `every-when`, und was es hielt, geht verloren:
+
+```fuga finding=W-ZUSTAND-03@2 value=1,3,5,7
+(let [t (+ (prev t 0) 1)]
+  (+ t (prev t 0) (prev (* 0 t) 0)))
+;; === swap 2
+(Moved [main (prev 2)] [main every-when])
+(let [t (+ (prev t 0) 1)]
+  (+ 100 t (prev t 0) (every-when (= t 1) 0)))
+```

@@ -9,7 +9,7 @@ implementation: "`reads` und `names_by_hints` ([[69-swap]]) geben dem, was ein Z
 ---
 # SWAP-46 Gleiche Namen in beiden Fassungen
 
-> Vergleicht der Swap den Text beider Fassungen, sind zwei Namen darin gleich, wenn beide nach einem Zuordnungshinweis dasselbe nennen oder etwas, das genau dessen Wert hat, und verschieden, wenn nur einer es tut.
+> Vergleicht der Swap den Text beider Fassungen, bleibt ein Name, der in beiden steht und den kein Zuordnungshinweis nennt, er selbst; zwei andere sind genau dann gleich, wenn beide nach einem Zuordnungshinweis dasselbe nennen oder etwas, das genau dessen Wert hat.
 
 Satz 16 ([[ADR-0144]]). Der Swap vergleicht den Text eines `every-when`-Körpers ([[EVERY-20]]: „wenn der Swap seinen Code ändert: ihn selbst, seine Literale oder etwas, das er aufruft“). `h` hält, was `t` im ersten Tick war. Wer `t` umbenennt, holt keinen neuen Wert:
 
@@ -289,6 +289,120 @@ Ebenso findet `(zaehler a)` seinen Stand, wenn `a` gruppiert wird und davor ein 
 (defop g [] -> Int (let [wert (every-when (entered?) 1)] wert))
 (let [a (g) e 7]
   (+ (* 100 (zaehler e)) (zaehler a)))
+```
+
+Ein Name, den niemand nennt, bleibt er selbst, auch wo er den Wert des Genannten hat. `c` ist nur ein anderer Name für `t` und wandert in den Operator `g`; `t` ist, was es war:
+
+```fuga clean value=10,10,110,110
+(let [t (+ (prev t 0) 1)
+      c t
+      h (every-when (= t 1) (* 10 t))]
+  h)
+;; === swap 2
+(Moved [main c] [main c g c])
+(defop g [(t Int)] -> Int (let [c t] c))
+(let [t (+ (prev t 0) 1)
+      c (g t)
+      h (every-when (= t 1) (* 10 t))]
+  (+ 100 h))
+```
+
+Ebenso, wenn beim Umbenennen die Rechnung eine andere wird: `d` ist das alte `c`, aber nicht mehr `t`.
+
+```fuga clean value=10,10,110,110
+(let [t (+ (prev t 0) 1)
+      c t
+      h (every-when (= t 1) (* 10 t))]
+  h)
+;; === swap 2
+(Moved [main c] [main d])
+(let [t (+ (prev t 0) 1)
+      d (* 3 t)
+      h (every-when (= t 1) (* 10 t))]
+  (+ 100 h))
+```
+
+Steht der Name nur noch in einer der beiden Fassungen, zählt der Wert. `k` war ein anderer Name für `t`; es ist weg, und der Körper liest `takt`:
+
+```fuga clean value=10,10,110,110
+(let [t (+ (prev t 0) 1)
+      k t]
+  (every-when (= t 1) (* 10 k)))
+;; === swap 2
+(Moved [main t] [main takt])
+(let [takt (+ (prev takt 0) 1)]
+  (+ 100 (every-when (= takt 1) (* 10 takt))))
+```
+
+Haben die Genannten zweier Zuordnungshinweise in einer der Fassungen denselben Wert, zählen beide für den Vergleich als einer. `a` ist `t`; `t` wird umbenannt und `a` gruppiert:
+
+```fuga clean value=8,8,108,108
+(let [t (+ (prev t 0) 1)
+      a t
+      b (every-when (= t 1) (+ a 7))]
+  b)
+;; === swap 2
+(Moved [main t] [main takt])
+(Moved [main a] [main a g a])
+(defop g [(v Int)] -> Int (let [a v] a))
+(let [takt (+ (prev takt 0) 1)
+      a (g takt)
+      b (every-when (= takt 1) (+ a 7))]
+  (+ 100 b))
+```
+
+Auch wo der Körper vorher den einen Namen las und jetzt den anderen:
+
+```fuga clean value=8,8,108,108
+(let [t (+ (prev t 0) 1)
+      a t]
+  (+ (* 0 a) (every-when (= t 1) (+ t 7))))
+;; === swap 2
+(Moved [main t] [main takt])
+(Moved [main a] [main b])
+(let [takt (+ (prev takt 0) 1)
+      b takt]
+  (+ 100 (every-when (= takt 1) (+ b 7))))
+```
+
+Eine Bindung oder ein Eingang in einem Operator, den der Körper aufruft, heißt ebenso gleich, ob die Stelle über den Aufruf geht oder im `defop` beginnt:
+
+```fuga clean value=3,3,103,103
+(defop z [(x Int)] -> Int (let [n (* 2 x)] (+ n 1)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (z t)))
+;; === swap 2
+(Moved [main z n] [main z m])
+(defop z [(x Int)] -> Int (let [m (* 2 x)] (+ m 1)))
+(let [t (+ (prev t 0) 1)]
+  (+ 100 (every-when (= t 1) (z t))))
+```
+
+```fuga clean value=3,3,103,103
+(defop y [(x Int)] -> Int (z x))
+(defop z [(x Int)] -> Int (let [n (* 2 x)] (+ n 1)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (y t)))
+;; === swap 2
+(Moved [main y z x] [main y z wert])
+(Moved [z n] [z m])
+(defop y [(x Int)] -> Int (z x))
+(defop z [(wert Int)] -> Int (let [m (* 2 wert)] (+ m 1)))
+(let [t (+ (prev t 0) 1)]
+  (+ 100 (every-when (= t 1) (y t))))
+```
+
+Nennt die Stelle nur einen der beiden Aufrufe, ist es im anderen ein anderer Name, und dessen Wert wird neu geholt:
+
+```fuga clean value=[3|21],[3|21],[3|61],[3|61]
+(defop z [(x Int)] -> Int (let [n (* 2 x)] (+ n 1)))
+(let [t (+ (prev t 0) 1)]
+  [(every-when (= t 1) (z t)) (every-when (= t 1) (z (* 10 t)))])
+;; === swap 2
+(Moved [main (z 1) n] [main (z 1) m])
+(defop z [(x Int)] -> Int (let [m (* 2 x)] (+ m 1)))
+(let [t (+ (prev t 0) 1)]
+  [(every-when (= t 1) (z t)) (every-when (= t 1) (z (* 10 t)))])
 ```
 
 Hat der Draht danach nicht mehr genau seinen Wert, ist der Text ein anderer. Hier kommt beim Gruppieren ein `(* 2 …)` dazu, und `h` wird neu geholt:

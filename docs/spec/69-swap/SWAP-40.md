@@ -97,7 +97,33 @@ Bindungen zählt eine Nummer nur, wo kein Aufruf so heißt. Hier hat jeder Zweig
    (if true (let [b (+ (prev b 0) 100)] b) 0))
 ```
 
-Eine Nummer steht nur am Ende. Eine Bindung auf dem Weg hat keine, und `[main (a 1) n]` nennt nichts:
+Steht ein Aufruf mit diesem Namen da, zählt sie nur Aufrufe, auch wenn es weniger sind. `[main (z 2)]` ist hier kein `z` aus einem `let`, sondern nennt nichts:
+
+```fuga finding=W-SWAP-01@6 value=111,222,333,444
+(defop z [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(+ (z 1)
+   (let [z (+ (prev z 0) 10)] z)
+   (let [z (+ (prev z 0) 100)] z))
+;; === swap 2
+(Moved [main (z 2)] [main q])
+(defop z [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(let [q (+ (prev q 0) 100)]
+  (+ 1000 (z 1) (let [z (+ (prev z 0) 10)] z) q))
+```
+
+Auf dem Weg kann ein Aufruf eine Nummer haben:
+
+```fuga clean value=11,22,133,144
+(defop z [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(+ (z 1) (z 10))
+;; === swap 2
+(Moved [main (z 1) n] [main (z 1) m])
+(Moved [main (z 2) n] [main (z 2) m])
+(defop z [(s Int)] -> Int (let [m (+ (prev m 0) s)] m))
+(+ 100 (z 1) (z 10))
+```
+
+Eine Bindung auf dem Weg hat keine, und `[main (a 1) n]` nennt nichts:
 
 ```fuga finding=W-SWAP-01@3 value=1,2,3,4
 (let [a (let [n (+ (prev n 0) 1)] n)] a)
