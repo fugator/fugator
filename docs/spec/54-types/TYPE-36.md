@@ -26,6 +26,12 @@ Satz N11 ([[ADR-0150]]). Er hält fest, was die Beispiele zu [[TYPE-20]], [[TYPE
     2))
 ```
 
+Auch ob die Zahl hier ein `Int` ist und damit zu groß, hängt daran, was `k` ist:
+
+```fuga finding=E-KAUSAL-01@1
+(let [k (+ k 3000000000)] k)
+```
+
 Welches `f` gemeint ist, zeigt erst die Reparatur:
 
 ```fuga finding=E-NAME-02@2

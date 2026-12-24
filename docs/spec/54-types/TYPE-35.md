@@ -80,6 +80,11 @@ Ebenso eine Zahl ohne Punkt, die mit einem `Float` im Loch einer wäre ([[NUM-08
   n)
 ```
 
+```fuga clean open=holes
+(let [p _]
+  (+ p.farbe 3000000000))
+```
+
 Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das `prev` über einem Loch steht. Ist der Startwert selbst eines, sagt es der Ausdruck dort:
 
 ```fuga finding=E-TYP-09@3 open=holes
