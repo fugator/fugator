@@ -695,7 +695,9 @@ def script_value(islands, line, own):
     number in its place (own), stops there."""
     place, said = (len(islands.trees),), f'Zeile {line.line}: {text_of(line.written)}'
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
-    written = placed(tree, place)
+    trees = Program(islands.trees + (placed(tree, place),))
+    trees.modules = Modules([], [], forced, [])
+    written = written_out(said, trees)[-1]               # a chain in a call of an own operator is one only beside the program (DEFOP-31)
     (facts, findings), value = checked(tuple(islands.trees) + (written,)), written.items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
@@ -732,6 +734,15 @@ Der Prüfer liest einen Wert wie einen Ausdruck des Programms in der Zeile des D
 ```pycon
 >>> island_values('(defop doppelt [(x Float)] -> Float (* 2.0 x))\n(Control c :default 0.0)\n(control c)\n;; @ 1 c (let [h 0.125] (doppelt h))', 'main', 2)
 [0.0, 0.25]
+```
+
+Eine Kette `|>` steht im Wert für ihren Aufruf ([[DEFOP-31]]), auch als Argument eines Operators, den das Programm definiert:
+
+```fuga clean value=0.0,6.0
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(Control c :default 0.0)
+(control c)
+;; @ 1 c (doppelt (|> 2.0 (+ 1.0)))
 ```
 
 Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
