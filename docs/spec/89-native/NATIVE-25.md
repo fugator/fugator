@@ -29,6 +29,14 @@ Die Reihenfolge ist frei, auch zu den Wörtern aus [[NATIVE-24]]:
 (f 1.0)
 ```
 
+Auch vor ihnen zählt jede; `:pure` und Zustand gehen nicht zusammen ([[NATIVE-35]]):
+
+```fuga finding=E-REIN-06@1 open=native-code
+(defnative f [(x Float)] -> Float
+  :state :opaque :crate "a" :symbol "f" :pure)
+1
+```
+
 Mit einem Wert dahinter ist es ein Fehler, in der Zeile, in der er steht ([[DEFOP-21]]):
 
 ```fuga finding=E-FORM-03@3
@@ -66,6 +74,14 @@ Zweimal dieselbe:
 (defnative f [(x Float)] -> Float
   :crate "a" :symbol "f" :small
   :small)
+1
+```
+
+```fuga finding=E-FORM-03@4
+(defnative f [(x Float)] -> Float
+  :pure
+  :crate "a" :symbol "f"
+  :pure)
 1
 ```
 

@@ -141,8 +141,8 @@ def as_defop(tree):
     written, options, line = tree.items[1:5], tree.items[5:], tree.line
     words = [text_of(o) for o in options]
     code = Seq('(', (Atom(SMALL_CODE if ':small' in words else CODE, line), *options), line)
-    pure = [o for o in options if text_of(o) == ':pure'][:1]
-    return Seq('(', (Atom('defop', tree.items[0].line), *written, *([*pure, code] if len(written) == 4 else [])), line)
+    pure = [o for o in options if text_of(o) == ':pure']
+    return Seq('(', (Atom('defop', line), *written, *([*pure, code] if len(written) == 4 else [])), line)
 
 
 def natives_apart(node, taken=frozenset()):
@@ -180,6 +180,14 @@ Den fremden Code rechnet das Modell nicht:
 (defnative zuletzt [(x a)] -> a
   :crate "fugator-test" :symbol "zuletzt")
 (zuletzt 1.0)
+```
+
+Ebenso, wenn sie nur im Ergebnis steht:
+
+```fuga clean open=native-variables
+(defnative leer [(n Int)] -> (List a)
+  :crate "fugator-test" :symbol "leer")
+1
 ```
 
 ```python
