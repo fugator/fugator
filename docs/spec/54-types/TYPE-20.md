@@ -151,6 +151,16 @@ Zwei Funktionen vergleicht `=` nicht ([[FN-27]]). Dass `k` in Zeile 3 deshalb au
   (f 1 (fn [x] x)))
 ```
 
+Auch ein Gebrauch, der im Ausdruck des Namens einen Fehler zeigt, legt danach nichts fest. `(f true)` macht aus `a` einen `Bool`, und der hat kein `Lerp`; `(f 1.5)` ist richtig:
+
+```fuga finding=E-TYP-12@2
+(let [n 1
+      f (fn [a] (mix a a 0.5))
+      x (f true)
+      y (f 1.5)]
+  y)
+```
+
 Ein `Bool` neben einer Zahl ist ein Fehler an ihm, und dass `f` hier zweimal steht, macht keinen zweiten daraus:
 
 ```fuga finding=E-TYP-09@3
