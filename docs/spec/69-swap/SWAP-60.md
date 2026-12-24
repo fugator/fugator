@@ -1,0 +1,192 @@
+---
+type: rule
+id: SWAP-60
+title: "Ein Bild unter einem neuen Namen"
+status: proposed
+source: "nd-abschluss.md N2 bis N5, Schritt 5"
+---
+# SWAP-60 Ein Bild unter einem neuen Namen
+
+> Übrige flüchtige Zellen: über den Inhalts-Hash, wenn er in der Island auf beiden Seiten eindeutig ist.
+
+Schritt 5, Satz 1. „Übrige“ sind die, für die der Swap nach den Schritten 1 bis 4 keinen Platz hat. Was der Inhalts-Hash umfasst, sagt [[SWAP-61]]. Ein Nachbild behält seinen Stand, wenn es im Text anders heißt, ohne Zuordnungshinweis ([[SWAP-35]]) und ohne Bestätigung:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[4.0;4.0] size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  s)
+;; === swap 2
+(let [spur (+ (prev spur (fill (rel 1.0) 0.0)) 1.0)]
+  spur)
+```
+
+Eine Zahl auf der CPU ist nicht flüchtig. Dieselbe Umbenennung ist dort ein Verlust, und ohne `confirm` läuft Fassung A weiter ([[SWAP-12]]):
+
+```fuga clean value=1.0,2.0,3.0,4.0
+(let [s (+ (prev s 0.0) 1.0)]
+  s)
+;; === swap 2
+(let [spur (+ (prev spur 0.0) 1.0)]
+  (* 10.0 spur))
+```
+
+Ebenso ein Bild mit einem Weg in die Logik ([[SWAP-59]]); für nicht Flüchtiges ist ein eindeutiger Hash kein Beleg (Schritt 5, Satz 3):
+
+```fuga clean value=0.0,1.0,3.0,4.0 size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (mean s :else 0.0) 0.0))]
+  n)
+;; === swap 2 confirm
+(let [spur (+ (prev spur (fill (rel 1.0) 0.0)) 1.0)
+      n (+ (prev n 0.0) (readback (mean spur :else 0.0) 0.0))]
+  n)
+```
+
+Stehen in Fassung A zwei gleiche Bilder, sagt der Hash nicht, welches gemeint ist. `a` bleibt über seinen Namen, `c` beginnt neu:
+
+```fuga clean value=[2x1[1.0;1.0]|2x1[1.0;1.0]],[2x1[2.0;2.0]|2x1[2.0;2.0]],[2x1[3.0;3.0]|2x1[1.0;1.0]] size=2x1
+(let [a (+ (prev a (fill (rel 1.0) 0.0)) 1.0)
+      b (+ (prev b (fill (rel 1.0) 0.0)) 1.0)]
+  [a b])
+;; === swap 2
+(let [a (+ (prev a (fill (rel 1.0) 0.0)) 1.0)
+      c (+ (prev c (fill (rel 1.0) 0.0)) 1.0)]
+  [a c])
+```
+
+Ebenso, wenn erst Fassung B zwei gleiche hat:
+
+```fuga clean value=[2x1[1.0;1.0]|2x1[1.0;1.0]],[2x1[2.0;2.0]|2x1[2.0;2.0]],[2x1[1.0;1.0]|2x1[1.0;1.0]] size=2x1
+(let [a (+ (prev a (fill (rel 1.0) 0.0)) 1.0)]
+  [a a])
+;; === swap 2
+(let [b (+ (prev b (fill (rel 1.0) 0.0)) 1.0)
+      c (+ (prev c (fill (rel 1.0) 0.0)) 1.0)]
+  [b c])
+```
+
+Gezählt wird in der ganzen Island, auch in den Körpern der aufgerufenen Operatoren. Eine Zelle, die ein Aufruf hält, darf deshalb auch dann bleiben, wenn der Operator jetzt anders gebraucht wird; hier steht das Nachbild danach nicht mehr in einem Operator:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[30.0;30.0] size=2x1
+(defop spur [] -> (Texture Float)
+  (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] s))
+(spur)
+;; === swap 2
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  (* 10.0 s))
+```
+
+Zwei Aufrufe desselben Operators sind zwei Instanzen, also zwei Zellen mit demselben Hash. Wird der Name im Körper geändert, beginnen beide neu:
+
+```fuga clean value=[2x1[1.0;1.0]|2x1[1.0;1.0]],[2x1[2.0;2.0]|2x1[2.0;2.0]],[2x1[1.0;1.0]|2x1[1.0;1.0]] size=2x1
+(defop spur [] -> (Texture Float)
+  (let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)] s))
+[(spur) (spur)]
+;; === swap 2
+(defop spur [] -> (Texture Float)
+  (let [u (+ (prev u (fill (rel 1.0) 0.0)) 1.0)] u))
+[(spur) (spur)]
+```
+
+Eine Zelle im Körper eines `for-each` steht im Text einmal; ihre Werte gehen mit den Schlüsseln der Elemente ([[SWAP-07]]):
+
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 value=[2x1[1.0;1.0]|2x1[2.0;2.0]],[2x1[2.0;2.0]|2x1[4.0;4.0]],[2x1[3.0;3.0]|2x1[6.0;6.0]] size=2x1
+(for-each [x [1.0 2.0]]
+  (let [s (+ (prev s (fill (rel 1.0) 0.0)) x)] s))
+;; === swap 2
+(for-each [x [1.0 2.0]]
+  (let [u (+ (prev u (fill (rel 1.0) 0.0)) x)] u))
+```
+
+Auch eine Zelle ohne eigenen Namen findet so ihren Platz. Das gehaltene Bild bleibt mit allem, was das `every-when` sich dazu merkt ([[SWAP-58]]):
+
+```fuga clean value=2x1[1.0;1.0],2x1[1.0;1.0],2x1[1.0;1.0],2x1[4.0;4.0] size=2x1
+(let [t (+ (prev t 0.0) 1.0)
+      b (every-when (= t 4.0) (+ (fill (rel 1.0) 0.0) t))]
+  b)
+;; === swap 2
+(let [t (+ (prev t 0.0) 1.0)
+      standbild (every-when (= t 4.0) (+ (fill (rel 1.0) 0.0) t))]
+  standbild)
+```
+
+Hat die Zelle in Fassung B schon einen Wert, weil sie zu einer anderen von A gehört, bleibt es dabei. Hier heißt `a` weiter `a` und rechnet jetzt, was vorher `b` war; `b` findet keinen Platz:
+
+```fuga clean value=[2x1[1.0;1.0]|2x1[10.0;10.0]],[2x1[2.0;2.0]|2x1[20.0;20.0]],[2x1[12.0;12.0]] size=2x1
+(let [a (+ (prev a (fill (rel 1.0) 0.0)) 1.0)
+      b (+ (prev b (fill (rel 1.0) 0.0)) (* 2.0 5.0))]
+  [a b])
+;; === swap 2
+(let [a (+ (prev a (fill (rel 1.0) 0.0)) (* 2.0 5.0))]
+  [a])
+```
+
+## Modell
+
+`bodies_run` gibt jeden Körper einer Island mit den Aufrufen, die zu ihm führen. `standing` gibt daraus die Zellen, die im Text einer Fassung stehen: die Aufrufe um sie, ihren Ort, ihren Namen und ihren Ausdruck. `by_content` sucht zu jeder übrigen flüchtigen Zelle von A die eine von B mit demselben Hash. Wo die Zelle von B in mehr oder weniger Schleifen steht als die von A, sagt kein Text, welches Element welches wäre; dort hält das Modell an.
+
+```python
+def bodies_run(side, island):
+    """Each body of an island, as the place of what it is written as, with the calls that lead to it, from outside in."""
+    found = [(n.path, ()) for n in body_of(side.trees, island)]
+    for root, calls in found:
+        found += [(defop.path, calls + (at,)) for at, defop in defops_at(side.facts).items() if lies_in(at, root) and at not in calls]
+    return found
+
+
+def standing(side, island):
+    """The cells that the text of an island holds: (the calls around it, its place, its name or None, its expression)."""
+    facts = side.facts
+    named = [(b.place, b.name, bound_value(side.nodes[b.place], b.name)) for b in facts.bindings if b.place in side.nodes]
+    forms = [place for place in state_places(facts) if place not in named_prevs(facts) and place in side.nodes]
+    cells = [(place, name, value) for place, name, value in named if value and keeps_value((place, name), side)]
+    cells += [(place, None, side.nodes[place]) for place in forms]
+    return [(calls, *cell) for root, calls in bodies_run(side, island) for cell in cells if lies_in(cell[0], root)]
+
+
+def loops_around(place, side):
+    """The for-each whose elements this written place lies in, from outside in."""
+    return [place[:i] for i in range(1, len(place)) if place[i] > 1 and head_of(side.nodes.get(place[:i])) == 'for-each']
+
+
+def place_in_run(calls, place, keys, side):
+    """Where a cell of the text lies in the run, in the elements with these keys, from outside in; None where it stands in
+    more or fewer loops."""
+    ways = [(at, loops_around(at, side)) for at in (*calls, place)]
+    if sum(len(loops) for at, loops in ways) != len(keys):
+        return None
+    keys, out = iter(keys), ()
+    for k, (at, loops) in enumerate(ways):
+        for loop in loops:
+            out += loop + (next(keys), AT)
+        out += at + (AT,) * (k < len(calls))
+    return out
+
+
+def by_content(left, taken, state, top, island):
+    """For each of these cells of A, which found no place, the cell of B with the same content, if each version has just one and
+    no other cell of A has it."""
+    a, b, out = standing(top.a, island), standing(top.b, island), {}
+    for cell in left:
+        own = of_cell(cell, top.a)
+        here = [x for x in a if (x[0], x[1], x[2]) == (calls_around(own), site(own), own[1])]
+        one, there = ([y for x in here for y in cells if same_content(x, y, side, top)] for cells, side in ((a, top.a), (b, top.b)))
+        if len(one) != 1 or len(there) != 1:
+            continue
+        calls, place, name, node = there[0]
+        found = place_in_run(calls, place, [k for k in own[0] if isinstance(k, tuple)], top.b)
+        if found is None:
+            raise Unspecified('gpu-state', f'zu welchem Element der Wert in Zeile {node.line} gehört')
+        if (found, name) not in taken and fits(own, (found, name), state, top):
+            out[cell] = beside(cell, own, (found, name), top)
+    return out
+
+
+def beside(cell, own, there, top):
+    """Where what belongs to a cell goes when that one goes there."""
+    if cell == own:
+        return there
+    if cell[0] == own[0]:
+        return there[0], cell[1]
+    context = follows((cell[0], ENTRY), top)             # what an every-when notes at its context
+    return context and (context[0], (ENTRY, there[0]))
+```

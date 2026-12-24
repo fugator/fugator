@@ -12,6 +12,7 @@ needs:
   - "[[63-transitions]]"
   - "[[65-stored]]"
   - "[[66-gpu]]"
+  - "[[67-rasters]]"
 ---
 # Der Swap
 
@@ -660,12 +661,21 @@ def pair_inside(p, here, there, step):
 `moved` gibt einer Zelle von A die Zelle von B, die sie übernimmt, oder nichts, und prüft, ob beide denselben Typ haben ([[SWAP-11]]). `follows` findet sie. Eine Zelle, die ein Name ist, folgt ihrer Stelle ([[SWAP-08]], [[SWAP-10]]); gesucht wird sie in B nur unter den Namen, die dort ein `prev` liest, denn die übrigen sind keine Zellen ([[SWAP-12]]). Der Name eines Elements hat seine Stelle im Körper des Elements ([[SWAP-07]]); die Zelle einer Form, die der ganze Wert einer Bindung ist, folgt der Bindung ([[SWAP-18]]). Was die Stelle danach nicht unterscheidet, ordnet `twins` ([[SWAP-19]]): zwei Formen, die denselben Namen binden, zwei Formen ohne eigenen Namen, zwei Zweige; ein Zweig und was in einer solchen Form steht, geht mit ihr ([[SWAP-20]]), und das Bit eines Zweigs folgt dem Zweig ([[ENTER-13]]). Das Bit der obersten Ebene oder eines Elements folgt seinem Kontext, und was ein `every-when` sich über seinen Kontext merkt, ebenso.
 
 ```python
-def moved(cell, top):
+def moved(cell, top, state):
     """The cell in B that takes over a cell of A in an island, with a type that fits; None where B has none."""
     there = follows(cell, top)
-    if there:
+    return there if there and takes_over(cell, there, top, state) else None
+
+
+def takes_over(cell, there, top, state):
+    """Does this cell of B take over the value? One on the GPU begins anew where its type changes (SWAP-63) or its pool comes to
+    the CPU (SWAP-65); for any other a change of its type stops the model."""
+    if not on_gpu(cell, state, top.a):
         type_stays(top, cell, there)
-    return there
+        return True
+    own = of_cell(cell, top.a)
+    whole = there if cell == own else follows(own, top)
+    return bool(whole) and fits(own, whole, state, top)
 
 
 def follows(cell, top):
@@ -694,7 +704,7 @@ def own_place(cell, top, wire=False):
     if p is None:                                        # a hint names it; that of an element lies before its body
         there = before + last[0] if last[0] else before[:-1], last[1]
         return there if wire or keeps_value(there, top.b) else None
-    if isinstance(name, tuple):                          # an every-when holds what the entries of its context were
+    if isinstance(name, tuple) and name[0] == ENTRY:     # an every-when holds what the entries of its context were
         there = follows((name[1], None), top)
         if not there:
             return None
@@ -792,7 +802,7 @@ OF_BRANCH = [ENTRY, ENTRIES]
 
 def of_branch(name):
     """Is this cell the bit of a branch, or does it hold what entered there (ENTER-08)?"""
-    return name in OF_BRANCH or isinstance(name, tuple)
+    return name in OF_BRANCH or isinstance(name, tuple) and name[0] == ENTRY
 
 
 def binder(s, name, p, old, new):
@@ -927,6 +937,26 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[SWAP-14]]
 
+## Zustand auf der GPU
+
+Ein Bild mit Rückkopplung, ein Pool auf der GPU und der Wert, auf den ein `readback` wartet, liegen auf der GPU. Für sie gelten dieselben Schritte wie für jede Zelle ([[SWAP-08]] bis [[SWAP-11]]), und dazu, was hier steht. Ihr Verlust braucht keine Bestätigung, solange kein `readback` ihren Wert in die Logik trägt. Findet ein solcher Wert über Stelle und Name keinen Platz, sucht der Swap ihn über seinen Ausdruck.
+
+![[SWAP-58]]
+
+![[SWAP-59]]
+
+![[SWAP-60]]
+
+![[SWAP-61]]
+
+![[SWAP-62]]
+
+![[SWAP-63]]
+
+![[SWAP-64]]
+
+![[SWAP-65]]
+
 ## Der Swap
 
 `swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
@@ -944,13 +974,6 @@ def pair_for(a, b, name):
     """The bodies of an island in the two versions of a swap, with the hints of the new one."""
     hints = hints_of(a, b)[0]
     return Pair(a, b, body_of(a.trees, name), body_of(b.trees, name), hints=hints.behind((), (), hints.moves.get((name, name), [])))
-
-
-def on_gpu(cells, side):
-    """A swap does not take over a value on the GPU yet (box gpu-state)."""
-    for cell, value in cells.items():
-        if any(isinstance(v, Raster) or isinstance(v, Pool) and v.gpu for v in contents(value)):
-            raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
 def code_at(places, side, read=lambda node, body: node):
@@ -1122,24 +1145,26 @@ def swap(s, trees, confirm):
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
-            lost = lost or any(is_loss(c, a, name) for c in state)
+            lost = lost or any(is_loss(c, a, name) for c in state)          # no island but main has state on the GPU here (67-rasters)
             continue
-        on_gpu(state, a)
-        top = pair_for(a, b, name)
+        top, light = pair_for(a, b, name), transient(state, a, name)
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-        cells_of_b, hinted = {cell: moved(cell, top) for cell in state}, [cell for cell in state if any(holds_value(cell, top))]
+        cells_of_b, hinted = {cell: moved(cell, top, state) for cell in state}, [cell for cell in state if any(holds_value(cell, top))]
         held = {there for cell in hinted for there in takers(cell, top)}
         cells_of_b.update({cell: None for cell, there in cells_of_b.items() if there in held and cell not in hinted})     # a hint goes first (SWAP-36)
         for undo in UNDONE:
             undo(cells_of_b, top, state, new.cells[name])
+        taken = {there for there in cells_of_b.values() if there} | held
+        cells_of_b.update(by_content([cell for cell, there in cells_of_b.items() if cell in light and not there and cell not in hinted], taken, state, top, name))
+        cells_of_b.update({cell: None for cell in state if awaited(cell, a) and not cells_of_b.get(awaited(cell, a))})
         more, inputs = [(cell, there) for cell in hinted for there in takers(cell, top)], handed_over(state, top)
         own, given = {there: cell for cell, there in cells_of_b.items() if there}, {}
         for cell, there in more + inputs:
             if there not in own and show_value(state[given.setdefault(there, cell)]) != show_value(state[cell]):
                 asked = asked or f'welcher Wert auf die Zelle in Zeile {b.nodes[site(there)].line} übergeht'
         pairs = given | own
-        lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs})
+        lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs} - light)
         for there, cell in pairs.items():
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
             waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
@@ -1147,7 +1172,7 @@ def swap(s, trees, confirm):
                 new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
-                lost = lost or less
+                lost, value = lost or less and cell not in light, unsized(value, cell, there, top)
             new.cells[name][there] = value
         side_by_side(new.cells[name], b)
     if lost and not confirm:
@@ -1351,36 +1376,26 @@ Ebenso an einem Operator in der Schreibweise mit Modul:
 (defop glow [(x Float)] -> Float (let [m (+ (prev m 0.0) x)] m))
 ```
 
-Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
+Eine Zelle auf der GPU folgt denselben Schritten ([[SWAP-58]]), auch im Körper eines Elements; dass jedes Element eine eigene Textur hält, meldet der Prüfer ([[GPU-68]]):
 
-```fuga clean open=gpu-state size=2x2 ticks=4
-(let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) 1.0)]
-  s)
-;; === swap 2
-(let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) 2.0)]
-  s)
-```
-
-Ebenso eine Zelle im Körper eines Elements; dass jedes Element eine eigene Textur hält, meldet der Prüfer ([[GPU-68]]):
-
-```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 open=gpu-state size=2x2 ticks=4
+```fuga finding=W-KOSTEN-01@2,W-KOSTEN-01@5 value=[2x1[1.0;1.0]],[2x1[2.0;2.0]],[2x1[30.0;30.0]],[2x1[40.0;40.0]] size=2x1
 (for-each [x [1.0]]
   (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] s))
 ;; === swap 2
 (for-each [x [1.0]]
-  (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] s))
+  (let [s (+ (prev s (generate (rel 1.0) (fn [p] 0.0))) x)] (* 10.0 s)))
 ```
 
-Ein `readback` blickt zurück wie ein `prev` ([[GPU-49]]), und was es liest, liegt auf der GPU. Auch dort hält das Modell an, wenn sich am Programm nichts ändert:
+Ein `readback` blickt zurück wie ein `prev` ([[GPU-49]]), und was es liest, liegt auf der GPU. Der Swap lässt keinen Wert aus, der noch unterwegs ist:
 
-```fuga clean open=gpu-state size=2x1 ticks=5
+```fuga clean value=0.0,0.0,1.0,20.0,30.0 size=2x1
 (let [t (+ (prev t 0.0) 1.0)
       g (mean (generate (rel 1.0) (fn [p] t)) :else 0.0)]
-  (readback g 0.0))
-;; === swap 2
+  (readback g 0.0 :delay 2))
+;; === swap 3
 (let [t (+ (prev t 0.0) 1.0)
       g (mean (generate (rel 1.0) (fn [p] t)) :else 0.0)]
-  (readback g 0.0))
+  (* 10.0 (readback g 0.0 :delay 2)))
 ```
 
 Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]]), auch wenn sein Wert ein Raster ist, wie hier der eines Elements; jeder Tick rechnet es neu:
@@ -1405,7 +1420,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Zuordnungshinweise außer `Moved`: `Keep`, und `:was` und `:keep` an Definitionen und Bindungen (N7, N8, B2). Ein `Moved` für eine ganze Island oder zwischen zwei Islands, für Controls, Cues und einen Schritt eines Ablaufs, und eines, das einen Operator in der Schreibweise mit Modul nennt (Paket Module). Der Zuordnungshinweis, den der Editor mit dem Swap schickt, statt ihn in den Text zu schreiben (E16), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt `Moved` im Text und `confirm` an der Trennzeile ([[ADR-0076]]); an den übrigen hält es an.
 
 > [!missing] gpu-state
-> Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).
+> Zustand auf der GPU über einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), denn kein Text sagt, wie man ihn wünscht; eine Island außer `main` mit einem Wert auf der GPU kennt das Modell schon vorher nicht ([[67-rasters]]). Über einen Swap hält es an, wo es der Größe im Startwert nicht folgt und das Bild in der Zelle eine andere hat, und bei Bildern in einer Liste, deren Größe sich ändern kann ([[SWAP-64]]); und wo ein Bild nach seinem Inhalt in mehr oder weniger Schleifen stünde als vorher ([[SWAP-60]]).
 
 > [!missing] structure
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
