@@ -311,7 +311,7 @@ def unique_refs(node, taken=()):
 
 def targets(node):
     """The places of the targets of a send, counted from the form: an island, a declaration or an output (PORT-13)."""
-    return {(i + 1,) for i, x in enumerate(node.items) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
+    return {(i + 1,) for i, x in enumerate(node.items[:-1]) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
 
 
 def names_bound(node):
@@ -527,6 +527,8 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
+    for definition in definitions(node.items, *DEFINITIONS):
+        nameless(definition, facts)
 
 
 SCANNERS['use'] = scan_module

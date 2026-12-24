@@ -23,6 +23,45 @@ Der `:default` ist ein Ausdruck, der nur rechnet; 1.5 liegt außerhalb:
 (Control hell :default (* 2.0 0.75) :range [0 1])
 ```
 
+Auch durch eine Methode oder einen Operator:
+
+```fuga finding=E-QUELLE-01@3
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (+ x 1)))
+(Control hell :default (mehr 1) :range [0 1])
+```
+
+Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, etwas auszusetzen oder hält er dort an, rechnet er sie nicht:
+
+```fuga open=library
+(defop hell [(x Float)] -> Float (no-such-op x))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
+```fuga open=library
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (no-such-op x)))
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
+```fuga open=holes
+(defenum Ampel (Rot) (Gruen))
+(Control hell :default (match (Gruen) ((Rot) 9)) :range [0 5])
+```
+
+```fuga finding=E-TYP-09@1
+(defop hell [(x Float)] -> Float (+ x true))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
+Was er in einem anderen Operator findet, ändert daran nichts:
+
+```fuga finding=E-QUELLE-01@3 open=library
+(defop dunkel [(x Float)] -> Float (no-such-op x))
+(defop hell [(x Float)] -> Float (+ x 1))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
 Auf einer Grenze liegt er im Bereich:
 
 ```fuga clean value=1.0,1.0,1.0

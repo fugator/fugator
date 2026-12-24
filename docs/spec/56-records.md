@@ -88,10 +88,10 @@ def defined(trees):
             out.records.setdefault(name.text, (tree, fields))
         if head == 'defenum' and enum_parts(tree) is not None:
             name, cases = enum_parts(tree)
-            if name.text not in out.enums:
-                out.enums[name.text] = (tree, {c.text: payload for c, payload in cases})
-                for c, payload in cases:
-                    out.cases.setdefault(c.text, name.text)
+            known = out.enums.setdefault(name.text, (tree, {}))[1]
+            for c, payload in cases:                      # also of a second one of this name (REC-14)
+                known.setdefault(c.text, payload)
+                out.cases.setdefault(c.text, name.text)
     return out
 
 

@@ -216,18 +216,27 @@ def computed_options(declaration, program):
     node, facts = by_itself(declaration, program)
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
-    t, places, lines = typing(facts), environment_places(facts), {n.line for n in inside(node)}
+    t, lines = typing(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
-    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
-            or incomplete(node, facts) or any(found_in(x, places, facts) for x in parts)):
+    if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found)
+            or incomplete(node, facts) or any(faulty(x, program) for x in parts if not is_number(x))):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else evaluate(x, defined_env(facts.top), run)
+    value = lambda x: None if x is None else evaluate(x, defined_env(tuple(facts.top)), run)
     return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+
+
+def faulty(part, program):
+    """Does the checker find something in what this part of a declaration computes, also in the operators it calls and in the
+    instances, or stop there? It reads the part as the :default of a Control."""
+    node, facts = by_itself(Seq('(', (Atom('Control', part.line), Atom('_c', part.line), Atom(':default', part.line), part), part.line), program)
+    places = reached([node.path] + [t.path for t in definitions(facts.top, 'instance')], facts)
+    lines = {n.line for place in places for n in inside(node_at(facts, place))}
+    return any(finding.line in lines for rule in RULES.values() for finding in rule(facts)) or stops_in(lines, facts)
 
 
 def by_itself(node, facts):
@@ -246,8 +255,8 @@ def mirrored(node):
 
 
 def stops_in(lines, facts):
-    """Whether the checker stops in one of the lines: a stop in an expression ends with its line."""
-    return any(stop.endswith(f' in Zeile {line}') for stop in facts.undetermined for line in lines)
+    """Whether the checker stops in one of the lines, which a stop names."""
+    return any(f'Zeile {line}{end}' in stop + ' ' for stop in facts.undetermined for line in lines for end in ' ):,;(')
 ```
 
 Eine Angabe, die falsch geschrieben ist, rechnet das Modell nicht aus; der Befund steht an ihr:

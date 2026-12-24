@@ -115,6 +115,10 @@ Fehlt `->` oder steht hinter dem Ziel noch etwas, hält das Modell an und liest 
 (send 1 -> p q)
 ```
 
+```fuga clean open=signatures
+(send 1 ->)
+```
+
 ```fuga finding=E-FORM-03@1
 (send 1 -> (+ 1 1))
 ```
