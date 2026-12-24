@@ -786,3 +786,27 @@ Behoben, ohne dass ein Satz sich ändert: Ein eigener Typ namens `Result`, den d
 Kein Satz ändert sich. Veränderte Programme haben zwei Stellen gezeigt, an denen ein Loch in einer Deklaration noch einen Fehler nach sich zog. Hinter `(File a … :type (List _) :else [])` meldete der Prüfer am `:else`, dass nichts den Typ festlegt (`E-TYP-01`). Und an einem `CsvLog` mit `:time _` meldete er die zweite Spalte `time` (`E-DATEI-01`), obwohl dort noch `false` stehen kann. Beides ist behoben ([[FILE-41]], [[FILE-79]]).
 
 30. An der Stelle eines Typs in einer Definition, etwa in `(defop f [(x _)] …)` oder `(defrecord R (a _))`, ist `_` kein Loch, sondern kein Typ, und das ist wie bisher `E-TYP-03` ([[HOLE-01]]). Ein Loch steht nach `kern.md` 2 Nr. 13, „wo ein Ausdruck oder das Feld einer Deklaration stehen müsste“, und eine Definition ist nach 1.4 keine Deklaration. S4e meint die Aufrufe, die eine Zahl, einen Text oder einen Typ im Programm verlangen.
+
+## Nachtrag vom 24.12.2026, 03:46 UTC: Was die zweite Prüfung geändert hat
+
+Eine zweite, kurze Prüfung hat nur angesehen, was nach der ersten geändert wurde (9 Einwände, 2 davon zwingend). S4e wird enger gefasst und nennt seine Ausnahmen, drei Lesarten kommen dazu, und ein Kasten bleibt.
+
+**S4e gilt dem Aufruf.** In Nachtrag 8 stand „wo eine Form … verlangt“. Eine Form ist auch `defop` und `defisland`, und dort ist es anders. Der Satz heißt jetzt:
+
+> S4e: Steht ein Loch, wo ein Aufruf eine Zahl, einen Text oder einen Typ im Programm verlangt, ist der ganze Aufruf unfertig: Er hat keinen Wert, und nichts in ihm läuft.
+
+Nachtrag 8 hatte F3 gekürzt. Ganz heißt es: „Steht die Baustelle, wo die Struktur von ihr abhängt (Größe, Takt, Typ; die Strukturstellen aus W8 Regel 4), ist das Kleinste, das sich noch übersetzen lässt, entsprechend größer: der Aufruf, die Definition, im äußersten Fall die Island; ihre Zellen frieren dann ein (F4), Wert-Ports behalten ihren Wert.“ Eine Baustelle ist dort nicht nur ein Loch, sondern auch „ein Übersetzungsfehler“ (6.1a). Im Kopf einer Definition oder einer Island ist `_` nach Lesart 30 kein Loch, sondern so ein Fehler, wie bisher: `(defop f [(x _)] …)` und `(defrecord R (a _))` sind `E-TYP-03`, `:tick _`, `:max-dt _` und ein ganzer Eintrag `_` unter `:in` oder `:out` sind `E-FORM-03`, und `:from _` ist `E-PORT-03`. Dass dann die Definition oder die Island die Baustelle ist und alles andere weiterläuft, sagt F3; es gehört zu der Frage, wann ein Swap ein Programm mit Fehlern annimmt (F1), und die lässt dieses Dokument draußen. Wer `_` dort als Loch haben will, das ohne Meldung wartet, braucht einen neuen Satz.
+
+**Wovon S4e eine Ausnahme macht.** [[EVERY-21]], [[EVERY-24]], [[STATE-31]], [[STATE-35]], [[TEXT-13]], [[TIME-46]], [[GPU-43]], [[GPU-56]] und [[RASTER-78]] sagen, dass alles andere an so einer Stelle ein Fehler ist. Ein Loch ist es dort jetzt nicht mehr, weil es nach `kern.md` 2 Nr. 13 „kein Fehler“ ist. Und `history`, `format` und `pool` sind Operatoren, deren Argumente nach `kern.md` 1.1 „immer berechnet werden“ ([[INCR-03]]); in `(format _ (do (send 1 -> p) 0.5))` geht trotzdem nichts an `p`, weil es ohne das Muster den Aufruf noch nicht gibt (F3).
+
+**Lesarten; die Zählung geht weiter.**
+
+31. In einem generischen `defop` kann der Aufruf einer Methode jede Instanz meinen. Führt eine davon in den Operator zurück, liegt er für die Tiefe in einem Kreis, auch wenn dieser Aufruf eine andere nimmt ([[PURE-31]]).
+32. Ruft ein Operator nur eine Funktion auf, die er als Argument bekommt, liegt er deshalb in keinem Kreis, auch wenn sie zu dem zurückführt, der ihn aufrief. [[PURE-25]] zählt einen Operator, der einen Namen benutzt; hier benutzt ihn, wer die Funktion schreibt ([[PURE-31]]).
+33. Auch ein `Stored` und ein `File` haben einen Ausgang: `kern.md` 1.3 nennt unter den „Ausgängen von Deklarationen“ `Stored` und Inhalte. Kann ihr `:else` scheitern, steht dort deshalb `W-HINWEIS-30`, wie nach Lesart 28 an einem `:init` und an einem `:default` ([[FAIL-37]]). Am `File` stand er schon, am `Stored` fehlte er.
+
+**Der Kasten `depth` bleibt, viel enger.** Tausend Aufrufe ineinander rechnet das Modell nur, solange zwischen je zweien davon wenige andere stehen. Bei dreißig brach es mit einem Fehler von Python ab; jetzt hält es am Kasten `depth` an ([[53-purity]]).
+
+**Genauer als in Nachtrag 8.** „Jedes Loch in einer Deklaration“ meint eine Deklaration, die das Modell kennt. An `Preset`, `Test` und `Stream` hält es am Kasten `library` an, wie vorher.
+
+Behoben, ohne dass ein Satz sich ändert: Am `:init` eines Eingangs von `main` fehlte der erwartete Typ des Lochs, und wo etwas im Text stehen muss, sagt `check` jetzt, was, etwa „Int im Text“ ([[HOLE-02]]). Hinter `:resize` war ein Loch, zu dem ein Name führt, noch ein Fehler ([[RASTER-78]]). Und ein `for-each`, dessen Körper kein Loch hat, dessen Typ der Prüfer aber nicht kennt, galt durch Lesart 27 als offen; einem Programm der Probe (`G08`) fehlte dadurch ein Fehler ([[TYPE-07]]).

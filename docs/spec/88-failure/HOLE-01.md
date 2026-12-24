@@ -39,11 +39,16 @@ In einem Muster heißt `_` „egal“ (kern 2 Nr. 5) und ist kein Loch ([[MATCH-
   (match (Blau) ((Rot) 1) (_ 7)))
 ```
 
-An der Stelle eines Typs in einer Definition steht weder ein Ausdruck noch das Feld einer Deklaration. Dort ist `_` kein Loch, sondern kein Typ:
+Im Kopf einer Definition oder einer Island steht weder ein Ausdruck noch das Feld einer Deklaration (`kern.md` 1.4). Dort ist `_` kein Loch, sondern der Fehler, der es an dieser Stelle immer war:
 
 ```fuga finding=E-TYP-03@1
 (defop f [(x _)] -> Int 1)
 1
+```
+
+```fuga finding=E-FORM-03@1
+(defisland a :tick _ :out [(m Int :init 0)] (send 1 -> m))
+(port a m)
 ```
 
 Welche Instanz einer Methode gilt, sagt der Typ ihres Arguments ([[IFACE-11]]). Lässt ein Loch ihn offen, gilt noch keine, und der Aufruf hat keinen Wert. Dass eine fehlt, meldet der Prüfer nicht ([[TYPE-07]]):

@@ -69,7 +69,7 @@ Ein Port und ein Control haben schon vor der ersten Nachricht einen Wert, ein `S
 (port a m)
 ```
 
-```fuga clean value=7
+```fuga finding=W-HINWEIS-30@1 value=7
 (Stored s :type Int :else (at! [1] 3) :file "a.json")
 (try (stored s) :else 7)
 ```

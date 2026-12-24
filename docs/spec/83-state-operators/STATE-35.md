@@ -11,7 +11,7 @@ decisions:
 
 > In `(pulse-rate hz)` ist `hz` eine Zahl über 0 im Text; anderes meldet der Prüfer mit `E-FORM-03`.
 
-Satz N37 zu P7 ([[ADR-0113]]).
+Satz N37 zu P7 ([[ADR-0113]]). Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga clean value=true,false,true,false,true
 (pulse-rate 30)

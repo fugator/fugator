@@ -249,6 +249,14 @@ Vor der ersten Nachricht steht an einem Port sein `:init`, an einem Control sein
 (control c)
 ```
 
+Auch ein `Stored` und ein `File` haben einen Ausgang, den die Show liest (`kern.md` 1.3), und ihr `:else` ist sein erster Wert ([[STORE-16]], [[FILE-43]]):
+
+```fuga finding=W-HINWEIS-30@1,W-HINWEIS-30@2 value=_
+(Stored s :type Int :else (at! [1] 3) :file "s.json")
+(File f :file "f.json" :type Int :else (at! [1] 3) :watch true)
+(+ (stored s) (file f))
+```
+
 Wie die Hinweise nennen, was stehen bliebe:
 
 ```pycon
@@ -263,7 +271,9 @@ Wie die Hinweise nennen, was stehen bliebe:
 ...           '(let [x (sequence (stay (at! [1] 1)))] (prev x 0))',
 ...           '(sequence (when (at! [true] 1) (wait 1.0)) (send 1 -> p))',
 ...           '(defenum W (A) (B))\n(let [y (xfade (A) :time (at! [1.0] 1) ((A) 1.0) ((B) 2.0))] (prev y 0.0))',
-...           '(defenum W (A) (B))\n(let [y (xfade (A) :time 1.0 ((A) (at! [1.0] 1)) ((B) 2.0))] (prev y 0.0))'):
+...           '(defenum W (A) (B))\n(let [y (xfade (A) :time 1.0 ((A) (at! [1.0] 1)) ((B) 2.0))] (prev y 0.0))',
+...           '(Stored s :type Int :else (at! [1] 3))',
+...           '(File f :file "f.json" :type Int :else (at! [1] 3) :watch true)'):
 ...     [f.text.partition('ohne neuen Wert: ')[2] for f in fails_unseen(gather(read(p)))]
 ['der Ausgang main']
 ['die Wirkung in malt']
@@ -277,6 +287,8 @@ Wie die Hinweise nennen, was stehen bliebe:
 ['der Zustand von sequence in Zeile 1']
 ['der Zustand von xfade in Zeile 2, die Zelle y']
 ['die Zelle y']
+['der Ausgang s']
+['der Ausgang f']
 ```
 
 ## Modell

@@ -812,7 +812,7 @@ class Missing(Exception):
         self.error, self.node, self.pure = error, node, pure
 
 
-IN_TEXT = {}              # head -> the places of a call at which it wants a number, a text or a type written in the text: the position, or the word before it (HOLE-05)
+IN_TEXT = {}              # head -> {the position, or the word before it: what} for the places of a call at which it wants a number, a text or a type written in the text (HOLE-05)
 UNWRITTEN = 'unwritten'   # the run's types name each loop over a raster at which a hole stands for its number, by its place (chapter 66)
 OWN_NEEDS = []            # the heads of the forms of which the parts behind one that lacks do not run; any other call needs all its arguments (INCR-03)
 LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
@@ -851,9 +851,10 @@ def form_here(head, env):
 
 
 def unwritten(node):
-    """Does a hole stand where this call wants something written in the text? Then the whole call is unfinished (HOLE-05)."""
-    places = IN_TEXT.get(node.items[0].text, ())
-    return any(is_blank(item) and (k in places or text_of(before) in places) for k, (before, item) in enumerate(zip(node.items, node.items[1:]), 1))
+    """{place: what} for the holes where this call wants something written in the text; the whole call is unfinished then (HOLE-05)."""
+    places = IN_TEXT.get(node.items[0].text, {})
+    return {item.path: places[at] for k, (before, item) in enumerate(zip(node.items, node.items[1:]), 1) for at in (k, text_of(before))
+            if is_blank(item) and at in places}
 
 
 def evaluate(node, env, run):

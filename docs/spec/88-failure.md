@@ -330,7 +330,8 @@ def effects_kept(facts):
             if in_body(callee, effect_places(facts), facts)]
     heads = island_heads(facts.top)
     ports = [e for head in heads.values() for side in (':in', ':out') for e in entries(head, side)] + list(heads.outside.values())
-    return out + [Stays(e.node.path, f'der Port {e.name.text}', 'effect') for e in ports]
+    out += [Stays(e.node.path, f'der Port {e.name.text}' if is_name(e.name) else f'der Ausgang {text_of(e.node.items[1])}', 'effect') for e in ports]    # the content of a File has no name
+    return out + [Stays(tree.path, f'der Ausgang {text_of(tree.items[1])}', 'effect') for tree in facts.notes.get('stored', [])]
 
 
 def to_events(node, facts):

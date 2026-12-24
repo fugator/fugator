@@ -1598,7 +1598,7 @@ def type_for_each(node, t):
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:
             t.becomes(UNIT_TYPE, result, node)
-        elif first and first != ANY.name and whole != ANY:
+        elif first and first != ANY.name and not (whole == ANY and with_hole(body[-1])):
             t.becomes(Con(first if first in ('Pool', 'Events') else 'List', (element,)), result, node)
         else:
             t.give_up(result)                             # E-TYP-07 (element_of) or a hole: no kind for the result (TYPE-30), or it may still be Unit

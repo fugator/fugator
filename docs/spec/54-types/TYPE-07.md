@@ -55,6 +55,12 @@ Ist der Körper eines `for-each` ein Loch, kann es auch eine Wirkung werden, und
 (let [xs [1 2]] (for-each [x xs] _) xs)
 ```
 
+Steht im Körper kein Loch, wird aus ihm keine Wirkung mehr, auch wenn der Prüfer seinen Typ nicht kennt:
+
+```fuga finding=E-PORT-03@1,E-TYP-08@1
+(let [xs [1 2]] (for-each [x xs] (control c)) xs)
+```
+
 Der Prüfer sieht einen Operator auch dort, wo ein `fn` ihn nur mit einem Loch ruft; der andere Aufruf bringt eine Textur:
 
 ```fuga clean value=_ size=3x1 unfinished=2

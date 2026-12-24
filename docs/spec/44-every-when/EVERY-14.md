@@ -97,7 +97,7 @@ def phased(node):
     return len(node.items) == 4 and is_keyword(node.items[2]) and node.items[2].text == ':phase'
 
 
-IN_TEXT |= {'every': (1,), 'pulse-every': (1, ':phase')}
+IN_TEXT |= {'every': {1: 'Int'}, 'pulse-every': {1: 'Int', ':phase': 'Int'}}
 
 
 @scanner('pulse-every')

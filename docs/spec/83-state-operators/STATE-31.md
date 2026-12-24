@@ -11,7 +11,7 @@ decisions:
 
 > Die Zahl hinter `:depth` ist eine ganze Zahl im Text, mindestens 1; anderes meldet der Prüfer mit `E-FORM-03`.
 
-Satz N31 zu W7 ([[ADR-0113]]), wie `n` an `every` ([[EVERY-21]]). Das ist enger als `kern.md` 3 Nr. 9: Ein Operator mit einem Parameter für die Tiefe geht damit nicht; man schreibt ihn mit fester Tiefe und wählt den Platz.
+Satz N31 zu W7 ([[ADR-0113]]), wie `n` an `every` ([[EVERY-21]]). Das ist enger als `kern.md` 3 Nr. 9: Ein Operator mit einem Parameter für die Tiefe geht damit nicht; man schreibt ihn mit fester Tiefe und wählt den Platz. Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga clean value=[7]
 (history 7 :depth 1)
@@ -45,7 +45,7 @@ Eine Zahl mit Punkt ist keine ganze Zahl; dazu passt ihr Typ nicht:
 ## Modell
 
 ```python
-IN_TEXT['history'] = (':depth',)
+IN_TEXT['history'] = {':depth': 'Int'}
 
 
 @rule('STATE-31')

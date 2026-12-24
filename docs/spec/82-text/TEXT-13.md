@@ -12,7 +12,7 @@ implementation: "`scan_format` meldet E-FORM-03, `type_format` in [[TEXT-15]] da
 
 > `muster` ist ein String im Text des Aufrufs; ein anderer Ausdruck dort ist `E-FORM-03`.
 
-Satz N8 zu P3 ([[ADR-0112]]): So zählt der Prüfer die Stellen und sieht eine falsche Klammer.
+Satz N8 zu P3 ([[ADR-0112]]): So zählt der Prüfer die Stellen und sieht eine falsche Klammer. Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga clean value="3"
 (format "{}" 3)
@@ -45,7 +45,7 @@ Fehlt es ganz, fehlt ein Argument:
 ## Modell
 
 ```python
-IN_TEXT['format'] = (1,)
+IN_TEXT['format'] = {1: 'String'}
 
 
 @scanner('format')

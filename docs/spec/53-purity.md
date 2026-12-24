@@ -178,6 +178,19 @@ DEFINED.append(keep_program)
 > [!missing] pure-places
 > Stellen, an denen Reinheit oder Umgebungsfreiheit verlangt ist und die das Modell nicht kennt: Slots von `draw` ([[PURE-11]]), Ausdrücke und Delegates in Deklarationen ([[PURE-13]]), `Migrate`, `:else` an Feldern und Delegates von `Test … :expect` ([[PURE-21]]); `:else` an `Stored` kennt es ([[65-stored]]). Bis sie im Modell sind, hält es an ihren Köpfen an wie an jedem, den es nicht kennt (Kasten `library` in [[20-expressions]]). Die Delegates von `filter`, `fold` und `iterate` und `:init` eines Pools kennt es ([[64-collections]]). Kommen Deklarationen ins Modell, meldet der Prüfer mit `E-FREI-01`, wo eine Deklaration, die der Host außerhalb eines Ticks auswertet, etwas liest, Zustand oder eine Wirkung hat ([[PURE-58]]); am `:else` eines `Stored` tut er das schon ([[65-stored]]). Den `:default`, die Grenzen und `:slew` eines `Control` kennt es ([[PORT-29]]); sie wertet der Host aus, und dort meldet der Prüfer `E-FREI-01` ([[PORT-37]] bis [[PORT-39]]).
 
+> [!missing] depth
+> Das Modell rechnet einen Aufruf in einem Aufruf wie Python, und dessen Stapel ist endlich. Tausend Aufrufe eines Operators ineinander ([[PURE-59]]) rechnet es, solange zwischen je zweien davon nur wenige andere stehen. Sind es viele, hier dreißig, hält es an. Was das Programm ergibt, ist trotzdem bestimmt, hier 29970:
+
+```fuga clean open=depth
+(defop f [(n Int)] -> Int
+  (if (< n 1) 0
+      (|> (f (- n 1))
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1))))
+(f 999)
+```
+
 ## Kleine Programme
 
 Was dieses Kapitel den kleinen Programmen des Treibers beisteuert. Wie in [[52-defop]] steht ein `defop` vor einem Ausdruck, der ihn aufruft, und der Treiber füllt seinen Körper. Im ersten Block sagt der `defop` `:pure` zu. So entsteht etwa `(defop f [(x Int)] -> Int :pure (prev x 1)) (f 1)` mit E-REIN-06 ([[PURE-19]]):

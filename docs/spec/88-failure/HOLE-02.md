@@ -39,6 +39,17 @@ An einem Port sagt ihn das `:out` der Island, am `:init` und am `send` ([[PORT-1
 [(1, '_, erwartet: Float')]
 ```
 
+Einem Eingang sagt ihn sein Eintrag, auch wenn er von `main` liest. Und wo etwas im Text stehen muss ([[HOLE-05]]), steht das dabei; verdeckt eine Bindung den Namen, ist es ein Aufruf wie jeder andere:
+
+```pycon
+>>> unfinished_in(read('(defisland a :tick 60 :in [(n Int :from main :init _)] :out [(m Int :init 0)] (send n -> m))'))
+[(1, '_, erwartet: Int')]
+>>> unfinished_in(read('(every _ (format _ (pulse-every 2 :phase _)))'))
+[(1, '_, erwartet: Int im Text'), (1, '_, erwartet: String im Text'), (1, '_, erwartet: Int im Text')]
+>>> unfinished_in(read('(let [every (fn [n x] x)]\n  (every _ 1))'))
+[(2, '_, erwartet: ein beliebiger Typ')]
+```
+
 Zuerst kommen die Löcher in der Folge des Textes, dann ein `match` oder `xfade` mit den Fällen, die ihm fehlen ([[MATCH-06]], [[FADE-12]]):
 
 ```pycon
@@ -68,11 +79,14 @@ def unfinished_in(trees):
     facts = gather(trees)
     facts.notes = notes_copy(typing(facts).facts.notes['untyped']) | {'expected': {}}
     typing(facts)
-    out = []
+    out, bound = [], {u.path for u in facts.uses if u.binding is not None}
     for node in {n.path: n for n in facts.notes.get('holes', [])}.values():
+        call = tree_at(facts, node.path[:-1]) if len(node.path) > 1 else node
         at_head = node.path[:-1] in facts.notes['expected']
         typ = facts.notes['expected'].get(node.path[:-1] if at_head else node.path)
         shown = 'ein beliebiger Typ' if typ is None or isinstance(resolved(typ), Var) or resolved(typ) == ANY else show_type(typ)
+        if is_call(call) and is_name(call.items[0]) and call.items[0].path not in bound and node.path in unwritten(call):
+            shown = f'{unwritten(call)[node.path]} im Text'
         out.append((node.line, f'_ am Kopf eines Aufrufs, für den Aufruf erwartet: {shown}' if at_head else f'_, erwartet: {shown}'))
     return out + [(node.line, f'einem {text_of(node.items[0])} fehlt {", ".join(cases)}') for node, cases in facts.notes.get('missing-cases', {}).values()]
 ```

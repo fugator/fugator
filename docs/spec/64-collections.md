@@ -308,7 +308,7 @@ def type_append(args, node, t):
     return same_collection(xs, node, t)
 
 
-IN_TEXT['pool'] = (1,)
+IN_TEXT['pool'] = {1: 'ein Typ'}
 
 
 def type_pool(node, t):

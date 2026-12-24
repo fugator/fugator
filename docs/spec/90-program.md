@@ -158,7 +158,10 @@ def run_text(text, ticks, size=None):
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_session(text, ticks, size)
+    try:
+        return run_session(text, ticks, size)
+    except RecursionError:                                # the stack of Python ends before the limit of PURE-59
+        not_modelled('depth', 'zu viele Aufrufe ineinander')
 ```
 
 ```pycon

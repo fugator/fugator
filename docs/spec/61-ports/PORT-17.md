@@ -329,6 +329,8 @@ def type_entries(t):
         entry = input_port(island_head(tree_at(t.facts, b.place)), e, t)
         if entry is None:
             start = ANY if e.get(':init') is None else type_of(e.get(':init'), t)
+            if is_blank(e.get(':init')):
+                unify(port_type(e, t), start, t.trail)     # the type the input names (HOLE-02)
             source = input_source(heads_of(t), island_head(tree_at(t.facts, b.place)).name.text, e)[:2]
             t.own[b] = unseen_type(source, start, is_events(e) or all_read(e.options), t)
             continue

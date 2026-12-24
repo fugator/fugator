@@ -11,7 +11,7 @@ decisions:
 
 > Die Zahl k hinter `:delay` ist eine ganze Zahl im Text, mindestens 1; sonst ist es `E-GPU-13`.
 
-Satz N17 zu P6, Karte 9 ([[ADR-0058]]). `:delay 0` ist `E-GPU-13`, ebenso eine Zahl mit Punkt und ein Name:
+Satz N17 zu P6, Karte 9 ([[ADR-0058]]). Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]). `:delay 0` ist `E-GPU-13`, ebenso eine Zahl mit Punkt und ein Name:
 
 ```fuga finding=E-GPU-13@1 size=2x1
 (readback (mean (generate (rel 1.0) (fn [p] 1.0)) :else 0.0) 0.0 :delay 0)
@@ -33,7 +33,7 @@ Satz N17 zu P6, Karte 9 ([[ADR-0058]]). `:delay 0` ist `E-GPU-13`, ebenso eine Z
 ## Modell
 
 ```python
-IN_TEXT['readback'] = (':delay',)
+IN_TEXT['readback'] = {':delay': 'Int'}
 
 
 @rule('GPU-56')

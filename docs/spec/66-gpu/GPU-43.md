@@ -11,7 +11,7 @@ decisions:
 
 > In einem GPU-Körper braucht jede Schleife eine Grenze, die beim Übersetzen feststeht: eine Zahl im Text als Schrittzahl oder als `:max`, bei einer `Seq` eine Quelle mit einer solchen Zahl; sonst ist es `E-SCHLEIFE-02`.
 
-Satz N29 zu P11 ([[ADR-0058]]). Ein Name ist keine Zahl im Text, auch wenn er an eine gebunden ist:
+Satz N29 zu P11 ([[ADR-0058]]). Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]). Ein Name ist keine Zahl im Text, auch wenn er an eine gebunden ist:
 
 ```fuga finding=E-SCHLEIFE-02@2 size=2x1
 (let [n 3]
