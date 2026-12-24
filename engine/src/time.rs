@@ -10,11 +10,6 @@ use std::cmp::Ordering;
 use crate::island::SECOND;
 use crate::scope::Declared;
 
-/// The question of the model at what the rules on time leave open: a `Duration` before a
-/// `ShowTime`, more seconds in an `Int` than a `Duration` holds, `cycle` over a `Duration`, and a
-/// share that rounds to 1.0.
-pub(crate) const OPEN_TIME: &str = "NR-68";
-
 /// The reason to stop where `tick-rate` is no number of binary32: a `Float` is one (NUM-02), and the
 /// model shows more digits there (ISLAND-30).
 pub(crate) const RATE: &str = "tick-rate beyond binary32";
@@ -130,9 +125,15 @@ pub(crate) fn is_shorter(units: i128, seconds: f32) -> bool {
     }
 }
 
-/// So many seconds (TIME-09), none where a `Duration` does not hold them (NR-68).
-pub(crate) fn of_int(seconds: i32) -> Option<i64> {
-    i64::try_from(i128::from(seconds) * SECOND).ok()
+/// So many seconds (TIME-09), outside the range of a `Duration` the nearer bound (TIME-17).
+pub(crate) fn of_int(seconds: i32) -> i64 {
+    bounded(i128::from(seconds) * SECOND)
+}
+
+/// So many units as a `Duration`, outside its range the nearer bound.
+fn bounded(units: i128) -> i64 {
+    let units = units.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
+    i64::try_from(units).expect("it lies in the range")
 }
 
 /// So many seconds as the nearest whole number of units, at a tie the even one (TIME-11), outside
@@ -155,23 +156,21 @@ pub(crate) fn of_float(seconds: f32) -> i64 {
             }
         }
     };
-    let units = if seconds < 0.0 { -units } else { units };
-    let bounded = units.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
-    i64::try_from(bounded).expect("it lies in the range")
+    bounded(if seconds < 0.0 { -units } else { units })
 }
 
-/// The share of the period that the time has reached (TIME-12), 0.0 without one (TIME-13); none
-/// where it rounds to 1.0 (NR-68).
-pub(crate) fn share(time: i128, period: i64) -> Option<f32> {
+/// The share of the period that the time has reached (TIME-12), 0.0 without one (TIME-13); where it
+/// rounds to 1.0 the greatest `Float` below that (TIME-20).
+pub(crate) fn share(time: i128, period: i64) -> f32 {
     if period <= 0 {
-        return Some(0.0);
+        return 0.0;
     }
     let period = i128::from(period);
     let share = nearest(
         time.rem_euclid(period).unsigned_abs(),
         period.unsigned_abs(),
     );
-    (share < 1.0).then_some(share)
+    share.min(1f32.next_down())
 }
 
 /// How many ticks of this length a second has (ISLAND-30), none where that is no number of binary32.
@@ -206,16 +205,12 @@ mod tests {
         assert_eq!(nearest(1, 1 << 62), 2f32.powi(-62));
     }
 
-    /// TIME-11 and LIB-25: the nearest unit, at a tie the even one, and the nearer bound outside.
+    /// TIME-11, LIB-25 and TIME-17: the nearest unit, at a tie the even one, and the nearer bound outside.
     #[test]
     fn seconds_are_whole_units() {
         for seconds in [0, 1, 2, 60, 3600, 86_400, 16_777_216] {
-            assert_eq!(Some(of_float(seconds as f32)), of_int(seconds), "{seconds}");
-            assert_eq!(
-                Some(of_float(-seconds as f32)),
-                of_int(-seconds),
-                "{seconds}"
-            );
+            assert_eq!(of_float(seconds as f32), of_int(seconds), "{seconds}");
+            assert_eq!(of_float(-seconds as f32), of_int(-seconds), "{seconds}");
         }
         // 254 016 000 000 is 2^13 times 31 007 812.5.
         let tie = 2f32.powi(-13);
@@ -225,10 +220,11 @@ mod tests {
         assert_eq!(of_float(f32::MAX), i64::MAX);
         assert_eq!(of_float(-f32::MAX), i64::MIN);
         assert_eq!(of_float(f32::MIN_POSITIVE), 0);
-        assert_eq!(of_int(i32::MAX), None);
+        assert_eq!(of_int(i32::MAX), i64::MAX);
+        assert_eq!(of_int(i32::MIN), i64::MIN);
     }
 
-    /// TIME-12 and TIME-13: from 0 to below 1, the same a whole number of periods later.
+    /// TIME-12, TIME-13 and TIME-20: from 0 to below 1, the same a whole number of periods later.
     #[test]
     fn a_share_lies_below_one() {
         for period in [1, 3, 1000, i64::MAX] {
@@ -237,11 +233,11 @@ mod tests {
                 for later in [-3, 1, 1 << 40] {
                     assert_eq!(share(time + later * i128::from(period), period), here);
                 }
-                assert!(here.is_none_or(|share| (0.0..1.0).contains(&share)));
+                assert!((0.0..1.0).contains(&here));
             }
         }
-        assert_eq!(share(5, 0), Some(0.0));
-        assert_eq!(share(5, -1), Some(0.0));
-        assert_eq!(share(-1, i64::MAX), None);
+        assert_eq!(share(5, 0), 0.0);
+        assert_eq!(share(5, -1), 0.0);
+        assert_eq!(share(-1, i64::MAX), 1f32.next_down());
     }
 }

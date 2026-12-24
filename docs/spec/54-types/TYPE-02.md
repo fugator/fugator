@@ -51,3 +51,42 @@ Ohne die Zeile `g` ist `n` ein `Int`, und `h` ist 1:
       h (/ n 2)]
   h)
 ```
+
+Auch was ein `for-each` über eine leere Liste gibt, sagt erst der Gebrauch:
+
+```fuga clean value=[true]
+(let [ys (for-each [x []] x)]
+  (append ys [true]))
+```
+
+```fuga clean value=[1]
+(let [xs []
+      ys (for-each [x xs] x)]
+  (append ys [1]))
+```
+
+In welcher Reihenfolge die Namen stehen, ist dafür gleich. Was `d` ist, sagt hier der Aufruf, der erst hinter allen vier `fn` steht, und jedes von ihnen braucht dafür das nächste:
+
+```fuga clean value=0.5
+(defrecord Punkt (x Float))
+(defrecord Rand (von Punkt))
+(defrecord Bild (rand Rand))
+(defrecord Szene (bild Bild))
+(let [x (fn [d] d.x)
+      von (fn [c] c.von)
+      rand (fn [b] b.rand)
+      bild (fn [a] a.bild)]
+  (x (von (rand (bild (Szene :bild (Bild :rand (Rand :von (Punkt :x 0.5)))))))))
+```
+
+```fuga finding=E-TYP-11@5
+(defrecord Punkt (x Float))
+(defrecord Rand (von Punkt))
+(defrecord Bild (rand Rand))
+(defrecord Szene (bild Bild))
+(let [y (fn [d] d.y)
+      von (fn [c] c.von)
+      rand (fn [b] b.rand)
+      bild (fn [a] a.bild)]
+  (y (von (rand (bild (Szene :bild (Bild :rand (Rand :von (Punkt :x 0.5)))))))))
+```

@@ -8,6 +8,9 @@ use crate::read::{Bracket, Item, Tree};
 /// The box of the model at a form of which no rule names the arguments (`20-expressions`).
 pub(crate) const SIGNATURES: &str = "signatures";
 
+/// The targets that the show brings (EFFECT-07, PORT-13).
+pub(crate) const BUILT_IN: [&str; 2] = ["show", "system"];
+
 /// What the target of a `send` or a `Save` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Goal {

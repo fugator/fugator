@@ -22,8 +22,19 @@ impl Walk<'_, '_, '_> {
             return false;
         }
         let value = self.computed((instance, value)).data.clone();
+        let now = self.branches_of(instance, &value, branches, active);
+        // Each branch is a context for `(entered?)`, whatever its pattern catches (ENTER-16); without state
+        // none reads it.
+        if !self.frames[&instance].is_stateless() {
+            for &branch in branches {
+                let taking = now.iter().find(|(of, _)| *of == branch);
+                let taking =
+                    taking.map_or_else(|| vec![false; active.len()], |(_, lanes)| lanes.clone());
+                self.enter_a_branch((instance, branch), &taking, active);
+            }
+        }
         let mut taken = self.taken.remove(&at).unwrap_or_default();
-        for (branch, lanes) in self.branches_of(instance, &value, branches, active) {
+        for (branch, lanes) in now {
             match taken.iter_mut().find(|(of, _)| *of == branch) {
                 Some((_, taking)) => add(taking, &lanes),
                 None => taken.push((branch, lanes)),

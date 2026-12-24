@@ -53,22 +53,20 @@ def with_collection(typ, t, met=()):
     return typ.name in ('List', 'Map') or any(with_collection(part, t, (*met, typ)) for part in parts)
 
 
-def compared_inside(whole, node, t):
-    """Notes each place that compares a value that holds a list or a map; what it gives, the others in EQUALITY say."""
-    if whole.name not in ('List', 'Map') and with_collection(whole, t):
-        t.facts.note('compared-inside', node)
-
-
-EQUALITY.insert(0, compared_inside)
 EQUALITY.append(collection_equality)
 
 
 @rule('DATA-38')
 def compared_on_the_gpu(facts):
-    """Whether a GPU body may compare such a value, no decided text says (NR-123)."""
-    bodies = gpu_bodies(facts)
-    for node in facts.notes.get('compared-inside', []):
-        if reported(node, bodies):
+    """Whether a GPU body may compare a value that holds a list or a map, no decided text says (NR-123); of a list or a
+    map itself, its elements are asked."""
+    t = typing(facts)
+
+    def holds(typ):
+        typ = resolved(typ)
+        return holds(typ.args[-1]) if getattr(typ, 'name', '') in ('List', 'Map') else with_collection(typ, t)
+    for interface, node, lines in asked_there(holds, facts):
+        if interface == 'Eq' and lines:
             leave_open(facts, 'NR-123', f'der Vergleich in Zeile {node.line}')
     return []
 ```

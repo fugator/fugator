@@ -169,3 +169,56 @@ fn a_reader_in_an_operator_has_its_own_start() {
     assert_eq!(program("(r 5)", "(r 6)"), written);
     assert_eq!(program("(r 5)", "(port a n :init 6)"), written);
 }
+
+/// PORT-17: a value with parts goes through a port whole, so it reads as if each part had gone through a
+/// port of its own; and PORT-03, PORT-05: `:all` reads of it what a port of events carries.
+#[test]
+fn a_value_with_parts_goes_through_whole() {
+    for (of, whole) in [
+        ("P", "(P :x X :ys YS)"),
+        ("E", "(B X YS)"),
+        ("(List Int)", "[X (count YS) 3]"),
+        ("(List (List Int))", "[YS [X] []]"),
+        ("(List P)", "[(P :x 1 :ys YS) (P :x X :ys [])]"),
+    ] {
+        let with = |x: &str, ys: &str| whole.replace("YS", ys).replace('X', x);
+        let (start, sent) = (with("7", "[7]"), with("c", "[c 1]"));
+        let read = |main: &str| {
+            ticks(&format!(
+                "(defrecord P (x Int) (ys (List Int)))
+(defenum E (A) (B Int (List Int)))
+(defisland a :tick 60 :out [(x Int :init 7) (ys (List Int) :init [7])
+                            (w {of} :init {start}) (e (Events {of}))]
+  (let [c (+ (prev c 0) 1)]
+    (when (= (mod c 2) 0)
+      (do (send c -> x) (send [c 1] -> ys) (send {sent} -> w) (send {sent} -> e)))))
+{main}"
+            ))
+        };
+        // Alone on the top level a form with a capital head would be a declaration (TICK-05).
+        let parts = format!("(do {})", with("(port a x)", "(port a ys)"));
+        assert_eq!(read("(port a w)"), read(&parts), "{whole}");
+        assert_eq!(
+            read("(for-each [w (port a w :read :all)] w)"),
+            read("(for-each [w (port a e)] w)"),
+            "{whole}"
+        );
+    }
+}
+
+/// ADR-0053 sentence 5: a run keeps many small messages, and stops before large ones fill the memory.
+#[test]
+fn large_messages_have_a_limit() {
+    let answer = |length: usize| {
+        let text = format!(
+            "(defisland a :tick 480 :out [(o (List Int) :init [])] (send (range {length}) -> o))
+(count (port a o))"
+        );
+        run(&Program::new(&text), &Recording::ticks(3))
+    };
+    assert!(matches!(answer(1000), Outcome::Values { .. }));
+    let Outcome::Stop { reason, .. } = answer(600_000) else {
+        panic!("eight of them come in a tick of main");
+    };
+    assert_eq!(reason, "more messages than the engine keeps");
+}
