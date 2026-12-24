@@ -1,0 +1,458 @@
+//! `draw` and `draw-strokes` (`77-draw`) in a tick. A drawing asks its slots one after the other, each for many
+//! values at once: in what order it draws (DRAW-27), then what it draws (`triangles.rs`, `strokes.rs`), and in the
+//! end, band by band of the target (`target.rs`), what is in the pixels that the shapes cover. The numbers in
+//! between come from `crate::draw`.
+
+use super::cells::Key;
+use super::kernel::NO_KERNEL;
+use super::lifted::one_of;
+use super::raster::AT_ONCE;
+use super::strokes::{self, Strokes};
+use super::target::{Painting, Target};
+use super::triangles::{self, Triangles};
+use super::{Task, Walk};
+use crate::check::NON_FINITE;
+use crate::column::{Column, Data, Piece};
+use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
+use crate::scope::{Drawing, Says};
+
+/// After how many hits their values are computed and mixed, before the next shape.
+const HITS: usize = 1 << 16;
+
+/// How many steps count for each element that a drawing makes.
+const STEPS_OF_AN_ELEMENT: usize = 16;
+
+/// What the drawings at one place give, one lane after the other.
+#[derive(Default)]
+pub(super) struct Drawings {
+    given: Vec<Option<Data>>,
+    current: Option<Current>,
+}
+
+/// A drawing that is on its way.
+struct Current {
+    lane: usize,
+    target: Target,
+    rays: Rays,
+    steps: Watched,
+    scene: Scene,
+    /// How many slots have answered.
+    slots: usize,
+    /// The slot that computes.
+    call: Option<Call>,
+    shapes: Vec<Shape>,
+    painting: Option<Painting>,
+    /// How many of the elements of the tick it holds, and how many of these until all its shapes are drawn.
+    elements: usize,
+    lasting: usize,
+}
+
+enum Scene {
+    Mesh(Triangles),
+    Strokes(Strokes),
+}
+
+/// A call of a slot for many values, in parts.
+struct Call {
+    given: Vec<Data>,
+    lanes: usize,
+    done: usize,
+    /// How many of them compute now.
+    now: usize,
+    parts: Vec<Data>,
+}
+
+/// What a slot has given so far.
+enum Answer {
+    Waits(Call),
+    Is(Data),
+}
+
+/// The order of these numbers from the least on, equal ones as they come (DRAW-27).
+pub(super) fn ascending(numbers: &Data) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..numbers.len()).collect();
+    match numbers {
+        Data::Int(of) => order.sort_by_key(|&lane| of[lane]),
+        Data::Float(of) => order.sort_by(|&a, &b| {
+            let order = of[a].partial_cmp(&of[b]);
+            order.expect("the engine stops where a slot gives no number")
+        }),
+        _ => unreachable!("the checker gives an order numbers"),
+    }
+    order
+}
+
+impl Scene {
+    fn slots(&self) -> &'static [Says] {
+        match self {
+            Scene::Mesh(_) => &triangles::SLOTS,
+            Scene::Strokes(_) => &strokes::SLOTS,
+        }
+    }
+
+    /// How many plain values arise before this slot computes and of what it gives, beside that itself.
+    fn makes(&self, says: Says) -> usize {
+        match self {
+            Scene::Mesh(of) => of.makes(says),
+            Scene::Strokes(of) => of.makes(says),
+        }
+    }
+
+    /// How many plain values `:fragment` gets for each hit.
+    fn of_a_hit(&self) -> usize {
+        match self {
+            Scene::Mesh(of) => of.of_a_hit(),
+            Scene::Strokes(of) => of.of_a_hit(),
+        }
+    }
+}
+
+impl Current {
+    /// What a slot gets.
+    fn asks(&self, says: Says) -> Call {
+        let (given, lanes) = match (&self.scene, &self.painting) {
+            (Scene::Mesh(of), Some(painting)) => {
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                (given, painting.band.hits.len())
+            }
+            (Scene::Strokes(of), Some(painting)) => {
+                let given = of.fragments(&painting.band, &self.shapes, &self.rays, &self.steps);
+                (given, painting.band.hits.len())
+            }
+            (Scene::Mesh(of), None) => of.asks(says),
+            (Scene::Strokes(of), None) => of.asks(says, &self.steps),
+        };
+        Call {
+            given,
+            lanes,
+            done: 0,
+            now: 0,
+            parts: Vec::new(),
+        }
+    }
+
+    /// Mixes the values of the hits; whether the whole target is painted then.
+    fn painted(&mut self, values: Option<Data>) -> Result<bool, &'static str> {
+        let mut painting = self.painting.take().expect("it paints");
+        if !painting.band.hits.is_empty() {
+            let (band, shapes, rays, steps) =
+                (&painting.band, &self.shapes, &self.rays, &self.steps);
+            let values = values.unwrap_or_else(|| match &self.scene {
+                Scene::Mesh(of) => {
+                    Triangles::without_a_slot(&of.fragments(band, shapes, rays, steps))
+                }
+                Scene::Strokes(_) => Strokes::without_a_slot(band, shapes, rays, steps),
+            });
+            let hits = std::mem::take(&mut painting.band.hits);
+            self.target.mix(&mut painting, &hits, &values, steps);
+        }
+        if painting.shapes < self.shapes.len() {
+            self.painting = Some(painting);
+            return Ok(false);
+        }
+        let next = painting.band.rows.end;
+        self.target.take(painting, &self.steps)?;
+        self.painting = self.target.paint_from(next);
+        Ok(self.painting.is_none())
+    }
+}
+
+impl<'t> Walk<'t, '_, '_> {
+    /// Goes on with a drawing: once its arguments are computed, it computes what its slots give and draws. Whether
+    /// all of these lanes are drawn.
+    pub(super) fn begin_draw(
+        &mut self,
+        at: Key,
+        drawing: &'t Drawing,
+        active: &[bool],
+    ) -> Result<bool, &'static str> {
+        let (instance, _) = at;
+        let mut drawings = match self.drawn.remove(&at) {
+            Some(drawings) => drawings,
+            None if drawing
+                .parts()
+                .iter()
+                .any(|&part| !self.has((instance, part), active)) =>
+            {
+                return Ok(false);
+            }
+            // What computes on the device would stand still behind the CPU.
+            None if self.turn.device.is_some() => return Err(NO_KERNEL),
+            None => Drawings::default(),
+        };
+        drawings.given.resize(active.len(), None);
+        loop {
+            if let Some(mut current) = drawings.current.take() {
+                let is_done = self.draw_on(at, drawing, &mut current)?;
+                if !is_done {
+                    drawings.current = Some(current);
+                    self.drawn.insert(at, drawings);
+                    return Ok(false);
+                }
+                self.elements -= current.elements;
+                drawings.given[current.lane] = Some(current.target.done());
+            }
+            let mut lanes = active.iter().zip(&drawings.given);
+            let Some(lane) = lanes.position(|(&a, given)| a && given.is_none()) else {
+                self.drawn.insert(at, drawings);
+                return Ok(true);
+            };
+            drawings.current = Some(self.drawing_in(at, drawing, lane)?);
+        }
+    }
+
+    /// The drawing of this lane before its first slot computes.
+    fn drawing_in(
+        &mut self,
+        at: Key,
+        drawing: &Drawing,
+        lane: usize,
+    ) -> Result<Current, &'static str> {
+        let (instance, _) = at;
+        let target = self.target(at, drawing, lane)?;
+        let steps = Watched::default();
+        let view = match drawing.option(Says::Camera) {
+            Some(camera) => View::of(&self.camera_in((instance, camera), lane), &steps),
+            None => Some(View::CANVAS),
+        };
+        let of = (instance, drawing.args[0]);
+        let mut held = target.probes();
+        let mut part = |of: &Data, begin: usize, count: usize| {
+            held = held.saturating_add(count.saturating_mul(of.size()));
+            of.part(begin..begin + count)
+        };
+        let scene = match drawing.over_strokes {
+            true => {
+                self.no_events(of)?;
+                let elements = self.elements_in(of);
+                let (elements, begin, count) = elements.piece(lane);
+                Scene::Strokes(Strokes::new(part(elements, begin, count), count))
+            }
+            false => {
+                let (vertices, begin, of_each) = self.computed(of).data.vertices().piece(lane);
+                let vertices = part(vertices, begin, of_each);
+                let (instances, count) = self.instances(drawing, instance, lane, part)?;
+                Scene::Mesh(Triangles::new(instances, count, vertices, of_each))
+            }
+        };
+        let elements = self.room_for(held)?;
+        let mut current = Current {
+            lane,
+            // Without a view nothing is drawn, and no slot computes (CAM-09).
+            rays: target.rays(view.unwrap_or(View::CANVAS), &steps),
+            target,
+            steps,
+            scene,
+            slots: 0,
+            call: None,
+            shapes: Vec::new(),
+            painting: None,
+            elements,
+            lasting: 0,
+        };
+        if view.is_none() {
+            current.painting = current.target.paint_from(0);
+            current.slots = current.scene.slots().len();
+            while !current.painted(None)? {}
+        }
+        Ok(current)
+    }
+
+    /// The instances of `draw` in the order of their collection (DRAW-26 to DRAW-29), and how many they are.
+    fn instances(
+        &self,
+        drawing: &Drawing,
+        instance: usize,
+        lane: usize,
+        mut part: impl FnMut(&Data, usize, usize) -> Data,
+    ) -> Result<(Data, usize), &'static str> {
+        let Some(instances) = drawing.option(Says::Instances) else {
+            return Ok((Data::Unit(vec![()]), 1));
+        };
+        let at = (instance, instances);
+        if let Data::Raster(rasters) = &self.computed(at).data {
+            let texels = rasters[lane].texels();
+            return Ok((part(texels, 0, texels.len()), texels.len()));
+        }
+        self.no_events(at)?;
+        let lists = self.elements_in(at);
+        let (instances, begin, count) = lists.piece(lane);
+        Ok((part(instances, begin, count), count))
+    }
+
+    fn camera_in(&self, camera: Key, lane: usize) -> Camera {
+        let camera = &self.computed(camera).data;
+        let number = |of: &Data| match of {
+            Data::Float(of) => of[lane],
+            _ => unreachable!("the checker gives a camera its numbers"),
+        };
+        let field = |name| camera.field(name).expect("a camera has it (CAM-03)");
+        let place = |name| -> V3 {
+            let components = field(name).fields();
+            std::array::from_fn(|n| number(&components[n]))
+        };
+        Camera {
+            eye: place("eye"),
+            target: place("target"),
+            up: place("up"),
+            fov: number(field("fov")),
+            near: number(field("near")),
+            far: number(field("far")),
+        }
+    }
+
+    /// Goes on with a drawing until a slot must compute, or until it is done, and says so.
+    fn draw_on(
+        &mut self,
+        at: Key,
+        drawing: &Drawing,
+        current: &mut Current,
+    ) -> Result<bool, &'static str> {
+        while let Some(&says) = current.scene.slots().get(current.slots) {
+            let call = current.call.take();
+            match (says, &call) {
+                (_, Some(_)) => {}
+                (Says::Fragment, None) => self.shapes_cover(current)?,
+                (_, None) => self.hold(current, current.scene.makes(says))?,
+            }
+            let answer = match drawing.option(says) {
+                None => None,
+                Some(slot) => {
+                    let call = call.unwrap_or_else(|| current.asks(says));
+                    if !current.steps.sound() {
+                        return Err(NON_FINITE);
+                    }
+                    match self.go_on((at, slot), says, current, call)? {
+                        Answer::Is(values) => Some(values),
+                        Answer::Waits(call) => {
+                            current.call = Some(call);
+                            return Ok(false);
+                        }
+                    }
+                }
+            };
+            let is_over = match (&mut current.scene, says) {
+                (_, Says::Fragment) => {
+                    // What the texels of these hits had is gone with them.
+                    self.elements -= current.elements - current.lasting;
+                    current.elements = current.lasting;
+                    current.painted(answer)?
+                }
+                (Scene::Mesh(of), _) => {
+                    of.answered(says, answer);
+                    true
+                }
+                (Scene::Strokes(of), _) => {
+                    of.answered(says, answer, &current.steps)?;
+                    true
+                }
+            };
+            current.slots += usize::from(is_over);
+        }
+        match current.steps.sound() {
+            true => Ok(true),
+            false => Err(NON_FINITE),
+        }
+    }
+
+    /// Counts what a drawing makes and holds while it goes on, before it makes it.
+    fn hold(&mut self, current: &mut Current, elements: usize) -> Result<(), &'static str> {
+        current.elements += self.room_for(elements)?;
+        Ok(())
+    }
+
+    fn room_for(&mut self, elements: usize) -> Result<usize, &'static str> {
+        self.more_steps(elements.saturating_mul(STEPS_OF_AN_ELEMENT))?;
+        self.more_elements(elements)?;
+        Ok(elements)
+    }
+
+    /// Lets the next shapes cover the band.
+    fn shapes_cover(&mut self, current: &mut Current) -> Result<(), &'static str> {
+        if current.painting.is_none() {
+            self.hold(current, current.scene.makes(Says::Fragment))?;
+            current.lasting = current.elements;
+            current.shapes = match &mut current.scene {
+                Scene::Mesh(of) => of.shapes(&current.rays, &current.steps),
+                Scene::Strokes(of) => of.shapes(&current.rays),
+            };
+            current.painting = current.target.paint_from(0);
+        }
+        // Until enough texels wait for their values.
+        let Some(painting) = &mut current.painting else {
+            return Ok(());
+        };
+        while painting.shapes < current.shapes.len() && painting.band.hits.len() < HITS {
+            let shape = &current.shapes[painting.shapes];
+            self.more_steps(painting.band.work(&current.rays, shape))?;
+            painting
+                .band
+                .cover(&current.rays, painting.shapes as u32, shape, &current.steps);
+            painting.shapes += 1;
+        }
+        let hits = painting.band.hits.iter();
+        let work = hits.map(|hit| current.shapes[hit.shape as usize].work_of_a_hit(hit.part));
+        self.more_steps(work.fold(0, usize::saturating_add))?;
+        let hits = painting.band.hits.len();
+        self.hold(current, hits.saturating_mul(current.scene.of_a_hit()))
+    }
+
+    /// Takes over what a slot has given in the lanes that it computed, and lets it compute the next ones.
+    fn go_on(
+        &mut self,
+        (at, slot): (Key, usize),
+        says: Says,
+        current: &mut Current,
+        mut call: Call,
+    ) -> Result<Answer, &'static str> {
+        if call.now > 0 {
+            let part = self.applied(at, &vec![true; call.now]).data;
+            self.elements -= self.leave(at);
+            self.more_steps(part.text())?;
+            self.hold(current, part.size().saturating_mul(call.now))?;
+            call.parts.push(part);
+            call.done += call.now;
+        }
+        call.now = AT_ONCE.min(call.lanes - call.done);
+        if call.now == 0 {
+            return Ok(Answer::Is(one_of(call.parts)));
+        }
+        let Data::Function(functions) = &self.computed((at.0, slot)).data else {
+            unreachable!("the checker gives a slot its function")
+        };
+        let functions = vec![functions[current.lane]; call.now];
+        let active = vec![true; call.now];
+        let texels = call.done..call.done + call.now;
+        let given = call
+            .given
+            .iter()
+            .map(|of| Column::new(of.part(texels.clone()), active.clone()));
+        self.apply(at, &functions, given.collect(), &active)?;
+        if says.is_on_the_gpu() {
+            self.calls_on_the_gpu(at);
+        }
+        Ok(Answer::Waits(call))
+    }
+
+    /// What a drawing needs: what a slot computes now, or its arguments and options.
+    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &[bool]) -> Vec<Task> {
+        let current = self
+            .drawn
+            .get(&at)
+            .and_then(|drawings| drawings.current.as_ref());
+        match current.and_then(|current| current.call.as_ref()) {
+            Some(call) => self.needs_of_the_applied(at, &vec![true; call.now]),
+            None => Task::each(at.0, drawing.parts(), active),
+        }
+    }
+
+    pub(super) fn compute_draw(&self, at: Key, active: Vec<bool>) -> Column {
+        let given = &self.drawn[&at].given;
+        // A lane that does not draw takes over a value of no meaning.
+        let some = given.iter().flatten().next().expect("a lane draws");
+        let pieces = given
+            .iter()
+            .map(|given| (given.as_ref().unwrap_or(some), 0, 1));
+        Column::new(Data::joined(&pieces.collect::<Vec<Piece<'_>>>()), active)
+    }
+}

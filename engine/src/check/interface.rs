@@ -42,16 +42,23 @@ impl Checker<'_, '_> {
                     false => self.scoped.has_equality(&of),
                 }
             }
-            Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
-            Some(Name::Unit | Name::Events | Name::Retained | Name::Size(_) | Name::Place(_)) => {
-                Equality::Lacks
-            }
+            Some(Name::List | Name::Pool | Name::Geometry(_)) => Equality::OfTheLibrary,
+            Some(
+                Name::Unit
+                | Name::Events
+                | Name::Retained
+                | Name::Camera
+                | Name::StrokePoint
+                | Name::Layers(_)
+                | Name::Size(_)
+                | Name::Place(_),
+            ) => Equality::Lacks,
             _ => Equality::Has,
         };
         match has {
             Equality::Has | Equality::Unknown => {}
             Equality::OfTheLibrary => self.leave_open(LIBRARY),
-            Equality::Lacks => self.report("E-TYP-12", line),
+            Equality::Lacks => self.unfit(of, "E-TYP-12", line),
         }
     }
 
@@ -99,7 +106,7 @@ impl Checker<'_, '_> {
             Some(texel) if !self.types.has_sides(of) && self.has_an_instance(interface, texel) => {
                 self.sides.push((node, "E-TYP-12"));
             }
-            _ => self.report("E-TYP-12", self.line(node)),
+            _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
     }
 

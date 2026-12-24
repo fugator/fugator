@@ -46,6 +46,17 @@ pub(super) fn over_all(head: Head, args: &[&Data], lanes: usize) -> Data {
             channels.push(Data::clone(a));
             (Vector::COLOR, channels)
         }
+        // DRAW-05: what lies above, and of what lies below as much as shows through, each step rounded.
+        (Head::Over, [below, above]) => {
+            let (below, above) = (below.fields(), above.fields());
+            let opaque = Data::Float(vec![1.0; lanes]);
+            let through = over(Op::Subtract, &opaque, &above[above.len() - 1]);
+            let mixed = below
+                .iter()
+                .zip(above)
+                .map(|(below, above)| over(Op::Add, above, &over(Op::Multiply, below, &through)));
+            (Vector::COLOR, mixed.collect())
+        }
         _ => unreachable!("the checker gives each of these names its arguments"),
     };
     Data::record(&of.names(), components, lanes)
@@ -146,6 +157,18 @@ impl Builder<'_, '_, '_, '_> {
                 let mut channels = args.to_vec();
                 for channel in &mut channels[..3] {
                     *channel = self.operator(Op::Multiply, &[channel.clone(), a.clone()])?;
+                }
+                self.record(Vector::COLOR.names(), channels)
+            }
+            (Head::Over, [below, above]) => {
+                let (below, above) = (parts(below), parts(above));
+                let opaque = self.value(Step::Literal(Scalar::Float(1.0)))?;
+                let through =
+                    self.operator(Op::Subtract, &[opaque, above[above.len() - 1].clone()])?;
+                let mut channels = Vec::new();
+                for (below, above) in below.iter().zip(above) {
+                    let shows = self.operator(Op::Multiply, &[below.clone(), through.clone()])?;
+                    channels.push(self.operator(Op::Add, &[above.clone(), shows])?);
                 }
                 self.record(Vector::COLOR.names(), channels)
             }

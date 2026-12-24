@@ -24,7 +24,8 @@ dot length distance normalize rgb rgba`, and `cross` of `79-poses`), `let`,
 and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
-(`62-effects`), of rasters what is said below (`67-rasters`), Controls, triggers and the script of a
+(`62-effects`), of rasters what is said below (`67-rasters`), the camera, curves, meshes and drawing
+(`76-camera`, `77-draw`), Controls, triggers and the script of a
 block (`72-sources`), time (`74-time`), ids, `hash`, `random`, `random2` and `random3`
 (`75-identity`), transitions
 (`63-transitions`), stored state (`65-stored`), several modules (`70-modules`) and several versions
@@ -34,7 +35,8 @@ has no value (TICK-04). It computes a binding only where the value of `main`, a 
 needs it (INCR-01), once in the tick.
 It computes in columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, and
 the body of a `for-each` has a lane for each element, what computes a raster one for each texel. The
-warnings at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet,
+warnings at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, CAM-09, DRAW-11,
+DRAW-20) it does not give yet,
 and the model does not show them either.
 
 What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). A vector
@@ -192,6 +194,25 @@ that an aggregate over a pool on the GPU gives, for both are values on the GPU t
 over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
 nobody goes over its texels afterwards.
 
+`draw` and `draw-strokes` compute on the CPU what a picture shows (`77-draw`): the triangles of a mesh,
+once for each instance, and the tubes around curves, seen by a camera (`76-camera`), each texel with its
+sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step over `Float` is the one that the rules
+write, rounded for itself (`src/draw/steps.rs`). What is left out is only what cannot change a bit: the
+texels that a shape does not reach, found with bounds wide enough for every rounding, and the probes of a
+texel that lies wholly inside or outside a triangle. A target is painted in bands of rows, so that no more
+than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
+`:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
+each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
+which lists, records and cells hold like any other. What a drawing costs counts as steps of the engine, and
+what it holds on the way, such as the vertices of all instances and the points of all strokes, as elements,
+before it arises; so one that is too much stops for `more steps than the engine counts` or for `more elements
+than the engine counts`, with about a million points of strokes in one drawing. For `fault of the model`
+(#572) it stops where `:depth true` meets a target whose fields all have one probe for a texel, as the model
+gives no depths there (DRAW-47, DRAW-49), at an `id` of a type without equality, of which no rule says when two
+are the same, and where a type of the program is called `Camera` or `StrokePoint` and the one of the library
+stands beside it, which the model takes for the same. There is no window and no pen; what a program draws
+comes out as a value or as a picture in a file, below.
+
 `readback` brings a value on the GPU back to the CPU (GPU-51): it gives what the value was a tick ago,
 or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until there is one (GPU-53,
 GPU-59). The engine has each of them when its tick comes, so no deadline is missed (GPU-50). What a
@@ -248,7 +269,8 @@ between two ticks. `:init`, `append`, `filter` and the aggregates over a pool ar
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
 without one it computes:
 
-- for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
+- for `GPU body without a kernel` (#564) at `draw` and `draw-strokes`, which no kernel computes yet
+  (ADR-0119 sentence 3); at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in
   the body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element
   of a pool keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the
@@ -452,6 +474,9 @@ Every other program it stops at. In this order:
      says either whether one of them and a value of the CPU have one type, as at the cell of
      `(prev s 0.0)` or in a `fold` from `0` over what `texel` gives, nor what the parameter of a `fn`
      is that only its call shows to be a raster, as in `(iterate g 2 (fn [t i] (* t t)))`;
+   - `NR-150`, `NR-151`, `NR-152` and `NR-195`, questions about drawing at which the model is not determined
+     either: a `:depth` or a `:blend` that only the run knows, the record of rasters that `draw` gives taken
+     for a raster, and a method that builds a curve or a mesh over a type variable;
    - `library`: a name of the library that the engine lacks and that meets a raster or a value on the GPU
      (`73-library`, #326);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, and the bit of a
@@ -476,7 +501,8 @@ Every other program it stops at. In this order:
    first one in reading order, if it does not stop for one of the reasons that follow.
    Every other one is computed. It stops for `larger sizes than the engine counts` at a `(rel k)`
    with a side beyond what 32 bits hold, at a raster of more than 33 554 432 texels, and where the
-   rasters of one tick have more than 134 217 728 texels together. Each step of a delegate counts
+   rasters of one tick have more than 134 217 728 texels together, where one with more than the four
+   numbers of a colour counts for as many as they fill. Each step of a delegate counts
    for each texel, so a large raster with a long delegate can stop for `more steps than the engine
    counts`. It stops where the program is not determined: for `non-finite`
    at a number that is infinity or NaN, or at a literal with a point that rounds to infinity
@@ -596,6 +622,8 @@ src/compute/          one tick: a column for each expression, the instances of t
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
+src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
+                      they cover, how values mix there, and fit-curve
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/island.rs         the clocks of the islands
@@ -648,6 +676,7 @@ same name in all three:
 | `interface.rs` | interfaces, instances, `derive`, and what type variables stand for | x | x | |
 | `raster.rs` | `rel`, `vox`, `size-of`, `generate`, `select` and what computes on the GPU | x | x | x |
 | `reading.rs` | `texel`, `sample`, aggregates over a raster, and vectors | | x | x |
+| `draw.rs` | `camera`, `curve`, `mesh`, `fit-curve`, `draw`, `draw-strokes` | x | x | x |
 | `readback.rs` | `readback`, in `scope/state.rs` beside `prev` | | x | x |
 | `effect.rs` | `send`, `emit`, `output`, `(nothing)`, `when` | x | x | x |
 | `island.rs` | `defisland` and the words of its head | x | x | |
@@ -666,7 +695,9 @@ each element of a `for-each` (COLL-56), `scope/shown.rs` which size the text sho
 `check/on_the_gpu.rs` what is found in a GPU body, and `check/looped.rs` where a loop there gives a
 value on the GPU that has the type of its start value;
 `compute/instances.rs` holds the instances of the calls, `compute/cells.rs` the state between two ticks,
-and `compute/lifted.rs` computes what is lifted over rasters; `compute/kernel.rs` builds kernels, with
+and `compute/lifted.rs` computes what is lifted over rasters; beside `compute/draw.rs`, `compute/vertex.rs`
+makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what `src/draw/` covers of them, and
+`compute/target.rs` holds the raster that is painted; `compute/kernel.rs` builds kernels, with
 loops and lists in `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements
 of a pool and their state in `compute/pooled.rs` and what all texels share in `compute/same.rs`;
 `compute/held.rs` says what a node gives there, and
@@ -708,10 +739,11 @@ only the size stands there, as in `640x360[…]`. The same answer comes from `fu
   module.
 - `--size` is the size of reference of `main` (RASTER-16). Without it a program is computed as one of
   which nobody names a size.
-- A picture is a raster of `Float` with two axes, in greys; any other value is none. What a file holds of
+- A picture is a raster of `Float` or `Color` with two axes; any other value is none. What a file holds of
   it follows two sentences that are not on `main` yet: a picture output shows a `Float` `v` like
   `(rgb v v v)` (DEVICE-68, #398), and a file holds the colours that a picture output would show, so
-  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). The files are not compressed, as
+  that 0.5 stands in a PNG as 188 of 255 (N92 of the package #419). A `Float` gives a grey; a `Color` stands
+  there without its opacity, which lies beside it, so what is seen through stays so. The files are not compressed, as
   the engine has no crate for that (ADR-0059 sentence 2).
 
 ### With the GPU

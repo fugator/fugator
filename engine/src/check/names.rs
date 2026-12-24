@@ -102,6 +102,12 @@ impl<'a> Checker<'_, 'a> {
             },
             Some(Name::Defined(of)) => self.field_of_a_record(of, field),
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            Some(Name::Camera) => self.field_of_a_camera(field),
+            Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
+            Some(Name::Layers(_)) => {
+                let mut layers = self.types.layers(of).expect("they are some");
+                layers.find(|&(name, _)| name == field).map(|(_, of)| of)
+            }
             _ => None,
         };
         if let Some(typ) = typ {

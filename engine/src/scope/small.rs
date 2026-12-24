@@ -315,10 +315,13 @@ impl<'x, 'a> Small<'x, 'a> {
         role.is_over_a_collection()
             || matches!(role, Role::Generate { .. })
             || matches!(role, Role::Miscalled { .. })
-                && self
-                    .tree
-                    .head(id)
-                    .is_some_and(|head| head == "generate" || is_of_collections(head))
+                && self.tree.head(id).is_some_and(|head| {
+                    is_of_collections(head)
+                        || matches!(
+                            head,
+                            "generate" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+                        )
+                })
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.

@@ -85,7 +85,8 @@ impl Walk<'_, '_, '_> {
 pub(super) const MOST_TEXELS: usize = 1 << 25;
 
 /// How many texels the rasters of a tick have at most together: rasters computed for the texels of
-/// others are held at once.
+/// others are held at once. One with more than the four numbers of a colour counts for as many as they
+/// fill.
 pub(super) const MOST_IN_A_TICK: usize = 1 << 27;
 
 /// How many texels are computed at once. What a delegate computes on the way to them is gone before
@@ -162,7 +163,6 @@ impl<'t> Walk<'t, '_, '_> {
         self.cells.lifted.insert(at);
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
-        self.cells.lifted.insert(at);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
         self.generated.insert(at, generated);
@@ -194,7 +194,8 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<bool, &'static str> {
         if let Some(mut current) = generated.current.take() {
             let part = self.compute_called(at, vec![true; current.lanes]).data;
-            self.leave(at);
+            self.elements -= self.leave(at);
+            self.more_texels(part.size(), current.lanes)?;
             current.parts.push(part);
             current.done += current.lanes;
             generated.current = self.next_part(at, of, current, &mut generated.rasters)?;
@@ -367,6 +368,16 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
+    /// Counts what so many texels, each of so many plain values, hold beyond the four numbers of a colour.
+    pub(super) fn more_texels(&mut self, size: usize, texels: usize) -> Result<(), &'static str> {
+        let beyond = size.saturating_sub(2) / 4;
+        self.texels = self.texels.saturating_add(beyond.saturating_mul(texels));
+        match self.texels > MOST_IN_A_TICK {
+            true => Err(LARGE),
+            false => Ok(()),
+        }
+    }
+
     /// Whether the rasters of all lanes have room beside those before them, asked before the first
     /// of them is computed.
     fn enough_memory(&self, size: Key, active: &[bool]) -> Result<(), &'static str> {
@@ -477,8 +488,13 @@ impl<'t> Walk<'t, '_, '_> {
         let mut rasters = vec![Raster::none(); active.len()];
         for lane in (0..active.len()).filter(|&lane| active[lane]) {
             self.count(sizes[lane])?;
-            let lanes = vec![lane; sizes[lane].texels() as usize];
-            let texels = self.computed((instance, value)).data.pick(&lanes);
+            let texels = sizes[lane].texels() as usize;
+            let size = self.computed((instance, value)).data.size();
+            self.more_texels(size, texels)?;
+            let texels = self
+                .computed((instance, value))
+                .data
+                .pick(&vec![lane; texels]);
             rasters[lane] = Raster::held(sizes[lane], texels).ok_or(NON_FINITE)?;
         }
         Ok(Column::new(Data::Raster(rasters), active))

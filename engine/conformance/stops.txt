@@ -4,8 +4,6 @@ keyword as the value of a field #457
 type at a port #356
 tick-rate beyond binary32 #452
 library #326
-draw #327
-camera #327
 sequence #558
 anim #559
 fault of the model #471

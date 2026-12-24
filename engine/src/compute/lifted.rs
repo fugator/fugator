@@ -99,6 +99,7 @@ impl Walk<'_, '_, '_> {
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
+            self.more_texels(column.data.size(), part.len())?;
             parts.push(column.data);
         }
         Raster::held(size, one_of(parts)).ok_or(NON_FINITE)

@@ -12,7 +12,8 @@
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, with the vectors that are places in one.
+//! that get one, with the vectors that are places in one, and of drawing `camera`, `curve`, `mesh`,
+//! `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -42,8 +43,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
-        "camera" | "project" => "camera",
-        "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
         "Pen" => SOURCES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
@@ -51,10 +50,10 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
         | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
-        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
-        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
+        | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
+        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
+        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
+        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
         _ => UNKNOWN,
     }
 }
