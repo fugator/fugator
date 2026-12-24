@@ -46,5 +46,5 @@ def raster_loops_bounded(facts):
             yield Finding('E-SCHLEIFE-02', node.line, 'eine Schleife über Raster braucht eine Zahl im Text als Schrittzahl oder :max')
 
 
-TYPED.append(lambda trees: {(UNWRITTEN, node.path): True for node in raster_loops(facts_of(trees)) if any(is_blank(n) for n in loop_bounds(node))})
+TYPED.append(lambda trees: dict.fromkeys((UNWRITTEN, node.path) for node in raster_loops(facts_of(trees)) if any(is_blank(n) for n in loop_bounds(node))))
 ```

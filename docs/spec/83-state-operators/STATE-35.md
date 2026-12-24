@@ -43,9 +43,6 @@ Ohne Rate ist es ein Argument zu wenig:
 ## Modell
 
 ```python
-IN_TEXT['pulse-rate'] = (1,)
-
-
 @rule('STATE-35')
 def rate_in_text(facts):
     for node, hz in over(facts, 'pulse-rate'):
