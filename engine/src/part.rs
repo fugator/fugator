@@ -56,6 +56,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
         "camera" | "project" => "camera",
+        "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"

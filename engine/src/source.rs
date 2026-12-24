@@ -14,7 +14,7 @@ use crate::device::{Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::part::FAULT;
-use crate::port::{Entry, Post, TYPE_AT_A_PORT, to_input};
+use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
 use crate::session::Version;
@@ -172,6 +172,18 @@ pub(crate) struct Happens {
     value: Value,
 }
 
+impl Happens {
+    /// A device delivers this value at one of its outputs in this tick, as a line lets it that says so.
+    pub(crate) fn delivered(k: u64, device: usize, output: usize, value: Value) -> Happens {
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, Says::Delivers(output)),
+            value,
+        }
+    }
+}
+
 /// Why a run stops, and the line of the script that stops it, by its number among them, counted from 0, if
 /// it is known to be one of them.
 #[derive(Clone, Copy, Debug)]
@@ -278,6 +290,8 @@ pub(crate) struct Show {
     devices: Vec<Delivering>,
     /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
     sends: VecDeque<(u64, Sends)>,
+    /// How much may still come in for its next tick.
+    room: Load,
 }
 
 /// What `show` does with a line of a script in its tick.
@@ -380,6 +394,7 @@ impl Show {
             faders,
             devices,
             sends: VecDeque::new(),
+            room: Load::default(),
         })
     }
 
@@ -472,6 +487,11 @@ impl Show {
         Ok(())
     }
 
+    /// So much may come in for the next tick.
+    pub(crate) fn has_room(&mut self, room: Load) {
+        self.room = room;
+    }
+
     /// Lets one thing more happen in the next tick, in a run that goes on. What would stop the run in
     /// that tick, or as soon as something reads it, does not happen: the reason comes back, and the run
     /// is as it was.
@@ -481,8 +501,14 @@ impl Show {
         scoped: &Scoped,
         checked: &Checked,
     ) -> Result<(), &'static str> {
-        let Moves::Fader(control) = of.moves else {
-            return self.place(of, scoped, checked);
+        let control = match of.moves {
+            Moves::Fader(control) => control,
+            Moves::Device(_, Says::Gone | Says::Back) => return self.place(of, scoped, checked),
+            _ => {
+                // With what a device delivers goes a second message, that it did.
+                self.room.take_from(2, carried::size(&of.value) + 1)?;
+                return self.place(of, scoped, checked);
+            }
         };
         is_read_as(self.faders[control].output, &of.value, scoped, checked)?;
         let k = of.k;

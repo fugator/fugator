@@ -3,7 +3,7 @@
 
 use std::ops::ControlFlow;
 
-use super::{Session, Version};
+use super::{Running, Session, Version};
 use crate::device::{Declaration, Ports};
 use crate::dmx::Levels;
 use crate::island::Clock;
@@ -57,6 +57,11 @@ pub(crate) fn play<'v>(
     while let Some(incoming) = host.comes_in(k) {
         let end = Clock::SHOW.begins(k + 1);
         let mut take = |session: &mut Session, version: &Version<'_>| -> Vec<_> {
+            if !incoming.is_empty() {
+                let islands: Vec<_> = session.running.iter().map(Running::reads).collect();
+                let room = session.post.room(&version.scoped.outside, &islands);
+                session.show.has_room(room);
+            }
             let show = &mut session.show;
             let judged = incoming.iter().map(|of| takes(version, show, k, of));
             judged.collect()

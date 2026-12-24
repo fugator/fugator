@@ -13,7 +13,7 @@ use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
 use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
 use crate::project::Project;
-use crate::shown::{readable_value, shortened_value};
+use crate::shown::{readable_value, shortened_value, tame};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -400,6 +400,9 @@ const MESSAGE: usize = 200;
 /// The line that stands for [`Changed::Confirm`].
 pub const CONFIRM: &str = ";; confirm";
 
+/// The line that ends a performance, as the last of its ticks does: what a device waits for is said.
+pub const END: &str = ";; end";
+
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
 
@@ -447,10 +450,8 @@ impl Stage<'_, '_, '_> {
 }
 
 impl Stage<'_, '_, '_> {
-    fn tell_of_devices(&mut self, states: Vec<(String, State)>) {
-        for (name, state) in states {
-            let _ = self.tell(Told::Device { name, state });
-        }
+    fn tell_all(&mut self, all: Vec<Told>) {
+        let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
@@ -470,12 +471,13 @@ impl Stage<'_, '_, '_> {
         });
     }
 
-    /// The lines that have come in until this moment; none after a problem.
+    /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
         let mut lines = Vec::new();
         for _ in 0..LINES {
             match self.performance.lines.recv_timeout(left()) {
+                Ok(Ok(line)) if line.trim() == END => return None,
                 Ok(Ok(line)) => lines.push(Incoming::Line(line)),
                 Ok(Err(line)) => {
                     let reason = "no text in UTF-8".to_string();
@@ -499,8 +501,8 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
-        let states = self.network.opens(devices);
-        self.tell_of_devices(states);
+        let told = self.network.opens(devices);
+        self.tell_all(told);
         self.screen.is_of_a_version_before = true;
     }
 
@@ -511,8 +513,8 @@ impl Host for Stage<'_, '_, '_> {
             return None;
         }
         let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
-        let (from_devices, states) = self.network.comes_in();
-        self.tell_of_devices(states);
+        let (from_devices, told) = self.network.comes_in();
+        self.tell_all(told);
         incoming.extend(from_devices);
         Some(incoming)
     }
@@ -537,8 +539,8 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn shines(&mut self, lights: &[(&str, Levels)]) {
-        let states = self.network.shines(lights);
-        self.tell_of_devices(states);
+        let told = self.network.shines(lights);
+        self.tell_all(told);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -631,9 +633,10 @@ pub fn in_short(value: &Value) -> String {
     shortened_value(value, TEXELS)
 }
 
-/// The same as text for a person, who knows a Float by its shortest number.
+/// The same as text for a person, who knows a Float by its shortest number, and whose terminal a text that came
+/// from outside is to leave alone.
 pub fn as_text(value: &Value) -> String {
-    readable_value(value, TEXELS)
+    tame(&readable_value(value, TEXELS))
 }
 
 impl Answer {

@@ -129,3 +129,20 @@ fn shown(value: &Value, way: Way) -> String {
 pub fn shown_effect(effect: &Effect) -> String {
     format!("{}->{}", shown_value(&effect.value), effect.target)
 }
+
+/// A text without what a terminal takes for more than a character: an order, such as to clear the screen, or to go
+/// on in the other direction. Such a character stands there by its number.
+pub(crate) fn tame(text: &str) -> String {
+    let is_an_order = |c: char| {
+        c.is_control()
+            || matches!(c, '\u{61C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+    };
+    let mut tame = String::with_capacity(text.len());
+    for c in text.chars() {
+        match is_an_order(c) {
+            true => tame.extend(c.escape_unicode()),
+            false => tame.push(c),
+        }
+    }
+    tame
+}

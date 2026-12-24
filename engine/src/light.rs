@@ -113,3 +113,23 @@ fn levels(of: &Value) -> Vec<Option<u8>> {
     };
     parts.iter().map(level).collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{Lamp, VecDeque, levels};
+    use crate::Value;
+
+    /// DEVICE-99.
+    #[test]
+    fn a_channel_stays_at_a_number_that_is_not_finite() {
+        let given = [f32::NAN, f32::INFINITY, 0.0].map(Value::Float);
+        let mut lamp = Lamp {
+            stands: Box::new([7; 512]),
+            coming: VecDeque::from([(3, given.iter().flat_map(levels).collect())]),
+        };
+        lamp.goes_on(2);
+        assert_eq!(lamp.stands[..4], [7; 4]);
+        lamp.goes_on(3);
+        assert_eq!(lamp.stands[..4], [7, 7, 0, 0]);
+    }
+}

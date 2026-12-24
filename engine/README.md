@@ -748,7 +748,7 @@ goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is 
 ### A program that plays
 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
-someone ends it or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
+the line `;; end` comes in, or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
 are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
 a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger and `world
 cmd 7` for an input without `:from`.
@@ -787,16 +787,20 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - `OscIn` listens on its port on every network of the computer, for messages and bundles of OSC 1.0 over UDP.
   The messages of a bundle count in their order and all at the time at which it comes in (DEVICE-05); the
   engine does not wait for the time that it names. What has come in goes to the next tick of `show`, up to
-  1000 packets of a device.
+  1000 packets or 128 KB of a device; what comes faster than that is lost.
 - A message becomes the line of a script that delivers the same, such as `sensor abstand 1.5`, and is judged
   like one that is typed. So `--record` writes it down, and `run` gives the same evening again without the
-  sensor (ZS-10). A record or a case costs as much as such a line does, see above.
+  sensor (ZS-10).
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
-  so once for each address, up to 100 of them in each version. It says so, too, where no line can write the
-  value: it needs `vec2` or another name of the library that the program has given a meaning of its own, or
-  lies more than 64 values deep.
+  so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
+  the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
+  another name of the library that the program has given a meaning of its own, or lies more than 64 values deep.
+- No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
+  comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
-  second at least; when the program ends or no longer has the device, it says that no more comes. Without
+  second at least; when the program ends or no longer has the device, it says that no more comes. Broken off
+  with Ctrl-C it cannot, and a receiver finds out after 2.5 seconds; so a show ends with the line `;; end`.
+  Which universes it sends it does not announce (universe discovery). Without
   `:address` it goes to the multicast group of the universe, on the network that the system takes for that,
   with `:address "10.0.0.7"` to there alone. Nothing says yet how `:protocol` is written, so a device that has
   one stays closed. Art-Net the engine can write, but nothing asks for it.

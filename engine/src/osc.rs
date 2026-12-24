@@ -8,6 +8,8 @@
 
 use std::fmt;
 
+use crate::shown::tame;
+
 /// A message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -35,18 +37,12 @@ pub enum Argument {
 /// For people: the address, and behind it each argument, `?` for one that the engine does not read.
 impl fmt::Display for Message {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // What a terminal takes for more than a character is not to reach it from the network.
-        self.address
-            .chars()
-            .try_for_each(|c| match c.is_control() {
-                true => write!(f, "{}", c.escape_default()),
-                false => write!(f, "{c}"),
-            })?;
+        f.write_str(&tame(&self.address))?;
         self.arguments.iter().try_for_each(|of| match of {
             Argument::Whole(n) => write!(f, " {n}"),
             Argument::Single(x) => write!(f, " {x:?}"),
             Argument::Double(x) => write!(f, " {x:?}"),
-            Argument::Text(text) => write!(f, " {text:?}"),
+            Argument::Text(text) => write!(f, " {}", tame(&format!("{text:?}"))),
             Argument::Truth(is_true) => write!(f, " {is_true}"),
             Argument::Other => f.write_str(" ?"),
         })

@@ -8,7 +8,9 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
-use fugator::command::{Changed, Performance, Rehearsal, State, Told, in_short, perform, rehearse};
+use fugator::command::{
+    Changed, END, Performance, Rehearsal, State, Told, as_text, in_short, perform, rehearse,
+};
 use fugator::dmx::Levels;
 use fugator::osc::{Argument, Message};
 use fugator::play::{Change, Host, Incoming, New, Peripheral, play, script_line, swap_line};
@@ -392,6 +394,78 @@ fn a_device_that_goes_is_gone_in_the_recording() {
     assert_ne!(values(2), values(1));
 }
 
+/// Who sends more than the program can keep for a slow island loses messages, and the program goes on. So does one
+/// that sends more in a tick.
+#[test]
+fn no_sender_ends_the_run() {
+    let slow = "(OscIn s :port 9000 :out [(w String :init \"\") (e (Events Unit))])\n\
+                (defisland langsam :tick 1 :out [(n Int :init 0)] (send 1 -> n))\n\
+                (count (port s e))";
+    let long = message("/w", &[text(&"x".repeat(60_000))]);
+    for (ticks, each) in [(1..80, 2), (3..4, 200)] {
+        let mut incoming: Vec<_> = ticks
+            .flat_map(|k| std::iter::repeat_n((k, long.clone()), each))
+            .collect();
+        incoming.push((100, message("/e", &[])));
+        let host = played(slow, 60, incoming);
+        assert_eq!(host.ticks.len(), 60);
+        assert!(host.refused.iter().any(|of| of.1.contains("more messages")));
+        assert!(same(&host.ticks, &rehearsed(slow, &host)));
+    }
+}
+
+/// An entry with a type that the engine lacks: a message for it is no one that no entry takes.
+#[test]
+fn a_message_for_a_type_that_the_engine_lacks_is_refused() {
+    let of = "(OscIn s :port 9000 :out [(t (Events TouchPoint)) (x Float :init 0.5)])\n(ready? s)";
+    let arguments = [
+        Argument::Whole(1),
+        Argument::Single(0.5),
+        Argument::Single(0.5),
+    ];
+    let host = played(of, 3, vec![(1, message("/t", &arguments))]);
+    assert!(host.missed.is_empty() && host.taken.is_empty());
+    assert_eq!(host.refused.len(), 1);
+}
+
+/// DEVICE-55: an island and a device can take each other's place under one name, as the one that stands for a sensor
+/// at home and the sensor; what is new begins with its start value.
+#[test]
+fn a_device_takes_the_place_of_an_island() {
+    let island = "(defisland s :tick 60 :out [(x Float :init 0.0)] (send 1.0 -> x))\n(port s x)";
+    let device = "(OscIn s :port 9000 :out [(x Float :init 0.5)])\n(port s x)";
+    for [first, then] in [[island, device], [device, island]] {
+        let new = New {
+            text: then.to_string(),
+            confirm: true,
+        };
+        let host = changing(first, 6, Vec::new(), vec![(3, new)]);
+        let alone = played(then, 3, Vec::new());
+        assert!(same(&host.ticks[3..], &alone.ticks), "{then}");
+    }
+}
+
+/// What a sender writes reaches the terminal of who plays as characters alone.
+#[test]
+fn a_text_from_outside_gives_a_terminal_no_order() {
+    let hostile = "\u{1b}]0;x\u{7}\u{1b}[2J\u{202E}\u{9b}1m";
+    let message = Message {
+        address: format!("/{hostile}"),
+        arguments: vec![text(hostile)],
+    };
+    for shown in [
+        as_text(&Value::String(hostile.to_string())),
+        message.to_string(),
+    ] {
+        let mut chars = shown.chars();
+        assert!(
+            chars.all(|c| !c.is_control() && c != '\u{202E}'),
+            "{shown:?}"
+        );
+        assert!(shown.contains("[2J"));
+    }
+}
+
 /// DEVICE-40, DEVICE-54: over a swap the host has the same device where only its entries or its `:timeout` change,
 /// and one that it opens again keeps what it gave, too.
 #[test]
@@ -447,6 +521,116 @@ fn a_lamp_stands_at_what_was_given_to_it() {
         has_been_dark |= stand[511] == 0;
     }
     assert!(has_been_dark && stand[511] != 0);
+}
+
+/// The channels of a lamp for a value that a program gave it, by DEVICE-85 to DEVICE-87.
+fn channels(of: &Value) -> Vec<u8> {
+    let level = |x: f32| (f64::from(x.clamp(0.0, 1.0)) * 255.0).round_ties_even() as u8;
+    match of {
+        Value::Int(n) => vec![(*n).clamp(0, 255) as u8],
+        Value::Float(x) => vec![level(*x)],
+        Value::Vector(parts) => parts[..3].iter().flat_map(channels).collect(),
+        Value::List(each) => each.iter().flat_map(channels).collect(),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// DEVICE-83 to DEVICE-87: what each kind of lamp makes of a value, and a row of lamps of a list that is shorter or
+/// longer than the row.
+#[test]
+fn each_kind_of_lamp_stands_on_its_channels() {
+    let of = "(DmxOut licht :universe 1 :in [(f Float :at 2) (i Int :at 4) (c Color :at 6) \
+                (fs Float :at 20 :count 3) (is Int :at 30 :count 2) (cs Color :at 40 :count 3)])\n\
+              (let [n (+ (prev n -3) 1) x (+ (prev x -0.7) 0.13)]\n\
+                (output licht.f x)\n\
+                (output licht.i (* 77 n))\n\
+                (output licht.c (rgba x (- 1.0 x) (* 2.0 x) 0.5))\n\
+                (output licht.fs (for-each [i (range (* n 1))] x))\n\
+                (output licht.is (for-each [i (range (- 4 n))] (* 9 (+ i n))))\n\
+                (output licht.cs (for-each [i (range n)] (rgb x 0.25 (- 1.0 x)))))";
+    // Where each lamp begins, and how many channels it has.
+    let lamps = [
+        ("f", 2, 1),
+        ("i", 4, 1),
+        ("c", 6, 3),
+        ("fs", 20, 3),
+        ("is", 30, 2),
+        ("cs", 40, 9),
+    ];
+    let host = played(of, 10, Vec::new());
+    let (mut short, mut long) = (0, 0);
+    for (k, lights) in host.lights.iter().enumerate() {
+        let mut stand = [0; 512];
+        for effect in &host.ticks[k / 2].effects {
+            let name = effect.target.strip_prefix("licht.").unwrap();
+            let &(_, first, count) = lamps.iter().find(|of| of.0 == name).unwrap();
+            let given = channels(&effect.value);
+            short += usize::from(given.len() < count);
+            long += usize::from(given.len() > count);
+            for (channel, level) in (first..first + count).zip(given) {
+                stand[channel - 1] = level;
+            }
+        }
+        assert_eq!(lights, &[("licht".to_string(), stand)], "{k}");
+    }
+    assert!(short > 0 && long > 0);
+}
+
+/// PORT-45: what an island sends to an output with `:to` its lamp gets, as if the island gave it itself.
+#[test]
+fn a_lamp_gets_what_is_sent_to_it() {
+    let of = |out: &str, gives: &str| {
+        format!(
+            "(DmxOut licht :universe 1 :in [(a Float :at 1)])\n\
+             (defisland i :tick 40 :out [{out}] (let [n (+ (prev n 0.0) 0.03)] {gives}))\n1"
+        )
+    };
+    let sent = of("(o Float :init 0.0 :to licht.a)", "(send n -> o)");
+    let given = of("(o Float :init 0.0)", "(output licht.a n)");
+    let [sent, given] = [sent, given].map(|text| played(&text, 20, Vec::new()));
+    assert_eq!(sent.lights, given.lights);
+    assert_ne!(sent.lights[0], sent.lights[39]);
+}
+
+/// An island on the clock of the sound computes many ticks at once, before their time; the light of each waits for it.
+#[test]
+fn light_comes_at_the_time_of_its_tick() {
+    let of = "(DmxOut licht :universe 1 :in [(a Int :at 1)])\n\
+              (defisland i :tick 48000 :block 4096 :out [] \
+                (let [n (+ (prev n 0) 1)] (if (= n 10000) (output licht.a 5) (nothing))))\n1";
+    let host = played(of, 20, Vec::new());
+    // Of 48000 ticks in a second 400 begin with each one of `show`; the block of the 10000th begins with the 8193rd.
+    let is_lit = host.lights.iter().map(|lights| lights[0].1[0] != 0);
+    let expected = (0..host.lights.len()).map(|k| (k + 1) * 400 >= 10_000);
+    assert_eq!(is_lit.collect::<Vec<_>>(), expected.collect::<Vec<_>>());
+}
+
+/// DEVICE-63: a lamp stays where it is over a swap, also one that opens the device again.
+#[test]
+fn a_lamp_stays_over_a_swap() {
+    let of = |more: &str| {
+        format!(
+            "(DmxOut licht :universe 1 {more}:in [(a Int :at 1)])\n\
+             (let [n (+ (prev n 0) 1)] (if (= n 1) (output licht.a 99) (nothing)))"
+        )
+    };
+    let versions = [of(":address \"10.0.0.1\" "), of("")];
+    let versions = versions.into_iter().zip([2, 4]);
+    let versions = versions.map(|(text, after)| {
+        (
+            after,
+            New {
+                text,
+                confirm: false,
+            },
+        )
+    });
+    let host = changing(&of(""), 6, Vec::new(), versions.collect());
+    assert_eq!(host.opened.len(), 3);
+    for lights in &host.lights {
+        assert_eq!(lights, &host.lights[0]);
+    }
+    assert_ne!(host.lights[0][0].1, [0; 512]);
 }
 
 /// DEVICE-60: what a program computes does not depend on whether its lamps are there.
@@ -526,6 +710,28 @@ fn performed(
     told
 }
 
+/// The line `;; end` ends a program that plays as the last of its ticks does.
+#[test]
+fn a_line_ends_the_performance() {
+    let (send, lines) = channel();
+    let performance = Performance {
+        size: Size::Unknown,
+        ticks: None,
+        lines: &lines,
+        changes: None,
+    };
+    let mut ticks = 0;
+    let mut hear = |of: Told| {
+        ticks += usize::from(matches!(of, Told::Tick { .. }));
+        if ticks == 3 {
+            send.send(Ok(END.to_string())).unwrap();
+        }
+        Ok(())
+    };
+    perform(&project("1"), &performance, None, in_short, None, &mut hear).unwrap();
+    assert!((3..60).contains(&ticks));
+}
+
 /// A port on which nothing listens.
 fn free_port() -> u16 {
     let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
@@ -556,7 +762,7 @@ fn a_message_comes_in_over_the_network() {
     let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
     let send = |of: &Told| {
         if let Told::Tick { number: 3, .. } = of {
-            // The same address twice is told once, and what is no message at all is not.
+            // The same address twice is told once, and so is what is no message at all.
             for packet in [
                 &b"/a\0\0,f\0\0?\0\0\0"[..],
                 b"/b\0\0,\0\0\0",
@@ -571,7 +777,7 @@ fn a_message_comes_in_over_the_network() {
     assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
     assert_eq!(heard(&told).len(), 1, "{told:?}");
     let missed = told.iter().filter(|of| matches!(of, Told::Missed { .. }));
-    assert_eq!(missed.count(), 1);
+    assert_eq!(missed.count(), 2);
 }
 
 /// DEVICE-52: a port that another program has is one that is gone, until it can be had.

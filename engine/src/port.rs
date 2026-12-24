@@ -41,8 +41,8 @@ const MOST_LETTERS: usize = 1 << 20;
 /// How much they hold at most, written out: a record that holds the last message twice is twice as large in
 /// every tick.
 pub(crate) const MOST_IN_LETTERS: usize = 1 << 22;
-/// How much of that it keeps at most only for a version that may come: those that the program sends always
-/// find room.
+/// How much of that it keeps at most only for a version that may come, and how much of what comes from outside:
+/// those that the program sends always find room.
 const SPARE: Load = Load {
     letters: MOST_LETTERS / 2,
     written: MOST_IN_LETTERS / 2,
@@ -310,6 +310,23 @@ impl Load {
         }
     }
 
+    fn without(self, other: Load) -> Load {
+        Load {
+            letters: self.letters.saturating_sub(other.letters),
+            written: self.written.saturating_sub(other.written),
+        }
+    }
+
+    /// Takes this many messages, which hold so much together, out of the room that is left; or takes nothing.
+    pub(crate) fn take_from(&mut self, letters: usize, written: usize) -> Result<(), &'static str> {
+        let of = Load { letters, written };
+        if !of.is_within(*self) {
+            return Err(MANY_LETTERS);
+        }
+        *self = self.without(of);
+        Ok(())
+    }
+
     fn is_within(self, most: Load) -> bool {
         self.letters <= most.letters && self.written <= most.written
     }
@@ -424,9 +441,11 @@ impl Post {
         }
         let left = self.held();
         let more = self.letters.len() + 1;
+        // Before it is too much, it looks again whether all of it is still needed.
+        let next = |left: usize, most: usize| (2 * left + more).min((left + most) / 2 + 1);
         self.full = Load {
-            letters: 2 * left.letters + more,
-            written: 2 * left.written + more,
+            letters: next(left.letters, MOST_LETTERS),
+            written: next(left.written, MOST_IN_LETTERS),
         };
         if to_come.is_some() && has_room {
             self.full = Load {
@@ -434,6 +453,26 @@ impl Post {
                 written: self.full.written.min(SPARE.written + 1),
             };
         }
+    }
+
+    /// How much may come from outside before the next tick: what is held of that never takes more than its share,
+    /// so that no sender can bring a run to its end that would go on without it.
+    pub(crate) fn room(&mut self, outside: &Outside, islands: &[Reads]) -> Load {
+        let held = self.held();
+        // Most runs hold little, and to look at each message of a full one takes time.
+        let half = Load {
+            letters: SPARE.letters / 2,
+            written: SPARE.written / 2,
+        };
+        if held.is_within(half) {
+            return half;
+        }
+        self.drop_behind(islands);
+        let outputs = outside.outputs.iter().zip(&self.letters);
+        let from_outside =
+            outputs.filter(|(of, _)| matches!(of.owner, Owner::Show | Owner::Device(_)));
+        let letters = from_outside.flat_map(|(_, letters)| letters);
+        SPARE.without(Load::of(letters.map(|letter| letter.size)))
     }
 
     /// What it holds, each `Save` among it.
@@ -496,7 +535,9 @@ impl Post {
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), Owner::Device(_)) => continue,
+                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
+                    continue;
+                }
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
                 (Owner::Island(a), Owner::Island(b)) => {
                     let entry = |of: &Outside, island: usize| {
@@ -568,6 +609,8 @@ impl Post {
             let island = here.name_of(from.owner);
             match there.output(island, &from.name) {
                 _ if letters.is_empty() => {}
+                // A device begins with what stands under its `:init` (DEVICE-55).
+                Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
                 Some(to) => self.letters[to] = letters.clone(),
                 None => _ = self.gone.insert((island.to_string(), from.name.clone())),
             }

@@ -30,7 +30,7 @@ use crate::message::{self, Heard};
 use crate::osc::Message;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
-use crate::source::{NO_LINE, Script, Show};
+use crate::source::{Happens, NO_LINE, Script, Show};
 use crate::{
     Finding, Input, Outcome, Place, Program, Recording, Tick, block, module, read, session,
 };
@@ -196,18 +196,26 @@ pub fn play(
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, message),
         };
-        let device = version.scoped.outside.sources.device(name);
-        let heard = device.map(|of| message::heard(&version.tree, &version.scoped, of, message));
-        let heard = match heard {
-            Some(heard) if !heard.is_empty() => heard,
-            _ => return Judged::PassesBy,
+        let (tree, scoped) = (&version.tree, &version.scoped);
+        let mut devices = scoped.outside.sources.devices.iter();
+        let Some(number) = devices.position(|of| of.name == *name) else {
+            return Judged::PassesBy;
         };
+        let device = &scoped.outside.sources.devices[number];
+        let heard = message::heard(tree, scoped, device, message);
+        if heard.is_empty() {
+            return Judged::PassesBy;
+        }
         let lines = heard.into_iter().filter_map(|of| match of {
-            Heard::Line(line) => {
-                let judged = judged(version, show, k, &line);
+            Heard::Value { entry, value, line } => {
+                let output = device.output(entry).ok_or(NO_LINE);
+                let judged = output.and_then(|output| {
+                    let happens = Happens::delivered(k, number, output, value);
+                    show.take(happens, scoped, &version.checked)
+                });
                 Some((line, judged))
             }
-            Heard::Unwritten(reason) => Some((format!("{name} {message}"), Err(reason))),
+            Heard::Refused(reason) => Some((format!("{name} {message}"), Err(reason))),
             Heard::Nothing => None,
         });
         Judged::Lines(lines.collect())

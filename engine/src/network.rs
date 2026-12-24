@@ -11,7 +11,7 @@ use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-use crate::command::State;
+use crate::command::{State, Told};
 use crate::compute::string_of;
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::osc::{self, Message};
@@ -19,8 +19,10 @@ use crate::play::{Incoming, Peripheral};
 
 /// How long the engine waits before it tries again to open a device.
 const AGAIN: Duration = Duration::from_secs(1);
-/// The most packets that a device takes in within one tick of `show`; those behind them wait for the next.
+/// How many packets and how many bytes a device takes in within one tick of `show`; what is behind them waits
+/// for the next, and a sender of more loses some, but does not hold up the program.
 const PACKETS: usize = 1000;
+const BYTES: usize = 1 << 17;
 /// The longest packet that UDP carries.
 const LONGEST: usize = 65_535;
 /// Of how many addresses that no entry takes the engine says so.
@@ -29,11 +31,11 @@ const MISSED: usize = 100;
 /// The devices of a program that plays.
 pub(crate) struct Network {
     begun: Instant,
-    /// The number of this sender of light, which no other one has.
-    id: [u8; 16],
     devices: Vec<Open>,
-    /// The device and the address of the messages that no entry took.
-    missed: HashSet<(String, String)>,
+    /// The device and the address of the messages that no entry took; without one, a packet that was no message.
+    missed: HashSet<(String, Option<String>)>,
+    /// The devices that went away with the tick of `show` that begins.
+    gone: Vec<String>,
 }
 
 /// A device, open or not.
@@ -41,7 +43,7 @@ struct Open {
     of: Peripheral,
     /// What opens it, or why nothing does.
     plan: Result<Plan, String>,
-    link: Option<Link>,
+    link: Option<UdpSocket>,
     /// When the next attempt is due.
     again: Duration,
     /// Whether the program takes it for open.
@@ -49,32 +51,30 @@ struct Open {
 }
 
 /// How a device is opened.
-#[derive(Clone, Debug)]
 enum Plan {
     /// Messages of OSC come in on this port.
     Osc(u16),
-    /// Light goes out to there.
-    Light(Protocol, u16, Ipv4Addr),
+    /// Light goes out to there. The packets are counted on when the device is opened again.
+    Light(Box<Universe>, SocketAddrV4),
 }
 
-/// A device that is open.
-enum Link {
-    Osc(UdpSocket),
-    Light(UdpSocket, SocketAddrV4, Box<Universe>),
+/// The number of a sender of light, which no other one has: as good as drawn by lot, and the bits that say so
+/// stand where a UUID has them.
+fn drawn() -> [u8; 16] {
+    let [a, b] = [0, 1].map(|half| RandomState::new().hash_one(half).to_be_bytes());
+    let mut id: [u8; 16] = std::array::from_fn(|k| if k < 8 { a[k] } else { b[k - 8] });
+    id[6] = id[6] & 0x0F | 0x40;
+    id[8] = id[8] & 0x3F | 0x80;
+    id
 }
 
 impl Default for Network {
     fn default() -> Network {
-        // The two halves are as good as drawn by lot, and the bits that say so stand where a UUID has them.
-        let [a, b] = [0, 1].map(|half| RandomState::new().hash_one(half).to_be_bytes());
-        let mut id: [u8; 16] = std::array::from_fn(|k| if k < 8 { a[k] } else { b[k - 8] });
-        id[6] = id[6] & 0x0F | 0x40;
-        id[8] = id[8] & 0x3F | 0x80;
         Network {
             begun: Instant::now(),
-            id,
             devices: Vec::new(),
             missed: HashSet::new(),
+            gone: Vec::new(),
         }
     }
 }
@@ -82,11 +82,16 @@ impl Default for Network {
 impl Network {
     /// Opens the devices of a program, and closes those that it no longer has. Says of each that has changed how it
     /// is.
-    pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<(String, State)> {
+    pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
+        // What a program does not say enough of it does not have to read as one that is missing (W-HINWEIS-23).
+        let planned = |of: &Peripheral| Plan::of(of).filter(|_| of.is_set_up);
         let mut before = std::mem::take(&mut self.devices);
         let names = before.iter().map(|open| &open.of.name);
-        let closed = names.filter(|&name| devices.iter().all(|of| of.name != *name));
-        let mut states: Vec<_> = closed.map(|name| (name.clone(), State::Closed)).collect();
+        let closed = names.filter(|&name| {
+            let mut devices = devices.iter();
+            devices.all(|of| of.name != *name || planned(of).is_none())
+        });
+        let mut told: Vec<_> = closed.map(|name| is_now(name, State::Closed)).collect();
         before.retain(|open| devices.contains(&open.of));
         self.missed.clear();
         for of in devices {
@@ -94,8 +99,7 @@ impl Network {
                 self.devices.push(before.swap_remove(stays));
                 continue;
             }
-            // What a program opens it does not have to read as one that is missing (W-HINWEIS-23).
-            let Some(plan) = Plan::of(of).filter(|_| of.is_set_up) else {
+            let Some(plan) = planned(of) else {
                 continue;
             };
             let mut open = Open {
@@ -103,39 +107,47 @@ impl Network {
                 plan,
                 link: None,
                 again: Duration::ZERO,
-                is_there: true,
+                // Where the one before went away with this tick, the program has heard that of this one.
+                is_there: !self.gone.contains(&of.name),
             };
-            let state = open.opens(self.id, self.begun.elapsed());
-            states.push((of.name.clone(), state));
+            let state = open.opens(self.begun.elapsed());
+            told.push(is_now(&of.name, state));
             self.devices.push(open);
         }
-        states
+        told
     }
 
     /// What has come in since the last tick, and what there is to tell of the devices.
-    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<(String, State)>) {
+    pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
         let now = self.begun.elapsed();
-        let (mut incoming, mut states) = (Vec::new(), Vec::new());
+        let (mut incoming, mut told) = (Vec::new(), Vec::new());
+        self.gone.clear();
         for open in &mut self.devices {
             let name = &open.of.name;
-            if let Some(Link::Osc(socket)) = &open.link {
+            if let (Some(socket), Ok(Plan::Osc(_))) = (&open.link, &open.plan) {
                 match packets(socket) {
-                    Ok(messages) if !open.is_there => drop(messages),
-                    Ok(messages) => incoming.extend(
-                        messages
-                            .into_iter()
-                            .map(|message| Incoming::Message(name.clone(), message)),
-                    ),
+                    Ok(_) if !open.is_there => {}
+                    Ok((messages, others)) => {
+                        let messages = messages.into_iter();
+                        incoming.extend(messages.map(|of| Incoming::Message(name.clone(), of)));
+                        if others > 0 && self.missed.insert((name.clone(), None)) {
+                            told.push(Told::Missed {
+                                device: name.clone(),
+                                message: "a packet".to_string(),
+                                reason: "it is no message of OSC".to_string(),
+                            });
+                        }
+                    }
                     Err(problem) => {
-                        states.push((name.clone(), State::Gone(problem.to_string())));
+                        told.push(is_now(name, State::Gone(problem.to_string())));
                         open.closes(now);
                     }
                 }
             } else if open.link.is_none() && now >= open.again && open.plan.is_ok() {
                 // Why it cannot be opened was told when it was tried first.
-                let state = open.opens(self.id, now);
+                let state = open.opens(now);
                 if matches!(state, State::Open(_)) {
-                    states.push((open.of.name.clone(), state));
+                    told.push(is_now(&open.of.name, state));
                 }
             }
             if open.link.is_some() != open.is_there {
@@ -143,19 +155,22 @@ impl Network {
                 let name = open.of.name.clone();
                 incoming.push(match open.is_there {
                     true => Incoming::Back(name),
-                    false => Incoming::Gone(name),
+                    false => {
+                        self.gone.push(name.clone());
+                        Incoming::Gone(name)
+                    }
                 });
             }
         }
-        (incoming, states)
+        (incoming, told)
     }
 
     /// Sends the light that is due; says of a device that it cannot be sent to.
-    pub(crate) fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<(String, State)> {
+    pub(crate) fn shines(&mut self, lights: &[(&str, Levels)]) -> Vec<Told> {
         let now = self.begun.elapsed();
-        let mut states = Vec::new();
+        let mut told = Vec::new();
         for open in &mut self.devices {
-            let Some(Link::Light(socket, to, universe)) = &mut open.link else {
+            let (Some(socket), Ok(Plan::Light(universe, to))) = (&open.link, &mut open.plan) else {
                 continue;
             };
             let mut lights = lights.iter();
@@ -166,29 +181,34 @@ impl Network {
                 continue;
             }
             if let Err(problem) = sent(socket, *to, &universe.packet(levels, now)) {
-                states.push((name.to_string(), State::Gone(problem.to_string())));
+                told.push(is_now(name, State::Gone(problem.to_string())));
                 open.closes(now);
             }
         }
-        states
+        told
     }
 
     /// Whether it is to be told that no entry of the device takes a message with this address: once for each.
     pub(crate) fn misses(&mut self, device: &str, address: &str) -> bool {
-        let of = (device.to_string(), address.to_string());
+        let of = (device.to_string(), Some(address.to_string()));
         self.missed.len() < MISSED && self.missed.insert(of)
     }
 }
 
+fn is_now(device: &str, state: State) -> Told {
+    let name = device.to_string();
+    Told::Device { name, state }
+}
+
 impl Open {
     /// Tries to open it, and says how it is then.
-    fn opens(&mut self, id: [u8; 16], now: Duration) -> State {
+    fn opens(&mut self, now: Duration) -> State {
         let plan = match &self.plan {
             Ok(plan) => plan,
             Err(reason) => return State::Gone(reason.clone()),
         };
         let says = plan.says();
-        match plan.link(id) {
+        match plan.link() {
             Ok(link) => {
                 self.link = Some(link);
                 State::Open(says)
@@ -209,7 +229,7 @@ impl Open {
 /// Who waits for light hears that no more comes.
 impl Drop for Open {
     fn drop(&mut self) {
-        if let Some(Link::Light(socket, to, universe)) = &mut self.link {
+        if let (Some(socket), Ok(Plan::Light(universe, to))) = (&self.link, &mut self.plan) {
             for packet in universe.ends() {
                 // Nobody is left to hear that it did not get there.
                 let _ = sent(socket, *to, &packet);
@@ -252,18 +272,20 @@ impl Plan {
                 address.ok_or_else(|| format!(r#"{written} is no address such as "10.0.0.7""#))?
             }
         };
-        Ok(Plan::Light(protocol, universe, to))
+        let (id, name) = (drawn(), "fugator".to_string());
+        let universe = Universe::new(protocol, universe, Sender { id, name });
+        let to = SocketAddrV4::new(to, protocol.port());
+        Ok(Plan::Light(Box::new(universe), to))
     }
 
-    fn link(&self, id: [u8; 16]) -> io::Result<Link> {
-        match *self {
+    fn link(&self) -> io::Result<UdpSocket> {
+        match self {
             Plan::Osc(port) => {
-                let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, port))?;
+                let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, *port))?;
                 socket.set_nonblocking(true)?;
-                Ok(Link::Osc(socket))
+                Ok(socket)
             }
-            Plan::Light(protocol, universe, to) => {
-                let to = SocketAddrV4::new(to, protocol.port());
+            Plan::Light(_, to) => {
                 // Whether there is a way to it shows a socket that is bound to it. The one that sends is not, as it
                 // is not to fail where nobody listens yet.
                 let bound = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -272,9 +294,7 @@ impl Plan {
                 let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
                 socket.set_broadcast(true)?;
                 socket.set_nonblocking(true)?;
-                let name = "fugator".to_string();
-                let universe = Universe::new(protocol, universe, Sender { id, name });
-                Ok(Link::Light(socket, to, Box::new(universe)))
+                Ok(socket)
             }
         }
     }
@@ -282,31 +302,34 @@ impl Plan {
     fn says(&self) -> String {
         match self {
             Plan::Osc(port) => format!("OSC on port {port}"),
-            Plan::Light(protocol, universe, to) => {
-                let protocol = match protocol {
-                    Protocol::Sacn => "sACN",
-                    Protocol::ArtNet => "Art-Net",
-                };
-                format!("universe {universe} as {protocol} to {to}")
-            }
+            Plan::Light(universe, to) => format!("{universe} to {}", to.ip()),
         }
     }
 }
 
-/// The messages in the packets that are there, in their order. A packet that is not written as the protocol says
-/// is none.
-fn packets(socket: &UdpSocket) -> io::Result<Vec<Message>> {
-    let mut messages = Vec::new();
+/// The messages in the packets that are there, in their order, and how many packets are not written as the
+/// protocol says.
+fn packets(socket: &UdpSocket) -> io::Result<(Vec<Message>, usize)> {
+    let (mut messages, mut others, mut bytes) = (Vec::new(), 0, 0);
     let mut packet = vec![0; LONGEST];
     for _ in 0..PACKETS {
+        if bytes >= BYTES {
+            break;
+        }
         match socket.recv(&mut packet) {
-            Ok(length) => messages.extend(osc::messages(&packet[..length]).unwrap_or_default()),
+            Ok(length) => {
+                bytes += length;
+                match osc::messages(&packet[..length]) {
+                    Some(of) => messages.extend(of),
+                    None => others += 1,
+                }
+            }
             Err(problem) if problem.kind() == ErrorKind::WouldBlock => break,
             Err(problem) if problem.kind() == ErrorKind::Interrupted => {}
             Err(problem) => return Err(problem),
         }
     }
-    Ok(messages)
+    Ok((messages, others))
 }
 
 /// Sends a packet. Where there is no room for it now, it is lost like one on its way; the next one comes soon.
@@ -314,5 +337,33 @@ fn sent(socket: &UdpSocket, to: SocketAddrV4, packet: &[u8]) -> io::Result<()> {
     match socket.send_to(packet, to) {
         Err(problem) if problem.kind() != ErrorKind::WouldBlock => Err(problem),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Incoming, Network, Peripheral, UdpSocket};
+
+    /// DEVICE-52, DEVICE-54: the program hears of a device that goes in the tick in which a swap changes it, and
+    /// that the new one comes back.
+    #[test]
+    fn a_device_that_goes_with_a_swap_comes_back() {
+        let taken = UdpSocket::bind("0.0.0.0:0").unwrap();
+        let port = taken.local_addr().unwrap().port();
+        let device = |device: &str| Peripheral {
+            name: "s".to_string(),
+            kind: "OscIn",
+            options: [(":port", port.to_string()), (":device", device.to_string())]
+                .map(|(word, value)| (word.to_string(), value))
+                .into(),
+            is_set_up: true,
+        };
+        let mut network = Network::default();
+        network.opens(&[device("a")]);
+        assert!(matches!(network.comes_in().0[..], [Incoming::Gone(_)]));
+        drop(taken);
+        network.opens(&[device("b")]);
+        assert!(matches!(network.comes_in().0[..], [Incoming::Back(_)]));
+        assert!(network.comes_in().0.is_empty());
     }
 }

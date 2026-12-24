@@ -5,6 +5,7 @@
 //! changes, but not more often than a cable of DMX carries it, a few times more, as a packet may get lost,
 //! and then again and again before a receiver takes the sender for lost.
 
+use std::fmt;
 use std::net::Ipv4Addr;
 use std::time::Duration;
 
@@ -82,6 +83,16 @@ const SHORTEST: Duration = Duration::from_nanos(1_000_000_000 / 44);
 const LONGEST: Duration = Duration::from_millis(800);
 /// How often the same channels are sent before the sender waits longer.
 const REPEATED: u32 = 3;
+
+impl fmt::Display for Universe {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let protocol = match self.protocol {
+            Protocol::Sacn => "sACN",
+            Protocol::ArtNet => "Art-Net",
+        };
+        write!(f, "universe {} as {protocol}", self.number)
+    }
+}
 
 impl Universe {
     pub fn new(protocol: Protocol, number: u16, sender: Sender) -> Universe {
