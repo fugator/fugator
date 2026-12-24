@@ -65,7 +65,7 @@ impl Walk<'_, '_> {
                     otherwise: head,
                 };
                 self.steps.push(Step::Leave(node));
-                self.branch(effect, context);
+                self.branch(node, effect, context);
                 self.steps.push(Step::Enter(condition, context));
             }
             ("nothing" | "when", _) => {

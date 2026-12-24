@@ -52,6 +52,7 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod sequence;
 mod signs;
 mod sizes;
 mod sources;
@@ -75,6 +76,7 @@ use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
+use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
@@ -164,6 +166,8 @@ enum Step {
     End(usize),
     /// The collections of a `for-each` have their types.
     Elements(usize),
+    /// What is to do in a `sequence`.
+    InSequence(InSequence),
 }
 
 /// A `prev` whose start value names something from outside whose type was open (PREV-07).
@@ -242,6 +246,8 @@ struct Checker<'t, 'a> {
     shared: HashMap<usize, (Type, bool)>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
+    /// The sequences around, and what their waiting steps give so far.
+    sequences: Sequences,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -342,6 +348,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             begun: HashMap::new(),
             shared: HashMap::new(),
             cases: HashMap::new(),
+            sequences: Sequences::default(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -401,6 +408,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn at_last(&mut self) {
         self.find_places();
         self.two_types();
+        self.of_sequences();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -504,6 +512,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
+                Step::InSequence(task) => self.in_sequence(task),
             }
         }
     }
@@ -559,6 +568,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
+            Role::Sequence(steps) => self.enter_sequence(id, steps),
             role => {
                 let parts = self.parts(id, role);
                 self.then(id, &parts);
@@ -648,6 +658,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
             Role::Generate { size, delegate } => vec![*size, *delegate],
+            Role::Waits(waiting) => waiting.expressions().collect(),
+            Role::Repeat { .. } | Role::Together(_) => self.args(id).to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
             _ => Vec::new(),
         }
@@ -743,6 +755,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
+            Role::Sequence(_) => self.leave_sequence(id),
+            role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
+                self.step_elsewhere(&self.parts(id, role))
+            }
             Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),

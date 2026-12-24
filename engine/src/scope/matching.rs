@@ -105,8 +105,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             names,
         });
         self.steps.push(Step::Exit(frame));
-        self.steps
-            .push(Step::Enter(expression, context.in_a_branch(node)));
+        let form = self.tree.parent(node).expect("a branch stands in its form");
+        let context = self.branch_of(form, node, context);
+        self.steps.push(Step::Enter(expression, context));
     }
 
     /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).

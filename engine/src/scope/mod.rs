@@ -62,6 +62,7 @@ mod raster;
 pub(crate) mod rates;
 mod record;
 mod renew;
+mod sequence;
 mod sign;
 mod small;
 mod source;
@@ -102,6 +103,7 @@ pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
 pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
+pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 pub(crate) use texel::{Dimensions, Holder};
@@ -429,6 +431,17 @@ pub(crate) enum Role {
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
+    /// A `sequence` with its steps (STEP-01).
+    Sequence(Vec<usize>),
+    /// A waiting step (STEP-07).
+    Waits(Waiting),
+    /// A `repeat` with the number behind `:times` and its steps (STEP-24).
+    Repeat {
+        times: Option<usize>,
+        steps: Vec<usize>,
+    },
+    /// A `together` with its parts (STEP-26).
+    Together(Vec<usize>),
 }
 
 /// What a call gives that does not fit.
@@ -488,10 +501,10 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30, FADE-41).
+    /// (EVERY-14, FADE-30, FADE-41, STEP-04).
     pub(crate) fn cells(&self) -> usize {
         match self {
-            Role::Pulse { .. } | Role::Miscalled { counts: true, .. } => 1,
+            Role::Pulse { .. } | Role::Miscalled { counts: true, .. } | Role::Sequence(_) => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -661,6 +674,8 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// What each step of its sequences is.
+    pub(crate) sequences: Sequences,
 }
 
 impl Scoped {
@@ -937,6 +952,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn enter(&mut self, node: usize, context: Context) {
         let tree = self.tree;
+        let context = self.out.sequences.context(node, context);
         let (bracket, children) = match &tree.nodes()[node].item {
             Item::Leaf(text) => return self.name_or_value(node, text, context),
             Item::Seq { bracket, children } => (*bracket, children),
@@ -1008,6 +1024,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
+            "sequence" => self.sequence_form(node, children, context),
+            "wait" | "wait-for" | "stay" => self.waiting_form(node, head, children, context),
+            "repeat" | "together" => self.group_form(node, head, children, context),
             "reset-when" | "every-when" => self.renewing_form(node, head, children, context),
             "every" => self.every_form(node, children, context),
             "pulse-every" => self.pulse_call(node, children, context),
@@ -1121,11 +1140,20 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
     let mut walk = Walk::new(tree, modules, size, &ends);
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
-    let unmet = walk.unmet_definitions();
+    let mut unmet = walk.unmet_definitions();
     let unmet_instances = walk.unmet_instances();
     if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
-        let unmet = &unmet | &unmet_instances;
+        unmet = &unmet | &unmet_instances;
         walk = Walk::new(tree, modules, size, &ends);
+        walk.through(&unmet);
+    } else {
+        unmet.clear();
+    }
+    // What a step is for its sequence, only the whole program says.
+    let sequences = walk.out.sequences(tree);
+    if !sequences.is_empty() {
+        walk = Walk::new(tree, modules, size, &ends);
+        walk.out.sequences = sequences;
         walk.through(&unmet);
     }
     walk.after()
@@ -1177,6 +1205,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                sequences: Sequences::default(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1218,6 +1247,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_of_texels();
         self.circles();
         self.purity();
+        self.of_sequences();
         self.own_signs();
         self.hints_of_for_each();
         self.rasters();

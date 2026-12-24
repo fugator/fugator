@@ -49,11 +49,13 @@ fn slower(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Option<usize>> {
 /// What only the whole program shows: the `every-when` around each node.
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     // How far an `xfade` goes in a tick rests on the length of that tick, too, and how much of its
-    // weight an element of a `retain` loses (FADE-31, FADE-44).
+    // weight an element of a `retain` loses (FADE-31, FADE-44), and so does a waiting step of a `sequence`
+    // (STEP-08).
     let rests_on_it = |role: &Role| {
         matches!(
             role,
             Role::Moment(_)
+                | Role::Sequence(_)
                 | Role::Fade { time: Some(_), .. }
                 | Role::Operation {
                     of: Operation::Retain,

@@ -1,7 +1,7 @@
 //! Where a value is events (`61-ports`), as far as the text shows it: through names, `let` and `if`. Events
 //! live one tick: no `prev` carries them (PREV-13), and no body of an `every-when` reads them (EVERY-11).
 
-use super::{Role, Scoped, Target, Walk};
+use super::{Role, Scoped, Target, Walk, What};
 use crate::read::Tree;
 
 /// How many nodes the walks visit for one program before the engine stops.
@@ -146,8 +146,8 @@ impl Scoped {
 
 impl Walk<'_, '_> {
     /// The findings where events stand and none may: at a `prev` that would carry them into a later tick
-    /// (PREV-13), and at an `every-when` in whose body the tick reads them (EVERY-11). Whether the text leaves
-    /// open that such a body does.
+    /// (PREV-13), where a sequence would hold them that long (STEP-46), and at an `every-when` in whose body
+    /// the tick reads them (EVERY-11). Whether the text leaves open that such a body does.
     pub(super) fn events_elsewhere(
         &self,
         paths: &mut Paths<'_>,
@@ -173,6 +173,21 @@ impl Walk<'_, '_> {
                 if shown[of] == Shown::Events {
                     found.push(("E-ZUSTAND-01", node));
                 }
+            }
+        }
+        // A step-wise `let` holds its names over ticks (STEP-46), the answer of a waiting step apart.
+        for sequence in &scoped.sequences.all {
+            for &(node, what) in &sequence.steps {
+                let Role::Body { bound, .. } = &scoped.roles[node] else {
+                    continue;
+                };
+                let held = bound.iter().copied().filter(|&expression| {
+                    what == What::Through
+                        && shown[expression] == Shown::Events
+                        && !matches!(scoped.roles[expression], Role::Waits(_))
+                        && scoped.bindings.iter().any(|of| of.expression == expression)
+                });
+                found.extend(held.map(|expression| ("E-ZUSTAND-01", expression)));
             }
         }
         // Each `port` and each name, also at the head of a call.

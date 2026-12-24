@@ -34,7 +34,7 @@ const ACTS: [&str; 3] = ["send", "emit", "Save"];
 /// A place where a form has state, reads the bit of a context or names a `defop`, which may do both.
 #[derive(Clone, Copy)]
 pub(super) struct Site {
-    node: usize,
+    pub(super) node: usize,
     /// The innermost branch or body of a `for-each` around, also around a `fn`.
     through: Option<usize>,
     starts: Reach,
@@ -140,7 +140,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The places in a node.
-    fn sites_in(&self, node: usize) -> &[Site] {
+    pub(super) fn sites_in(&self, node: usize) -> &[Site] {
         let first = self.sites.partition_point(|site| site.node < node);
         let end = self
             .sites
@@ -197,8 +197,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         found.extend(std::iter::repeat_n(("E-REIN-01", node), fns.min(most)));
     }
 
-    /// How many cells arise at a place for each run of this `fn` around it (RASTER-14).
-    fn cells_for(&self, site: &Site, function: usize) -> usize {
+    /// How many cells arise at a place for each run of what stands at this node around it, such as a `fn`
+    /// (RASTER-14).
+    pub(super) fn cells_for(&self, site: &Site, function: usize) -> usize {
         let is_inside = site.through.is_some_and(|branch| branch > function);
         match self.out.roles[site.node] {
             Role::Prev {
