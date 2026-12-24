@@ -56,6 +56,51 @@ impl Hash for CaseName {
     }
 }
 
+/// How many lanes after the one of the element before it an element is looked for without a map.
+const NEAR: usize = 4;
+
+/// A quick hash for the keys of elements: they come from the program and its input, and no order of a
+/// map reaches a value.
+#[derive(Default)]
+pub(super) struct Mix(u64);
+
+pub(super) type Quick = std::hash::BuildHasherDefault<Mix>;
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(u64::from(x.cast_unsigned()));
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        let mixed = (self.0.rotate_left(5) ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+
 /// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
 /// EACH-14 over a pool).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -330,19 +375,37 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
-        let mut before: HashMap<Element, usize> = HashMap::new();
-        for (lane, of) in held.iter_mut().enumerate() {
+        // Most elements come in the order of their lanes, as in the run before: those need no map.
+        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
+        let mut stays = vec![false; held.len()];
+        let mut next = 0;
+        for element in &now {
+            let near = next..held.len().min(next + NEAR);
+            let lane = near
+                .into_iter()
+                .find(|&lane| held[lane].as_ref() == Some(element));
+            if let Some(lane) = lane {
+                (stays[lane], next) = (true, lane + 1);
+            }
+            lanes.push(lane);
+        }
+        let mut before: HashMap<Element, usize, Quick> = HashMap::default();
+        for (lane, of) in held
+            .iter_mut()
+            .enumerate()
+            .filter(|&(lane, _)| !stays[lane])
+        {
             if let Some(element) = of.take_if(|element| active[element.around]) {
                 before.insert(element, lane);
             }
         }
-        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for element in &now {
-            let lane = before.remove(element);
-            if let Some(lane) = lane {
-                held[lane] = Some(element.clone());
+        for (element, lane) in now.iter().zip(&mut lanes) {
+            if lane.is_none()
+                && let Some(there) = before.remove(element)
+            {
+                held[there] = Some(element.clone());
+                *lane = Some(there);
             }
-            lanes.push(lane);
         }
         let mut gone = vec![false; held.len()];
         for &lane in before.values() {
