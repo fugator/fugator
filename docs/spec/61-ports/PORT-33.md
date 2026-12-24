@@ -38,6 +38,13 @@ Welche Deklarationen Nachrichten annehmen, sagt [[86-devices]]: `OscOut`, `MidiO
 (send 1.0 -> fader)
 ```
 
+Eine `Venue` auch nicht:
+
+```fuga finding=E-PORT-04@2
+(Venue saal (Output wand :display 1))
+(send 1 -> saal)
+```
+
 Auch in einer Liste auf der obersten Ebene steht der `send` in `main`:
 
 ```fuga finding=E-PORT-04@2

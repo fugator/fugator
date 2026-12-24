@@ -34,7 +34,7 @@ Auch wenn beides vor dem ersten Tick geschieht:
 ;; @ 0 knopf :gone
 ```
 
-Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]).
+Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]). Ob der Satz auch für einen Ausgang gilt, den ein `OscIn` oder `Serial` selbst so nennt, ist offen ([[NR-218]]).
 
 ## Modell
 

@@ -59,6 +59,17 @@ Satz N8 zu P1 ([[ADR-0124]]), mit den drei Typen für Uhrzeit und Datum aus F4 (
 (ok? a)
 ```
 
+`(Events t)` nennt einen Typ, nicht keinen und nicht zwei:
+
+```fuga finding=E-GERAET-02@1
+(OscIn a :port 9000 :out [(go (Events))])
+(ok? a)
+```
+```fuga finding=E-GERAET-02@1
+(OscIn a :port 9000 :out [(xy (Events Float Float))])
+(ok? a)
+```
+
 Einen Typ, den weder das Programm noch das Modell kennt, meldet diese Regel nicht; dort hält das Modell an (Kasten `library`):
 
 ```fuga open=library
