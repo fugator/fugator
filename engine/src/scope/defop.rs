@@ -564,6 +564,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.texels.extend(reading.texels.iter().cloned());
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
+            if self.is_one_beside_the_top(node) {
+                // Whether the name of such a definition is one of a type hangs in the model on whether anything else
+                // names it, too (FIND-12).
+                self.unstated(part::FAULT);
+            }
         }
         if reading.is_open {
             self.open(part::LIBRARY);
@@ -571,6 +576,29 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(part) = reading.lacks {
             self.unstated(part);
         }
+    }
+
+    /// Whether a name that stands for no type is one that a definition beside the top level has, which is like a hole,
+    /// and something else names it, too, or the definition stands in a chain. Beside the parameters of a `defop`, which
+    /// are no type either, the finding stands all the same.
+    fn is_one_beside_the_top(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let Some(name) = self.leaf(node) else {
+            return false;
+        };
+        if self.is_defined_beside_the_top(name).is_none() {
+            return false;
+        }
+        let around = tree.parent(node).map(|of| tree.children(of));
+        let is_beside_parameters = match around {
+            Some(&[_, first, params, ..]) => {
+                first == node
+                    && tree.square(params).is_some()
+                    && self.line(params) == self.line(node)
+            }
+            _ => false,
+        };
+        !is_beside_parameters && self.is_named_beside(name, node)
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
@@ -818,12 +846,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
+            (
+                Meaning::Hole(None)
+                | Meaning::HoleOfAMethod
+                | Meaning::Unbuilt
+                | Meaning::OfASecond
+                | Meaning::Unread,
+                _,
+            ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
                     Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
+                    Meaning::HoleOfAMethod => Hole::Method,
                     _ => Hole::Anything,
                 };
                 self.out.roles[node] = Role::Hole { args, of };

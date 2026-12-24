@@ -392,33 +392,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
             if defop.free {
+                // An `(entered?)` in a branch is a cell in the body (DEFOP-19), and counts as one.
+                let sites = self.sites_in(defop.node).iter();
+                let cells: HashSet<usize> = sites
+                    .filter(|&site| self.is_a_bit_of(site, of))
+                    .map(|site| site.node)
+                    .collect();
+                let is_the_bit = |k: usize| {
+                    matches!(self.out.roles[k], Role::Entered { .. }) && !cells.contains(&k)
+                };
                 let nodes = defop.node..self.out.ends[defop.node];
-                let reads = nodes.filter(|&k| self.reads(k) || self.is_the_bit_of(k, defop.node));
+                let reads = nodes.filter(|&k| self.reads(k) || is_the_bit(k));
+                let reads = reads.filter(|&k| !self.is_in_a_pattern(k));
                 found.extend(reads.map(|k| ("E-FREI-01", k)));
             }
-        }
-    }
-
-    /// Whether `(entered?)` stands at this node outside of every own branch of the form around.
-    fn is_the_bit_of(&self, node: usize, form: usize) -> bool {
-        matches!(self.out.roles[node], Role::Entered { .. }) && {
-            let mut around = std::iter::successors(Some(node), |&k| self.tree.parent(k));
-            let mut around = around.by_ref().take_while(|&k| k != form);
-            !around.any(|k| self.is_a_branch(k))
-        }
-    }
-
-    /// Whether a node is a branch of an `if`, a `when`, a `match` or an `xfade`.
-    fn is_a_branch(&self, node: usize) -> bool {
-        let form = self.tree.parent(node).map(|form| &self.out.roles[form]);
-        match form {
-            Some(Role::If {
-                then, otherwise, ..
-            }) => [*then, *otherwise].contains(&node),
-            Some(Role::Match { branches, .. } | Role::Fade { branches, .. }) => {
-                branches.contains(&node)
-            }
-            _ => false,
         }
     }
 

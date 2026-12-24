@@ -20,8 +20,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`)
   `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`,
   `shift-hue` and the like, poses, `became?` of the operators with state, and `not=` (#326); lists and records
-  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset`
-  (#612);
+  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611);
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
@@ -287,6 +286,9 @@ themselves which one it is. The others are:
   each of them (IFACE-20 to IFACE-35);
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
+- `random in a hold-when` (#687): which number `random` gives in a `hold-when`, and which `Id` `new-id`: the call
+  site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
+  (REWRITE-03);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `outputs` (#510): `output`, and what a program sends to an output that it declares;
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the

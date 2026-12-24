@@ -12,7 +12,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Role, Scoped};
+use crate::scope::{Defop, Role, Scoped};
 use crate::time::Moment;
 
 /// Where the functions of a program stand, and where their values go.
@@ -516,21 +516,49 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         found.extend(of_the_tick);
     }
 
-    // FN-20: at each call.
+    // FN-20: at each call. The model takes what stands in a type of a `defop` for something that it reads, too.
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
-    if scoped.roles.iter().any(placed) {
+    let is_a_word_for_one = |node: usize| {
+        matches!(scoped.roles[node], Role::Other)
+            && matches!(tree.head(node), Some("random" | "new-id"))
+    };
+    let in_a_type = |of: &Defop| {
+        let end = of.body.first().copied().unwrap_or(scoped.ends[of.node]);
+        (of.node..end).any(is_a_word_for_one)
+    };
+    let in_types: Vec<bool> = scoped.defops.iter().map(in_a_type).collect();
+    let is_misread = in_types.contains(&true);
+    if is_misread || scoped.roles.iter().any(placed) {
         let own = counted(count, |node| placed(&scoped.roles[node]));
         let itself = |of: usize| own[scoped.ends[of]] > own[of];
-        let of_defops = scoped.defops.iter().map(|of| itself(of.node)).collect();
-        let of_defops = through_calls(scoped, of_defops, |_, _| true);
-        let called = counted(count, |node| {
-            pure_call(scoped, node).is_some_and(|defop| of_defops[defop])
-        });
-        for function in (0..count).filter(|&node| matches!(scoped.roles[node], Role::Fn { .. })) {
-            if itself(function) || called[scoped.ends[function]] > called[function] {
-                found.extend(program.calls_on(&program.way_of(&[function])));
+        let itself_there = scoped.defops.iter().map(|of| itself(of.node));
+        let itself_there: Vec<bool> = itself_there.collect();
+        let calls_of_those = |of_defops: Vec<bool>| {
+            let of_defops = through_calls(scoped, of_defops, |_, _| true);
+            let called = counted(count, |node| {
+                pure_call(scoped, node).is_some_and(|defop| of_defops[defop])
+            });
+            let functions =
+                (0..count).filter(|&node| matches!(scoped.roles[node], Role::Fn { .. }));
+            let functions = functions.filter(|&function| {
+                itself(function) || called[scoped.ends[function]] > called[function]
+            });
+            let calls = functions.flat_map(|function| {
+                let way = program.way_of(&[function]);
+                program.calls_on(&way).collect::<Vec<_>>()
+            });
+            calls.collect::<HashSet<usize>>()
+        };
+        let of_the_place = calls_of_those(itself_there.clone());
+        if is_misread {
+            let either = itself_there.iter().zip(&in_types).map(|(a, b)| a | b);
+            let misread = calls_of_those(either.collect());
+            if !misread.is_subset(&(&found | &of_the_place)) {
+                scoped.unstated.get_or_insert(FAULT);
+                return;
             }
         }
+        found.extend(of_the_place);
     }
 
     let mut found: Vec<usize> = found.into_iter().collect();

@@ -1322,6 +1322,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         if numbers.is_empty() {
             return;
         }
+        // What is known by now holds for both, and is asked for once.
+        self.run_waiting();
         let mark = self.types.mark();
         let (waiting, found, open) = (self.waiting.clone(), self.found.clone(), self.open);
         let sides = self.sides.len();
@@ -1443,6 +1445,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             for &(a, b) in &held {
                 self.types.unify_without_holes(a, b);
             }
+            if !joins && self.is_handed_to_itself(node) {
+                // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
+                // not find.
+                self.unstated.get_or_insert(FAULT);
+            }
             if joins && meets {
                 self.sides
                     .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
@@ -1450,11 +1457,6 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.sides.push((node, "E-TYP-10"));
             } else if alone {
                 self.report("E-TYP-10", self.line(node));
-                if self.is_handed_to_itself(node) {
-                    // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it
-                    // does not find.
-                    self.unstated.get_or_insert(FAULT);
-                }
                 dropped.push(want);
             } else {
                 let (more, gone) = self.against(own, want, node);

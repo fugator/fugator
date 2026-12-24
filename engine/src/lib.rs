@@ -537,6 +537,9 @@ fn resolved<'a>(
     }
     loop {
         let scoped = scope::resolve(&tree, modules, size);
+        if scoped.is_a_rewrite_called {
+            return Err(part::FAULT);
+        }
         if !scoped.rewrites.is_empty() {
             let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
             tree = written.ok_or(LARGE_REWRITES)?;

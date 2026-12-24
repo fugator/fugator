@@ -18,6 +18,7 @@ use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
+use crate::read::is_of_a_hold;
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -482,6 +483,28 @@ impl<'v> Found<'v> {
     /// The place in the new body that binds the name which the form at this place binds: of the names with
     /// a cell alone, where its cell goes, or of all.
     pub(super) fn binder(
+        &self,
+        versions: [&Version<'v>; 2],
+        place: usize,
+        name: &'v str,
+        of: Names,
+    ) -> Result<Option<usize>, &'static str> {
+        let there = self.place_that_binds(versions, place, name, of)?;
+        // Another `hold-when` was put around this one, or was taken from it. The model asks only which ones stand
+        // anywhere in the binding, and so it answers the question where others lie in each other beside this one.
+        if let (Some(there), true) = (there, is_of_a_hold(name)) {
+            let [old, new] = &self.bodies;
+            let deepest = |body: &Body<'v>, version: &Version<'v>, place: usize| {
+                version.side.deepest_hold(body.places[place].node)
+            };
+            if deepest(old, versions[OLD], place) != deepest(new, versions[NEW], there) {
+                return Err(FAULT);
+            }
+        }
+        Ok(there)
+    }
+
+    fn place_that_binds(
         &self,
         versions: [&Version<'v>; 2],
         place: usize,

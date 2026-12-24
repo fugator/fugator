@@ -15,7 +15,7 @@ use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Given, Kinds, Role, Scoped};
+use crate::scope::{Given, Hole, Kinds, Role, Scoped};
 
 /// The box of the model at what it does not follow.
 pub(super) const FLOW: &str = "fn-flow";
@@ -419,7 +419,13 @@ impl<'c, 'a> Following<'c, 'a> {
                 }
                 Shape::one_of(&given)
             }
-            Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => {
+            Role::Apply(_)
+            | Role::Call { .. }
+            | Role::Record { .. }
+            | Role::Case { .. }
+            | Role::Hole {
+                of: Hole::Method, ..
+            } => {
                 let args = self.each(&items[1..], names, way);
                 let Some((positional, options)) = tree.options_apart(&items[1..]) else {
                     return Shape::default(); // DEFOP-34
@@ -443,6 +449,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 let called = match scoped.roles[node] {
                     Role::Apply(used) => self.used(used, names),
                     Role::Call { defop, .. } => self.operator(defop),
+                    Role::Hole { .. } => Shape::function(None),
                     _ => Shape::default(),
                 };
                 self.call(&called, &given, (node, way), true)
@@ -454,6 +461,8 @@ impl<'c, 'a> Following<'c, 'a> {
                 let pairs =
                     branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
                 let pairs: Vec<usize> = pairs.copied().collect();
+                // The model follows a form there by its text, though nobody reads it (FIND-12).
+                self.has_a_fault |= pairs.iter().any(|&k| tree.call_of(k).is_some());
                 Shape::one_of(&self.each(&pairs, names, way))
             }
             role => {
@@ -505,9 +514,16 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.elements_given(given, (node, way))
             }
             (Role::Other | Role::Apart(_), head) => {
-                // Where nobody reads a form, such as at the head of a call, the model follows it all the same.
-                self.has_a_fault |=
-                    matches!(role, Role::Other) && head.is_some_and(|head| THROUGH.contains(&head));
+                // Nobody reads the form at the head of a call or where the parameters of a `fn` should stand, and the
+                // model follows it all the same.
+                let tree = self.tree;
+                let is_for_the_parameters = |form| {
+                    tree.head(form) == Some("fn") && tree.children(form).get(1) == Some(&node)
+                };
+                self.has_a_fault |= matches!(role, Role::Other)
+                    && (tree.headed_by(node).is_some()
+                        || tree.parent(node).is_some_and(is_for_the_parameters))
+                    && head.is_some_and(|head| THROUGH.contains(&head));
                 Shape::of(Is::UNHEARD)
             }
             // Another delegate gets elements of the collections beside it.
@@ -611,6 +627,9 @@ impl<'c, 'a> Following<'c, 'a> {
         match self.scoped.roles[node] {
             Role::Name(used) if self.tree.name(node).is_some() => self.used(used, names),
             Role::Bare { defop, .. } => self.operator(defop),
+            Role::Hole {
+                of: Hole::Method, ..
+            } => Shape::function(None),
             Role::BareBuilder => Shape::default(),
             _ => Shape::of(Is::NONE),
         }

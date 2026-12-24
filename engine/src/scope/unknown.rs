@@ -14,6 +14,7 @@ use crate::library::{Generic, Head};
 use crate::module;
 use crate::part;
 use crate::read::Tree;
+use crate::source::DEVICES;
 use crate::stateful::Stateful;
 use crate::text::Text;
 
@@ -77,6 +78,22 @@ impl Walk<'_, '_> {
         self.out.order.push(node);
     }
 
+    /// Whether this name of a device is what a `count` counts.
+    fn is_a_counted_device(&self, node: usize, name: &str) -> bool {
+        let tree = self.tree;
+        let form = tree
+            .parent(node)
+            .filter(|&form| tree.head(form) == Some("count"));
+        let is_one = |&top: &usize| match tree.call_of(top) {
+            Some(&[head, of, ..]) => {
+                let mut kinds = DEVICES.iter().map(|&(kind, _)| Some(kind));
+                tree.leaf(of) == Some(name) && kinds.any(|kind| kind == tree.leaf(head))
+            }
+            _ => false,
+        };
+        form.is_some_and(|form| tree.children(form).len() == 2) && tree.tops().iter().any(is_one)
+    }
+
     /// A name that nothing in the program defines and that names no part the engine has: as a value, or at
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
@@ -93,7 +110,12 @@ impl Walk<'_, '_> {
             {
                 self.hole(node, part::LIBRARY);
             }
-            Some(_) => self.hole(node, part),
+            Some(_) => {
+                if self.is_a_counted_device(node, name) {
+                    self.unstated(part::FILES); // FILE-76
+                }
+                self.hole(node, part)
+            }
             None => self.nobody_knows(node, part),
         }
     }

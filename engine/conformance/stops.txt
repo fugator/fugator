@@ -20,3 +20,4 @@ names in a vector #611
 time of day #613
 script of a module #613
 pools that show the same #642
+random in a hold-when #687

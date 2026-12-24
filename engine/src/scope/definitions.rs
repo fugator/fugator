@@ -25,6 +25,8 @@ pub(super) enum Meaning {
     /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
     /// the first of the name, where it is written as one.
     Hole(Option<usize>),
+    /// The same of a method.
+    HoleOfAMethod,
     /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
     /// in it (INCR-20).
     Unbuilt,
@@ -116,6 +118,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn gather_definitions(&mut self, unmet: &HashSet<usize>) {
         let tree = self.tree;
         let tops = tree.tops();
+        let is_like_a_definition = |node| {
+            matches!(tree.head(node), Some("defop" | "defrecord"))
+                && tree.is_a_branch(node)
+                && (tree.children(node).get(1)).is_some_and(|&name| tree.leaf(name).is_some())
+        };
+        if (0..tree.size()).any(is_like_a_definition) {
+            // The model takes the branch for the definition of an operator or a record of this name, against MATCH-02.
+            self.unstated(FAULT);
+        }
         let named = (0..tree.size()).filter_map(|node| {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
@@ -168,7 +179,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether a definition gives this name to a value or a call.
-    fn has_the_name(&self, name: &str) -> bool {
+    pub(super) fn has_the_name(&self, name: &str) -> bool {
         self.definitions.all.iter().any(|of| match of.sort {
             Sort::Operator | Sort::Record => self.leaf(of.name) == Some(name),
             Sort::Enum | Sort::Interface => {
@@ -347,7 +358,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let name = self.out.interfaces[interface].name_of(number);
             let name = self.leaf(name).expect("a name");
             let meaning = match holes.contains(name) {
-                true => Meaning::Hole(None),
+                true => Meaning::HoleOfAMethod,
                 false => Meaning::Operator(k),
             };
             meanings.entry(name).or_insert(meaning);
@@ -404,6 +415,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         of_the_name.clone().next().filter(|of| of.node != of.top)?;
         let named = of_the_name.find(|of| of.node != of.top && of.is_named(name));
         Some(named.is_some_and(|of| !module::is_prefixed(name) || self.is_met(of.node)))
+    }
+
+    /// Whether anything but this leaf and the definitions of the name has this name, or one of them stands in a chain.
+    pub(super) fn is_named_beside(&self, name: &str, leaf: usize) -> bool {
+        let tree = self.tree;
+        let all = self.definitions.all.iter();
+        let of_the_name: Vec<_> = all.filter(|of| self.leaf(of.name) == Some(name)).collect();
+        let is_in_a_chain = |node: usize| {
+            let mut around = std::iter::successors(Some(node), |&node| tree.parent(node));
+            around.any(|node| tree.nodes()[node].chain().is_some() || tree.head(node) == Some("|>"))
+        };
+        let mut leaves = (0..tree.size()).filter(|&node| node != leaf);
+        let is_a_use = |node: usize| {
+            tree.leaf(node).map(module::without_fields) == Some(name)
+                && of_the_name.iter().all(|of| of.name != node)
+        };
+        of_the_name.iter().any(|of| is_in_a_chain(of.node)) || leaves.any(is_a_use)
     }
 
     /// The names with a prefix that a definition has where the checker does not look. The model reports one all the
@@ -521,7 +549,18 @@ impl<'t, 'a> Walk<'t, 'a> {
             match leaf::initial(of.text) {
                 Initial::Unsaid => self.unstated(LETTERS),
                 Initial::Capital => {}
-                _ => self.found("E-NAME-04", of.line),
+                _ => {
+                    self.found("E-NAME-04", of.line);
+                    if self
+                        .out
+                        .variables
+                        .iter()
+                        .any(|variable| variable.name == of.text)
+                    {
+                        // In a signature the model takes a type variable of this name for the type, against TYPE-08.
+                        self.unstated(FAULT);
+                    }
+                }
             }
             let (has_type, cases) = before.entry(of.text).or_default();
             let found = match of.case_of {
@@ -551,7 +590,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_) | Meaning::Unbuilt | Meaning::OfASecond) => {
+            Some(
+                Meaning::Hole(_) | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::OfASecond,
+            ) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

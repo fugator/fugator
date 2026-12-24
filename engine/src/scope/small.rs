@@ -60,7 +60,7 @@ fn is_of_an_expression(head: &str) -> bool {
     );
     module::is_given(head)
         && !is_none
-        && !head.starts_with(char::is_uppercase)
+        && (matches!(head, "Some" | "None") || !head.starts_with(char::is_uppercase))
         && !TOP_LEVEL_FORMS.contains(&head)
 }
 

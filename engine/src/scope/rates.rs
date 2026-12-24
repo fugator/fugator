@@ -551,7 +551,8 @@ fn ticks(small: &Small<'_, '_>, misread: &[usize], node: usize) -> bool {
         Role::Moment(Moment::Now) => true,
         Role::Make(_) | Role::Miscalled { .. } => is_rated(tree.head(node)),
         Role::Hole {
-            of: Hole::Anything, ..
+            of: Hole::Anything | Hole::Method,
+            ..
         } if tree.leaf(node).is_some() => is_rated(tree.leaf(node)),
         _ => is_rated(tree.head(node)) && misread.binary_search(&node).is_ok(),
     }
@@ -573,7 +574,16 @@ pub(crate) struct EveryTick {
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let mut found = every_tick_beside(small, &[]);
     let (tree, out) = (small.tree, small.out);
-    let is_looked_at = |&node: &usize| is_looked_at(tree, out, node);
+    let is_a_module = |&node: &usize| out.is_a_nested_module(tree, node);
+    let modules: Vec<usize> = (0..out.roles.len()).filter(is_a_module).collect();
+    // The model looks, too, where a chain hands something to a form that the checker does not read (DEFOP-31).
+    let is_looked_at = |&node: &usize| {
+        let mut around = modules
+            .iter()
+            .filter(|&&of| of < node && node < out.ends[of]);
+        is_looked_at(tree, out, *around.next().unwrap_or(&node))
+            || out.handed_on.binary_search(&node).is_ok()
+    };
     let mut draws = misread(tree, out, is_a_drawing);
     draws.retain(is_looked_at);
     let is_random = |id: usize| tree.head(id).is_some_and(|head| RATED.contains(&head));
@@ -618,7 +628,7 @@ pub(super) fn misread(tree: &Tree<'_>, out: &Scoped, is_word: impl Fn(&str) -> b
         let is_no_call = match out.roles[node] {
             Role::Other | Role::Definition | Role::Branch { .. } | Role::Pattern { .. } => true,
             // The pattern of a case that nobody knows.
-            Role::Hole { of, .. } => of == Hole::Anything && !is_bound(node),
+            Role::Hole { of, .. } => matches!(of, Hole::Anything | Hole::Method) && !is_bound(node),
             Role::Defop(_) => tree.head(node) != Some("defop"),
             _ => false,
         };
@@ -628,7 +638,7 @@ pub(super) fn misread(tree: &Tree<'_>, out: &Scoped, is_word: impl Fn(&str) -> b
 }
 
 /// Whether the checker looks at the place where this bracket stands (FIND-02, FIND-10).
-fn is_looked_at(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
+pub(super) fn is_looked_at(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
     let mut top = node;
     while let Some(up) = tree.parent(top) {
         top = up;

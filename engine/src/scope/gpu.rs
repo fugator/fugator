@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::{Given, Kinds, Role, Scoped, Walk};
+use super::{Given, Kinds, Role, Scoped, Walk, source};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::module;
@@ -167,8 +167,15 @@ impl Scoped {
         tree.head(node).filter(|_| !is_none)
     }
 
+    /// Whether a `use` or a `module` stands here, though not on the top level, where it is like a hole (FIND-12). The
+    /// model looks into it, too.
+    pub(crate) fn is_a_nested_module(&self, tree: &Tree<'_>, node: usize) -> bool {
+        matches!(self.roles[node], Role::Apart(_))
+            && matches!(tree.head(node), Some("use" | "module"))
+    }
+
     /// Whether a word of Fuga stands at the head of a branch, or of a bracket in its pattern, or of a parameter,
-    /// or in a type of a `defop`.
+    /// or in a type of a `defop`, or in a declaration that does not stand on the top level.
     /// The model takes these brackets for calls, and finds in a GPU body what such a call must not do there
     /// (GPU-29, GPU-36), although nothing calls it.
     pub(crate) fn has_a_bracket_like_a_form(&self, tree: &Tree<'_>) -> bool {
@@ -186,6 +193,11 @@ impl Scoped {
                 is_form(written) || of.is_some_and(|&of| holds_one(of))
             }),
             Role::Defop(_) => tree.children(id).get(4).is_some_and(|&of| holds_one(of)),
+            Role::Hole { .. } => {
+                let is_declared = |head| head == "Stored" || source::is_source(head);
+                tree.head(id).is_some_and(is_declared) && holds_one(id)
+            }
+            Role::Apart(_) => self.is_a_nested_module(tree, id),
             _ => false,
         })
     }

@@ -296,6 +296,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 continue;
             };
             self.out.roles[top] = Role::Definition;
+            if is_record {
+                self.fields_with_one_name(&written);
+            }
             let name = self.leaf(written.name).expect("a name");
             if !names.insert((is_record, name)) {
                 continue;
@@ -339,6 +342,16 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.depth_of_types();
     }
 
+    /// REC-17: the later ones of the fields with one name, also in the second of two records with one name.
+    fn fields_with_one_name(&mut self, written: &Written) {
+        let mut names = HashSet::new();
+        for &(field, _) in &written.parts {
+            if !names.insert(self.leaf(field)) {
+                self.found("E-NAME-02", self.line(field));
+            }
+        }
+    }
+
     /// The fields of a record: what a name means that two of them have, only the repair shows (REC-17,
     /// TYPE-33).
     fn fields(&mut self, written: &Written) -> (Vec<&'a str>, Parts) {
@@ -348,10 +361,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let name = self.leaf(*field).expect("a name");
             let of = self.type_at(of[0]);
             match names.iter().position(|&other| other == name) {
-                Some(first) => {
-                    types[first] = Declared::Untyped;
-                    self.found("E-NAME-02", self.line(*field));
-                }
+                Some(first) => types[first] = Declared::Untyped,
                 None => {
                     names.push(name);
                     types.push(of);

@@ -151,8 +151,11 @@ impl<'a> Tree<'a> {
             let inside = self.children(node).iter().map(|&k| sizes[k]);
             sizes[node] = inside.fold(1, usize::saturating_add);
             if rewrites.contains(&node) {
-                // More than the words and brackets that each brings, and the start value once more.
-                let start = sizes[self.children(node)[2]];
+                // More than the words and brackets that each brings, and the start value of a `prev` once more.
+                let start = match self.is_a_hold(node) {
+                    true => 0,
+                    false => sizes[self.children(node)[2]],
+                };
                 sizes[node] = sizes[node].saturating_add(10).saturating_add(start);
             }
         }

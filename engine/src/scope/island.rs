@@ -7,6 +7,7 @@
 use super::{Context, Frame, NON_FINITE, Role, Step, Walk};
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::time;
 
 /// The box of the model at what several machines make of an island.
@@ -181,6 +182,11 @@ impl Walk<'_, '_> {
         }
         if island.name == "show" {
             self.open(CLUSTER);
+        }
+        // The model does not write out a `|>` that stands for a port (DEFOP-31).
+        let mut ports = island.inputs.iter().chain(&island.outputs);
+        if ports.any(|port| self.tree.is_a_chain(port.node)) {
+            self.unstated(part::FAULT);
         }
         // PORT-02.
         for side in [&island.inputs, &island.outputs] {

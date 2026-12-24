@@ -144,7 +144,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
         let mut drawings = rates::misread(self.tree, &self.out, rates::is_a_drawing);
-        drawings.retain(|&node| self.is_without_a_target(node));
+        // It takes what a chain hands on for one also where the checker does not look.
+        let is_in_a_chain = |node: usize| {
+            let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
+            around.any(|node| self.tree.nodes()[node].chain().is_some())
+        };
+        drawings.retain(|&node| {
+            let is_looked_at = rates::is_looked_at(self.tree, &self.out, node);
+            (is_looked_at || is_in_a_chain(node)) && self.is_without_a_target(node)
+        });
         if each.is_empty() && drawings.is_empty() {
             return;
         }

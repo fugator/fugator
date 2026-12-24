@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 
+use super::effect::top_of;
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
@@ -90,8 +91,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Notes those that stand where no expression does: each stands for its tree wherever the checker looks and no
-    /// binding has the name of its head. A `hold-when` in a declaration gives a type or a field the name of its cell,
-    /// and in the model each other one has that name too, against REWRITE-03.
+    /// binding has the name of its head.
     pub(super) fn rewrites_beside_expressions(&mut self) {
         let nodes = 0..self.tree.size();
         let beside: Vec<usize> = nodes
@@ -101,24 +101,31 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         let hidden = self.hidden(false);
+        let is_read = |node: usize| {
+            !hidden[node] && !self.has_an_option_nobody_knows(top_of(self.tree, node))
+        };
         let (in_patterns, others): (Vec<usize>, Vec<usize>) = beside
-            .into_iter()
-            .filter(|&node| !hidden[node])
+            .iter()
+            .copied()
+            .filter(|&node| is_read(node))
             .partition(|&node| self.is_in_a_pattern(node));
         // An expression has a role: such a one means what a binding or a definition has.
         let others = others.into_iter();
         let others = others.filter(|&node| matches!(self.out.roles[node], Role::Other));
-        let is_a_hold = |&node: &usize| self.tree.head(node) == Some("hold-when");
-        let (named, others): (Vec<usize>, Vec<usize>) = others.partition(is_a_hold);
-        if !named.is_empty() {
-            self.unstated(part::FAULT);
-        }
+        let others: Vec<usize> = others.collect();
+        let is_a_hold = |&&node: &&usize| self.tree.head(node) == Some("hold-when");
+        let is_a_case = |node: usize| {
+            (self.tree.parent(node)).is_some_and(|of| self.tree.head(of) == Some("defenum"))
+        };
+        let is_a_call = |node: usize| !matches!(self.out.roles[node], Role::Other | Role::Apply(_));
+        self.out.is_a_rewrite_called = others.iter().filter(is_a_hold).any(|&node| is_a_case(node))
+            && beside.iter().filter(is_a_hold).any(|&node| is_a_call(node));
         self.out
             .rewrites
             .extend(in_patterns.into_iter().chain(others));
     }
 
-    fn is_in_a_pattern(&self, node: usize) -> bool {
+    pub(super) fn is_in_a_pattern(&self, node: usize) -> bool {
         let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
         around.any(|node| {
             let form = self

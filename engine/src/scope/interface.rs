@@ -428,6 +428,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// An instance on the top level: its methods are operators without a name of their own.
     fn define_instance(&mut self, top: usize, items: &[usize]) {
         let line = self.line(top);
+        // The model does not write out a `|>` that stands for a method (DEFOP-31).
+        if items.iter().any(|&item| self.tree.is_a_chain(item)) {
+            self.unstated(part::FAULT);
+        }
         let Some((name, of, written)) = self.instance_parts(items) else {
             return;
         };

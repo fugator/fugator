@@ -43,7 +43,7 @@ use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
-use crate::read::Tree;
+use crate::read::{Tree, is_of_a_hold};
 use crate::scope::{Declared, Role, Scoped, Target};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
@@ -235,6 +235,14 @@ impl<'v> Side<'v> {
             true => module::written(name),
             false => name,
         }
+    }
+
+    /// How long the longest name of a cell of a `hold-when` in this form is: each has a letter for every other one
+    /// around it.
+    fn deepest_hold(&self, node: usize) -> usize {
+        let leaves = (node..self.tree.end(node)).filter_map(|inside| self.tree.leaf(inside));
+        let names = leaves.filter(|leaf| is_of_a_hold(leaf));
+        names.map(str::len).max().unwrap_or(0)
     }
 
     fn has_an_is(&self) -> bool {

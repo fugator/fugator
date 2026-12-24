@@ -106,6 +106,7 @@ use purity::Site;
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
+pub(crate) use identity::CallSite;
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
@@ -198,6 +199,8 @@ pub(crate) enum Hole {
     /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
     /// of it is one of some type.
     Defop,
+    /// The name of a method that an interface declares, or a call of one, where another definition has the name, too.
+    Method,
 }
 
 /// What a node is for the checker and the tick.
@@ -653,6 +656,9 @@ pub(crate) struct Scoped {
     /// Each form that stands for another tree: `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
+    /// Whether a `hold-when` stands as a case of a `defenum`, where it is a `let`, and another one as an expression.
+    /// The model takes that one for a call of this case and leaves it as it is, against REWRITE-03.
+    pub(crate) is_a_rewrite_called: bool,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -685,7 +691,7 @@ pub(crate) struct Scoped {
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
-    pub(crate) sites: Result<HashMap<usize, String>, &'static str>,
+    pub(crate) sites: Result<HashMap<usize, CallSite>, &'static str>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
@@ -1232,6 +1238,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defined: Vec::new(),
                 holes: HashSet::new(),
                 rewrites: HashSet::new(),
+                is_a_rewrite_called: false,
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),

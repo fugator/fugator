@@ -170,6 +170,34 @@ fn what_rewrites_write_has_a_limit() {
     }
 }
 
+/// REWRITE-03: a `hold-when` stands once in what it stands for, so those in each other double nothing.
+#[test]
+fn those_in_each_other_do_not_grow() {
+    let mut text = String::from("t");
+    for k in 0..40 {
+        text = format!("(hold-when (< t {k}) {text} :init {k})");
+    }
+    let outcome = answer(&format!("(let [t (+ (prev t 0) 1)] {text})"));
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
+
+/// RAND-02: the place of a `random` or a `new-id` in a `hold-when` has the name of a binding that stands in no text,
+/// and no rule says which it is (#687); what only goes through a `hold-when` has its own place.
+#[test]
+fn nobody_knows_the_place_of_what_is_made_in_a_hold_when() {
+    for of in [
+        "(hold-when true (random 1) :init 0.0)",
+        "(hold-when false 0.0 :init (random 1))",
+        "(let [a (hold-when true (new-id) :init (id-of 1))] (= a a))",
+        "(defop f [] -> Float (random 1))\n(hold-when true (f) :init 0.0)",
+    ] {
+        let outcome = answer(of);
+        assert!(matches!(outcome, Outcome::Stop { .. }), "{of}: {outcome:?}");
+    }
+    let beside = answer("(let [x (random 1)] (= x (hold-when true x :init 0.0)))");
+    assert_eq!(beside, answer("(let [x (random 1)] (= x x))"));
+}
+
 /// NR-124: which value a `hold-when` has after a swap that puts another one around it, no text says; where a swap
 /// changes nothing between them, each keeps its own (SWAP-08).
 #[test]
@@ -183,6 +211,15 @@ fn a_swap_that_puts_a_hold_when_around_another_stops() {
         let outcome = swap(from, to);
         assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
     }
+    // Another two in each other stand beside it before and after.
+    let beside = "(hold-when (= t 8) (hold-when (< t 4) t :init 0) :init 5)";
+    let two = |first: &str| of(&format!("(if (< t 7) {first} {beside})"));
+    let outer = format!(
+        "(hold-when (= t 9) {inner} :init 9)",
+        inner = "(hold-when (< t 3) t :init 0)"
+    );
+    let outcome = swap(&two("(hold-when (< t 3) t :init 0)"), &two(&outer));
+    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
     for version in [&inner, &both] {
         assert_eq!(swap(version, version), answer(version));
     }

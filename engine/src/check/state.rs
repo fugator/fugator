@@ -5,6 +5,7 @@
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
+use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
 impl Checker<'_, '_> {
@@ -168,9 +169,31 @@ impl Checker<'_, '_> {
     /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and
     /// their type nothing more.
     pub(super) fn fits_cell(&mut self, cell: Type, written: Type, target: usize) {
-        if self.types.name(written) != Some(Name::Events) {
-            self.expect(cell, written, target, "E-TYP-05");
+        if self.types.name(written) != Some(Name::Events)
+            && !self.expect(cell, written, target, "E-TYP-05")
+            && (self.tree.parent(target)).is_some_and(|prev| self.names_a_defop_in_a_type(prev))
+        {
+            self.unstated.get_or_insert(FAULT);
         }
+    }
+
+    /// Whether this expression names a `defop` that stands in the definition of a type. What such a name gives is like a
+    /// hole (FIND-12), but with one in a start value the model finds nothing wrong with what does not fit it (PREV-07).
+    fn names_a_defop_in_a_type(&self, expression: usize) -> bool {
+        let tree = self.tree;
+        let is_a_type = |&top: &usize| {
+            matches!(
+                tree.head(top),
+                Some("defrecord" | "defenum" | "definterface")
+            )
+        };
+        let types = tree.tops().iter().copied().filter(is_a_type);
+        let inside = types.flat_map(|top| top..self.scoped.ends[top]);
+        let mut names = inside
+            .filter(|&node| tree.head(node) == Some("defop"))
+            .filter_map(|node| tree.leaf(*tree.children(node).get(1)?));
+        let end = self.scoped.ends[expression];
+        names.any(|name| (expression..end).any(|node| tree.leaf(node) == Some(name)))
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the
