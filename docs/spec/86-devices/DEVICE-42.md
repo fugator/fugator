@@ -75,7 +75,7 @@ def sent_by(islands, device, port):
     return [l.value for l in islands.letters.get((device, port), [])]
 
 
-def names_itself(islands, device, port):
+def named_by_program(islands, device, port):
     """Is this an output the program names, at an OscIn or a Serial (DEVICE-01)?"""
     return port in written_out(islands.heads.devices[device])
 
@@ -84,7 +84,7 @@ def letting_go(islands, device):
     """(output, value) for what a device still holds when it disappears: a NoteOff for each note, a released for each
     thing in held."""
     for port in ('notes', 'held'):
-        if names_itself(islands, device, port) and sent_by(islands, device, port):
+        if named_by_program(islands, device, port) and sent_by(islands, device, port):
             open_question('NR-218', f'was {device} an {port} hält und loslässt')
     notes = []
     for e in sent_by(islands, device, 'notes'):

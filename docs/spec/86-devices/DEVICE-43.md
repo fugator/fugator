@@ -43,7 +43,7 @@ def back_to_start(islands, device):
     """(output, value) for held, level and audio: what holds before the first message."""
     out = []
     for port in ('held', 'level', 'audio'):
-        if names_itself(islands, device, port):
+        if named_by_program(islands, device, port):
             open_question('NR-218', f'ob {device} an {port} liefert, was vor der ersten Nachricht galt')
         entry = islands.heads.outside.get((device, port))
         if entry is not None:
