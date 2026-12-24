@@ -252,6 +252,17 @@ const FUNCTIONS: &[(&str, &str)] = &[
 
 /// Programs in which more than the body of the delegate matters.
 const WHOLE: &[&str] = &[
+    // What the rounds compute counts, though nobody reads a part of what they give (IF-02).
+    "(defenum E (A Float) (B)) (generate (vox 3 1 1) (fn [p] \
+     (match (iterate (A 1.0) 2 (fn [e i] (A (/ p.uvw.x 0.0)))) (_ 0.5))))",
+    "(defenum E (A Float) (B)) (generate (vox 3 1 1) (fn [p] \
+     (match (iterate-until (A 1.0) (fn [e i] (A (/ 1.0 (float (- p.px.x i))))) (fn [e] true) :max 4) (_ 0.5))))",
+    "(defop le [(e Vec2)] -> Float 1.0) (generate (vox 3 1 1) (fn [p] \
+     (le (iterate (vec2 1.0) 2 (fn [e i] (vec2 (/ p.uvw.x 0.0) 1.0))))))",
+    "(defrecord S (a Float) (b Int)) (defop le [(s S)] -> Float 1.0) (generate (vox 3 1 1) (fn [p] \
+     (le (fold (S :a p.uvw.x :b 0) (range 3) (fn [s i] (with s :a (/ s.a (float (- 1 (* i p.px.x))))))))))",
+    "(defrecord S (a Float) (b Int)) (defop le [(s S)] -> Float 1.0) (generate (vox 3 1 1) (fn [p] \
+     (if (< p.uvw.x 2.0) 1.0 (le (iterate (S :a p.uvw.x :b 0) 2 (fn [s i] (with s :a (/ s.a 0.0))))))))",
     // The branch and the `every-when` around it, whose context `(entered?)` reads.
     "(let [t (+ (prev t 0) 1)] (if (= t 2) (generate (vox 1 1 1) (fn [p] 7)) \
      (generate (vox 1 1 1) (fn [p] (if (entered?) 1 0)))))",

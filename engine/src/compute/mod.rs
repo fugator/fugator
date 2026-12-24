@@ -30,6 +30,7 @@
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
+//! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -47,6 +48,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod blocks;
 mod branch;
 mod cells;
 mod collections;
@@ -64,6 +66,7 @@ mod kernel;
 mod library;
 mod lifted;
 mod literal;
+mod long;
 mod loops;
 mod matching;
 mod names;
@@ -84,7 +87,7 @@ mod swap;
 mod time;
 mod trace;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -207,6 +210,13 @@ struct Walk<'t, 'a, 'r> {
     elements: usize,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How many more the CPU may make for those that it computes in blocks.
+    in_blocks: u64,
+    /// How many parts of the program the making of the next kernel may look at.
+    to_look_at: Cell<usize>,
+    /// The calls and the `generate` whose texels had no kernel in this tick, or none that was worth it, each
+    /// with how many texels it had.
+    without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -269,6 +279,9 @@ pub(crate) fn tick(
         steps: 0,
         elements: 0,
         on_the_device: 0,
+        in_blocks: blocks::MOST_STEPS,
+        to_look_at: Cell::new(usize::MAX),
+        without_a_kernel: BTreeMap::new(),
         texels: 0,
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
@@ -399,7 +412,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Body { body, .. } => (instance, *body.last()?),
             Role::Call { .. } if !self.generated.contains_key(&at) => {
-                self.result_of(self.called[&at])
+                let result = self.result_of(self.called[&at]);
+                // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
+                if self.is_on_the_gpu(result) && !self.is_on_the_gpu(at) {
+                    return None;
+                }
+                result
             }
             _ => return None,
         };
@@ -457,7 +475,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
-            None => {}
+            None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(_) => return self.advance(at),
         }
