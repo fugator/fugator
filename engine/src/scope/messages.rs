@@ -308,9 +308,10 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     }
     let there = scoped.may_rest(tree);
-    let is_open = unclear.iter().any(|&node| there[node]);
+    let unclear = unclear.into_iter().find(|&node| there[node]);
     scoped.unstated = scoped.unstated.or(unstated);
-    if is_open {
+    if let Some(node) = unclear {
+        scoped.stops_at(node, SIGNATURES);
         scoped.open(SIGNATURES);
     }
     for node in found.into_iter().filter(|&node| there[node]) {

@@ -427,12 +427,12 @@ impl<'a> Walk<'_, 'a> {
                 }
             }
         }
-        let is_open = self.events_elsewhere(&mut paths, &mut found);
+        let unclear = self.events_elsewhere(&mut paths, &mut found);
         if paths.is_large() {
             self.unstated(LARGE);
         }
-        if is_open {
-            self.open(SIGNATURES);
+        if let Some(node) = unclear {
+            self.open_at(node, SIGNATURES);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
