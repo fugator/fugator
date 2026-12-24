@@ -237,7 +237,9 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
         "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
-        // A list that no one reads, in a value of which another part is read.
+        // A list that no one reads, by itself or in a value of which another part is read.
+        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
+        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
         "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
         "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
         "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
@@ -251,6 +253,45 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
             "{text}: {outcome:?}"
         );
         assert_eq!(on_a_device(&text, 3).0, shown(&outcome), "{text}");
+    }
+}
+
+/// GPU-79, STATE-06: a body on the GPU reads a single value of the GPU as its number, and so compares what it makes of
+/// that like what it makes of a number from the CPU. In a value that comes from outside it is one of the GPU still
+/// (NR-121).
+#[test]
+fn what_a_body_makes_of_a_value_on_the_gpu_is_compared() {
+    let with = |body: &str, side: &str| {
+        format!(
+            "(defrecord R (g Float))
+             (defop moved [(x a)] -> Bool (changed? x))
+             (let [t (+ (prev t 0) 1) xs (pool Float :capacity 3 :init (fn [i] (float i)))
+                   ps (append (prev ps (pool Float :capacity 2 :overflow :ring {side}))
+                              (for-each [i (range (mod t 2))] (float t)))
+                   s (sum ps) some (Some s)]
+               (for-each [x xs :index i] {body}))"
+        )
+    };
+    let cpu = ":domain :cpu";
+    for body in [
+        "(changed? (Some s))",
+        "(changed? (R :g s))",
+        "(changed? (if (< x 1.0) (Some s) (None)))",
+        "(let [o (Some s)] (if (changed? o) x 2.0))",
+        "(moved (* x s))",
+    ] {
+        let outcome = without(&with(body, cpu), 5);
+        assert_eq!(without(&with(body, ""), 5), outcome, "{body}");
+        assert_eq!(on_a_device(&with(body, ""), 5).0, outcome, "{body}");
+    }
+    for body in ["(changed? some)", "(moved some)"] {
+        let text = with(body, "");
+        assert!(shown(&run(&Program::new(&text), &Recording::ticks(5))).contains("Stop"));
+        assert!(on_a_device(&text, 5).0.contains("Stop"), "{text}");
+        assert_eq!(
+            on_a_device(&with(body, cpu), 5).0,
+            without(&with(body, cpu), 5)
+        );
     }
 }
 

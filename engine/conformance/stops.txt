@@ -19,3 +19,4 @@ rewrites #612
 time of day #613
 script of a module #613
 pools that show the same #642
+what a compared value holds #694

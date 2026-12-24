@@ -994,7 +994,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                             Role::Fade { time, .. } => *time,
                             _ => None,
                         };
-                        here(&[*value].into_iter().chain(time).collect::<Vec<_>>())
+                        handed_on(&[*value].into_iter().chain(time).collect::<Vec<_>>())
                     }
                     Some(branches) => {
                         let expressions = branches.iter().map(|branch| branch.expression);
@@ -1111,6 +1111,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
     }
 
+    /// The text shows that no value on the GPU lies in what a `changed?` compares (NR-121).
+    fn can_be_compared(&self, body: usize, id: usize) -> Result<(), &'static str> {
+        let Some(compared) = self.walk.typed.compared.get(&id) else {
+            return Ok(());
+        };
+        if self.is_on_the_gpu && compared.made_there {
+            return Ok(());
+        }
+        match self.stands_for(body, &compared.of) {
+            // The body reads it as its number (GPU-79).
+            Declared::Raster(Dimensions::Zero, _) if self.is_on_the_gpu => Ok(()),
+            of if of.can_be_sent(&self.walk.scoped.types) => Ok(()),
+            _ => Err(NO_KERNEL),
+        }
+    }
+
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
     /// whose branches were not known; now it is begun.
     fn give(&mut self, at: At) -> Result<Option<Held>, &'static str> {
@@ -1198,6 +1214,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             | Role::Fade {
                 value, branches, ..
             } => {
+                let steps = self.steps_of(body, &[*value]);
                 let value = self.given((body, *value));
                 let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
                     let Some(taken) = self.branches(body, &value, branches)? else {
@@ -1218,7 +1235,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     let branch = self.given((body, expression));
                     held = self.either(fits, &branch, &held)?;
                 }
-                self.with(held, value.step)?
+                self.with(held, steps)?
             }
             // Both sides are computed (RASTER-36).
             Role::Select(args) => {
@@ -1414,6 +1431,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
             Role::Stateful { of, args, .. } => {
+                if of.compares_any_value() {
+                    self.can_be_compared(body, args[0])?;
+                }
                 let args: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
                 self.stateful(at, *of, &args)?
             }
