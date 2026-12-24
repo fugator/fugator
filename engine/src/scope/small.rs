@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
 use super::defop::Defop;
-use super::{GpuBody, Role, Scoped};
+use super::{GpuBody, Hole, Role, Scoped};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
@@ -267,7 +267,9 @@ impl<'x, 'a> Small<'x, 'a> {
         let function = match &self.out.roles[id] {
             Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
             // Which function it is that is wrong, nobody says.
-            Role::Hole { .. } if self.tree.leaf(id).is_none() => return Err(INSTANCES),
+            Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
+                return Err(INSTANCES);
+            }
             // What these compute, no rule says yet.
             _ if matches!(self.tree.head(id), Some("output" | "event-id")) => {
                 return Err(part::LIBRARY);

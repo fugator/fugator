@@ -8,13 +8,13 @@
 
 use std::collections::{HashMap, VecDeque};
 
+use crate::carried;
 use crate::check::{Checked, NON_FINITE};
-use crate::column::Column;
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
 use crate::port::{Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
-use crate::scope::{Scoped, declared_name};
+use crate::scope::{Declared, Scoped, declared_name};
 use crate::{Input, Recording, Value, compute};
 
 /// The kinds of device the engine knows, each with the name of its output, which gives events
@@ -25,9 +25,6 @@ pub(crate) const DEVICES: [(&str, &str); 1] = [("Pen", "pen")];
 pub(crate) const NO_LINE: &str = "no line of a script";
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
-
-/// The question of the model from where a Control under `:slew` goes on after a swap.
-const AFTER_A_SWAP: &str = "NR-99";
 
 /// What a program declares outside of its islands.
 #[derive(Debug, Default)]
@@ -247,6 +244,8 @@ struct Fader {
     moves: VecDeque<(u64, Value)>,
     /// What `show` computed of it last.
     shown: Option<Value>,
+    /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
+    sent: Option<Value>,
 }
 
 impl Show {
@@ -282,6 +281,7 @@ impl Show {
                 step,
                 moves: VecDeque::new(),
                 shown: None,
+                sent: None,
             });
         }
         let mut show = Show {
@@ -307,9 +307,9 @@ impl Show {
             Moves::Fire(output) => self.sends.push_back((k, output, value)),
             Moves::Send(output) => {
                 // PORT-17.
-                let element = checked.elements[output];
-                let sent = Column::of(&value, &[true], &scoped.types);
-                if !element.holds(&sent.data, scoped) {
+                let element = checked.elements[output].as_ref();
+                let is_of_its_type = |of: &Declared| of.is_type_of(&value, &scoped.types);
+                if !element.is_some_and(is_of_its_type) || !carried::is_carried(&value) {
                     return Err(SIGNATURES);
                 }
                 self.sends.push_back((k, output, value));
@@ -334,9 +334,9 @@ impl Show {
         };
         let output = self.faders[control].output;
         let mut reads = scoped.outside.reads.iter();
-        let sent = Column::of(&of.value, &[true], &scoped.types);
+        let element = checked.elements[output].as_ref();
         if reads.any(|read| read.output == Some(output))
-            && !checked.elements[output].holds(&sent.data, scoped)
+            && !element.is_some_and(|element| element.is_type_of(&of.value, &scoped.types))
         {
             return Err(TYPE_AT_A_PORT);
         }
@@ -362,17 +362,13 @@ impl Show {
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
         for fader in &mut self.faders {
+            if fader.shown.is_none() && fader.sent.is_none() {
+                fader.sent = post.last(fader.output).cloned();
+            }
             let value = fader.value(k)?;
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                let sent = post.last(fader.output);
-                if fader.step.is_some()
-                    && fader.shown.is_none()
-                    && sent.is_some_and(|sent| !same(sent, value))
-                {
-                    return Err(AFTER_A_SWAP);
-                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
@@ -419,7 +415,7 @@ impl Fader {
         let Some(step) = self.step else {
             return Ok(Some(Value::Float(value)));
         };
-        let before = self.shown.as_ref().or(start);
+        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
         let Some(&Value::Float(before)) = before else {
             return Err(SIGNATURES);
         };

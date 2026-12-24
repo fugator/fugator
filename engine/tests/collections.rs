@@ -263,6 +263,22 @@ fn a_tick_has_a_limit_of_elements() {
     ] {
         assert_eq!(stop(text), "more elements than the engine counts", "{text}");
     }
+    // So does a record that holds one twice, in every lane that names it.
+    let mut records = "(defrecord R0 (a Float) (b Float))\n".to_string();
+    let mut bound = "r0 (R0 :a 1.0 :b 1.0)".to_string();
+    for k in 1..12 {
+        let before = k - 1;
+        records += &format!("(defrecord R{k} (a R{before}) (b R{before}))\n");
+        bound += &format!(" r{k} (R{k} :a r{before} :b r{before})");
+    }
+    for body in ["r11", "(prev r11 r11)"] {
+        let text = format!("{records}(let [{bound}] (count (for-each [x (range 100000)] {body})))");
+        assert_eq!(
+            stop(&text),
+            "more elements than the engine counts",
+            "{body}"
+        );
+    }
     let text = "a".repeat(20_000);
     let text = format!("(for-each [x (range 1000000)] \"{text}\")");
     assert_eq!(stop(&text), "more elements than the engine counts");

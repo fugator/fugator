@@ -10,9 +10,10 @@ use std::rc::Rc;
 
 use crate::Finding;
 use crate::Value;
+use crate::carried;
 use crate::module::Modules;
 use crate::part::FAULT;
-use crate::port::{MANY_LETTERS, MOST_LETTERS, Turn};
+use crate::port::{Load, Turn};
 use crate::read::Tree;
 use crate::scope::Declared;
 
@@ -73,6 +74,7 @@ struct Save {
     sent: i128,
     leaves: i128,
     held: Held,
+    size: usize,
 }
 
 /// What the `Save` of a run wrote into one name, in the order of their ticks.
@@ -105,8 +107,8 @@ pub(crate) struct Store {
     /// What was there when the run began, by its name.
     kept: HashMap<String, Held>,
     saves: HashMap<String, Saves>,
-    /// How many `Save` it holds.
-    held: usize,
+    /// How many `Save` it holds, and how much is in them.
+    held: Load,
 }
 
 impl Store {
@@ -118,10 +120,8 @@ impl Store {
         (sent, leaves): (i128, i128),
         value: &Value,
     ) -> Result<(), &'static str> {
-        if self.held >= MOST_LETTERS {
-            return Err(MANY_LETTERS);
-        }
-        self.held += 1;
+        let size = carried::size(value);
+        self.held.take(size)?;
         let saves = self.saves.entry(into.name.clone()).or_default();
         saves.mixed |= saves.all.last().is_some_and(|last| last.sender != sender);
         saves.all.push(Save {
@@ -133,6 +133,7 @@ impl Store {
                 defined: Rc::clone(&into.defined),
                 value: value.clone(),
             },
+            size,
         });
         Ok(())
     }
@@ -189,10 +190,11 @@ impl Store {
             let read = read.count();
             saves.all.drain(..read);
         }
-        self.held = self.saves.values().map(|saves| saves.all.len()).sum();
+        let saves = self.saves.values().flat_map(|saves| &saves.all);
+        self.held = Load::of(saves.map(|save| save.size));
     }
 
-    pub(crate) fn len(&self) -> usize {
+    pub(crate) fn load(&self) -> Load {
         self.held
     }
 }

@@ -68,9 +68,8 @@ use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::port::Element;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Kinds, Role, Scoped};
+use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -99,8 +98,8 @@ pub(crate) struct Checked {
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
     pub(crate) typed: Typed,
-    /// For each output of the program the type of its values.
-    pub(crate) elements: Vec<Element>,
+    /// For each output of the program the type of its values; none where the engine sends none of it.
+    pub(crate) elements: Vec<Option<Declared>>,
     /// Where another version of the program follows or comes before, the types of the values that
     /// cells can hold, by the nodes that give them ([`swap`]).
     pub(crate) held: HashMap<usize, Written>,
@@ -718,7 +717,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.of_a_miscalled(gives)
             }
             Role::Hole {
-                is_a_defop: true, ..
+                of: Hole::Defop, ..
             } => self.unread(id),
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),

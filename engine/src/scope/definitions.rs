@@ -25,6 +25,9 @@ pub(super) enum Meaning {
     /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
     /// the first of the name, where it is written as one.
     Hole(Option<usize>),
+    /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
+    /// in it (INCR-20).
+    Unbuilt,
     /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -226,9 +229,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             meanings.entry(name).or_insert(meaning);
         }
-        let hole_or = |name, meaning| match holes.contains(name) {
-            true => Meaning::Hole(None),
-            false => meaning,
+        let built = |name, builder| match holes.contains(name) {
+            true => Meaning::Unbuilt,
+            false => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
         let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
@@ -238,14 +241,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let name = self.leaf(of.name).expect("a name");
             let meaning = match types.get(&of.node) {
-                Some(&of) => hole_or(name, Meaning::Builder(Builder { of, case: None })),
-                None => Meaning::Hole(None),
+                Some(&of) => built(name, Builder { of, case: None }),
+                None => Meaning::Unbuilt,
             };
             meanings.entry(name).or_insert(meaning);
         }
         for (&name, &(of, number)) in &self.definitions.cases {
             let case = Some(number);
-            let meaning = hole_or(name, Meaning::Builder(Builder { of, case }));
+            let meaning = built(name, Builder { of, case });
             meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
@@ -254,7 +257,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let name = self.out.interfaces[interface].name_of(number);
             let name = self.leaf(name).expect("a name");
-            let meaning = hole_or(name, Meaning::Operator(k));
+            let meaning = match holes.contains(name) {
+                true => Meaning::Hole(None),
+                false => Meaning::Operator(k),
+            };
             meanings.entry(name).or_insert(meaning);
         }
         self.definitions.meanings = meanings;
@@ -404,7 +410,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_)) => {
+            Some(Meaning::Hole(_) | Meaning::Unbuilt) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

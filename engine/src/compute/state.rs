@@ -2,6 +2,7 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
+use super::collections::has_room;
 use super::instances::Lanes;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
@@ -34,7 +35,7 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let (instance, _) = at;
-        let (place, mut needs) = match target {
+        let ((place, lanes), mut needs) = match target {
             Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
             Target::Expression(k) | Target::Unsaid(k) => {
                 ((at, None), Task::each(instance, [k], active))
@@ -42,14 +43,13 @@ impl Walk<'_, '_, '_> {
         };
         // The start value only where no value is held (PREV-06).
         if let Some(start) = start {
-            let active = match self.cell(&place) {
-                Some(cell) => active
-                    .iter()
-                    .zip(&cell.active)
-                    .map(|(&a, &held)| a && !held)
-                    .collect(),
-                None => active.to_vec(),
+            let held = |lane: usize| {
+                let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+                let cell = self.cells.values.get(&place);
+                cell.is_some_and(|cell| cell.active[there])
             };
+            let active = active.iter().enumerate();
+            let active = active.map(|(lane, &on)| on && !held(lane)).collect();
             needs.push(Task {
                 at: (instance, start),
                 active,
@@ -76,7 +76,13 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let cell = match target {
-            Target::Name(used) => self.held_by_name(instance, used),
+            Target::Name(used) => {
+                let (place, lanes) = self.cell_of_name(instance, used);
+                if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
+                    has_room(&cell.data, lanes.len())?;
+                }
+                self.held_by_name(instance, used)
+            }
             Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));

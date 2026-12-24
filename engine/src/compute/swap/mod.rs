@@ -15,8 +15,8 @@
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
-//! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn`, where the
-//!   rules know no state (FN-02), and finds none again in a method; it does not see the methods that an
+//! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
+//!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
 //!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; and to it the
 //!   name of an operator is bound in its own body.
 
@@ -118,7 +118,7 @@ struct Swap<'v, 'c> {
     found: HashMap<[usize; 2], Result<Rc<Found<'v>>, &'static str>>,
     /// Whether the types at these nodes are the same.
     types: HashMap<([usize; 2], bool), Result<bool, &'static str>>,
-    /// The pairs of bodies in which the bits of a `fn`, or all, have been looked for.
+    /// The pairs of bodies in which the bits of what has no state, or all, have been looked for.
     looked: HashSet<([usize; 2], bool)>,
     /// The binding of the leaf of each name of the old version.
     named: HashMap<usize, usize>,
@@ -833,7 +833,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             || defined(OLD, old) != defined(NEW, new))
     }
 
-    /// Looks for the bits that the model keeps where the rules know no state: in the bodies of the `fn` in
+    /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of
     /// this body, or in all of it, and in the operators that they call or that are functions. Whether it
     /// has computed them, the engine does not know; one that finds no place makes a loss doubtful.
     fn look_for_bits(&mut self, codes: [usize; 2], all: bool) -> Result<(), &'static str> {
@@ -847,7 +847,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             for (k, place) in found.bodies[OLD].inside() {
                 let role = &here.roles[place.node];
                 let is_a_value = matches!(role, Role::Bare { .. });
-                if !(all || place.in_fn || is_a_value || self.lifted.contains(&place.node)) {
+                if !(all || place.is_stateless || is_a_value || self.lifted.contains(&place.node)) {
                     continue;
                 }
                 if place.part == Part::Branch && found.form(k, Kind::Branch)?.is_none() {

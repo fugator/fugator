@@ -183,6 +183,55 @@ fn a_slew_makes_no_jump() {
     }
 }
 
+/// SRC-24, SRC-16, ZS-26: a swap is no jump either, whatever the new version says of the Control, and one that
+/// changes nothing is none at all. A Control that only the new version has begins at its `:default`.
+#[test]
+fn a_slew_goes_on_after_a_swap() {
+    let version = |name: &str, default: &str, options: &str| {
+        format!("(Control {name} :default {default} {options}) (control {name})")
+    };
+    let slewed = ":range [0 1] :slew 0.1";
+    let swapped = |first: &str, second: &str| floats(&format!("{first}\n;; === swap 3\n{second}"));
+    let step = 1.0 / (0.1 * 120.0);
+    for default in ["0.0", "0.25", "1.0"] {
+        for before in ["", ":range [0 1]", ":range [-1 2] :slew 2.0", slewed] {
+            let first = version("c", "0.5", before);
+            let values = swapped(&first, &version("c", default, slewed));
+            for two in values.windows(2) {
+                assert!((two[1] - two[0]).abs() <= 2.0 * step + 1e-6, "{two:?}");
+            }
+            let new = version("d", default, slewed);
+            let alone = floats(&new);
+            assert_eq!(swapped(&first, &new)[3..], alone[..alone.len() - 3]);
+        }
+        let same = version("c", default, slewed);
+        assert_eq!(swapped(&same, &same), floats(&same));
+    }
+}
+
+/// FIND-02, SRC-12, SRC-17: what the numbers of a Control are found to be does not change because the checker
+/// does not know another form, and neither does a script that fits no Control hide an error (ADR-0091).
+#[test]
+fn what_nobody_knows_hides_no_wrong_control() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::of_block(text, 2)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    for control in [
+        "(Control c :default 1.5 :range [0 1])",
+        "(Control c :default (* 2.0 3.0) :range [0 (- 3.0 2.0)])",
+        "(Control c :default 0.5 :range [0 1] :slew 0.0)",
+        "(Control c :default 0.5 :range [1 0])",
+    ] {
+        let alone = found(control);
+        for beside in ["(unheard-of 1)", "( 1 true)", "_"] {
+            assert_eq!(found(&format!("{control} {beside}")), alone);
+            assert_eq!(found(&format!("{beside} {control}")), alone);
+        }
+        assert_eq!(found(&format!("{control}\n;; @ 1 nobody 0.5")), alone);
+    }
+}
+
 /// SRC-08: an input without `:from` reads what the script sends to it, as a Control reads its fader.
 #[test]
 fn an_open_input_reads_what_is_sent_to_it() {
@@ -273,6 +322,9 @@ fn no_broken_form_in_a_control_aborts_the_engine() {
         "(for-each)",
         "(+)",
         "(reset-when)",
+        // MOD-23: no module has the prefix.
+        "F/a",
+        "(F/a)",
     ] {
         for words in [
             format!(":slew {form}"),
