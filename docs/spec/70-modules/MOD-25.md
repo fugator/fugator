@@ -46,6 +46,32 @@ Als Wurzelmodul seines eigenen Programms ist `deko` richtig:
 (defop- weich [(x Float)] -> Float x)
 ```
 
+Eine Kette, die eine Deklaration ausschreibt, ist eine ([[DEFOP-31]]); jede andere ist ein Ausdruck, auch eine, die falsch geschrieben ist ([[DEFOP-32]]), und bleibt mit ihm aus dem Programm:
+
+```fuga clean value=0.75
+(use pult :as p)
+(control p/hell)
+;; ---
+(module pult)
+(|> hell (Control :default (|> 0.25 (+ 0.5))))
+```
+
+```fuga finding=E-MODUL-03@5
+(use pult)
+1
+;; ---
+(module pult)
+(|> 1 (+ 2))
+```
+
+```fuga finding=E-MODUL-03@5
+(use pult)
+1
+;; ---
+(module pult)
+(|> 1 (when true) (Foo))
+```
+
 ## Modell
 
 ```python
