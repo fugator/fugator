@@ -180,6 +180,13 @@ const READ: &[(&str, usize, usize)] = &[
     ("(let [s (if (= t 1) r (prev s r))] (sum s))", 1, 1),
     // The one of the tick before comes when it is read, a tick after the kernel.
     ("(let [s (+ r 1.0)] (texel (prev s r) (ivec3 1 0 0)))", 6, 3),
+    // Those that a list has, not those that it has been cut from.
+    (
+        "(bounded (for-each [i (range 8)] (+ r (float i))) 2)",
+        27,
+        6,
+    ),
+    ("(filter [r (+ r 1.0)] (fn [x] (< t 0)))", 6, 0),
     // The same raster in two places.
     ("[r r]", 3, 3),
     // Each case has a number, and a kernel reads it there.
@@ -210,7 +217,7 @@ fn whole(of: &str) -> String {
     )
 }
 
-/// GPU-09, GPU-50: nothing comes to the CPU but what it reads, and that once.
+/// GPU-09: nothing comes to the CPU but what it reads, and that once.
 #[test]
 fn only_what_the_cpu_reads_comes_there() {
     for &(of, kept, read) in READ {

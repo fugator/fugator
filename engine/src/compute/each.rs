@@ -427,7 +427,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
         };
         if each.over_events {
-            of.bring()?;
+            (0..of.len()).try_for_each(|k| of.bring_in(k))?;
         }
         let units = self.typed.units.contains(&id);
         // Without state nothing asks for this instance again.

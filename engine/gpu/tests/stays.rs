@@ -1,4 +1,4 @@
-//! Rasters that stay on the GPU until the CPU needs one of their texels (GPU-09, GPU-50). What a program
+//! Rasters that stay on the GPU until the CPU needs one of their texels (GPU-09). What a program
 //! gives is not stated here (AGENTS.md rule 30): the CPU gives the same. Nothing but the GPU computes a
 //! raster here, so one that read what an earlier tick left in a buffer would give other bits.
 
@@ -109,22 +109,39 @@ fn shown(outcome: &Outcome) -> String {
     format!("{outcome:?}")
 }
 
-/// RASTER-09, STATE-01: a kernel reads the texels that its raster has in this tick, whatever lay in the same
-/// buffer before, and those of the tick before where it asks for them. A graphics card may round otherwise
-/// (AN-03).
+/// Brings each raster to the CPU as soon as a pass has given it, so that none waits in a buffer.
+struct Brings(Gpu);
+
+impl Device for Brings {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.0.texels(kernel, sides, outside)
+    }
+}
+
+/// RASTER-09, PREV-01, TICK-02: a kernel reads the texels that its raster has in this tick, whatever lay in
+/// the same buffer before, and those of the tick before where it asks for them. So every GPU gives what it
+/// gives when no raster stays there; one made of software also gives what the CPU does, where a graphics
+/// card may round otherwise (AN-03).
 #[test]
 fn no_raster_is_one_of_an_earlier_tick() {
     let programs: Vec<String> = programs().collect();
-    for mut gpu in gpus() {
+    for gpu in gpus() {
+        let mut brings = Brings(gpu);
         // Twice, so that each finds the buffers of all the others.
         for text in programs.iter().chain(&programs) {
             let program = of_size(text, [6, 4]);
             let recording = Recording::of_block(text, 7);
             let without = run(&program, &recording);
-            let with = run_on(&program, &recording, &mut gpu);
-            match gpu.is_software() {
-                true => assert_eq!(shown(&with), shown(&without), "{text}"),
-                false => println!("{}", shown(&with) == shown(&without)),
+            let with = run_on(&program, &recording, &mut brings.0);
+            let brought = run_on(&program, &recording, &mut brings);
+            assert_eq!(shown(&with), shown(&brought), "{text}");
+            if brings.0.is_software() {
+                assert_eq!(shown(&with), shown(&without), "{text}");
             }
         }
     }
@@ -203,8 +220,8 @@ fn only_what_the_cpu_needs_travels() {
     }
 }
 
-/// GPU-09, NUM-10: a number that is not finite stops the program in the tick of its kernel, also where the
-/// CPU never reads the raster.
+/// GPU-09: a number that is not finite (box `non-finite` of `20-expressions`) stops the program in the tick
+/// of its kernel, also where the CPU never reads the raster.
 #[test]
 fn a_number_that_nobody_reads_still_stops_the_program() {
     let raster = "(generate (rel 1.0) (fn [p] (/ 1.0 (- h (float p.px.x)))))";

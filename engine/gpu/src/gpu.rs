@@ -216,7 +216,7 @@ impl Gpu {
         }
         let mut work = device.create_command_encoder(&Default::default());
         let to_read = BufferUsages::STORAGE | BufferUsages::COPY_DST;
-        let there = self.card.lend(to_read, given);
+        let there = self.card.lend(to_read, given)?;
         self.card.write_words(&there, pass.given);
         for &(of, first) in pass.rasters {
             let Slice::There(of) = of else {
@@ -229,8 +229,8 @@ impl Gpu {
             work.copy_buffer_to_buffer(&of.result, from, &there, to, 4 * of.len as u64);
         }
         let computed = BufferUsages::STORAGE | BufferUsages::COPY_SRC;
-        let result = self.card.lend(computed, bytes);
-        let said = self.card.lend(computed | BufferUsages::COPY_DST, more);
+        let result = self.card.lend(computed, bytes)?;
+        let said = self.card.lend(computed | BufferUsages::COPY_DST, more)?;
         self.card.write_words(&said, &vec![0; pass.together]);
         // The shader counts its lanes by how much it gets.
         let sizes = [given, bytes, more - 4];
@@ -497,7 +497,7 @@ fn best_first<T>(mut gpus: Vec<T>, kind: impl Fn(&T) -> wgpu::DeviceType) -> Vec
 }
 
 /// The value of a future, waited for on this thread.
-fn wait<F: Future>(future: F) -> F::Output {
+pub(crate) fn wait<F: Future>(future: F) -> F::Output {
     struct Unpark(Thread);
     impl Wake for Unpark {
         fn wake(self: Arc<Self>) {
@@ -521,4 +521,51 @@ fn software_is_tried_last() {
     let kinds = vec![Cpu, Other, VirtualGpu, IntegratedGpu, DiscreteGpu];
     let kinds = best_first(kinds, |&kind| kind);
     assert_eq!((kinds[0], kinds[4]), (DiscreteGpu, Cpu));
+}
+
+/// GPU-09: where the card has no more memory for the rasters that a program keeps, it stops with a reason, and
+/// a smaller program computes on the same card after that.
+#[test]
+fn a_program_that_finds_no_memory_stops() {
+    use fugator::{Outcome, Program, Recording, Size, run, run_on};
+    let on_a_part_of_its_memory = |percent| {
+        let mut of = wgpu::InstanceDescriptor::new_without_display_handle();
+        of.memory_budget_thresholds.for_resource_creation = Some(percent);
+        let adapters = wgpu::Instance::new(of).enumerate_adapters(wgpu::Backends::PRIMARY);
+        wait(adapters).iter().map(Gpu::on).collect::<Vec<_>>()
+    };
+    // Each tick keeps one raster more, of 16 MiB.
+    let kept = (1..64).map(|k| format!("a{k} (prev a{} r)", k - 1));
+    let kept: Vec<String> = kept.collect();
+    let large = format!(
+        "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t))) a0 r {}] (size-of a63))",
+        kept.join(" ")
+    );
+    let small =
+        "(let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (+ p.px.x t)))] (+ (prev r r) r))";
+    for (at, without) in on_a_part_of_its_memory(0).into_iter().enumerate() {
+        if let Ok(gpu) = without {
+            println!("{} does not say how much memory it has", gpu.name());
+            continue;
+        }
+        let mut parts = (1..=100).map(|percent| on_a_part_of_its_memory(percent).remove(at));
+        let mut gpu = parts
+            .find_map(Result::ok)
+            .expect("all of its memory is enough");
+        let program = Program {
+            size: Size::Of(2048, 2048),
+            ..Program::new(&large)
+        };
+        match run_on(&program, &Recording::ticks(64), &mut gpu) {
+            Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU"),
+            other => panic!("{}: {other:?}", gpu.name()),
+        }
+        let program = Program {
+            size: Size::Of(5, 3),
+            ..Program::new(small)
+        };
+        let recording = Recording::ticks(3);
+        let on = run_on(&program, &recording, &mut gpu);
+        assert_eq!(on, run(&program, &recording));
+    }
 }

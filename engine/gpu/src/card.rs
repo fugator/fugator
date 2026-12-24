@@ -12,7 +12,7 @@ use fugator::Texels;
 use fugator::kernel::{Slice, There};
 use wgpu::BufferUsages;
 
-use crate::gpu::Error;
+use crate::gpu::{Error, wait};
 use crate::lanes::{Kind, Lanes};
 
 /// Who asks the device for work, and every raster that lies there, share this.
@@ -103,8 +103,8 @@ impl Card {
         self.counts.lock().expect("nothing breaks down with it")
     }
 
-    /// A buffer of at least so many bytes, with whatever its last user left there.
-    pub(crate) fn lend(self: &Arc<Card>, usage: BufferUsages, bytes: u64) -> Lent {
+    /// A buffer of at least so many bytes, with whatever its last user left there; or why there is none.
+    pub(crate) fn lend(self: &Arc<Card>, usage: BufferUsages, bytes: u64) -> Result<Lent, Error> {
         // Sizes that are near each other share their buffers.
         let part = (bytes.next_power_of_two() / 8).max(256);
         let size = bytes.next_multiple_of(part);
@@ -116,26 +116,52 @@ impl Card {
             let place = free.buffers.iter().rposition(fits);
             let known = place.and_then(|place| free.buffers.remove(place));
             free.bytes -= known.as_ref().map_or(0, wgpu::Buffer::size);
-            free.lent += size;
             let gone = match known {
-                Some(_) => Vec::new(),
-                None => free.too_many(),
+                Some(_) => VecDeque::new(),
+                None => free.too_many(size),
             };
             (known, gone)
         };
         drop(gone);
-        let buffer = known.unwrap_or_else(|| {
-            self.device.create_buffer(&wgpu::BufferDescriptor {
+        let buffer = match known {
+            Some(buffer) => buffer,
+            None => self.made(usage, size)?,
+        };
+        self.counts().free.lent += size;
+        Ok(Lent {
+            card: Arc::clone(self),
+            buffer,
+        })
+    }
+
+    /// A new buffer. Where memory runs out, all that nobody uses goes first.
+    fn made(&self, usage: BufferUsages, size: u64) -> Result<wgpu::Buffer, Error> {
+        let make = || {
+            let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+            let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
                 label: None,
                 size,
                 usage,
                 mapped_at_creation: false,
-            })
-        });
-        Lent {
-            card: Arc::clone(self),
-            buffer,
-        }
+            });
+            match wait(scope.pop()) {
+                None => Ok(buffer),
+                Some(error) => Err(Error::Lost(error.to_string())),
+            }
+        };
+        make().or_else(|_| {
+            self.let_go()?;
+            make()
+        })
+    }
+
+    /// Lets go of every buffer that nobody has.
+    fn let_go(&self) -> Result<(), Error> {
+        let gone = self.counts().free.all();
+        drop(gone);
+        // Their memory is free once wgpu has seen that no work uses them.
+        let seen = self.device.poll(wgpu::PollType::wait_indefinitely());
+        seen.map(|_| ()).map_err(|e| Error::Lost(e.to_string()))
     }
 
     /// Writes these words there, from its beginning on, before the next work begins.
@@ -186,11 +212,11 @@ impl Card {
             *answers = answers.wrapping_add(1);
             *answers
         };
-        let said = self.lend(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4);
+        let said = self.lend(BufferUsages::COPY_SRC | BufferUsages::COPY_DST, 4)?;
         self.queue.write_buffer(&said, 0, &number.to_le_bytes());
         let words: usize = from.iter().map(|&(_, _, words)| words).sum();
         let bytes = 4 * words as u64;
-        let back = self.lend(BufferUsages::COPY_DST | BufferUsages::MAP_READ, bytes + 4);
+        let back = self.lend(BufferUsages::COPY_DST | BufferUsages::MAP_READ, bytes + 4)?;
         let mut at = 0;
         for &(buffer, first, words) in from.iter().chain(&[(&*said, 0, 1)]) {
             let size = 4 * words as u64;
@@ -221,13 +247,17 @@ impl Card {
         self.lost.get_or_init(|| why.to_string()).clone()
     }
 
-    /// Asks the device for something, unless it is gone or goes meanwhile.
+    /// Asks the device for something, unless it is gone or goes meanwhile. Where memory runs out, what was
+    /// asked for cannot be had, but the device is still there for one that asks for less.
     pub(crate) fn ask<T>(&self, work: impl FnOnce() -> Result<T, Error>) -> Result<T, Error> {
         if let Some(why) = self.lost.get() {
             return Err(Error::Lost(why.clone()));
         }
-        // Where the device goes meanwhile, wgpu panics itself or has nothing to read.
+        // Where the device goes meanwhile, wgpu panics itself or has nothing to read. So it does after some
+        // memory was not there, and a copy that finds none only leaves out what it was to bring.
+        let scope = self.device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
         let done = catch_unwind(AssertUnwindSafe(work));
+        let no_memory = wait(scope.pop());
         if done.is_err() {
             // Not every panic says that the device is gone. Of one that let go wgpu tells only when it
             // is asked, once nothing runs there.
@@ -245,27 +275,37 @@ impl Card {
             });
             let _ = catch_unwind(made);
         }
-        match (self.lost.get(), done) {
-            (Some(why), _) => Err(Error::Lost(why.clone())),
-            (None, Ok(done)) => done,
-            (None, Err(fault)) => resume_unwind(fault),
+        if !matches!(done, Ok(Ok(_))) || no_memory.is_some() {
+            // One that is not whole, or that is still mapped, is used no more.
+            drop(self.counts().free.all());
+        }
+        match (self.lost.get(), no_memory, done) {
+            (Some(why), ..) => Err(Error::Lost(why.clone())),
+            (None, Some(error), _) => Err(Error::Lost(error.to_string())),
+            (None, None, Ok(done)) => done,
+            (None, None, Err(fault)) => resume_unwind(fault),
         }
     }
 }
 
 impl Free {
-    /// Those that have to go where one more is made: a program that changes its sizes leaves no more behind
-    /// than it uses.
-    fn too_many(&mut self) -> Vec<wgpu::Buffer> {
-        let mut gone = Vec::new();
-        while self.bytes > self.lent {
+    /// Those that have to go where one more of this size is made: then no more bytes are free than are used.
+    fn too_many(&mut self, more: u64) -> VecDeque<wgpu::Buffer> {
+        let mut gone = VecDeque::new();
+        while self.bytes > self.lent + more {
             let Some(oldest) = self.buffers.pop_front() else {
                 break;
             };
             self.bytes -= oldest.size();
-            gone.push(oldest);
+            gone.push_back(oldest);
         }
         gone
+    }
+
+    /// All of them.
+    fn all(&mut self) -> VecDeque<wgpu::Buffer> {
+        self.bytes = 0;
+        std::mem::take(&mut self.buffers)
     }
 }
 

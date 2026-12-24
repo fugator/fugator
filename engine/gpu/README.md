@@ -55,29 +55,32 @@ process of its own, which opens the GPU anew.
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
 and wgpu also gives it up where memory runs out in the middle of a pass or the driver gives an error that
-wgpu does not know, as it can for a shader of the engine that it refuses. Which it was stands only on
+wgpu does not know, as it can for a shader of the engine that it refuses. The same reason stands where
+the GPU is still there but has no memory left for a buffer, also not after the engine has let go of all that
+it does not use. Which it was stands only on
 standard error, after `lost` and the name of the GPU, as far as wgpu says it, often with a message of wgpu
 itself before that. With it go the rasters that lay only there, also those of a cell. Whether the engine may
 open one again by itself, and what holds then of such a cell, no rule says yet (#534).
 
 ## What goes up and what comes back
 
-A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`
-(GPU-50): a pass copies each raster that it reads from the buffer of the one that gave it, on the card, into
-the one that its shader gets. Up go only the numbers from outside, the lists, the elements of a pool with
-their state, and what the CPU has computed as a raster, such as a `sum`; back come the few words that the
-shader says for all lanes together, what it gives for a pool, and a raster once the CPU reads one of its
-texels (`../README.md`). At 1920 × 1080 a chain
-of seven passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as
-many back while each raster came to the CPU. `Gpu::travelled` counts them.
+A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
+pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one
+that its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a
+pool with their state, and a raster that the CPU has computed, which only a `fill` is: whole, for each pass
+that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
+passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many
+back while each raster came to the CPU. `Gpu::travelled` counts them.
 
 The engine holds a raster by what the device gave for it and never by a place in memory, and as long as one
 holds it, its buffer is given to no other pass. After that the buffer is free, and the next pass that needs
 one of that size takes it, with whatever stands in it: a shader writes every word of what it gives, and gets
-no more of a buffer than that. The device keeps free buffers up to the bytes that are in use, and lets the
-oldest ones go first, so a show that changes its sizes does not fill the card. A raster in a cell takes its
-place on the card until the cell gets another one, and two of them at 3840 × 2160 take 64 MiB, so memory can
-run out there earlier than it did.
+no more of a buffer than that. Where a new buffer has to be made, the oldest free ones go until no more
+bytes are free than in use, and all of them where memory runs out. So a show that changes its sizes does not
+fill the card, but what it needed at one time can stay reserved until it needs something of another size. A
+raster in a cell takes its place on the card until the cell gets another one, and two of them at 3840 × 2160
+take 64 MiB, so memory can run out there earlier than it did.
 
 ## From a delegate to a shader
 

@@ -1155,18 +1155,35 @@ fn size(parts: &[Data]) -> usize {
 }
 
 impl Data {
-    /// Brings the texels of the rasters in it to the CPU, for whoever reads them there.
+    /// Brings these to the CPU, the texels of a raster, for whoever reads them there.
     pub(crate) fn bring(&self) -> Result<(), &'static str> {
         match self {
             Data::Away(of) => of.bring(),
-            Data::Raster(of) => of.iter().try_for_each(|raster| raster.texels().bring()),
             Data::Record(of) => of.fields.iter().try_for_each(Data::bring),
             Data::Case(of) => {
                 let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
                 parts.try_for_each(Data::bring)
             }
-            Data::List(of) => of.of.bring(),
-            Data::Pool(of) => of.values.of.bring(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Brings the texels of the rasters in the value of this lane to the CPU, for whoever takes its
+    /// [`Data::value`]. Columns share the elements of their lists, and those of no list here stay.
+    pub(crate) fn bring_in(&self, lane: usize) -> Result<(), &'static str> {
+        let of_a_list = |of: &Lists| {
+            let (of, begin, length) = of.piece(lane);
+            (begin..begin + length).try_for_each(|k| of.bring_in(k))
+        };
+        match self {
+            Data::Raster(of) => of[lane].texels().bring(),
+            Data::Record(of) => of.fields.iter().try_for_each(|part| part.bring_in(lane)),
+            Data::Case(of) => {
+                let mut payload = of.payload(of.case[lane]).into_iter().flatten();
+                payload.try_for_each(|part| part.bring_in(lane))
+            }
+            Data::List(of) => of_a_list(of),
+            Data::Pool(of) => of_a_list(&of.values),
             _ => Ok(()),
         }
     }
@@ -1507,6 +1524,12 @@ impl Column {
         let sizes = self.data.sizes().into_iter().zip(&self.active);
         let sizes = sizes.filter(|(_, active)| **active);
         sizes.fold(0, |all, (size, _)| all.saturating_add(size))
+    }
+
+    /// Brings the texels of the rasters in the lanes that compute to the CPU.
+    pub(crate) fn bring(&self) -> Result<(), &'static str> {
+        let mut lanes = (0..self.active.len()).filter(|&lane| self.active[lane]);
+        lanes.try_for_each(|lane| self.data.bring_in(lane))
     }
 
     /// The value in one lane.
