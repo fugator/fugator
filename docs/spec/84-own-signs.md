@@ -109,7 +109,7 @@ def with_names(trees, calls):
     written = [called(tree, calls) for tree in trees]
     now = dict(pair for k, tree in enumerate(written) for pair in places(tree, (k,)))
     out = Program(placed(tree, (k,)) for k, tree in enumerate(written))
-    out.modules = trees.modules and replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
     return out
 
 

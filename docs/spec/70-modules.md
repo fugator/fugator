@@ -434,7 +434,7 @@ def modules_read(text, trees):
 PROGRAMS.append(modules_read)
 
 
-BESIDE = []               # functions(trees) -> the program with a tree read beside it as its last, as the run computes that one (84-own-signs)
+BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
 
 
 def read_beside(modules, tree, place):
@@ -530,8 +530,6 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
-    for definition in definitions(node.items, *DEFINITIONS):
-        nameless(definition, facts)
 
 
 SCANNERS['use'] = scan_module
