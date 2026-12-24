@@ -496,3 +496,45 @@ fn what_is_no_collection_has_no_elements() {
         }
     }
 }
+
+/// COLL-56, INCR-18, INCR-20: a `fn` computes where it is called. What stands in one that nobody calls is no matter
+/// for the hint at a `:key`, also in a `match` or an `xfade` that is not written as one, and in an operator with an
+/// option.
+#[test]
+fn what_nobody_calls_changes_no_hint_at_a_key() {
+    let hints = |text: &str| -> Vec<u32> {
+        let findings = match answer(text, 2) {
+            Outcome::Error { findings }
+            | Outcome::Values { findings, .. }
+            | Outcome::Stop { findings, .. } => findings,
+        };
+        let hints = findings.iter().filter(|of| of.code == "W-HINWEIS-01");
+        hints.map(|of| of.line).collect()
+    };
+    let mut hinted = 0;
+    for body in [
+        "(let [f (fn [q] HOLE)] 1)",
+        "(match x (fn [q] HOLE))",
+        "(match x ((fn [q] HOLE) 1 2))",
+        "(match x (_ (match x (fn [q] HOLE))))",
+        "(xfade x (fn [q] HOLE))",
+        "(xfade x :over (fn [q] HOLE) (_ 1))",
+    ] {
+        for option in ["", " :gpu"] {
+            let program = |inside: &str| {
+                format!(
+                    "(defop other [(x Int)] -> Int (+ x 1))\n\
+                     (defop of [(x Int)] -> Int{option} {})\n\
+                     (for-each [x [1 2] :key x] (of x))",
+                    body.replace("HOLE", inside)
+                )
+            };
+            let plain = hints(&program("1"));
+            hinted += plain.len();
+            for inside in ["x", "(other x)", "(let [n (other 1)] (* n q))"] {
+                assert_eq!(plain, hints(&program(inside)), "{}", program(inside));
+            }
+        }
+    }
+    assert!(hinted > 0);
+}

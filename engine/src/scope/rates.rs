@@ -365,6 +365,7 @@ impl<'x, 'a> Program<'x, 'a> {
             }
             let items = tree.children(node);
             let word = |k: usize| items.get(k).and_then(|&item| tree.leaf(item));
+            let is_misread = self.misread.binary_search(&node).is_ok();
             let mut read = |from: Cell, bound_by: Option<usize>, is_a_site: bool| {
                 rates.give(from, node);
                 for &(form, cell) in &misread {
@@ -408,13 +409,17 @@ impl<'x, 'a> Program<'x, 'a> {
                 }
                 Role::Entered { .. } => read(deciding[node], None, true),
                 Role::Prev { .. } | Role::EveryWhen { .. } => read(renewing[node], None, true),
-                Role::Read(_) if tree.head(node) == Some("port") => {
+                role if (matches!(role, Role::Read(_)) || is_misread)
+                    && word(0) == Some("port") =>
+                {
                     let from = word(1).zip(word(2));
                     if let Some(&cell) = from.and_then(|from| ports.get(&from)) {
                         read(cell, None, false);
                     }
                 }
-                Role::Content { .. } => {
+                role if matches!(role, Role::Content { .. })
+                    || is_misread && word(0) == Some("stored") =>
+                {
                     if let Some(&cell) = word(1).and_then(|name| stored.get(name)) {
                         read(cell, None, false);
                     }
@@ -581,11 +586,13 @@ fn goes_over_something(head: &str) -> bool {
     head == "for-each" || is_a_word_for_a_loop(head)
 }
 
-/// The brackets that are no calls but begin with a word for a loop or for what is another value in every tick: they
-/// compute nothing by themselves (MATCH-02, FADE-22).
+/// The brackets that are no calls but begin with a word for a loop, for what is another value in every tick or for
+/// what an island gives or saves: they compute nothing by themselves (MATCH-02, FADE-22, FIND-10).
 fn misread(small: &Small<'_, '_>) -> Vec<usize> {
     let (tree, out) = (small.tree, small.out);
-    let is_word = |head: &str| goes_over_something(head) || RATED.contains(&head);
+    let is_word = |head: &str| {
+        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
+    };
     let is_bound = |call: usize| {
         let head = tree.children(call).first();
         out.uses.iter().any(|used| Some(&used.node) == head)

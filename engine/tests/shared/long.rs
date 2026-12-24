@@ -5,7 +5,8 @@
 const TYPES: &str = "(defenum E (A Float) (B)) (defrecord S (x Float) (n Int) (e E)) \
      (defrecord L (r (Volume Float)) (d Duration) (s String) (x Float)) \
      (defenum T (Leaf Float) (Node (List T))) \
-     (defop bend [(x Float) (k Float)] -> Float (if (< x k) (* 1.5 x) (- 1.0 x)))";
+     (defop bend [(x Float) (k Float)] -> Float (if (< x k) (* 1.5 x) (- 1.0 x))) \
+     (defop dim [(c Color)] -> Color (* c 0.3))";
 
 /// The names around them. Some of them say which others a loop needs.
 const OUTSIDE: &str = "count (+ (prev count 0) 1) zero 0.0 h (* 0.25 (float count)) on (< zero 1.0) \
@@ -13,7 +14,8 @@ const OUTSIDE: &str = "count (+ (prev count 0) 1) zero 0.0 h (* 0.25 (float coun
      rows (generate (vox 3 2 1) (fn [q] (+ h q.uvw.x))) far (generate (vox 2 2 1) (fn [q] (* 2.0 q.uvw.y))) \
      e (if on (A h) (B)) s (S :x h :n count :e e) word (if on :one :two) half (fn [x] (* x 0.5)) \
      t (if (< count 3) (Leaf h) (Node [(Leaf h) (Node (list T))])) \
-     l (L :r rows :d (seconds h) :s \"a\" :x h)";
+     l (L :r rows :d (seconds h) :s \"a\" :x h) tint (rgb h 0.3 0.1) \
+     image (generate (vox 3 2 1) (fn [q] (rgb q.uvw.x h 0.1)))";
 
 /// Loops that a kernel computes, whatever they need of those names.
 const LOOPS: &[&str] = &[
@@ -48,6 +50,9 @@ const LOOPS: &[&str] = &[
     "(fold h (range 5) (fn [a i] (if (< i 3) (+ a 1.0) (/ a zero))))",
     "(fold h (range 5) (fn [a i] (if (< a 1.5) (+ a (float s.n)) (- a (float count)))))",
     "(let [q (iterate (vec2 h 1.0) 3 (fn [v i] (vec2 (/ v.x zero) v.y)))] q.y)",
+    // A colour keeps all its digits on the CPU, and as a value on the GPU those of its format (RASTER-50).
+    "(iterate tint 3 (fn [a i] (* (+ a tint) 0.3)))",
+    "(iterate (sample image (vec3 0.4 h 0.5)) 3 (fn [a i] (dim (* (+ a tint) 0.9))))",
     // In several lanes, each of which makes its own rounds.
     "(for-each [k (range 4)] (iterate (+ h (float k)) (- k 1) (fn [a i] (* a 0.5)) :max 3))",
     "(for-each [x xs] (iterate-until x (fn [a i] (+ a x)) (fn [a] (< 4.0 a)) :max 20))",

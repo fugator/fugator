@@ -79,9 +79,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let of_island = ended(sides[0], node, &before.cells);
-                lost |= of_island.0;
-                doubtful |= of_island.1;
+                lost |= ended(sides[0], node, &before.cells);
                 session.gone.insert(before.name.clone());
                 continue;
             };

@@ -39,13 +39,12 @@ use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
-use crate::part::FAULT;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a time or a raster that an element keeps; a list or a function as the
+/// round or an element computes; a raster or a time that an element keeps; a list or a function as the
 /// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each` in
 /// the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
@@ -1348,15 +1347,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let [condition, value] = [*condition, last].map(|k| self.given((body, k)));
                 self.every_when(at, &condition, &value)?
             }
-            Role::Pulse(n) => self.pulse(at, *n)?,
+            Role::Pulse { every, first } => self.pulse(at, *every, *first)?,
             Role::Entered { branch, reader } => match self.context(body, *branch, *reader) {
                 Entered::In(context, reader) => self.entered(context, reader)?,
                 Entered::Outside(context) => {
                     let entered = match context {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
-                        // As on the CPU.
-                        [None, None] if walk.is_late(node) => return Err(FAULT),
                         // True in the first tick (ENTER-03).
                         [None, None] => !walk.cells.ran,
                     };

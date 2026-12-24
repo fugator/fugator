@@ -244,7 +244,8 @@ fn a_colour_has_the_channels_it_is_built_of() {
 fn a_raster_holds_colours_in_sixteen_bits() {
     let bits_of = |body: &str| {
         let picture = "(generate (vox 3 2 1) (fn [p] (rgba p.uvw.x f 0.3 0.7)))";
-        let text = format!("(defrecord P (c Color)) (let [{COUNT} b {picture}] {body})");
+        let own = "(defrecord P (c Color)) (defop dimmed [(c Color)] -> Color (* c 0.3))";
+        let text = format!("{own} (let [{COUNT} b {picture}] {body})");
         let Outcome::Values { ticks, .. } = answer(&text) else {
             panic!("no values for {text}")
         };
@@ -280,6 +281,9 @@ fn a_raster_holds_colours_in_sixteen_bits() {
         "(let [r (fill (vox 3 2 1) (P :c (rgb f 0.1 0.2)))] r.c)",
         "(sum b)",
         "(* (sum b) 0.3)",
+        "(dimmed b)",
+        "(dimmed (sum b))",
+        "(let [c (dimmed (sum b))] c)",
         "(texel b (ivec3 1 0 0))",
         "(sample b (vec3 0.4 0.3 0.2))",
         "(generate (vox 3 2 1) (fn [p] (* (texel b p.px) 0.3)))",
