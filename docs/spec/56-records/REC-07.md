@@ -36,6 +36,14 @@ Steht ein Wert vor dem ersten Feldnamen, gehört er zu keinem Feld; was in ihm o
   d.x)
 ```
 
+Einen Fehler in einem solchen Wert findet er trotzdem ([[FIND-09]]):
+
+```fuga finding=E-TYP-04@2,E-TYP-09@2
+(defrecord Dot (id Int) (x Float))
+(let [d (Dot (= 1 true) :id 1 :x 0.5)]
+  d.x)
+```
+
 Vollständig, in beliebiger Reihenfolge, ist der Wert 0.5:
 
 ```fuga clean value=0.5
