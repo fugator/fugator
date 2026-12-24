@@ -76,7 +76,7 @@ def written_as_type(node, scope, owner, facts):
     definition binds, or a type such as (List Int) or (Curve Vec2) (COLL-05, N20). A name a let binds means its value (LET-08)."""
     if is_call(node):
         return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES)
-    if not (is_name(node) and node.text[:1].isupper()):
+    if not (is_name(node) and capital(node.text)):
         return False
     b = resolve(node, scope, owner).binding
     return b is None or node_at(facts, b.place).items[0].text == 'defrecord'

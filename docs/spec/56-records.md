@@ -62,7 +62,7 @@ def enum_parts(node):
 def payload_part(node):
     """The type of a part: (id StrokeId) names its field, which only the text reads; a type alone, such as PenEvent or
     (List Int), does not (ENUM-01). None where the field has no name, as in (x.y Int)."""
-    if is_call(node) and len(node.items) == 2 and node.items[0].text[:1].islower():
+    if is_call(node) and len(node.items) == 2 and small(node.items[0].text):
         return node.items[1] if is_name(node.items[0]) else None
     return node
 

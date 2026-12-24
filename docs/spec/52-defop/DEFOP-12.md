@@ -84,7 +84,7 @@ OWN_SIGN = '; ein eigenes Rechenzeichen hat zwei positionelle Parameter ohne Typ
 def defop_name_lower(facts):
     """A defop is named with a lowercase letter first and not def… (kern 1.4)."""
     for node, b in facts.notes.get('defop-names', []):
-        if not is_sign(b.name) and (not b.name[:1].islower() or b.name.startswith('def')):
+        if not is_sign(b.name) and (not small(b.name) or b.name.startswith('def')):
             yield Finding('E-NAME-04', node.line, f"Der Name des defop '{b.name}' beginnt nicht mit einem Kleinbuchstaben oder beginnt mit def"
                           + (OWN_SIGN if b.name in ('+', '-', '*', '/') else ''))
 ```

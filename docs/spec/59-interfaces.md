@@ -41,7 +41,7 @@ def one_parameter(node):
 
 def named_low(node):
     """Does a method stand here, a call of a name with a small letter (IFACE-10), and so no type?"""
-    return is_call(node) and is_name(node.items[0]) and node.items[0].text[:1].islower()
+    return is_call(node) and is_name(node.items[0]) and small(node.items[0].text)
 
 
 def instance_parts(node):
@@ -328,7 +328,7 @@ def where_parts(value):
     """[(interface, type variable)] of [(I t) …]; None where it is not written so."""
     if value is None or not (isinstance(value, Seq) and value.open == '['):
         return None
-    if not all(is_call(w) and len(w.items) == 2 and is_name(w.items[0]) and is_name(w.items[1]) and w.items[1].text[:1].islower()
+    if not all(is_call(w) and len(w.items) == 2 and is_name(w.items[0]) and is_name(w.items[1]) and small(w.items[1].text)
                for w in value.items):
         return None
     return [(w.items[0], w.items[1]) for w in value.items]

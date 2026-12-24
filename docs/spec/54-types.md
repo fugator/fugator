@@ -1707,7 +1707,7 @@ Einer dieser Typen ist `Id` ([[IFACE-01]], [[COLL-15]], [[EACH-21]]); einen Wert
 ```python
 def is_variable(typ):
     """A type variable of a signature: a type named with a small letter first (TYPE-08)."""
-    return isinstance(typ, Con) and not typ.args and typ.name[:1].islower()
+    return isinstance(typ, Con) and not typ.args and small(typ.name)
 
 
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
@@ -1732,11 +1732,11 @@ def type_from(node, t, rigid=None):
         return BARE_TYPES[node.text](node, t)
     if is_name(node) and node.text in LIBRARY_TYPES and not any(named(node.text, t) for named in NAMED):
         return LIBRARY_TYPES[node.text]
-    if is_name(node) and node.text[:1].islower() and rigid is not None:
+    if is_name(node) and small(node.text) and rigid is not None:
         return rigid.setdefault(node.text, Con(node.text))    # a type variable: it stands for one type, whichever (TYPE-08)
     if is_name(node) and any(named(node.text, t) for named in NAMED):
         return Con(node.text)
-    if is_name(node) and node.text[:1].isupper() and node.text not in ('Op', 'Seq'):
+    if is_name(node) and capital(node.text) and node.text not in ('Op', 'Seq'):
         leave_open(t.facts, 'library', f'Typ {node.text} in Zeile {node.line}')    # NM: whether the library brings it
         return ANY
     if is_call(node) and is_name(node.items[0]):
@@ -1753,7 +1753,7 @@ def type_from(node, t, rigid=None):
             return ANY
         if head == 'Fn' and len(args) == 2 and isinstance(args[0], Seq) and args[0].open == '[':
             return fn_type([type_from(a, t, rigid) for a in args[0].items], type_from(args[1], t, rigid))
-        if head[:1].isupper() and head not in ('Op', 'Seq', 'Fn', *KNOWN) and not any(named(head, t) for named in NAMED):
+        if capital(head) and head not in ('Op', 'Seq', 'Fn', *KNOWN) and not any(named(head, t) for named in NAMED):
             leave_open(t.facts, 'library', f'Typ {text_of(node)} in Zeile {node.line}')    # a size only there (TYPE-14)
             return ANY
     t.report('E-TYP-03', node.line, f'{text_of(node)} ist kein Typ')
@@ -1762,7 +1762,7 @@ def type_from(node, t, rigid=None):
 
 def lower_names(node):
     """The names written in lowercase in a type, as deep as they stand."""
-    if is_name(node) and node.text[:1].islower():
+    if is_name(node) and small(node.text):
         yield node
     for item in getattr(node, 'items', ()):
         yield from lower_names(item)
