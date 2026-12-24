@@ -486,7 +486,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.operator(op, &args.collect::<Vec<_>>())
             });
             let components = components.collect::<Result<_, _>>()?;
-            return self.record(names, components);
+            let vector = self.record(names, components)?;
+            // What is computed on the way to a whole vector stands beside none of its components.
+            let vectors = args
+                .iter()
+                .filter(|arg| matches!(arg.what, What::Record(_)));
+            return self.with(vector, vectors.filter_map(|arg| arg.step));
         }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;

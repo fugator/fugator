@@ -159,13 +159,13 @@ without one it computes:
 - for `GPU body without a kernel` (#517) at a list, a raster or a function as the value so far of a loop,
   and at a time there that the loop replaces; at a list from outside whose elements hold more than numbers,
   `Bool` and keywords, such as rasters, lists, times or records with a text; at a time that a texel or a
-  round computes; at a list with gaps, which a `filter` leaves, beside another one; at an `xfade` with a
-  `:time` in the body of a `for-each` over a pool, at a `smooth` there whose time is another one from element to
-  element, and there at a swap that asks more of a second `for-each`
-  than whether it had elements: where its body has an `if`, to which branches they came, and where the pool
-  goes over to the CPU, which ones they were; at a reader of a port or a Control of which nobody knows the
-  type (NR-137), also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text
-  names, also where no texel is read;
+  round computes; at a list with gaps, which a `filter` leaves, beside another one; in the body of a
+  `for-each` over a pool at an `xfade` with a `:time`, at a `smooth` whose time is another one from element
+  to element or that lies in an `every-when`, and at a `changed?` over a time or a list from outside; there at
+  a swap that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to
+  which branches they came, and where the pool goes over to the CPU, which ones they were; at a reader of a
+  port or a Control of which nobody knows the type (NR-137), also where no texel needs it; and at a reading
+  with an `:edge` or a `:filter` that no text names, also where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, at more than 32 loops in one another, at values from outside whose types have too
   many parts, and where a texel makes more than 4 194 304 steps, those of a loop once for each round,
@@ -223,9 +223,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 `library`, `draw`, `camera`, `sequence`, `anim`, `device`, `file`, `maps`, `rewrites` and `time of day` say
 themselves which one it is. The others are:
 
-- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
-  beside `=` on the last two, which the engine computes; its checker knows which types have each of them
-  (IFACE-20 to IFACE-35);
+- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp`, and with it `smooth`, do at a list, a text,
+  a record or an enum, beside `=` on the last two, which the engine computes; its checker knows which types have
+  each of them (IFACE-20 to IFACE-35);
+- `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
+  places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `outputs` (#510): `output`, and what a program sends to an output that it declares;
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the

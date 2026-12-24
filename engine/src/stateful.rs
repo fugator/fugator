@@ -75,7 +75,8 @@ impl Stateful {
         Some(args)
     }
 
-    /// Whether it counts show time in its cell (STATE-03, STATE-38).
+    /// Whether it counts show time in its cell (STATE-20, STATE-22, STATE-28, STATE-34), which nobody knows of a cell on the GPU
+    /// (NR-125).
     pub(crate) fn is_timed(self) -> bool {
         matches!(
             self,

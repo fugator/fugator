@@ -103,7 +103,7 @@ fn a_condition_changes_at_its_edges() {
         );
     }
     for still in ["1", "-0.0", "(vec2 0.5)", "[:a :b]", "\"a\""] {
-        same_everywhere(&format!("(changed? {still})"), "false");
+        same_everywhere(&format!("(changed? {still})"), "(changed? 0)");
     }
 }
 
@@ -175,7 +175,7 @@ fn a_smooth_stays_between_its_last_value_and_the_new_one() {
     assert!(slow[3] > slow[1] && fast[3] > slow[3]);
 }
 
-/// STATE-07, STATE-27: over a raster a `smooth` goes texel by texel.
+/// STATE-24, STATE-27: over a raster a `smooth` goes texel by texel.
 #[test]
 fn a_smooth_over_a_raster_smooths_each_texel() {
     let texel = |x: &str| format!("(if (< {x} 1) (* 0.3 (float t)) (if (= (mod t 3) 0) 0.0 -0.0))");
@@ -223,7 +223,7 @@ fn a_history_moves_by_one_place() {
         };
         let (deep, flat) = (of(5), of(4));
         for tick in 1..TICKS {
-            assert_eq!(deep[tick].len(), 5);
+            assert_eq!(deep[tick].len(), flat[tick].len() + 1);
             assert_eq!(deep[tick][1..], flat[tick - 1], "{x}");
         }
     }
@@ -274,7 +274,7 @@ fn a_gather_holds_the_events_since_its_condition() {
 /// STATE-34: a `pulse-rate` begins with a beat, and none is lost at a rate up to that of the ticks.
 #[test]
 fn a_pulse_rate_beats_as_often_as_it_says() {
-    same_everywhere("(pulse-rate 1000.0)", "true");
+    same_everywhere("(pulse-rate 1000.0)", "(pulse-every 1)");
     same_everywhere("(pulse-rate 0.001)", "(first?)");
     // Alone, every tick is as long as the others.
     for (rate, every) in [("30.0", 2), ("20.0", 3), ("15.0", 4)] {

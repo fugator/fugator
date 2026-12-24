@@ -1049,23 +1049,34 @@ impl Data {
     }
 
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
-    /// (INCR-10, STATE-06): the two zeros of a `Float` are two values, and two pools are the same where their
-    /// places are, with how often and in which order they were filled. Every kind of value has a line here.
-    pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
+    /// (INCR-10, STATE-06): the two zeros of a `Float` are two values. Two pools are the same where their places
+    /// show the same, and with `also_hidden` only where those were also filled as often and in the same order, and
+    /// both have one `:overflow`. Every kind of value has a line here.
+    pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]], also_hidden: bool) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
             lanes.iter().map(|&[k, l]| a[k] == b[l]).collect()
         }
         /// Where these parts of the values are the same, in the entries that are still on.
-        fn all(same: &mut [bool], a: &[Data], b: &[Data], lanes: &[[usize; 2]]) {
+        fn all(
+            same: &mut [bool],
+            (a, b): (&[Data], &[Data]),
+            lanes: &[[usize; 2]],
+            also_hidden: bool,
+        ) {
             let on: Vec<usize> = (0..same.len()).filter(|&k| same[k]).collect();
             let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
             for (a, b) in a.iter().zip(b) {
-                for (&k, one) in on.iter().zip(a.same(b, &there)) {
+                for (&k, one) in on.iter().zip(a.same(b, &there, also_hidden)) {
                     same[k] &= one;
                 }
             }
         }
-        fn in_lists(same: &mut [bool], a: &Lists, b: &Lists, lanes: &[[usize; 2]]) {
+        fn in_lists(
+            same: &mut [bool],
+            (a, b): (&Lists, &Lists),
+            lanes: &[[usize; 2]],
+            also_hidden: bool,
+        ) {
             let (mut elements, mut of) = (Vec::new(), Vec::new());
             for (k, &[i, j]) in lanes.iter().enumerate() {
                 let ((first, length), (other, others)) = (a.spans[i], b.spans[j]);
@@ -1077,7 +1088,7 @@ impl Data {
             }
             // Where there is no element, its kind of data says nothing.
             if !elements.is_empty() {
-                for (k, one) in of.into_iter().zip(a.of.same(&b.of, &elements)) {
+                for (k, one) in of.into_iter().zip(a.of.same(&b.of, &elements, also_hidden)) {
                     same[k] &= one;
                 }
             }
@@ -1098,7 +1109,9 @@ impl Data {
             (Data::ShowTime(a), Data::ShowTime(b)) => return each(a, b, lanes),
             (Data::Duration(a), Data::Duration(b)) => return each(a, b, lanes),
             (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
-            (Data::Record(a), Data::Record(b)) => all(&mut same, &a.fields, &b.fields, lanes),
+            (Data::Record(a), Data::Record(b)) => {
+                all(&mut same, (&a.fields, &b.fields), lanes, also_hidden)
+            }
             (Data::Case(a), Data::Case(b)) => {
                 same = each(&a.case, &b.case, lanes);
                 for (case, x) in &a.payloads {
@@ -1109,18 +1122,23 @@ impl Data {
                     };
                     let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
                     let mut of_it = vec![true; on.len()];
-                    all(&mut of_it, x, y, &there);
+                    all(&mut of_it, (x, y), &there, also_hidden);
                     for (k, one) in on.into_iter().zip(of_it) {
                         same[k] = one;
                     }
                 }
             }
-            (Data::List(a), Data::List(b)) => in_lists(&mut same, a, b, lanes),
+            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, also_hidden),
             (Data::Pool(a), Data::Pool(b)) => {
                 for (k, &[i, j]) in lanes.iter().enumerate() {
-                    same[k] = a.kinds[i] == b.kinds[j] && a.order(i) == b.order(j);
+                    let filled = |of: &Pools, lane| {
+                        let places = of.places(lane).iter().map(|place| place.filled);
+                        places.collect::<Vec<_>>()
+                    };
+                    same[k] = filled(a, i) == filled(b, j)
+                        && (!also_hidden || a.kinds[i] == b.kinds[j] && a.order(i) == b.order(j));
                 }
-                in_lists(&mut same, &a.values, &b.values, lanes);
+                in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden);
             }
             (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("no cell holds a function or events, and none here a value on the GPU")

@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use super::lifted::{Texel, same_lanes, smoothed};
+use super::lifted::{Texel, like_lanes, same_lanes, smoothed};
 use super::retain::there;
 use super::{Walk, both};
 use crate::check::NON_FINITE;
@@ -23,6 +23,9 @@ use crate::time::{self, LONG};
 
 /// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
 const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
+/// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
+/// (#642).
+const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -158,7 +161,15 @@ impl Walk<'_, '_, '_> {
             return Ok(vec![false; lanes.len()]);
         };
         self.more_steps(now.text().saturating_add(now.entries(true)))?;
-        Ok(same_lanes(before, now, lanes))
+        let same = same_lanes(before, now, lanes);
+        let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
+        let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
+        if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
+            && like_lanes(before, now, lanes, false) != same
+        {
+            return Err(POOLS_THAT_SHOW_THE_SAME);
+        }
+        Ok(same)
     }
 
     /// The time that a cell counts with that of this tick, where it goes on from what was there before, and else none

@@ -674,7 +674,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let agree = self.computed_before(&of, &mut |_, of| {
                     Ok(Data::Bool(match how {
                         Agree::Equal => of[0].equal(of[1], 1),
-                        Agree::Bits => of[0].same(of[1], &[[0, 0]]),
+                        Agree::Bits => of[0].same(of[1], &[[0, 0]], true),
                     }))
                 })?;
                 self.number(&agree)

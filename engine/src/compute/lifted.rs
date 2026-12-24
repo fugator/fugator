@@ -193,12 +193,17 @@ pub(super) fn smoothed(args: &[&Column], active: Vec<bool>) -> Column {
     }
 }
 
-/// In which of these lanes the two have the same value bit for bit.
+/// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
 pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
+    like_lanes(a, b, lanes, true)
+}
+
+/// In which of these lanes the two are the same ([`Data::same`]).
+pub(super) fn like_lanes(a: &Data, b: &Data, lanes: &[bool], also_hidden: bool) -> Vec<bool> {
     let on: Vec<usize> = (0..lanes.len()).filter(|&lane| lanes[lane]).collect();
     let pairs: Vec<[usize; 2]> = on.iter().map(|&lane| [lane, lane]).collect();
     let mut same = vec![false; lanes.len()];
-    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs)) {
+    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs, also_hidden)) {
         same[lane] = is_same;
     }
     same
