@@ -8,6 +8,9 @@ use std::sync::Arc;
 
 use crate::medium::{Fit, Medium};
 
+/// How many units of show time a second has.
+pub const SECOND: i128 = crate::island::SECOND;
+
 /// Reads such files and plays sound.
 pub trait Media: Debug + Send + Sync {
     /// Reads what stands there, or says why it cannot. What the first tick may show is unpacked then (FILE-40). Several

@@ -15,6 +15,7 @@ use crate::container::{Container, Track};
 use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
 use crate::plan::Plan;
+use crate::sound::Sound;
 use crate::{guarded, locked, threads};
 
 /// How much memory the pictures take that are ready for one place in the film, in bytes, and how many there are at least
@@ -66,8 +67,12 @@ impl How {
 }
 
 /// A film that is open. When it is dropped, its threads end.
-struct Film {
+pub(crate) struct Film {
     shared: Arc<Shared>,
+    /// None where it has no sound, or one that is not read.
+    pub(crate) sound: Option<Arc<Sound>>,
+    /// Why that is so, as long as no one was told.
+    silent: Mutex<Option<String>>,
 }
 
 struct Shared {
@@ -149,8 +154,16 @@ impl Films {
     /// Reads a `Video`.
     pub(crate) fn film(&self, of: &Opening<'_>) -> Result<Opened, String> {
         let mut file = File::open(of.path).map_err(|problem| problem.to_string())?;
-        let track = Container::of(&mut file)?.pictures;
+        let container = Container::of(&mut file)?;
+        let track = container.pictures;
         let track = track.ok_or("it has no pictures, only sound")?;
+        // A film whose sound is not read is shown all the same.
+        let sound = container.sound.map(|cut| Sound::of(of.path, cut));
+        let (sound, silent) = match sound {
+            Some(Ok(sound)) => (Some(sound), None),
+            Some(Err(problem)) => (None, Some(format!("its sound is not read: {problem}"))),
+            None => (None, None),
+        };
         let mut order: Vec<u32> = (0..track.samples.len() as u32).collect();
         order.sort_by_key(|&k| track.samples[k as usize].shown);
         let plan = Plan::of(&track, &order)?;
@@ -208,7 +221,11 @@ impl Films {
         drop(open);
         let works = Arc::clone(&shared);
         std::thread::spawn(move || works.works(0, unpacks));
-        let inside = Arc::new(Film { shared });
+        let inside = Arc::new(Film {
+            shared,
+            sound,
+            silent: Mutex::new(silent),
+        });
         let medium = Medium::film(size, rate, count, inside).ok_or("it is too long")?;
         Ok(Opened {
             medium,
@@ -458,7 +475,17 @@ impl Inside for Film {
     }
 
     fn unreadable(&self) -> Vec<(usize, String)> {
-        std::mem::take(&mut locked(&self.shared.state).untold)
+        let mut untold = std::mem::take(&mut locked(&self.shared.state).untold);
+        untold.extend(locked(&self.silent).take().map(|problem| (0, problem)));
+        if let Some(sound) = &self.sound {
+            // Where the sound is broken, by the picture that stands there.
+            let problem = |(at, problem): (u64, String)| {
+                let picture = self.shared.plan.number_at(at as f64);
+                (picture, format!("its sound: {problem}"))
+            };
+            untold.extend(sound.untold().map(problem));
+        }
+        untold
     }
 }
 

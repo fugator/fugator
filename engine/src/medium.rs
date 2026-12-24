@@ -747,6 +747,7 @@ impl Medium {
     pub(crate) fn named(&self, number: usize) -> String {
         match self.names[0].get(number) {
             Some(name) => name.clone(),
+            None if self.kind == "Sound" => format!("second {number}"),
             None => format!("picture {number}"),
         }
     }

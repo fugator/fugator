@@ -8,8 +8,12 @@ mod container;
 mod film;
 mod h264;
 mod hap;
+mod mixer;
 mod pictures;
 mod plan;
+mod resample;
+mod sound;
+mod speaker;
 mod still;
 
 use std::num::NonZero;
@@ -30,12 +34,13 @@ impl Media for Files {
             "Image" => pictures::image(of),
             "Images" => self.folders.images(of),
             "Video" => self.films.film(of),
+            "Sound" => sound::sound(of),
             kind => Err(format!("no {kind} is read")),
         }
     }
 
-    fn speaks(&self, _of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
-        Err("no sound is played".to_string())
+    fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String> {
+        speaker::speaks(of)
     }
 }
 
