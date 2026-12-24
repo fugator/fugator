@@ -4,8 +4,8 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::part::LIBRARY;
-use crate::scope::{Declared, Dimensions, Equality, Parts};
+use crate::part::{FAULT, LIBRARY};
+use crate::scope::{Declared, Dimensions, Equality};
 use std::rc::Rc;
 
 impl Checker<'_, '_> {
@@ -26,7 +26,10 @@ impl Checker<'_, '_> {
     /// `=` needs a type that has it (IFACE-01, IFACE-12, IFACE-15).
     pub(super) fn equality(&mut self, of: Type, node: usize) {
         let line = self.line(node);
+        let is_an_option = self.types.name(of) == Some(Name::Option);
+        let of = self.types.behind_options(of);
         let has = match self.types.name(of) {
+            Some(Name::Function | Name::Raster(_)) if is_an_option => Equality::Lacks,
             Some(Name::Function) => {
                 self.report("E-FUNKTION-04", line);
                 return;
@@ -126,9 +129,13 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Any other type at `:key` is `E-TYP-02` (EACH-22).
+    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
+    /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
     pub(super) fn key(&mut self, of: Type, node: usize) {
-        if !self.is_a_key(of) {
+        let held = self.types.behind_options(of);
+        if self.types.is_open(held) {
+            self.unstated.get_or_insert(FAULT);
+        } else if !self.is_a_key(held) {
             let (line, _) = self.blamed(node, MISFIT);
             self.report("E-TYP-02", line);
             self.give_up(&[of]);
@@ -178,8 +185,8 @@ impl Checker<'_, '_> {
         Some(held)
     }
 
+    /// Whether it is an enum of the program.
     pub(super) fn is_an_enum(&self, of: Type) -> bool {
-        matches!(self.types.name(of), Some(Name::Defined(of))
-            if matches!(self.scoped.types[of].parts, Parts::Enum(_)))
+        matches!(self.types.name(of), Some(Name::Defined(of)) if self.scoped.types[of].is_an_enum())
     }
 }

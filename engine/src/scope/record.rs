@@ -14,6 +14,7 @@ use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
 use crate::column::Names;
 use crate::leaf::{self, Initial};
+use crate::library;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -30,10 +31,12 @@ const HOLDERS: [&str; 8] = [
     "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
 ];
 
-/// A record or an enum that the program defines. Its name holds in the whole program (REC-14).
+/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it.
 #[derive(Debug)]
 pub(crate) struct Defined {
-    pub(crate) node: usize,
+    /// Its definition; none for the `Option` of the library.
+    pub(super) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
@@ -78,6 +81,8 @@ impl Scoped {
             | Declared::Id
             | Declared::Vector(_) => Equality::Has,
             Declared::Named(of) => self.equalities[*of],
+            // LIB-44: that of an enum.
+            Declared::Option(of) => self.has_equality(of),
             // IFACE-12, FN-27.
             Declared::Unit | Declared::Function(_) | Declared::Events(_) | Declared::Raster(..) => {
                 Equality::Lacks
@@ -105,7 +110,7 @@ impl Scoped {
                 },
                 Parts::Enum(cases) => {
                     for held in cases.iter().flatten() {
-                        match held {
+                        match held.behind_options() {
                             Declared::Named(held) => holders[*held].push(of),
                             other => found.push((of, self.has_equality(other))),
                         }
@@ -138,6 +143,18 @@ pub(crate) enum Parts {
     Enum(Vec<Vec<Declared>>),
 }
 
+impl Declared {
+    /// What an `Option` holds in the end, of another type itself: an `Option` is an enum that holds it, and
+    /// has `=` and is a key where that is so of it (IFACE-01, EACH-24).
+    fn behind_options(&self) -> &Declared {
+        let mut at = self;
+        while let Declared::Option(of) = at {
+            at = of;
+        }
+        at
+    }
+}
+
 impl Defined {
     pub(crate) fn is_an_enum(&self) -> bool {
         matches!(self.parts, Parts::Enum(_))
@@ -152,7 +169,7 @@ impl Defined {
                 return false;
             }
             for held in of.held() {
-                match held {
+                match held.behind_options() {
                     Declared::Int | Declared::String | Declared::Id | Declared::Untyped => {}
                     Declared::Named(of) if met.insert(*of) => todo.push(&types[*of]),
                     Declared::Named(_) => {}
@@ -262,7 +279,9 @@ impl Scoped {
             if !seen.insert(of) {
                 continue;
             }
-            let node = self.types[of].node;
+            let Some(node) = self.types[of].node else {
+                continue;
+            };
             out.insert(self.types[of].names.name.clone());
             // A type variable is none of the names that a module defines.
             out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
@@ -348,7 +367,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 false => self.cases(number, &of.written),
             };
             self.out.types.push(Defined {
-                node: of.top,
+                node: Some(of.top),
                 names: Rc::new(Names {
                     name: of.name.to_string(),
                     parts: names.into_iter().map(str::to_string).collect(),
@@ -358,6 +377,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 derived: Derived::Not,
             });
         }
+        self.out.option = self.out.types.len();
+        self.out.types.push(Defined {
+            node: None,
+            names: Rc::new(library::names_of_an_option()),
+            parts: Parts::Enum(vec![vec![Declared::Untyped], Vec::new()]),
+            derived: Derived::Not,
+        });
         self.depth_of_types();
     }
 
@@ -505,7 +531,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let types = self.out.types.iter();
         let holds: Vec<Vec<usize>> = types
             .map(|of| {
-                let held = of.held().filter_map(|held| match held {
+                let held = of.held().filter_map(|held| match held.behind_options() {
                     Declared::Named(k) => Some(*k),
                     _ => None,
                 });

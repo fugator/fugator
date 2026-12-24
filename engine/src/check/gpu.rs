@@ -410,11 +410,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     fn holds_an_id(&mut self, of: Type) -> bool {
-        let mut of = of;
-        while let Some(Name::List | Name::Pool | Name::Events) = self.types.name(of) {
-            of = self.types.args(of)[0];
-        }
-        self.holds(of, true, |checker, of| checker.types.now(of) == ID)
+        self.holds_anywhere(of, |types, of| types.now(of) == ID)
     }
 
     /// E-GPU-08 at a pool on the GPU whose elements have an `Id` in a field (GPU-33). No `fold` goes over such a

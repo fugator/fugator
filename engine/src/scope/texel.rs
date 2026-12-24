@@ -86,6 +86,7 @@ impl Scoped {
                 | Declared::Untyped => {}
                 Declared::Id if by != Holder::Raster => {}
                 Declared::Unit | Declared::Duration | Declared::ShowTime if by == Holder::Pool => {}
+                Declared::Option(of) if by == Holder::Pool => todo.push(of),
                 Declared::Named(of) => {
                     if !met.insert(*of) {
                         continue;
@@ -100,6 +101,22 @@ impl Scoped {
             }
         }
         true
+    }
+
+    /// Whether an `Option` lies in another one, also in a record or an enum in it.
+    pub(crate) fn has_nested_options(&self, of: &Declared) -> bool {
+        let (mut todo, mut met) = (vec![(of, false)], HashSet::new());
+        while let Some((of, is_inside)) = todo.pop() {
+            match of {
+                Declared::Option(_) if is_inside => return true,
+                Declared::Option(of) => todo.push((of, true)),
+                Declared::Named(of) if met.insert((*of, is_inside)) => {
+                    todo.extend(self.types[*of].held().map(|held| (held, is_inside)));
+                }
+                _ => {}
+            }
+        }
+        false
     }
 
     /// Whether a call of the definition computes over rasters texel by texel: what it takes and gives are
@@ -124,7 +141,9 @@ impl Declared {
         match self {
             Declared::Variable(of) if is_behind => found.push(*of),
             Declared::Raster(_, of) => of.variables_of_texels(true, found),
-            Declared::List(of) | Declared::Events(of) => of.variables_of_texels(is_behind, found),
+            Declared::List(of) | Declared::Option(of) | Declared::Events(of) => {
+                of.variables_of_texels(is_behind, found);
+            }
             Declared::Function(parts) => {
                 for part in parts.0.iter().chain([&parts.1]) {
                     part.variables_of_texels(is_behind, found);

@@ -34,6 +34,8 @@ pub(crate) enum Declared {
     Keyword,
     /// `(List A)`: the type of the elements.
     List(Rc<Declared>),
+    /// `(Option A)`: the type of what is in a `Some` (LIB-44).
+    Option(Rc<Declared>),
     Unit,
     ShowTime,
     Duration,
@@ -86,9 +88,10 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
-                of.holds_a_function()
-            }
+            Declared::List(of)
+            | Declared::Option(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of) => of.holds_a_function(),
             _ => false,
         }
     }
@@ -101,7 +104,7 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with another type. None for a name that nobody knows.
 fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
     Some(match (name, has_one) {
-        ("Option", true) | ("Anim", _) => part::LIBRARY,
+        ("Anim", _) => part::LIBRARY,
         ("Camera", false) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
         ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
@@ -574,6 +577,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         match written {
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
                 Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some(("Option", &[of])) if !self.definitions.types.contains_key("Option") => {
+                Declared::Option(Rc::new(self.declared(of, depth + 1, reading)))
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))

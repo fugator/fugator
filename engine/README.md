@@ -35,13 +35,16 @@ the body of a `for-each` has a lane for each element, what computes a raster one
 warnings at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet,
 and the model does not show them either.
 
-What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). Of the
-library it lacks what colours, `Option` and lists bring, and of the vectors (LIB-30 to LIB-32) all
-but what a raster needs: the names above over a value of these (LIB-33), and a vector as a field of
-a record or an enum or as a parameter of a `defop`. `sin`, `exp`, `pow` and their like wait for the
-decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`, step
-by step as FADE-18 writes it, and for the types with an `instance` of an interface `Lerp` that the
-program defines itself; an `instance` of the one of the library stops for `library`.
+What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). `(Option T)`
+is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and a port, with
+`or-else` (LIB-45); beside the operations of `64-collections` it has `flatten` (LIB-49). Of the
+library it lacks what colours and the other names over lists and an `Option` bring, such as `first`,
+`find` and `take`, and of the vectors (LIB-30 to LIB-32) all but what a raster needs: the names above
+over a value of these (LIB-33), and a vector as a field of a record or an enum or as a parameter of a
+`defop`. `sin`, `exp`, `pow` and their like wait for the decision on their bits (NR-77). `lerp`, and
+`mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18 writes it, and for the
+types with an `instance` of an interface `Lerp` that the program defines itself; an `instance` of the
+one of the library stops for `library`.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or

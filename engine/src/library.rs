@@ -2,8 +2,9 @@
 //! `Bool`, and how many arguments each takes. Their types are in `check/library.rs`, what they
 //! give in `compute/library.rs`. Of the vectors the engine has what a place in a raster needs: `vec2`,
 //! `vec3`, `ivec2` and `ivec3` build them (LIB-31), and their components are fields (LIB-32). What
-//! the names give over them per component (LIB-33), and over a colour, a list or an `Option`, is still
-//! among the reasons to stop.
+//! the names give over them per component (LIB-33), and over a colour or a list, is still among the
+//! reasons to stop. Beside these it has the names over values of any type of [`Generic`]: an `Option`
+//! (LIB-44) with `or-else`, and `flatten`.
 
 use std::rc::Rc;
 
@@ -170,5 +171,61 @@ impl Head {
             | Head::Int
             | Head::Float => count == 1,
         }
+    }
+}
+
+/// A name of the library that takes values of any type: its signature has a type variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Generic {
+    /// `(Some x)` and `(None)`, the cases of `(Option T)` (LIB-44).
+    Some,
+    None,
+    /// `(or-else o x)` (LIB-45).
+    OrElse,
+    /// `(flatten xss)` (LIB-49).
+    Flatten,
+}
+
+/// The number of the case `Some` of an `Option`, and that of `None`.
+pub(crate) const SOME: usize = 0;
+pub(crate) const NONE: usize = 1;
+
+impl Generic {
+    /// What this name calls, where nothing of the program hides it.
+    pub(crate) fn of(name: &str) -> Option<Generic> {
+        Some(match name {
+            "Some" => Generic::Some,
+            "None" => Generic::None,
+            "or-else" => Generic::OrElse,
+            "flatten" => Generic::Flatten,
+            _ => return None,
+        })
+    }
+
+    /// The number of the case that it builds.
+    pub(crate) fn case(self) -> Option<usize> {
+        match self {
+            Generic::Some => Some(SOME),
+            Generic::None => Some(NONE),
+            Generic::OrElse | Generic::Flatten => None,
+        }
+    }
+
+    /// How many arguments it takes.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            Generic::None => 0,
+            Generic::Some | Generic::Flatten => 1,
+            Generic::OrElse => 2,
+        }
+    }
+}
+
+/// The names that the values of an `Option` are held with, the cases in the order of their numbers.
+pub(crate) fn names_of_an_option() -> Names {
+    Names {
+        name: "Option".to_string(),
+        parts: vec!["Some".to_string(), "None".to_string()],
+        of_a_vector: false,
     }
 }

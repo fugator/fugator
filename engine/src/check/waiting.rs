@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Type, Types};
+use super::types::{Name, Type, Types};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -278,7 +278,6 @@ impl<'a> Checker<'_, 'a> {
             | Later::Ordering { of, .. }
             | Later::Equality { of, .. }
             | Later::Result { out: of, .. }
-            | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
             | Later::PartOfAnId { of }
@@ -286,6 +285,13 @@ impl<'a> Checker<'_, 'a> {
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. } => root(&mut self.types, *of),
+            Later::Key { of, .. } => match self.types.name(*of) {
+                Some(Name::Option) => {
+                    let held = self.types.args(*of)[0];
+                    root(&mut self.types, held)
+                }
+                _ => root(&mut self.types, *of),
+            },
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }

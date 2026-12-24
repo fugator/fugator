@@ -69,6 +69,11 @@ const OF_FLOATS: &[&str] = &[
     "(= (Go 1.0) (if (< t 3) (Rest) (Go (summed 0.5))))",
     "(match (if (< t 3) (Bare) (With (if (< (ticks 99) 2) (Calm) (Up (summed x)))))
        ((With (Up y)) y) ((With m) 1.0) ((Bare) 0.0))",
+    // An `Option` in a cell, and the second argument of `or-else`, which counts in every tick.
+    "(let [o (if (< x h) (if (= (mod t 3) i) (None) (Some x)) (prev o (Some 0.5)))] (or-else o (float (ticks 9))))",
+    "(let [o (if (< (mod t 4) i) (None) (Some (if (< x h) (Go x) (Rest))))]
+       (match (prev o (Some (Go 0.5)))
+         ((Some (Go y)) (if (= o (Some (Go y))) y (- y))) ((Some (Rest)) 3.0) ((None) h)))",
     "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
     "(sum (if (< (mod t 3) i) (range 2) (range (ticks 9) :max 4)))",
     "(xfade (if (< x h) (Calm) (Up x))

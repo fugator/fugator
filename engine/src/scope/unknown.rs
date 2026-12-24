@@ -110,6 +110,9 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
+            // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
+            // program, and passes over one of the library.
+            "Some" | "None" => self.is_lacking(node, part::FAULT),
             _ => self.unknown_name(node, head),
         }
     }

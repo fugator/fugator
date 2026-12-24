@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::Checker;
-use super::types::{Name, Type};
+use super::types::{Name, Type, Types};
 use crate::leaf::{self, Kind};
 use crate::part::FAULT;
 use crate::reading::Filter;
@@ -181,12 +181,25 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// Whether a raster lies in a value of this type: it itself, an element or a part of it.
+    /// Whether a raster lies in a value of this type.
     fn holds_a_raster(&mut self, of: Type) -> bool {
+        self.holds_anywhere(of, |types, of| {
+            matches!(types.name(of), Some(Name::Raster(_)))
+        })
+    }
+
+    /// Whether this holds for a type or for one that lies in it, as what it is made of or as a part of a value.
+    pub(super) fn holds_anywhere(
+        &mut self,
+        of: Type,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
         while let Some(of) = todo.pop() {
+            if found(&self.types, of) {
+                return true;
+            }
             match self.types.name(of) {
-                Some(Name::Raster(_)) => return true,
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
                 _ => todo.extend(self.types.args(of)),

@@ -5,6 +5,7 @@ use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
+use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Holder, Parts};
 
 impl Checker<'_, '_> {
@@ -425,6 +426,12 @@ impl Checker<'_, '_> {
         // A `T` that is an `Id` itself has no other finding (GPU-84).
         let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
         if is_an_id || !self.is_held(by, of) {
+            let written = self.types.written(of);
+            if by == Holder::Pool && written.is_some_and(|of| self.scoped.has_nested_options(&of)) {
+                // The model does not look into an `Option` that lies in another one.
+                self.unstated.get_or_insert(FAULT);
+                return;
+            }
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
         }

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -134,18 +135,17 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            self.out.roles[node] = match self.definitions.cases.get(case) {
-                Some(&(of, case)) => Role::Pattern {
+            let of_the_library = || Some((self.out.option, Generic::of(case)?.case()?));
+            let known = self.definitions.cases.get(case).copied();
+            self.out.roles[node] = match known.or_else(of_the_library) {
+                Some((of, case)) => Role::Pattern {
                     of,
                     case,
                     parts: parts.to_vec(),
                 },
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
-                    match case {
-                        "Some" | "None" => self.unstated(part::LIBRARY),
-                        _ => self.open(part::LIBRARY),
-                    }
+                    self.open(part::LIBRARY);
                     Role::Hole {
                         args: parts.to_vec(),
                         of: Hole::Anything,

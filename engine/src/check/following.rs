@@ -12,6 +12,7 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::collection::Operation;
+use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Given, Kinds, Role, Scoped};
@@ -405,6 +406,14 @@ impl<'c, 'a> Following<'c, 'a> {
                 of
             }
             (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
+            // What is in the payload is stored there; the other value goes on.
+            (
+                Role::Generic {
+                    of: Generic::OrElse,
+                    ..
+                },
+                _,
+            ) => Shape::one_of([&Shape::of(Is::NONE), &given[1]]),
             (Role::Operation { of, .. }, _) => self.operation(*of, given, (node, way)),
             (
                 Role::Miscalled {
