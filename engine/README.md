@@ -167,16 +167,16 @@ needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element of a pool
-  keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the payload of a case
-  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at a `sample` that
-  mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at two lists with gaps,
-  which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps; in the
-  body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it had
-  elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
-  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
-  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
-  where no texel is read;
+  body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps
+  from tick to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in
+  the payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
+  loop; at a `sample` that mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at
+  two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
+  list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a second `for-each`
+  than whether it had elements: where its body has an `if`, to which branches they came, and where the pool
+  goes over to the CPU, which ones they were; at a reader of a port or a Control of which nobody knows the
+  type (NR-137), also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text
+  names, also where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
