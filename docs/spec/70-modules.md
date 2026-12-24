@@ -22,7 +22,7 @@ Ein Beispiel aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` tren
 
 Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10-reading]], `PROGRAMS`). Er nimmt das Wurzelmodul und jedes Modul, das `use` von dort erreicht ([[MOD-33]]), in der Folge des Blocks. Hat das Programm mehr als ein Modul, gibt er jedem Namen, den ein Modul definiert, seinen Namen im Programm: den Namen mit der Nummer des Moduls in geschweiften Klammern, `glow{1}`. Kein Wort eines Texts trägt eine geschweifte Klammer ([[READ-01]]), also trifft kein solcher Name einen geschriebenen. Den Namen einer Island lässt er, wie er ist; er ist im Programm eindeutig ([[MOD-15]]). Dann schreibt er in jedem Modul jedes Wort um, das einen solchen Namen meint, so wie das Modul ihn sieht: einen eigenen, einen, den `use` bringt, oder einen mit Vorsatz. Was nach den Regeln keinen Namen des Programms meint, bleibt, wie es ist. Ein Ausdruck auf oberster Ebene eines Moduls, das nicht das Wurzelmodul ist, kommt nicht ins Programm; [[MOD-25]] meldet ihn. Alle anderen Kapitel sehen danach ein Programm, wie es in einer Datei stünde, mit den Zeilen des Blocks.
 
-Wo ein Wort einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte, und merkt es sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
+Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte; ein Wort mit Vorsatz bleibt, wie es ist. Beide merkt er sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
@@ -159,10 +159,10 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30), or of
-    one of the language, from which the checker tells it by the number (MOD-31). An island and a declaration keep
-    their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES
+    well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
+    (MOD-30), or of one of the language, from which the checker tells it by the number (MOD-31). An island and a
+    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -620,7 +620,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
+Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):

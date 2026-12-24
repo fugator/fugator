@@ -991,8 +991,10 @@ def settle(t):
                 fits_cell(own, written, node.items[1], t)
             still_open(node.items[2].path, own, t)
         t.give_up(cell)
+    giving_on = {form.path for form in t.facts.notes.get('forms', []) if form.items[0].text in ('let', 'do')}    # what stands last there is asked itself
     for path, typ in t.types.items():
-        still_open(path, typ, t)
+        if path not in giving_on:
+            still_open(path, typ, t)
 
 
 def numbers_are_int(types, t):
@@ -1151,7 +1153,10 @@ def on_either_side(want, node, t):
 def unused(t):
     """A fn that nobody uses leaves its parameters open, and that is no error (N1)."""
     used = set(t.wanted)                                  # a use before its binding or on a circle does not count (of_name)
-    t.exempt += [node.path for node, owner in t.facts.notes.get('fns', []) if owner is not None and owner not in used]
+    blank = [node.path + (1, 2 * i + 1) for node in t.facts.notes.get('forms', []) if node.items[0].text == 'let'
+             for i, name in enumerate(let_parts(node)[0]) if is_blank(name)]                                      # nobody can use what stands at _
+    t.exempt += [node.path for node, owner in t.facts.notes.get('fns', [])
+                 if (owner not in used if owner is not None else any(lies_in(node.path, place) for place in blank))]
 ```
 
 Den Vorschlag `defop` nennt der Befund, wo der Name an einen `fn` gebunden ist ([[FN-10]]):

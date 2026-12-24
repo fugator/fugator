@@ -38,6 +38,25 @@ Ein `fn`, den niemand benutzt, ist kein Fehler, auch wenn nichts seine Parameter
   2)
 ```
 
+Das gilt auch an `_`, wo ihn niemand benutzen kann, und für einen `fn`, den erst ein inneres `let` weitergibt:
+
+```fuga clean value=2
+(let [_ (fn [x] 1)]
+  2)
+```
+
+```fuga clean value=2
+(let [f (let [a 1] (fn [x] a))]
+  2)
+```
+
+Eine leere Liste an `_` braucht ihren Typ wie jede andere:
+
+```fuga finding=E-TYP-01@1
+(let [_ (list)]
+  2)
+```
+
 Mit dem Typ ist die Liste bestimmt:
 
 ```fuga clean value=0

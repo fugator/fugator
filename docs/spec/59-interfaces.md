@@ -303,7 +303,7 @@ def call_method(sig, node, t):
         at_variable = [got for p, got in given if p == Con(variable)]
         if not texels:
             return fit(False)
-        only_beside_texels([got for p, got in given], at_variable, node, t)
+        only_beside_texels(zip([got for p, got in given], node.items[1:]), at_variable, node, t)    # a method has no named parameter
         if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
@@ -315,13 +315,15 @@ def call_method(sig, node, t):
 
 def only_beside_texels(args, values, node, t):
     """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
-    type is E-TYP-09."""
+    type is E-TYP-09. args: (its type, the argument) for each."""
+    args = list(args)
+
     def check():
         other = [part for part in (no_texel_at(texel_view(got, t), node, t) for got in values) if part is not None]
-        for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
+        for got, a in args:
             if other and shape(got):
                 t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
-    t.soon(check, lambda: all(shape(got) is not None for got in args))
+    t.soon(check, lambda: all(shape(got) is not None for got, a in args))
 
 
 def declare_where(t):
