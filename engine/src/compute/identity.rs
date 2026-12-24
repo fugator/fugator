@@ -28,8 +28,7 @@ impl Walk<'_, '_, '_> {
 
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
-        let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
-        let site = sites.get(&id).ok_or(CALL_SITES)?;
+        let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
         match site.split('/').any(apart::is_a_pair) {
             true => Err(apart::UNNAMED),
             false => Ok(site),

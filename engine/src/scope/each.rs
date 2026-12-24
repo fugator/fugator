@@ -126,10 +126,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
         let mut roles = self.out.roles.iter();
-        if !roles.any(|role| matches!(role, Role::ForEach { .. })) {
+        if !roles.any(|role| matches!(role, Role::ForEach { .. } | Role::Sequence(_))) {
             return;
         }
-        self.out.state_of_elements = self.state_of_elements();
+        (self.out.state_of_elements, self.out.state_inside) = self.state_of_elements();
         for node in 0..self.out.roles.len() {
             if let Role::ForEach {
                 pairs, wrap: true, ..
@@ -142,8 +142,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// For each `for-each`, whether state arises for each of its elements: a cell in its body, or the bit of a
-    /// context that something in it reads (EACH-12, EACH-39).
-    fn state_of_elements(&self) -> Vec<bool> {
+    /// context that something in it reads (EACH-12, EACH-39). And for each node whether state arises in it.
+    fn state_of_elements(&self) -> (Vec<bool>, Vec<bool>) {
         let nodes = self.tree.nodes();
         let mut state = vec![false; nodes.len()];
         // For each node what state is in it: 0 for none, else one more than the innermost form
@@ -179,7 +179,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        state
+        let inside = most.iter().enumerate();
+        (state, inside.map(|(id, &most)| most > id).collect())
     }
 }
 

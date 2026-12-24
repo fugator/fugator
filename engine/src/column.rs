@@ -1469,7 +1469,8 @@ impl Data {
     /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
     /// (INCR-10, STATE-06): the two zeros of a `Float` are two values. Two pools are the same where their places
     /// show the same, and with `also_hidden` only where those were also filled as often and in the same order, and
-    /// both have one `:overflow`. Every kind of value has a line here.
+    /// both have one `:overflow`. Two rasters are where all their texels are, which whoever compares them brings
+    /// ([`Data::bring_in`]). Every kind of value has a line here.
     pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]], also_hidden: bool) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
             lanes.iter().map(|&[k, l]| a[k] == b[l]).collect()
@@ -1512,7 +1513,7 @@ impl Data {
             }
         }
         let mut same = vec![true; lanes.len()];
-        match (self, other) {
+        match (self.here(), other.here()) {
             (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
             (Data::Float(a), Data::Float(b)) => {
                 let bits = |of: &[f32]| of.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
@@ -1558,8 +1559,18 @@ impl Data {
                 }
                 in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden);
             }
-            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
-                unreachable!("no cell holds a function or events, and none here a value on the GPU")
+            (Data::Raster(a), Data::Raster(b)) => {
+                for (same, &[i, j]) in same.iter_mut().zip(lanes) {
+                    let (a, b) = (&a[i], &b[j]);
+                    let texels: Vec<[usize; 2]> = (0..a.texels().len()).map(|k| [k, k]).collect();
+                    *same = a.size == b.size
+                        && !(a.texels().same(b.texels(), &texels, also_hidden)).contains(&false);
+                }
+            }
+            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
+                unreachable!(
+                    "no cell holds a function or events, and none here the place of a texel"
+                )
             }
             _ => unreachable!("the checker gives both one type"),
         }

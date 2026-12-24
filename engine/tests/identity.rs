@@ -177,6 +177,23 @@ fn a_random_number_hangs_on_its_place() {
     }
 }
 
+/// RAND-09: the branch of an `xfade` is no part of the place, so that two calls in two of them are as two beside each
+/// other; that of a `match` is.
+#[test]
+fn a_random_number_does_not_hang_on_the_branch_of_an_xfade() {
+    let of = |form: &str, case: &str| {
+        let branches = "((One) (random)) ((Two) (random))";
+        values(&format!(
+            "(defenum Of (One) (Two)) (let [a ({form} ({case}) {branches})] a)"
+        ))
+    };
+    let first = values("(let [a (+ (random) (* 0.0 (random)))] a)");
+    let second = values("(let [a (+ (* 0.0 (random)) (random))] a)");
+    assert_eq!(of("xfade", "One"), first);
+    assert_eq!(of("xfade", "Two"), second);
+    assert_ne!(of("match", "One"), of("xfade", "One"));
+}
+
 /// RAND-02, RAND-04: every texel has a call of its own to a `random` in a delegate, and texels with the
 /// same salt have the same number: also through an operator, and whichever name the salt has.
 #[test]

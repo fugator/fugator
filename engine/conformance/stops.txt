@@ -5,7 +5,6 @@ keyword as the value of a field #457
 type at a port #388
 tick-rate beyond binary32 #452
 library #326
-sequence #558
 anim #559
 fault of the model #593
 is over a swap #635
@@ -16,3 +15,4 @@ rewrites #612
 time of day #613
 script of a module #613
 pools that show the same #642
+what a compared value holds #694

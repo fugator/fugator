@@ -253,22 +253,12 @@ impl Rasters {
     }
 }
 
-/// In which lanes both compute and have the same value bit for bit; two rasters where all their texels are.
+/// In which lanes both compute and have the same value bit for bit.
 fn are_the_same(a: &Column, b: &Column) -> Result<Vec<bool>, &'static str> {
     let lanes = both(&a.active, &b.active);
-    let (Data::Raster(x), Data::Raster(y)) = (&a.data, &b.data) else {
-        return Ok(same_lanes(&a.data, &b.data, &lanes));
-    };
-    let of = lanes.iter().zip(x.iter().zip(y)).map(|(&on, (x, y))| {
-        if !on || x.size != y.size {
-            return Ok(false);
-        }
-        let (x, y) = (x.texels(), y.texels());
-        x.bring()?;
-        y.bring()?;
-        Ok(!same_lanes(x, y, &vec![true; x.len()]).contains(&false))
-    });
-    of.collect()
+    a.data.bring_in(&lanes)?;
+    b.data.bring_in(&lanes)?;
+    Ok(same_lanes(&a.data, &b.data, &lanes))
 }
 
 impl Walk<'_, '_, '_> {
