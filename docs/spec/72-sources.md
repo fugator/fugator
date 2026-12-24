@@ -233,7 +233,7 @@ def computed_options(declaration, program):
 def faulty(parts, program):
     """Does the checker report a fault in what these parts of a declaration compute, or stop there? It reads each part as
     the :default of a Control."""
-    alone = [Seq('(', (Atom('Control', 0), Atom(f'_{k}', 0), Atom(':default', 0), part), 0) for k, part in enumerate(parts)]
+    alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
     lines = {n.line for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))}
     return any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
@@ -250,7 +250,7 @@ def computing_for(places, facts):
 def by_itself(nodes, facts):
     """These declarations beside the definitions alone, each part of them all on a line of its own: what else is wrong in
     the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(1), [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
+    lines, given = itertools.count(), [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 
