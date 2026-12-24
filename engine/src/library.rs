@@ -1,9 +1,8 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with single numbers and
-//! `Bool`, and how many arguments each takes. Their types are in `check/library.rs`, what they
-//! give in `compute/library.rs`. Of the vectors the engine has what a place in a raster needs: `vec2`,
-//! `vec3`, `ivec2` and `ivec3` build them (LIB-31), and their components are fields (LIB-32). What
-//! the names give over them per component (LIB-33), and over a colour, a list or an `Option`, is still
-//! among the reasons to stop.
+//! `Bool`, and how many arguments each takes. Their types are in `check/operators.rs`, what they
+//! give in `compute/library.rs`. `vec2`, `vec3`, `ivec2` and `ivec3` build a vector (LIB-31); its
+//! components are fields (LIB-32), and most of the names compute over it per component (LIB-33). What
+//! they give over a colour, and what else the library has, is still among the reasons to stop.
 
 use std::rc::Rc;
 

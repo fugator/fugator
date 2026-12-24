@@ -84,7 +84,7 @@ def entries(head, side):
     return found
 ```
 
-Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf liest der Prüfer auf oberster Ebene; was es lesen darf, sagt [[PORT-22]].
+Den Körper liest der Prüfer mit den Eingängen als innerster Ebene, alle von Anfang an mit Wert: Ein Eingang steht im Körper für das, was er liest ([[PORT-20]]). Um den Körper liegt die oberste Ebene wie um jede ihrer Formen; einen `let` von außen gibt es nicht, denn eine Island steht nur auf oberster Ebene ([[ISLAND-17]]). Ein `:init` im Kopf und das `:size` liest der Prüfer auf oberster Ebene; was ein `:init` lesen darf, sagt [[PORT-22]].
 
 ```python
 @dataclass
@@ -94,10 +94,17 @@ class Inputs(Frame):
 
 class Heads(dict):
     """The heads of the islands by name; main has none, its outputs stand under main (PORT-32). Show and the devices
-    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources)."""
+    have outputs too, by (source, port) under outside, and each trigger its one output under triggers (72-sources).
+    The devices of the program stand by name under devices, and what it gives something to beside the outputs of its
+    islands under sinks (61-ports)."""
     main = {}
     outside = {}
     triggers = {}
+    devices = {}
+    sinks = {}
+
+    def copy(self):
+        return self                                      # a round of the types (notes_copy in 54-types) changes nothing in them
 
 
 HEAD_PARTS = []           # functions(trees, heads): what a later chapter adds to the heads (61-ports: the outputs of main)
@@ -159,6 +166,8 @@ def scan_defisland(node, scope, owner, facts):
     for entry in entries(head, ':in') + entries(head, ':out'):
         if entry.get(':init') is not None:
             scan(entry.get(':init'), scope, None, facts)
+    if head.get(':size') is not None:
+        scan(head.get(':size'), scope, None, facts)
     inputs = entries(head, ':in')
     frame = Inputs([Binding(e.name.text, e.name.line, node.path, i) for i, e in enumerate(inputs)], len(inputs), head)
     facts.bindings.extend(frame.bindings)
@@ -254,6 +263,10 @@ class Clock:
 
 ![[ISLAND-28]]
 
+![[ISLAND-40]]
+
+![[ISLAND-41]]
+
 ![[ISLAND-31]]
 
 ![[ISLAND-30]]
@@ -261,20 +274,20 @@ class Clock:
 `tick-dt`, `tick-rate` und `now` kennt das Modell; die Werte von `tick-dt` und `now` geben [[TIME-04]] und [[TIME-03]] in [[74-time]]. Was ein `fn` liest, liest er dort, wo er steht, nicht dort, wo er aufgerufen wird (kern 3 Nr. 4); das hält das Modell ein, denn `tick-dt` hängt am Ort ([[EVERY-07]]), und der Körper eines `fn` liest dort, wo er steht ([[FN-03]]), auch wo er an einem anderen Ort gerechnet wird ([[INCR-20]]).
 
 ```python
-TIME = ('tick-dt', 'now')
+TIME = ('tick-dt', 'now', 'wall-clock')
 
 
 def time_values(facts):
-    """Where the model stops: a prev over tick-rate, tick-dt or now."""
+    """Where the model stops: a prev over tick-rate or a name of TIME."""
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', 'tick-dt', 'now'):
+        if p.target is not None and p.target.binding is None and p.target.name in ('tick-rate', *TIME):
             leave_open(facts, 'time-values', f'prev über {p.target.name} in Zeile {p.line}')
 
 
 AFTER.append(time_values)
 ```
 
-Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
+Wo `tick-rate`, `tick-dt`, `now` und `wall-clock` definiert sind, kennt das Modell nicht: Dort liegt die Zelle eines `prev` über dem Namen ([[PREV-02]], [[ADR-0067]]). An einem `prev` über einem dieser Namen hält das Modell deshalb an, auch im Körper eines Operators:
 
 ```fuga clean open=time-values
 (let [t (+ (prev t 0) 1)]
@@ -284,6 +297,10 @@ Wo `tick-rate`, `tick-dt` und `now` definiert sind, kennt das Modell nicht: Dort
 ```fuga clean open=time-values
 (defop vorher [] -> Float (prev tick-rate 0.0))
 (vorher)
+```
+
+```fuga clean open=time-values
+(prev wall-clock.time 00:00)
 ```
 
 Bindet ein `let` den Namen, liegt die Zelle dort:
@@ -504,4 +521,4 @@ Liest ein Tick mehr als eine Nachricht, kommt es auf ihre Reihenfolge an: `:late
 > Eine Island im Bildtakt mit `:replicate :exact`: Ohne Bildschirm hat sie einen festen Takt ([[ISLAND-23]]), mit einem nicht. Was beim Rechnen ohne Echtzeit gilt, sagt die Gruppe NI.
 
 > [!missing] time-values
-> `:max-dt` mit einem anderen Wert als 100 ms (kern 7 Nr. 4), ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).
+> Ein `prev` über `tick-rate`, `tick-dt` oder `now`, dessen Zelle dort liegt, wo der Name definiert ist, und der Wert von `now` in einem Tick ohne Nummer, wie ihn ein Treiber allein rechnet ([[TIME-03]]).

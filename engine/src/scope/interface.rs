@@ -490,9 +490,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[top] = Role::Definition;
         let &[interface, _] = &names[..] else {
             self.open(LIBRARY);
-            let last = names[names.len() - 1];
-            if let Some(record) = self.record_of(last) {
-                self.out.types[record].derived = Derived::ByTheLibrary;
+            if let Some(record) = self.record_of(names[names.len() - 1]) {
+                self.out.types[record].is_in_a_long_derive = true;
             }
             return;
         };

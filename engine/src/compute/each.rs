@@ -308,7 +308,8 @@ impl<'t> Walk<'t, '_, '_> {
             return self.with_the_device(at, each);
         }
         let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
-        let apart = are_apart(&each.around, &keys);
+        // Only a key that the program gives can be there twice.
+        let apart = self.each(id).key.is_none() || are_apart(&each.around, &keys);
         let elements: Vec<Element> = each
             .around
             .iter()

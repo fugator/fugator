@@ -135,7 +135,7 @@ Ein Name, den das Programm bindet, meint die Bindung ([[LET-08]]). Heißt eine e
 
 ## Modell
 
-Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft oder als Funktionswert nennt (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `send`, `emit`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
+Was liest oder wirkt, sucht der Prüfer im `:init` selbst und in den Operatoren, die es aufruft oder als Funktionswert nennt (`in_body` in [[52-defop]]): `port`, `control`, `stored`, `ok?`, `ready?`, `age` ([[DEVICE-50]]), `send`, `emit`, `output`, `Save` ([[65-stored]]), die Namen `tick-rate`, `tick-dt` und `now` und `(entered?)`. Zustand sucht er im `:init` selbst an den Orten, an denen eine Zelle entsteht, und an jedem Aufruf eines Operators, der nach [[DEFOP-19]] Zustand hat (`DERIVED` in [[20-expressions]]). Was außer `(entered?)` liest, gibt er mit Zeile und Namen auch an die Methoden weiter (`READERS` in [[52-defop]], [[PURE-22]]).
 
 ```python
 def forms_of(facts, *heads):
@@ -144,14 +144,14 @@ def forms_of(facts, *heads):
 
 
 def effect_places(facts):
-    """Where the program acts: send, emit and Save (65-stored)."""
-    return [n.path for n in forms_of(facts, 'send', 'emit', 'Save')]
+    """Where the program acts: send, emit, output and Save (65-stored)."""
+    return [n.path for n in forms_of(facts, 'send', 'emit', 'output', 'Save')]
 
 
 def reads_by_name(facts):
-    """Where the program reads ports, controls, Stored (65-stored), triggers (SRC-20) and the time, also through random
-    and new-id (RAND-07): (line, path, what)."""
-    forms = forms_of(facts, 'port', 'control', 'stored', 'fired?', 'random', 'random2', 'random3', 'new-id')
+    """Where the program reads ports, controls, Stored (65-stored), triggers (SRC-20), the status of a device
+    (DEVICE-50) and the time, also through random and new-id (RAND-07): (line, path, what)."""
+    forms = forms_of(facts, 'port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'random', 'random2', 'random3', 'new-id')
     return [(n.line, n.path, text_of(n)) for n in forms] + [(u.line, u.path, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
 
 

@@ -48,3 +48,24 @@ Eine private Island läuft wie jede andere; nur ihren Namen sieht kein anderes M
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 (defop stand [] -> Int (port zaehl n))
 ```
+
+Ebenso eine private Deklaration:
+
+```fuga clean value=1.0,1.0
+(module haupt)
+(use pult)
+(stand)
+;; ---
+(module pult :private [hell])
+(Control hell :default 1.0)
+(defop stand [] -> Float (control hell))
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use pult)
+(control hell)
+;; ---
+(module pult :private [hell])
+(Control hell :default 1.0)
+```

@@ -49,8 +49,9 @@ cargo run --release --locked --bin fugator-gpu -- play ../show.fuga --size 640x3
 builds and starts it. It takes a graphics card before the graphics of the processor, and a GPU made of
 software only where no other gives a device (`Gpu::best`). On standard error it first says `no use` for
 each GPU that it passes over for that, with the reason, and then `device` with the name of the one it takes.
-The first tick compiles the shaders, so it can be late. Over MCP each program that is computed has a
-process of its own, which opens the GPU anew.
+The first tick compiles the shaders, so it can be late, and so can the first one of a program that was
+changed while it plays: only a shader that was there before is not compiled again. Over MCP each program
+that is computed has a process of its own, which opens the GPU anew.
 
 Where the GPU goes while it computes, the program ends at that tick with the reason `lost GPU`; the ticks
 before it are treated as at every other reason to stop. It goes after a crash or a restart of its driver,
@@ -151,19 +152,20 @@ cd engine/gpu && cargo run --release --locked --bin compare -- ../../../programs
 
 It says how many of them reach the GPU, and at which reasons the engine stops before. A stop that
 only the GPU has counts as a difference, but for the parts it still lacks, which `compare` names with
-their issue; and it counts the programs that stop for `raster-signatures` on the CPU and for
-`non-finite` with the GPU, as a `sum` over nothing does (#361). What the model gives them is judged in
+their issue; and it counts the programs that stop for `signatures` on the CPU and for
+`non-finite` with the GPU, as a `sum` over nothing does whose type nobody knows. What the model gives them is judged in
 [../conformance/](../conformance/README.md), not here.
 
 One more stop is no fault of the GPU, and none of these programs has it: the engine computes what a
 name from outside stands for before any texel shows whether it needs it (`../README.md`). Among random
-programs such a one counts as a difference, so it has to be looked at. In this program, with a size of
-2 by 1, the pool is empty, so no texel reads `s`, and only with a GPU does the engine stop at that `sum`
-for `raster-signatures` (#361):
+programs such a one counts as a difference, so it has to be looked at. In this program no texel reads
+`s`, and only with a GPU does the engine stop for `signatures` at that `sum`, over a port that no one
+sends to:
 
 ```
-(let [ps (pool Float :capacity 3 :domain :cpu) s (sum ps)]
-  (generate (rel 1.0) (fn [p] (min-of (filter ps (fn [x] (< x s))) :else p.uv.y))))
+(Pen stift)
+(let [s (sum (port stift pen))]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.y 0.0) s 1))))
 ```
 
 Both have to give the same bits. Two kinds of lanes are counted and set aside:

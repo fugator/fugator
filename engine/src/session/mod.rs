@@ -24,7 +24,7 @@ use crate::effect::Goal;
 use crate::island::Clock;
 use crate::kernel::Device;
 use crate::module::Modules;
-use crate::port::{Owner, Post, Turn};
+use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
 use crate::source::{Happens, Show};
@@ -37,6 +37,7 @@ const TIME_VALUES: &str = "time-values";
 
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
+    pub(crate) text: &'b str,
     /// The modules of the program as one tree, before any `|>` in it is written out.
     pub(crate) written: Tree<'b>,
     pub(crate) modules: &'b Modules,
@@ -56,9 +57,9 @@ impl Version<'_> {
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].
-struct Running<'v> {
+struct Running {
     owner: Owner,
-    name: &'v str,
+    name: String,
     clock: Clock,
     samples: bool,
     exact: bool,
@@ -73,19 +74,27 @@ struct Running<'v> {
     cells: Cells,
 }
 
-impl Running<'_> {
+impl Running {
     fn begins(&self) -> i128 {
         self.clock.begins(self.begun)
     }
+
+    fn reads(&self) -> Reads {
+        Reads {
+            clock: self.clock,
+            samples: self.samples,
+            begun: self.begun,
+        }
+    }
 }
 
-/// A run: a version of the program, and what of it changes from tick to tick.
-struct Session<'v> {
-    version: &'v Version<'v>,
+/// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
+/// as another one can take its place.
+struct Session {
     /// Its number among the runs of the block (ID-03).
     number: u32,
     /// In the order of their names.
-    running: Vec<Running<'v>>,
+    running: Vec<Running>,
     show: Show,
     post: Post,
     /// The names of the islands that ended with a swap.
@@ -103,7 +112,8 @@ pub(crate) fn run(
     mut device: Option<&mut (dyn Device + 'static)>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), &'static str> {
-    let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
+    let mut version = &versions[0];
+    let mut session = Session::begin(version, 0, 0, script, !stages.is_empty())?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
     let mut wanted = 0;
@@ -113,19 +123,27 @@ pub(crate) fn run(
             Input::Script(_) => continue,
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
-            let version = &versions[stage.version];
-            session = match stage.kind {
-                Kind::Restart => session.restarted(version, stage.confirm)?,
-                Kind::Swap => session.swapped(version, stage.confirm)?,
+            let to = &versions[stage.version];
+            let changes = match stage.kind {
+                Kind::Swap => true,
+                // Then a swap leads to the version the host starts with, if it is another one
+                // (STORE-29).
+                Kind::Restart => {
+                    session = session.restarted(version)?;
+                    !version.is_the_same(to)
+                }
             };
+            if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
+                (session, version) = (after, to);
+            }
         }
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(now, &mut ticks, device.as_deref_mut())?;
+            session.compute(version, now, &mut ticks, device.as_deref_mut())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
-                session.forget();
+                session.forget(None);
             }
         }
         if ticks.drain(..).try_for_each(&mut *each).is_break() {
@@ -135,11 +153,11 @@ pub(crate) fn run(
     Ok(())
 }
 
-impl<'v> Session<'v> {
+impl Session {
     /// A run of this version from time `now` on: each island begins without state, with its first
     /// tick from then on. Another version may follow where the cells keep everything.
     fn begin(
-        version: &'v Version<'v>,
+        version: &Version<'_>,
         number: u32,
         now: i128,
         script: Vec<Happens>,
@@ -153,7 +171,7 @@ impl<'v> Session<'v> {
         } = version;
         let main = Running {
             owner: Owner::Main,
-            name: "main",
+            name: "main".to_string(),
             clock: Clock::DISPLAY,
             samples: false,
             exact: false,
@@ -168,7 +186,7 @@ impl<'v> Session<'v> {
             let inputs = island.inputs.iter().map(|entry| entry.name);
             running.push(Running {
                 owner: Owner::Island(index),
-                name: &island.name,
+                name: island.name.clone(),
                 clock: island.clock,
                 samples: island.samples,
                 exact: island.exact,
@@ -179,9 +197,8 @@ impl<'v> Session<'v> {
                 cells: Cells::new(keeps),
             });
         }
-        running.sort_by_key(|island| island.name);
+        running.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Session {
-            version,
             number,
             running,
             show: Show::begin(tree, scoped, checked, script, now)?,
@@ -190,11 +207,20 @@ impl<'v> Session<'v> {
         })
     }
 
-    /// When the next tick of `main` begins: a restart and a swap take effect then.
-    fn now(&self) -> i128 {
+    fn main(&self) -> &Running {
         let mut islands = self.running.iter();
         let main = islands.find(|island| island.owner == Owner::Main);
-        main.expect("main runs").begins()
+        main.expect("main runs")
+    }
+
+    /// When the next tick of `main` begins: a restart and a swap take effect then.
+    fn now(&self) -> i128 {
+        self.main().begins()
+    }
+
+    /// How many ticks of `main` have begun.
+    fn ticks_of_main(&self) -> u64 {
+        self.main().begun
     }
 
     /// The next time at which a tick begins, if it lies before the end.
@@ -207,12 +233,12 @@ impl<'v> Session<'v> {
     /// Computes the ticks that begin at this time, and gives what `main` does.
     fn compute(
         &mut self,
+        version: &Version<'_>,
         now: i128,
         ticks: &mut Vec<Tick>,
         mut device: Option<&mut (dyn Device + 'static)>,
     ) -> Result<(), &'static str> {
         let Session {
-            version,
             number,
             running,
             show,
@@ -233,20 +259,23 @@ impl<'v> Session<'v> {
         Ok(())
     }
 
-    fn forget(&mut self) {
-        let islands = &self.running;
-        self.post.forget(|| {
-            let islands = islands.iter();
-            islands.map(|island| (island.clock, island.begun)).collect()
+    /// Drops the messages that no tick to come reads, also none of an island with this clock that a
+    /// swap may bring and that looks one tick back.
+    fn forget(&mut self, to_come: Option<Clock>) {
+        let to_come = to_come.map(|clock| Reads {
+            clock,
+            samples: false,
+            begun: clock.first_from(self.now()).saturating_sub(1),
         });
+        let islands = &self.running;
+        let there = || islands.iter().map(Running::reads).collect();
+        self.post.forget(there, to_come);
     }
 
     /// The host starts anew, before the next tick of `main`: `main` and every island that does not
     /// resume begin as at the first start, and one that does goes on; the `Stored` hold what the run
-    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28). Then a swap leads to the
-    /// version the host starts with, if it is another one (STORE-29).
-    fn restarted(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
-        let version = self.version;
+    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28).
+    fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
         let mut session = Session::begin(version, self.number + 1, now, Vec::new(), true)?;
         session.post.store = self.post.store.left()?;
@@ -268,10 +297,7 @@ impl<'v> Session<'v> {
         if session.show.begins() != now {
             return Err(TIME_VALUES);
         }
-        match version.is_the_same(to) {
-            true => Ok(session),
-            false => session.swapped(to, confirm),
-        }
+        Ok(session)
     }
 }
 
@@ -279,7 +305,7 @@ impl<'v> Session<'v> {
 fn turn(
     version: &Version<'_>,
     run: u32,
-    island: &mut Running<'_>,
+    island: &mut Running,
     post: &mut Post,
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Tick, &'static str> {
@@ -293,7 +319,7 @@ fn turn(
     island.begun += 1;
     let mut turn = Turn {
         owner: island.owner,
-        name: island.name,
+        name: &island.name,
         k,
         since: k - *island.first.get_or_insert(k),
         run,
@@ -317,7 +343,7 @@ fn turn(
             Goal::Stored(stored) => {
                 let stored = &scoped.outside.stored.all[stored];
                 let store = &mut post.store;
-                store.save(stored, island.name, (sent, leaves), &effect.value)?;
+                store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }
             Goal::None => {}
         }

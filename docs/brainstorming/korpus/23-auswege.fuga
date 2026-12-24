@@ -33,7 +33,7 @@
 ;;               rein oder mit Zustand, deterministisch oder nicht (fuer :exact), Thread, Kosten.
 (defnative fft-real [(x (Block Float 1024))] -> (Array Complex 513)
   :crate "fugator-dsp" :symbol "fft_real"
-  :pure true :deterministic true)
+  :pure :deterministic)
 
 ;; ---- (4) Nativer Operator mit undurchsichtigem Zustand -----------------------------------
 ;; BEFUND N23.6: die Schnittstelle aus E1 (anlegen, zuruecksetzen, freigeben, Snapshot,
@@ -41,7 +41,7 @@
 ;;               muss das in der Deklaration stehen, und check verbietet ihn in :exact-Islands.
 (defnative lbm-step [(obstacles (Texture Float)) (inflow Vec2)] -> (Texture Vec2)
   :crate "fugator-fluid" :symbol "Lbm2d"
-  :state :opaque :snapshot false :reset true
+  :state :opaque
   :domain :gpu)
 
 ;; ---- (5) WASM-Plugin ---------------------------------------------------------------------
@@ -50,7 +50,7 @@
 ;;               Rechte (Netz, Dateien) muessen in der Deklaration stehen.
 (defnative barcode [(img (Image Gray8))] -> (List Detection)
   :wasm "plugins/barcode.wasm" :export "detect"
-  :pure true :deterministic true :capabilities [])
+  :pure :deterministic)
 
 (let [a   (flow-field :speed 0.3)
       b   (gradient-map (noise2 :scale 4.0) :ocean)

@@ -4,3 +4,5 @@ IndexError in torn #543
 AttributeError in shape #557
 KeyError in evaluate #557
 TypeError in bound_events #557
+TypeError in __call__ #593
+TypeError in apply #593

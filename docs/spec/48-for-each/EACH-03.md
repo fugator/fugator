@@ -30,11 +30,13 @@ Welche Art `xs` hat, zeigt hier erst der Aufruf; dann steht fest, dass `f` eine 
   (< p 15))
 ```
 
-Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports ([[61-ports]]). Hier liest das Programm den Port des Geräts `stift`, keiner Island des Programms, und dort hält das Modell an (Kasten `sources` in [[61-ports]]):
+Über Events sind es wieder Events, an den Positionen der Elemente. Events kommen aus Ports ([[61-ports]]). Hier liefert das Gerät `stift` in Tick 1 von `main` zwei ([[86-devices]]):
 
-```fuga clean open=sources
-(let [pen (port stift pen)]
-  (for-each [e pen] 1))
+```fuga clean value=[],[10|12]
+(OscIn stift :port 9000 :out [(punkte (Events Int))])
+(for-each [x (port stift punkte)] (* x 2))
+;; @ 1 stift punkte 5
+;; @ 1 stift punkte 6
 ```
 
 Hat der Körper den Typ `Unit`, hat der `for-each` den Typ `Unit` ([[EFFECT-05]]); darum grenzt der Satz ihn aus.

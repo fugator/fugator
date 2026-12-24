@@ -59,7 +59,7 @@ def texture_per_element(facts):
         for body in each_parts(node)[2]:
             todo = [body]
             while todo:
-                part = as_read(todo.pop(), facts)
+                part = todo.pop()
                 if isinstance(part, Seq):
                     todo += part.items
                     if is_call(part) and shows_raster(part, facts):
