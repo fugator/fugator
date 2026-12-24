@@ -11,9 +11,9 @@
 //! kept like the list of reasons. With `--report` it says the same and fails at nothing, for the
 //! run on `main` against the newest model.
 //!
-//! It also runs the engine on every program a second time, with a device that takes the steps of each
-//! kernel on the CPU, and fails where the engine then says something else: what computes on the GPU
-//! means what it means on the CPU (GPU-16).
+//! It also runs the engine a second time on every program that can have a kernel, with a device that
+//! takes the steps of each on the CPU, and fails where the engine then says something else: what
+//! computes on the GPU means what it means on the CPU (GPU-16).
 
 mod compare;
 #[path = "../../tests/shared/device.rs"]
@@ -147,6 +147,10 @@ struct Tally {
     deviations: Vec<String>,
 }
 
+/// Without one of these words in its text a program has no raster and no pool, so no kernel either, and
+/// a run with a device would only take the same way again.
+const WITH_A_KERNEL: [&str; 2] = ["generate", "pool"];
+
 /// What the engine says to a program with a device, beside what it says without one.
 enum OnADevice {
     /// the same, and whether the device computed a kernel
@@ -203,7 +207,8 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
         };
         let recording = Recording::of_block(program.text, case.ticks);
         let outcome = catch_unwind(AssertUnwindSafe(|| run(&program, &recording)));
-        if let Ok(outcome) = &outcome {
+        let may_have_a_kernel = WITH_A_KERNEL.iter().any(|word| program.text.contains(word));
+        if let (Ok(outcome), true) = (&outcome, may_have_a_kernel) {
             match on_a_device(&program, &recording, outcome) {
                 OnADevice::Same(computed) => tally.on_a_device += usize::from(computed),
                 OnADevice::WithoutAKernel => tally.without_a_kernel += 1,

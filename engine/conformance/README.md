@@ -128,11 +128,12 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
 | came to no end with a damaged copy | is not asked | allowed and counted |
 
-The engine runs every program a second time, with a device that takes the steps of each kernel on the CPU
-(`../tests/shared/device.rs`), and the engine must say the same as without it: what computes on the GPU
-means what it means on the CPU (GPU-16). Only the stop for `GPU body without a kernel` (#517) is allowed
-there, and counted. Anything else is a deviation, whatever the model says to the program. What a GPU
-computes of the same kernels is compared in [../gpu/](../gpu/README.md).
+Every program with a `generate` or a `pool` in its text runs a second time, with a device that takes
+the steps of each kernel on the CPU (`../tests/shared/device.rs`), and the engine must say the same as
+without it: what computes on the GPU means what it means on the CPU (GPU-16). Only the stop for
+`GPU body without a kernel` (#517) is allowed there, and counted. Anything else is a deviation, whatever
+the model says to the program. What a GPU computes of the same kernels is compared in
+[../gpu/](../gpu/README.md).
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,
