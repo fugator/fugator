@@ -385,6 +385,7 @@ impl Checker<'_, '_> {
                 on_the_gpu: self.values_on_the_gpu(),
                 gpu_values: self.gpu_values(),
                 filled: self.filled(),
+                functions: self.functions_of_controls(),
                 outside: self.types_outside(),
             },
             elements: outputs.iter().map(element).collect(),

@@ -142,6 +142,8 @@ pub(crate) struct Typed {
     pub(crate) gpu_values: HashMap<usize, Declared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
+    /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
+    pub(crate) functions: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
     /// `prev`, if a signature can name it and it holds other values.
     pub(crate) outside: HashMap<usize, FromOutside>,
@@ -1346,6 +1348,16 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .any(|(of, _)| self.types.has_open(of))
     }
 
+    /// Whether a chain hands a name to itself there, as in `(|> f (f))`.
+    fn is_handed_to_itself(&self, node: usize) -> bool {
+        let Some(stage) = self.tree.parent(node) else {
+            return false;
+        };
+        let handed = self.tree.value_of_a_stage(stage);
+        let handed = handed.and_then(|handed| self.tree.leaf(handed));
+        handed.is_some() && handed == self.tree.head(stage)
+    }
+
     /// The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits that
     /// type alone but not together with an earlier one is `E-TYP-10` (TYPE-03, TYPE-22, FN-10); one that
     /// does not fit because the type of the name has become another is a finding of the place that fixed
@@ -1392,6 +1404,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.sides.push((node, "E-TYP-10"));
             } else if alone {
                 self.report("E-TYP-10", self.line(node));
+                if self.is_handed_to_itself(node) {
+                    // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it
+                    // does not find.
+                    self.unstated.get_or_insert(FAULT);
+                }
                 dropped.push(want);
             } else {
                 let (more, gone) = self.against(own, want, node);

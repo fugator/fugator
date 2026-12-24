@@ -177,7 +177,7 @@ impl<'a> Walk<'_, 'a> {
             How::All => self.open_at(node, SIGNATURES),
             How::Else(reason) => self.open_at(node, reason),
         }
-        self.beside_a_show(name);
+        self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let is_a_trigger = outside.sources.triggers.contains_key(name);
@@ -212,11 +212,11 @@ impl<'a> Walk<'_, 'a> {
 
     /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
     /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
-    pub(super) fn beside_a_show(&mut self, port: &str) {
+    pub(super) fn beside_a_show(&mut self, node: usize, port: &str) {
         let outside = &self.out.outside;
         let mut islands = outside.islands.iter();
         if islands.any(|island| island.name == "show") && outside.is_of_the_show(port) {
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
     }
 

@@ -324,7 +324,7 @@ struct Delivering {
 /// A Control in a run.
 struct Fader {
     output: usize,
-    /// Its `:default`, where the fader stands until something moves it (SRC-16).
+    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where that is a function.
     start: Option<Value>,
     bounds: Option<[Value; 2]>,
     /// The step of a `:slew` (SRC-14).
@@ -375,7 +375,9 @@ impl Show {
         }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
-            let start = control.default.map(&mut computed).transpose()?;
+            let is_a_value = |node: &usize| !checked.typed.functions.contains(node);
+            let start = control.default.filter(is_a_value);
+            let start = start.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
                 None => None,

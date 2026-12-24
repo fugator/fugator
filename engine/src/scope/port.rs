@@ -379,7 +379,7 @@ impl<'a> Walk<'_, 'a> {
         let line = self.line(at);
         let output = self.out.outside.output(source, port);
         if source == "show" {
-            self.beside_a_show(port);
+            self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
         let mut events = reads_all;

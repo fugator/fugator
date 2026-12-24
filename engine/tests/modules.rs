@@ -268,6 +268,10 @@ fn a_chain_names_what_its_calls_name() {
         ("(|> NAME (count))", "(count NAME)"),
         ("(|> NAME (port n))", "(port NAME n)"),
         ("(|> h (port NAME))", "(port h NAME)"),
+        ("(|> NAME (Save 1))", "(Save NAME 1)"),
+        ("(|> h (Save NAME))", "(Save h NAME)"),
+        ("(|> NAME (not) (stored))", "(stored (not NAME))"),
+        ("(|> (count [NAME]) (+ 1))", "(+ (count [NAME]) 1)"),
         ("(|> (NAME) (+ 1) (* 2))", "(* (+ (NAME) 1) 2)"),
         ("(|> 1 (NAME) (NAME))", "(NAME (NAME 1))"),
     ];
@@ -293,6 +297,55 @@ fn a_chain_names_what_its_calls_name() {
                     (chained, called) => {
                         assert_eq!(chained, called, "{held}\n{used}\n{chain} of {name}");
                         agreed += 1;
+                    }
+                }
+            }
+        }
+    }
+    // At three of the ways the model tells nearly every name otherwise.
+    assert!(3 * agreed > stopped, "{agreed} agree, {stopped} stop");
+}
+
+/// MATCH-09, MOD-23: a branch is a pattern and an expression, so what stands in it means the same, whatever name the
+/// pattern binds, also that of a form that reads a declaration or of one that defines something.
+#[test]
+fn a_branch_is_no_call() {
+    let bound = ["stored", "port", "control", "age", "count", "send"];
+    // No pattern binds the name of a core form (LET-10).
+    let refused = ["use", "module", "defop", "defisland", "defrecord"];
+    let forms = bound.map(|form| (form, "sonst")).into_iter();
+    let forms: Vec<_> = forms.chain(refused.map(|form| (form, "let"))).collect();
+    let held = [
+        "",
+        "(Control h :default 3)",
+        "(Stored h 4)",
+        "(defop h [] -> Int 2)",
+    ];
+    let inside = ["NAME", "(NAME)", "(+ NAME 1)", "(+ (NAME) 1)", "[NAME 1]"];
+    let (mut agreed, mut stopped) = (0, 0);
+    for (held, used) in held
+        .iter()
+        .flat_map(|held| ["", "(use teile)", "(use teile :as x)"].map(|used| (held, used)))
+    {
+        for (&(form, other), inside) in
+            (forms.iter()).flat_map(|form| inside.map(|inside| (form, inside)))
+        {
+            for name in ["h", "x/h", "y/h"] {
+                let inside = inside.replace("NAME", name);
+                for branches in ["(match 1 (WORD OF))", "(match 1 (2 0) (WORD OF))"] {
+                    let of = |word: &str| {
+                        let main = branches.replace("WORD", word).replace("OF", &inside);
+                        answer(&block(&[
+                            &format!("{used}\n{main}"),
+                            &format!("(module teile)\n{held}"),
+                        ]))
+                    };
+                    match (of(form), of(other)) {
+                        (Outcome::Stop { .. }, _) | (_, Outcome::Stop { .. }) => stopped += 1,
+                        (one, other) => {
+                            assert_eq!(one, other, "{held}\n{used}\n{form} at {inside}");
+                            agreed += 1;
+                        }
                     }
                 }
             }
