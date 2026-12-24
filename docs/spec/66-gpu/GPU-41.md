@@ -539,6 +539,15 @@ Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die 
   (readback (mean (generate (rel 1.0) (fn [p] (sum ys))) :else 0.0) 0.75))
 ```
 
+Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):
+
+```fuga finding=E-GPU-04@3 open=holes
+(let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
+  (for-each [t ps]
+    (let [xs (if true _ [2 3])]
+      (count xs))))
+```
+
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
 
 ## Modell
@@ -627,7 +636,7 @@ def list_on_the_gpu(facts):
     lines = set()
     for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
-            here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
+            here = set() if is_blank(node) or is_field_path(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
                 lines |= here
     for line in sorted(lines):
