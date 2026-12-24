@@ -26,6 +26,16 @@ pub struct Traced {
     pub subnormal: Vec<bool>,
 }
 
+/// The values that are guesses, and what is asked of a kernel with them.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Guesses<'k> {
+    /// Their marks.
+    pub(crate) marks: &'k [usize],
+    /// Whether to end with the first round of a loop in which a texel surely needs something: no one asks then
+    /// for all it needs, nor for what the texels give.
+    pub(crate) briefly: bool,
+}
+
 const ON_THE_CPU: &str = "whoever computes on the CPU gives texels that lie there";
 
 /// Which lanes have met a number of these kinds.
@@ -75,19 +85,24 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
     pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
-        self.trace_with(&[], sides, outside, texels)
+        let all = self.trace_with(Guesses::default(), sides, outside, texels, |_| true);
+        all.expect("nothing ends it before")
     }
 
-    /// The same where the values with these marks are guesses. What a texel only seems to need, since a guess
+    /// The same where some values are guesses. What a texel only seems to need, since a guess
     /// decides it, it says nothing of: neither of a mark nor of a number that is not finite. A texel that
     /// seems to need something needs one of the guesses for sure.
+    ///
+    /// Once in each round it says how many steps it has made since then, and where `make` does not let it go
+    /// on, it gives nothing.
     pub(crate) fn trace_with(
         &self,
-        guesses: &[usize],
+        guesses: Guesses<'_>,
         sides: &[u32],
         outside: Outside<'_>,
         texels: Range<usize>,
-    ) -> Traced {
+        mut make: impl FnMut(u64) -> bool,
+    ) -> Option<Traced> {
         let size = Extent::of(sides);
         let lanes = texels.len();
         let places = texels.clone().map(|texel| place(size, texel));
@@ -96,16 +111,32 @@ impl Kernel {
             kernel: self,
             lanes,
             loops: self.loops(),
-            guesses,
+            guesses: guesses.marks,
             columns: vec![None; self.steps().len()],
             guessed: vec![None; self.steps().len()],
             open: Vec::new(),
             ended: BTreeMap::new(),
         };
-        let mut at = 0;
+        let always = match guesses.briefly {
+            true => self.always_needed(outside.values),
+            false => Vec::new(),
+        };
+        let mut looked_at = 0;
+        let (mut at, mut made) = (0, 0);
         while let Some(step) = self.steps().get(at) {
+            made += 1;
             let next = trace.go(at, step);
             if let Some(next) = next {
+                if let Step::Next(begin, _) = step {
+                    if !make(std::mem::take(&mut made)) {
+                        return None;
+                    }
+                    if always.get(*begin) == Some(&true)
+                        && let Some(traced) = trace.surely_needs(&mut looked_at)
+                    {
+                        return Some(traced);
+                    }
+                }
                 at = next;
                 continue;
             }
@@ -113,6 +144,9 @@ impl Kernel {
             trace.columns[at] = Some(value);
             trace.guessed[at] = trace.guessed_at(at, step);
             at += 1;
+        }
+        if !make(made) {
+            return None;
         }
         let (steps, notes) = self.gives();
         let (met, marks) = trace.met(0, steps, &vec![true; lanes]);
@@ -130,17 +164,49 @@ impl Kernel {
         }
         let needed = |mark| marks.get(mark).is_some_and(|needed| needed.contains(&true));
         let needed = self.asks().iter().map(needed).collect();
-        Traced {
+        Some(Traced {
             given: Given { texels, needed },
             not_finite: met.not_finite,
             subnormal: met.subnormal,
-        }
+        })
     }
 }
 
 impl Trace<'_> {
     fn column(&self, step: usize) -> &Column {
         self.columns[step].as_ref().expect("it is computed")
+    }
+
+    /// What the lanes need by now, if they surely need a guess, or a number that is not finite, in the rounds
+    /// of a loop that all of them need. It has looked at so many needs already.
+    fn surely_needs(&self, looked_at: &mut usize) -> Option<Traced> {
+        let [open] = &self.open[..] else {
+            return None;
+        };
+        let needs = open.outer.values().flatten().filter(|&&on| on).count();
+        let mut met = open.met.clone();
+        if std::mem::replace(looked_at, needs) == needs && !met.not_finite.contains(&true) {
+            return None;
+        }
+        let mut marks: Vec<bool> = vec![false; self.kernel.asks().len()];
+        for (&step, on) in &open.outer {
+            let (before, needed) = self.met(0, &[step], on);
+            met.add(&before, on);
+            for (all, mark) in marks.iter_mut().zip(self.kernel.asks()) {
+                *all |= needed
+                    .get(mark)
+                    .is_some_and(|needed| needed.contains(&true));
+            }
+        }
+        let is_sure = marks.contains(&true) || met.not_finite.contains(&true);
+        is_sure.then(|| Traced {
+            given: Given {
+                texels: Vec::new(),
+                needed: marks,
+            },
+            not_finite: met.not_finite,
+            subnormal: met.subnormal,
+        })
     }
 
     /// The lanes in which the value of this step hangs on a guess.

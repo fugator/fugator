@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Around, Here, Lanes, N};
+use super::{Around, Here, Lanes};
 use crate::kernel::{Field, Kernel, Kind, Need, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -68,6 +68,9 @@ pub(super) struct Plan<'k> {
     pub(super) takes_a_mark: Vec<bool>,
     /// For each step the guards that are known with it.
     pub(super) known: Vec<Vec<usize>>,
+    /// For each step where to go on where its guard lets no texel pass: behind the steps that then have nothing
+    /// to do either.
+    pub(super) behind: Vec<usize>,
     needs: Vec<Vec<Need>>,
     /// The middles of the texels along a row (RASTER-11), where the kernel reads them and there are not too
     /// many: it takes longer to compute one than most steps.
@@ -75,7 +78,7 @@ pub(super) struct Plan<'k> {
 }
 
 /// The lanes in which a value hangs on a guess, if there are any.
-pub(super) type Guessed = Option<Box<Lanes<bool>>>;
+pub(super) type Guessed<const N: usize> = Option<Box<Lanes<bool, N>>>;
 
 /// How many middles there are at most: more texels than any screen has in a row.
 const MOST_MIDDLES: u32 = 1 << 16;
@@ -157,6 +160,13 @@ impl<'k> Plan<'k> {
         for (number, guard) in guards.iter().enumerate().skip(1) {
             known[guard.known].push(number);
         }
+        let mut behind: Vec<usize> = (1..=steps.len()).collect();
+        for at in (1..steps.len()).rev() {
+            let is_plain = !matches!(steps[at], Step::Loop(_) | Step::While(..) | Step::Next(..));
+            if is_plain && guard[at] == guard[at - 1] && known[at].is_empty() {
+                behind[at - 1] = behind[at];
+            }
+        }
         let rounds = steps.iter().zip(&kinds);
         let rounds = rounds.map(|(step, &kind)| kind == Kind::Float && can_leave(step));
         let rounds: Vec<bool> = rounds.collect();
@@ -201,6 +211,7 @@ impl<'k> Plan<'k> {
             guard,
             takes_a_mark,
             known,
+            behind,
             needs,
             middles: middles.collect(),
         }
@@ -208,8 +219,11 @@ impl<'k> Plan<'k> {
 
     /// For each step of a kernel without loops the lanes in which its value hangs on a mark that the kernel asks
     /// for, once its values are there; none where there are no such lanes. `holds` gives those of a condition.
-    pub(super) fn guessed<'r>(&self, holds: impl Fn(Register) -> &'r Lanes<bool>) -> Vec<Guessed> {
-        let mut guessed: Vec<Guessed> = vec![None; self.needs.len()];
+    pub(super) fn guessed<'r, const N: usize>(
+        &self,
+        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
+    ) -> Vec<Guessed<N>> {
+        let mut guessed: Vec<Guessed<N>> = vec![None; self.needs.len()];
         for &mark in self.kernel.asks() {
             guessed[mark] = Some(Box::new([true; N]));
         }
@@ -229,12 +243,12 @@ impl<'k> Plan<'k> {
 
     /// The lanes that surely need each step of a kernel without loops, once its values are there: those that
     /// need it whatever stands for the marks ([`Kernel::trace_with`]).
-    pub(super) fn needed<'r>(
+    pub(super) fn needed<'r, const N: usize>(
         &self,
         lanes: usize,
-        guessed: &[Guessed],
-        holds: impl Fn(Register) -> &'r Lanes<bool>,
-    ) -> Vec<Lanes<bool>> {
+        guessed: &[Guessed<N>],
+        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
+    ) -> Vec<Lanes<bool, N>> {
         let last = self.needs.len() - 1;
         let mut needed = vec![[false; N]; last + 1];
         needed[last][..lanes].fill(true);
@@ -253,12 +267,12 @@ impl<'k> Plan<'k> {
     }
 
     /// Those of these lanes in which the condition of the need holds.
-    fn under<'r>(
+    fn under<'r, const N: usize>(
         &self,
-        lanes: &Lanes<bool>,
+        lanes: &Lanes<bool, N>,
         need: &Need,
-        holds: impl Fn(Register) -> &'r Lanes<bool>,
-    ) -> Lanes<bool> {
+        holds: impl Fn(Register) -> &'r Lanes<bool, N>,
+    ) -> Lanes<bool, N> {
         let Some((condition, holding)) = need.under else {
             return *lanes;
         };
@@ -267,7 +281,7 @@ impl<'k> Plan<'k> {
     }
 }
 
-fn or(all: &mut Lanes<bool>, more: &Lanes<bool>) {
+fn or<const N: usize>(all: &mut Lanes<bool, N>, more: &Lanes<bool, N>) {
     all.iter_mut()
         .zip(more)
         .for_each(|(all, more)| *all |= more);

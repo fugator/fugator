@@ -5,6 +5,7 @@
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
 
 use std::ops::Range;
+use std::rc::Rc;
 
 use super::cells::Key;
 use super::held::{Agree, Held};
@@ -95,9 +96,9 @@ impl Walk<'_, '_, '_> {
         if self.comes_in_blocks(size) {
             self.to_look_at.set(self.parts_for(size));
             if let Ok(kernel) = self.kernel_over(of, args, lane)
-                && let InBlocks::Computed(raster) = self.texels_in_blocks(&kernel, size)
+                && let InBlocks::Computed(texels) = self.texels_in_blocks(&kernel, size, true)
             {
-                return Ok(raster);
+                return Ok(Raster::new(size, Rc::new(texels)));
             }
         }
         let count = size.texels() as usize;

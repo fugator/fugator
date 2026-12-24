@@ -589,6 +589,9 @@ pub struct Blocks {
     /// How many texels it has at least for each part of the program that the making of its kernel looks at:
     /// that goes through all of a delegate, also what no texel needs.
     pub for_a_part: usize,
+    /// How many rounds a `fold` or an `iterate` outside a raster makes at least, for each lane in which it is
+    /// computed: then its value is that of a kernel, too.
+    pub rounds: usize,
 }
 
 impl Blocks {
@@ -597,6 +600,7 @@ impl Blocks {
         from: usize::MAX,
         threads: 1,
         for_a_part: 0,
+        rounds: usize::MAX,
     };
 }
 
@@ -609,6 +613,7 @@ impl Default for Blocks {
             from: 256,
             threads: *THREADS.get_or_init(threads),
             for_a_part: 1,
+            rounds: 16,
         }
     }
 }
