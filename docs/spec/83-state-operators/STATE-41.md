@@ -70,6 +70,17 @@ Der Typ zeigt einen Pool, aber nicht, wo er liegt. Steckt er in einem anderen We
   (changed? (Some ps)))
 ```
 
+Wo der Typ nicht feststeht oder sich selbst enthält, gibt es nur den Fehler, der das sagt ([[TYPE-01]], [[TYPE-11]]):
+
+```fuga finding=E-TYP-01@1
+(changed? (None))
+```
+
+```fuga finding=E-TYP-15@1
+(defenum Kette (Ende) (Glied Int Kette))
+(changed? (Glied 1 (Ende)))
+```
+
 Bringt erst der Aufruf eines Operators das Bild an eine Typvariable, zeigt der Typ dort nichts, und das Modell hält im Lauf an (Kasten `raster-signatures` in [[67-rasters]]):
 
 ```fuga clean open=raster-signatures size=2x1

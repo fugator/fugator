@@ -42,3 +42,12 @@ Eine dritte Definition bekommt ihn auch, und auch nur einmal, wenn vor ihr zwei 
 (definterface P [t] (z [(x t)] -> Int))
 (defop z [(x Int)] -> Int x)
 ```
+
+Heißt jede anders, ist nichts zu melden:
+
+```fuga clean value=1
+(definterface P [t] (z [(x t)] -> Int))
+(defenum E (A) (B))
+(defop f [] -> Int 1)
+(f)
+```

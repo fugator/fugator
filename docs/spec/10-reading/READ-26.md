@@ -60,20 +60,28 @@ Vor einem `/`, hinter dem nichts steht, beginnt kein Name mit einem Großbuchsta
 
 Ein Zeichen, das das Python des Modells nicht kennt, hält schon beim Lesen an (Kasten `unicode`).
 
+`ʰ` und `ª` sind hochgestellte Zeichen, `ⓐ` und `Ⓐ` eingekreiste, `ⅻ` und `Ⅻ` Zahlen; `ĸ` und `𝐀` sind Buchstaben:
+
+```pycon
+>>> [small(word) for word in ('über', 'ĸ', 'ʰ', 'ª', 'ⓐ', 'ⅻ', 'Ü', '日', '')]
+[True, True, False, False, False, False, False, False, False]
+>>> [capital(word) for word in ('Über', '𝐀', 'Ⓐ', 'Ⅻ', 'ü', '日', '')]
+[True, True, False, False, False, False, False]
+```
+
 ```python
-import unicodedata
+NO_LETTERS = (  # the first and the last of each run of characters that Python calls lower, but Unicode 17 no small letter (Ll)
+    '\u00aa\u00aa \u00ba\u00ba \u0295\u0295 \u02b0\u02e4 \u037a\u037a \u10fc\u10fc \u1d2c\u1d6a \u1d78\u1d78 \u1d9b\u1dbf '
+    '\u2071\u209c \u2c7c\u2c7d \ua69c\ua69d \ua770\ua770 \ua7f2\ua7f4 \ua7f8\ua7f9 \uab5c\uab5f \uab69\uab69 '
+    '\U00010780\U000107ba \U0001e030\U0001e06d').split()
 
 
 def small(word):
-    """Does this name begin with a small letter? U+0295 is none since Unicode 17."""
-    return first_category(word) == 'Ll' and word[0] != '\u0295'
+    """Does this name begin with a small letter? The part of a name before or behind a point or a / may be empty."""
+    first = word[:1]
+    return first.islower() and first.isalpha() and not any(a <= first <= b for a, b in NO_LETTERS)
 
 
 def capital(word):
-    return first_category(word) == 'Lu'
-
-
-def first_category(word):
-    """The category of the first character; the part of a name before or behind a point or a / may be empty."""
-    return word and unicodedata.category(word[0])
+    return word[:1].isupper() and word[:1].isalpha()
 ```
