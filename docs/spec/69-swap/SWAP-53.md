@@ -1,12 +1,12 @@
 ---
 type: rule
-id: SWAP-37
+id: SWAP-53
 title: "Ein hold-when, um das der Swap ein anderes legt"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
 ---
-# SWAP-37 Ein hold-when, um das der Swap ein anderes legt
+# SWAP-53 Ein hold-when, um das der Swap ein anderes legt
 
 > Ein `hold-when` findet beim Swap an seiner Stelle zuerst das unveränderte, Wert-Literale nicht mitgezählt, dann das nächste der Reihe nach; wie viele andere darum stehen, zählt nicht.
 

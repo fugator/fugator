@@ -220,7 +220,7 @@ Lesen zwei `prev` die Zelle und beginnen beide mit demselben Pool, finden sie da
   (= (fold 0.0 ps summe) (fold 0.0 qs summe)))
 ```
 
-Nennen die `prev`, die eine Zelle lesen, verschiedene `:init`, nimmt jedes seines ([[SWAP-36]]).
+Nennen die `prev`, die eine Zelle lesen, verschiedene `:init`, nimmt jedes seines ([[SWAP-52]]).
 
 Kommt ein zweiter Swap, bevor ein `prev` den neuen Platz liest, ändert das nichts, solange `:init` dasselbe bleibt. Hier rechnet der Zweig im dritten Tick nicht; aus einem Platz werden erst zwei und dann drei:
 
@@ -418,7 +418,7 @@ def new_place(cell, side, sources, n, awaited):
 
 
 def begun(original):
-    """A prev that finds new places in a pool takes over what its own start value has there (SWAP-36), filled after the
+    """A prev that finds new places in a pool takes over what its own start value has there (SWAP-52), filled after the
     others."""
     def eval_prev(node, env, run):
         pool = original(node, env, run)

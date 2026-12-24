@@ -223,7 +223,7 @@ def frame(place, p):
 
 ![[SWAP-27]]
 
-![[SWAP-35]]
+![[SWAP-51]]
 
 ![[NR-203]]
 
@@ -263,7 +263,7 @@ def follows(cell, top):
     if not there:
         return None
     if holds(there.node) and HELD in str(name):
-        name = holds(there.node)                         # as many hold-when as stand around it there (SWAP-37)
+        name = holds(there.node)                         # as many hold-when as stand around it there (SWAP-53)
     before = before if last else before + (AT,)          # the body of an element lies behind it
     if there is p.new.element:
         return before[:-1], name
@@ -357,7 +357,7 @@ def bound_value(node, name):
 
 ![[NR-60]]
 
-![[SWAP-37]]
+![[SWAP-53]]
 
 ![[NR-124]]
 
@@ -393,7 +393,7 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[NR-206]]
 
-![[SWAP-36]]
+![[SWAP-52]]
 
 ![[NR-207]]
 

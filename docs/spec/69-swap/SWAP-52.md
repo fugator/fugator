@@ -1,13 +1,13 @@
 ---
 type: rule
-id: SWAP-36
+id: SWAP-52
 title: "Jedes prev füllt neue Plätze aus seinem Startwert"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
 implementation: "`begun` und `new_place` in [[SWAP-32]]"
 ---
-# SWAP-36 Jedes `prev` füllt neue Plätze aus seinem Startwert
+# SWAP-52 Jedes `prev` füllt neue Plätze aus seinem Startwert
 
 > Einen neuen Platz füllt jedes `prev`, das ihn liest, mit dem `:init` in seinem eigenen Startwert.
 
