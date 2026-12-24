@@ -31,7 +31,7 @@ Exakt bekommt `langsam` keinen ([[ISLAND-13]]).
 
 ## Modell
 
-Die Periode einer Island ist die Zeit eines Ticks auf ihrem Takt; `:max-dt` steht dabei nie im Kopf, denn ein geschriebenes hält am Kasten `time-values` ([[ISLAND-12]]).
+Die Periode einer Island ist die Zeit eines Ticks auf ihrem Takt; `limit_of` gibt ihr `:max-dt` ([[ISLAND-40]]).
 
 ```python
 @rule('ISLAND-31')
@@ -39,7 +39,8 @@ def period_beyond_max_dt(facts):
     for node in facts.notes.get('islands', []):
         head = island_head(node)
         clock = clock_of(head)
-        if not is_exact(head) and SECOND * clock.step > MAX_DT * clock.rate:
-            yield Finding('W-HINWEIS-09', node.line, f'die Island {head.name.text} hat eine Periode über 100 ms; '
-                                                       'außerhalb von :exact ist tick-dt dort höchstens 100 ms')
+        if not is_exact(head) and SECOND * clock.step > limit_of(head) * clock.rate:
+            most = f':max-dt {text_of(head.get(":max-dt"))} (Sekunden)' if head.get(':max-dt') else '100 ms'
+            yield Finding('W-HINWEIS-09', node.line, f'die Island {head.name.text} hat eine Periode über {most}; '
+                                                       f'außerhalb von :exact ist tick-dt dort höchstens so lang')
 ```

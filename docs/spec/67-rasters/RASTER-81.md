@@ -64,9 +64,9 @@ Steht im Raster ein Fehler, so ist die Komponente, die es gibt, kein zweiter:
 ## Modell
 
 ```python
-def field_of_raster(value, name):
+def field_of_raster(value, name, run):
     """The raster of this field of each texel, of a record too (RASTER-08)."""
-    return raster(value.size, [field_of(texel, name) for texel in value.texels]) if isinstance(value, Raster) else None
+    return raster(value.size, [field_of(texel, name, run) for texel in value.texels]) if isinstance(value, Raster) else None
 
 
 FIELDS.append(field_of_raster)

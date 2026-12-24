@@ -43,13 +43,11 @@ Steht der `:default` ohne Punkt und stehen die Grenzen mit Punkt, ist der `:defa
 
 ```python
 def type_controls(t):
-    """The bounds of :range have the type of the :default (SRC-10); :slew is a Float (SRC-14)."""
+    """Each declaration has its types: the :default and the bounds of :range (declared_type in SRC-25), and :slew, a
+    Float (SRC-14)."""
     for node in t.facts.notes.get('controls', []):
-        default, bounds, slew = (option(read_parts(node, 1)[1], word) for word in OPTIONS[:3])
-        if default is not None:
-            typ = type_of(default, t)
-            for b in bounds_of(bounds):
-                t.expect(typ, type_of(b, t), b, 'eine Grenze von :range')
+        declared_type(node, t)
+        slew = option(read_parts(node, 1)[1], ':slew')
         if slew is not None:
             t.expect(FLOAT, type_of(slew, t), slew, ':slew')
 

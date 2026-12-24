@@ -77,3 +77,18 @@ Ein Parameter verdeckt ihn im Körper ([[DEFOP-13]]):
 ```
 
 Heißt ein `defop` so, meint der Name den `defop` ([[DEFOP-08]]). Was eine Umschreibung selbst einsetzt, verdeckt keine Bindung ([[REWRITE-01]]).
+
+Auch `derive`: Mit einem `defop` dieses Namens ist `(derive 3)` ein Aufruf und gehört zu `main`, ohne ihn eine Definition ([[TICK-03]]):
+
+```fuga clean value=3
+(defop derive [(x Int)] -> Int x)
+(derive 3)
+```
+
+Steht danach noch ein Ausdruck, fehlt dem Aufruf wie jedem anderen vor dem letzten der Typ `Unit` ([[LET-12]]):
+
+```fuga finding=E-TYP-08@2
+(defop derive [(x Int)] -> Int x)
+(derive 3)
+1
+```

@@ -6,7 +6,7 @@ use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
-use crate::part::LIBRARY;
+use crate::part::{FAULT, LIBRARY};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Role, Scoped, Target};
 
@@ -150,12 +150,17 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        self.types.has_sides(self.typ(value))
+        let makes = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
                     Role::Generate { .. } | Role::Fill { .. }
-                ))
+                ));
+        // The model reports at a chain what it does not at the calls that the chain stands for (DEFOP-31).
+        if makes && self.tree.is_a_chain(value) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        makes
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).
@@ -167,11 +172,21 @@ impl Checker<'_, '_> {
     }
 
     /// `(texel r place)` and `(sample r place)` give a texel as a value on the GPU (RASTER-83).
-    pub(super) fn texel(&mut self, id: usize, raster: usize, place: usize, filter: Filter) -> Type {
+    pub(super) fn texel(
+        &mut self,
+        id: usize,
+        raster: usize,
+        place: usize,
+        filter: Option<Filter>,
+    ) -> Type {
         let texel = self.types.left(self.line(id), Left::Waits);
-        let of_int = filter == Filter::None;
+        let of_int = filter == Some(Filter::None);
         let wanted = self.by_raster(ByRaster::ReadAt { of_int }, raster, id);
         self.expect(wanted, self.typ(place), place, MISFIT);
+        let rest = self.args(id).iter();
+        let rest = rest.filter(|&&arg| arg != raster && arg != place);
+        let rest: Vec<Type> = rest.map(|&arg| self.typ(arg)).collect();
+        self.give_up(&rest);
         let got = self.typ(raster);
         self.soon(Later::TexelOf {
             got,

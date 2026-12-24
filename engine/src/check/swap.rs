@@ -22,6 +22,8 @@ pub(crate) struct Written {
     pub(crate) variable: bool,
     /// It holds a value on the GPU that is no pool.
     pub(crate) raster: bool,
+    /// It is deeper or larger than what the engine writes, and so only its beginning stands here.
+    pub(crate) is_cut: bool,
     parts: usize,
 }
 
@@ -120,7 +122,7 @@ impl Checker<'_, '_> {
                 on_the_gpu.insert(node, self.types.written(of));
             }
             let mut written = Written::default();
-            if self.write(of, 0, &mut written).is_some() {
+            if self.write(of, 0, &mut written).is_some() || written.is_cut {
                 out.insert(node, written);
             }
         }
@@ -129,6 +131,7 @@ impl Checker<'_, '_> {
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {
         if deep > DEEPEST || out.parts > LARGEST {
+            out.is_cut = true;
             return None;
         }
         let kind = match self.types.name(of)? {

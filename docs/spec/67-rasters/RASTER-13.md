@@ -5,15 +5,15 @@ title: "Die erste Zeile liegt oben"
 status: decided
 decisions:
   - "[[ADR-0058]]"
-implementation: "Ausgänge kennt das Modell nicht (Kasten outputs in [[62-effects]])."
+implementation: "kein eigener Code: Das Modell gibt das Raster mit seiner ersten Zeile zuerst aus; wo der Bildschirm oben hat, sieht es nicht"
 ---
 # RASTER-13 Die erste Zeile liegt oben
 
 > Die Zeile eines Rasters mit `p.px.y` gleich 0 liegt an einem Ausgang oben.
 
-Satz N35 zu F5, Karte 5 ([[ADR-0058]]). Ein Bild, dessen erste Zeile hell ist, mit `output` auf einen Bildschirm: Die helle Zeile ist oben. Das gilt auch für `draw`, wenn es später kommt (Karte 6). Das Modell hält an `output`:
+Satz N35 zu F5, Karte 5 ([[ADR-0058]]). Ein Bild, dessen erste Zeile hell ist, mit `output` auf einen Bildschirm: Die helle Zeile ist oben. Das gilt auch für `draw`, wenn es später kommt (Karte 6). Im Modell steht die erste Zeile zuerst:
 
-```fuga clean open=outputs size=1x2
+```fuga clean value=() effects=1x2[1.0|0.0]->main size=1x2
 (output main (generate (rel 1.0) (fn [p] (if (< p.px.y 1) 1.0 0.0))))
 ```
 

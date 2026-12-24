@@ -3,11 +3,13 @@
 //! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
-use super::{Given, Role, Says, Walk};
+use super::{Given, Role, Says, Walk, rates};
 use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
-use crate::reading::{Edge, Filter, Reading};
+use crate::part;
+use crate::read::{Bracket, Item};
+use crate::reading::{Edge, Filter};
 
 /// The box of the model for options that no text names.
 pub(crate) const SIGNATURES: &str = "raster-signatures";
@@ -47,11 +49,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             ("generate", &[size, delegate]) => Role::Generate { size, delegate },
             ("fill", &[size, value]) => Role::Fill { size, value },
             ("select", &[condition, then, otherwise]) => Role::Select([condition, then, otherwise]),
-            ("texel" | "sample", &[raster, place]) => Role::Texel {
-                raster,
-                place,
-                how: self.reading(head, &options),
-            },
+            ("texel" | "sample", &[raster, place]) => {
+                let (edge, filter) = self.reading(head, &options);
+                Role::Texel {
+                    raster,
+                    place,
+                    edge,
+                    filter,
+                }
+            }
             _ => return self.called_wrong(node, given, Given::Hole, false, context),
         };
         self.out.roles[node] = role;
@@ -61,34 +67,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, &walked, context);
     }
 
-    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes. At another one
-    /// the model stops.
-    fn reading(&mut self, head: &str, options: &[(usize, usize)]) -> Reading {
-        let mut how = Reading {
-            edge: Edge::Clamp,
-            filter: match head {
-                "sample" => Filter::Linear,
-                _ => Filter::None,
-            },
+    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for one
+    /// that no text names ([`SIGNATURES`]).
+    fn reading(&self, head: &str, options: &[(usize, usize)]) -> (Option<Edge>, Option<Filter>) {
+        let written = |word: &str| {
+            let option = options.iter().find(|of| self.leaf(of.0) == Some(word));
+            option.map(|&(_, value)| self.leaf(value).unwrap_or_default())
         };
-        for &(word, value) in options {
-            let written = self.leaf(value);
-            let is_known = match self.leaf(word) {
-                Some(":edge") => {
-                    let edge = written.and_then(Edge::of);
-                    how.edge = edge.unwrap_or(how.edge);
-                    edge.is_some()
-                }
-                _ => {
-                    how.filter = Filter::Nearest;
-                    written == Some(":nearest")
-                }
-            };
-            if !is_known {
-                self.open(SIGNATURES);
-            }
-        }
-        how
+        let edge = written(":edge").map_or(Some(Edge::Clamp), Edge::of);
+        let filter = match (head, written(":filter")) {
+            ("sample", None) => Some(Filter::Linear),
+            ("sample", Some(word)) => (word == ":nearest").then_some(Filter::Nearest),
+            _ => Some(Filter::None),
+        };
+        (edge, filter)
     }
 
     /// What the whole program says about its rasters, once the walk has seen it.
@@ -116,7 +108,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                     kind,
                     Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber
                 ),
-                None => self.tree.call_of(size).is_none(),
+                None => {
+                    let bracket = &self.tree.nodes()[size].item;
+                    !matches!(
+                        bracket,
+                        Item::Seq {
+                            bracket: Bracket::Round,
+                            ..
+                        }
+                    )
+                }
             };
             match self.tree.head(of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),
@@ -137,6 +138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // An output gives `main` the size of its device (RASTER-16).
             Size::Unknown => !self.has_an_output(),
         };
+        self.misread_as_a_drawing(is_without);
         if !is_without {
             return;
         }
@@ -159,6 +161,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         let elsewhere = self.out.in_other_islands(self.tree);
         each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
         self.found_at_each("E-GROESSE-02", &each);
+    }
+
+    /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
+    /// it reports at a target: that it has no size, or what is wrong with its options.
+    fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
+        let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
+        let each = rates::misread(self.tree, &self.out, is_word);
+        let has_options = |&id: &usize| {
+            let parts = self.tree.children(id).iter();
+            parts.skip(1).any(|&part| self.keyword(part).is_some())
+        };
+        if is_without_a_size && !each.is_empty() || each.iter().any(has_options) {
+            self.unstated(part::FAULT);
+        }
     }
 
     /// The same finding at each of these forms, also where two begin in one line.

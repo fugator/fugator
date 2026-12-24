@@ -4,8 +4,8 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::part::LIBRARY;
-use crate::scope::{Declared, Dimensions, Equality, Parts};
+use crate::part::{FAULT, LIBRARY};
+use crate::scope::{Declared, Dimensions, Equality, Parts, Role};
 use std::rc::Rc;
 
 impl Checker<'_, '_> {
@@ -85,16 +85,26 @@ impl Checker<'_, '_> {
     /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
     /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
-        if let Some(Name::Rigid(variable)) = self.types.name(of) {
-            if !self.scoped.variables[variable].needs.contains(&interface) {
-                self.lacks_an_interface(variable);
-            }
+        let variable = match self.types.name(of) {
+            Some(Name::Rigid(variable)) => Some(variable),
+            _ => None,
+        };
+        let has_it = match variable {
+            Some(variable) => self.scoped.variables[variable].needs.contains(&interface),
+            None => self.has_an_instance(interface, of),
+        };
+        if has_it {
             return;
         }
-        if self.types.is_any(of) {
+        // The bare name of a method needs it too (IFACE-10), but the model has no finding there.
+        if let Role::Bare { defop, .. } = self.scoped.roles[node]
+            && self.scoped.defops[defop].method.is_some()
+        {
+            self.unstated.get_or_insert(FAULT);
             return;
         }
-        if self.has_an_instance(interface, of) {
+        if let Some(variable) = variable {
+            self.lacks_an_interface(variable);
             return;
         }
         match self.types.texel_of(of) {
@@ -105,6 +115,9 @@ impl Checker<'_, '_> {
             }),
             Some(texel) if !self.types.has_sides(of) && self.has_an_instance(interface, texel) => {
                 self.sides.push((node, "E-TYP-12"));
+                if self.types.is_any(texel) {
+                    self.holes_there.insert(node);
+                }
             }
             _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
@@ -115,12 +128,19 @@ impl Checker<'_, '_> {
     fn has_an_instance(&self, interface: usize, of: Type) -> bool {
         let interface = &self.scoped.interfaces[interface];
         let is_there = |of: &Declared| interface.instances.contains_key(of);
-        self.types.is_any(of)
-            || self.types.written(of).is_some_and(|of| {
-                let maybe = self
-                    .scoped
-                    .is_maybe_given(&interface.name, &self.scoped.written(&of));
-                maybe || is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
+        let of = match self.types.is_any(of) {
+            true => return true,
+            false => self.types.written(of),
+        };
+        let written = of.as_ref().map(|of| self.scoped.written(of));
+        let is_maybe_given = |written: Option<&str>| {
+            let interface = &interface.name;
+            self.scoped
+                .is_maybe_given(interface, written.unwrap_or(interface))
+        };
+        is_maybe_given(written.as_deref())
+            || of.is_some_and(|of| {
+                is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
             })
     }
 

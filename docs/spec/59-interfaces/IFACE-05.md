@@ -19,9 +19,9 @@ Aus P2 ([[ADR-0036]]), unter der Überschrift "Eine Instanz je Interface und Typ
 (instance Groesse Float (groesse [x] (* x 2.0)))
 ```
 
-`derive` neben einer Instanz für denselben Typ ist ebenso ein Fehler. `Lerp` gehört aber der Bibliothek, und was `derive` für `Lerp` schreibt, sagt sie ([[IFACE-07]]); dort hält das Modell an:
+`derive` neben einer Instanz für denselben Typ ist ebenso ein Fehler, auch für ein Interface der Bibliothek ([[IFACE-32]]):
 
-```fuga clean open=library
+```fuga finding=E-TYP-14@3
 (defrecord Look (hell Float))
 (derive Lerp Look)
 (instance Lerp Look

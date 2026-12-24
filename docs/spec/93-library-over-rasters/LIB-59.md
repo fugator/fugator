@@ -211,7 +211,7 @@ OVER_RASTERS = ('and', 'or', '>', '<=', '>=', 'not=', 'min', 'max', 'clamp', 'ab
                 'length', 'distance', 'normalize', 'over', 'hash', 'hash-float', 'random', 'random2', 'random3', 'sin', 'cos',
                 'tan', 'asin', 'acos', 'atan', 'atan2', 'exp', 'log', 'pow', 'unit-circle', 'angle-of', 'rotate',
                 'limit-length', 'smoothstep', 'step', 'noise2', 'noise3', 'fbm', 'fade', 'shift-hue', 'luma', 'gradient-map',
-                'cross', 'turn', 'pose', 'place', 'compose', 'invert')
+                'cross', 'turn', 'pose', 'place', 'compose', 'invert', 'ease-in', 'ease-out', 'ease-in-out')
 
 
 def values_in(node):

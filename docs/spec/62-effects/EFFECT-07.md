@@ -21,9 +21,9 @@ Aus F4, Antwort A ([[ADR-0041]]), als Satz N4. Dass ein Operator senden kann, se
 (warne "x")
 ```
 
-`gehe` sendet an eine Deklaration, die Nachrichten annimmt, das Gerät `qlab` aus 34-protokolle. Deklarationen kennt das Modell nicht und hält an `OscOut` an wie an jedem Kopf, den es nicht kennt (Kasten `library` in [[20-expressions]]):
+`gehe` sendet an eine Deklaration, die Nachrichten annimmt, das Gerät `qlab` aus 34-protokolle. Die Nachricht geht an `qlab` ([[DEVICE-90]]):
 
-```fuga clean open=library
+```fuga clean value=() effects=/cue/go[3.0]->qlab
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (defop gehe [(cue Float)] -> Unit
   (send (osc "/cue/go" cue) -> qlab))

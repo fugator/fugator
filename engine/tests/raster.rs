@@ -255,13 +255,14 @@ fn a_raster_is_as_wrong_behind_a_name() {
             }
         }
     }
-    // On a circle nothing says that the name is a raster (TYPE-30).
+    // On a circle nothing says that the name is a raster (TYPE-30): it has the finding of any other circle.
+    let circle = errors("(let [r (+ r 1)] r)", Size::Of(2, 1));
     for on_a_circle in [
         "(generate (rel 1.0) (fn [p] (if r 1 2)))",
         "(generate (rel r) (fn [p] true))",
     ] {
-        let circle = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
-        assert_eq!(circle, [("E-KAUSAL-01".to_string(), 1)], "{on_a_circle}");
+        let found = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
+        assert_eq!(found, circle, "{on_a_circle}");
     }
 }
 
