@@ -49,6 +49,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod blocks;
 mod branch;
 mod cells;
 mod collections;
@@ -91,7 +92,7 @@ mod trace;
 mod triangles;
 mod vertex;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
@@ -211,13 +212,18 @@ struct Walk<'t, 'a, 'r> {
     acts: Vec<Act>,
     /// How much is in the values of the effects, written out.
     sent: usize,
-    /// Whether it has computed an `(entered?)` or a function value.
-    asked: bool,
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
     /// How many steps the texels that a device computes make at most.
     on_the_device: u64,
+    /// How many more the CPU may make for those that it computes in blocks.
+    in_blocks: u64,
+    /// How many parts of the program the making of the next kernel may look at.
+    to_look_at: Cell<usize>,
+    /// The calls and the `generate` whose texels had no kernel in this tick, or none that was worth it, each
+    /// with how many texels it had.
+    without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
     texels: usize,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
@@ -278,10 +284,12 @@ pub(crate) fn tick(
         read: BTreeMap::new(),
         acts: Vec::new(),
         sent: 0,
-        asked: false,
         steps: 0,
         elements: 0,
         on_the_device: 0,
+        in_blocks: blocks::MOST_STEPS,
+        to_look_at: Cell::new(usize::MAX),
+        without_a_kernel: BTreeMap::new(),
         texels: 0,
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
@@ -412,7 +420,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Body { body, .. } => (instance, *body.last()?),
             Role::Call { .. } if !self.generated.contains_key(&at) => {
-                self.result_of(self.called[&at])
+                let result = self.result_of(self.called[&at]);
+                // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
+                if self.is_on_the_gpu(result) && !self.is_on_the_gpu(at) {
+                    return None;
+                }
+                result
             }
             _ => return None,
         };
@@ -674,9 +687,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(true))?;
                 column
             }
-            Role::Pulse(n) => self.compute_pulse(at, *n, active),
+            Role::Pulse { every, first } => self.compute_pulse(at, *every, *first, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(at, *branch, *reader, active)?
+                self.compute_entered(at.0, *branch, *reader, active)
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -767,7 +780,6 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
         self.cells.ran = true;
-        self.cells.asked |= self.asked;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

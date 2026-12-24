@@ -154,7 +154,7 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
 /// swap that brings another one stops the engine or goes on, as it does without a device.
 #[test]
 fn a_start_value_is_known_after_a_kernel() {
-    let mut stops = 0;
+    let mut changes = 0;
     for (port, reader) in [
         (["1", "1"], ["(port i n :init 1)", "(port i n :init 2)"]),
         (["1", "1"], ["(port i n)", "(port i n :init 1)"]),
@@ -181,9 +181,12 @@ fn a_start_value_is_known_after_a_kernel() {
         let with = run_on(&program, &recording, &mut device);
         assert!(!device.kernels.is_empty(), "{text}");
         assert_eq!(shown(&with), shown(&without), "{text}");
-        stops += usize::from(matches!(with, Outcome::Stop { .. }));
+        changes += usize::from(match &with {
+            Outcome::Values { ticks, .. } => ticks[1] != ticks[2],
+            _ => true,
+        });
     }
-    assert!(stops > 0, "some of the start values change");
+    assert!(changes > 0, "some of the start values change");
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
@@ -221,6 +224,25 @@ fn what_no_texel_needs_is_not_read() {
         );
         let of_all = outcome(true);
         assert!(matches!(of_all, Outcome::Stop { .. }), "{body}: {of_all:?}");
+    }
+}
+
+/// A call computes every argument, also one that its `defop` does not read: what stops the engine
+/// there stops it too where a vector is computed of what the call gives.
+#[test]
+fn what_a_vector_comes_of_counts() {
+    let defined = "(defop f [(x Float)] -> Vec2 (vec2 1.0 2.0))";
+    for body in ["(- V)", "(+ V 1.0)", "(* (vec2 p.uvw.x 0.5) V)", "(/ V V)"] {
+        for (by, stops) in [("0.0", true), ("p.uvw.x", false)] {
+            let body = body.replace("V", &format!("(f (/ 1.0 {by}))"));
+            let text = format!("{defined} (generate (vox 2 1 1) (fn [p] (let [v {body}] v.x)))");
+            let (program, recording) = (Program::new(&text), Recording::ticks(1));
+            let mut device = StepByStep::default();
+            let with = run_on(&program, &recording, &mut device);
+            assert!(!device.kernels.is_empty(), "{text}");
+            assert_eq!(shown(&with), shown(&run(&program, &recording)), "{text}");
+            assert_eq!(matches!(with, Outcome::Stop { .. }), stops, "{text}");
+        }
     }
 }
 

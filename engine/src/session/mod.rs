@@ -21,8 +21,8 @@ use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
-use crate::island::Clock;
-use crate::kernel::Device;
+use crate::island::{Clock, MAX_DT};
+use crate::kernel::By;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
@@ -63,6 +63,8 @@ struct Running {
     clock: Clock,
     samples: bool,
     exact: bool,
+    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
+    longest: Option<i128>,
     /// What a tick computes: the inputs, then the expressions.
     roots: Vec<usize>,
     /// How many ticks have begun.
@@ -109,7 +111,7 @@ pub(crate) fn run(
     stages: &[Stage],
     recording: &Recording,
     script: Vec<Happens>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Result<(), &'static str> {
     let mut version = &versions[0];
@@ -140,7 +142,7 @@ pub(crate) fn run(
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(version, now, &mut ticks, device.as_deref_mut())?;
+            session.compute(version, now, &mut ticks, by.again())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget(None);
@@ -175,6 +177,7 @@ impl Session {
             clock: Clock::DISPLAY,
             samples: false,
             exact: false,
+            longest: Some(MAX_DT),
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
             first: None,
@@ -190,6 +193,7 @@ impl Session {
                 clock: island.clock,
                 samples: island.samples,
                 exact: island.exact,
+                longest: island.longest(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
                 first: None,
@@ -236,7 +240,7 @@ impl Session {
         version: &Version<'_>,
         now: i128,
         ticks: &mut Vec<Tick>,
-        mut device: Option<&mut (dyn Device + 'static)>,
+        mut by: By<'_>,
     ) -> Result<(), &'static str> {
         let Session {
             number,
@@ -250,7 +254,7 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
+                let tick = turn(version, *number, island, post, by.again())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -307,7 +311,7 @@ fn turn(
     run: u32,
     island: &mut Running,
     post: &mut Post,
-    device: Option<&mut (dyn Device + 'static)>,
+    by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -325,10 +329,10 @@ fn turn(
         run,
         clock: island.clock,
         samples: island.samples,
-        exact: island.exact,
+        longest: island.longest,
         elements: &checked.elements,
         post,
-        device,
+        by,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;

@@ -5,7 +5,7 @@
 use super::types::{ANY, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::scope::{Declared, Parts, Role};
+use crate::scope::{Common, Declared, Parts, Role};
 
 /// The reason to stop where a value may fit no branch (box `holes` of `20-expressions`).
 const HOLES: &str = "holes";
@@ -166,7 +166,7 @@ impl Checker<'_, '_> {
         };
         self.lifts.insert(id); // over rasters it mixes texel by texel (FADE-52)
         self.soon(Later::Needs {
-            interface: self.scoped.lerp,
+            interface: self.scoped.common(Common::Lerp),
             of: result,
             node: id,
         });

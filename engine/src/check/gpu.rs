@@ -3,16 +3,19 @@
 //! are says [`super::places`], what is wrong with the rasters themselves [`super::sizes`].
 
 use std::cell::OnceCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 use super::following::{FLOW, Following, makes_a_seq};
-use super::types::{ID, Name, STRING, Shape, Type};
-use super::{BOOL, Checker, INT, MISFIT};
+use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type};
+use super::{BOOL, Checker, INT, MISFIT, Met};
 use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most};
+
+/// Whether a cell in a GPU body may hold a time, is an open question.
+const TIME_IN_A_CELL: &str = "NR-125";
 
 /// The heads of the forms with a condition, or with a value that says which branch computes (GPU-30).
 const CONDITIONS: [&str; 6] = ["if", "when", "every-when", "reset-when", "match", "is"];
@@ -44,6 +47,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if scoped.has_a_bracket_like_a_form(self.tree) {
             self.unstated.get_or_insert(FAULT);
         }
+        self.times_there();
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
@@ -57,12 +61,25 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.geometry_there(&typed);
         self.lists_there(&typed, following);
         self.state_there(following);
-        let is_a_string = |&&id: &&usize| self.types.now(self.typ(id)) == STRING;
-        let strings: Vec<usize> = typed.iter().filter(is_a_string).copied().collect();
-        self.found_at("E-GPU-04", &strings);
-        self.ids_there(&typed);
+        self.values_there("E-GPU-04", STRING, &typed);
+        self.values_there("E-GPU-17", ID, &typed);
         self.rasters_there();
         self.lists_as_texels(following);
+    }
+
+    /// Where the cell of a `prev` in a GPU body holds a time.
+    fn times_there(&mut self) {
+        let cells = self.scoped.roles.iter().enumerate();
+        let cells: Vec<usize> = cells
+            .filter(|(_, role)| {
+                matches!(role, Role::Prev { start: Some(start), .. }
+                    if matches!(self.types.now(self.typ(*start)), SHOW_TIME | DURATION))
+            })
+            .map(|(id, _)| id)
+            .collect();
+        if !self.lines_on_the_gpu(&cells).is_empty() {
+            self.leave_open(TIME_IN_A_CELL);
+        }
     }
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
@@ -124,7 +141,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             };
             let of = self.typ(delegate);
-            if !self.types.is_function(of) {
+            // One in a line is enough (TYPE-21).
+            if !self.types.is_function(of) || self.found.contains(&(self.line(id), MISFIT)) {
                 continue;
             }
             let gives = *self
@@ -179,7 +197,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         match self.loose_lines(&loose, of, node) {
             Some(lines) => !lines.is_empty(),
             None => {
-                self.leave_open(FLOW);
+                // There the model stops as a whole and does not say what else it found (FIND-02).
+                self.unstated.get_or_insert(FLOW);
                 true
             }
         }
@@ -414,31 +433,52 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// E-GPU-17 at an `Id`, and at a value with one in it that `=` compares (ID-08).
-    fn ids_there(&mut self, typed: &[usize]) {
-        let roles = self.scoped.roles.iter().enumerate();
-        let compares = |&(id, role): &(usize, &Role)| {
-            let is_a_call = matches!(role, Role::Operator(_) | Role::Miscalled { .. });
-            is_a_call && self.tree.head(id) == Some("=")
-        };
-        let compared = roles.filter(compares).flat_map(|(id, _)| self.args(id));
-        let compared: BTreeSet<usize> = compared.copied().collect();
-        let mut found = Vec::new();
-        for &id in typed {
-            let of = self.typ(id);
-            if self.types.now(of) == ID || compared.contains(&id) && self.holds_an_id(of) {
-                found.push(id);
+    /// A finding where a GPU body has a value of this type: as the value of an expression, or inside what it
+    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07).
+    fn values_there(&mut self, code: &'static str, wanted: Type, typed: &[usize]) {
+        let is_one = |checker: &Self, id: usize| checker.types.now(checker.typ(id)) == wanted;
+        let mut found: Vec<usize> = typed.to_vec();
+        found.retain(|&id| is_one(self, id));
+        let mut unsure = Vec::new();
+        for met in self.interfaces_met.clone() {
+            let Met { node, of, .. } = met;
+            let stands_beside = || {
+                let mut items = self.tree.children(node).iter();
+                items.any(|&item| self.of[item].is_some() && is_one(self, item))
+            };
+            let is_wanted = self.types.now(of) == wanted;
+            if is_wanted && !stands_beside() || !is_wanted && self.carries(of, wanted) {
+                match met.is_unsure {
+                    true => unsure.push(node),
+                    false => found.push(node),
+                }
             }
         }
-        self.found_at("E-GPU-17", &found);
+        unsure.sort_unstable();
+        if !self.lines_on_the_gpu(&unsure).is_empty() {
+            self.unstated.get_or_insert(FAULT);
+        }
+        found.sort_unstable();
+        self.found_at(code, &found);
     }
 
-    fn holds_an_id(&mut self, of: Type) -> bool {
-        let mut of = of;
-        while let Some(Name::List | Name::Pool | Name::Events) = self.types.name(of) {
-            of = self.types.args(of)[0];
+    /// Whether a value of this type has one of the other in a field, in a payload or in a collection.
+    fn carries(&mut self, of: Type, wanted: Type) -> bool {
+        let (mut todo, mut met) = (vec![of], HashSet::new());
+        while let Some(of) = todo.pop() {
+            let held = match self.types.name(of) {
+                Some(Name::List | Name::Pool | Name::Events) => self.types.args(of).to_vec(),
+                Some(Name::Defined(number)) if met.insert(number) => {
+                    self.parts_of(of).unwrap_or_default()
+                }
+                _ => continue,
+            };
+            if held.iter().any(|&of| self.types.now(of) == wanted) {
+                return true;
+            }
+            todo.extend(held);
         }
-        self.holds(of, true, |checker, of| checker.types.now(of) == ID)
+        false
     }
 
     /// E-GPU-08 at a pool on the GPU whose elements have an `Id` in a field (GPU-33). No `fold` goes over such a

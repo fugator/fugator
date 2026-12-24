@@ -10,6 +10,7 @@
 
 use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
+use crate::module;
 use crate::part;
 use crate::read::Tree;
 
@@ -110,7 +111,10 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            _ => self.unknown_name(node, head),
+            _ => match part::of_declaration(head) {
+                Some(part) => self.is_lacking(node, part),
+                None => self.unknown_name(node, head),
+            },
         }
     }
 }
@@ -119,6 +123,5 @@ impl Walk<'_, '_> {
 /// its head is a name with a capital letter first. That of a chain is `|>`, whatever it is written
 /// out as (DEFOP-31).
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
-    let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
-    head.is_some_and(|head| head.starts_with(char::is_uppercase))
+    module::is_a_declaration(tree, top)
 }

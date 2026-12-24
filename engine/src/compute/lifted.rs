@@ -9,7 +9,7 @@ use std::ops::Range;
 use super::cells::Key;
 use super::held::Held;
 use super::kernel::Builder;
-use super::raster::AT_ONCE;
+use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, operators, reading};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
@@ -85,9 +85,17 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Raster, &'static str> {
         let size = self.common_size(args.iter().copied(), lane)?;
         self.count(size)?;
-        if self.turn.device.is_some() {
+        if self.turn.by.is_a_device() {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
+        }
+        if self.comes_in_blocks(size) {
+            self.to_look_at.set(self.parts_for(size));
+            if let Ok(kernel) = self.kernel_over(of, args, lane)
+                && let InBlocks::Computed(raster) = self.counted_in_blocks(&kernel, size)?
+            {
+                return Ok(raster);
+            }
         }
         let count = size.texels() as usize;
         let mut parts = Vec::new();

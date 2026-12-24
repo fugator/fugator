@@ -19,7 +19,7 @@ use crate::column::{Column, Data};
 use crate::compute::{self, Side};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
-use crate::kernel::Device;
+use crate::kernel::{Blocks, By};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Scoped};
@@ -205,10 +205,11 @@ impl Outside {
         self.outputs.push(output);
     }
 
-    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01).
+    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01). An island that is
+    /// not written as one leaves its name to a declaration that has it too (PORT-51).
     pub(crate) fn knows(&self, source: &str) -> bool {
-        let island = matches!(source, "main" | "show") || self.written.contains(source);
-        island || self.sources.is_device(source)
+        let is_left = !self.declared.contains(source) && self.written.contains(source);
+        self.has_outputs(source) || is_left
     }
 
     /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02).
@@ -579,13 +580,12 @@ pub(crate) struct Turn<'r> {
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
-    /// It has `:replicate :exact` (ISLAND-28).
-    pub(crate) exact: bool,
+    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
+    pub(crate) longest: Option<i128>,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
-    /// What computes the texels of rasters, where the CPU does not.
-    pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
+    pub(crate) by: By<'r>,
 }
 
 impl<'r> Turn<'r> {
@@ -599,10 +599,10 @@ impl<'r> Turn<'r> {
             run: 0,
             clock: Clock::SHOW,
             samples: false,
-            exact: false,
+            longest: None,
             elements: &[],
             post,
-            device: None,
+            by: By::Cpu(Blocks::NONE),
         }
     }
 }
@@ -610,7 +610,7 @@ impl<'r> Turn<'r> {
 impl Turn<'_> {
     /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
     pub(crate) fn tick_dt(&self) -> i128 {
-        self.clock.tick_dt(self.k, self.exact)
+        self.clock.tick_dt(self.k, self.longest)
     }
 
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).

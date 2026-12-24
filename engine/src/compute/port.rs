@@ -162,7 +162,7 @@ impl Builder<'_, '_, '_, '_> {
             mark,
             always: false,
         });
-        self.with(held, [mark])
+        self.with_its_mark(&held, mark)
     }
 
     /// A start value that stands at the reader. One that all texels have alike comes from outside, as what a
@@ -178,7 +178,7 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The start value that stands at the port, or [`What::Unknown`] where it must be computed before.
+    /// The start value that stands at the port, or what stands for it.
     fn start_at_the_port(&mut self, read: &Read, node: usize) -> Result<Held, &'static str> {
         let walk = self.walk;
         let start = read.start(walk.scoped, TOP);
@@ -186,11 +186,11 @@ impl Builder<'_, '_, '_, '_> {
             Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
             None => {
                 let active = vec![true];
-                self.needs.push(Task {
+                let task = Task {
                     at: start,
                     active: active.into(),
-                });
-                Ok(What::Unknown.into())
+                };
+                self.not_there(task, self.type_of(node))
             }
         }
     }
