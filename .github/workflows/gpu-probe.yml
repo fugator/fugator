@@ -1,4 +1,4 @@
-# Scratch, never to be merged: the tests of the GPU on Windows, with and without the correction of the sign.
+# Scratch, never to be merged: the tests of the GPU and random programs on Windows, for #517.
 name: gpu-probe
 on:
   push:
@@ -13,32 +13,29 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        what: [without, with]
+        what: [tests, loops, pools, numbers]
     name: ${{ matrix.what }}
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     env:
       PYTHONUTF8: '1'
     steps:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 83129ae5adc8193e0c8f912d59ddc987256de0bf
+          ref: f3b96604617d7c71639352608ff84ff127d1121c
           path: branch
-          fetch-depth: 2
       - uses: actions/setup-python@v7
         with:
           python-version: '3.13'
       - run: cd branch/engine && rustup toolchain install
-      - if: matrix.what == 'without'
-        run: |
-          cd branch && git checkout HEAD~1 -- engine/gpu/src/wgsl.rs
-          cd engine/gpu && cargo test --release --locked --test rasters a_number_without
-      - if: matrix.what == 'with'
+      - if: matrix.what == 'tests'
+        run: cd branch/engine/gpu && cargo test --release --locked --no-fail-fast
+      - if: matrix.what != 'tests'
         run: |
           cd branch/engine/gpu && cargo build --release --locked --bins
           bad=0
           c=../target/gpu/release/compare.exe
-          for seed in 31 32 33 34; do python ../../../probe/hunt.py $c ../../../probe/genz.py $seed 2500 || bad=1; done
-          cargo test --release --locked --no-fail-fast || bad=1
+          case ${{ matrix.what }} in loops) g=gen30;; pools) g=gen31;; numbers) g=genz;; esac
+          for seed in 51 52 53 54; do python ../../../probe/hunt.py $c ../../../probe/$g.py $seed 500 || bad=1; done
           exit $bad

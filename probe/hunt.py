@@ -8,7 +8,7 @@ begun = time.time()
 def run(texts):
     with tempfile.NamedTemporaryFile('w', suffix='.jsonl', delete=False, encoding='utf-8') as f:
         for t in texts:
-            f.write(json.dumps(['h', 'x', t, 2, [3, 2], ['values', [], [], []]]) + '\n')
+            f.write((t if t.startswith('["h"') else json.dumps(['h', 'x', t, 2, [3, 2], ['values', [], [], []]])) + '\n')
     done = subprocess.run([compare, f.name], capture_output=True, text=True, encoding='utf-8', errors='replace', timeout=600)
     os.unlink(f.name)
     return done.returncode, done.stdout + done.stderr
@@ -50,7 +50,7 @@ def smaller(x):
             yield x[:k] + [part] + x[k + 1:]
 
 lines = subprocess.run([sys.executable, gen, seed, n], capture_output=True, text=True).stdout.splitlines()
-texts = [json.loads(l)[2] for l in lines]
+texts = lines
 found, other = [], 0
 def search(part):
     global other
@@ -63,7 +63,7 @@ def search(part):
     if len(part) == 1:
         found.append(part[0])
         why = re.search(r'error X.*', out)
-        print('BREAKS', why and why.group(0)[:200], '\n  ', part[0], flush=True)
+        print('BREAKS', why and why.group(0)[:200], out[-600:], '\n  ', part[0], flush=True)
         return
     half = len(part) // 2
     search(part[:half]); search(part[half:])
@@ -71,7 +71,9 @@ for k in range(0, len(texts), 250):
     search(texts[k:k + 250])
 print(f'seed {seed}: {len(texts)} programs, {len(found)} break the compiler, {other} parts with other bits')
 for text in found[:4]:
-    tree = parse(text)
+    if '=== swap' in text:
+        continue
+    tree = parse(json.loads(text)[2])
     going = True
     while going and time.time() - begun < 900:
         going = False
