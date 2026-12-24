@@ -80,6 +80,47 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
+    /// `(is value F)` stands for a `match` over the value whose first branch has the pattern of the case `F`
+    /// (LIB-56).
+    pub(super) fn is_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let written = match *children {
+            [_, value, case] => self.name(case).map(|name| (value, name)),
+            _ => None,
+        };
+        let Some((value, name)) = written else {
+            // What stands first is the value, but for a name that may be the case.
+            let first = children.get(1).filter(|&&first| {
+                let name = self.name(first);
+                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+            });
+            let parts: Vec<usize> = first.copied().into_iter().collect();
+            return self.broken(node, "E-FORM-03", &parts, context);
+        };
+        let case = self.case_named(name);
+        if case.is_none() {
+            self.unknown_case(children[2], name);
+        }
+        self.out.roles[node] = Role::Is { value, case };
+        self.steps.push(Step::Leave(node));
+        self.steps.push(Step::Enter(value, context));
+    }
+
+    /// Nobody knows the case that stands here: how many parts one of the library has, the engine does not know
+    /// (MATCH-04).
+    fn unknown_case(&mut self, node: usize, case: &str) {
+        match part::of_head(case) {
+            part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
+            _ => self.open_at(node, part::LIBRARY),
+        }
+    }
+
+    /// The enum that has a case of this name, and the number of the case.
+    fn case_named(&self, name: &str) -> Option<(usize, usize)> {
+        let of_the_library = || Some((self.out.option, Generic::of(name)?.case()?));
+        let known = self.definitions.cases.get(name).copied();
+        known.or_else(of_the_library)
+    }
+
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
     pub(super) fn fade_form(&mut self, node: usize, context: Context) {
         let Some(fading) = fading_of(self.tree, node) else {
@@ -175,9 +216,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if Sort::of(case).is_some() || self.is_for_an_instance(node) {
                 self.definitions.in_patterns.insert(node);
             }
-            let of_the_library = || Some((self.out.option, Generic::of(case)?.case()?));
-            let known = self.definitions.cases.get(case).copied();
-            self.out.roles[node] = match known.or_else(of_the_library) {
+            self.out.roles[node] = match self.case_named(case) {
                 Some((of, case)) => Role::Pattern {
                     of,
                     case,
@@ -185,11 +224,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 },
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
-                    // How many parts a case of the library has, the engine does not know (MATCH-04).
-                    match part::of_head(case) {
-                        part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
-                        _ => self.open_at(node, part::LIBRARY),
-                    }
+                    self.unknown_case(node, case);
                     Role::Hole {
                         args: parts.to_vec(),
                         of: Hole::Anything,

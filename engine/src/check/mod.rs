@@ -700,7 +700,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Rel(of) | Role::SizeOf(of) => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) | Role::Is { value: of, .. } => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
@@ -747,6 +747,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
             Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Is { value, case } => self.is_of_a_case(id, *value, *case),
             Role::Fade { value, .. } => self.leave_fade(id, *value),
             Role::Prev {
                 target,
@@ -1132,6 +1133,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The line in which the expression begins that gives the value of this one ([`Checker::origin`]), and the
     /// code of its place.
     fn blamed(&mut self, node: usize, code: &'static str) -> (u32, &'static str) {
+        // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
+        if code == "E-MUSTER-02" {
+            return (self.line(node), code);
+        }
         let (node, code) = self.origin(node, code);
         let chain = self.tree.nodes()[node]
             .chain()
