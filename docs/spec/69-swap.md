@@ -488,8 +488,10 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
-        s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
+    gone = port_types(s.islands.trees).keys() - port_types(trees).keys()     # a later port or island of that name is another one (SWAP-03)
+    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.starts = {key: k for key, k in s.islands.starts.items() if key[0] in new.cells}
+    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}

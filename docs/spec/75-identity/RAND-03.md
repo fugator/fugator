@@ -39,6 +39,18 @@ Ein Swap beginnt keinen Lauf ([[69-swap]]): Der Tick zÃ¤hlt weiter, und `r` behÃ
 (let [z 1 r (random)] r)
 ```
 
+Eine Island, die eine Fassung lang fehlt, beginnt dagegen neu ([[SWAP-03]]), und ihr Tick wieder bei 0:
+
+```fuga clean value=0.0,0.7724543213844299,1.0,0.0,0.7724543213844299,0.8736114501953125
+(defisland i :tick 60 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+;; === swap 2
+1.0
+;; === swap 3
+(defisland i :tick 60 :out [(o Float :init 0.0)] (send (random 1) -> o))
+(port i o)
+```
+
 Rechnet ein Treiber einen Tick von `main` allein, hat der Tick keine Nummer, und das Modell kennt `random` dort nicht, wie `now` ([[TIME-03]]):
 
 ```pycon

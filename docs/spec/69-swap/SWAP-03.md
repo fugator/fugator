@@ -75,3 +75,33 @@ Heißt die Island in Fassung B `zaehlwerk`, findet der Swap ihre Zelle nicht; oh
     (send k -> n)))
 (port zaehlwerk n)
 ```
+
+Auch eine Island, die eine Fassung lang fehlt und danach unter ihrem alten Namen wiederkommt, ist eine neue: In der Fassung dazwischen steht keine, die der Swap ihr zuordnen könnte. Sie beginnt neu, und bis zu ihrer ersten Nachricht liest `main` wieder `:init` ([[PORT-06]]):
+
+```fuga clean value=0,1,1,0,1,2
+(defisland zaehler :tick 60 :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+;; === swap 2 confirm
+1
+;; === swap 3
+(defisland zaehler :tick 60 :out [(n Int :init 0)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+```
+
+Ebenso ein Ausgang, der eine Fassung lang fehlt; die Island selbst zählt weiter:
+
+```fuga clean value=-1,1,1,-1,4,5
+(defisland zaehler :tick 60 :out [(n Int :init -1)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+;; === swap 2
+(defisland zaehler :tick 60 :out [(m Int :init -1)]
+  (let [k (+ (prev k 0) 1)] (send k -> m)))
+1
+;; === swap 3
+(defisland zaehler :tick 60 :out [(n Int :init -1)]
+  (let [k (+ (prev k 0) 1)] (send k -> n)))
+(port zaehler n)
+```
