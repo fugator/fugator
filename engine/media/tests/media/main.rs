@@ -1,7 +1,8 @@
-//! What `fugator-media` reads of pictures and films, as a program asks for it.
+//! What `fugator-media` reads and plays, as a program asks for it.
 
 mod films;
 mod pictures;
+mod plays;
 
 use std::fs;
 use std::path::{Path, PathBuf};

@@ -547,8 +547,13 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         let told = self.disk.opens(devices);
         self.tell_all(told);
+        let is_first = self.speakers.is_first();
         let told = self.speakers.opens(devices);
         self.tell_all(told);
+        if is_first {
+            // To open them takes a while, and the first tick is not to be late for that.
+            self.begun = Some(Instant::now());
+        }
         self.screen.is_of_a_version_before = true;
     }
 

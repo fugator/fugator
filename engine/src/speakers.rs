@@ -43,6 +43,11 @@ impl Speakers {
         }
     }
 
+    /// Whether no program has opened any yet.
+    pub(crate) fn is_first(&self) -> bool {
+        !self.is_playing
+    }
+
     /// Opens the outputs of a program, or of the version that takes the place of another one, and closes those that it
     /// no longer has. Says of each that has changed how it is.
     pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
