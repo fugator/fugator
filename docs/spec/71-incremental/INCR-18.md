@@ -497,14 +497,14 @@ Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es n
 Ebenso hält es an, wo es den Körper eines `defop` nicht liest (Kasten `options` in [[52-defop]]). Hier ist der Aufruf nicht klein, und `W-HINWEIS-01` wäre falsch:
 
 ```fuga clean open=options
-(defop summe [(k Int)] -> Int :gpu (count (range k)))
+(defop summe [(k Int)] -> Int :gpu (iterate k 3 (fn [a i] (+ a i))))
 (for-each [x [1 2] :key x] (summe x))
 ```
 
-Was nicht davon abhängt, meldet der Prüfer trotzdem; die Liste ist nicht klein, gleich was `k` rechnet:
+Die Liste um einen solchen Aufruf ist nicht klein, gleich was `k` rechnet, und der Prüfer meldet sie:
 
 ```fuga finding=W-KOSTEN-02@2,W-KOSTEN-02@2 open=options
-(defop k [(x Int)] -> Int :gpu (count [x]))
+(defop k [(x Int)] -> Int :gpu (* x 2))
 (count [(k (round-int (seconds now)))])
 ```
 
@@ -539,7 +539,7 @@ def written_body(form):
     if len(form.path) > 1:
         return form.items[2:]
     body = split_options(defop_parts(form)[3])
-    return body[1] if body else not_modelled('options', f'ob ein Aufruf von {form.items[1].text} klein ist')
+    return body[1] if body else not_modelled('options', f'ob ein Aufruf des defop in Zeile {form.line} klein ist')
 
 
 def large(form, facts):
