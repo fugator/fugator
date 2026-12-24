@@ -166,6 +166,8 @@ enum Step {
     End(usize),
     /// The collections of a `for-each` have their types.
     Elements(usize),
+    /// The size of a `generate` has its type: this expression.
+    Sized(usize, usize),
 }
 
 /// A `prev` whose start value names something from outside whose type was open (PREV-07).
@@ -177,6 +179,16 @@ struct Cell {
     own: Type,
     cell: Type,
     written: Type,
+}
+
+/// A place that asks a type for an interface of the library, and gets it.
+#[derive(Clone, Copy)]
+struct Met {
+    node: usize,
+    of: Type,
+    /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
+    /// model does not see there that values of the type are compared, against ID-08.
+    is_unsure: bool,
 }
 
 /// Names whose uses have still to meet, by the order in which they got their types.
@@ -233,12 +245,13 @@ struct Checker<'t, 'a> {
     found: BTreeSet<(u32, &'static str)>,
     there: Vec<(u32, &'static str)>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
-    interfaces_met: Vec<(usize, Type)>,
+    interfaces_met: Vec<Met>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
     cells: Vec<Cell>,
-    /// The type of a cell between its start value and what is written into it.
+    /// The type of a cell between its start value and what is written into it, and of what the delegate of a
+    /// `generate` gets between the size and the delegate.
     begun: HashMap<usize, Type>,
     /// The type of the branches of a form with patterns, and whether they fit so far.
     shared: HashMap<usize, (Type, bool)>,
@@ -508,6 +521,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
+                Step::Sized(id, size) => self.sized(id, size),
             }
         }
     }
@@ -563,6 +577,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
+            Role::Generate { size, delegate } => {
+                self.then(id, &[*delegate]);
+                self.steps.push(Step::Sized(id, *size));
+                self.steps.push(Step::Enter(*size));
+            }
             role => {
                 let parts = self.parts(id, role);
                 self.then(id, &parts);
@@ -651,7 +670,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
-            Role::Generate { size, delegate } => vec![*size, *delegate],
             Role::Fill { size, value } => vec![*size, *value],
             _ => Vec::new(),
         }
@@ -1277,7 +1295,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet_all(&mut self) {
         self.unmet = Unmet::default();
         for k in 0..self.names.len() {
-            if self.met[self.names[k]] != Some(true) {
+            if self.met[self.names[k]] != Some(true) || self.is_open_at_a_hole(self.names[k]) {
                 self.unmet.open.insert(k);
                 self.unmet.changed.push(k);
             }
@@ -1312,6 +1330,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.unstated.get_or_insert(FAULT);
             }
         }
+    }
+
+    /// Whether a use of a name that has met it is still open, though the type of the name is a hole by now: in a
+    /// GPU body the two are not one type, and after a finding nothing else fixes the use (TYPE-20).
+    fn is_open_at_a_hole(&mut self, binding: usize) -> bool {
+        self.own[binding].is_some_and(|own| self.types.is_any(own))
+            && (self.wanted[binding].clone().unwrap_or_default())
+                .into_iter()
+                .any(|(of, _)| self.types.has_open(of))
     }
 
     /// The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits that

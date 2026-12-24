@@ -121,6 +121,45 @@ fn every_is_the_every_when_it_stands_for() {
     }
 }
 
+/// EVERY-14, EVERY-23: with `:phase k` the beat of a `pulse-every` comes k activations later than without,
+/// whole rounds do not count, and after a reset it begins anew.
+#[test]
+fn a_phase_moves_the_beat() {
+    for around in ["?", "(reset-when (= t 6) ?)", "(if (< t 9) ? false)"] {
+        let beats = |pulse: String| bits(&ticking(&around.replace('?', &pulse)));
+        for n in [1, 2, 5] {
+            let plain = beats(format!("(pulse-every {n})"));
+            assert_eq!(beats(format!("(pulse-every {n} :phase 0)")), plain);
+            for k in 1..n {
+                let moved = beats(format!("(pulse-every {n} :phase {k})"));
+                let whole = beats(format!("(pulse-every {n} :phase {})", k + 3 * n));
+                assert_eq!(moved, whole, "{around} {n} {k}");
+                // What lies in front of the first beat, and behind it until something else begins.
+                assert!(!moved[..k].contains(&plain[0]), "{around} {n} {k}");
+                assert_eq!(moved[k..5], plain[..5 - k], "{around} {n} {k}");
+            }
+        }
+    }
+}
+
+/// EVERY-21, EVERY-24: each of the two numbers of a `pulse-every` has its own finding.
+#[test]
+fn each_number_of_a_pulse_has_its_finding() {
+    let findings = |n: &str, k: &str| {
+        let text = format!("(pulse-every {n}\n :phase {k})");
+        match answer(&text, 1) {
+            Outcome::Error { findings } => findings,
+            of => panic!("no error for {text}: {of:?}"),
+        }
+    };
+    for n in ["0", "2.0", "x"] {
+        for k in ["-1", "1.0", "true"] {
+            let each = [findings(n, "1"), findings("2", k)].concat();
+            assert_eq!(findings(n, k), each, "{n} {k}");
+        }
+    }
+}
+
 /// EVERY-06: in the tick in which a `reset-when` around it fires, an `every-when` runs its body.
 #[test]
 fn a_reset_in_every_tick_runs_the_body_in_every_tick() {
@@ -154,6 +193,21 @@ fn entered_on_the_top_level_holds_in_the_first_tick() {
         same(&format!("(reset-when {condition} (entered?))"), &first);
     }
     same("(every-when true (entered?))", &first);
+}
+
+/// ENTER-03: the `:key` of a `for-each` lies in no body, so an `(entered?)` there is that of the top level,
+/// also where no tick before had an element to ask it for.
+#[test]
+fn entered_in_a_key_is_that_of_the_top_level() {
+    for from in 1..5 {
+        let keyed = |first: &str| {
+            ticking(&format!(
+                "(for-each [x (if (< t {from}) [] [1 2]) :key (if {first} 7 x)]
+                   (let [n (+ (prev n (* t 10)) x)] n))"
+            ))
+        };
+        same(&keyed("(entered?)"), &keyed("(= t 1)"));
+    }
 }
 
 /// ENTER-06, ENTER-04: a `reset-when` around a branch takes its bit, so the branch is entered

@@ -83,8 +83,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 every,
                 first: phase % every,
             },
-            // EVERY-21, EVERY-24.
-            Some(_) => return self.broken(node, "E-FORM-03", args, context),
+            // EVERY-21 and EVERY-24: each of the two numbers is a finding of its own.
+            Some((every, phase)) => {
+                if every.is_none() && phase.is_none() {
+                    self.found("E-FORM-03", self.line(node));
+                }
+                return self.broken(node, "E-FORM-03", args, context);
+            }
             None => Role::Miscalled {
                 args: args.to_vec(),
                 gives: Given::Bool,

@@ -234,8 +234,6 @@ impl Later<'_> {
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
-                | Later::Ordering { .. }
-                | Later::Equality { .. }
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
@@ -277,8 +275,6 @@ impl<'a> Checker<'_, 'a> {
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
-            | Later::Ordering { of, .. }
-            | Later::Equality { of, .. }
             | Later::Result { out: of, .. }
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
@@ -323,6 +319,17 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
+            Later::Ordering { of, .. } | Later::Equality { of, .. } => {
+                match self.types.is_open(*of) || self.types.is_function(*of) {
+                    true => root(&mut self.types, *of),
+                    false => {
+                        let mut open = self.types.open(*of);
+                        open.retain(|&v| self.types.is_plain(Type::Var(v)));
+                        open
+                    }
+                }
+            }
             Later::Computed { call, .. } => {
                 let is_wrong = self.is_wrong_now(call);
                 let is_plain = |&(of, _): &(Type, usize)| self.types.is_plain(of);
@@ -352,7 +359,10 @@ impl<'a> Checker<'_, 'a> {
 
     fn wait(&mut self, check: usize, types: Vec<u32>) {
         let needs_one_type = match self.waiting.checks[&check] {
-            Later::Held { got: of, .. } | Later::Needs { of, .. } => self.types.is_open(of),
+            Later::Held { got: of, .. }
+            | Later::Needs { of, .. }
+            | Later::Ordering { of, .. }
+            | Later::Equality { of, .. } => self.types.is_open(of),
             ref check => check.needs_one_type(),
         };
         let by = match needs_one_type {

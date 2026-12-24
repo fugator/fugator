@@ -442,7 +442,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             slower: HashMap::new(),
         };
         // ENTER-13: the top level is a context that stays.
-        (swap.to.ran, swap.to.asked, swap.to.entered) = (from.ran, from.ran, from.ran);
+        swap.to.ran = from.ran;
         swap.to.dropped = from.dropped;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
@@ -843,10 +843,16 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Whether it matters which elements a `for-each` had: a bit in it is known of some of them, or the new
     /// one asks whether they were there.
     fn reads_elements(&self, old: usize, new: usize) -> bool {
-        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
-        let mut roles = there.roles[new..there.ends[new]].iter();
-        self.has_bits(old + 1..here.ends[old])
-            || roles.any(|role| match role {
+        let here = self.versions[OLD].side.scoped;
+        self.has_bits(old + 1..here.ends[old]) || self.asks(new)
+    }
+
+    /// Whether an `(entered?)` stands in this form of the new version, or in an operator that it calls.
+    fn asks(&self, form: usize) -> bool {
+        let new = self.versions[NEW].side.scoped;
+        new.roles[form..new.ends[form]]
+            .iter()
+            .any(|role| match role {
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => self.entered[*defop],
                 role => matches!(role, Role::Entered { .. }),
             })
@@ -874,7 +880,8 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of
     /// this body, or in all of it, and in the operators that they call or that are functions. Whether it
-    /// has computed them, the engine does not know; one that finds no place makes a loss doubtful.
+    /// has computed them, the engine does not know; one that finds no place makes a loss doubtful, and one
+    /// that an `(entered?)` of the new version may ask for, all of it.
     fn look_for_bits(&mut self, codes: [usize; 2], all: bool) -> Result<(), &'static str> {
         let mut todo = vec![(codes, all)];
         while let Some((codes, all)) = todo.pop() {
@@ -889,9 +896,17 @@ impl<'v, 'c> Swap<'v, 'c> {
                 if !(all || place.is_stateless || is_a_value || self.lifted.contains(&place.node)) {
                     continue;
                 }
-                if place.part == Part::Branch && found.form(k, Kind::Branch)?.is_none() {
-                    let form = place.around.expect("a branch stands in its form");
-                    self.doubtful |= self.holds_state(found.bodies[OLD].places[form].node);
+                if place.part == Part::Branch {
+                    match found.form(k, Kind::Branch)? {
+                        Some(there) if self.asks(found.bodies[NEW].places[there].node) => {
+                            return Err(FAULT);
+                        }
+                        Some(_) => {}
+                        None => {
+                            let form = place.around.expect("a branch stands in its form");
+                            self.doubtful |= self.holds_state(found.bodies[OLD].places[form].node);
+                        }
+                    }
                 }
                 match role {
                     Role::Call { defop, .. } | Role::Bare { defop, .. } if self.bits[*defop] => {}

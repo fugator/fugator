@@ -316,7 +316,10 @@ impl<'a> Walk<'_, 'a> {
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
-        let is_brought = entry.from.is_some_and(|from| self.may_be_brought(from));
+        let is_brought = entry.from.is_some_and(|from| {
+            let is_declared = source.is_some_and(|source| outside.declared.contains(source));
+            !is_declared && self.may_be_brought(from)
+        });
         let is_known =
             is_brought || source.is_none_or(|source| outside.knows(source) || is_a_trigger(source));
         let to_it = to_input(&name, &entry.word);

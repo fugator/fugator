@@ -10,8 +10,6 @@
 use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
-use crate::part::FAULT;
-use crate::scope::Role;
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 pub(super) const OUTERMOST: Key = (usize::MAX, usize::MAX);
@@ -144,33 +142,19 @@ impl Walk<'_, '_, '_> {
         Column::new(Data::Bool(beats), active)
     }
 
-    /// Whether this `(entered?)` on the top level is the first that is asked, and not in the first tick. That
-    /// is one in the `:key` of a `for-each` that has had no element before, and to the model it is true.
-    pub(super) fn is_late(&self, id: usize) -> bool {
-        let mut around = std::iter::successors(Some(id), |&node| self.tree.parent(node));
-        let has_it_in_the_key = |node: usize| match self.scoped.roles[node] {
-            Role::ForEach { key: Some(key), .. } => (key..self.scoped.ends[key]).contains(&id),
-            _ => false,
-        };
-        self.cells.ran && !self.cells.asked && around.any(has_it_in_the_key)
-    }
-
     pub(super) fn compute_entered(
-        &mut self,
-        (instance, id): Key,
+        &self,
+        instance: usize,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
-    ) -> Result<Column, &'static str> {
+    ) -> Column {
         let entered = match self.context(instance, branch, reader) {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
             (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
-            (None, None) if self.is_late(id) => return Err(FAULT),
             // True in the first tick (ENTER-03).
             (None, None) => vec![!self.cells.ran; active.len()],
         };
-        self.asked = true;
-        self.cells.entered = true;
-        Ok(Column::new(Data::Bool(entered), active))
+        Column::new(Data::Bool(entered), active)
     }
 }

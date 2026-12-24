@@ -205,10 +205,11 @@ impl Outside {
         self.outputs.push(output);
     }
 
-    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01).
+    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01). An island that is
+    /// not written as one leaves its name to a declaration that has it too (PORT-51).
     pub(crate) fn knows(&self, source: &str) -> bool {
-        let island = matches!(source, "main" | "show") || self.written.contains(source);
-        island || self.sources.is_device(source)
+        let is_left = !self.declared.contains(source) && self.written.contains(source);
+        self.has_outputs(source) || is_left
     }
 
     /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02).

@@ -4,10 +4,9 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::Checker;
 use super::types::{Name, Type};
+use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
 use crate::reading::Filter;
 use crate::scope::{Kinds, Parts, Role};
 
@@ -42,8 +41,7 @@ impl Checker<'_, '_> {
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
     /// differ, by their dimensions or by a number. A number that no `Float` holds is none (NUM-10):
-    /// what differs from it no rule says, and there the model reports no error of the program any more,
-    /// which FIND-01 excludes.
+    /// what differs from it no rule says, and the model gives no finding of the program there.
     fn sizes_that_differ(&mut self) {
         let mut sites: Vec<usize> = self.lifts.iter().copied().collect();
         sites.sort_unstable();
@@ -61,7 +59,7 @@ impl Checker<'_, '_> {
                 || match self.differ(&sizes) {
                     Ok(differ) => differ,
                     Err(NoFloat) => {
-                        self.unstated.get_or_insert(FAULT);
+                        self.unstated.get_or_insert(NON_FINITE);
                         return;
                     }
                 };

@@ -800,7 +800,7 @@ impl Data {
             }
             Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
             Value::Size(_) | Value::Raster { .. } => {
-                unreachable!("the engine stops at a raster in a message")
+                unreachable!("the engine stops at a raster in a message or a `Stored`")
             }
         }
     }

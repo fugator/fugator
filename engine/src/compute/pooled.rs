@@ -74,10 +74,6 @@ enum Wrote {
     Every(At, Option<Slower>),
     /// A `pulse-every`.
     Pulse,
-    /// An `(entered?)` somewhere.
-    Entered,
-    /// A function was made, which can read whether something is entered.
-    Function,
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
     /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
@@ -101,8 +97,6 @@ pub(super) struct Elements<'w> {
     every: BTreeMap<At, [usize; 2]>,
     /// The marks of the nodes that write something down, and at the first node of a body that of the body.
     marks: BTreeMap<At, usize>,
-    /// The one mark of all `(entered?)`, and that of all functions.
-    asks: [Option<usize>; 2],
     /// Of each `for-each` in a body the mark that each of its elements needs.
     filled: BTreeMap<At, usize>,
 }
@@ -236,7 +230,6 @@ impl Walk<'_, '_, '_> {
             entering: BTreeMap::new(),
             every: BTreeMap::new(),
             marks: BTreeMap::new(),
-            asks: [None; 2],
             filled: BTreeMap::new(),
         });
         let elements: Vec<usize> = elements.collect();
@@ -367,12 +360,6 @@ impl Walk<'_, '_, '_> {
             if some.is_none() {
                 continue;
             }
-            // A `fn` has none at all.
-            if let Wrote::Entered | Wrote::Function = what {
-                self.asked = true;
-                self.cells.entered |= matches!(what, Wrote::Entered);
-                continue;
-            }
             let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
             let here = (instance, node);
             match what {
@@ -428,7 +415,7 @@ impl Walk<'_, '_, '_> {
                     let of_the_list = self.cells.instance(here);
                     self.cells.elements_of(of_the_list, now.collect(), &ran);
                 }
-                Wrote::Called | Wrote::Entered | Wrote::Function => {}
+                Wrote::Called => {}
             }
         }
         Ok(value)
@@ -529,21 +516,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         else {
             return Ok(held);
         };
-        // One of a kind is enough where only that something ran counts.
-        let ask = match role {
-            Role::Entered { .. } => Some(0),
-            Role::Fn { .. } | Role::Bare { .. } => Some(1),
-            _ => None,
-        };
-        if let Some(ask) = ask {
-            let mark = match elements.asks[ask] {
-                Some(mark) => mark,
-                None => self.mark()?,
-            };
-            let elements = self.elements.as_mut().expect("it has some");
-            elements.asks[ask] = Some(mark);
-            return self.with(held, [mark]);
-        }
         if self.bodies[body].state.is_none() || matches!(held.what, What::Unknown) {
             return Ok(held);
         }
@@ -865,16 +837,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
-        let asks = elements
-            .asks
-            .into_iter()
-            .zip([Wrote::Entered, Wrote::Function]);
-        let first = (0, self.bodies[0].code.start);
-        for (mark, what) in asks {
-            if let Some(mark) = mark {
-                notes.add(mark, first, None, Vec::new(), what);
-            }
-        }
         let scoped = self.walk.scoped;
         let (mut ran, mut cells) = (Vec::new(), Vec::new());
         // The first node of a body stands before all others in it.
@@ -934,10 +896,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 role @ (Role::Match { .. } | Role::Fade { .. }) => {
                     ran.push((mark, at));
                     let resets = matches!(role, Role::Fade { resets: true, .. });
-                    // Each branch that runs has asked for its bit.
-                    if resets {
-                        notes.add(mark, at, None, Vec::new(), Wrote::Entered);
-                    }
                     for k in 0..self.bodies[body].taken(node).len() {
                         let branch = self.bodies[body].taken(node)[k].branch;
                         let Role::Branch { pattern, .. } = scoped.roles[branch] else {
