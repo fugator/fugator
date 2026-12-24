@@ -1,0 +1,164 @@
+//! The page on which one chooses a program: the window begins with it where the call names none, as at a double click.
+
+use std::path::{Path, PathBuf};
+
+use egui::{Button, Color32, RichText, Ui};
+
+/// How often it looks for new programs, in seconds.
+const PAUSE: f64 = 1.0;
+
+/// The page: the programs that lie beside the window, and why the last one did not begin.
+pub struct Start {
+    /// Where the programs lie, or folders of them.
+    beside: Option<PathBuf>,
+    groups: Vec<Group>,
+    /// When it looked for them last.
+    looked: Option<f64>,
+    problem: Option<String>,
+    /// What stands at the lower edge, such as the GPU.
+    about: Vec<String>,
+}
+
+/// The programs of one folder.
+#[derive(Debug, PartialEq, Eq)]
+struct Group {
+    name: String,
+    programs: Vec<Found>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Found {
+    file: PathBuf,
+    name: String,
+    /// The comment in its first line.
+    says: String,
+}
+
+impl Start {
+    /// The page with the programs of this folder and of the folders in it.
+    pub fn of(beside: Option<PathBuf>) -> Start {
+        Start {
+            beside,
+            groups: Vec::new(),
+            looked: None,
+            problem: None,
+            about: Vec::new(),
+        }
+    }
+
+    /// Shows why a program did not begin, until one does.
+    pub fn trouble(&mut self, problem: Option<String>) {
+        self.problem = problem;
+    }
+
+    /// Shows this line at the lower edge, once.
+    pub fn about(&mut self, line: String) {
+        if !self.about.contains(&line) {
+            self.about.push(line);
+        }
+    }
+
+    /// Shows the page, and gives the program that is chosen on it.
+    pub fn show(&mut self, ui: &mut Ui) -> Option<PathBuf> {
+        let now = ui.input(|of| of.time);
+        if self.looked.is_none_or(|at| at + PAUSE <= now) {
+            self.looked = Some(now);
+            self.groups = self.beside.as_deref().map(groups).unwrap_or_default();
+        }
+        ui.ctx().request_repaint_after_secs(PAUSE as f32);
+        egui::Panel::bottom("about").show(ui, |ui| {
+            ui.add_space(4.0);
+            for line in &self.about {
+                ui.weak(line);
+            }
+            ui.add_space(4.0);
+        });
+        let page = egui::Frame::central_panel(ui.style()).inner_margin(24.0);
+        let page = egui::CentralPanel::default().frame(page);
+        page.show(ui, |ui| self.programs(ui)).inner
+    }
+
+    fn programs(&self, ui: &mut Ui) -> Option<PathBuf> {
+        ui.label(RichText::new("Fugator").size(32.0).strong());
+        ui.add_space(8.0);
+        ui.label("Choose a program, or drop a file *.fuga on this window.");
+        ui.label("While it plays, change its file in any editor: each time it is saved, it goes on as the new one.");
+        ui.add_space(8.0);
+        if let Some(problem) = &self.problem {
+            ui.colored_label(ui.visuals().error_fg_color, problem);
+            ui.add_space(8.0);
+        }
+        let mut chosen = None;
+        let all = egui::ScrollArea::vertical().auto_shrink(false);
+        all.show(ui, |ui| {
+            if self.groups.is_empty() {
+                ui.weak("No program lies beside this one.");
+            }
+            for group in &self.groups {
+                ui.add_space(8.0);
+                ui.weak(&group.name);
+                let grid = egui::Grid::new(&group.name).spacing([16.0, 8.0]);
+                grid.show(ui, |ui| {
+                    for program in &group.programs {
+                        let name = RichText::new(&program.name).color(Color32::WHITE);
+                        let button = Button::new(name).min_size(egui::vec2(160.0, 28.0));
+                        if ui.add(button).clicked() {
+                            chosen = Some(program.file.clone());
+                        }
+                        ui.label(&program.says);
+                        ui.end_row();
+                    }
+                });
+            }
+        });
+        chosen
+    }
+}
+
+/// The programs in this folder and in each folder that lies in it, by their names; a folder without any is left out.
+fn groups(folder: &Path) -> Vec<Group> {
+    let mut folders: Vec<PathBuf> = entries(folder).filter(|path| path.is_dir()).collect();
+    folders.sort();
+    folders.insert(0, folder.to_path_buf());
+    let group = |folder: PathBuf| {
+        let mut files: Vec<PathBuf> = entries(&folder).filter(|path| is_program(path)).collect();
+        files.sort();
+        let programs = files.into_iter().map(found).collect();
+        let name = named(folder.file_name());
+        Group { name, programs }
+    };
+    let groups = folders.into_iter().map(group);
+    groups.filter(|of| !of.programs.is_empty()).collect()
+}
+
+fn entries(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten();
+    entries.map(|entry| entry.path())
+}
+
+/// Whether this can be a program of Fuga, by its name.
+pub fn is_program(path: &Path) -> bool {
+    let is_fuga = path
+        .extension()
+        .is_some_and(|of| of.eq_ignore_ascii_case("fuga"));
+    is_fuga && path.is_file()
+}
+
+fn found(file: PathBuf) -> Found {
+    let text = std::fs::read_to_string(&file).unwrap_or_default();
+    let first = text.lines().next().unwrap_or_default();
+    // Not a line `;; @` or `;; ===`, which says something to Fugator and nothing about the program.
+    let says = first
+        .strip_prefix(';')
+        .map(|of| of.trim_start_matches(';').trim());
+    let says = says.filter(|of| of.starts_with(|c: char| c.is_alphanumeric()));
+    Found {
+        name: named(file.file_stem()),
+        says: says.unwrap_or_default().to_string(),
+        file,
+    }
+}
+
+fn named(of: Option<&std::ffi::OsStr>) -> String {
+    of.unwrap_or_default().to_string_lossy().into_owned()
+}

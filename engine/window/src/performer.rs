@@ -16,6 +16,8 @@ use fugator::files::{Record, Watched};
 use fugator::picture::Picture;
 use fugator::project::Project;
 
+use crate::report;
+
 /// How the window was called.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
@@ -136,12 +138,9 @@ impl Drop for Performer {
     }
 }
 
-/// Why a performance has ended in which the engine panicked.
-const BROKEN: &str = "the engine broke down; standard error says where";
-
 /// Where the recording of the next performance goes: to this file, and once that is there, as the one before has
 /// written it, to one with a number behind its name, such as `evening-2.fuga`.
-fn unused(to: &Path) -> PathBuf {
+pub(crate) fn unused(to: &Path) -> PathBuf {
     let stem = to.file_stem().unwrap_or_default().to_string_lossy();
     let ending = to.extension().map(|of| of.to_string_lossy());
     let ending = ending.map_or_else(String::new, |of| format!(".{of}"));
@@ -175,7 +174,10 @@ impl Stage {
             self.tell(News::Begins(project.text().to_string()));
             // Whatever breaks down in the engine, the window stays, and the next version can begin.
             let performance = AssertUnwindSafe(|| self.performance(&project, &mut device));
-            let ended = catch_unwind(performance).unwrap_or_else(|_| Err(BROKEN.to_string()));
+            let ended = catch_unwind(performance).unwrap_or_else(|_| {
+                let where_and_why = report::last_panic();
+                Err(format!("the engine broke down: {where_and_why}"))
+            });
             if self.is_over() {
                 return;
             }

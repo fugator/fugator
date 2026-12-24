@@ -1,47 +1,98 @@
 //! The window itself, as the system gives it: it hands on what happens there to the desk, and draws what the desk shows.
 
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::Instant;
 
 use egui::ViewportId;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
-use fugator::command::Opens;
+use fugator::Size;
+use fugator::command::Opened as Device;
 
 use crate::desk::{Asked, Desk};
-use crate::fonts;
 use crate::paint::{Painter, Target};
-use crate::performer::{Call, Performer};
+use crate::performer::{Call, News, Performer, unused};
+use crate::start::{Start, is_program};
+use crate::{fonts, report};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// Opens the window, lets the program perform on a device that is opened so, and comes back when the window is closed.
-pub fn show(call: &Call, opens: Option<Opens>) -> Result<(), String> {
+/// What the window begins with, and how each program performs in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Wish {
+    /// Without one the window begins with the page on which one is chosen.
+    pub program: Option<PathBuf>,
+    /// Where the modules lie that this program uses; none for its own folder.
+    pub others: Vec<PathBuf>,
+    pub size: Size,
+    pub record: Option<PathBuf>,
+    pub confirm: bool,
+}
+
+impl Wish {
+    fn call(&self, program: PathBuf, others: Vec<PathBuf>, record: Option<PathBuf>) -> Call {
+        let own = || match program.parent() {
+            Some(folder) if folder != Path::new("") => folder.to_path_buf(),
+            _ => PathBuf::from("."),
+        };
+        Call {
+            others: match others.is_empty() {
+                true => vec![own()],
+                false => others,
+            },
+            program,
+            size: self.size,
+            record,
+            confirm: self.confirm,
+        }
+    }
+}
+
+/// What a device is opened with: whom it tells a line about itself.
+type Tells = Sender<String>;
+
+/// Opens the window, lets each program perform on a device that is opened so, and comes back when the window is closed.
+pub fn show(wish: Wish, opens: fn(Tells) -> Result<Device, String>) -> Result<(), String> {
     let fonts = fonts::of_this_computer()?;
     let events = EventLoop::with_user_event().build();
     let events = events.map_err(|e| format!("no window opens here: {e}"))?;
-    let device = opens.map(|opens| opens()).transpose()?;
-    let wakes = events.create_proxy();
-    let performer = Performer::of(call, device, move || {
-        // It fails only where the window is gone.
-        let _ = wakes.send_event(());
-    })?;
-    let name = call.program.file_name().unwrap_or_default();
-    let name = name.to_string_lossy().into_owned();
     let context = egui::Context::default();
     context.set_fonts(fonts);
+    let itself = std::env::current_exe().ok();
+    let beside = itself.and_then(|file| Some(file.parent()?.to_path_buf()));
+    let mut start = Start::of(beside);
+    start.about(version());
+    let (tells, told) = channel();
+    let first = wish.program.clone();
+    let first = first.map(|program| wish.call(program, wish.others.clone(), wish.record.clone()));
     let mut shell = Shell {
-        desk: Desk::new(name, call.size),
-        performer,
+        wish,
+        opens,
+        wakes: events.create_proxy(),
+        tells,
+        told,
+        lost: None,
+        start,
+        stage: None,
+        dropped: Vec::new(),
         context,
         opened: None,
         problem: None,
     };
+    if let Some(problem) = first.and_then(|call| shell.begins(&call).err()) {
+        // Whoever reads standard error is told there; for anyone else the window opens, and says it.
+        if report::is_heard() {
+            return Err(problem);
+        }
+        shell.start.trouble(Some(problem));
+    }
     let ran = events.run_app(&mut shell);
     match shell.problem {
         Some(problem) => Err(problem),
@@ -49,13 +100,36 @@ pub fn show(call: &Call, opens: Option<Opens>) -> Result<(), String> {
     }
 }
 
+/// Which state of the engine this is, if whoever built it has said so.
+fn version() -> String {
+    let commit = option_env!("FUGATOR_COMMIT").unwrap_or("built from a folder of its code");
+    format!("fugator-window {} ({commit})", env!("CARGO_PKG_VERSION"))
+}
+
 struct Shell {
-    desk: Desk,
-    performer: Performer,
+    wish: Wish,
+    opens: fn(Tells) -> Result<Device, String>,
+    wakes: EventLoopProxy<()>,
+    tells: Tells,
+    /// What the devices tell.
+    told: Receiver<String>,
+    /// Why the last one is gone.
+    lost: Option<String>,
+    start: Start,
+    /// What performs; without it one sees the page on which a program is chosen.
+    stage: Option<Stage>,
+    /// The files that were dropped on the window just now.
+    dropped: Vec<PathBuf>,
     context: egui::Context,
     opened: Option<Opened>,
     /// Why it had to close.
     problem: Option<String>,
+}
+
+/// A program that performs, and its desk.
+struct Stage {
+    desk: Desk,
+    performer: Performer,
 }
 
 /// The window, once it is there.
@@ -69,6 +143,8 @@ struct Opened {
     is_alone: bool,
     /// When egui wants the next frame, if nothing happens before.
     next: Option<Instant>,
+    /// The name of the GPU that draws.
+    draws_on: String,
 }
 
 impl Opened {
@@ -92,6 +168,8 @@ impl Opened {
         });
         let adapter = fugator_gpu::wait(adapter);
         let adapter = adapter.map_err(|e| format!("no GPU draws into the window: {e}"))?;
+        let draws_on = adapter.get_info();
+        let draws_on = format!("{} ({})", draws_on.name, draws_on.backend);
         let (device, queue) = fugator_gpu::wait(adapter.request_device(&wgpu::DeviceDescriptor {
             required_limits: adapter.limits(),
             ..Default::default()
@@ -123,6 +201,7 @@ impl Opened {
             input,
             is_alone: false,
             next: None,
+            draws_on,
         })
     }
 
@@ -154,7 +233,48 @@ impl Opened {
 }
 
 impl Shell {
-    /// Shows the desk as it is now, and does what is asked for there.
+    /// Lets this program perform in the place of the one before, or says why it cannot.
+    fn begins(&mut self, call: &Call) -> Result<(), String> {
+        // That one ends first, so that its recording is whole and its device is free.
+        self.stage = None;
+        self.lost = None;
+        let device = (self.opens)(self.tells.clone())?;
+        let wakes = self.wakes.clone();
+        let performer = Performer::of(call, Some(device), move || {
+            // It fails only where the window is gone.
+            let _ = wakes.send_event(());
+        })?;
+        let name = call.program.file_name().unwrap_or_default();
+        let desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
+        self.stage = Some(Stage { desk, performer });
+        self.start.trouble(None);
+        self.is_named();
+        Ok(())
+    }
+
+    /// Lets this program perform that was chosen in the window, where its reason stands if it cannot.
+    fn chooses(&mut self, program: PathBuf) {
+        let record = self.wish.record.as_deref().map(unused);
+        let call = self.wish.call(program, Vec::new(), record);
+        if let Err(problem) = self.begins(&call) {
+            self.start.trouble(Some(problem));
+            self.is_named();
+        }
+        self.asks_for_a_frame();
+    }
+
+    /// The window is called as what one sees in it.
+    fn is_named(&self) {
+        if let Some(opened) = &self.opened {
+            opened.window.set_title(self.name());
+        }
+    }
+
+    fn name(&self) -> &str {
+        self.stage.as_ref().map_or("Fugator", |of| of.desk.name())
+    }
+
+    /// Shows the desk as it is now, or the page without one, and does what is asked for there.
     fn draws(&mut self) {
         let Some(opened) = &mut self.opened else {
             return;
@@ -163,31 +283,38 @@ impl Shell {
         if size.width == 0 || size.height == 0 {
             return;
         }
-        if let Some(latest) = self.performer.latest() {
-            self.desk.takes(&latest);
+        if let Some(Stage { desk, performer }) = &mut self.stage
+            && let Some(latest) = performer.latest()
+        {
+            desk.takes(&latest);
             if let Some(picture) = &latest.picture
                 && let Err(problem) = opened
                     .painter
                     .picture(picture.size().into(), &picture.rgba())
             {
-                self.desk.trouble(problem);
+                desk.trouble(problem);
             }
         }
         let input = opened.input.take_egui_input(&opened.window);
-        let mut asked = Vec::new();
-        let output = self
-            .context
-            .run_ui(input, |ui| asked.extend(self.desk.show(ui)));
-        for of in asked {
-            match of {
-                Asked::Line(line) => self.performer.send(line),
-                Asked::Confirm => self.performer.confirm(),
+        let (mut asked, mut chosen) = (Vec::new(), None);
+        let output = self.context.run_ui(input, |ui| match &mut self.stage {
+            Some(stage) => asked.extend(stage.desk.show(ui)),
+            None => chosen = self.start.show(ui).or(chosen.take()),
+        });
+        let mut leaves = false;
+        if let Some(Stage { desk, performer }) = &mut self.stage {
+            for of in asked {
+                match of {
+                    Asked::Line(line) => performer.send(line),
+                    Asked::Confirm => performer.confirm(),
+                    Asked::Programs => leaves = true,
+                }
             }
-        }
-        if opened.is_alone != self.desk.is_alone() {
-            opened.is_alone = self.desk.is_alone();
-            let whole = opened.is_alone.then_some(Fullscreen::Borderless(None));
-            opened.window.set_fullscreen(whole);
+            if opened.is_alone != desk.is_alone() {
+                opened.is_alone = desk.is_alone();
+                let whole = opened.is_alone.then_some(Fullscreen::Borderless(None));
+                opened.window.set_fullscreen(whole);
+            }
         }
         opened
             .input
@@ -209,6 +336,65 @@ impl Shell {
             opened.painter.present(frame);
         }
         opened.painter.let_go(&output.textures_delta);
+        if leaves {
+            self.stage = None;
+            self.is_named();
+            self.asks_for_a_frame();
+        }
+        if let Some(program) = chosen {
+            self.chooses(program);
+        }
+    }
+
+    /// Files were dropped: the first that can be a program performs, with the others of its folder as its modules.
+    fn takes_dropped(&mut self) {
+        let dropped = std::mem::take(&mut self.dropped);
+        let Some(first) = dropped.first() else {
+            return;
+        };
+        if let Some(program) = dropped.iter().find(|of| is_program(of)) {
+            self.leaves_whole_screen();
+            return self.chooses(program.clone());
+        }
+        let problem = format!("{}: this is no file *.fuga", first.display());
+        match &mut self.stage {
+            Some(stage) => stage.desk.trouble(problem),
+            None => self.start.trouble(Some(problem)),
+        }
+        self.asks_for_a_frame();
+    }
+
+    /// The next program begins with everything beside its picture.
+    fn leaves_whole_screen(&mut self) {
+        if let Some(opened) = &mut self.opened
+            && std::mem::take(&mut opened.is_alone)
+        {
+            opened.window.set_fullscreen(None);
+        }
+    }
+
+    /// Hears what the performance and its device have to say.
+    fn hears(&mut self) {
+        let news = self.stage.as_ref().map(|of| of.performer.news().collect());
+        let news: Vec<News> = news.unwrap_or_default();
+        for line in self.told.try_iter() {
+            eprintln!("{line}");
+            match line.starts_with("lost") {
+                true => self.lost = Some(line),
+                false => self.start.about(line),
+            }
+        }
+        let Some(Stage { desk, .. }) = &mut self.stage else {
+            return;
+        };
+        for of in news {
+            let has_ended = matches!(of, News::Ended(_));
+            desk.hears(of);
+            // The performance says only that the GPU is lost, not why.
+            if has_ended && let Some(lost) = self.lost.take() {
+                desk.trouble(lost);
+            }
+        }
     }
 
     fn asks_for_a_frame(&self) {
@@ -223,8 +409,11 @@ impl ApplicationHandler<()> for Shell {
         if self.opened.is_some() {
             return;
         }
-        match Opened::new(events, self.desk.name(), &self.context) {
-            Ok(opened) => self.opened = Some(opened),
+        match Opened::new(events, self.name(), &self.context) {
+            Ok(opened) => {
+                self.start.about(format!("window   {}", opened.draws_on));
+                self.opened = Some(opened);
+            }
             Err(problem) => {
                 self.problem = Some(problem);
                 events.exit();
@@ -234,9 +423,7 @@ impl ApplicationHandler<()> for Shell {
 
     /// The performance has something new.
     fn user_event(&mut self, _: &ActiveEventLoop, (): ()) {
-        for news in self.performer.news() {
-            self.desk.hears(news);
-        }
+        self.hears();
         self.asks_for_a_frame();
     }
 
@@ -252,6 +439,8 @@ impl ApplicationHandler<()> for Shell {
                 opened.window.request_redraw();
             }
             WindowEvent::RedrawRequested => self.draws(),
+            // One event for each file; when all are there, about_to_wait looks at them.
+            WindowEvent::DroppedFile(file) => self.dropped.push(file),
             _ if answer.repaint => opened.window.request_redraw(),
             _ => {}
         }
@@ -266,6 +455,7 @@ impl ApplicationHandler<()> for Shell {
     }
 
     fn about_to_wait(&mut self, events: &ActiveEventLoop) {
+        self.takes_dropped();
         let next = self.opened.as_mut().and_then(|of| of.next.take());
         if let Some(next) = next {
             events.set_control_flow(ControlFlow::WaitUntil(next));

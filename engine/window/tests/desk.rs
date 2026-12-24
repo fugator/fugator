@@ -127,7 +127,7 @@ fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
 fn lines(asked: &[Asked]) -> Vec<String> {
     let line = |of: &Asked| match of {
         Asked::Line(line) => line.clone(),
-        Asked::Confirm => panic!("no line in {asked:?}"),
+        Asked::Confirm | Asked::Programs => panic!("no line in {asked:?}"),
     };
     asked.iter().map(line).collect()
 }

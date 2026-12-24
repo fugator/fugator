@@ -1,17 +1,23 @@
-//! `fugator-window`: a program that performs in a window, its rasters and pools computed on a GPU.
+//! `fugator-window`: programs that perform in a window, their rasters and pools computed on a GPU.
 
+// Windows opens no console beside the window. The tests are a program of the console as ever.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
+use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use fugator::Size;
-use fugator_window::performer::Call;
+use fugator_window::{Wish, report, show};
 
 const USAGE: &str = "\
-usage: fugator-window PROGRAM [FILE | FOLDER]... [--size WxH] [--record FILE] [--confirm]
+usage: fugator-window [PROGRAM [FILE | FOLDER]...] [--size WxH] [--record FILE] [--confirm]
 
   PROGRAM        a file; it performs until the window is closed, and when one of its files is saved, it goes
-                 on as the new program, with what it holds
-  FILE, FOLDER   where the modules lie that the program uses; of a folder its files *.fuga
+                 on as the new program, with what it holds; without one the window shows the programs that lie
+                 beside it, to choose from
+  FILE, FOLDER   where the modules lie that the program uses; of a folder its files *.fuga; without any the
+                 folder of the program
   --size WxH     how large the picture of the program is, else 1280x720; the window shows it as large as it fits
   --record FILE  writes the program and what came in to a new file, which fugator run computes again
   --confirm      lets go what a new program has no place for; without it such a program waits for a word";
@@ -20,19 +26,28 @@ usage: fugator-window PROGRAM [FILE | FOLDER]... [--size WxH] [--record FILE] [-
 const SIZE: Size = Size::Of(1280, 720);
 
 fn main() -> ExitCode {
+    report::keep_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let shown = called(&args).and_then(|call| fugator_window::show(&call, Some(fugator_gpu::open)));
+    let shown = called(&args).and_then(|wish| {
+        let shown = catch_unwind(|| {
+            show(wish, |tells| {
+                // Nobody hears it any more only where the window is gone.
+                fugator_gpu::open_telling(move |line| drop(tells.send(line.to_string())))
+            })
+        });
+        shown.unwrap_or_else(|_| Err(format!("Fugator broke down: {}", report::last_panic())))
+    });
     match shown {
         Ok(()) => ExitCode::SUCCESS,
         Err(problem) => {
-            eprintln!("{problem}");
+            report::fails(&problem);
             ExitCode::from(2)
         }
     }
 }
 
 /// Reads the arguments, or says what is wrong with them.
-fn called(args: &[String]) -> Result<Call, String> {
+fn called(args: &[String]) -> Result<Wish, String> {
     let usage = || USAGE.to_string();
     let (mut size, mut record, mut confirm) = (SIZE, None, false);
     let mut named = Vec::new();
@@ -51,8 +66,8 @@ fn called(args: &[String]) -> Result<Call, String> {
         }
     }
     let mut named = named.into_iter();
-    Ok(Call {
-        program: named.next().ok_or_else(usage)?,
+    Ok(Wish {
+        program: named.next(),
         others: named.collect(),
         size,
         record,
@@ -64,19 +79,15 @@ fn called(args: &[String]) -> Result<Call, String> {
 mod tests {
     use super::*;
 
-    fn call(line: &str) -> Result<Call, String> {
-        called(
-            &line
-                .split_whitespace()
-                .map(str::to_string)
-                .collect::<Vec<_>>(),
-        )
+    fn call(line: &str) -> Result<Wish, String> {
+        let words = line.split_whitespace().map(str::to_string);
+        called(&words.collect::<Vec<_>>())
     }
 
     #[test]
     fn a_call_is_read() {
-        let expected = Call {
-            program: PathBuf::from("a.fuga"),
+        let expected = Wish {
+            program: Some(PathBuf::from("a.fuga")),
             others: vec![PathBuf::from("b"), PathBuf::from("c.fuga")],
             size: Size::Of(640, 360),
             record: Some(PathBuf::from("r")),
@@ -85,17 +96,12 @@ mod tests {
         let line = "a.fuga --size 640x360 b --record r c.fuga --confirm";
         assert_eq!(call(line), Ok(expected));
         assert_eq!(call("a.fuga").unwrap().size, SIZE);
+        assert_eq!(call("--size 64x36").unwrap().program, None);
     }
 
     #[test]
     fn a_wrong_call_says_so() {
-        for line in [
-            "",
-            "--size 640x360",
-            "a.fuga --size",
-            "a.fuga --record",
-            "a.fuga --other",
-        ] {
+        for line in ["a.fuga --size", "a.fuga --record", "a.fuga --other"] {
             assert_eq!(call(line), Err(USAGE.to_string()), "{line}");
         }
         assert!(call("a.fuga --size 640").unwrap_err().contains("not 640"));

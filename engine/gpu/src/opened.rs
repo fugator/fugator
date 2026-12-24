@@ -7,7 +7,12 @@ use crate::Gpu;
 
 /// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
 pub fn open() -> Result<Opened, String> {
-    let passed_over = |of: &str| eprintln!("no use   {of}");
+    open_telling(|line| eprintln!("{line}"))
+}
+
+/// The GPU, and to whom a line is told about each one that is passed over, the one that is taken, and why that is gone.
+pub fn open_telling(tell: impl Fn(&str) + Send + 'static) -> Result<Opened, String> {
+    let passed_over = |of: &str| tell(&format!("no use   {of}"));
     let gpu = Gpu::best(passed_over).map_err(|problem| {
         format!("{problem}, so nothing was computed; the program fugator computes on the CPU")
     })?;
@@ -15,14 +20,14 @@ pub fn open() -> Result<Opened, String> {
         true => ", which is software and no graphics card",
         false => "",
     };
-    eprintln!("device   {}{in_software}", gpu.name());
-    Ok(Box::new(Told(gpu)))
+    tell(&format!("device   {}{in_software}", gpu.name()));
+    Ok(Box::new(Told(gpu, tell)))
 }
 
-/// A GPU that says on standard error why it is gone: the answer has only that it is.
-struct Told(Gpu);
+/// A GPU that tells why it is gone: the answer has only that it is.
+struct Told<T>(Gpu, T);
 
-impl Device for Told {
+impl<T: Fn(&str)> Device for Told<T> {
     fn texels(
         &mut self,
         kernel: &Kernel,
@@ -31,7 +36,7 @@ impl Device for Told {
     ) -> Result<Given, Refusal> {
         let given = self.0.texels(kernel, sides, outside);
         if let Err(Refusal::Lost(why)) = &given {
-            eprintln!("lost     {}: {why}", self.0.name());
+            (self.1)(&format!("lost     {}: {why}", self.0.name()));
         }
         given
     }
