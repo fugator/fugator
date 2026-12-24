@@ -610,3 +610,51 @@ Johannes hat die neun Karten am 24.12.2026 beantwortet, alle mit A, wie empfohle
 | 9. Zündet eine Marke, über die man springt? | „A: Nein“ | 13:11:13 |
 
 Die Fragen standen auf den Karten kürzer als oben und ohne Code in den Antworten; vor jeder Karte stand ihr Beispiel. Die Punkte ohne Karte entscheidet erst sein Merge.
+
+## Nachtrag 2, 24.12.2026, 14:04 Uhr UTC: was der Bau ergab
+
+Gebaut sind beide Formen im Entwurf zu Pull Request 547. Aus S1 bis S20 wurden `STATES-01` bis `STATES-25`, aus T1 bis T22 `LINE-01` bis `LINE-28`; dreizehn Sätze kamen dazu. Alles, was hier steht, entscheidet erst der Merge.
+
+**Sätze, die zwei Dinge sagten, sind zwei Regeln.** S3 (`STATES-03`, `-04`), S7 (`-08`, `-09`), S15 (`-17`, `-18`), S17 (`-20`, `-21`, `-22`); T1 (`LINE-01`, `-02`), T2 (`-03`, `-04`), T3 (`-05`, `-06`), T4 (`-07`, `-08`), T5 (`-09`, `-10`), T14 (`-19`, `-20`). Beim Teilen bekam ein Satz das Wort, auf das er sich bezog:
+
+- `STATES-18` nennt, was „darin“ hieß: „Zustand hinter `:when` und `:after` beginnt neu, wenn das Muster der Gruppe wieder passt, …“.
+- `STATES-20` bis `STATES-22` sagen S17 in drei Sätzen, mit derselben Bedeutung.
+- `LINE-02`: „in einer `Timeline`“ statt „in ihr“. `LINE-06`: „Die Zeiten der `Key` und der `Clip` eines `Track`“ statt „ihre Zeiten“.
+- `LINE-09` nennt die Timeline: „der Spur `s` der `Timeline` `t`“. `LINE-10` nennt `(track t.s k)` statt „hier“.
+- `LINE-16`: „Die Zeit der Quelle eines `Clip`“ statt „seiner Quelle“. `LINE-18`: „die Summe der Töne der `Clip`, die an `k` gelten“ statt „ihrer Töne“. `LINE-25`: `Timeline` als Wort der Sprache.
+
+**Neue Sätze zu den Zuständen**
+
+- `STATES-26`: „`start` und jedes Ziel sind rein wie der Körper eines `fn`.“
+- `STATES-27`: „Eine Zeile mit `:on` steht nur in einem `states` mit `:events`; sonst ist es `E-FORM-03`.“
+- `STATES-28`: „Für den Swap heißt eine Gruppe nach ihrem Muster wie der Zweig eines `match` nach seinem Fall.“
+- `STATES-29`: „`(state-time)` und `(state-time x)` sind nie kleiner als null; beginnt die Zeit des Zustands erst nach dem Tick, sind sie in ihm null.“
+
+`STATES-26` braucht es, weil `start` und die Ziele nicht in jedem Tick rechnen: Ein Zähler darin zählte falsch. `STATES-27` füllt eine Lücke von S7. `STATES-28` macht R4 wahr: Ein neuer Pfeil lässt die Zellen der anderen Zeilen in Ruhe. `STATES-29` folgt aus S8 und S13: Eine Zeit hinter `:after` endet in dem Tick, der ihr am nächsten liegt, also bis zu einem halben Tick zu früh, und die Zeit des neuen Zustands begänne sonst unter null.
+
+**Neue Sätze zur Timeline**
+
+- `LINE-29`: „Was in einer `Timeline` anders geschrieben ist, als diese Sätze es sagen, ist `E-TIMELINE-01`.“
+- `LINE-30`: „Die Quelle eines `Clip` ist der Name eines `Image`, eines `Video` oder eines `Sound`; sonst meldet der Prüfer `E-DATEI-03`.“
+- `LINE-31`: „Das Raster aus `(texture t.s k)` hat die Bezugsgröße der Island; das `:size` einer Quelle zählt dort nicht.“
+- `LINE-32`: „`Timeline`, `track`, `playhead` und `passed?` liegen in `media`.“
+- `LINE-33`: „Der Anteil u zwischen zwei `Key` ist (k − a)/(b − a) mit ihren Zeiten a und b, aus dem genauen Bruch einmal gerundet zur nächsten `Float`, bei Gleichstand zu der mit gerader letzter Stelle; der Wert dort ist `(lerp x y u)`, mit einer Kurve `(lerp x y (ease-in u))`, ebenso mit `ease-out` und `ease-in-out`.“
+- `LINE-34`: „In einer Blende zählt ein Bild oder ein Ton mal den Anteil ihrer Zeit, der beim Einblenden um ist und beim Ausblenden noch fehlt, einmal gerundet wie zwischen zwei `Key`; wo beide laufen, mal beide.“
+- `LINE-35`: „Eine Zeit in einer `Timeline` gilt genau, wie sie dasteht; sie wird vorher keine `Float`.“
+- `LINE-36`: „Jeder `Clip` einer Spur gibt eine eigene Stimme.“
+- `LINE-37`: „Der Wert eines `Key` liest keine `Timeline`; sonst ist es `E-FREI-01`.“
+
+`LINE-29` und `LINE-30` sagen, was mit einem Tippfehler geschieht; still stehen bleiben soll er nicht. `LINE-31` legt fest, wie groß das Bild einer Spur ist, wenn ihre Clips verschieden groß sind. `LINE-33` bis `LINE-35` machen T2, T7, T8 und T14 auf das Bit genau. `LINE-36` ergänzt [[FILE-12]], das von einer Stimme je `audio` spricht. `LINE-37` schließt aus, dass sich eine Spur selbst liest.
+
+**Was in der Tabelle „Beispiele zu den Sätzen“ anders ausgeht**
+
+- S2: `(to (A))` außerhalb eines `states` ist im Modell kein `E-NAME-01`. Es hält am Kasten `library` an wie bei jedem Kopf, den es nicht kennt.
+- S19: Neben `E-AUTOMAT-02` stehen `E-LIFT-02` und `E-REIN-01`, die für jeden Zustand im Delegate von `generate` schon gelten.
+- S20 stimmt, der Zusatz „wie in einem `fn`“ gilt aber auch umgekehrt: Ein `(prev c false)` auf einen Namen von außen ist in einem `fn` erlaubt ([[FN-02]]) und darum auch hier. Das Beispiel der Tabelle, `(to (B) :on (Go) :when (prev c false))`, ist also kein Fehler; `(rising c)` an derselben Stelle ist `E-REIN-01`.
+
+**Was sonst dazukam**
+
+- `state-time` gehört wie `became?` keinem Modul und steht in keinem `use`.
+- Rechnet `(entered?)` hinter `:when` zum ersten Mal erst in einem späteren Tick, etwa in einem Zweig, fragt es den Kontext um das `states` und nicht den Zustand; `STATES-18` hat ein Beispiel dafür. Gefunden haben das die kleinen Programme.
+- Der Korpus: `03-foyer`, `10-video` und `29-springen` stehen in der neuen Schreibweise als neue Dateien unter `korpus/neu/`; die alten bleiben als Geschichte stehen, und `10-video` und `29-springen` geben jetzt Fehler, die ADR-0145 aufzählt. Geändert sind dort SZ-05, SZ-07 und SZ-11.
+- Zweite Rechnung: `model/drivers/states.py` rechnet jeden Automaten aus bis zu zwei Zeilen, 1332 an der Zahl, ein zweites Mal als Programm aus `let`, `if`, `prev` und `fold`. Alle geben in neun Ticks dasselbe.
