@@ -297,6 +297,11 @@ def begin(trees, kept, now=0, carried=None, text=None):
 def run_session(text, ticks, size=None):
     """What main gives in its first ticks over the runs and versions of a block (ADR-0076): its value and its effects
     in each tick."""
+    return session_after(text, ticks, size)[0]
+
+
+def session_after(text, ticks, size=None):
+    """What run_session gives, and the session as it stands then."""
     vs, seen = versions(text), []
     s = begin(read(vs[0].text), {}, text=text)
     for v, nxt in zip(vs, vs[1:] + [None]):
@@ -306,7 +311,7 @@ def run_session(text, ticks, size=None):
                 s.ran.add(n)
                 seen += [(value, effects)] if n == 'main' else []
         if nxt is None or nxt.after >= ticks:
-            return seen
+            return seen, s
         s = restart(s, read(nxt.text), nxt.confirm) if nxt.kind == 'restart' else SWAPS[0](s, read(nxt.text), nxt.confirm)
 
 

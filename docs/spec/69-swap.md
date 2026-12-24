@@ -15,7 +15,7 @@ needs:
 ---
 # Der Swap
 
-Was ein Swap mit dem Zustand tut: welche Zelle der neuen Fassung welche Zelle der alten übernimmt, was ein Verlust ist, was mit `(entered?)` und dem Körper eines `every-when` geschieht (N1 bis N6 und N8 in `brainstorming/nd-abschluss.md`, kern 7 Nr. 19, E16 Regel 6). Die Sätze stehen in [[ADR-0074]] und [[ADR-0108]]; wie ein Beispiel einen Swap schreibt, sagt [[ADR-0076]] ([[65-stored]]). Der Ablauf eines Swaps, seine Hinweise, der Plan und die Bewährungszeit gehören zu einem späteren Paket; die Kästen unten nennen, was dem Modell fehlt.
+Was ein Swap mit dem Zustand tut: welche Zelle der neuen Fassung welche Zelle der alten übernimmt, was ein Verlust ist, was mit `(entered?)` und dem Körper eines `every-when` geschieht (N1 bis N6 und N8 in `brainstorming/nd-abschluss.md`, kern 7 Nr. 19, E16 Regel 6). Die Sätze stehen in [[ADR-0074]] und [[ADR-0108]]; wie ein Beispiel einen Swap schreibt, sagt [[ADR-0076]] ([[65-stored]]). Die Zuordnungshinweise stehen in [[ADR-0144]]. Der Ablauf eines Swaps, der Plan und die Bewährungszeit gehören zu einem späteren Paket; die Kästen unten nennen, was dem Modell fehlt.
 
 Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den die Trennzeile nennt. Alles andere läuft weiter: Nachrichten, die unterwegs sind, kommen an ([[60-islands]]), die `Stored` halten, was gespeichert ist, und jede Island zählt ihre Ticks weiter. Die neue Fassung beginnt mit leeren Zellen ([[SWAP-13]]), und der Swap legt hinein, was er zuordnet. Lehnt er ab, läuft die alte Fassung, als wäre nichts geschehen ([[SWAP-01]]).
 
@@ -50,7 +50,7 @@ def side_of(trees):
     whole = {node.path: w for node, w in facts.notes.get('pipes', []) + [(w, w) for w in facts.notes.get('every-whens', [])]}
     plain, nodes = [rewritten(t, whole) for t in trees], {}
     for t in plain:
-        for n in inside(t):
+        for n in inside(t) if head_of(t) != 'Moved' else [t]:    # a Stelle is no part of the program
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
     pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
     nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
@@ -89,21 +89,32 @@ class Spot:
 APART = {'for-each': 2}   # head -> how many items of the form belong to the body around it; the rest is a body of its own (chapter 91)
 
 
-def walk(s):
-    """This spot of a body and each in it, in the order of the rewritten tree."""
-    yield s
+def walk(s, without):
+    """This spot of a body and each in it, in the order of the rewritten tree, but none at the places in `without`: what a
+    hint names belongs to a pair of its own (SWAP-37). The branch that stands there stays, without its expression, where
+    the hint names a call or a form and not the branch."""
+    if s.node.path not in without:
+        yield s
+        for kid in right_under(s):
+            yield from walk(kid, without)
+    elif s.role == 'branch' and not without[s.node.path]:
+        yield replace(s, node=Atom('_', s.node.line, s.node.path))
+
+
+def right_under(s):
+    """The spots right under this one."""
     node, around = s.node, s.around + (s,)
     if head_of(node) == 'let' and let_parts(node):
         names, values, body = let_parts(node)
         for n, v in zip(names, values):
             bound, role = (s.bound, None) if is_blank(n) else (stelle(s.labels, s.bound, n.text), 'value')
-            yield from walk(Spot(v, s.labels, bound, role, around))
+            yield Spot(v, s.labels, bound, role, around)
         for b in body:
-            yield from walk(Spot(b, s.labels, s.bound, None, around))
+            yield Spot(b, s.labels, s.bound, None, around)
     elif isinstance(node, Seq):
         for i, kid in enumerate(node.items[:APART.get(head_of(node))]):
             label = branch_label(node, i)
-            yield from walk(Spot(kid, s.labels + label, s.bound, 'branch' if label else None, around))
+            yield Spot(kid, s.labels + label, s.bound, 'branch' if label else None, around)
 
 
 def branch_label(node, i):
@@ -130,17 +141,27 @@ def cell_place(b, facts):
 class Body:
     """A body of one version: its spots, the first at each place, and the forms that bind a name in it by the Stelle of
     the name, all of them and those that hold a cell for it. The names of an element are cells in its body (SWAP-07); it
-    knows their for-each as the element."""
-    def __init__(self, side, roots, role=None, element=None):
-        self.side, self.spots, self.at = side, [s for r in roots for s in walk(Spot(r, role=role))], {}
+    knows their for-each as the element. What hints name in it is left out (SWAP-37)."""
+    def __init__(self, side, roots, role=None, element=None, named=(), value=None):
+        """value: where a hint names a binding whose value is the root, its let and its name in B."""
+        here = [n for n in named if not n.way]
+        self.moved = {n.cell for n in here} | {cell for n in named if n.node for cell, around in holding(n.written(), side).items() if around}
+        without = {n.node.path: n.branch for n in sorted(here, key=lambda n: n.branch) if n.node}
+        let = value and Spot(value[0])
+        top = dict(bound=stelle((), None, value[1]), role='value', around=(let,)) if value else dict(role=role)
+        self.side, self.spots, self.at = side, [s for r in roots for s in walk(Spot(r, **top), without)], {}
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
             self.at.setdefault(side.place(s.node), s)
-        bound = [(s, b.name) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s]
-        self.names = by_stelle([(s, n) for s, n in bound if head_of(s.node) != 'for-each'])
-        self.cells = by_stelle([(s, n) for s, n in bound if (s is self.element or head_of(s.node) != 'for-each')
-                                and keeps_value((s.node.path, n), side)])
+        self.binders = [(s, b) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s
+                        and (s is self.element or head_of(s.node) != 'for-each') and not is_blank(s.node)]
+        bound = [(s, b.name) for s, b in self.binders if (() if s is self.element else s.node.path, b.name) not in self.moved]
+        self.names = by_stelle([(s, n) for s, n in bound if s is not self.element])
+        self.cells = by_stelle([(s, n) for s, n in bound if keeps_value((s.node.path, n), side)])
+        if value:
+            self.at.setdefault(let.node.path, let)
+            self.names[stelle((), None, value[1])] = [let.node.path]
 
 
 def by_stelle(bound):
@@ -156,14 +177,22 @@ LOST = '(lost)'                       # the binding of a spot of A that B has no
 
 class Pair:
     """A body of A and the body of B the swap finds for it, each given by its roots and their role, that of an element also
-    by its for-each."""
-    def __init__(self, a, b, ra, rb, role=None, ea=None, eb=None):
-        self.a, self.b, self.old, self.new = a, b, Body(a, ra, role, ea), Body(b, rb, role, eb)
+    by its for-each. Where a hint names a node, `given` says that the two roots are the same; where it names a binding,
+    `value` gives its let and its name in B, which both roots then have."""
+    def __init__(self, a, b, ra, rb, role=None, ea=None, eb=None, hints=None, given=False, value=None):
+        self.a, self.b, self.hints, self.given = a, b, hints or Hints(), given
+        self.old, self.new = Body(a, ra, role, ea, self.hints.old, value), Body(b, rb, role, eb, self.hints.new, value)
 
     def bound(self, s, body):
         """The Stelle of the binding whose expression holds this spot, as B has it; LOST where B has none for it, None
         where no binding holds the spot."""
         return s.bound and (found(s.bound, self.old.names, self.new.names) or LOST) if body is self.old else s.bound
+
+    def reads(self, side):
+        """How the swap reads an expression of this version to compare it with one of the other: a hint gives what it names
+        the same name in both, and one that nothing else has (SWAP-46)."""
+        names = names_by_hints(self.hints, side, side is self.a)
+        return lambda node: with_names(node, names)
 ```
 
 ![[SWAP-01]]
@@ -171,6 +200,360 @@ class Pair:
 ![[SWAP-02]]
 
 ![[SWAP-03]]
+
+## Zuordnungshinweise
+
+Ein Zuordnungshinweis `(Moved [alt] [neu])` sagt dem Swap, was in Fassung B das ist, was in Fassung A woanders stand oder anders hieß. Er steht als Deklaration in Fassung B. Der Editor kann ihn auch mit dem Swap schicken, statt ihn in den Text zu schreiben (E16, „letztere stehen im Journal“); er sagt dann dasselbe.
+
+![[SWAP-35]]
+
+![[SWAP-36]]
+
+![[SWAP-37]]
+
+![[SWAP-51]]
+
+![[SWAP-38]]
+
+![[SWAP-47]]
+
+![[SWAP-39]]
+
+![[SWAP-40]]
+
+![[SWAP-50]]
+
+![[SWAP-41]]
+
+![[SWAP-42]]
+
+![[SWAP-49]]
+
+![[SWAP-43]]
+
+![[SWAP-44]]
+
+![[SWAP-48]]
+
+![[SWAP-45]]
+
+![[SWAP-52]]
+
+![[SWAP-46]]
+
+`segments` liest eine Stelle, `stands_for` findet in einer Fassung, was sie nennt: ein `Named` sagt den Weg vom Körper, in dem die Stelle beginnt, zu dem, in dem das Genannte steht, die Zelle seines Namens dort und seinen Ausdruck. `hints_of` hält die Zuordnungshinweise eines Swaps. Ein Paar von Körpern kennt die, die in ihm beginnen, und was irgendeiner in ihm nennt; das nimmt an den Schritten der Zuordnung nicht teil. `by_hint` gibt `frame` für einen Ort, den ein Zuordnungshinweis nennt, das Paar aus den beiden genannten Ausdrücken.
+
+```python
+from dataclasses import replace
+
+
+@dataclass(frozen=True)
+class Named:
+    """What a Stelle names in one version: the way to its body, a step (place, AT) into each call and (place, key) into
+    each for-each, the key None for every element; the cell of its name in that body; and its expression: the value of a
+    binding, or a call, a form or a branch. Of a name also its binding."""
+    way: tuple
+    cell: tuple = None
+    node: object = None
+    branch: bool = False
+    bound: object = None
+
+    def call(self):
+        return self.cell is None and not self.branch
+
+    def written(self):
+        """The place of its expression behind the calls on the way, without the elements; where it has none, as the name of an
+        element, that of the form that binds it."""
+        return tuple(k for at, key in self.way if key == AT for k in at + (AT,)) + (self.node.path if self.node else self.bound.place)
+
+    def holds(self, other):
+        """Does the expression that this names hold what the other names, seen from the same body?"""
+        at, there = self.node.path, other.written()
+        return lies_in(there, at) and (there != at or not other.node or other.call() and not self.call())
+
+
+@dataclass(frozen=True)
+class Move:
+    """What a hint names in A and in B; of a binding with a value in B its let there and its name."""
+    old: Named
+    new: Named
+
+
+@dataclass
+class Hints:
+    """The hints of a swap by the names of the bodies in A and B where they begin, and the defops each says are the same;
+    for one pair of bodies: the hints that begin there, what hints name in it and behind it, and the hints for the names
+    that can stand in it."""
+    moves: dict = field(default_factory=dict)
+    same: dict = field(default_factory=dict)
+    here: list = field(default_factory=list)
+    old: list = field(default_factory=list)
+    new: list = field(default_factory=list)
+    near: list = field(default_factory=list)
+
+    def behind(self, old, new, here=()):
+        """The hints for the bodies behind these ways, of which these begin there."""
+        near = [(m.old and inside_of(m.old, old), m.new and inside_of(m.new, new)) for m in self.near]
+        return Hints(self.moves, self.same, list(here), farther(self.old, old) + [m.old for m in here], farther(self.new, new) + [m.new for m in here],
+                     [Move(x, y) for x, y in near if x or y] + list(here))
+
+
+def farther(names, way):
+    """What lies behind this way, seen from there."""
+    return [replace(n, way=n.way[len(way):]) for n in names if len(n.way) >= len(way) and all(
+        at == there and (key is None or key == AT or key == step) for (at, key), (there, step) in zip(n.way, way))]
+
+
+def inside_of(named, way):
+    """The same seen from the end of this way: in an element the names around it still stand, in the body of a call only its
+    own; None where no name there means it."""
+    for step in way:
+        seen = farther([named], (step,)) if named.way else [named] * (step[1] != AT)
+        if not seen:
+            return None
+        named = seen[0]
+    return named
+
+
+def along(way, place):
+    """The keys of the elements on this way that the hint leaves open, as this place goes it, and the place behind the way;
+    None where the place goes elsewhere."""
+    keys = []
+    for at, key in way:
+        step, place = place[len(at):len(at) + 1], place[len(at) + 1:] if place[:len(at)] == at else None
+        if place is None or not step or (step != (AT,) if key == AT else not isinstance(step[0], tuple) or key not in (None, step[0])):
+            return None
+        keys += [step[0]] if key is None else []
+        place = place[1:] if key != AT else place
+    return keys, place
+
+
+def place_behind(way, keys):
+    """The place in the run where this way leads, with these keys where the hint leaves them open."""
+    keys, out = iter(keys), ()
+    for at, key in way:
+        out += at + ((AT,) if key == AT else (key or next(keys), AT))
+    return out
+
+
+def by_hint(move, place, name, p):
+    """What frame gives for a cell of A that this hint takes along; None where it does not, False where B has no place for it."""
+    found = along(move.old.way, place)
+    if found is None:
+        return None
+    rest, before = found[1], place_behind(move.new.way, found[0])
+    if move.old.cell == (rest, name):
+        return bool(move.new.cell) and (None, before, move.new.cell)
+    old, new = move.old.node, move.new.node
+    root = rest[:first_step(rest)]
+    if not (old and new and any(root in (n.path, p.a.place(n)) for n in inside(old))) or (
+            root in (old.path, p.a.place(old)) and of_branch(name) and not move.old.branch and rest == root):
+        return None                                      # the bit of a branch belongs to the form around it
+    f = frame(rest, named_pair(move, p), name)
+    return bool(f) and (f[0], before + f[1], f[2])
+
+
+def of_operator(move, p):
+    """The hints that begin in the defop of the last call on the way to what this one names, seen from there."""
+    ways, starts = [], []
+    for named, side in ((move.old, p.a), (move.new, p.b)):
+        calls = [i for i, (at, key) in enumerate(named.way) if key == AT]
+        if not calls:
+            return []
+        ways.append(named.way[calls[-1] + 1:])
+        starts.append(defops_at(side.facts)[named.way[calls[-1]][0]].items[1].text)
+    return [Move(old, new) for m in p.hints.moves.get(tuple(starts), []) for old, new in zip(farther([m.old], ways[0]), farther([m.new], ways[1]))]
+
+
+def named_pair(move, p):
+    """The pair of the two expressions a hint names (SWAP-37)."""
+    old, new = move.old, move.new
+    hints = p.hints.behind(old.way, new.way, of_operator(move, p))
+    hints.here, hints.old, hints.new = ([m for m in hints.here if old.holds(m.old)], [n for n in hints.old if old.holds(n)],
+                                        [n for n in hints.new if new.holds(n)])
+    if old.cell and new.cell:
+        return Pair(p.a, p.b, [old.node], [new.node], hints=hints, value=(p.b.nodes[new.cell[0]], new.cell[1]))
+    return Pair(p.a, p.b, [old.node], [new.node], 'branch' if new.branch else None, hints=hints, given=True)
+```
+
+Die Segmente hinter dem ersten sind Zweige, Schlüssel und Namen, jeder mit einer Nummer oder ohne ([[SWAP-39]] bis [[SWAP-42]], [[SWAP-49]], [[SWAP-50]]).
+
+```python
+SIDES = {'then': 2, 'else': 3}        # the branches of an if, by their position in it
+
+
+def segment(node):
+    """What a segment of a Stelle after the first says: ('branch', its label), ('key', the key) or ('name', the name, its
+    number or None); None where it is not written as one."""
+    if is_name(node):
+        return 'name', node.text, None
+    if is_blank(node):
+        return 'branch', ('case', '_')
+    if not is_call(node) or not is_name(node.items[0]):
+        return None
+    head, rest = node.items[0].text, node.items[1:]
+    if head in SIDES and not rest:
+        return 'branch', ('if', SIDES[head])
+    if head == 'key':
+        return ('key', literal_key(rest[0])) if len(rest) == 1 and (is_string(rest[0]) or is_number(rest[0])) else None
+    if written_name(head)[:1].isupper() and not literals_in(node):      # no pattern holds a number (MATCH-01)
+        return 'branch', ('case', case_of(node))
+    whole = len(rest) == 1 and is_number(rest[0]) and number_of(rest[0])
+    return ('name', head, whole) if is_int(whole) and whole > 0 else None
+
+
+def literal_key(node):
+    return string_of(node.text) if is_string(node) else number_of(node)
+
+
+def segments(node):
+    """The segments of a Stelle after the first, the name of an island or a defop; None where it is not written as one."""
+    if not (isinstance(node, Seq) and node.open == '[' and node.items and is_name(node.items[0])):
+        return None
+    out = [segment(n) for n in node.items[1:]]
+    return None if None in out else out
+
+
+def meant(found, segments):
+    """Of these (labels, binding, name, what), in the order of the rewritten text, those that the segments mean."""
+    labels, words = tuple(s[1] for s in segments if s[0] == 'branch'), [s[1:] for s in segments if s[0] == 'name']
+    if [s[0] for s in segments] != ['name'] * (len(words) - 1) + ['branch'] * len(labels) + ['name'] or any(number for word, number in words[:-1]):
+        return []
+    hits = [what for around, bound, name, what in found if as_written(around) == labels
+            and [written_name(n) for n in (bound, name) if n] == [written_name(word) for word, number in words]]
+    number = words[-1][1]
+    return hits if number is None else hits[number - 1:number]
+
+
+def as_written(labels):
+    """The branches to a spot, their cases as the program writes them (written_name)."""
+    return tuple((kind, written_name(label) if kind == 'case' else label) for kind, label in labels)
+
+
+def bound_in(body, way):
+    """Each name bound in a body, with its Stelle and what a hint names by it."""
+    own = [b for d, b in body.side.facts.notes.get('defops', [])]
+    order = {s: i for i, s in enumerate([body.element] + body.spots)}            # first the names of an element
+    for s, b in sorted(body.binders, key=lambda binder: order[binder[0]]):
+        if any(b is o for o in own):                     # the name of a defop is bound around it, not in its body
+            continue
+        labels, bound, _ = stelle(s.labels, s.bound, b.name)
+        yield labels, bound, b.name, Named(way, (() if s is body.element else s.node.path, b.name), bound_value(s.node, b.name), bound=b)
+
+
+def nodes_of(body):
+    """Each call and each form in a body, with its Stelle: its head stands for its name."""
+    operators = defops_at(body.side.facts)
+    for s in body.spots:
+        head = head_of(s.node) or s.node.path in operators and s.node.text
+        if head and head != 'defop' and not any(beside(outer, inner) for outer, inner in zip(s.around, s.around[1:] + (s,))):
+            yield s.labels, s.bound and (s.bound[1] or s.bound[2]), head, s
+
+
+def beside(outer, inner):
+    """Is the inner spot the pattern of a branch or a part of a defop before its body? In them stand no calls to name."""
+    if outer.role == 'branch' and outer.labels[-1][0] == 'case':
+        return inner.node is outer.node.items[0]
+    return head_of(outer.node) == 'defop' and not any(inner.node is n for n in defop_parts(outer.node)[3])
+
+
+def stands_for(segments, body, way=()):
+    """What the segments name from this body on: a binding, else a call or a form, with a number the other way round; else
+    a branch, else what lies behind a call."""
+    nodes = list(nodes_of(body))
+    found = [meant(bound_in(body, way), segments), [Named(way, node=s.node) for s in meant(nodes, segments)], branches(segments, body, way)]
+    if any(found):
+        return found[1] or found[0] if segments[-1][0] == 'name' and segments[-1][2] else next(hits for hits in found if hits)
+    return [hit for i in range(1, len(segments)) for s in meant(nodes, segments[:i]) for hit in behind_call(s.node, segments[i:], body.side, way)]
+
+
+def branches(segments, body, way):
+    """The branch the segments name where the last one is a branch."""
+    labels, words = tuple(s[1] for s in segments if s[0] == 'branch'), [s[1] for s in segments if s[0] == 'name']
+    if [s[0] for s in segments] != ['name'] * len(words) + ['branch'] * len(labels) or not labels:
+        return []
+    return [Named(way, node=s.node, branch=True) for s in body.spots if s.role == 'branch'
+            and as_written(s.labels) == labels and words == ([written_name(s.bound[1] or s.bound[2])] if s.bound else [])]
+
+
+def behind_call(node, segments, side, way):
+    """What the segments name in the body of a call of a defop or in the elements of a for-each (SWAP-42)."""
+    if node.path in defops_at(side.facts):
+        return stands_for(segments, Body(side, [defop_of(side, node)]), way + ((node.path, AT),))
+    if head_of(node) in APART and head_of(node) != 'for-each':
+        raise Unspecified('hints', f'eine Stelle in dem Ablauf in Zeile {node.line}')
+    if head_of(node) != 'for-each':
+        return []
+    one = segments[0][0] == 'key'
+    segments, key = segments[one:], (EACH, segments[0][1], 0) if one else None
+    return stands_for(segments, Body(side, each_parts(node)[2], element=node), way + ((node.path, key),)) if segments else []
+
+
+def begins(node, side):
+    """Where a Stelle can begin: ('island' or 'defop', its name, the roots of its body)."""
+    name = node.items[0].text
+    islands = [('island', name, body_of(side.trees, name))] if name == 'main' or name in island_heads(side.trees) else []
+    return islands + [('defop', d.items[1].text, [side.nodes[d.path]]) for d, b in side.facts.notes.get('defops', []) if written_name(d.items[1].text) == name]
+
+
+def written_hints(trees):
+    """Each Moved of a version that is written as one (SWAP-35)."""
+    return [t for t in trees if is_call(t) and t.items[0].text == 'Moved' and well_written(t)]
+
+
+def well_written(node):
+    return len(node.path) == 1 and len(node.items) == 3 and None not in [segments(n) for n in node.items[1:]]
+
+
+def hints_of(a, b):
+    """The hints that version B brings, and of each that says nothing the Moved and why (SWAP-44, SWAP-45)."""
+    out, wrong, old = Hints(), [], [text_of(t) for t in written_hints(a.trees)]
+    for t in written_hints(b.trees):
+        if text_of(t) not in old:
+            why = add_hint(t, a, b, out)
+            wrong += [(t, why)] if why else []
+    for moves in out.moves.values():                     # what lies in another is looked at first
+        moves.sort(key=lambda m: (-len(m.old.way), len(list(inside(m.old.node)) if m.old.node else []), not m.old.call()))
+    return out, wrong
+
+
+def add_hint(t, a, b, out):
+    """Put this Moved into the hints, or say why it cannot be."""
+    if any(is_name(n) and '/' in n.text.strip('/') for n in inside(t)):
+        raise Unspecified('hints', f'ein Operator in der Schreibweise mit Modul in Zeile {t.line}')
+    starts, found = [], []
+    for node, side in zip(t.items[1:], (a, b)):
+        rest = segments(node)
+        hits = [(start, hit) for start in begins(node, side) for hit in (stands_for(rest, Body(side, start[2])) if rest else [None])]
+        if len(hits) != 1:
+            return f'{text_of(node)} nennt in der {"alten" if side is a else "neuen"} Fassung {"mehreres" if hits else "nichts"}'
+        starts, found = starts + [hits[0][0]], found + [hits[0][1]]
+    (kind, x, _), (other, y, _), old, new = *starts, *found
+    if kind != other or (old is None) != (new is None) or old and [k for _, k in old.way].count(None) != [k for _, k in new.way].count(None):
+        return 'die beiden Stellen nennen nicht dieselbe Art von Ort'
+    if kind == 'island' and (x != y or old is None):
+        raise Unspecified('hints', f'der Zuordnungshinweis in Zeile {t.line} nennt eine ganze Island oder zwei verschiedene')
+    if old is None:
+        if x in out.same or y in out.same.values():
+            return 'ein Zuordnungshinweis davor nennt schon einen der beiden'
+        out.same[x] = y
+    else:
+        if any(same_named(m.old, p, old, x, a) or same_named(m.new, q, new, y, b) for (p, q), ms in out.moves.items() for m in ms):
+            return 'ein Zuordnungshinweis davor nennt schon eine der beiden Stellen'
+        out.moves.setdefault((x, y), []).append(Move(old, new))
+
+
+def same_named(n, x, m, y, side):
+    """Do two hints name the same in some instance or element of a version, the one from the body x on, the other from y on?"""
+    if len(n.way) < len(m.way):
+        n, x, m, y = m, y, n, x
+    cut = len(n.way) - len(m.way)
+    if cut:                                              # the shorter way must begin in the defop that the longer one goes through
+        at, key = n.way[cut - 1]
+        x = defops_at(side.facts)[at].items[1].text if key == AT else None
+    return x == y and all(at == there and (None in (key, step) or key == step) for (at, key), (there, step) in zip(n.way[cut:], m.way)) and (
+        (n.cell, n.branch, n.node and n.node.path) == (m.cell, m.branch, m.node and m.node.path))
+```
 
 ## Instanzen und Elemente
 
@@ -197,14 +580,24 @@ def defop_of(side, node):
 INSIDE = []               # functions(place, pair) -> the pair of bodies in a form in APART that a written place lies in: None where it lies in none, False where the swap finds none for it (chapter 91)
 
 
-def frame(place, p):
+def first_step(place):
+    """Where in a place the first instance or element stands; None where there is none."""
+    return next((i for i, s in enumerate(place) if s == AT or isinstance(s, tuple)), None)
+
+
+def frame(place, p, name=None):
     """The pair of bodies the last part of a place lies in, the place in B before that part, and that part as it is
-    written; None where the swap finds no instance on the way."""
-    cut = next((i for i, s in enumerate(place) if s == AT or isinstance(s, tuple)), None)
+    written; None where the swap finds no instance on the way. Where a hint names the cell itself, there is no pair, and
+    the last part is that cell in B (SWAP-36)."""
+    for move in p.hints.here:
+        there = by_hint(move, place, name, p)
+        if there is not None:
+            return there or None
+    cut = first_step(place)
     for find in INSIDE:
         inner = find(place[:cut], p)                     # up to the first instance or element; without one, the whole place
         if inner is not None:
-            return frame(place, inner) if inner else None
+            return frame(place, inner, name) if inner else None
     if cut is None:
         return p, (), place
     there = instances(p).get(place[:cut])
@@ -214,10 +607,12 @@ def frame(place, p):
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
     if isinstance(place[cut], tuple):                    # an element, by its key and rank (SWAP-07, EACH-29)
-        inner = Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], ea=here, eb=there)
-        f = frame(place[cut + 2:], inner)
+        hints = p.hints.behind(((here.path, place[cut]),), ((there.path, place[cut]),))
+        f = frame(place[cut + 2:], Pair(p.a, p.b, each_parts(here)[2], each_parts(there)[2], ea=here, eb=there, hints=hints), name)
         return f and (f[0], there.path + place[cut:cut + 2] + f[1], f[2])
-    f = frame(place[cut + 1:], Pair(p.a, p.b, [defop_of(p.a, here)], [defop_of(p.b, there)]))
+    da, db = defop_of(p.a, here), defop_of(p.b, there)
+    hints = p.hints.behind(((here.path, AT),), ((there.path, AT),), p.hints.moves.get((da.items[1].text, db.items[1].text), []))
+    f = frame(place[cut + 1:], Pair(p.a, p.b, [da], [db], hints=hints), name)
     return f and (f[0], there.path + (AT,) + f[1], f[2])
 ```
 
@@ -254,11 +649,28 @@ def moved(cell, top):
 
 def follows(cell, top):
     """The cell in B that a cell of A in an island is, whatever its type; None where B has none."""
+    return next(iter(takers(cell, top)), None)
+
+
+def takers(cell, top):
+    """The cells in B that take over the value of a cell of A in an island: the one that it is and, where what a hint names
+    stands in it and gives its value, each other of B of which that is so (SWAP-51)."""
+    around, there = same_value(cell, top)
+    named = [c for c in there if c[1] == cell[1]]
+    own = None if around else own_place(cell, top)
+    return named + [c for c in there if there[c] and c not in named] if around else [own] if own else named
+
+
+def own_place(cell, top):
+    """The cell in B that a cell of A finds by itself, by its place or because a hint names it."""
     place, name = cell
-    f = frame(place, top)
+    f = frame(place, top, name)
     if f is None:
         return None
     p, before, last = f
+    if p is None:                                        # a hint names it; that of an element lies before its body
+        there = before + last[0] if last[0] else before[:-1], last[1]
+        return there if keeps_value(there, top.b) else None
     if isinstance(name, tuple):                          # an every-when holds what the entries of its context were
         there = follows((name[1], None), top)
         if not there:
@@ -274,6 +686,60 @@ def follows(cell, top):
     if there is p.new.element:
         return before[:-1], name
     return before + (p.b.place(there.node) if of_branch(name) else there.node.path), name
+
+
+def computed(place, side, seen=()):
+    """Where in the run the value of the expression at this place is computed: a let gives that of its last expression, a call
+    that of the body of its defop, a name that of its binding. A defop whose value is its own call computes none: the place
+    where that is seen."""
+    node, body, seen = side.nodes[site((place, None))], place[:len(place) - len(written(place))], seen + (written(place),)
+    if head_of(node) == 'let' and let_parts(node):
+        there = let_parts(node)[2][-1].path
+    elif is_call(node) and node.path in defops_at(side.facts):
+        there = node.path + (AT,) + defop_parts(defop_of(side, node))[3][-1].path
+    else:
+        use = next((u.binding for u in side.facts.uses if u.path == node.path and u.name == node.text), None) if is_name(node) else None
+        value = use and bound_value(side.nodes[use.place], use.name)
+        there = value and value.path
+    return computed(body + there, side, seen) if there and written(there) not in seen else place
+
+
+def values_of(node, side):
+    """The expressions whose value a form keeps, each with the name of its cell: of a let what it binds, of a prev without a
+    name what it looks back at."""
+    if head_of(node) == 'let' and let_parts(node):
+        return [(n.text, v) for n, v in zip(*let_parts(node)[:2]) if not is_blank(n)]
+    return [(None, node.items[1])] if head_of(node) == 'prev' and node.path not in named_prevs(side.facts) else []
+
+
+def bodies(place):
+    """The places before the body of the run that holds this place and before each around it, from outside."""
+    return [()] + [place[:i + 1] for i, step in enumerate(place) if step == AT]
+
+
+def holding(place, side):
+    """The cells that hold exactly the value of the expression at this place of the run, a binding of a let or a prev without
+    a name, and of each whether the expression stands in it (SWAP-51)."""
+    end = computed(place, side)
+    return {(body + at, name): lies_in(place, body + value.path) for body in bodies(end) for at, node in side.nodes.items()
+            for name, value in values_of(node, side) if computed(body + value.path, side) == end}
+
+
+def same_value(cell, top):
+    """Does what a hint names stand in this cell of A and give its value, and the cells of B with the value of the same (SWAP-51)."""
+    a, (place, name), node = top.a, cell, top.a.nodes.get(site(cell))
+    for value in [v for n, v in values_of(node, a) if n == name] if node else ():
+        whole = place[:len(place) - len(written(place))] + value.path
+        end = computed(whole, a)
+        for body in bodies(end):
+            f = frame(body, top)
+            for move in f[0].hints.here if f else ():
+                on = along(move.old.way, end[len(body):]) if move.old.node and move.new.node else None
+                at = on and end[:len(end) - len(on[1])] + move.old.node.path
+                if at and computed(at, a) == end:
+                    there = holding(f[1] + place_behind(move.new.way, on[0]) + move.new.node.path, top.b)
+                    return lies_in(at, whole), {c: v for c, v in there.items() if c[1] is None or keeps_value(c, top.b)}
+    return False, {}
 
 
 OF_BRANCH = [ENTRY, ENTRIES]
@@ -319,7 +785,7 @@ def partner(s, name, p):
     else:                                                # the whole value of a binding (SWAP-18)
         let = binder(s.around[-1], s.bound[2], p, p.old.names, p.new.names)
         value = let and bound_value(let.node, s.bound[2])
-        there = value and p.new.at[value.path]
+        there = value and p.new.at.get(value.path)       # none where a hint names it
         there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
@@ -426,6 +892,12 @@ def body_of(trees, name):
     return [island_heads(trees)[name].name, *island_heads(trees)[name].body]
 
 
+def pair_for(a, b, name):
+    """The bodies of an island in the two versions of a swap, with the hints of the new one."""
+    hints = hints_of(a, b)[0]
+    return Pair(a, b, body_of(a.trees, name), body_of(b.trees, name), hints=hints.behind((), (), hints.moves.get((name, name), [])))
+
+
 def on_gpu(cells, side):
     """A swap does not take over a value on the GPU yet (box gpu-state)."""
     for cell, value in cells.items():
@@ -433,9 +905,10 @@ def on_gpu(cells, side):
             raise Unspecified('gpu-state', f'die Zelle in Zeile {side.nodes[site(cell)].line} hält einen Wert auf der GPU')
 
 
-def code_at(places, side):
+def code_at(places, side, read=lambda node: node):
     """The code that computes at these places of the run: what stands there and the bodies of each defop, fn and method that
-    it calls by name, also through those (EVERY-20); of a method that of the instance the call takes (IFACE-11)."""
+    it calls by name, also through those (EVERY-20); of a method that of the instance the call takes (IFACE-11). `read` gives
+    each text as the swap reads it (SWAP-46)."""
     facts = side.facts
     fns = [(call.path, node.path) for call, head in facts.notes.get('calls', []) for node, owner in facts.notes.get('fns', [])
            if owner is not None and head.binding is owner]
@@ -444,16 +917,56 @@ def code_at(places, side):
         return ([(call, place_beside(p, body)) for call, body in fns if lies_in(call, written(p))]
                 + [(call.path, place_beside(p, call.path) + (AT,) + defop.path) for call, defop in operator_calls(facts) if lies_in(call.path, written(p))]
                 + [(use.path, place) for use, place in instances_taken(p, side.program) if is_call(use)])
-    return Code(places, lambda p: text_of(side.nodes[written(p)]), calls, side.program)
+    return Code(places, lambda p: text_of(read(side.nodes[written(p)])), calls, side.program)
 
 
-def changed(cell, there, a, b):
+def changed(cell, there, p):
     """Does the swap change the code of the body of an every-when, the cells of which these are: itself, its literals or
     what it calls?"""
     def body(cell, side):
         path = tuple(k for k in cell[0] if not isinstance(k, tuple))
-        return code_at([place_beside(path, side.place(n)) for n in every_when_parts(side.nodes[site(cell)])[1]], side)
-    return body(cell, a) != body(there, b)
+        return code_at([place_beside(path, side.place(n)) for n in every_when_parts(side.nodes[site(cell)])[1]], side, p.reads(side))
+    return body(cell, p.a) != body(there, p.b)
+
+
+def pair_around(cell, top):
+    """The pair of bodies in which a cell of a form lies."""
+    found = frame(cell[0], top)
+    return found[0] if found else top
+
+
+def names_by_hints(hints, side, old):
+    """The names in this version of what the hints name in it, by the place where each is written: one of a binding that
+    a hint names, or that has exactly its value (SWAP-51), and one of a defop. The number of the hint is the same in both.
+    What a hint names in a defop has it in each text of that defop."""
+    out, uses = {}, [(u.path, u.binding) for u in side.facts.uses if u.binding]
+    for i, m in enumerate(hints.near + [m for moves in hints.moves.values() for m in moves]):
+        named = m.old if old else m.new
+        if not named:                                    # it stands in this body in the other version only
+            continue
+        cells = holding(named.written(), side) if named.node else []
+        bound = [b for b in side.facts.bindings if (b.place, b.name) in cells] + [named.bound] * (AT not in [key for _, key in named.way])
+        for b in filter(None, bound):
+            out.update(dict.fromkeys([q for q, x in uses if x is b] + [where_bound(b, side)], f'({i})'))
+    for d, b in side.facts.notes.get('defops', []):
+        if b.name in (hints.same if old else hints.same.values()):
+            out.update(dict.fromkeys([q for q, x in uses if x is b] + [d.path + (1,)], f'({hints.same.get(b.name) if old else b.name})'))
+    return out
+
+
+def where_bound(b, side):
+    """The place of the name itself in the form that binds it."""
+    form = side.nodes[b.place]
+    if bound_by_let(b, side.facts):
+        return let_parts(form)[0][b.index].path
+    return next(n.path for n in inside(form) if isinstance(n, Atom) and n.text == b.name and n.path != form.path + (1,))
+
+
+def with_names(node, names):
+    """The node with these names at these places; what follows a point stays."""
+    if isinstance(node, Seq):
+        return Seq(node.open, tuple(with_names(n, names) for n in node.items), node.line, node.path)
+    return Atom('.'.join([names[node.path]] + node.text.split('.')[1:]), node.line, node.path) if node.path in names else node
 
 
 def pure_body(node, side):
@@ -502,19 +1015,22 @@ def swap(s, trees, confirm):
             lost = lost or any(is_loss(c, a, name) for c in state)
             continue
         on_gpu(state, a)
-        top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
+        top = pair_for(a, b, name)
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-        cells_of_b = {cell: moved(cell, top) for cell in state}
+        cells_of_b, hinted = {cell: moved(cell, top) for cell in state}, [cell for cell in state if any(same_value(cell, top))]
+        held = {there for cell in hinted for there in takers(cell, top)}
+        cells_of_b.update({cell: None for cell, there in cells_of_b.items() if there in held and cell not in hinted})     # a hint goes first (SWAP-36)
         for undo in UNDONE:
             undo(cells_of_b, top, state, new.cells[name])
-        for cell, there in cells_of_b.items():
+        more = [(cell, there) for cell in hinted for there in takers(cell, top) if there not in cells_of_b.values()]
+        for cell, there in [*cells_of_b.items(), *more]:
             if not there:
                 lost = lost or is_loss(cell, a, name)
                 continue
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
             waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
-            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(cell, there, a, b)) and pure_body(now, b):
+            if cell[1] is None and head_of(here) == 'every-when' and (waits or changed(cell, there, pair_around(cell, top))) and pure_body(now, b):
                 new.islands.forced.setdefault(name, set()).add(there[0])        # its value is computed anew
             else:
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
@@ -576,25 +1092,90 @@ Eine Definition, die kein Port nennt, darf der Swap ändern:
 (let [p (port a p)] p.x)
 ```
 
-Die Hinweise eines Swaps, `Moved` und `Keep`, kennt das Modell nicht; es hält an ihnen an (Kasten `hints`):
-
 ```python
 @scanner('Moved')
+def scan_moved(node, scope, owner, facts):
+    facts.note('moved', node)
+```
+
+`Keep` und einen Zuordnungshinweis für eine ganze Island kennt das Modell nicht; es hält daran an (Kasten `hints`):
+
+```python
 @scanner('Keep')
 def scan_hint(node, scope, owner, facts):
     unread(node, scope, facts, 'hints', f'ein Hinweis für den Swap in Zeile {node.line}')
 ```
 
 ```fuga clean open=hints
-(Moved [main a] [main b])
-(let [b (+ (prev b 0) 1)]
-  b)
-```
-
-```fuga clean open=hints
 (let [a (+ (prev a 0) 1)
       k (Keep [main a])]
   a)
+```
+
+```fuga clean open=hints ticks=4
+(defisland a :tick 60 :out [(p Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> p)))
+(port a p)
+;; === swap 2
+(Moved [a] [b])
+(defisland b :tick 60 :out [(p Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> p)))
+(port b p)
+```
+
+Auch wo beide dieselbe Island nennen, und wo eine Zelle in eine andere Island wandert:
+
+```fuga clean open=hints ticks=4
+(defisland a :tick 60 :out [(p Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> p)))
+(port a p)
+;; === swap 2
+(Moved [a] [a])
+(defisland a :tick 60 :out [(p Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> p)))
+(port a p)
+```
+
+```fuga clean open=hints ticks=4
+(defisland a :tick 60 :out [(p Int :init 0)]
+  (let [n (+ (prev n 0) 1)] (send n -> p)))
+(port a p)
+;; === swap 2
+(Moved [a n] [main n])
+(defisland a :tick 60 :out [(p Int :init 0)] (send 1 -> p))
+(let [n (+ (prev n 0) 1)] (+ n (port a p)))
+```
+
+Ebenso an einer Stelle in einem Schritt eines Ablaufs, denn für das Segment „Schritt“ gibt N8 keine Schreibweise an:
+
+```fuga clean open=hints ticks=4
+(sequence
+  (stay (let [n (+ (prev n 0) 1)] n) :for 0.1)
+  (stay 7))
+;; === swap 2
+(Moved [main sequence n] [main sequence m])
+(sequence
+  (stay (let [m (+ (prev m 0) 1)] m) :for 0.1)
+  (stay 7))
+```
+
+Ebenso an einem Operator in der Schreibweise mit Modul:
+
+```fuga clean open=hints ticks=4
+(module haupt)
+(use fx :as f)
+(let [a (f/glow 1.0)] a)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (let [n (+ (prev n 0.0) x)] n))
+;; === swap 2
+(module haupt)
+(use fx :as f)
+(Moved [f/glow n] [f/glow m])
+(let [a (f/glow 1.0)] a)
+;; ---
+(module fx)
+(defop glow [(x Float)] -> Float (let [m (+ (prev m 0.0) x)] m))
 ```
 
 Ein Wert auf der GPU in einer Zelle hält am Kasten `gpu-state` an:
@@ -648,7 +1229,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 ## Was das Modell weglässt
 
 > [!missing] hints
-> Die Hinweise eines Swaps (B2): `Moved`, `Keep` und `:was` an Zellen, Operatoren, Islands, Controls und Cues, die das Segment „Operator“ einer Stelle in der Schreibweise mit Modul (Paket Module), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt nur `confirm` an der Trennzeile ([[ADR-0076]]); an einem Hinweis hält es an.
+> Zuordnungshinweise außer `Moved`: `Keep`, und `:was` und `:keep` an Definitionen und Bindungen (N7, N8, B2). Ein `Moved` für eine ganze Island oder zwischen zwei Islands, für Controls, Cues und einen Schritt eines Ablaufs, und eines, das einen Operator in der Schreibweise mit Modul nennt (Paket Module). Der Zuordnungshinweis, den der Editor mit dem Swap schickt, statt ihn in den Text zu schreiben (E16), der Plan, der Verluste vor dem Swap nennt, und die Bestätigung im Werkzeug. Das Modell kennt `Moved` im Text und `confirm` an der Trennzeile ([[ADR-0076]]); an den übrigen hält es an.
 
 > [!missing] gpu-state
 > Zustand auf der GPU über einen Swap oder einen Neustart: „GPU-Zustand auf Wunsch“ (kern 4.2 Nr. 4), was B1 Regel 1 flüchtig nennt. Das Modell hält an einer Zelle, die einen Wert auf der GPU hält, wenn ein Swap sie übernehmen soll; eine Island außer `main` mit einem Wert auf der GPU kennt es schon vorher nicht ([[67-rasters]]).

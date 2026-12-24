@@ -91,6 +91,17 @@ Fällt die Bindung weg, an der ein Aufruf stand, ist es nicht mehr dieselbe Inst
 (* 10 (schritte 1))
 ```
 
+Kommt um eine Instanz herum ein Operator dazu, bleibt sie dieselbe, und der neue beginnt von vorn:
+
+```fuga clean value=1,2,3,7,12
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(zaehler 1)
+;; === swap 2
+(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))
+(defop summe [(x Int)] -> Int (let [m (+ (prev m 0) x)] m))
+(summe (zaehler 1))
+```
+
 ## Modell
 
 `instances` ordnet die Instanzen eines Körpers zu: je Bindung, die der Swap wiederfindet ([[SWAP-08]]), und je Operator in den Schritten von [[SWAP-05]], zuerst unter den Aufrufen in Formen, die [[SWAP-19]] einander zuordnet ([[SWAP-20]]). Bleibt an einer Bindung auf beiden Seiten genau eine übrig, ist es dieselbe ([[SWAP-06]]). Eine Instanz ohne Bindung gehört zur Bindung `None`, eine, deren Bindung Fassung B nicht hat, zu keiner in B (`LOST` in [[69-swap]]).
@@ -98,9 +109,15 @@ Fällt die Bindung weg, an der ein Aufruf stand, ist es nicht mehr dieselbe Inst
 ```python
 def instances(p):
     """Each instance of A that the swap finds in B, by its place in A."""
-    ia, ib = ([((p.bound(s, body), op), s) for s, op in operators(body)] for body in (p.old, p.new))
+    ia, ib = ([((p.bound(s, body), (holds, same.get(op, (op,)))), s) for s, (holds, op) in operators(body)]
+              for body, same in ((p.old, p.hints.same), (p.new, {op: op for op in p.hints.same.values()})))
+    if p.given and all(any(s is body.spots[0] for _, s in found) for body, found in ((p.old, ia), (p.new, ib))):
+        ia, ib = ([(x, s) for x, s in found if s is not body.spots[0]] for body, found in ((p.old, ia), (p.new, ib)))
+        given = {p.old.spots[0].node.path: p.new.spots[0].node}      # the hint names both (SWAP-37)
+    else:
+        given = {}
     many, mates = twins(p)
     pairs = mated(p, ia, ib, lambda x, _: home(x[1].around, many, mates), [
         (lambda x, _: x[0][0] and (x[0][0], x[0][1][0]), True)])      # at a binding, whatever its operator (SWAP-06)
-    return {x[1].node.path: y[1].node for x, y in pairs.items()}
+    return {x[1].node.path: y[1].node for x, y in pairs.items()} | given
 ```

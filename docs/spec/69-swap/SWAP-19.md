@@ -276,7 +276,7 @@ PARTING = ('if', 'match', 'xfade')    # the forms with branches
 def form_kind(s, side):
     """The kind of a form: its head, that of an if also for the when that stands for it; None for a prev that reads the
     cell of a name, as it holds nothing of its own."""
-    head = head_of(s.node) or s.node.open
+    head = head_of(s.node) or getattr(s.node, 'open', None)
     if s.node.path in named_prevs(side.facts):
         return None
     return 'if' if head == 'when' else head
@@ -287,20 +287,22 @@ def let_kind(name, node, side):
     return 'let', name, computed_anew((node.path, name), side)
 
 
-def kinds(s, side):
-    """The kinds a spot counts as: a branch; a let, once for each name it binds; another form as its own kind, unless
-    SWAP-18 names its cell, but the branches of an if, a match and an xfade follow it all the same."""
+def kinds(s, side, moved=()):
+    """The kinds a spot counts as: a branch; a let, once for each name it binds and no hint names; another form as its own
+    kind, unless SWAP-18 names its cell, but the branches of an if, a match and an xfade follow it all the same."""
     out = [BRANCH] if s.role == 'branch' else []
     if head_of(s.node) == 'let':
-        return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0] if not is_blank(n)]
-    kind = form_kind(s, side) if isinstance(s.node, Seq) else None
+        return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0]
+                      if not is_blank(n) and (s.node.path, n.text) not in moved]
+    kind = form_kind(s, side) if isinstance(s.node, Seq) and (s.node.path, None) not in moved else None
     return out + [kind] if kind and (s.role != 'value' or kind in PARTING) else out
 
 
 def twins(p):
     """The forms of a pair of bodies that the Stelle does not tell apart, by their spot, and for each form of A the form
     of B that takes over its state. A form is its kind, the branches to it and its binding, as B has it, and its spot."""
-    old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side)] for body in (p.old, p.new))
+    old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side, body.moved)]
+                for body in (p.old, p.new))
     alike = {x[0] for forms in (old, new) for x in forms if sum(x[0] == y[0] for y in forms) > 1}
     many = {x[1]: x for x in old + new if x[0] in alike and head_of(x[1].node) in HOLDING}
     return many, mated(p, old, new, lambda x, pairs: home(x[1].around, many, pairs))
