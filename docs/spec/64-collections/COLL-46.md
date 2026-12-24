@@ -29,6 +29,17 @@ Ebenso ein Name, an den ein `let` einen `fn` bindet; auch er ist ein Delegate:
   (sum [1 2] f))
 ```
 
+Welche Sammlung es ist, ist gleich, auch das Ergebnis eines `for-each` oder eines `defop`:
+
+```fuga finding=E-SAMMLUNG-07@1
+(sum (for-each [x [1]] x) (fn [x] x))
+```
+
+```fuga finding=E-SAMMLUNG-07@2
+(defop zwei [] -> (List Int) [1 2])
+(sum (zwei) (fn [x] x))
+```
+
 Ist das Argument nach der Sammlung keine Funktion, ist es kein Delegate; dann passt der Aufruf nicht zu den Parametern des Aggregats, `E-AUFRUF-01` ([[DEFOP-34]]):
 
 ```fuga finding=E-AUFRUF-01@1

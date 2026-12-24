@@ -3,7 +3,7 @@
 ;; Trifft: GPU-Sammlung mit festen Plaetzen, Nachbarn als begrenzte Folge, fold im Element-Koerper,
 ;;         Doppel-Buffer, CPU-Liste im GPU-Koerper.
 ;; Form:   nach Gruppe 1 und Vorschlag Gruppe 2 (Entscheidung 3 noch offen).
-;; Heutige Fassung von korpus/26-schwarm.fuga (16.12.2026): ein eigener Modulname; mean ueber eine Folge mit :else statt Projektion und :empty (COLL-09, DEFOP-34).
+;; Heutige Fassung von korpus/26-schwarm.fuga (16.12.2026): ein eigener Modulname; mean ueber eine Folge mit :else statt Projektion und :empty (COLL-09, DEFOP-34); seit ADR-0124 heissen die liegenden Finger held.
 (module neu.schwarm)
 (use core input)
 
@@ -17,7 +17,7 @@
 (Touch screen :device :default)
 
 (let [dt     (seconds tick-dt)
-      feinde (for-each [t (port screen touches)] (Feind :pos t.pos :radius 0.15))
+      feinde (for-each [t (port screen held)] (Feind :pos t.pos :radius 0.15))
 
       old    (prev boids (pool Boid :capacity 20000 :init (fn [i] (Boid :pos (random2 i)
                                                                          :vel (* 0.1 (unit-circle (random i)))))))

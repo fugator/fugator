@@ -51,7 +51,7 @@ const MOST_PLACES: usize = 1 << 22;
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
 /// How many calls of recursive operators may lie in one another before the engine stops: as many as the
-/// model computes. The limit itself is no decided rule yet (PURE-59).
+/// model computes, which cannot go as deep as PURE-59 says.
 const MOST_DEEP: usize = 20;
 
 /// The reason to stop at more.
@@ -471,7 +471,7 @@ impl<'t> Walk<'t, '_, '_> {
         let (called, counts) = match scoped.roles[base] {
             Role::Defop(defop) => (true, scoped.defops[defop].is_counted),
             // PURE-31 counts calls, and the elements of a `for-each` are none; the model counts
-            // them where it is written in such an operator (#471), and where the model has no answer
+            // them where it is written in such an operator (#593), and where the model has no answer
             // the engine gives none.
             Role::ForEach { .. } if at.1 == base => (false, scoped.is_in_a_circle(base)),
             _ => (false, false),
