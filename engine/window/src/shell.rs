@@ -241,7 +241,10 @@ impl Shell {
         let performer = Performer::of(call, self.opens, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
-        })?;
+        });
+        // What its device has told is to stand on the page, above all where nothing performs.
+        self.hears();
+        let performer = performer?;
         let name = call.program.file_name().unwrap_or_default();
         let desk = Desk::new(name.to_string_lossy().into_owned(), call.size);
         self.stage = Some(Stage { desk, performer });
