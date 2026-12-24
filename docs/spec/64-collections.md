@@ -956,6 +956,11 @@ def parameter_places(f):
             {at[id(p)]: p.items[3] for w, p in named if len(p.items) == 4})
 
 
+def heard(facts):
+    """The paths of the calls and forms the checker read as such; a field or a parameter such as (text String) is none."""
+    return {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+
+
 class Following:
     """Follows each value through the program (see the text above): self.at[path][way] is what arrives at the expression at
     this path on this way, the way being the paths of the calls."""
@@ -966,7 +971,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+        self.heard = heard(facts)
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False

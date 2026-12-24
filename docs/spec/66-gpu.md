@@ -182,13 +182,15 @@ def called_from(place, facts):
 
 
 def calls_of(facts, wanted):
-    """Every call whose head the function accepts (built_in), in the order of the text."""
-    found, todo = [], list(facts.top)
+    """Every call whose head the function accepts (built_in), in the order of the text; one the model knows only where
+    the checker read it, for a field or a parameter such as (text String) calls nothing."""
+    found, todo, read = [], list(facts.top), heard(facts)
     while todo:
         node = todo.pop()
         if isinstance(node, Seq):
             todo += node.items
-            if built_in(node, facts) is not None and wanted(built_in(node, facts)):
+            head = built_in(node, facts)
+            if head is not None and wanted(head) and (node.path in read or head not in SCANNERS and head not in OPERATORS):
                 found.append(node)
     return sorted(found, key=lambda n: n.path)
 

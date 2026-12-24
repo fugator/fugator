@@ -152,9 +152,8 @@ Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft (
 @rule('DRAW-22')
 def target_without_size(facts):
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
-        for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-            parts = call_parts(node)
-            if parts is None or ':size' in parts[1] or ':into' in parts[1] or not measured_at_main(node, facts):
+        for node, options in with_target(facts):
+            if ':size' in options or ':into' in options or not measured_at_main(node, facts):
                 continue
             yield Finding('E-GROESSE-02', node.line, f'{node.items[0].text} ohne :size und :into misst sein Ziel an der Bezugsgröße der Island: :size, :into oder einen Ausgang')
 

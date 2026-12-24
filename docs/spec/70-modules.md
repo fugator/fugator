@@ -297,14 +297,18 @@ def named_after(node, *words):
 
 
 ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')     # whose first word names an island or a declaration
+ASKS_BEHIND = {'layout': ':font', 'text': ':font'}      # a form -> the keyword behind which it names a declaration
 
 
 def unique_refs(node, taken=()):
     """The places under a form, counted from the form, where a word names an island or a declaration and nothing else:
     what one of ASKS reads, saves or gives out to, also as (port show c) and with the prefix of a module of the library,
-    and after :from and :to in the head of an island (MOD-14, MOD-21).
+    what stands behind the keyword of one of ASKS_BEHIND, and after :from and :to in the head of an island (MOD-14, MOD-21).
     taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
-    if is_call(node) and node.items[0].text.rpartition('/')[2] in ASKS and node.items[0].text not in taken:
+    head = node.items[0].text.rpartition('/')[2] if is_call(node) and node.items[0].text not in taken else None
+    if head in ASKS_BEHIND:
+        return {(i + 1,) for i, (x, y) in enumerate(zip(node.items, node.items[1:])) if text_of(x) == ASKS_BEHIND[head] and is_name(y)}
+    if head in ASKS:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
     return named_after(node, ':from', ':to') if is_form(node, 'defisland') else set()
 

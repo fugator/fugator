@@ -1606,9 +1606,9 @@ PARTS = []                # functions(type, typing) -> the types of its fields o
 HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
-    """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
-    DRAW-16, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim')):
+    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set or an
+    animation (DRAW-01, DRAW-16, LETTER-08, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:

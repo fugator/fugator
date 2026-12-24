@@ -147,6 +147,8 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
 STROKE_OPTIONS = [':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
                   ':grow', ':offset', ':fragment']      # a later chapter adds the slots it gives draw-strokes (79-poses)
+TARGET_OPTIONS = (':size', ':into', ':blend', ':depth')
+DRAWS = {'draw': TARGET_OPTIONS, 'draw-strokes': TARGET_OPTIONS}      # head of a form that draws -> those of its options that say into what and how (chapter 96 adds its own)
 STROKE_READS = []         # functions(typed, element, node, typing): what a later chapter lets draw-strokes read of an element (79-poses)
 PLACING = []              # functions(points, element, options, run, node): the points of a stroke in the world, after :grow and :offset (79-poses)
 
@@ -154,6 +156,13 @@ PLACING = []              # functions(points, element, options, run, node): the 
 def draw_options(node, env, run):
     """The values of the options of a call of draw or draw-strokes, by keyword."""
     return {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+
+
+def with_target(facts):
+    """Each call of a form that draws, with those of its options that say into what and how."""
+    for node in calls_of(facts, lambda head: head in DRAWS):
+        if call_parts(node) is not None:
+            yield node, {word: value for word, value in call_parts(node)[1].items() if word in DRAWS[node.items[0].text]}
 
 
 def slot_value(options, word, args, run, node):
