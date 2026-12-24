@@ -4,6 +4,7 @@
 /// Types and functions of some of them.
 const TYPES: &str = "(defenum E (A Float) (B)) (defrecord S (x Float) (n Int) (e E)) \
      (defrecord L (r (Volume Float)) (d Duration) (s String) (x Float)) \
+     (defenum T (Leaf Float) (Node (List T))) \
      (defop bend [(x Float) (k Float)] -> Float (if (< x k) (* 1.5 x) (- 1.0 x)))";
 
 /// The names around them. Some of them say which others a loop needs.
@@ -11,6 +12,7 @@ const OUTSIDE: &str = "count (+ (prev count 0) 1) zero 0.0 h (* 0.25 (float coun
      bad (/ 1.0 zero) none (list Float) xs (if (< count 3) [0.5 h 2.0] [h]) is (range (+ 2 count)) \
      rows (generate (vox 3 2 1) (fn [q] (+ h q.uvw.x))) far (generate (vox 2 2 1) (fn [q] (* 2.0 q.uvw.y))) \
      e (if on (A h) (B)) s (S :x h :n count :e e) word (if on :one :two) half (fn [x] (* x 0.5)) \
+     t (if (< count 3) (Leaf h) (Node [(Leaf h) (Node (list T))])) \
      l (L :r rows :d (seconds h) :s \"a\" :x h)";
 
 /// Loops that a kernel computes, whatever they need of those names.
@@ -39,6 +41,7 @@ const LOOPS: &[&str] = &[
     "(let [k (* h 2.0)] (iterate k 4 (fn [a i] (let [b (+ a k)] (if (< b 2.0) b (/ b 3.0))))))",
     "(fold 0.0 (range 3) (fn [a i] (+ a (match s.e ((A x) (* x s.x)) ((B) 1.0)))))",
     "(fold 0.0 (range 4) (fn [a i] (+ a (hash-float i count))))",
+    "(fold 0.0 (match t ((Leaf x) (list T)) ((Node m) m)) (fn [a q] (match q ((Leaf x) (+ a x)) ((Node m) 9.0))))",
     // What only some rounds need, or none (IF-02).
     "(fold h (range 5) (fn [a i] (if on (+ a 1.0) bad)))",
     "(fold h (range 5) (fn [a i] (if (< i 9) (+ a 1.0) bad)))",
@@ -70,6 +73,7 @@ const OTHERS: &[&str] = &[
     "(let [q (iterate l 3 (fn [a i] (with a :x (* a.x 0.5))))] (+ q.x (texel q.r (ivec3 0 0 0))))",
     "(iterate h 4 (fn [a i] (if (< (seconds a) (seconds 1.0)) (+ a 0.5) (* a 0.25))))",
     "(iterate h 4 (fn [a i] (sum (for-each [x xs] (* x a)))))",
+    "(match (iterate t 3 (fn [a i] (Node [a t]))) ((Leaf x) x) ((Node m) (sum (for-each [q m] h))))",
     "(iterate-all h 4 (fn [a i] (* a 0.5)))",
     "(iterate h 4 (fn [a i] (/ a zero)))",
     "(iterate h 4 (fn [a i] (if (< i 2) a bad)))",

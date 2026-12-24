@@ -196,8 +196,9 @@ A long loop outside a raster the CPU computes from a kernel, too: a `fold`, an `
 `iterate-until` that can make 16 rounds or more for each lane it is computed in is there the kernel of one
 value for each lane, in 32 lanes at most (`src/compute/long.rs`). A shorter one goes round by round and node by
 node, and so does one in more lanes, which the walk computes side by side, and one that has no kernel, such as
-one that keeps a list, a function or a raster from round to round or whose delegate makes a list or a time. What the paragraph before says of the bits, of what no round needs and of the
-engine's stops holds here, too.
+one that keeps a list, a function or a raster from round to round or whose delegate makes a list or a
+time, or one whose rounds make more than four million steps. What the paragraph before says of the bits, of
+what no round needs and of the engine's stops holds here, too.
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
 `for-each` over a pool on the GPU, and all else stays on the CPU, the size of a raster included. For
@@ -673,9 +674,10 @@ and `compute/lifted.rs` computes what is lifted over rasters; `compute/kernel.rs
 loops and lists in `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements
 of a pool and their state in `compute/pooled.rs` and what all texels share in `compute/same.rs`;
 `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on the CPU,
-`compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with. `scope/modules.rs` reads `module` and `use`;
-`check/swap.rs` holds the types of the cells and `compute/swap.rs` what another version takes over of
-them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
+`compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with.
+`scope/modules.rs` reads `module` and `use`; `check/swap.rs` holds the types of the cells and
+`compute/swap.rs` what another version takes over of them; `compute/fade.rs` computes `xfade` and
+`compute/retain.rs` `retain`.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
