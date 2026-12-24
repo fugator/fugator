@@ -1692,3 +1692,8 @@
 ["(let [c (rgb 0.1 0.2 0.3)] (fold c (range 17) (fn [a i] (* (+ a c) 0.3))))", "a long loop over a colour on the CPU, which keeps its Float there (RASTER-50)"]
 ["(defop halved [(c Color)] -> Color (* c 0.5))\n(let [drops (append (prev drops (pool Color :capacity 4 :domain :gpu :overflow :ring)) [(rgb 0.1 0.2 0.3)])]\n  (fold (sum drops) (range 17) (fn [a i] (halved (* a 0.9)))))", "a long loop over a colour on the GPU, each value of which has the format of its colours (RASTER-50)"]
 ["(let [picture (generate (vox 3 2 1) (fn [p] (rgb p.uvw.x 0.1 0.3)))]\n  (iterate (sample picture (vec3 0.4 0.3 0.5)) 20 (fn [a i] (rgba (* a.b 0.9) a.r (+ a.g 0.01) (* a.a 0.7)))))", "a long loop over a colour on the GPU built of its own channels (RASTER-50)"]
+["(Images reihe :folder \"r\" :watch true)\n(for-each [x [1 2] :key x] (count reihe))", "a count over the pictures of a folder is not small, so a :key has a use (INCR-17, COLL-56)"]
+["(Sound gong :file \"g.wav\")\n(let [f (fn [] (audio gong :on (port show los)))] (f))\n(Trigger los)", "the time since an event is state in a function (PURE-11)"]
+["(AudioOut boxen)\n(output boxen (+ 1.0 true))", "a fault of the model: a second finding of one code in one line (TYPE-21, DEVICE-76)"]
+["(+ (silence) (silence) (silence))", "a fault of the model: more than two sounds in one sum (FILE-20, KeyError in audio_pair)"]
+["(WriteText \"a.txt\" \"b\")", "a fault of the model: what a folder takes is an expression of main, also on the top level (TICK-01, TICK-05)"]

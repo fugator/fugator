@@ -89,6 +89,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         }
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
+        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
+        "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,
     }
 }
