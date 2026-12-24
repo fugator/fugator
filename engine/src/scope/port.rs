@@ -262,12 +262,12 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// The boxes of the model at the words of a reader or an entry.
-    fn open_options(&mut self, options: &Options) {
+    fn open_options(&mut self, node: usize, options: &Options) {
         if options.unknown || options.offset.is_some_and(|k| self.number(k).is_none()) {
-            self.open(SIGNATURES);
+            self.open_at(node, SIGNATURES);
         }
         if let How::Else(reason) = options.how {
-            self.open(reason);
+            self.open_at(node, reason);
         }
     }
 
@@ -288,7 +288,7 @@ impl<'a> Walk<'_, 'a> {
             return self.nobody_knows(node, SIGNATURES);
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
-        self.open_options(&options);
+        self.open_options(node, &options);
         if self.out.outside.sources.triggers.contains_key(source) {
             // SRC-23: it is an output of `show`.
             self.found("E-PORT-03", self.line(node));
@@ -296,7 +296,7 @@ impl<'a> Walk<'_, 'a> {
             && (self.out.outside.declared.contains(source) || !self.may_be_brought(children[1]))
         {
             // PORT-44, PORT-51.
-            self.unstated(part::DEVICES);
+            self.unstated_at(node, part::DEVICES);
         }
         let at = At {
             node,
@@ -312,7 +312,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn input(&mut self, island: usize, k: usize) {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
-        self.open_options(&entry.options);
+        self.open_options(entry.node, &entry.options);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
@@ -339,7 +339,7 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-PORT-03", self.line(entry.node));
         }
         if entry.elsewhere || !is_known {
-            self.unstated(part::DEVICES);
+            self.unstated_at(entry.node, part::DEVICES);
         }
         let at = At {
             node: entry.name,
@@ -359,7 +359,7 @@ impl<'a> Walk<'_, 'a> {
             .output
             .and_then(|output| self.out.outside.sources.control(output));
         if entry.events && control.is_some() {
-            self.open(part::FAULT);
+            self.open_at(entry.node, part::FAULT);
         }
     }
 
@@ -367,9 +367,9 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn output_entries(&mut self, island: usize) {
         for k in 0..self.out.outside.islands[island].outputs.len() {
             let entry = self.out.outside.islands[island].outputs[k].clone();
-            self.open_options(&entry.options);
+            self.open_options(entry.node, &entry.options);
             if entry.elsewhere {
-                self.unstated(part::DEVICES);
+                self.unstated_at(entry.node, part::DEVICES);
             }
         }
     }
@@ -393,7 +393,7 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-PORT-03", line);
         }
         if source == "show" {
-            self.beside_a_show(port);
+            self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
         let mut events = reads_all;
@@ -412,7 +412,7 @@ impl<'a> Walk<'_, 'a> {
             }
             // A Control read as an output of `show` (PORT-41).
             if reads_all && is_a_control {
-                self.open(SIGNATURES);
+                self.open_at(node, SIGNATURES);
             }
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
@@ -457,12 +457,12 @@ impl<'a> Walk<'_, 'a> {
                 }
             }
         }
-        let is_open = self.events_elsewhere(&mut paths, &mut found);
+        let unclear = self.events_elsewhere(&mut paths, &mut found);
         if paths.is_large() {
             self.unstated(LARGE);
         }
-        if is_open {
-            self.open(SIGNATURES);
+        if let Some(node) = unclear {
+            self.open_at(node, SIGNATURES);
         }
         for (code, node) in found {
             self.found(code, self.line(node));

@@ -108,9 +108,12 @@ impl Performing {
                 next.set(Some(picture));
                 Ok(None)
             };
-            let mut hear = |of: Told| {
+            let mut hear = |mut of: Told| {
                 if let Some(record) = &mut record {
                     record.hear(&of)?;
+                }
+                if let Told::Tick { shown, .. } = &mut of {
+                    shown.hide_no_raster();
                 }
                 let mut is_to_end = false;
                 shared.change(|known| {

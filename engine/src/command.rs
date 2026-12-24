@@ -7,11 +7,11 @@ use std::time::{Duration, Instant};
 
 use crate::json::Json;
 use crate::kernel::Device;
-use crate::picture::Picture;
+use crate::picture::{NO_RASTER, Picture};
 use crate::play::{self, Change, Host, New, begins_at};
 use crate::project::Project;
-use crate::shown::shortened_value;
-use crate::{Finding, Outcome, Program, Recording, Size, Tick, Value, run_each};
+use crate::shown::{readable_value, shortened_value};
+use crate::{Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
 const TEXELS: usize = 64;
@@ -36,7 +36,49 @@ pub struct Answer {
     /// stops in a later tick, those before it are what a shorter run gives.
     pub ticks: Vec<Shown>,
     /// What the engine lacks to go on, where it stopped, or that the time was over.
-    pub stops: Option<String>,
+    pub stops: Option<Reason>,
+}
+
+/// Why the engine does not do something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reason {
+    /// The reason in words.
+    pub says: String,
+    /// Where the program gives it, if that is one place that the engine knows.
+    pub at: Option<At>,
+}
+
+/// A place in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct At {
+    /// The word that stands there.
+    pub word: Option<String>,
+    /// The name of the file.
+    pub file: String,
+    /// The line of that file, counted from 1.
+    pub line: u32,
+}
+
+impl From<&str> for Reason {
+    fn from(says: &str) -> Reason {
+        let says = says.to_string();
+        Reason { says, at: None }
+    }
+}
+
+impl Reason {
+    /// A reason that the engine gives, with its place in a file of the project.
+    fn of(project: &Project, says: &str, at: Option<&Place>) -> Reason {
+        let at = at.map(|Place { word, line }| {
+            let (file, line) = project.place(*line);
+            At {
+                word: word.clone(),
+                file: file.name.clone(),
+                line,
+            }
+        });
+        Reason { at, ..says.into() }
+    }
 }
 
 /// A finding in its file.
@@ -60,6 +102,8 @@ pub struct Shown {
     pub effects: Vec<(String, String)>,
     /// Where its picture is, if one was taken.
     pub picture: Option<String>,
+    /// Why there is none, where one was to be taken.
+    pub no_picture: Option<String>,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
@@ -120,11 +164,15 @@ pub fn rehearse(
     let (findings, stops) = match outcome {
         Outcome::Values { findings, .. } => {
             let is_whole = ticks.len() == rehearsal.ticks;
-            let over = || "the time for the rehearsal was over".to_string();
+            let over = || "the time for the rehearsal was over".into();
             (findings, (!is_whole).then(over))
         }
         Outcome::Error { findings } => (findings, None),
-        Outcome::Stop { reason, findings } => (findings, Some(reason)),
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     Ok(Answer {
         findings: placed(project, &findings),
@@ -133,7 +181,7 @@ pub fn rehearse(
     })
 }
 
-/// What a tick gives, as text, with its picture kept.
+/// What a tick gives, as text, with its picture kept, or why it has none.
 fn shown(
     number: usize,
     tick: Tick,
@@ -141,15 +189,20 @@ fn shown(
     keep: &mut Option<Keep<'_>>,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
-    let picture = match (keep, value.as_ref().and_then(Picture::of)) {
-        (Some(keep), Some(picture)) => keep(number, picture)?,
-        _ => None,
-    };
+    let (mut picture, mut no_picture) = (None, None);
+    if let Some(keep) = keep {
+        let nothing = || Err("the program has no value".to_string());
+        match value.as_ref().map_or_else(nothing, Picture::of) {
+            Ok(of) => picture = keep(number, of)?,
+            Err(why) => no_picture = Some(why),
+        }
+    }
     let effects = effects.into_iter();
     Ok(Shown {
         value: value.as_ref().map(show),
         effects: effects.map(|of| (show(&of.value), of.target)).collect(),
         picture,
+        no_picture,
     })
 }
 
@@ -204,8 +257,9 @@ pub enum Told {
     /// What the checker says, once and before everything else. Where one is an error, nothing
     /// follows; else the performance begins.
     Findings(Vec<Placed>),
-    /// A line was taken in this tick of the island `show`.
-    Took { at: u64, line: String },
+    /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
+    /// 0 where it had given none.
+    Took { at: u64, after: usize, line: String },
     /// A line was not taken, for this reason, and changes nothing.
     Refused { line: String, reason: String },
     /// What a tick gives, with its number, counted from 1.
@@ -227,11 +281,11 @@ pub enum Told {
     },
     /// Another version cannot take the place of the one that performs, for this reason, and changes nothing.
     Kept {
-        reason: String,
+        reason: Reason,
         findings: Vec<Placed>,
     },
     /// What the engine lacks to go on; nothing follows.
-    Stops(String),
+    Stops(Reason),
 }
 
 /// Hears what there is to tell; where it fails, the performance ends with that problem.
@@ -272,7 +326,11 @@ pub fn perform(
     }
     let (findings, stops) = match outcome {
         Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
-        Outcome::Stop { reason, findings } => (findings, Some(reason)),
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     if stage.begun.is_none() {
         hear(Told::Findings(placed(project, &findings)))?;
@@ -365,7 +423,11 @@ impl Host for Stage<'_, '_, '_> {
     fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
         let line = line.to_string();
         let _ = self.tell(match judged {
-            Ok(()) => Told::Took { at: k, line },
+            Ok(()) => Told::Took {
+                at: k,
+                after: self.ticks,
+                line,
+            },
             Err(reason) => Told::Refused {
                 line,
                 reason: reason.to_string(),
@@ -421,9 +483,11 @@ impl Host for Stage<'_, '_, '_> {
                 self.coming = Some((project, confirm));
                 Some(New { text, confirm })
             }
-            Err(reason) => {
-                let findings = Vec::new();
-                let _ = self.tell(Told::Kept { reason, findings });
+            Err(problem) => {
+                let _ = self.tell(Told::Kept {
+                    reason: problem.as_str().into(),
+                    findings: Vec::new(),
+                });
                 None
             }
         }
@@ -446,12 +510,11 @@ impl Host for Stage<'_, '_, '_> {
             }
             Change::Loses => {
                 self.losing = Some((project, Instant::now()));
-                LOSS
+                LOSS.into()
             }
-            Change::Wrong => "it has an error",
-            Change::Kept { reason } => reason,
+            Change::Wrong => "it has an error".into(),
+            Change::Kept { reason, at } => Reason::of(&project, reason, at),
         };
-        let reason = reason.to_string();
         let _ = self.tell(Told::Kept { reason, findings });
     }
 }
@@ -461,15 +524,59 @@ pub fn in_short(value: &Value) -> String {
     shortened_value(value, TEXELS)
 }
 
+/// The same as text for a person, who knows a Float by its shortest number.
+pub fn as_text(value: &Value) -> String {
+    readable_value(value, TEXELS)
+}
+
 impl Answer {
+    /// Whether the program was computed: no finding is an error, and nothing stopped the engine.
+    pub fn is_whole(&self) -> bool {
+        self.stops.is_none() && !self.findings.iter().any(|of| of.error)
+    }
+
     /// The answer as JSON, with the names and the texts that the model uses in its answers over MCP
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
     /// does not say. Without a picture and without a stop their names are left out.
     pub fn json(&self) -> Json {
-        let ticks = Json::list(&self.ticks, |of| Json::object(of.entries()));
+        self.with(Json::list(&self.ticks, |of| Json::object(of.entries())))
+    }
+
+    /// The same with one entry for ticks that show the same one after the other: `times` says how many.
+    pub fn in_brief(&self) -> Json {
+        let ticks: Vec<&[Shown]> = self.ticks.chunk_by(|a, b| a == b).collect();
+        self.with(Json::list(&ticks, |same| {
+            let mut entries = same[0].entries();
+            if same.len() > 1 {
+                entries.push(("times", Json::Int(same.len() as i64)));
+            }
+            Json::object(entries)
+        }))
+    }
+
+    fn with(&self, ticks: Json) -> Json {
         let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
         entries.push(("ticks", ticks));
-        entries.extend(self.stops.as_deref().map(|reason| ("stops", reason.into())));
+        entries.extend(self.stops.iter().flat_map(|of| of.entries("stops")));
+        Json::object(entries)
+    }
+}
+
+impl Reason {
+    /// The reason under this name, and beside it `where` it is.
+    fn entries(&self, name: &'static str) -> Vec<(&'static str, Json)> {
+        let mut entries = vec![(name, self.says.as_str().into())];
+        entries.extend(self.at.as_ref().map(|at| ("where", at.json())));
+        entries
+    }
+}
+
+impl At {
+    fn json(&self) -> Json {
+        let word = self.word.as_deref();
+        let mut entries: Vec<_> = word.map(|word| ("word", word.into())).into_iter().collect();
+        entries.push(("file", self.file.as_str().into()));
+        entries.push(("line", Json::Int(self.line.into())));
         Json::object(entries)
     }
 }
@@ -486,6 +593,12 @@ impl Placed {
 }
 
 impl Shown {
+    /// Who has not asked for a picture sees by the value itself that it is no raster.
+    pub(crate) fn hide_no_raster(&mut self) {
+        let is_seen = self.value.is_none() || self.no_picture.as_deref() == Some(NO_RASTER);
+        self.no_picture.take_if(|_| is_seen);
+    }
+
     fn entries(&self) -> Vec<(&'static str, Json)> {
         let value = self.value.as_deref().map_or(Json::Null, Json::from);
         let effects = Json::list(&self.effects, |(value, target)| {
@@ -493,6 +606,11 @@ impl Shown {
         });
         let mut entries = vec![("value", value), ("effects", effects)];
         entries.extend(self.picture.as_deref().map(|at| ("picture", at.into())));
+        entries.extend(
+            self.no_picture
+                .as_deref()
+                .map(|why| ("no_picture", why.into())),
+        );
         entries
     }
 }
@@ -511,9 +629,11 @@ impl Told {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
-            Told::Took { at, line } => {
-                vec![("took", line.as_str().into()), ("at", number((*at).into()))]
-            }
+            Told::Took { at, after, line } => vec![
+                ("took", line.as_str().into()),
+                ("at", number((*at).into())),
+                ("after", number(*after as u128)),
+            ],
             Told::Refused { line, reason } => vec![
                 ("refused", line.as_str().into()),
                 ("reason", reason.as_str().into()),
@@ -532,11 +652,12 @@ impl Told {
                 ("swapped", number(*from as u128)),
                 ("findings", Json::list(findings, Placed::json)),
             ],
-            Told::Kept { reason, findings } => vec![
-                ("kept", reason.as_str().into()),
-                ("findings", Json::list(findings, Placed::json)),
-            ],
-            Told::Stops(reason) => vec![("stops", reason.as_str().into())],
+            Told::Kept { reason, findings } => {
+                let mut entries = reason.entries("kept");
+                entries.push(("findings", Json::list(findings, Placed::json)));
+                entries
+            }
+            Told::Stops(reason) => reason.entries("stops"),
         }
     }
 }

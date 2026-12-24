@@ -573,14 +573,33 @@ overwritten, every other one stays. With `--json` its answer is data instead of 
 the names that the model uses over MCP (`model/mcp_server.py`):
 
 ```
-{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture"}], "stops"}
+{"findings": [{"code", "file", "line", "error"}], "ticks": [{"value", "effects", "picture", "no_picture"}],
+ "stops", "where": {"word", "file", "line"}}
 ```
 
-A `picture` stands only where one was written, and `stops` only where the engine stopped, with its
-reason; the ticks before that are those of a shorter run. A value is written as the model shows it, but
-for an exponent, `1e20` where the model writes `1e+20`, and a raster of more than 64 texels, of which
-only the size stands there, as in `640x360[…]`. The same answer comes from `fugator::command`
-(ADR-0120 sentence 4).
+- `picture` stands only where one was written, and `no_picture` only where `--pictures` asks for one and the
+  value is none: it says why, such as that the texels are `Int`. As text that is one line, `picture  none from
+  tick 1 on: …`, until a tick has a picture or another reason.
+- `stops` stands only where the engine stopped, with its reason; the ticks before that are those of a shorter
+  run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
+  name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
+  text that is one line, such as `stops    unknown name: hel, line 2`. A stop that only a tick brings, such
+  as `non-finite`, has no place, unless it is a line of the script that stops it or an edge rule or a filter
+  that no text names, and as text `run` says behind which tick it came: `stops    non-finite, after tick 2`.
+  The lines of those ticks it leaves out then, but for the ones with a picture.
+- A value is written as the model shows it, but for an exponent, `1e20` where the model writes `1e+20`, and a
+  raster of more than 64 texels, of which only the size stands there, as in `640x360[…]`. As text a `Float` is
+  the shortest number that is the same `Float`, so `0.6` where the data say `0.6000000238418579`.
+
+The same answer comes from `fugator::command` (ADR-0120 sentence 4). `run` and `play` end with
+
+| Status | Where |
+| --- | --- |
+| 0 | the program was computed, also where the checker gives hints and warnings |
+| 1 | the program has an error, or the engine stopped at it |
+| 2 | the command could not do what it was called for: a call that is none, a file that cannot be read or written, no GPU |
+
+A version that cannot take the place of the one that plays changes nothing of that.
 
 - The first file is the program, and the lines `;; @` in it are its script (ADR-0091). It can be a
   block of several modules or versions, as `python model/spec.py run` reads it; to a block of versions
@@ -692,19 +711,21 @@ With `--json` each thing that is told is one line of data, in the order it happe
 
 ```
 {"findings": [{"code", "file", "line", "error"}]}
-{"took", "at"}
+{"took", "at", "after"}
 {"refused", "reason"}
-{"tick", "value", "effects", "picture", "late"}
+{"tick", "value", "effects", "picture", "no_picture", "late"}
 {"swapped", "findings"}
-{"kept", "findings"}
-{"stops"}
+{"kept", "where", "findings"}
+{"stops", "where"}
 ```
 
-`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`,
-`tick` the number of the tick of `main`, counted from 1, and `late` stands there in milliseconds, only
+`findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
+a second, and `after` the number of the last tick of `main` before it, 0 before the first. `tick` is the
+number of the tick of `main`, counted from 1, 60 in a second, and `late` stands there in milliseconds, only
 where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
-why the old one plays on; the findings beside them are those of the new one. Without `--json` the ticks are
-the lines that `run` prints, and what was refused, swapped, kept or late stands on standard error. The
+why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
+Without `--json` the ticks are the lines that `run` prints, and what was refused, swapped, kept or late, and
+why there is no picture, stands on standard error. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model
@@ -725,8 +746,11 @@ output, and call the same things by the same names.
 | `stop` | | the same, and ends it |
 
 - The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
-  but a value is cut off after 4000 characters. A picture stands behind them as an image in PNG, and the
-  data call it `image 1` and so on.
+  but a value is cut off after 4000 characters, and in the answer of `run` ticks that show the same, one
+  after the other, are one entry whose `times` says how many; what is left out of a value that is cut short
+  can differ in them. A picture stands behind them as an image in PNG, and the data call it `image 1` and so
+  on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
+  as one of `Int`.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
@@ -772,7 +796,9 @@ stand in the arm itself. In this order:
    and taken away in `Cells::take_away`; `compute/swap/` says where it goes in another version.
 4. `src/part.rs`: the heads that the engine now has leave their reason to stop. What the part still
    lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
-   rules 5 and 26); the comment at the top of the file says what it is about.
+   rules 5 and 26); the comment at the top of the file says what it is about. Where one node gives the
+   reason, `Walk::open_at`, `Walk::unstated_at` and `Checker::leave_open_at` keep it, so that a command can
+   say the word and the line.
 5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
    comparison then demands (ADR-0054 sentence 7). So does a line of `conformance/device.txt` once the
    part has its kernel.

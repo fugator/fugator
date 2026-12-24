@@ -35,7 +35,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn source(&mut self, node: usize, head: &str, children: &[usize]) {
         // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it here.
         if self.definitions.meanings.contains_key(head) {
-            return self.unstated(part::FAULT);
+            return self.unstated_at(node, part::FAULT);
         }
         let Some(name) = children.get(1).and_then(|&k| self.name(k)) else {
             return;
@@ -129,14 +129,14 @@ impl<'a> Walk<'_, 'a> {
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
             if children.len() > 2 {
-                self.unstated(part::DEVICES);
+                self.unstated_at(node, part::DEVICES);
             }
             return self.out.order.push(node);
         };
         self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
         if !of.known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut read: Vec<usize> = Vec::new();
         let mut words = Vec::new();
@@ -171,15 +171,15 @@ impl<'a> Walk<'_, 'a> {
         let is_brought = self.may_be_brought(children[1]);
         let options = reader_options(self.tree, &pairs, &[":init", ":read"]);
         if options.unknown {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         match options.how {
             How::Latest => {}
             // PORT-41.
-            How::All => self.open(SIGNATURES),
-            How::Else(reason) => self.open(reason),
+            How::All => self.open_at(node, SIGNATURES),
+            How::Else(reason) => self.open_at(node, reason),
         }
-        self.beside_a_show(name);
+        self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let is_a_trigger = outside.sources.triggers.contains_key(name);
@@ -214,11 +214,11 @@ impl<'a> Walk<'_, 'a> {
 
     /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
     /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
-    pub(super) fn beside_a_show(&mut self, port: &str) {
+    pub(super) fn beside_a_show(&mut self, node: usize, port: &str) {
         let outside = &self.out.outside;
         let mut islands = outside.islands.iter();
         if islands.any(|island| island.name == "show") && outside.is_of_the_show(port) {
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
     }
 
@@ -272,8 +272,8 @@ impl<'a> Walk<'_, 'a> {
             let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
             unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
         };
-        if declared.any(has_the_name_of_an_island) {
-            self.open(BUILT_IN_NAMES);
+        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+            self.open_at(top, BUILT_IN_NAMES);
         }
         let sources = &self.out.outside.sources;
         if !self.tree.values().is_empty() {

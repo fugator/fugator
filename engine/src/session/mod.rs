@@ -27,7 +27,7 @@ use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
-use crate::source::{Happens, Show};
+use crate::source::{Halt, Happens, Show};
 use crate::{Input, Recording, Tick};
 
 pub(crate) use live::play;
@@ -113,9 +113,11 @@ pub(crate) fn run(
     script: Vec<Happens>,
     mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
-) -> Result<(), &'static str> {
+) -> Result<(), Halt> {
     let mut version = &versions[0];
-    let mut session = Session::begin(version, 0, 0, script, !stages.is_empty())?;
+    let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
+    let show = &mut session.show;
+    show.follow(script, &version.scoped, &version.checked)?;
     let mut stages = stages.iter().peekable();
     let mut ticks = Vec::new();
     let mut wanted = 0;
@@ -162,7 +164,6 @@ impl Session {
         version: &Version<'_>,
         number: u32,
         now: i128,
-        script: Vec<Happens>,
         keeps: bool,
     ) -> Result<Self, &'static str> {
         let Version {
@@ -205,7 +206,7 @@ impl Session {
         Ok(Session {
             number,
             running,
-            show: Show::begin(tree, scoped, checked, script, now)?,
+            show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped)?,
             gone: HashSet::new(),
         })
@@ -241,7 +242,7 @@ impl Session {
         now: i128,
         ticks: &mut Vec<Tick>,
         mut by: By<'_>,
-    ) -> Result<(), &'static str> {
+    ) -> Result<(), Halt> {
         let Session {
             number,
             running,
@@ -281,7 +282,7 @@ impl Session {
     /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28).
     fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
-        let mut session = Session::begin(version, self.number + 1, now, Vec::new(), true)?;
+        let mut session = Session::begin(version, self.number + 1, now, true)?;
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {

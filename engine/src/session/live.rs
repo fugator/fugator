@@ -8,7 +8,7 @@ use crate::island::Clock;
 use crate::kernel::By;
 use crate::play::{Change, Host};
 use crate::source::Show;
-use crate::{Finding, Outcome, Tick};
+use crate::{Finding, Outcome, Stopped, Tick};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it.
@@ -40,8 +40,9 @@ pub(crate) fn play<'v>(
     host: &mut dyn Host,
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
-) -> Result<(), &'static str> {
-    let mut session = Session::begin(&version, 0, 0, Vec::new(), true)?;
+) -> Result<(), Stopped> {
+    let session = Session::begin(&version, 0, 0, true);
+    let mut session = session.map_err(|reason| version.stopped(reason))?;
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(lines) = host.comes_in(k) {
@@ -80,14 +81,19 @@ pub(crate) fn play<'v>(
                     (session, version, ticks) = (after, new.version, Some(computed));
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
-                Err(reason) => host.changed(Change::Kept { reason }, &new.findings),
+                Err(reason) => {
+                    let at = new.version.stopped(reason).at;
+                    let at = at.as_ref();
+                    host.changed(Change::Kept { reason, at }, &new.findings);
+                }
             }
         }
         let ticks = match ticks {
             Some(ticks) => ticks,
             None => {
                 tell(host, take(&mut session, &version));
-                session.computed(&version, end, by.again())?
+                let computed = session.computed(&version, end, by.again());
+                computed.map_err(|reason| version.stopped(reason))?
             }
         };
         let mut ticks = ticks.into_iter();
@@ -106,9 +112,13 @@ pub(crate) fn play<'v>(
                         confirm: new.confirm,
                     });
                 }
-                Err(Outcome::Stop { reason, findings }) => {
-                    let reason = &reason;
-                    host.changed(Change::Kept { reason }, &findings);
+                Err(Outcome::Stop {
+                    reason,
+                    findings,
+                    at,
+                }) => {
+                    let (reason, at) = (&reason, at.as_ref());
+                    host.changed(Change::Kept { reason, at }, &findings);
                 }
                 Err(Outcome::Error { findings } | Outcome::Values { findings, .. }) => {
                     host.changed(Change::Wrong, &findings);
@@ -130,7 +140,8 @@ impl Session {
     ) -> Result<Vec<Tick>, &'static str> {
         let mut ticks = Vec::new();
         while let Some(now) = self.next_before(end) {
-            self.compute(version, now, &mut ticks, by.again())?;
+            let computed = self.compute(version, now, &mut ticks, by.again());
+            computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
         }
         Ok(ticks)

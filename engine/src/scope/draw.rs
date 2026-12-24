@@ -176,7 +176,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let over_strokes = head == "draw-strokes";
                 let words = words(&options);
                 if over_strokes && words.contains(&":pose") {
-                    self.unstated(LIBRARY);
+                    self.unstated_at(node, LIBRARY);
                 }
                 let says = words.iter().map(|word| Says::of(word, over_strokes));
                 let values = options.iter().map(|&(_, value)| value);

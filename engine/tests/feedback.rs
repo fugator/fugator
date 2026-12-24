@@ -326,7 +326,9 @@ fn a_swap_never_loses_what_lies_on_the_gpu() {
         let plain: Vec<String> = values(&text).iter().map(shown).collect();
         for k in [1, 3] {
             match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
-                Outcome::Stop { reason, findings } => {
+                Outcome::Stop {
+                    reason, findings, ..
+                } => {
                     assert_eq!((&reason[..], findings.len()), ("gpu-state", 0), "{text}");
                 }
                 Outcome::Values { ticks, .. } => {

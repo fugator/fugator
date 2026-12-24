@@ -119,7 +119,7 @@ impl Checker<'_, '_> {
         let mine = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
         let of = self.type_of_a_port(declared, events, is_unread);
         if !self.types.fits(mine, of) {
-            self.leave_open(ANOTHER_TYPE);
+            self.leave_open_at(entry.node, ANOTHER_TYPE);
             return;
         }
         self.walk_these(entry.init);
@@ -194,7 +194,7 @@ impl Checker<'_, '_> {
 
     pub(super) fn at_a_port(&mut self, want: Type, got: Type, node: usize) {
         if self.is_a_number_at_a_float(want, got) {
-            self.leave_open(NUMBER_AT_A_PORT);
+            self.leave_open_at(node, NUMBER_AT_A_PORT);
             let open = self.types.open(got);
             self.asked.extend(open);
             self.types.let_go = true; // The calls of own signs look at it.

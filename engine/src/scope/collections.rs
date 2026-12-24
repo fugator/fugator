@@ -307,7 +307,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
             && matches!(overflow, None | Some(Some(":ring")));
         if !is_known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut walked: Vec<usize> = [capacity]
             .into_iter()

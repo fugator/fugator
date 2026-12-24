@@ -24,7 +24,9 @@ use crate::kernel::{By, Device};
 use crate::session::Version;
 use crate::shelf::Shelf;
 use crate::source::{NO_LINE, Script, Show};
-use crate::{Finding, Input, Outcome, Program, Recording, Tick, block, module, read, session};
+use crate::{
+    Finding, Input, Outcome, Place, Program, Recording, Tick, block, module, read, session,
+};
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
 /// rehearsal says by its ticks. It is no reason of the list of the comparison, which only rehearses.
@@ -48,7 +50,11 @@ pub enum Change<'c> {
     /// It has an error: the old one plays on.
     Wrong,
     /// The engine cannot go over to it, for this reason: the old one plays on.
-    Kept { reason: &'c str },
+    Kept {
+        reason: &'c str,
+        /// Where the new version gives it, if that is one place that the engine knows.
+        at: Option<&'c Place>,
+    },
 }
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -110,7 +116,7 @@ pub fn play(
         };
         let program = modules.keep(module::read(text, &read, 0).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
-        let version = version.map_err(nothing)?;
+        let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
         if let Some(before) = before {
             findings.extend(crate::renamed([before, &version]).map_err(nothing)?);
@@ -125,9 +131,11 @@ pub fn play(
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script(script_line(k, line).ok_or(NO_LINE)?);
         let line = Recording { inputs: vec![line] };
-        let script = Script::of(&version.tree, &version.scoped, &line)?;
+        let script =
+            Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
         let value = |value: &str| crate::value_beside(version, size, value);
-        let mut happens = script.happens(value)?.into_iter();
+        let happens = script.happens(value).map_err(|halt| halt.reason)?;
+        let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
     };
     host.begins(&findings);
@@ -137,7 +145,7 @@ pub fn play(
             findings,
             ticks: Vec::new(),
         },
-        Err(reason) => crate::stop(reason, findings),
+        Err(of) => crate::stop(of, findings),
     }
 }
 

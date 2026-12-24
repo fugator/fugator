@@ -649,6 +649,8 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box or the question the model stops at where the program has no error (FIND-01).
     pub(crate) open: Option<&'static str>,
+    /// Of the reasons to stop those that one node gives, with the first such node of each.
+    places: Vec<(&'static str, usize)>,
     /// The bindings that a name means in a form where the checker does not look (FIND-04, FIND-14).
     pub(crate) under_unknown: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
@@ -726,6 +728,19 @@ impl Scoped {
     /// The model is not determined here (FIND-01).
     pub(crate) fn open(&mut self, reason: &'static str) {
         self.open.get_or_insert(reason);
+    }
+
+    /// This node is why the engine stops for a reason, unless one before it is.
+    fn stops_at(&mut self, node: usize, reason: &'static str) {
+        if self.place(reason).is_none() {
+            self.places.push((reason, node));
+        }
+    }
+
+    /// The first node that is why the engine stops for a reason, where one is.
+    pub(crate) fn place(&self, reason: &str) -> Option<usize> {
+        let mut places = self.places.iter();
+        places.find(|of| of.0 == reason).map(|of| of.1)
     }
 
     /// The `defop` in whose body or defaults a node lies, if it lies in one.
@@ -956,6 +971,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.open(reason);
     }
 
+    /// The same as `unstated`, because of this node.
+    fn unstated_at(&mut self, node: usize, reason: &'static str) {
+        self.out.stops_at(node, reason);
+        self.unstated(reason);
+    }
+
+    /// The same as `open`, because of this node.
+    fn open_at(&mut self, node: usize, reason: &'static str) {
+        self.out.stops_at(node, reason);
+        self.open(reason);
+    }
+
     fn walk(&mut self) {
         while let Some(step) = self.steps.pop() {
             match step {
@@ -1028,7 +1055,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let is_top = tree.tops().binary_search(&node).is_ok();
                 if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
                 {
-                    self.open(part::LIBRARY);
+                    self.open_at(node, part::LIBRARY);
                 }
                 return self.meant(node, meaning, children, context);
             }
@@ -1141,7 +1168,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // One without a point is a `Float` only by its type (NUM-10).
                 let is_a_float = kind == Kind::Number && text.contains('.');
                 if is_a_float && !text.parse::<f32>().is_ok_and(f32::is_finite) {
-                    self.open(NON_FINITE);
+                    self.open_at(node, NON_FINITE);
                 }
                 self.out.roles[node] = Role::Literal;
                 return self.out.order.push(node);
@@ -1216,6 +1243,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
+                places: Vec::new(),
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
                 defined: Vec::new(),

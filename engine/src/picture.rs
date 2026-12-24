@@ -22,21 +22,37 @@ pub struct Picture {
     numbers: Vec<u8>,
 }
 
+/// Why a value is no picture that is no raster, which the value shows by itself.
+pub(crate) const NO_RASTER: &str = "the value is no raster";
+
 impl Picture {
-    /// The picture that a value is; none where it is no raster of `Float` or `Color` with two axes and a texel.
-    pub fn of(value: &Value) -> Option<Picture> {
-        let Value::Raster { size, texels } = value else {
-            return None;
+    /// The picture that a value is: a raster of `Float` or `Color` with two axes and a texel. The error says
+    /// what another value lacks.
+    pub fn of(value: &Value) -> Result<Picture, String> {
+        let (size, texels) = match value {
+            Value::Raster { size, texels } if !size.is_empty() => (size.as_slice(), texels),
+            _ => return Err(NO_RASTER.to_string()),
         };
-        let &[width, height] = size.as_slice() else {
-            return None;
+        let &[width, height] = size else {
+            let axes = size.len();
+            return Err(format!("the raster has {axes} axes, and a picture has two"));
         };
-        let (channels, numbers) = match texels {
-            Texels::Float(texels) => (1, texels.iter().map(|&light| grey(light)).collect()),
-            Texels::Vector(channels) => (4, colours(channels)?),
-            _ => return None,
+        if width == 0 || height == 0 {
+            return Err("the raster has no texel".to_string());
+        }
+        let numbers = match texels {
+            Texels::Float(texels) => Ok((1, texels.iter().map(|&light| grey(light)).collect())),
+            Texels::Int(_) => Err("Int"),
+            Texels::Bool(_) => Err("Bool"),
+            Texels::Vector(channels) => {
+                colours(channels).map(|of| (4, of)).ok_or("of another type")
+            }
+            Texels::Others(_) => Err("of another type"),
         };
-        (width > 0 && height > 0).then_some(Picture {
+        let (channels, numbers) = numbers.map_err(|of| {
+            format!("the texels are {of}, and those of a picture are Float or Color")
+        })?;
+        Ok(Picture {
             width,
             height,
             channels,
@@ -251,9 +267,9 @@ mod tests {
         assert_eq!(colour([0.5, -1.0, 2.0, 3.0]), [188, 0, 255, 255]);
         assert_eq!(colour([0.5, 0.5, 0.5, -1.0]), [0; 4]);
         let places = Texels::Vector(vec![Texels::Float(vec![0.5]); 3]);
-        assert_eq!(Picture::of(&raster(&[1, 1], places)), None);
+        assert!(Picture::of(&raster(&[1, 1], places)).is_err());
         let numbers = Texels::Vector(vec![Texels::Int(vec![1]); 4]);
-        assert_eq!(Picture::of(&raster(&[1, 1], numbers)), None);
+        assert!(Picture::of(&raster(&[1, 1], numbers)).is_err());
         let channels = [0.0, 0.5, 1.0, 1.0].map(|light| Texels::Float(vec![light; 6]));
         let file = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
         assert_eq!(file.size(), (3, 2));
@@ -264,17 +280,18 @@ mod tests {
     #[test]
     fn only_a_raster_of_floats_with_two_axes_is_a_picture() {
         let floats = |count| Texels::Float(vec![0.5; count]);
-        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_some());
-        for value in [
-            Value::Float(0.5),
-            raster(&[], floats(1)),
-            raster(&[3, 2, 1], floats(6)),
-            raster(&[0, 2], floats(0)),
-            raster(&[2, 0], floats(0)),
-            raster(&[3, 2], Texels::Int(vec![1; 6])),
-            raster(&[3, 2], Texels::Bool(vec![true; 6])),
+        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_ok());
+        for (value, why) in [
+            (Value::Float(0.5), "no raster"),
+            (raster(&[], floats(1)), "no raster"),
+            (raster(&[3, 2, 1], floats(6)), "3 axes"),
+            (raster(&[0, 2], floats(0)), "no texel"),
+            (raster(&[2, 0], floats(0)), "no texel"),
+            (raster(&[3, 2], Texels::Int(vec![1; 6])), "Int"),
+            (raster(&[3, 2], Texels::Bool(vec![true; 6])), "Bool"),
         ] {
-            assert_eq!(Picture::of(&value), None, "{value:?}");
+            let said = Picture::of(&value).unwrap_err();
+            assert!(said.contains(why), "{value:?}: {said}");
         }
     }
 
