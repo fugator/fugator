@@ -173,18 +173,6 @@ impl Held {
         matches!(&self.what, What::List(list) if list.has_gaps)
     }
 
-    /// Whether some part of it has no step, such as a raster.
-    pub(super) fn has_no_step(&self) -> bool {
-        match &self.what {
-            What::Record(of) => of.fields.iter().any(Held::has_no_step),
-            What::Case(of) => {
-                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
-                parts.any(Held::has_no_step)
-            }
-            _ => self.step.is_none(),
-        }
-    }
-
     /// Whether two rasters, or two values that no kernel computes with, are the same one.
     fn is_that_one(&self, other: &Held) -> bool {
         match (&self.what, &other.what) {

@@ -393,9 +393,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// Counts what is looked at.
     pub(super) fn more_parts(&mut self, parts: usize) -> Result<(), &'static str> {
         self.parts = self.parts.saturating_add(parts);
-        match self.parts > MOST_PARTS {
-            true => Err(STEPS),
-            false => Ok(()),
+        let left = self.walk.to_look_at.get().checked_sub(parts);
+        self.walk.to_look_at.set(left.unwrap_or(0));
+        match left {
+            Some(_) if self.parts <= MOST_PARTS => Ok(()),
+            _ => Err(STEPS),
         }
     }
 
@@ -450,7 +452,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let mut kernel = Kernel { steps };
         let (mut readers, mut missing) = (self.readers, self.missing);
         if !readers.is_empty() || !missing.is_empty() {
-            let always = kernel.always_needed();
+            let always = kernel.always_needed(&self.outside);
             let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
             let missing = missing.iter_mut().map(|of| (of.mark, &mut of.always));
             for (mark, is_always) in readers.chain(missing) {

@@ -185,10 +185,11 @@ raster with sides or a pool gives there is open (`NR-78`), and so is `:scale` (`
 From 256 texels on the CPU computes a raster from its kernel, which the next paragraph describes: 256
 texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
 computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
-without one, node by node like everything else, and so it does wherever a delegate has no kernel or a texel
-needs a number that is not finite: then that way says why the engine stops. Both ways give the same bits.
-Neither computes outside the delegate what no texel needs (IF-02). The kernel is made with any value for a
-name that is not computed yet, and says of it whether a texel needs it (`Missing` in
+without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
+takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
+that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
+outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
+computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
 `src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
@@ -299,7 +300,7 @@ where it reads a name from outside a function or a `for-each`, some for each of 
 instance takes 1024 and 16 for each expression in it. What the CPU computes in blocks counts apart: a tick
 has 17 179 869 184 steps of a kernel there, each for one texel, and what goes beyond them it computes
 without blocks. So a tick that goes on to these limits takes some seconds and not hours, whatever it
-computes.
+computes; on a computer with a single thread it can be a quarter of a minute.
 
 It also stops for `instances` where a program without an error calls an operator with state at more
 than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a

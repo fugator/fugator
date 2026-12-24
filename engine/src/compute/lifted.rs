@@ -90,11 +90,13 @@ impl Walk<'_, '_, '_> {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
-        if self.comes_in_blocks(size)
-            && let Ok(kernel) = self.kernel_over(of, args, lane)
-            && let InBlocks::Computed(raster) = self.texels_in_blocks(&kernel, size)
-        {
-            return Ok(raster);
+        if self.comes_in_blocks(size) {
+            self.to_look_at.set(self.parts_for(size));
+            if let Ok(kernel) = self.kernel_over(of, args, lane)
+                && let InBlocks::Computed(raster) = self.texels_in_blocks(&kernel, size)
+            {
+                return Ok(raster);
+            }
         }
         let count = size.texels() as usize;
         let mut parts = Vec::new();

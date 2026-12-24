@@ -1,9 +1,15 @@
-use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
-use fugator::{Recording, Texels, run_on};
+use std::cell::RefCell;
+
+use fugator::kernel::Blocks;
+use fugator::{Recording, run_in_blocks};
 
 use super::registers::floor;
-use super::{MOST_STEPS, middle, texels};
+use super::{MOST_STEPS, Refused, middle, texels};
+use crate::Texels;
+use crate::kernel::{Kernel, Outside};
 
+#[path = "../../../tests/shared/late.rs"]
+mod late;
 #[path = "../../../tests/shared/rasters.rs"]
 mod rasters;
 
@@ -11,7 +17,31 @@ mod rasters;
 #[derive(Default)]
 struct Compared {
     computed: usize,
+    needed: usize,
     refused: usize,
+}
+
+impl Compared {
+    /// With one step less than it makes it gives nothing, and leaves none for others.
+    fn with_too_few_steps(
+        &self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+        (threads, made): (usize, u64),
+    ) {
+        let mut left = made;
+        let as_many = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+        assert!(as_many.is_ok() && left == 0, "{kernel:?}");
+        if made > 0 {
+            left = made - 1;
+            let fewer = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+            assert!(
+                matches!(fewer, Err(Refused::Never)) && left == 0,
+                "{kernel:?}"
+            );
+        }
+    }
 }
 
 /// The bits of the texels: 0.0 is not -0.0.
@@ -19,37 +49,74 @@ fn bits(texels: &[Texels]) -> String {
     format!("{texels:?}")
 }
 
-impl Device for Compared {
-    fn texels(
-        &mut self,
-        kernel: &Kernel,
-        sides: &[u32],
-        outside: Outside<'_>,
-    ) -> Result<Given, Refusal> {
+thread_local! {
+    /// What this thread has compared, if it compares.
+    static COMPARED: RefCell<Option<Compared>> = const { RefCell::new(None) };
+}
+
+/// Computes this kernel in both ways, too, if the thread compares.
+pub(super) fn look(kernel: &Kernel, sides: &[u32], outside: Outside<'_>) {
+    // What is computed on the way there is not compared again.
+    if let Some(mut compared) = COMPARED.take() {
+        compared.compare(kernel, sides, outside);
+        COMPARED.set(Some(compared));
+    }
+}
+
+impl Compared {
+    fn compare(&mut self, kernel: &Kernel, sides: &[u32], outside: Outside<'_>) {
         let all = sides.iter().map(|&side| side as usize).product();
         let traced = kernel.trace(sides, outside, 0..all);
         let needed = &traced.given.needed;
         let is_there = !traced.not_finite.contains(&true) && !needed.contains(&true);
+        // What stands for a value that is not there yet is a guess.
+        let surely = kernel.trace_with(kernel.asks(), sides, outside, 0..all);
+        let is_finite = !surely.not_finite.contains(&true);
+        let surely = &surely.given.needed;
+        assert_eq!(is_there, is_finite && !surely.contains(&true), "{kernel:?}");
+        assert!(
+            surely
+                .iter()
+                .zip(needed)
+                .all(|(surely, needed)| needed | !surely)
+        );
+        // With loops a block that needs something keeps some others from being computed.
+        let has_loops = !kernel.loops().is_empty();
+        let mut says = Vec::new();
         for threads in [1, 4] {
             let mut left = MOST_STEPS;
             match texels(kernel, sides, outside, (threads, 1 << 40), &mut left) {
                 Ok(given) => {
+                    self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");
                     assert_eq!(bits(&given), bits(&traced.given.texels), "{kernel:?}");
                     self.computed += 1;
                 }
-                Err(met) => {
-                    assert!(!is_there, "nothing keeps the blocks from it: {kernel:?}");
-                    let is_needed = met.iter().zip(needed).all(|(met, needed)| needed | !met);
+                Err(Refused::Needs(marks)) => {
+                    let marks: Vec<bool> = marks.iter().map(Option::is_some).collect();
+                    assert!(
+                        marks.contains(&true),
+                        "nothing keeps the blocks from it: {kernel:?}"
+                    );
+                    let is_needed = marks.iter().zip(surely).all(|(met, needed)| needed | !met);
                     assert!(is_needed, "no texel needs a mark: {kernel:?}");
+                    assert!(has_loops || is_finite && marks == *surely, "{kernel:?}");
+                    self.needed += 1;
+                }
+                Err(Refused::Never) => {
+                    assert!(
+                        !is_finite,
+                        "the numbers that a texel needs are finite: {kernel:?}"
+                    );
                     self.refused += 1;
                 }
             }
+            says.push(left);
         }
-        match traced.not_finite.contains(&true) {
-            true => Err(Refusal::NotFinite(traced.given.needed)),
-            false => Ok(traced.given),
-        }
+        assert!(
+            !is_finite || says[0] == says[1],
+            "a thread changes the steps: {kernel:?}"
+        );
     }
 }
 
@@ -57,12 +124,22 @@ impl Device for Compared {
 /// gives, and no other one (IF-02).
 #[test]
 fn blocks_give_what_the_steps_give() {
-    let mut compared = Compared::default();
-    for text in rasters::all_programs() {
+    COMPARED.set(Some(Compared::default()));
+    let blocks = Blocks {
+        from: 1,
+        threads: 1,
+        for_a_part: 0,
+    };
+    for text in rasters::all_programs().chain(late::programs()) {
         let recording = Recording::of_block(&text, 3);
-        run_on(&rasters::program(&text), &recording, &mut compared);
+        run_in_blocks(&rasters::program(&text), &recording, blocks);
     }
-    assert!(compared.computed > 0 && compared.refused > 0);
+    let Compared {
+        computed,
+        needed,
+        refused,
+    } = COMPARED.take().expect("it is there");
+    assert!(computed.min(needed).min(refused) > 0);
 }
 
 /// LIB-21: `floor` in steps is the one of the library, bit for bit, at every exponent and around the whole

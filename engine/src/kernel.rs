@@ -306,27 +306,67 @@ impl Kernel {
         used
     }
 
-    /// The steps outside its loops that every texel needs, whatever the values are.
-    pub(crate) fn always_needed(&self) -> Vec<bool> {
+    /// The steps that every texel needs, whatever it computes, with these values from outside.
+    pub(crate) fn always_needed(&self, outside: &[Scalar]) -> Vec<bool> {
         let last = self.steps.len() - 1;
         let mut always = vec![false; self.steps.len()];
         always[last] = true;
-        // A loop can make no round.
+        // A loop can make no round. Of such a one a texel needs no more than that it was there.
         let mut in_a_round = vec![false; self.steps.len()];
+        let mut may_end = vec![false; self.steps.len()];
         for of in self.loops() {
-            in_a_round[of.begin + 1..of.next].fill(true);
+            let Step::While(_, condition) = self.steps[of.leave] else {
+                unreachable!("there a loop is left")
+            };
+            if self.at_first(condition, outside) != Some(Scalar::Bool(true)) {
+                in_a_round[of.begin + 1..of.next].fill(true);
+                may_end[of.begin] = true;
+            }
         }
         for (step, needs) in self.needs().iter().enumerate().take(last).rev() {
             let by_all = |need: &Need| {
-                let in_a_round = match self.steps[need.by] {
-                    Step::Next(begin, _) => begin != step,
+                let by_a_round = match self.steps[need.by] {
+                    Step::Next(begin, _) => begin != step && may_end[begin],
                     _ => false,
                 };
-                need.under.is_none() && always[need.by] && !in_a_round
+                need.under.is_none() && always[need.by] && !by_a_round
             };
             always[step] = !in_a_round[step] && needs.iter().any(by_all);
         }
         always
+    }
+
+    /// What this step gives in the first round of the loops around it, where that is known: enough of it to
+    /// know that a loop over a list with elements makes a round.
+    fn at_first(&self, step: usize, outside: &[Scalar]) -> Option<Scalar> {
+        let leaf = |step: usize| match &self.steps[step] {
+            Step::Literal(value) => Some(*value),
+            Step::Outside(k) => Some(outside[*k]),
+            _ => None,
+        };
+        let first = |step: usize| match &self.steps[step] {
+            Step::State(begin, state) => match &self.steps[*begin] {
+                Step::Loop(first) => leaf(first[*state]),
+                _ => unreachable!("a state is one of a loop"),
+            },
+            _ => leaf(step),
+        };
+        match &self.steps[step] {
+            Step::Call(Op::Less, args) => match (first(args[0])?, first(args[1])?) {
+                (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Bool(a < b)),
+                (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Bool(a < b)),
+                _ => None,
+            },
+            Step::Call(Op::Not, args) => match self.at_first(args[0], outside)? {
+                Scalar::Bool(holds) => Some(Scalar::Bool(!holds)),
+                _ => None,
+            },
+            Step::If(condition, then, otherwise) => match self.at_first(*condition, outside)? {
+                Scalar::Bool(true) => self.at_first(*then, outside),
+                _ => self.at_first(*otherwise, outside),
+            },
+            _ => first(step),
+        }
     }
 
     /// Lets it say of one more mark whether any texel needs it.
@@ -525,14 +565,17 @@ pub trait Device {
 }
 
 /// Which rasters the CPU computes as kernels, too, many texels at once, in place of going through the
-/// program for them. Both give the same bits; only a tick that reaches a limit of the engine may get further
-/// with them, as a step costs less there.
+/// program for them. Both give the same bits. Only a tick that reaches a limit of the engine may get further
+/// with them, as a step costs less there; and one that stops for more than one reason may tell another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Blocks {
     /// How many texels such a raster has at least: for fewer the kernel is not worth its making.
     pub from: usize,
     /// How many threads compute it at most.
     pub threads: usize,
+    /// How many texels it has at least for each part of the program that the making of its kernel looks at:
+    /// that goes through all of a delegate, also what no texel needs.
+    pub for_a_part: usize,
 }
 
 impl Blocks {
@@ -540,6 +583,7 @@ impl Blocks {
     pub const NONE: Blocks = Blocks {
         from: usize::MAX,
         threads: 1,
+        for_a_part: 0,
     };
 }
 
@@ -551,6 +595,7 @@ impl Default for Blocks {
         Blocks {
             from: 256,
             threads: *THREADS.get_or_init(threads),
+            for_a_part: 1,
         }
     }
 }

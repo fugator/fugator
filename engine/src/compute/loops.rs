@@ -1054,8 +1054,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let after = (1..=parts).map(|state| self.after(&making, state));
         let after: Vec<usize> = after.collect::<Result<_, _>>()?;
         let held = self.of_leaves(&first, &mut after.into_iter())?;
-        // A part of which there is only one has no state, and hangs on the rounds as well.
-        if !self.facts[making.begin].counts || !held.has_no_step() {
+        // What the rounds compute counts also where nobody reads a part of the value, and where a part of
+        // which there is only one has no state.
+        let has_parts = matches!(held.what, What::Record(_) | What::Case(_));
+        let is_a_state = !has_parts && held.step.is_some();
+        if !self.facts[making.begin].counts || is_a_state {
             return Ok(Some(held));
         }
         let ends = self.after(&making, 0)?;

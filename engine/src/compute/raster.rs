@@ -4,8 +4,10 @@
 //! the delegate as a kernel instead, and so do the blocks (`blocks/`), which the CPU tries first at a
 //! raster that is large enough ([`Blocks`](crate::kernel::Blocks)).
 
+use std::cmp::Reverse;
 use std::rc::Rc;
 
+use super::blocks::Refused;
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
@@ -123,6 +125,8 @@ struct Current {
     lanes: usize,
     /// Whether the blocks may still compute the raster.
     in_blocks: bool,
+    /// How many parts the making of its kernels may still look at.
+    to_look_at: usize,
 }
 
 /// What the blocks say to a raster.
@@ -219,13 +223,16 @@ impl<'t> Walk<'t, '_, '_> {
             };
             let size = self.size_in(at, of, lane)?;
             self.count(size)?;
+            let without = self.without_a_kernel.get(&at.1);
+            let is_new = without.is_none_or(|&texels| texels < size.texels());
             let current = Current {
                 lane,
                 size,
                 parts: Vec::new(),
                 done: 0,
                 lanes: 0,
-                in_blocks: self.comes_in_blocks(size),
+                in_blocks: is_new && self.comes_in_blocks(size),
+                to_look_at: self.parts_for(size),
             };
             generated.current = self.next_part(at, of, current, active, generated)?;
         }
@@ -386,6 +393,17 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
+    /// How many parts the making of kernels may look at for a raster of this size, so that it does not take
+    /// longer than its texels.
+    pub(super) fn parts_for(&self, size: Extent) -> usize {
+        match self.turn.by {
+            By::Cpu(blocks) if blocks.for_a_part > 0 => {
+                usize::try_from(size.texels() / blocks.for_a_part as u128).unwrap_or(usize::MAX)
+            }
+            _ => usize::MAX,
+        }
+    }
+
     /// The raster of this size whose texels the CPU computes in blocks with this kernel, if they can say
     /// what each texel gives.
     pub(super) fn texels_in_blocks(&mut self, of: &OfATexel, size: Extent) -> InBlocks {
@@ -409,15 +427,20 @@ impl<'t> Walk<'t, '_, '_> {
                 let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
                 InBlocks::Computed(Raster::new(size, Rc::new(texels)))
             }
-            Err(needed) => {
-                // The marks of the readers come first.
-                let missing = ready.missing.iter().rev().zip(needed.iter().rev());
-                let missing = missing.filter(|&(_, &needed)| needed);
-                let missing: Vec<Task> = missing.map(|(of, _)| of.task.clone()).collect();
-                match missing.is_empty() {
-                    true => InBlocks::Never,
-                    false => InBlocks::Needs(missing),
+            Err(Refused::Never) => InBlocks::Never,
+            Err(Refused::Needs(marks)) => {
+                // The marks of the readers come first. Where a texel needs what one of them does not give, the
+                // walk says why the engine stops.
+                let readers = marks.len() - ready.missing.len();
+                if marks[..readers].iter().any(Option::is_some) {
+                    return InBlocks::Never;
                 }
+                let missing = ready.missing.iter().zip(&marks[readers..]).rev();
+                let missing = missing.filter_map(|(of, first)| Some(((*first)?, &of.task)));
+                let mut missing: Vec<(usize, &Task)> = missing.collect();
+                // What the first texels need is computed first, as without blocks: the last task is.
+                missing.sort_by_key(|&(first, _)| Reverse(first));
+                InBlocks::Needs(missing.into_iter().map(|(_, task)| task.clone()).collect())
             }
         }
     }
@@ -428,13 +451,20 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Texelwise<'_>,
-        current: &Current,
+        current: &mut Current,
         active: &[bool],
     ) -> InBlocks {
-        match self.kernel_in(at, of, active, (current.lane, current.size)) {
+        self.to_look_at.set(current.to_look_at);
+        let kernel = self.kernel_in(at, of, active, (current.lane, current.size));
+        current.to_look_at = self.to_look_at.get();
+        match kernel {
             Ok(Built::Kernel(kernel)) => self.texels_in_blocks(&kernel, current.size),
             Ok(Built::Needs(tasks)) => InBlocks::Needs(tasks),
-            Err(_) => InBlocks::Never,
+            Err(_) => {
+                let texels = current.size.texels();
+                self.without_a_kernel.insert(at.1, texels);
+                InBlocks::Never
+            }
         }
     }
 
@@ -478,7 +508,7 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Result<Option<Current>, &'static str> {
         generated.outside.clear();
         if current.in_blocks {
-            match self.in_blocks(at, of, &current, around) {
+            match self.in_blocks(at, of, &mut current, around) {
                 InBlocks::Computed(raster) => {
                     generated.rasters[current.lane] = Some(raster);
                     return Ok(None);

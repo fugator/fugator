@@ -1,6 +1,8 @@
 //! Rasters whose texels the CPU computes in blocks, on one thread or on several (`Blocks`): a program gives
 //! what it gives without them. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/late.rs"]
+mod late;
 #[path = "shared/rasters.rs"]
 mod rasters;
 
@@ -9,7 +11,11 @@ use fugator::{Outcome, Program, Recording, run_in_blocks};
 
 /// Every raster in blocks, also one of a single texel.
 fn on(threads: usize) -> Blocks {
-    Blocks { from: 1, threads }
+    Blocks {
+        from: 1,
+        threads,
+        for_a_part: 0,
+    }
 }
 
 /// The bits of an outcome: two that look alike are the same, also 0.0 and -0.0.
@@ -32,8 +38,36 @@ fn both_ways(program: &Program<'_>, ticks: usize) -> Outcome {
 /// such as a number that is not finite where a texel needs it (IF-02).
 #[test]
 fn blocks_give_what_the_delegate_gives() {
-    for text in rasters::all_programs() {
+    for text in rasters::all_programs().chain(late::programs()) {
         both_ways(&rasters::program(&text), 4);
+    }
+}
+
+/// The same where the texels are too few for a kernel that is larger than what one of them needs, in many
+/// rasters of one `generate`, of which each has another number of texels.
+#[test]
+fn small_rasters_give_the_same() {
+    let calls = (1..10).map(|k| {
+        let before = k - 1;
+        format!("(defop g{k} [(x Float)] -> Float (+ (g{before} x) (g{before} (* x 2.0))))")
+    });
+    let calls: String = calls.collect();
+    for branch in ["(g9 p.uvw.x)", "(g2 p.uvw.x)", "(/ (g1 p.uvw.x) zero)"] {
+        let text = format!(
+            "(defop g0 [(x Float)] -> Float (+ x 1.0)) {calls}
+             (let [zero 0.0 t (+ (prev t 0.0) 1.0)]
+               (for-each [k (range 6)] (generate (vox 16 (+ 14 (* k k k)) 1) (fn [p]
+                 (if (< p.uvw.x 2.0) (+ (* t p.uvw.x) (float k)) {branch})))))"
+        );
+        let program = Program::new(&text);
+        let as_ever = Blocks {
+            threads: 2,
+            ..Blocks::default()
+        };
+        let recording = Recording::ticks(2);
+        let with = run_in_blocks(&program, &recording, as_ever);
+        assert!(matches!(with, Outcome::Values { .. }), "{with:?}");
+        assert_eq!(shown(&with), shown(&both_ways(&program, 2)), "{text}");
     }
 }
 
@@ -54,7 +88,8 @@ fn large_rasters_give_the_same() {
         )
     });
     let loops = rasters::loops().step_by(3);
-    for text in loops.map(large).chain(bodies) {
+    let late = late::programs().map(|text| text.replace("(vox 3 2 1)", "(vox 3 7000 1)"));
+    for text in loops.map(large).chain(bodies).chain(late) {
         both_ways(&rasters::program(&text), 2);
     }
 }

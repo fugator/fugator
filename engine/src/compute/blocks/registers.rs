@@ -2,7 +2,7 @@
 //! of a register, whatever it says of a single one, so that the compiler makes several at once.
 
 use super::plan::{Plan, Register};
-use super::{Block, Here, Lanes, N};
+use super::{Block, Here, Lanes, N, middle};
 use crate::arithmetic;
 use crate::identity::Hash;
 use crate::kernel::{Field, Kind, Read, Scalar, Step};
@@ -87,11 +87,29 @@ impl Registers {
             }
             Step::Read(read) => self.read(plan, read, to.number, block),
             Step::Place(Field::Px, k) => {
-                block.along(*k, &plan.places[*k].0, &mut self.ints[to.number]);
+                block.along(*k, &mut self.ints[to.number], |first, to| match k {
+                    0 => to
+                        .iter_mut()
+                        .zip(first..)
+                        .for_each(|(to, n)| *to = n as i32),
+                    _ => to.fill(first as i32),
+                });
             }
             Step::Place(Field::Size, k) => self.ints[to.number] = [block.sides[*k] as i32; N],
             Step::Place(Field::Uv, k) => {
-                block.along(*k, &plan.places[*k].1, &mut self.floats[to.number]);
+                let side = block.sides[*k];
+                block.along(*k, &mut self.floats[to.number], |first, to| {
+                    match (k, plan.middles.get(first as usize..)) {
+                        (0, Some(middles)) if !plan.middles.is_empty() => {
+                            to.copy_from_slice(&middles[..to.len()]);
+                        }
+                        (0, _) => {
+                            let to = to.iter_mut().zip(first..);
+                            to.for_each(|(to, n)| *to = middle(n, side));
+                        }
+                        _ => to.fill(middle(first, side)),
+                    }
+                });
             }
             Step::If(condition, then, otherwise) => {
                 fn choose<T: Copy>(all: &mut [Lanes<T>], [to, a, b]: [usize; 3], on: &Lanes<bool>) {

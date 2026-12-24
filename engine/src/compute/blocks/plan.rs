@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::{Around, Here, N};
+use super::{Around, Here, Lanes, N};
 use crate::kernel::{Field, Kernel, Kind, Need, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
@@ -56,9 +56,16 @@ pub(super) struct Plan<'k> {
     /// For each step the guards that are known with it.
     pub(super) known: Vec<Vec<usize>>,
     needs: Vec<Vec<Need>>,
-    /// In each direction the number of each texel (RASTER-10) and its middle (RASTER-11).
-    pub(super) places: Vec<(Vec<i32>, Vec<f32>)>,
+    /// The middles of the texels along a row (RASTER-11), where the kernel reads them and there are not too
+    /// many: it takes longer to compute one than most steps.
+    pub(super) middles: Vec<f32>,
 }
+
+/// The lanes in which a value hangs on a guess, if there are any.
+pub(super) type Guessed = Option<Box<Lanes<bool>>>;
+
+/// How many middles there are at most: more texels than any screen has in a row.
+const MOST_MIDDLES: u32 = 1 << 16;
 
 impl<'k> Plan<'k> {
     pub(super) fn of(kernel: &'k Kernel, sides: &[u32], outside: Around<'_>) -> Plan<'k> {
@@ -128,10 +135,11 @@ impl<'k> Plan<'k> {
             shows[step] &= !by_another;
             is_seen[step] |= by_another && kinds[step] == Kind::Float;
         }
-        let places = sides.iter().map(|&side| {
-            let middles = (0..side).map(|texel| super::middle(texel, side));
-            ((0..side as i32).collect(), middles.collect())
-        });
+        let row = match steps.contains(&Step::Place(Field::Uv, 0)) && sides[0] <= MOST_MIDDLES {
+            true => sides[0],
+            false => 0,
+        };
+        let middles = (0..row).map(|texel| super::middle(texel, row));
         Plan {
             kernel,
             registers,
@@ -147,38 +155,75 @@ impl<'k> Plan<'k> {
             takes_a_mark,
             known,
             needs,
-            places: places.collect(),
+            middles: middles.collect(),
         }
     }
 
-    /// The lanes that need each step of a kernel without loops, once its values are there: `holds` gives
-    /// those of a condition.
+    /// For each step of a kernel without loops the lanes in which its value hangs on a mark that the kernel asks
+    /// for, once its values are there; none where there are no such lanes. `holds` gives those of a condition.
+    pub(super) fn guessed<'r>(&self, holds: impl Fn(Register) -> &'r Lanes<bool>) -> Vec<Guessed> {
+        let mut guessed: Vec<Guessed> = vec![None; self.needs.len()];
+        for &mark in self.kernel.asks() {
+            guessed[mark] = Some(Box::new([true; N]));
+        }
+        for step in 0..self.needs.len() {
+            let Some(of) = guessed[step].take() else {
+                continue;
+            };
+            for need in &self.needs[step] {
+                let on = self.under(&of, need, &holds);
+                let by = guessed[need.by].get_or_insert_with(|| Box::new([false; N]));
+                or(by, &on);
+            }
+            guessed[step] = Some(of);
+        }
+        guessed
+    }
+
+    /// The lanes that surely need each step of a kernel without loops, once its values are there: those that
+    /// need it whatever stands for the marks ([`Kernel::trace_with`]).
     pub(super) fn needed<'r>(
         &self,
         lanes: usize,
-        holds: impl Fn(Register) -> &'r [bool; N],
-    ) -> Vec<[bool; N]> {
+        guessed: &[Guessed],
+        holds: impl Fn(Register) -> &'r Lanes<bool>,
+    ) -> Vec<Lanes<bool>> {
         let last = self.needs.len() - 1;
         let mut needed = vec![[false; N]; last + 1];
         needed[last][..lanes].fill(true);
         for step in (0..last).rev() {
             let mut on = [false; N];
             for need in &self.needs[step] {
-                let by = &needed[need.by];
+                let by = self.under(&needed[need.by], need, &holds);
                 match need.under {
-                    None => on.iter_mut().zip(by).for_each(|(on, by)| *on |= by),
-                    Some((condition, holding)) => {
-                        let holds = holds(self.registers[condition]);
-                        for ((on, &by), &holds) in on.iter_mut().zip(by).zip(holds) {
-                            *on |= by && holds == holding;
-                        }
-                    }
+                    Some((condition, _)) => or(&mut on, &super::without(&by, &guessed[condition])),
+                    None => or(&mut on, &by),
                 }
             }
             needed[step] = on;
         }
         needed
     }
+
+    /// Those of these lanes in which the condition of the need holds.
+    fn under<'r>(
+        &self,
+        lanes: &Lanes<bool>,
+        need: &Need,
+        holds: impl Fn(Register) -> &'r Lanes<bool>,
+    ) -> Lanes<bool> {
+        let Some((condition, holding)) = need.under else {
+            return *lanes;
+        };
+        let holds = holds(self.registers[condition]);
+        super::both(lanes, &holds.map(|holds| holds == holding))
+    }
+}
+
+fn or(all: &mut Lanes<bool>, more: &Lanes<bool>) {
+    all.iter_mut()
+        .zip(more)
+        .for_each(|(all, more)| *all |= more);
 }
 
 /// The guards of a kernel, and for each step which one it has.

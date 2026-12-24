@@ -28,6 +28,7 @@ use fugator::{Program, Recording, run_in_blocks};
 const IN_BLOCKS: Blocks = Blocks {
     from: 1,
     threads: 2,
+    for_a_part: 0,
 };
 
 /// The deviations shown in full; the others are counted.
