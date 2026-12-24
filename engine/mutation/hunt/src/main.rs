@@ -34,6 +34,8 @@ use tally::Tally;
 
 /// The lines that a thread takes at once.
 const BATCH: usize = 32;
+/// After so many batches SAID gets a line `from`. A hunt that has to begin anew runs the programs since then again.
+const NOTE: usize = 16;
 /// How long one program may take with a fault that never asks whether it is on.
 const HANG: Duration = Duration::from_secs(20);
 /// The steps a program may take with a fault: so many times those without it, and so many more. Enough for a fault
@@ -179,7 +181,7 @@ impl Hunt {
             line: first,
             fault: None,
         });
-        if first % (BATCH * 256) == 0 {
+        if first % (BATCH * NOTE) == 0 {
             self.say(&format!("from {}", self.from()));
         }
         batch
