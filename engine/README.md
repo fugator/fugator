@@ -301,7 +301,6 @@ themselves which one it is. The others are:
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
 - `device beside modules` (#606): a device in a program of several modules;
-- `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
