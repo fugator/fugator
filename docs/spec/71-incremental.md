@@ -115,8 +115,9 @@ class Report:
         value, reads = self.within(node, compute)
         s = self.seen.setdefault(key, Seen(node, where(self, place)))
         s.node, s.where = node, where(self, place)        # after a swap, as it is written now
-        if self.tick not in s.letters or freed(self, node, run):    # a step may end and begin anew in one tick (chapter 91)
-            letter(self, s, node, run, {**inputs(), 'reads': reads})
+        before = s.letters.get(self.tick, 'S')             # behind :key it computes for each element (EACH-12), and a step may
+        letter(self, s, node, run, {**inputs(), 'reads': reads})    # end and begin anew in one tick (chapter 91)
+        s.letters[self.tick] = min(before, s.letters[self.tick], key='LDS'.index)
         return value
 
     def quiet(self, compute):
@@ -199,7 +200,7 @@ class Report:
             head = written(call.path) + (0,)
             if not any(u.path == head for u in uses_leading_to(defop, facts)) or not large(defop, facts):
                 return compute()
-            return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, written(call.path)),
+            return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, call.path),
                                                                  'args': [value_of(self, a, run) for a in args]})
         finally:
             self.operators.pop()
