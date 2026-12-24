@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-FORM-03
 decisions:
   - "[[ADR-0125]]"
+implementation: "`scan_catch` und `scan_try`, unten; den Befund gibt [[FORM-01]]"
 ---
 # FAIL-25 Falsch geschriebenes `catch` und `try`
 
@@ -31,6 +32,12 @@ Satz S8e zu P8 ([[ADR-0125]]):
 
 ```fuga finding=E-FORM-03@1
 (catch 1 2)
+```
+
+Richtig geschrieben hat jedes genau einen Ausdruck:
+
+```fuga clean value=0
+(match (catch (try (at! [1 2] 5) :else 0)) ((Ok v) v) ((Err _) 1))
 ```
 
 Was darin steht, prüft `check` trotzdem ([[FIND-12]]):

@@ -5,6 +5,7 @@ title: "Wo `:fallback` steht"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+implementation: "`chain_of` in [[86-devices]] liest die Kette; wo sie nicht stehen darf, sagt der Kasten `fallback`"
 ---
 # FALLBACK-01 Wo `:fallback` steht
 

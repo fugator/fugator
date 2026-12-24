@@ -5,6 +5,7 @@ title: "Die Schritte einer Kette"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+implementation: "`STEPS` und `chain_of` in [[86-devices]], der Befund in [[FALLBACK-12]]"
 ---
 # FALLBACK-02 Die Schritte einer Kette
 

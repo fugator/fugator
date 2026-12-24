@@ -24,3 +24,19 @@ Der Wert zählt nur bei der Ankunft ([[STEP-24]]). Fehlt er später, ändert das
 (let [n (+ (prev n -1) 1)]
   (sequence (repeat :times (if (= n 0) 2 _) (stay n :for 0.02)) (stay 8)))
 ```
+
+Legt ein Swap das `repeat` um den laufenden Schritt ([[STEP-44]]) und fehlt die Zahl, geht die laufende Runde weiter, und `n` wird in jedem Tick wieder gefragt. Kommt die Zahl, zählt die laufende Runde als erste; kommt sie bis zum Ende der Runde nicht, geht der Ablauf dahinter weiter, wie bei einer Zahl kleiner als 1:
+
+```fuga clean value=5,5,5,5,5,5,0 unfinished=3
+(sequence (stay 5 :for 0.05) (stay 0))
+;; === swap 1
+(sequence (repeat :times _ (stay 5 :for 0.05)) (stay 0))
+;; === swap 2
+(sequence (repeat :times 2 (stay 5 :for 0.05)) (stay 0))
+```
+
+```fuga clean value=5,5,5,0,0 unfinished=3
+(sequence (stay 5 :for 0.05) (stay 0))
+;; === swap 1
+(sequence (repeat :times _ (stay 5 :for 0.05)) (stay 0))
+```

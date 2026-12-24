@@ -32,18 +32,9 @@ Die 1 wird `Float`, weil der Ausdruck seine Typen gemeinsam bestimmt ([[TYPE-01]
 
 ## Modell
 
+Typ und Wert rechnet [[FAIL-31]], das `or-else` auch einem `Result` gibt.
+
 ```python
 OR_ELSE = Signature('or-else', [option(Con('t')), Con('t')], {}, Con('t'), {'t': Con('t')})
 library_calls('or-else')
-
-
-@typer('or-else')
-def type_or_else(node, t):
-    return call_with(OR_ELSE, node, t)
-
-
-@form('or-else')
-def eval_or_else(node, env, run):
-    o, x = [evaluate(a, env, run) for a in node.items[1:]]
-    return o.payload[0] if o.name == 'Some' else x
 ```

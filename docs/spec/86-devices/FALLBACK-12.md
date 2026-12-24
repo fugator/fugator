@@ -43,6 +43,13 @@ Eine Dauer steht hinter einem Schritt, ist größer als 0 und steht dort einmal:
 (Venue Foyer (Output wand :display 1 :fallback [:last-frame 2.0 3.0 :black]))
 ```
 
+Ohne Dauer ist ein Schritt richtig geschrieben:
+
+```fuga clean value=1
+(Venue Foyer (Output wand :display 1 :fallback [:last-frame :black]))
+1
+```
+
 Ein Standbild nennt eine Datei, und ein Wert ist einer:
 
 ```fuga finding=E-GERAET-02@1

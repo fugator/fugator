@@ -5,6 +5,7 @@ title: "Das `!` in der Bibliothek"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+implementation: "die Namen der Bibliothek in `LIBRARY_NAMES` ([[73-library]])"
 ---
 # FAIL-36 Das `!` in der Bibliothek
 

@@ -54,6 +54,15 @@ Es ist ein Enum wie `Option`: `match` braucht beide Fälle ([[MATCH-06]]), und `
 (= (Ok 1) (Ok 1))
 ```
 
+Jeder der beiden Fälle hat genau einen Teil, nach Position ([[ENUM-05]]):
+
+```fuga finding=E-AUFRUF-02@1,E-AUFRUF-02@2,E-AUFRUF-02@3
+(let [a (Ok 1 2)
+      b (Err)
+      c (Ok :wert 1)]
+  (match a ((Ok v) (size-of v)) ((Err _) 0)))
+```
+
 `Result`, `Ok` und `Err` sind Namen der Sprache ([[MOD-31]]):
 
 ```fuga finding=E-NAME-02@1

@@ -172,8 +172,6 @@ def scan(node, scope, owner, facts):
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return unread(node, scope, facts)            # a rule or a box says why
-        if text in CORE_FORMS and text not in SCANNERS:
-            return unread(node, scope, facts, 'library', f'Form {text} in Zeile {node.line}')
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
             facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
@@ -271,7 +269,7 @@ def facts_of(trees):
 
 Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
 
-Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
+Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
 Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit noch ein Tag ist, wie `2/60`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 

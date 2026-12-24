@@ -68,6 +68,59 @@ Zwei Raster, von denen der Text nicht zeigt, dass sie gleich groß sind, können
     (+ a b) -> p))
 ```
 
+Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es keinen Hinweis. Durch einen Operator, der sich selbst aufruft, folgt ihm `check` nicht:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (let [q r] q))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@4 value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop weiter [(r (Texture Float)) (n Int)] -> (Texture Float)
+  (if (< n 1) r (weiter r (- n 1))))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (weiter r 1))]
+  z)
+```
+
+Auch die Zelle eines `prev` ohne Namen behält ihren Wert, und auch aus einem Zweig eines `xfade` kommt keiner:
+
+```fuga finding=W-ZUSTAND-03@1,W-HINWEIS-30@2 value=0,2
+(prev
+  (at! [1 2] 1) 0)
+```
+
+```fuga finding=W-HINWEIS-30@5 value=0.0,1.0,1.0
+(defenum Szene (Tag) (Nacht))
+(let [t (+ (prev t 0) 1)
+      hell (xfade (if (< t 2) (Tag) (Nacht))
+             ((Tag) 1.0)
+             ((Nacht) (at! [0.5] t)))]
+  (prev hell 0.0))
+```
+
+Was an einen Parameter `_` geht, braucht niemand ([[FAIL-02]]), außer es ist ein Raster, aus dem der Aufruf seine Größe hat:
+
+```fuga clean value=0,2
+(defop zweiter [(_ Int) (x Int)] -> Int x)
+(let [y (zweiter (at! [1] 1) 2)] (prev y 0))
+```
+
+```fuga clean value=0,2
+(let [f (fn [_ x] x)
+      y (f (at! [1] 1) 2)]
+  (prev y 0))
+```
+
+```fuga finding=W-HINWEIS-30@4 value=2x1[1.0;1.0],2x1[1.0;1.0]
+(defop zweiter [(_ Float) (x Float)] -> Float x)
+(let [r (fill (pixels 2 1) 1.0)
+      y (zweiter
+          (at! [r] 1) 2.0)]
+  (prev y r))
+```
+
 Rekursion ist kein Hinweis, obwohl sie an ihrer Grenze scheitern kann ([[PURE-59]]); fast kein Operator kommt je dorthin:
 
 ```fuga clean value=() effects=3->p

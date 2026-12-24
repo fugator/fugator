@@ -36,6 +36,10 @@ Welcher der beiden Typen gemeint ist, sagt das erste Argument oder eine andere S
 (or-else 1 0)
 ```
 
+```fuga finding=E-AUFRUF-01@1
+(or-else (Some 1))
+```
+
 ## Modell
 
 ```python

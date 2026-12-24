@@ -5,6 +5,7 @@ title: "Es zählt, seit wann nichts Neues kam"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+implementation: "`step_now` in [[FALLBACK-03]] zählt ab dem letzten, was ankam"
 ---
 # FALLBACK-04 Es zählt, seit wann nichts Neues kam
 

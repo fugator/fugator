@@ -648,7 +648,7 @@ Bekommt die Wand kein neues Bild, steht zwei Sekunden lang das letzte, dann blen
 
 **Bau.** Mit dem Thread von PR 403 ist abgestimmt, wo die Angabe steht: Sein Bau nimmt `:fallback` an beiden Stellen an und hält dort an einem eigenen Kasten, `fallback`; diesen füllt P14. P14 baut auf den Regeln aus PR 403 auf, also auf `Output`, `DmxOut` und `MidiOut`. Dieser Pull Request geht deshalb erst nach PR 366, PR 374 und PR 403 auf `main`. Welcher Schritt wann gilt, rechnet das Modell mit einer kleinen Funktion aus Kette, Sekunden und Modus; das Blenden selbst ist Sache des Hosts und steht nur als Satz da.
 
-## Nachtrag vom 23.12.2026, 23:58 UTC: Was der Bau anders macht
+## Nachtrag vom 24.12.2026, 00:10 UTC: Was der Bau anders macht
 
 Gebaut ist auf dem Stand von PR 537, der die Pakete Text und Daten (374), Geräte (403), Dateien (423) und Abläufe (431) schon hat. Die Regeln heißen `FAIL-01` bis `FAIL-41`, `HOLE-01` bis `HOLE-04` und `FALLBACK-01` bis `FALLBACK-13`, die Hinweise aus S10a bis S10e `W-HINWEIS-30` bis `W-HINWEIS-34`. Welcher Satz welche Regel ist, steht in [[ADR-0125]].
 
@@ -696,3 +696,4 @@ S15b geht an einem Loch [[STEP-34]] und [[STEP-42]] vor: Dort zählt der Text vo
 10. Zu den Hinweisen: In einem `defop` zählt für `W-HINWEIS-30` nur, was sein Körper selbst hält; was sein Ergebnis angeht, zählt der Aufruf. An einem `fold` mit einer Funktion, die scheitern kann, steht der Hinweis am `fold`. `W-HINWEIS-31` schweigt, sobald irgendetwas in dem `try` scheitern kann, auch wenn es darin schon gefangen wird. Der Ersatz eines `try … :hold` in seiner eigenen Zelle bekommt keinen `W-HINWEIS-32`. Zwei Raster haben für den Prüfer dieselbe Größe, wenn der Text es zeigt, auch durch Namen, Aufrufe und ein `prev` hindurch.
 11. Eine Kette `:fallback` zählt vom Beginn der Show an, wenn noch nie etwas kam; an einem Kanal, für den es eine gibt, geht sie [[DEVICE-69]] und [[DEVICE-88]] vor, die ohne Kette gelten. Ihr letzter Schritt gilt ohne Ende, auch wenn eine Dauer dahinter steht. S14g, S14h und S14m sind Sätze für den Host; im Modell haben sie keinen Code.
 12. `check` und `run` zeigen neben den Befunden, was unfertig ist und welcher `defop` scheitern kann (S4b, S2a), und ebenso der Dienst für Sprachmodelle ([[ADR-0120]]). Damit der Treiber der kleinen Programme bis zur Grenze der Rekursion kommt, rechnet er mit fünf Aufrufen statt 1000.
+13. Legt ein Swap ein `repeat :times` um den laufenden Schritt und fehlt die Zahl, geht die laufende Runde weiter, und die Zahl wird in jedem Tick wieder gefragt; kommt sie bis zum Ende der Runde nicht, geht der Ablauf dahinter weiter ([[STEP-44]], [[STEP-58]]).

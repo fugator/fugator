@@ -51,6 +51,17 @@ Ebenso vor einem `match` und vor einem `let`, dessen Name noch keinen Wert hat. 
       (wait 1.0))))
 ```
 
+Fehlt einem `match` der Zweig, steht dort ein Loch ([[MATCH-07]]), und der Ablauf wartet, bis der Gegenstand auf einen fällt, den es gibt:
+
+```fuga clean effects=-,-,-,4->p;9->p,- unfinished=4
+(defenum Art (Kurz) (Lang))
+(let [n (+ (prev n 0) 1)]
+  (sequence
+    (match (if (< n 3) (Lang) (Kurz))
+      ((Kurz) (do (wait 0.02) (send n -> p))))
+    (send 9 -> p)))
+```
+
 Ist der Wert da, geht er weiter:
 
 ```fuga clean effects=-,-,-,1->p

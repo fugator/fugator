@@ -5,6 +5,7 @@ title: "Ein `prev` über einem Loch"
 status: decided
 decisions:
   - "[[ADR-0125]]"
+implementation: "`eval_prev` in [[PREV-02]]; [[PREV-05]] und [[PREV-06]] nehmen ein `prev` über einem Loch aus"
 ---
 # HOLE-04 Ein `prev` über einem Loch
 

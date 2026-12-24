@@ -96,7 +96,7 @@ Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, 
 Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL-03]]):
 
 ```fuga clean value=_ unfinished=1
-(generate (pixels 2 1) (fn [p] (any _)))
+(for-each [x _] (* x (seconds now)))
 ```
 
 Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.

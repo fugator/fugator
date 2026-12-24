@@ -136,17 +136,15 @@ def caught(path, part, facts):
     return any(lies_in(path, c.items[1].path) and lies_in(c.path, part) for c in facts.notes.get('catches', []))
 
 
-def run_by(node, facts, seen=()):
+def run_by(node, facts):
     """The parts a call runs that gets the value of this expression: the fn it is, the one a let binds to the name, the
     defop it names."""
-    if node.path in seen or not isinstance(node, (Atom, Seq)):
-        return []
     if is_call(node) and node.items[0].text == 'fn':
         return [node.path]
     if built_in(node, facts) in ('let', 'do'):
-        return run_by(node.items[-1], facts, seen)
+        return run_by(node.items[-1], facts)
     e = bound_expression(node, facts) if is_name(node) else None
-    return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts, seen + (node.path,)))
+    return [d.path for use, d in operator_names(facts) if use.path == node.path] + ([] if e is None else run_by(e, facts))
 
 
 def failing(facts):
@@ -270,8 +268,9 @@ def way_on(q, facts, outward, into):
     if up.path in effect_places(facts):
         return [], [up.path], []
     call, parameter = parameter_given(q, facts)
-    if call is not None and parameter is None and any(call is c for c, callee in operator_calls(facts)):
-        return [], [], []                                 # a parameter _ needs no value (DEFOP-36)
+    sizes = [a.path for n, items in typing(facts).lifts for a in items if shows_raster(a, facts)]
+    if call is not None and (parameter is None or parameter.name == '_') and q not in sizes:
+        return [], [], []                                 # a parameter _ needs no value, only the raster a call gets its size from (FAIL-02)
     return used_at(parameter, facts) if into and parameter is not None else [up.path], [up.path], []
 
 
