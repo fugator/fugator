@@ -62,12 +62,17 @@ Von zwei `every-when` um das `history` zählt jedes, außerhalb dessen der Name 
 ## Modell
 
 ```python
-@rule('STATE-32')
-def history_of_an_outer_name(facts):
+def seen_while_it_runs(facts, head):
+    """W-HINWEIS-22 at each call of this operator in the body of an every-when on a name bound outside it."""
     bodies = [e for w in facts.notes.get('every-whens', []) for e in every_when_parts(w)[1]]
-    for node, x in over(facts, 'history'):
+    for node, x in over(facts, head):
         use = next((u for u in facts.uses if u.path == x.path and u.binding is not None), None)
         if use and any(lies_in(node.path, b.path) and not lies_in(use.binding.place, b.path) for b in bodies):
-            yield Finding('W-HINWEIS-22', node.line, f'history sieht {use.name} nur in den Ticks, in denen der Körper läuft; '
+            yield Finding('W-HINWEIS-22', node.line, f'{head} sieht {use.name} nur in den Ticks, in denen der Körper läuft; '
                                                      'binde es außen, neben dem Namen')
+
+
+@rule('STATE-32')
+def history_of_an_outer_name(facts):
+    return seen_while_it_runs(facts, 'history')
 ```
