@@ -177,7 +177,7 @@ impl<'t> Walk<'t, '_, '_> {
                 return Ok(false);
             }
             // What computes on the device would stand still behind the CPU.
-            None if self.turn.device.is_some() => return Err(NO_KERNEL),
+            None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => Drawings::default(),
         };
         drawings.given.resize(active.len(), None);

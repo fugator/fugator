@@ -43,10 +43,17 @@ struct Open {
     states: Vec<Column>,
     /// The lanes that have not left it.
     running: Vec<bool>,
+    /// The lanes in which no guess has said so far whether they stay.
+    sure: Vec<bool>,
+    /// For each state in which lanes it is a guess.
+    guessed: Vec<Lanes>,
     met: Met,
     /// For each step before the loop that a round reads, the lanes in which one has needed it.
     outer: BTreeMap<usize, Vec<bool>>,
 }
+
+/// Some lanes; none at all where nothing is there.
+type Lanes = Option<Vec<bool>>;
 
 /// A kernel that is computed in some lanes.
 struct Trace<'k> {
@@ -55,8 +62,12 @@ struct Trace<'k> {
     near: Option<Near>,
     lanes: usize,
     loops: Vec<Loop>,
+    /// The marks of values that are guesses.
+    guesses: &'k [usize],
     /// For each step its last value.
     columns: Vec<Option<Column>>,
+    /// For each step in which lanes that hangs on a guess.
+    guessed: Vec<Lanes>,
     /// The loops around the step that is computed.
     open: Vec<Open>,
     /// The others, once they have ended, by the number of their [`Step::Loop`].
@@ -67,7 +78,7 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
     pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
-        self.traced(sides, outside, texels, None)
+        self.traced(&[], sides, outside, texels, None)
     }
 
     /// The same with the functions of a device, which only comes near to what the CPU gives (AN-03): where it
@@ -79,7 +90,7 @@ impl Kernel {
         texels: Range<usize>,
         near: Near,
     ) -> Traced {
-        self.traced(sides, outside, texels, Some(near))
+        self.traced(&[], sides, outside, texels, Some(near))
     }
 
     /// Whether a step calls such a function.
@@ -88,8 +99,22 @@ impl Kernel {
         steps.any(|step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once()))
     }
 
+    /// The same as [`Kernel::trace`] where the values with these marks are guesses. What a texel only seems to
+    /// need, since a guess decides it, it says nothing of: neither of a mark nor of a number that is not
+    /// finite. A texel that seems to need something needs one of the guesses for sure.
+    pub(crate) fn trace_with(
+        &self,
+        guesses: &[usize],
+        sides: &[u32],
+        outside: Outside<'_>,
+        texels: Range<usize>,
+    ) -> Traced {
+        self.traced(guesses, sides, outside, texels, None)
+    }
+
     fn traced(
         &self,
+        guesses: &[usize],
         sides: &[u32],
         outside: Outside<'_>,
         texels: Range<usize>,
@@ -104,7 +129,9 @@ impl Kernel {
             near,
             lanes,
             loops: self.loops(),
+            guesses,
             columns: vec![None; self.steps().len()],
+            guessed: vec![None; self.steps().len()],
             open: Vec::new(),
             ended: BTreeMap::new(),
         };
@@ -117,6 +144,7 @@ impl Kernel {
             }
             let value = trace.value(step, outside, &texels, &places);
             trace.columns[at] = Some(value);
+            trace.guessed[at] = trace.guessed_at(at, step);
             at += 1;
         }
         let (steps, notes) = self.gives();
@@ -148,6 +176,41 @@ impl Trace<'_> {
         self.columns[step].as_ref().expect("it is computed")
     }
 
+    /// The lanes in which the value of this step hangs on a guess.
+    fn guessed_at(&self, at: usize, step: &Step) -> Lanes {
+        match step {
+            _ if self.guesses.is_empty() => None,
+            Step::Mark => self.guesses.contains(&at).then(|| vec![true; self.lanes]),
+            Step::State(_, k) => {
+                let open = self.open.last().expect("it stands in its loop");
+                open.guessed[*k].clone()
+            }
+            Step::After(begin, k) => self.ended[begin].guessed[*k].clone(),
+            _ => {
+                let mut guessed: Lanes = None;
+                for (of, under) in step.takes() {
+                    let Some(of) = &self.guessed[of] else {
+                        continue;
+                    };
+                    let all = guessed.get_or_insert_with(|| vec![false; self.lanes]);
+                    match under {
+                        None => or(all, of.iter().copied()),
+                        Some((condition, holding)) => {
+                            let under = holds(self.column(condition)).iter();
+                            or(
+                                all,
+                                of.iter()
+                                    .zip(under)
+                                    .map(|(&of, &holds)| of && holds == holding),
+                            );
+                        }
+                    }
+                }
+                guessed
+            }
+        }
+    }
+
     /// Goes through a step that gives no value: which one is next; none for any other step.
     fn go(&mut self, at: usize, step: &Step) -> Option<usize> {
         match step {
@@ -160,6 +223,8 @@ impl Trace<'_> {
                     of,
                     states,
                     running: vec![true; self.lanes],
+                    sure: vec![true; self.lanes],
+                    guessed: first.iter().map(|&k| self.guessed[k].clone()).collect(),
                     met: Met::nothing(self.lanes),
                     outer: BTreeMap::new(),
                 });
@@ -169,22 +234,47 @@ impl Trace<'_> {
                 self.met_in_the_loop(&[*condition]);
                 let holds = holds(self.column(*condition)).to_vec();
                 let open = self.open.last_mut().expect("it stands in its loop");
+                if let Some(guessed) = &self.guessed[*condition] {
+                    let guessed = guessed.iter().zip(&open.running);
+                    let sure = open.sure.iter_mut().zip(guessed);
+                    sure.for_each(|(sure, (guessed, running))| *sure &= !(guessed & running));
+                }
                 for (running, holds) in open.running.iter_mut().zip(holds) {
                     *running &= holds;
                 }
                 if open.running.contains(&true) {
                     return Some(at + 1);
                 }
-                let open = self.open.pop().expect("it is there");
+                let mut open = self.open.pop().expect("it is there");
+                if open.sure.contains(&false) {
+                    for state in &mut open.guessed {
+                        let all = state.get_or_insert_with(|| vec![false; self.lanes]);
+                        or(all, open.sure.iter().map(|&sure| !sure));
+                    }
+                }
                 let next = open.of.next;
                 self.ended.insert(open.of.begin, open);
                 Some(next + 1)
             }
-            Step::Next(begin, values) => {
-                self.met_in_the_loop(values);
-                let values: Vec<Column> = values.iter().map(|&k| self.column(k).clone()).collect();
+            Step::Next(begin, steps) => {
+                self.met_in_the_loop(steps);
+                let values: Vec<Column> = steps.iter().map(|&k| self.column(k).clone()).collect();
                 let on = vec![true; self.lanes];
                 let open = self.open.last_mut().expect("it stands in its loop");
+                for (state, &value) in open.guessed.iter_mut().zip(steps) {
+                    let value = &self.guessed[value];
+                    if state.is_none() && value.is_none() {
+                        continue;
+                    }
+                    let nowhere = || vec![false; self.lanes];
+                    let value = value.clone().unwrap_or_else(nowhere);
+                    let state = state.get_or_insert_with(nowhere);
+                    let value = value.iter().zip(&open.running);
+                    let state = state.iter_mut().zip(value);
+                    state.for_each(|(state, (&value, &on))| {
+                        *state = if on { value } else { *state }
+                    });
+                }
                 for (state, value) in open.states.iter_mut().zip(&values) {
                     let kinds = [&*state, value].map(|of| std::mem::discriminant(&of.data));
                     debug_assert_eq!(kinds[0], kinds[1], "a state keeps its type");
@@ -301,7 +391,8 @@ impl Trace<'_> {
     /// they need from before it.
     fn met_in_the_loop(&mut self, steps: &[usize]) {
         let open = self.open.last().expect("the step stands in its loop");
-        let (met, outer) = self.met(open.of.begin + 1, steps, &open.running);
+        let sure = open.running.iter().zip(&open.sure).map(|(a, b)| a & b);
+        let (met, outer) = self.met(open.of.begin + 1, steps, &sure.collect::<Vec<bool>>());
         let open = self.open.last_mut().expect("it is there");
         open.met.add(&met, &vec![true; self.lanes]);
         for (step, needed) in outer {
@@ -347,16 +438,19 @@ impl Trace<'_> {
                         match under {
                             None => need(of, &lanes),
                             Some((condition, holding)) => {
-                                let condition = holds(self.column(condition)).iter();
-                                let under = condition.map(|&holds| holds == holding);
-                                need(of, &under.collect::<Vec<bool>>());
+                                let holds = holds(self.column(condition)).iter();
+                                let mut under: Vec<bool> =
+                                    holds.map(|&holds| holds == holding).collect();
+                                without(&mut under, &self.guessed[condition]);
+                                need(of, &under);
                             }
                         }
                     }
                 }
             }
             if let Some(Data::Float(values)) = self.columns[step].as_ref().map(|of| &of.data) {
-                let not_finite = values.iter().map(|x| !x.is_finite()).collect();
+                let mut not_finite: Vec<bool> = values.iter().map(|x| !x.is_finite()).collect();
+                without(&mut not_finite, &self.guessed[step]);
                 let subnormal = values.iter().map(|x| x.is_subnormal()).collect();
                 let here = Met {
                     not_finite,
@@ -383,6 +477,14 @@ impl Met {
             |of: &[bool]| -> Vec<bool> { of.iter().zip(on).map(|(&a, &b)| a && b).collect() };
         or(&mut self.not_finite, masked(&other.not_finite));
         or(&mut self.subnormal, masked(&other.subnormal));
+    }
+}
+
+/// Takes these lanes away.
+fn without(all: &mut [bool], less: &Lanes) {
+    if let Some(less) = less {
+        let all = all.iter_mut().zip(less);
+        all.for_each(|(all, less)| *all &= !less);
     }
 }
 

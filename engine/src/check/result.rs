@@ -332,18 +332,15 @@ impl Checker<'_, '_> {
         }
         let bindings = self.scoped.bindings.iter();
         let named = bindings.map(|binding| binding.expression);
-        let is_a_read = |role: &Role| matches!(role, Role::Read(_));
-        let cells = self
-            .scoped
-            .all(|role| matches!(role, Role::Prev { .. }) || is_a_read(role));
+        let cells = |role: &Role| matches!(role, Role::Prev { .. } | Role::Read(_));
+        let cells = self.scoped.all(cells);
         for node in named.chain(cells) {
             let of = self.types.off_the_gpu(self.typ(node));
             let held = match self.types.name(of) {
                 Some(Name::List | Name::Pool) => self.types.args(of)[0],
-                Some(Name::Defined(_)) => of,
                 // What stands for a value that is not there needs its type.
-                Some(_) if is_a_read(&self.scoped.roles[node]) => of,
-                _ => continue,
+                Some(_) => of,
+                None => continue,
             };
             let is_a_list = self.types.is_collection(of);
             let of = match self.types.vector(held).filter(|_| is_a_list) {
@@ -354,6 +351,16 @@ impl Checker<'_, '_> {
                 }),
             };
             types.extend(of.map(|of| (node, of)));
+        }
+        // That of a parameter of a definition stands in its signature.
+        for of in &self.scoped.defops {
+            for (&param, declared) in of.params.iter().zip(&of.types) {
+                let of = match declared {
+                    Declared::Raster(Dimensions::Zero, of) => of,
+                    of => of,
+                };
+                types.insert(param, FromOutside::Of(of.clone()));
+            }
         }
         types
     }

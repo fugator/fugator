@@ -119,6 +119,16 @@ that an aggregate over a pool on the GPU gives, for both are values on the GPU t
 over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
 nobody goes over its texels afterwards.
 
+**Rasters in blocks.** From 256 texels on the CPU computes a raster from its kernel ("On the GPU"): 256
+texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
+computer computes at a time (`src/compute/blocks/`, `Blocks` in `src/kernel.rs`). A small raster it computes
+without one, node by node like everything else. So it does wherever a delegate has no kernel, or one that
+takes longer to make than the raster is worth, and where a texel needs a number that is not finite: then
+that way says why the engine stops. Both ways give the same bits, on one thread and on many. Neither computes
+outside the delegate what no texel needs (IF-02). The kernel is made with any value for a name that is not
+computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
+`src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
+
 **Drawing.** `draw` and `draw-strokes` compute on the CPU what a picture shows (`77-draw`): the triangles
 of a mesh, once for each instance, and the tubes around curves, seen by a camera (`76-camera`), each texel
 with its sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step over `Float` is the one that the
@@ -343,8 +353,10 @@ A short program can ask for more than any computer does, so there are limits (AD
 To look at an element is a step; an expression takes one for each of its lanes and 256 more, and where it
 reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes 1024
 and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not hours,
-whatever it computes. Each step of a delegate counts for each texel, so a large raster with a long delegate
-can reach it.
+whatever it computes; on a computer with a single thread it can be half a minute. Each step of a delegate
+counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184 steps of a
+kernel there, each for one texel, and what goes beyond them it computes without blocks, so a large raster with
+a long delegate can reach the limit.
 
 ## The files
 

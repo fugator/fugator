@@ -1,0 +1,409 @@
+//! The registers of a block, and what each step puts into its own. Every loop here runs over all lanes
+//! of a register, whatever it says of a single one, so that the compiler makes several at once.
+
+use super::plan::{Plan, Register};
+use super::{Block, Here, Lanes, N, middle};
+use crate::arithmetic;
+use crate::exact;
+use crate::half::half;
+use crate::identity::Hash;
+use crate::kernel::{Field, Kind, Read, Scalar, Step};
+use crate::library::Head;
+use crate::noise::noise;
+use crate::op::Op;
+use crate::reading::{self, Edge};
+
+#[derive(Clone)]
+pub(super) struct Registers {
+    pub(super) ints: Vec<Lanes<i32>>,
+    pub(super) floats: Vec<Lanes<f32>>,
+    pub(super) bools: Vec<Lanes<bool>>,
+}
+
+/// The values of a register beside the others.
+pub(super) enum Taken {
+    Int(Lanes<i32>),
+    Float(Lanes<f32>),
+    Bool(Lanes<bool>),
+}
+
+impl Registers {
+    pub(super) fn of(plan: &Plan<'_>) -> Registers {
+        let [ints, floats, bools] = plan.counts;
+        Registers {
+            ints: vec![[0; N]; ints],
+            floats: vec![[0.0; N]; floats],
+            bools: vec![[true; N]; bools],
+        }
+    }
+
+    pub(super) fn take(&self, of: Register) -> Taken {
+        match of.kind {
+            Kind::Int => Taken::Int(self.ints[of.number]),
+            Kind::Float => Taken::Float(self.floats[of.number]),
+            Kind::Bool => Taken::Bool(self.bools[of.number]),
+        }
+    }
+
+    /// Puts these values there, in the lanes that are `on`.
+    pub(super) fn put(&mut self, to: Register, values: &Taken, on: &Lanes<bool>) {
+        fn put<T: Copy>(to: &mut Lanes<T>, values: &Lanes<T>, on: &Lanes<bool>) {
+            for ((to, &value), &on) in to.iter_mut().zip(values).zip(on) {
+                *to = if on { value } else { *to };
+            }
+        }
+        match values {
+            Taken::Int(values) => put(&mut self.ints[to.number], values, on),
+            Taken::Float(values) => put(&mut self.floats[to.number], values, on),
+            Taken::Bool(values) => put(&mut self.bools[to.number], values, on),
+        }
+    }
+
+    /// Whether these lanes of a register of `Float` hold only finite numbers.
+    pub(super) fn are_finite(&self, of: Register, on: &Lanes<bool>) -> bool {
+        let values = self.floats[of.number].iter().zip(on);
+        values.fold(true, |all, (x, &on)| all & (!on | x.is_finite()))
+    }
+
+    /// Computes a step that has a register of its own.
+    pub(super) fn compute(&mut self, plan: &Plan<'_>, at: usize, block: &Block<'_>) {
+        let to = plan.registers[at];
+        let of = |step: usize| plan.registers[step].number;
+        let outside = block.outside;
+        match &plan.kernel.steps()[at] {
+            Step::Literal(value) => self.fill(to, *value),
+            Step::Outside(k) => self.fill(to, outside.values[*k]),
+            // It lies in the register of the value.
+            Step::With(..) => {}
+            Step::Mark => self.fill(to, Scalar::Bool(true)),
+            Step::Side(raster, direction) => {
+                let side = outside.rasters[*raster].sides[*direction];
+                self.fill(to, Scalar::Float(side as f32));
+            }
+            Step::Texel(raster) => {
+                let texels = block.first..block.first + block.lanes;
+                match outside.rasters[*raster].texels {
+                    Here::Int(all) => put(&mut self.ints[to.number], &all[texels]),
+                    Here::Float(all) => put(&mut self.floats[to.number], &all[texels]),
+                    Here::Bool(all) => put(&mut self.bools[to.number], &all[texels]),
+                }
+            }
+            Step::Read(read) => self.read(plan, read, to.number, block),
+            Step::Place(Field::Px, k) => {
+                block.along(*k, &mut self.ints[to.number], |first, to| match k {
+                    0 => to
+                        .iter_mut()
+                        .zip(first..)
+                        .for_each(|(to, n)| *to = n as i32),
+                    _ => to.fill(first as i32),
+                });
+            }
+            Step::Place(Field::Size, k) => self.ints[to.number] = [block.sides[*k] as i32; N],
+            Step::Place(Field::Uv, k) => {
+                let side = block.sides[*k];
+                block.along(*k, &mut self.floats[to.number], |first, to| {
+                    match (k, plan.middles.get(first as usize..)) {
+                        (0, Some(middles)) if !plan.middles.is_empty() => {
+                            to.copy_from_slice(&middles[..to.len()]);
+                        }
+                        (0, _) => {
+                            let to = to.iter_mut().zip(first..);
+                            to.for_each(|(to, n)| *to = middle(n, side));
+                        }
+                        _ => to.fill(middle(first, side)),
+                    }
+                });
+            }
+            Step::If(condition, then, otherwise) => {
+                fn choose<T: Copy>(all: &mut [Lanes<T>], [to, a, b]: [usize; 3], on: &Lanes<bool>) {
+                    let (all, to) = split(all, to);
+                    for (((to, &a), &b), &on) in to.iter_mut().zip(&all[a]).zip(&all[b]).zip(on) {
+                        *to = if on { a } else { b };
+                    }
+                }
+                let on = self.bools[of(*condition)];
+                let three = [to.number, of(*then), of(*otherwise)];
+                match to.kind {
+                    Kind::Int => choose(&mut self.ints, three, &on),
+                    Kind::Float => choose(&mut self.floats, three, &on),
+                    Kind::Bool => choose(&mut self.bools, three, &on),
+                }
+            }
+            Step::Hash(before, value) => {
+                let value = plan.registers[*value];
+                let words: Lanes<u32> = match value.kind {
+                    Kind::Int => self.ints[value.number].map(|x| x as u32),
+                    // 0.0 and -0.0 are equal and mix alike (RAND-05).
+                    Kind::Float => {
+                        self.floats[value.number].map(|x| if x == 0.0 { 0 } else { x.to_bits() })
+                    }
+                    Kind::Bool => self.bools[value.number].map(u32::from),
+                };
+                let (all, to) = split(&mut self.ints, to.number);
+                for ((to, &before), &word) in to.iter_mut().zip(&all[of(*before)]).zip(&words) {
+                    let mut hash = Hash::after(before);
+                    hash.word(word);
+                    *to = hash.int();
+                }
+            }
+            Step::HashFloat(hash) => {
+                let (to, hash) = (&mut self.floats[to.number], &self.ints[of(*hash)]);
+                each(to, hash, |hash| Hash::after(hash).float());
+            }
+            Step::Noise(place, seed) => {
+                let seeds = &self.ints[of(*seed)];
+                let (all, to) = split(&mut self.floats, to.number);
+                let place: Vec<&Lanes<f32>> = place.iter().map(|&k| &all[of(k)]).collect();
+                let lanes = to.iter_mut().zip(seeds).enumerate();
+                match place[..] {
+                    [x, y] => lanes.for_each(|(k, (to, &seed))| *to = noise([x[k], y[k]], seed)),
+                    [x, y, z] => {
+                        lanes.for_each(|(k, (to, &seed))| *to = noise([x[k], y[k], z[k]], seed));
+                    }
+                    _ => unreachable!("a place has two components or three"),
+                }
+            }
+            Step::Half(value) => {
+                let (all, to) = split(&mut self.floats, to.number);
+                each(to, &all[of(*value)], |x| half(x).unwrap_or(f32::INFINITY));
+            }
+            Step::Call(op, args) => {
+                let args: Vec<Register> = args.iter().map(|&arg| plan.registers[arg]).collect();
+                self.call(*op, &args, to);
+            }
+            Step::State(..)
+            | Step::After(..)
+            | Step::Loop(_)
+            | Step::While(..)
+            | Step::Next(..)
+            | Step::Give(..) => unreachable!("it computes nothing"),
+        }
+    }
+
+    fn fill(&mut self, to: Register, value: Scalar) {
+        match value {
+            Scalar::Int(x) => self.ints[to.number] = [x; N],
+            Scalar::Float(x) => self.floats[to.number] = [x; N],
+            Scalar::Bool(x) => self.bools[to.number] = [x; N],
+        }
+    }
+
+    /// An operator, as `compute/operators.rs` and `compute/library.rs` compute it.
+    fn call(&mut self, op: Op, args: &[Register], to: Register) {
+        let of = |k: usize| args[k].number;
+        let one = args.len() == 1;
+        match (args[0].kind, to.kind) {
+            (Kind::Float, Kind::Float) => {
+                let (all, to) = split(&mut self.floats, to.number);
+                let a = &all[of(0)];
+                match op {
+                    Op::Subtract if one => each(to, a, |x| -x),
+                    Op::Add => both(to, a, &all[of(1)], |a, b| a + b),
+                    Op::Subtract => both(to, a, &all[of(1)], |a, b| a - b),
+                    Op::Multiply => both(to, a, &all[of(1)], |a, b| a * b),
+                    Op::Divide => both(to, a, &all[of(1)], |a, b| a / b),
+                    // The first one where neither is less (LIB-14, LIB-15).
+                    Op::Library(Head::Min) => {
+                        both(to, a, &all[of(1)], |a, b| if b < a { b } else { a });
+                    }
+                    Op::Library(Head::Max) => {
+                        both(to, a, &all[of(1)], |a, b| if a < b { b } else { a });
+                    }
+                    Op::Library(Head::Clamp) => {
+                        both(to, a, &all[of(1)], |a, b| if a < b { b } else { a });
+                        over(to, &all[of(2)], |a, b| if b < a { b } else { a });
+                    }
+                    Op::Library(Head::Abs) => each(to, a, f32::abs),
+                    Op::Library(Head::Sqrt) => each(to, a, f32::sqrt),
+                    Op::Library(Head::Floor) => each(to, a, floor),
+                    Op::Library(Head::Ceil) => each(to, a, |x| -floor(-x)),
+                    Op::Library(Head::Round) => each(to, a, f32::round_ties_even),
+                    Op::Library(Head::Fract) => each(to, a, |x| x - floor(x)),
+                    Op::Library(Head::Sin) => each(to, a, exact::sin),
+                    Op::Library(Head::Cos) => each(to, a, exact::cos),
+                    Op::Library(Head::Tan) => each(to, a, exact::tan),
+                    Op::Library(Head::Asin) => each(to, a, exact::asin),
+                    Op::Library(Head::Acos) => each(to, a, exact::acos),
+                    Op::Library(Head::Atan) => each(to, a, exact::atan),
+                    Op::Library(Head::Exp) => each(to, a, exact::exp),
+                    Op::Library(Head::Log) => each(to, a, exact::log),
+                    Op::Library(Head::Atan2) => both(to, a, &all[of(1)], exact::atan2),
+                    Op::Library(Head::Pow) => both(to, a, &all[of(1)], exact::pow),
+                    _ => unreachable!("no operator from Float to Float"),
+                }
+            }
+            (Kind::Float, Kind::Int) => {
+                let (to, a) = (&mut self.ints[to.number], &self.floats[of(0)]);
+                match op {
+                    Op::Library(Head::FloorInt) => each(to, a, |x| arithmetic::whole(floor(x))),
+                    Op::Library(Head::CeilInt) => each(to, a, |x| arithmetic::whole(-floor(-x))),
+                    Op::Library(Head::RoundInt) => {
+                        each(to, a, |x| arithmetic::whole(x.round_ties_even()));
+                    }
+                    Op::Library(Head::Int) => each(to, a, arithmetic::whole),
+                    _ => unreachable!("no operator from Float to Int"),
+                }
+            }
+            (Kind::Float, Kind::Bool) => {
+                let (a, b) = (&self.floats[of(0)], &self.floats[of(1)]);
+                compare(op, &mut self.bools[to.number], a, b);
+            }
+            (Kind::Int, Kind::Float) => {
+                each(&mut self.floats[to.number], &self.ints[of(0)], |x| x as f32)
+            }
+            (Kind::Int, Kind::Int) => {
+                let (all, to) = split(&mut self.ints, to.number);
+                let a = &all[of(0)];
+                match op {
+                    Op::Subtract if one => each(to, a, arithmetic::negate),
+                    Op::Add => both(to, a, &all[of(1)], arithmetic::add),
+                    Op::Subtract => both(to, a, &all[of(1)], arithmetic::subtract),
+                    Op::Multiply => both(to, a, &all[of(1)], arithmetic::multiply),
+                    Op::Divide => both(to, a, &all[of(1)], arithmetic::quotient),
+                    Op::Modulo => both(to, a, &all[of(1)], arithmetic::remainder),
+                    Op::Library(Head::Min) => both(to, a, &all[of(1)], i32::min),
+                    Op::Library(Head::Max) => both(to, a, &all[of(1)], i32::max),
+                    Op::Library(Head::Clamp) => {
+                        both(to, a, &all[of(1)], i32::max);
+                        over(to, &all[of(2)], i32::min);
+                    }
+                    Op::Library(Head::Abs) => each(to, a, arithmetic::magnitude),
+                    _ => unreachable!("no operator from Int to Int"),
+                }
+            }
+            (Kind::Int, Kind::Bool) => {
+                let (a, b) = (&self.ints[of(0)], &self.ints[of(1)]);
+                compare(op, &mut self.bools[to.number], a, b);
+            }
+            (Kind::Bool, _) => {
+                let (all, to) = split(&mut self.bools, to.number);
+                let a = &all[of(0)];
+                match op {
+                    Op::Not => each(to, a, |x| !x),
+                    Op::Equal => both(to, a, &all[of(1)], |a, b| a == b),
+                    Op::Library(Head::And) => both(to, a, &all[of(1)], |a, b| a & b),
+                    Op::Library(Head::Or) => both(to, a, &all[of(1)], |a, b| a | b),
+                    _ => unreachable!("no operator over Bool"),
+                }
+            }
+        }
+    }
+
+    /// Which texel each lane reads, as [`reading::texel`] finds it, and what stands there.
+    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_>) {
+        let raster = &block.outside.rasters[read.raster];
+        let mut at = [0_i32; N];
+        let mut inside = [true; N];
+        let mut row = 1;
+        for (&(step, next), &side) in read.at.iter().zip(raster.sides) {
+            let from = plan.registers[step];
+            // No raster has more texels than an `Int` counts.
+            let (n, next) = (side as i32, i32::from(next));
+            let mut index = [0; N];
+            match (read.edge, from.kind) {
+                // What lies outside stays there, and no sum leaves an `Int`.
+                (Edge::Clamp | Edge::Zero, Kind::Int) => {
+                    each(&mut index, &self.ints[from.number], |x| {
+                        x.clamp(-2, n + 1) + next
+                    });
+                }
+                (Edge::Clamp | Edge::Zero, _) => {
+                    each(&mut index, &self.floats[from.number], |x| {
+                        x.clamp(-2.0, (n + 1) as f32) as i32 + next
+                    });
+                }
+                (edge, kind) => {
+                    let texel = |index: i64| {
+                        let texel = edge.texel(index + i64::from(next), side);
+                        texel.expect("this edge has a texel for each index") as i32
+                    };
+                    match kind {
+                        Kind::Int => each(&mut index, &self.ints[from.number], |x| texel(x.into())),
+                        _ => each(&mut index, &self.floats[from.number], |x| {
+                            texel(reading::index(x, side))
+                        }),
+                    }
+                }
+            }
+            if read.edge == Edge::Zero {
+                over(&mut inside, &index, |inside, index| {
+                    inside & (index >= 0) & (index < n)
+                });
+            }
+            over(&mut at, &index, |at, index| {
+                at + index.clamp(0, n - 1) * row
+            });
+            row *= n;
+        }
+        fn put<T: Copy>(to: &mut [T], texels: &[T], at: &[i32], inside: &[bool], zero: T) {
+            for ((to, &at), &inside) in to.iter_mut().zip(at).zip(inside) {
+                *to = if inside { texels[at as usize] } else { zero };
+            }
+        }
+        let lanes = ..block.lanes;
+        let (at, inside) = (&at[lanes], &inside[lanes]);
+        match raster.texels {
+            Here::Int(of) => put(&mut self.ints[to][lanes], of, at, inside, 0),
+            Here::Float(of) => put(&mut self.floats[to][lanes], of, at, inside, 0.0),
+            Here::Bool(of) => put(&mut self.bools[to][lanes], of, at, inside, false),
+        }
+    }
+}
+
+/// The registers before this one, and it.
+fn split<T>(all: &mut [T], at: usize) -> (&[T], &mut T) {
+    let (before, after) = all.split_at_mut(at);
+    (before, &mut after[0])
+}
+
+fn put<T: Copy>(to: &mut Lanes<T>, values: &[T]) {
+    to[..values.len()].copy_from_slice(values);
+}
+
+#[inline(always)]
+fn each<A: Copy, R>(to: &mut Lanes<R>, a: &Lanes<A>, of: impl Fn(A) -> R) {
+    for (to, &a) in to.iter_mut().zip(a) {
+        *to = of(a);
+    }
+}
+
+#[inline(always)]
+fn both<A: Copy, R>(to: &mut Lanes<R>, a: &Lanes<A>, b: &Lanes<A>, of: impl Fn(A, A) -> R) {
+    for ((to, &a), &b) in to.iter_mut().zip(a).zip(b) {
+        *to = of(a, b);
+    }
+}
+
+/// The same with what stands there as the first of the two.
+#[inline(always)]
+fn over<A: Copy, B: Copy>(to: &mut Lanes<A>, b: &Lanes<B>, of: impl Fn(A, B) -> A) {
+    for (to, &b) in to.iter_mut().zip(b) {
+        *to = of(*to, b);
+    }
+}
+
+fn compare<T: Copy + PartialOrd>(op: Op, to: &mut Lanes<bool>, a: &Lanes<T>, b: &Lanes<T>) {
+    match op {
+        Op::Less => both(to, a, b, |a, b| a < b),
+        Op::Equal => both(to, a, b, |a, b| a == b),
+        Op::Library(Head::Greater) => both(to, a, b, |a, b| a > b),
+        Op::Library(Head::AtMost) => both(to, a, b, |a, b| a <= b),
+        Op::Library(Head::AtLeast) => both(to, a, b, |a, b| a >= b),
+        _ => unreachable!("no operator that compares"),
+    }
+}
+
+/// `f32::floor`, bit for bit, in steps that the compiler makes for several lanes at once. The other one
+/// is a call for each of them, where a program is built for any x86-64.
+#[inline(always)]
+pub(super) fn floor(x: f32) -> f32 {
+    /// From here on every `Float` is a whole number.
+    const WHOLE: f32 = 8_388_608.0;
+    let whole = arithmetic::whole(x) as f32;
+    let below = if whole > x { whole - 1.0 } else { whole };
+    if x.abs() < WHOLE {
+        below.copysign(x)
+    } else {
+        x
+    }
+}
