@@ -74,7 +74,7 @@ pub(super) enum Loop {
     Given(Column),
     /// A `for-each`.
     Each(Each),
-    /// A `lerp`, a `mix` or an `xfade` in which methods of the program have a part.
+    /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
     Mixing(Box<Mixing>),
 }
 
