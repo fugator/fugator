@@ -82,6 +82,20 @@ Ebenso der Name eines `defop`, den der Körper aufruft:
   (+ 100 (every-when (= t 1) (zehnmal t))))
 ```
 
+Bekommen der `defop` und sein Eingang neue Namen, nennt der zweite Zuordnungshinweis den `defop` in jeder Fassung mit seinem Namen dort:
+
+```fuga clean value=10,10,110,110
+(defop mal [(x Int)] -> Int (* 10 x))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (mal t)))
+;; === swap 2
+(Moved [mal] [zehnmal])
+(Moved [mal x] [zehnmal hoehe])
+(defop zehnmal [(hoehe Int)] -> Int (* 10 hoehe))
+(let [t (+ (prev t 0) 1)]
+  (+ 100 (every-when (= t 1) (zehnmal t))))
+```
+
 Oder ein Eingang darin, auch wenn er heißt wie der `defop`:
 
 ```fuga clean value=10,10,110,110
@@ -163,6 +177,21 @@ Nennt ein Zuordnungshinweis einen Namen nur in einem Element, ist er in den ande
 (let [t (+ (prev t 0) 1)]
   (for-each [x [1 2]]
     (let [m (* 2 x)] (every-when (= t 1) (+ m t)))))
+```
+
+Ebenso in einem `for-each`, das in einem anderen steht. Nur das zweite Element im ersten hält seinen Wert, die 21:
+
+```fuga clean value=[[11|21]|[21|41]],[[11|21]|[21|41]],[[13|21]|[23|43]],[[13|21]|[23|43]]
+(let [t (+ (prev t 0) 1)]
+  (for-each [x [1 2]]
+    (for-each [y [10 20]]
+      (let [n (* x y)] (every-when (= t 1) (+ n t))))))
+;; === swap 2
+(Moved [main for-each (key 0) for-each (key 1) n] [main for-each (key 0) for-each (key 1) m])
+(let [t (+ (prev t 0) 1)]
+  (for-each [x [1 2]]
+    (for-each [y [10 20]]
+      (let [m (* x y)] (every-when (= t 1) (+ m t))))))
 ```
 
 Ruft der Körper eine Methode, gehört ihr Code dazu ([[EVERY-20]]), und auch ihre Namen sind darin sie selbst:
