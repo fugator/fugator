@@ -28,6 +28,9 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+mod device;
+pub mod dmx;
+mod draw;
 pub mod edit;
 mod effect;
 mod exact;
@@ -40,11 +43,17 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+mod light;
 pub mod line;
 pub mod mcp;
 mod meaning;
+mod message;
 mod module;
+mod network;
+mod nodes;
+mod noise;
 mod op;
+pub mod osc;
 mod part;
 pub mod picture;
 pub mod play;
@@ -68,6 +77,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 
@@ -75,8 +85,10 @@ use block::Versions;
 use column::Names;
 use kernel::{Blocks, By};
 use port::Post;
+use read::{Item, Tree};
+use scope::Scoped;
 use session::Version;
-use source::Script;
+use source::{Halt, Script};
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -159,7 +171,8 @@ impl Recording {
     /// Without it the engine reads such a line as Fuga does: as a comment.
     pub fn of_block(text: &str, count: usize) -> Self {
         let lines = block::script(text);
-        let mut inputs: Vec<Input> = lines.map(|line| Input::Script(line.to_string())).collect();
+        let lines = lines.map(|(_, line)| Input::Script(line.to_string()));
+        let mut inputs: Vec<Input> = lines.collect();
         inputs.resize(inputs.len() + count, Input::Tick);
         Recording { inputs }
     }
@@ -251,10 +264,16 @@ pub enum Value {
         /// (RASTER-10).
         texels: Texels,
     },
+    /// What `draw` gives with more than one raster: each field with its raster, in their order (DRAW-38).
+    Layers(Vec<(String, Value)>),
+    /// A curve: its vertices in their order (DRAW-03).
+    Curve(Vec<Value>),
+    /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
+    Mesh(Vec<Value>),
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Texels {
     /// `Int`.
     Int(Vec<i32>),
@@ -262,8 +281,74 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Vectors and colours: for each component what all texels have there, the first component first.
+    /// So a picture in colour is four long rows of numbers and no value for each texel.
+    Vector(Vec<Texels>),
     /// Values of any other type (RASTER-08).
     Others(Vec<Value>),
+}
+
+/// Texel by texel, also where the components lie apart: `fugator run` prints a value like this.
+impl fmt::Debug for Texels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Texels::Int(of) => f.debug_tuple("Int").field(of).finish(),
+            Texels::Float(of) => f.debug_tuple("Float").field(of).finish(),
+            Texels::Bool(of) => f.debug_tuple("Bool").field(of).finish(),
+            Texels::Vector(_) => {
+                let each: Vec<Value> = self.values().collect();
+                f.debug_tuple("Vector").field(&each).finish()
+            }
+            Texels::Others(of) => f.debug_tuple("Others").field(of).finish(),
+        }
+    }
+}
+
+impl Texels {
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        match self {
+            Texels::Int(of) => of.len(),
+            Texels::Float(of) => of.len(),
+            Texels::Bool(of) => of.len(),
+            Texels::Vector(components) => components.first().map_or(0, Texels::len),
+            Texels::Others(of) => of.len(),
+        }
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The value of one of them.
+    pub fn value(&self, texel: usize) -> Value {
+        match self {
+            Texels::Int(of) => Value::Int(of[texel]),
+            Texels::Float(of) => Value::Float(of[texel]),
+            Texels::Bool(of) => Value::Bool(of[texel]),
+            Texels::Vector(components) => {
+                Value::Vector(components.iter().map(|of| of.value(texel)).collect())
+            }
+            Texels::Others(of) => of[texel].clone(),
+        }
+    }
+
+    /// All of them, the first one first.
+    pub fn values(&self) -> impl Iterator<Item = Value> + '_ {
+        (0..self.len()).map(|texel| self.value(texel))
+    }
+
+    /// The one texel of a value on the GPU (RASTER-33).
+    pub(crate) fn one(of: Value) -> Texels {
+        match of {
+            Value::Int(of) => Texels::Int(vec![of]),
+            Value::Float(of) => Texels::Float(vec![of]),
+            Value::Bool(of) => Texels::Bool(vec![of]),
+            Value::Vector(of) => Texels::Vector(of.into_iter().map(Texels::one).collect()),
+            other => Texels::Others(vec![other]),
+        }
+    }
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
@@ -273,6 +358,8 @@ pub struct Effect {
     pub target: String,
     /// The value it sends.
     pub value: Value,
+    /// It is a picture that an output shows from now on (DEVICE-62), and no message.
+    pub is_shown: bool,
 }
 
 /// What one tick gives: the value of the program and its effects in their order.
@@ -305,7 +392,30 @@ pub enum Outcome {
         reason: String,
         /// The findings the engine has given before it stopped.
         findings: Vec<Finding>,
+        /// Where the program gives that reason, if it is one place that the engine knows.
+        at: Option<Place>,
     },
+}
+
+/// A place of the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The word that stands there: a name, or a line of a script.
+    pub word: Option<String>,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+/// Why the engine stops, and where the program gives the reason.
+struct Stopped {
+    reason: &'static str,
+    at: Option<Place>,
+}
+
+impl From<&'static str> for Stopped {
+    fn from(reason: &'static str) -> Stopped {
+        Stopped { reason, at: None }
+    }
 }
 
 /// Reads, checks and computes a program for each tick of the recording.
@@ -363,29 +473,41 @@ fn run_by(
     let each = &mut |tick| each(as_written(tick));
     let size = program.size;
     let result = match block::versions(program.text) {
-        Err(reason) => Err(stop(reason, Vec::new())),
+        Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
+                let version = &versions[0];
                 let script = script.happens(|value| {
                     // The module in whose text the line stands reads its names (MOD-01).
                     if !leaf::is_value(value) && block::has_a_script_behind(text) {
                         return Err(part::SCRIPTS);
                     }
-                    value_beside(&versions[0], size, value)
-                })?;
-                session::run(versions, &[], recording, script, by, each)
+                    value_beside(version, size, value)
+                });
+                script
+                    .and_then(|script| session::run(versions, &[], recording, script, by, each))
+                    .map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
                 // A script stands in no such block (ADR-0091).
-                true => Err(stop(source::NO_LINE, Vec::new())),
+                true => {
+                    let halt = Halt {
+                        reason: source::NO_LINE,
+                        line: Some(0),
+                    };
+                    let halt = in_a_script(program.text, recording, halt);
+                    Err(stop(halt, Vec::new()))
+                }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, size, recording, |versions, _, _| {
-                        session::run(versions, &stages, recording, Vec::new(), by, each)
+                        let script = Vec::new();
+                        let ran = session::run(versions, &stages, recording, script, by, each);
+                        ran.map_err(|halt| halt.reason.into())
                     })
                 }
             }
@@ -409,7 +531,7 @@ fn of_versions(
     texts: &[&str],
     size: Size,
     recording: &Recording,
-    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), &'static str>,
+    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -431,11 +553,12 @@ fn of_versions(
     let mut names = Vec::new();
     for ((k, read), program) in trees.iter().zip(&programs) {
         let names = (texts.len() > 1).then_some(&mut names);
-        let version = version(texts[*k], read, program, size, names).map_err(nothing)?;
+        let version = version(texts[*k], read, program, size, names);
+        let version = version.map_err(|of| stop(of, Vec::new()))?;
         if texts.len() == 1 {
             match Script::of(&version.tree, &version.scoped, recording) {
                 Ok(lines) => script = lines,
-                Err(reason) => unread = Some(reason),
+                Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
             }
         }
         findings.extend(version.checked.findings.iter().cloned());
@@ -448,15 +571,52 @@ fn of_versions(
         }
     }
     let findings = passed(&versions, findings)?;
-    if let Some(reason) = unread {
-        return Err(stop(reason, findings));
+    if let Some(of) = unread {
+        return Err(stop(of, findings));
     }
     match computed(&versions, &script, &findings) {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
         }),
-        Err(reason) => Err(stop(reason, findings)),
+        Err(of) if of.at.is_some() => Err(stop(of, findings)),
+        // In a tick: of several versions the first that has such a place.
+        Err(of) => {
+            let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
+            let of = stopped.find(|of| of.at.is_some()).unwrap_or(of);
+            Err(stop(of, findings))
+        }
+    }
+}
+
+/// Why the engine stops, and the line of the script that stops it, where one does and the script is that of
+/// the text.
+fn in_a_script(text: &str, recording: &Recording, halt: Halt) -> Stopped {
+    let Halt {
+        reason,
+        line: Some(k),
+    } = halt
+    else {
+        return halt.reason.into();
+    };
+    let of_recording = recording.inputs().iter().filter_map(|input| match input {
+        Input::Script(line) => Some(line.as_str()),
+        Input::Tick => None,
+    });
+    let line = block::script(text).nth(k);
+    match line.filter(|of| of_recording.clone().nth(k) == Some(of.1)) {
+        Some((line, _)) => at_a_line(text, line, reason),
+        None => reason.into(),
+    }
+}
+
+/// Why the engine stops at this line of a text, counted from 1.
+fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
+    let word = text.split('\n').nth(line as usize - 1);
+    let word = word.map(|word| word.trim_matches(read::is_space).to_string());
+    Stopped {
+        reason,
+        at: Some(Place { word, line }),
     }
 }
 
@@ -477,7 +637,7 @@ fn version<'b>(
     program: &'b module::Written,
     size: Size,
     names: Option<&mut Vec<Rc<Names>>>,
-) -> Result<Version<'b>, &'static str> {
+) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
     let tree = program.tree(read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
@@ -488,7 +648,7 @@ fn version<'b>(
     }
     let checked = check::check(&tree, &program.modules, &scoped);
     match checked.unstated {
-        Some(reason) => Err(reason),
+        Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
             text,
             written,
@@ -512,10 +672,42 @@ fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Fi
     if findings.iter().any(Finding::is_error) {
         return Err(Outcome::Error { findings });
     }
-    match versions.iter().find_map(|of| of.checked.open) {
-        Some(reason) => Err(stop(reason, findings)),
+    let mut open = versions.iter().filter_map(|of| {
+        let reason = of.checked.open?;
+        Some(of.stopped(reason))
+    });
+    match open.next() {
+        Some(of) => Err(stop(of, findings)),
         None => Ok(findings),
     }
+}
+
+impl Version<'_> {
+    /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
+    fn stopped(&self, reason: &'static str) -> Stopped {
+        at_its_place(&self.tree, &self.scoped, &self.checked, reason)
+    }
+}
+
+/// Why the engine stops at a program, and the first place that gives this reason, if one does.
+fn at_its_place(
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    checked: &check::Checked,
+    reason: &'static str,
+) -> Stopped {
+    let of_a_type = checked.place.filter(|of| of.0 == reason);
+    let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
+    let at = node.map(|node| Place {
+        // A text in quotes is no word, and it can hold more than one line.
+        word: tree
+            .leaf(node)
+            .or_else(|| tree.head(node))
+            .filter(|word| !word.starts_with('"'))
+            .map(|word| module::without_a_number(word).into_owned()),
+        line: tree.nodes()[node].line,
+    });
+    Stopped { reason, at }
 }
 
 /// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
@@ -546,9 +738,8 @@ fn resolved<'a>(
 /// The value of an expression that a script writes. It is checked and computed with the definitions of
 /// the program, which has this text and no error, as one more expression behind it.
 fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value, &'static str> {
-    // A single literal is the same beside every program, and to read a large one again can take
-    // longer than a tick.
-    let (text, forms) = match leaf::is_value(value) {
+    // To read a large program again can take longer than a tick.
+    let (text, forms) = match is_the_same_anywhere(value, &version.scoped) {
         true => ("", 0),
         false => (version.text, version.tree.tops().len()),
     };
@@ -572,8 +763,23 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
     if scoped.binds_values {
         return Err(source::NO_LINE);
     }
-    let mut post = Post::new(&tree, &scoped)?;
+    let mut post = Post::new(&tree, &scoped, 0)?;
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+}
+
+/// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
+/// literal or a name with which a message is written, unless the program hides it.
+fn is_the_same_anywhere(value: &str, scoped: &Scoped) -> bool {
+    let of_the_library =
+        |word: &str| word == "-" || message::WORDS.contains(&word) && !scoped.hides.contains(&word);
+    let is_one = |tree: Tree<'_>| {
+        let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {
+            Item::Leaf(word) => Some(word),
+            _ => None,
+        });
+        leaves.all(|word| leaf::is_value(word) || of_the_library(word))
+    };
+    leaf::is_value(value) || read::read(value).is_ok_and(is_one)
 }
 
 fn unreadable(line: u32) -> Finding {
@@ -583,9 +789,11 @@ fn unreadable(line: u32) -> Finding {
     }
 }
 
-fn stop(reason: &str, findings: Vec<Finding>) -> Outcome {
+fn stop(of: impl Into<Stopped>, findings: Vec<Finding>) -> Outcome {
+    let Stopped { reason, at } = of.into();
     Outcome::Stop {
         reason: reason.to_string(),
         findings,
+        at,
     }
 }

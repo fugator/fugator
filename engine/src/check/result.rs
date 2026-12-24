@@ -200,6 +200,7 @@ impl Checker<'_, '_> {
         self.on_the_gpu(&following);
         self.over_rasters();
         self.without_a_binder();
+        self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
     }
@@ -387,6 +388,7 @@ impl Checker<'_, '_> {
             findings: self.findings(),
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
+            place: self.place,
             typed: Typed {
                 floats: self.floats(),
                 vectors: self.vectors(),
@@ -399,6 +401,7 @@ impl Checker<'_, '_> {
                 gpu_values: self.gpu_values(),
                 filled: self.filled(),
                 outside: self.types_outside(),
+                drawn: self.kinds_drawn(),
             },
             elements: outputs.iter().map(element).collect(),
             held,

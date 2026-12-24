@@ -12,6 +12,7 @@ mod compared;
 mod gpu;
 mod kernel;
 mod lanes;
+mod near;
 mod watch;
 mod wgsl;
 
@@ -20,3 +21,4 @@ pub use compared::Compared;
 pub use gpu::{Error, Gpu};
 pub use kernel::{Kernel, Step};
 pub use lanes::{Kind, Lanes};
+pub use near::near;
