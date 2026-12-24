@@ -140,6 +140,14 @@ Ein String ist ein Wert ([[TYPE-19]]). Im GPU-Körper ist er `E-GPU-04`, ob er d
 (generate (rel 1.0) (fn [p] (if (= "a" "a") 1.0 2.0)))
 ```
 
+Er steht an jedem String, nicht noch einmal am Vergleich:
+
+```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
+(generate (rel 1.0) (fn [p] (if (=
+  "a"
+  "b") 1.0 2.0)))
+```
+
 ```fuga finding=E-GPU-04@2 size=2x1
 (let [s "a"]
   (generate (rel 1.0) (fn [p] (if (= s "a") 1.0 2.0))))
@@ -220,6 +228,99 @@ Vergleicht der Körper zwei Werte, die einen String tragen, vergleicht er auch d
 (defop nimm [(a t)] -> Bool :where [(Eq t)] true)
 (let [s (Some "a")]
   (generate (rel 1.0) (fn [p] (if (nimm s) 1.0 2.0))))
+```
+
+Ebenso, wenn ein `let` außerhalb des GPU-Körpers den Operator an einen Namen bindet; verglichen wird, wo der Körper ihn ruft ([[FN-05]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [s (Some "a") g gleich]
+  (generate (rel 1.0) (fn [p] (if
+    (g s s) 1.0 2.0))))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop gleich [(a t) (b t)] -> Bool :where [(Eq t)] (= a b))
+(let [g gleich x (g "a" "a")]
+  (generate (rel 1.0) (fn [p] (if x 1.0 2.0))))
+```
+
+Steht der GPU-Körper selbst in einem Operator mit Typvariablen, hat er die Typen jedes Aufrufs dieses Operators ([[GPU-80]]), auch über einen zweiten Operator, der ihn ruft. Der Befund steht im Körper, wo er auch mit `(s String)` stünde:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(zeig "a")
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(defop beide [(a u) (b u)] -> (Texture Float) :where [(Eq u)]
+  (zeig (pair a b)))
+(beide "a" "b")
+```
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop gleich [(a u) (b u)] -> Bool :where [(Eq u)] (= a b))
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (gleich s s) 1.0 2.0))))
+(zeig (Some "a"))
+```
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0))))
+(zeig (Some 1))
+```
+
+Ebenso, wo der GPU-Körper ihn über einen Namen des Operators vergleicht:
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (let [f (fn [x] (= x x))]
+    (generate (rel 1.0) (fn [p] (if (f s) 1.0 2.0)))))
+(zeig (Some "a"))
+```
+
+```fuga finding=E-GPU-04@4 size=2x1
+(defop gleich [(a u) (b u)] -> Bool :where [(Eq u)] (= a b))
+(defop zeig [(s t)] -> (Texture Float) :where [(Eq t)]
+  (let [g gleich]
+    (generate (rel 1.0) (fn [p] (if (g s s) 1.0 2.0)))))
+(zeig (Some "a"))
+```
+
+Steht der Aufruf des Operators im GPU-Körper, zählen nur die Typen dieses Aufrufs; der Vergleich zweier Strings hier läuft auf der CPU:
+
+```fuga clean value=2x1[1.0;1.0] size=2x1
+(defop gleich [(a t)] -> Bool :where [(Eq t)]
+  (let [f (fn [x] (= x x))] (f a)))
+(let [n (gleich "a")]
+  (generate (rel 1.0) (fn [p] (if (gleich 1) 1.0 2.0))))
+```
+
+Ruft er sich selbst mit einem anderen Typ, zählen auch die Typen dieses Aufrufs:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop tief [(s t) (n Int)] -> (Texture Float) :where [(Eq t)]
+  (let [a (generate (rel 1.0) (fn [p] (if (= s s) 1.0 2.0)))]
+    (if (< n 1) a (tief (Some s) (- n 1)))))
+(tief "a" 1)
+```
+
+Auch eine Liste und eine Map stehen so im GPU-Körper:
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (let [n s] 1.0))))
+(zeig [1 2])
+```
+
+```fuga finding=E-GPU-04@2 size=2x1
+(defop zeig [(s t)] -> (Texture Float)
+  (generate (rel 1.0) (fn [p] (let [n s] 1.0))))
+(zeig {1 2})
 ```
 
 `<` und `hash` lesen ebenso jedes Feld, wo `derive` sie schreibt ([[IFACE-07]]):
@@ -471,7 +572,7 @@ def lines_unbounded(node, facts):
 
 def value_matched(node, facts):
     """The value of the match whose pattern binds the name at this node; None where none does."""
-    values = {branch_place(m, k): as_read(m.items[1], facts) for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
+    values = {branch_place(m, k): m.items[1] for m in facts.notes.get('matches', []) for k, branch in enumerate(match_parts(m)[1])}
     return next((values[use.binding.place] for use in facts.uses if use.path == node.path and use.binding is not None and use.binding.place in values), None)
 
 
@@ -481,8 +582,6 @@ def gives_on(node, facts):
         e = bound_expression(node, facts) or value_matched(node, facts)
         return [] if e is None or not any(lies_in(e.path, b) and lies_in(node.path, b) for b, line in gpu_bodies(facts)) else [e]
     head, args = built_in(node, facts), node.items[1:]
-    if head == '|>':
-        return [as_read(node, facts)]
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
@@ -497,31 +596,24 @@ def out_of_field(node, facts, seen=()):
         out_of_field(e, facts, (*seen, node.path)) for e in gives_on(node, facts))
 
 
-def steps(facts):
-    """Each step of a chain of |> by its path, with what the step before gives (DEFOP-31)."""
-    found, todo = {}, [whole for pipe, whole in facts.notes.get('pipes', [])]
-    while todo:
-        node = todo.pop()
-        if isinstance(node, Seq) and as_read(node, facts) is node:       # a chain in it is another entry of the list
-            found[node.path] = node
-            todo += node.items
-    return found
-
-
 def is_made(node, facts):
     return isinstance(node, Seq) and (node.open == '[' or built_in(node, facts) in MADE)
+
+
+def named_there(name, node, facts):
+    """The lines at which a GPU body has a list or a map at this node."""
+    return lines_where(lambda typ: getattr(resolved(typ), 'name', '') == name, final_type(node, typing(facts)), node, node, facts)
 
 
 def loose_lists(facts):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
     there, other than under bounded (COLL-66 to COLL-68)."""
     bodies, t = gpu_bodies(facts), typing(facts)
-    bounded = {e.path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3
-               for e in (n.items[1], as_read(n.items[1], facts))}
+    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
 
     def loose(node):
-        typ, kind = seen(t.types.get(node.path, ANY), t), collection_kind(node, facts)
-        if not isinstance(typ, Con) or typ.name != 'List' or node.path in bounded or fixed_length(node, facts) is not None:
+        kind = collection_kind(node, facts)
+        if not named_there('List', node, facts) or node.path in bounded or fixed_length(node, facts) is not None:
             return set()
         return set(reported(node, bodies)) if kind == 'list' else set() if kind == 'seq' else lines_unbounded(node, facts)
     return loose
@@ -532,8 +624,8 @@ def list_on_the_gpu(facts):
     """A list whose length is not fixed, in a GPU body: where it comes into the body or forms there, once. What is made
     there, GPU-29 reports, and a field, GPU-28."""
     bodies, t, loose = gpu_bodies(facts), typing(facts), loose_lists(facts)
-    lines, written = set(), steps(facts)
-    for node in [written.get(path) or node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
+    lines = set()
+    for node in [node_at(facts, path) for path in t.types if any(lies_in(path, place) for place, line in bodies)]:
         with place(facts):
             here = set() if is_field_path(node) or is_made(node, facts) else loose(node)
             if here and not out_of_field(node, facts) and not any(is_made(e, facts) or loose(e) for e in gives_on(node, facts)):
@@ -542,8 +634,8 @@ def list_on_the_gpu(facts):
         yield Finding('E-GPU-04', line, 'eine Liste wechselnder Länge im GPU-Körper; (bounded liste n)')
     lines = set(met_on_the_gpu(STRING, facts))
     for node in [node_at(facts, path) for path in t.types]:
-        if getattr(final_type(node, t), 'name', '') == 'Map' and not out_of_field(node, facts):             # a field with a map: GPU-28
-            lines |= set(reported(node, bodies))
+        if not out_of_field(node, facts):                # a field with a map: GPU-28
+            lines |= named_there('Map', node, facts)
     for line in sorted(lines):
         yield Finding('E-GPU-04', line, 'ein String oder eine Map im GPU-Körper')
 ```

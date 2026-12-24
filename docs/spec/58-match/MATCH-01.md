@@ -35,6 +35,24 @@ Eine Zahl ist kein Muster, und das ist ein Fehler; dafür schreibt man `if`, bei
   (if (= n 0) 0.0 1.0))
 ```
 
+Ein Blatt, das mit einer Ziffer beginnt und kein Wert ist, ist an jeder Stelle ein Fehler ([[READ-20]]), und ein Muster ist es auch nicht:
+
+```fuga finding=E-MUSTER-01@3,E-BLATT-01@3
+(defenum Form (Kreis (r Float)) (Leer))
+(match (Kreis 2.0)
+  ((Kreis 2q) 1.0)
+  (_ 0.0))
+```
+
+Auch in einer Klammer, die kein Muster ist:
+
+```fuga finding=E-MUSTER-01@3,E-BLATT-01@3
+(defenum Form (Kreis (r Float)) (Leer))
+(match (Kreis 2.0)
+  ((Kreis [2q]) 1.0)
+  (_ 0.0))
+```
+
 ## Modell
 
 Den Befund findet der Prüfer an den Literalen, die er unter den Mustern aufschreibt ([[58-match]]).

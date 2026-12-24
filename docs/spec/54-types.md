@@ -205,6 +205,9 @@ def show_type(t):
     return t.name
 
 
+NOWHERE = ('nowhere',)    # a path in which nothing lies
+
+
 @dataclass
 class Typing:
     """What the checker learns about the types of one program."""
@@ -220,7 +223,6 @@ class Typing:
     literals: list = field(default_factory=list)            # (node, Var) for each number literal without a point
     later: list = field(default_factory=list)               # (ready, check): a check that waits until ready() says its type is known
     at_end: list = field(default_factory=list)              # checks that run once the uses of all names have met, before a literal nothing fixes is an Int (settle)
-    asked: set = field(default_factory=set)                # numbers of which an open question asks whether they are a Float: no own sign is chosen by them (chapter 84)
     found: dict = field(default_factory=dict)               # (code, line) -> Finding, one per line and code
     trail: list = field(default_factory=Trail)
     exempt: list = field(default_factory=list)              # paths of fn that nobody uses: what they leave open is no error (N1)
@@ -235,6 +237,8 @@ class Typing:
     sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
+    here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
+    places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
 
     def binding(self, place, index):
         if not self.bound:
@@ -247,8 +251,9 @@ class Typing:
             self.vars.append(v)
         return v
 
-    def report(self, code, line, text):
+    def report(self, code, line, text, node=None):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
+        self.places.setdefault((code, line), node.path[:-1] if node else self.here)
 
     def unfit(self, typ, code, line, text):
         """The finding that a value of this type does not fit its place; whether a record of rasters that draw gives is a
@@ -302,7 +307,7 @@ class Typing:
         elif perhaps_records(want, got, self) or perhaps_records(got, want, self):
             leave_open(self.facts, 'NR-152', f'{text} (Zeile {node.line})')
         else:
-            self.report(mismatch(want, got, code), node.line, text)
+            self.report(mismatch(want, got, code), node.line, text, node)
 
     def origin(self, node):
         """The expression that is wrong where this one does not fit its place (blamed)."""
@@ -362,7 +367,7 @@ class Typing:
         if ready():
             check()
         else:
-            self.later.append((ready, check))
+            self.later.append((ready, check, self.here))
 
     def known(self, typ, check):
         """A check that needs this type: once it is no open variable (soon)."""
@@ -488,8 +493,9 @@ def type_of(node, t):
     """The type of one expression; it notes what it learns on the way."""
     if node.path in t.given:
         return t.given[node.path]
-    parts = t.facts.notes.get('apart', {}).get(node.path)
+    parts, outside, t.here = t.facts.notes.get('apart', {}).get(node.path), t.here, node.path
     got = t.types[node.path] = typed(node, t) if parts is None else each_alone(parts, t)
+    t.here = outside
     return got
 
 
@@ -810,6 +816,7 @@ DECLARE = []              # functions(typing) that note the signatures, the fiel
 DEFINE = []               # functions(typing) that type the bodies of the definitions on the top level
 GIVEN = {}                # name -> the type of a name the language gives and no let binds (60-islands: tick-rate)
 BARE = {}                 # name -> function(node, typing) typing a name the language gives where it stands alone, such as a case of the library (chapter 73)
+LIBRARY_VALUES.append(BARE)
 AT_LAST = []              # functions(typing) that say what is wrong once all types are known (chapter 66)
 
 
@@ -825,12 +832,19 @@ def typing(facts):
                 del facts.undetermined[left:]
                 facts.notes = notes_copy(notes)
                 t = one_round(facts, t.next)
+        facts.notes['untyped'] = notes
     return facts.notes['typing']
 
 
 def notes_copy(notes):
     """The notes as they are before a round, which adds to them and changes them."""
     return {key: entries.copy() if isinstance(entries, (list, dict, set)) else entries for key, entries in notes.items()}
+
+
+def typed_again(first, more):
+    """The types of the same program in a further typing, which these notes tell what it reads otherwise."""
+    facts = first.facts
+    return typing(replace(facts, notes=notes_copy(facts.notes['untyped']) | more, undetermined=[]))
 
 
 def one_round(facts, starts):
@@ -949,19 +963,26 @@ def one_value(t):
 def either_number(types, t):
     """What the checker does not know there may make an Int or a Float of a number in these types: what is wrong with
     both is wrong whatever it is (FIND-02)."""
-    numbers = [v for typ in types for v in open_vars(typ) if v.number]
-    start, later, found, stops, wrong = len(t.trail), t.later, t.found, len(t.facts.undetermined), []
+    numbers, start, wrong = [v for typ in types for v in open_vars(typ) if v.number], len(t.trail), []
     for number in (INT, FLOAT) if numbers else ():
-        t.later, t.found = list(later), dict(found)
         for v in numbers:
             unify(v, number, t.trail)
-        waiting(t)
-        wrong.append(t.found)
+        wrong.append(findings_now(t))
         undo(t.trail, start)
-        del t.facts.undetermined[stops:]
-    t.later, t.found = later, found
     if numbers:
-        t.found.update({at: f for at, f in wrong[0].items() if at in wrong[1]})
+        t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
+
+
+def findings_now(t):
+    """What the checks that wait find with the types as they are now; nothing of it stays."""
+    start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
+    waiting(t)
+    wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
+    t.places = places
+    undo(t.trail, start)
+    del t.facts.undetermined[stops:]
+    return wrong
 
 
 def left_open(v, t):
@@ -975,10 +996,10 @@ def waiting(t):
     """Run the checks that wait for a type until none of them gets further."""
     while True:
         done = []
-        for ready, check in t.later:
+        for ready, check, t.here in t.later:
             if ready():
                 check()
-                done.append((ready, check))
+                done.append((ready, check, t.here))
         if not done:
             return
         t.later = [waits for waits in t.later if waits not in done]
@@ -987,15 +1008,32 @@ def waiting(t):
 def meet(b, t):
     """The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits the name's own type
     alone but not together with an earlier one is E-TYP-10 and names both lines (TYPE-03, TYPE-22, FN-10); one that does
-    not fit because the type of the name has become another is a finding of the place that fixed it (against). A use at a
-    hole or at what only the library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
-    own, held, dropped, start = t.own[b], [], [], len(t.trail)
+    not fit because the type of the name has become another is a finding of the place that fixed it (against). A use that
+    makes something wrong at its own place or in the name's own expression fixes nothing after that finding (TYPE-20); one
+    that makes something wrong elsewhere, such as at a later use, holds (TYPE-22). A use at a hole or at what only the
+    library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
+    own, held, dropped, spoiled, start = t.own[b], [], [], [], len(t.trail)
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
+    before = findings_now(t)     # what is wrong without this name is no fault of a use
     hint = ', Vorschlag: defop' if b in t.fns else ''
+    value = b.place if b.index is None else (*b.place, 1, 2 * b.index + 1)      # where its own expression stands
     for want, node in uses:
+        t.here = node.path
         if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
             want = on_either_side(want, node, t)
-        met, joins = t.trail.met, unify(own, want, t.trail, holes=False)
+        mark, met, joins = len(t.trail), t.trail.met, unify(own, want, t.trail, holes=False)
+        now = findings_now(t) if joins and len(uses) > 1 else before
+        more = [at for at in now if at not in before]
+        if not any(lies_in(node.path, now[at][1]) or lies_in(now[at][1], value) for at in more):
+            before = now
+        else:
+            t.found = {at: now[at][0] for at in more} | t.found
+            t.places = {at: now[at][1] for at in more} | t.places
+            undo(t.trail, mark)
+            dropped.append(want)
+            t.give_up(want)
+            spoiled = [own]                               # what the other uses leave open in it, this one might have fixed
+            continue
         if joins:
             held.append((own, want))
         if joins and t.trail.met is met:
@@ -1021,6 +1059,7 @@ def meet(b, t):
         t.give_up(*dropped)
     for pair in held:
         unify(*pair, t.trail)
+    t.give_up(*[v for typ in spoiled for v in open_vars(typ) if v.texel is None])     # a raster or one value: which texel, is not open
 
 
 IN_GPU_BODY = []          # functions(node, facts) -> does the node stand in a GPU body, as the text writes it? (chapter 66)
@@ -1060,7 +1099,7 @@ Den Vorschlag `defop` nennt der Befund, wo der Name an einen `fn` gebunden ist (
 ["'f' wird in Zeile 2 und in Zeile 2 mit zwei Typen gebraucht, Vorschlag: defop"]
 ```
 
-Jeder weitere Gebrauch trifft auf den Typ der früheren, die passten; was der Gebrauch brachte, der nicht passte, gilt nicht. Hier hat `f` den Typ, den `(f 1)` ihm gibt, und `(f true)` wie `(f false)` bekommen einen Befund:
+Jeder weitere Gebrauch trifft auf den Typ der früheren, die passten; was der Gebrauch brachte, der nicht passte, gilt nicht. Ebenso gilt nicht, was ein Gebrauch brächte, mit dem etwas, das auf einen Typ wartet, an seiner Stelle oder im Ausdruck des Namens falsch wird; dessen Befund bleibt (`findings_now`, [[TYPE-20]]). Wird es an einer anderen Stelle falsch, gilt der Gebrauch ([[TYPE-22]]). Hier hat `f` den Typ, den `(f 1)` ihm gibt, und `(f true)` wie `(f false)` bekommen einen Befund:
 
 ```fuga finding=E-TYP-10@3,E-TYP-10@4
 (let [f (fn [x] x)
@@ -1095,7 +1134,7 @@ Was erst ein `Int` geworden ist, prüft er danach: Ein `Int` hat kein Feld `x` (
   n.x)
 ```
 
-Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf; ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
+Die Formen aus [[30-names]] bis [[50-fn]]: `let` und `do` haben den Typ ihres Körpers, `if` den seiner Zweige ([[TYPE-04]]), deren Bedingung ein `Bool` ist ([[IF-04]]), ein `cond` den seiner Fälle, alle zugleich ([[COND-06]]); `prev` den seiner Zelle, die ihr Startwert allein festlegt ([[PREV-07]], [[PREV-08]]); ein `fn` ist eine Funktion; ein `for-each` gibt seinen Namen die Elemente seiner Sammlungen. Steht der Typ seines Körpers erst später fest, wartet die Prüfung seines Ergebnisses darauf, höchstens bis die Gebräuche aller Namen sich getroffen haben: Was dann kein `Unit` ist, ist ein Element. Gibt der Körper nur ein Element einer leeren Liste weiter, wartet sie nicht. Ihr Befund steht an der Stelle, die festgelegt hat, was das Ergebnis sein müsste, wie er dort stünde, wäre der Typ gleich bekannt (`against`).
 
 Auch die Teile einer Form, die falsch geschrieben ist, bekommen ihre Typen, wenn sie keine Namen bindet ([[FIND-09]], [[FIND-10]]):
 
@@ -1371,16 +1410,9 @@ def type_prev(node, t):
     still open, the cell has the type an earlier round found, or none yet (typing)."""
     target, start = node.items[1:]
     own = type_of(start, t)
-    for b in list(t.own):                                 # the names bound in the start meet their uses there
-        if lies_in(b.place, start.path):
-            meet(b, t)
-    waiting(t)
+    meet_in(start.path, t)
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
-        numbers_are_int([v for n, v in t.literals if lies_in(n.path, start.path)], t)     # as settle does (PREV-08)
-        for v in open_vars(own):
-            if not (has_function(own) or v.texel):        # whether it is a raster, settle says
-                t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
-                unify(v, ANY, t.trail)
+        fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
     if has_function(cell):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
@@ -1395,6 +1427,24 @@ def type_prev(node, t):
     else:
         fits_cell(cell, written, target, t)
     return cell
+
+
+def meet_in(place, t):
+    """The names bound in the expression at this place meet their uses there."""
+    for b in list(t.own):
+        if lies_in(b.place, place):
+            meet(b, t)
+    waiting(t)
+
+
+def fixed_alone(typ, place, what, t):
+    """What stands at this place alone gives this type, of the cell of a prev or of a Control (SRC-25): nothing outside
+    fixes what is open in it, and a number without a point is an Int, as settle says it too (PREV-08)."""
+    numbers_are_int([v for n, v in t.literals if lies_in(n.path, place)], t)
+    for v in open_vars(typ):
+        if not (has_function(typ) or v.texel):            # whether it is a raster, settle says
+            t.report('E-TYP-01', left_open(v, t), f'{what} hat keinen ganzen Typ')
+            unify(v, ANY, t.trail)
 
 
 READS_EVENTS = []         # functions(typing) -> does the program read events: then a prev may stand over some (chapter 61)
@@ -1506,22 +1556,26 @@ def type_for_each(node, t):
     """The names get the elements of their collections (EACH-02), the index is an Int (EACH-09), the key is a key
     (EACH-20 to EACH-24); the result is Unit where the body is (EFFECT-05), else of the kind of the first collection (EACH-03)."""
     pairs, options, body = each_parts(node)
-    kinds = []
+    kinds, places = [], [t.binding(node.path, i) for i in range(len(pairs))]
     for i, (name, collection) in enumerate(pairs):
         kinds.append(type_of(collection, t))
-        b = t.binding(node.path, i)
-        if b is not None:
-            t.own[b] = element_of(kinds[-1], collection, t, binder_type(name, t, WAITS))
+        one = element_of(kinds[-1], collection, t, binder_type(name, t, WAITS))
+        if places[i] is not None:                         # _ binds nothing (EACH-40)
+            t.own[places[i]] = one
     b = t.binding(node.path, len(pairs))
     if b is not None:
         t.own[b] = INT
     if ':key' in options:
         key(type_of(options[':key'], t), options[':key'], t)
     inner, element, result = body_type(body, t), t.var(node.line), t.var(node.line, left=WAITS)
+    others = {v for b in {**t.own, **t.wanted} if b not in places
+              for typ in [t.own.get(b, ANY)] + [got for got, _ in t.wanted.get(b, [])] for v in open_vars(typ)}
+    gives = [b for b in places for got, _ in t.wanted.get(b, [])          # an element as it is, of a type no other name may still fix: no Unit
+             if resolved(got) is resolved(inner) and not others & {*open_vars(t.own[b])}]
 
     def ready():
         whole = seen(inner, t)
-        return not (isinstance(whole, Var) and not whole.number) and collection_kind_of(kinds[0], t) is not None
+        return (gives or not isinstance(whole, Var) or whole.number) and collection_kind_of(kinds[0], t) is not None
 
     def check():
         whole, first = seen(inner, t), collection_kind_of(kinds[0], t)
@@ -1536,6 +1590,7 @@ def type_for_each(node, t):
         if whole != UNIT_TYPE and first == 'Pool':
             fixed_size(element, body[-1], on_gpu, t)
     t.soon(check, ready)
+    t.at_end.append(lambda: gives.append(node))           # nothing made a Unit of it, and what stands outside may still fix it (TYPE-01)
     no_function(inner, body[-1], t, 'E-FUNKTION-02', element)
     return result
 
@@ -1605,8 +1660,12 @@ def texel_variables(typ, sig):
     return behind.union(*(texel_variables(part, sig) for part in typ.args))
 
 
+def types_of_signature(sig):
+    return [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]
+
+
 def texel_variables_of(sig):
-    return set().union(*(texel_variables(typ, sig) for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result]))
+    return set().union(*(texel_variables(typ, sig) for typ in types_of_signature(sig)))
 
 
 def no_texel_at(typ, node, t):
@@ -1804,6 +1863,8 @@ def call_with(sig, node, t, choose=None):
             if not t.expect(substituted(p, fresh), texel_view(got, t) if lifts else got, a, what):
                 known.update(dict.fromkeys(variables_in(p, sig), ANY))
         answer_for(sig, known, node, t)
+        if lifts and any(shape(got) != '' for got in given) and any(unfixed(typ, t, kinds=(ANY.name,)) for typ in types_of_signature(sig)):
+            return ANY                                    # whether a type only the library knows is a texel type, the checker does not know (FIND-03)
         return per_texel(substituted(sig.result, known), given, node, t) if lifts else substituted(sig.result, known)
     return fit(texel_operator(sig, t)) if choose is None else choose([(p, got) for (p, a, what), got in zip(placed, given)], fit)
 
@@ -1811,7 +1872,7 @@ def call_with(sig, node, t, choose=None):
 def texel_operator(sig, t):
     """Does it take and give only texel types (RASTER-31)? A type variable stands for any type, so for a raster too
     (RASTER-87)."""
-    return all(no_texel(typ, t) is None for typ in [*sig.positional, *(typ for typ, value in sig.named.values()), sig.result])
+    return all(no_texel(typ, t) is None for typ in types_of_signature(sig))
 
 
 def signature_of(node, t):
@@ -1869,12 +1930,6 @@ def default(value, typ, t):
 
 DECLARE.append(declare_defops)
 DEFINE.append(define_defops)
-
-
-@typer('|>')
-def type_pipe(node, t):
-    """|> has the type of the call it stands for (DEFOP-31)."""
-    return type_of(next(w for n, w in t.facts.notes['pipes'] if n is node), t)
 
 
 @functools.lru_cache(maxsize=32)

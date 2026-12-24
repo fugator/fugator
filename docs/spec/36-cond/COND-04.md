@@ -163,3 +163,10 @@ Wie die Treppe ist ein `cond` kein Schritt einer Kette ([[DEFOP-32]]); vorn darf
 (|> 1
   (cond (false (+ true 1)) :else 3))
 ```
+
+In der Deklaration, die eine Kette ausschreibt ([[DEFOP-31]]), liest der Leser ein `cond` wie überall:
+
+```fuga clean value=6.0
+(|> x (Control :default (|> 1.0 (+ (cond (false 1.0) (true 5.0) :else 2.0)))))
+(control x)
+```

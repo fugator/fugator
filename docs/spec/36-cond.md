@@ -127,7 +127,7 @@ def conds_read(text, trees):
     """The program with the ifs each cond stands for."""
     if 'cond' not in {leaf.text for tree in trees for leaf in atoms(tree)}:
         return trees
-    conds = {node.path for node in gather(trees).notes.get('conds', [])}
+    conds = {node.path for node in scanned(trees).notes.get('conds', [])}
     return written_anew(trees, [staircase(tree, conds) for tree in trees])
 
 

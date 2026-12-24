@@ -120,6 +120,16 @@ Tiefer in der Bedingung steht er auch dort falsch, und ein `if`, das kein Schrit
 (+ 1 (if (wait 1.0) 2))
 ```
 
+Eine Klammer, die nicht mit einem Namen beginnt, kennt das Modell auch als Schritt nicht (Kasten `values` in [[20-expressions]]):
+
+```fuga clean open=values
+(sequence ())
+```
+
+```fuga clean open=values
+(sequence ((wait 1.0)))
+```
+
 ## Modell
 
 ```python

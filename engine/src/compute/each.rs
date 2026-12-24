@@ -21,7 +21,7 @@ use super::kernel::NO_KERNEL;
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
 use crate::column::{Column, Data, Lists, Pools};
-use crate::scope::{ElementState, Role};
+use crate::scope::Role;
 
 /// A `for-each` that has begun and is not computed yet.
 pub(super) struct Each {
@@ -33,6 +33,8 @@ pub(super) struct Each {
     pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
     pools: Option<Pools>,
+    /// Whether it goes over events.
+    over_events: bool,
     /// The lane of each element, once its key is known.
     pub(super) lanes: Option<Vec<usize>>,
     /// Where a device computes the body: what it has given.
@@ -88,7 +90,7 @@ pub(super) fn keys_of(values: &Data) -> Vec<ElementKey> {
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
-        self.scoped.state_of_elements[id] == ElementState::None && !self.cells.keeps
+        !self.scoped.state_of_elements[id] && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
 
@@ -124,9 +126,10 @@ impl<'t> Walk<'t, '_, '_> {
             .iter()
             .map(|&(_, k)| self.elements_in((instance, k)))
             .collect();
-        let pools = match &self.computed((instance, parts.pairs[0].1)).data {
-            Data::Pool(pools) => Some(pools.clone()),
-            _ => None,
+        let (pools, over_events) = match &self.computed((instance, parts.pairs[0].1)).data {
+            Data::Pool(pools) => (Some(pools.clone()), false),
+            Data::Events(_) => (None, true),
+            _ => (None, false),
         };
         let length = |lane: usize| {
             let mut all = lists.iter().map(|lists| lists.length(lane));
@@ -179,6 +182,7 @@ impl<'t> Walk<'t, '_, '_> {
             around,
             given,
             pools,
+            over_events,
             lanes: None,
             device: None,
         };
@@ -287,22 +291,20 @@ impl<'t> Walk<'t, '_, '_> {
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
-        let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
-        let elements: Vec<Element> = each
-            .around
-            .iter()
-            .zip(&keys)
-            .map(|(&around, key)| {
-                let next = ranks.entry((around, key)).or_default();
-                let rank = *next;
+        // Only a key that the program gives can be there twice.
+        let is_given = self.each(id).key.is_some();
+        let mut ranks: HashMap<(usize, ElementKey), usize> = HashMap::new();
+        let elements = each.around.iter().zip(keys).map(|(&around, key)| {
+            let rank = if is_given {
+                let next = ranks.entry((around, key.clone())).or_default();
                 *next += 1;
-                Element {
-                    around,
-                    key: key.clone(),
-                    rank,
-                }
-            })
-            .collect();
+                *next - 1
+            } else {
+                0
+            };
+            Element { around, key, rank }
+        });
+        let elements: Vec<Element> = elements.collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
@@ -381,7 +383,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What the body gives for each element, in their order (EACH-02, EACH-05): a list, or over a
-    /// pool one with the same places filled (EACH-03).
+    /// pool one with the same places filled, and over events events (EACH-03).
     pub(super) fn compute_each(&mut self, at: Key, active: Vec<bool>) -> Column {
         let (_, id) = at;
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
@@ -405,6 +407,14 @@ impl<'t> Walk<'t, '_, '_> {
         let data = match each.pools {
             // The effects are what the body does (EFFECT-05).
             _ if units => Data::Unit(vec![(); active.len()]),
+            None if each.over_events => Data::Events(
+                (0..active.len())
+                    .map(|lane| {
+                        let (of, begin, length) = values.piece(lane);
+                        (begin..begin + length).map(|k| of.value(k)).collect()
+                    })
+                    .collect(),
+            ),
             None => Data::List(values),
             Some(pools) => Data::Pool(Pools { values, ..pools }),
         };

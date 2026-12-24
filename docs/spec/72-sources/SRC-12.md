@@ -23,6 +23,69 @@ Der `:default` ist ein Ausdruck, der nur rechnet; 1.5 liegt außerhalb:
 (Control hell :default (* 2.0 0.75) :range [0 1])
 ```
 
+Auch durch eine Methode, einen Operator oder ein eigenes Rechenzeichen:
+
+```fuga finding=E-QUELLE-01@3
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (+ x 1)))
+(Control hell :default (mehr 1) :range [0 1])
+```
+
+```fuga finding=E-QUELLE-01@4
+(defrecord Lampe (watt Float))
+(defop + [(a Lampe) (b Lampe)] -> Lampe (Lampe :watt (+ a.watt b.watt)))
+(defop anteil [(a Lampe)] -> Float (/ a.watt 100.0))
+(Control hell :default (anteil (+ (Lampe :watt 60.0) (Lampe :watt 75.0))) :range [0 1])
+```
+
+Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, etwas auszusetzen oder hält er dort an, rechnet er sie nicht:
+
+```fuga open=library
+(defop hell [(x Float)] -> Float (no-such-op x))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
+```fuga open=library
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (no-such-op x)))
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
+```fuga open=holes
+(defenum Ampel (Rot) (Gruen))
+(Control hell :default (match (Gruen) ((Rot) 9)) :range [0 5])
+```
+
+```fuga finding=E-TYP-09@1
+(defop hell [(x Float)] -> Float (+ x true))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
+```fuga open=library
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(definterface Viel [t] (viel [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (no-such-op x)))
+(instance Viel Int (viel [x] (mehr x)))
+(Control hell :default (viel 1) :range [0 1])
+```
+
+Was er in einem anderen Operator oder in einer Instanz findet, deren Methode dort niemand aufruft, ändert daran nichts, auch nicht in derselben Zeile; ebenso wenig ein Hinweis:
+
+```fuga finding=E-QUELLE-01@2 open=library
+(defop dunkel [(x Float)] -> Float (no-such-op x)) (defop hell [(x Float)] -> Float (+ x 1))
+(Control h :default (hell 1.0) :range [0 1])
+```
+
+```fuga finding=E-QUELLE-01@3 open=library
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] (no-such-op x)))
+(Control hell :default (* 2.0 0.75) :range [0 1])
+```
+
+```fuga finding=E-QUELLE-01@1,W-HINWEIS-01@1
+(Control h :default (count (for-each [x [1 2] :key 1] x)) :range [0 1])
+```
+
 Auf einer Grenze liegt er im Bereich:
 
 ```fuga clean value=1.0,1.0,1.0

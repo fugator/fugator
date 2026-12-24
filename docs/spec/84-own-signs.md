@@ -33,7 +33,7 @@ Ein Programm darf `+`, `-`, `*` und `/` für seine eigenen Typen festlegen, mit 
 
 ## Der Aufruf
 
-Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]), und jedes `|>` als den Aufruf, für den es steht ([[DEFOP-31]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint.
+Welches `defop` ein Zeichen meint, hängt an den Typen seiner Argumente. Deshalb liest der Leser ein Programm mit eigenen Rechenzeichen mehrmals: Erst gibt er jedem seinen Namen, etwa `*(Meter Meter)`, und fragt den Prüfer der Typen ([[54-types]]) an jedem `+`, `-`, `*` und `/`, welches gemeint ist ([[SIGN-05]]). Dann schreibt er den Aufruf auf diesen Namen um. Danach ist er ein Aufruf eines `defop` wie jeder andere: Rekursion, Zustand, die GPU und die Tiefe lesen alle anderen Kapitel an ihm, wie sie es an jedem Aufruf tun. Ein Zeichen mit mehr als zwei Argumenten schreibt er dabei als die Schritte von links, die es ist ([[LIB-04]]); sonst bleibt alles, wie es geschrieben ist. So geht er vor, bis er keinen solchen Aufruf mehr findet, denn was einer ergibt, sagt manchmal erst, was der nächste meint.
 
 ```python
 from dataclasses import replace
@@ -60,14 +60,12 @@ def named_signs(node, owned):
     return Seq(node.open, tuple(named_signs(item, owned) for item in node.items), node.line, node.path)
 
 
-def called(node, steps, pipes):
+def called(node, steps):
     """The tree with each call of an own sign written with its name. steps: (the place of a call, how many items its
-    step has) -> the name of the own sign it means; pipes: the place of a |> -> the call it stands for."""
+    step has) -> the name of the own sign it means."""
     if isinstance(node, Atom):
         return node
-    if node.path in pipes:
-        return called(pipes[node.path], steps, pipes)
-    items = tuple(called(item, steps, pipes) for item in node.items)
+    items = tuple(called(item, steps) for item in node.items)
     first = min(len(items), 3)                            # (- a) is one step, (+ a b c) two: (+ (+ a b) c)
     names = {k: steps.get((node.path, k)) for k in range(first, len(items) + 1)}
     if not any(names.values()):
@@ -89,15 +87,23 @@ def signs_read(text, trees):
     if tuple(named) == tuple(trees):
         return trees
     named.modules = trees.modules
-    while True:                                           # the type a call gives may tell what the next one means
-        notes = typing(gather(named)).facts.notes
-        if 'own-calls' not in notes:
-            return named
-        steps, pipes = notes['own-calls'], {n.path: whole for n, whole in notes.get('pipes', [])}
-        named = written_anew(named, [called(tree, steps, pipes) for tree in named])
+    return signs_called(named)
+
+
+def signs_called(trees):
+    """The program with the calls of its own signs, again while there are any: the type one gives may tell what the next one means."""
+    while calls := own_calls(typing(gather(trees))):
+        trees = written_anew(trees, [called(tree, calls) for tree in trees])
+    return trees
+
+
+def own_calls(t):
+    """Which own sign each call means; a call with a finding of its own means none (SIGN-05, meet)."""
+    return {(path, k): name for (path, k), name in t.facts.notes.get('own-calls', {}).items() if path not in t.places.values()}
 
 
 PROGRAMS.append(signs_read)
+BESIDE.append(signs_called)
 ```
 
 ![[SIGN-05]]

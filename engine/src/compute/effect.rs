@@ -16,6 +16,7 @@ use super::reading::on_the_gpu;
 use crate::Effect;
 use crate::column::{Column, Data};
 use crate::effect::{Goal, target_of};
+use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 
 /// Where an effect of a tick comes from: each call and `for-each` around its `send` with its end, its
 /// node and the number of the element, and so the `send`.
@@ -102,12 +103,17 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = self.typed.on_the_gpu.contains(&value);
+        let from_the_gpu = self.typed.on_the_gpu.get(&value);
+        self.turn.carries(goal)?;
+        let size = self.computed((instance, value)).written();
+        self.sent = self.sent.saturating_add(size);
+        if self.sent > MOST_IN_LETTERS {
+            return Err(MANY_LETTERS);
+        }
         let value = self.computed((instance, value));
-        self.turn.fits(self.scoped, goal, value)?;
         let sent = |lane: usize| match from_the_gpu {
-            true => on_the_gpu(value.value(lane)),
-            false => value.value(lane),
+            Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
+            None => value.value(lane),
         };
         let target = target_of(self.tree, id).unwrap_or_default();
         let places = self.places(at, active.len()).into_iter().enumerate();
