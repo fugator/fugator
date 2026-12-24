@@ -7,6 +7,7 @@ use super::{Given, Role, Walk};
 use crate::Size;
 use crate::effect::head_of;
 use crate::leaf::{self, Kind};
+use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter, Reading};
 
 /// The box of the model for options that no text names.
@@ -116,7 +117,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                     kind,
                     Kind::Name | Kind::FieldPath | Kind::Blank | Kind::NoNumber
                 ),
-                None => self.tree.call_of(size).is_none(),
+                None => {
+                    let bracket = &self.tree.nodes()[size].item;
+                    !matches!(
+                        bracket,
+                        Item::Seq {
+                            bracket: Bracket::Round,
+                            ..
+                        }
+                    )
+                }
             };
             match self.tree.head(of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),

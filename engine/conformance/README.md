@@ -47,7 +47,8 @@ reject the copy.
   fails the comparison.
 - No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
   model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
-  comparison counts it as `left out`. Today it leaves out none.
+  comparison counts it as `left out`. Today these are some copies
+  of one large scenario of the corpus.
 
 To hunt with other copies, and more of them:
 

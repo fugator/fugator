@@ -98,6 +98,9 @@ impl Checker<'_, '_> {
             }),
             Some(texel) if !self.types.has_sides(of) && self.has_an_instance(interface, texel) => {
                 self.sides.push((node, "E-TYP-12"));
+                if self.types.is_any(texel) {
+                    self.holes_there.insert(node);
+                }
             }
             _ => self.report("E-TYP-12", self.line(node)),
         }

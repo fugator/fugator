@@ -87,11 +87,11 @@ impl Checker<'_, '_> {
         let output = read.output.map(|k| (k, &self.scoped.outside.outputs[k]));
         let of_an_island = output.and_then(|(_, output)| {
             let declared = output.declared.as_ref()?;
-            Some((declared, output.events))
+            Some((declared, output.events, output.is_unread))
         });
-        let (declared, events) = match (entry.from, of_an_island) {
+        let (declared, events, is_unread) = match (entry.from, of_an_island) {
             // What the show sends to it has the type that it names (SRC-08).
-            (None, _) => (&entry.declared, entry.events),
+            (None, _) => (&entry.declared, entry.events, entry.is_unread),
             (Some(_), Some(of)) => of,
             (Some(_), None) => {
                 let of = self.of_no_island(read);
@@ -108,6 +108,7 @@ impl Checker<'_, '_> {
             self.at_the_end(value, init);
         }
         let of = match read.events {
+            true if is_unread => ANY,
             true => self.events_of(value),
             false => value,
         };
@@ -125,7 +126,7 @@ impl Checker<'_, '_> {
             .known
             .and_then(|known| known.outputs[read.output?].as_ref());
         let value = known.map_or(ANY, |known| self.declared(known));
-        match read.events {
+        match read.is_of_events() {
             true => self.events_of(value),
             false => value,
         }
@@ -147,6 +148,7 @@ impl Checker<'_, '_> {
             self.at_the_end(value, init);
         }
         match read.events {
+            true if output.is_unread => ANY,
             true => self.events_of(value),
             false => value,
         }

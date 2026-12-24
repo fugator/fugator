@@ -34,7 +34,7 @@ pub(super) enum Meaning {
 
 /// What a form defines.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-enum Sort {
+pub(super) enum Sort {
     Operator,
     Record,
     Enum,
@@ -42,7 +42,7 @@ enum Sort {
 }
 
 impl Sort {
-    fn of(head: &str) -> Option<Sort> {
+    pub(super) fn of(head: &str) -> Option<Sort> {
         Some(match head {
             "defop" => Sort::Operator,
             "defrecord" => Sort::Record,
@@ -85,6 +85,8 @@ pub(super) struct Definitions<'a> {
     pub(super) holes: HashSet<&'a str>,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
+    /// The patterns that are written like a definition. They are none.
+    pub(super) in_patterns: HashSet<usize>,
     /// Each `defop` that is an own sign, which is no name (SIGN-02); none for one that is not written as its
     /// chapter says.
     pub(super) signs: HashMap<usize, Option<Sign>>,
@@ -276,8 +278,14 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The definitions that the walk did not come to, because they stand where the checker does not look.
     pub(super) fn unmet_definitions(&self) -> HashSet<usize> {
         let all = self.definitions.all.iter();
-        let unmet = all.filter(|of| matches!(self.out.roles[of.node], Role::Other));
-        unmet.map(|of| of.node).collect()
+        let unmet = all.map(|of| of.node).filter(|&node| !self.is_met(node));
+        unmet.collect()
+    }
+
+    /// Whether the checker looks at this definition: the walk came to it, and not as a pattern.
+    fn is_met(&self, node: usize) -> bool {
+        let is_there = !matches!(self.out.roles[node], Role::Other);
+        is_there && !self.definitions.in_patterns.contains(&node)
     }
 
     /// Whether the same names are like holes where these definitions are not met.
@@ -296,7 +304,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
         for of in &self.definitions.all {
-            if matches!(self.out.roles[of.node], Role::Other) {
+            if !self.is_met(of.node) {
                 continue;
             }
             let text = self.leaf(of.name).expect("a name");

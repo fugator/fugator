@@ -51,7 +51,7 @@ const MOST_PLACES: usize = 1 << 22;
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
 /// How many calls of recursive operators may lie in one another before the engine stops: as many as the
-/// model computes. The limit itself is no decided rule yet (PURE-59).
+/// model computes, which cannot go as deep as PURE-59 says.
 const MOST_DEEP: usize = 20;
 
 /// The reason to stop at more.

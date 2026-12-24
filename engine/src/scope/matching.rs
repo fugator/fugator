@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 
+use super::definitions::Sort;
 use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
 use crate::module;
@@ -134,6 +135,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
+            if Sort::of(case).is_some() {
+                self.definitions.in_patterns.insert(node);
+            }
             self.out.roles[node] = match self.definitions.cases.get(case) {
                 Some(&(of, case)) => Role::Pattern {
                     of,

@@ -74,6 +74,7 @@ impl<'a> Walk<'_, 'a> {
         for entry in &island.outputs {
             let output = Output {
                 events: entry.events,
+                is_unread: entry.is_unread,
                 init: entry.init,
                 ..Output::new(owner, &entry.word)
             };
@@ -84,6 +85,7 @@ impl<'a> Walk<'_, 'a> {
             let name = to_input(&island.name, &entry.word);
             let output = Output {
                 events: entry.events,
+                is_unread: entry.is_unread,
                 ..Output::new(Owner::Show, &name)
             };
             outside.add("show", output);
@@ -229,18 +231,19 @@ impl<'a> Walk<'_, 'a> {
         if events && (options.read || options.init.is_some()) {
             return None;
         }
-        let of = match self.tree.call_of(of) {
-            Some(&[_, one]) if events => one,
-            _ => of,
+        let one = match self.tree.call_of(of) {
+            Some(&[_, one]) if events => Some(one),
+            _ => None,
         };
         let first = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
         Some(Entry {
             node,
             name,
             word: word.to_string(),
-            of,
+            of: one.unwrap_or(of),
             declared: Declared::Untyped,
             events,
+            is_unread: events && one.is_none(),
             from: first(":from"),
             init: options.init,
             elsewhere: first(":on").or(first(":to")).is_some(),
@@ -315,6 +318,13 @@ impl<'a> Walk<'_, 'a> {
             .last_mut()
             .expect("it was just noted");
         read.seen = entry.events || entry.options.how == How::All;
+        // The model gives such an input the one value of a Control as its events.
+        let control = read
+            .output
+            .and_then(|output| self.out.outside.sources.control(output));
+        if entry.events && control.is_some() {
+            self.open(part::FAULT);
+        }
     }
 
     /// What stands under `:out` of an island beside its names.

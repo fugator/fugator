@@ -246,6 +246,7 @@ impl Checker<'_, '_> {
         let mut own = BTreeSet::new();
         for &top in tree.tops() {
             if let [head, interface, of, ..] = *tree.children(top)
+                && matches!(scoped.roles[top], Role::Definition)
                 && tree.leaf(head) == Some("instance")
                 && tree.leaf(interface) == Some("Lerp")
             {
