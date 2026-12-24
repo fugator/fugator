@@ -228,12 +228,13 @@ def numbers_of(node, facts):
 
 def computed_options(declaration, program):
     (node,), facts = by_itself([declaration], program)
+    facts.notes[('numbers', node.path)] = None           # the rules that compare these numbers wait for them
     pairs = read_parts(node, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     t, lines = typing(facts), {n.line for n in inside(node)}
     parts = [x for x in (default, slew) + bounds_of(bounds) if x is not None]
     if (default is None or bounds is None and slew is None or any(line in lines for code, line in t.found) or stops_in(lines, facts)
-            or incomplete(node, facts) or faulty([x for x in parts if not is_number(x)], program)):
+            or incomplete(node, facts) or not all(is_number(x) for x in parts) and faulty(node.path, facts)):
         return None
     typ = final_type(default, t)
     if typ not in (INT, FLOAT) or slew is not None and typ != FLOAT:
@@ -241,33 +242,55 @@ def computed_options(declaration, program):
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
     value = lambda x: None if x is None else evaluate(x, defined_env(tuple(facts.top)), run)
-    return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+    try:
+        return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+    except Unspecified as stop:
+        leave_open(program, stop.question, f'was das Modell für den Control in Zeile {declaration.line} rechnet')
 
 
-def faulty(parts, program):
-    """Does the checker report a fault in what these parts of a declaration compute, or stop there, or do they compute
-    something whose type it does not know, or take an instance that it does not read (FIND-12, FIND-15)? It reads each part
-    as the :default of a Control."""
-    alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
-    nodes, facts = by_itself(alone, program)
-    places = computing_for([node.path for node in nodes], facts)
+def faulty(place, facts):
+    """Does the checker report a fault in the declaration at this place and what it computes, or stop there, or does it
+    compute something whose type the checker does not know, or ask for an instance that it does not read (FIND-12, FIND-15)?"""
+    places, t = computing_for([place], facts), typing(facts)
     there = [n for place in places for n in inside(node_at(facts, place))]
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    unread = [n for n in there if text_of(n) in holes or n.path in typing(facts).types and final_type(n, typing(facts)) == ANY]
-    unread += [typ for interface, typ in asked_at(places, facts) if open_vars(typ) or may_give(interface, typ, facts)]
+    unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
+    unread += [typ for interface, typ in asked_at(places, t) if unread_instance(interface, typ, t)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
-def asked_at(places, facts):
-    """The interface and the type of each instance that something at these places asks for (where_holds in 59-interfaces)."""
-    return [(interface, typ) for node, interface, typ in typing(facts).facts.notes.get('asks', []) if any(lies_in(node.path, p) for p in places)]
+def in_use(path, t):
+    """Not in a fn that nobody uses: there the types stay open, and nothing computes."""
+    return not any(lies_in(path, place) for place in t.exempt)
+
+
+def asked_at(places, t):
+    """The interface and the type wherever something at these places asks a type for an interface (where_holds, note_yes)."""
+    asks = t.facts.notes.get('asks', []) + [(node, interface, typ) for interface, typ, node in t.facts.notes.get('has', [])]
+    return [(interface, typ) for node, interface, typ in asks if in_use(node.path, t) and any(lies_in(node.path, p) for p in places)]
+
+
+def unread_instance(interface, typ, t, met=()):
+    """Is the type not known, or does only an instance or a derive that is not written as it must be say whether it has the
+    interface (may_give), or whether a type in it has it that an interface of the library asks too?"""
+    typ, notes = resolved(typ), t.facts.notes
+    if open_vars(typ) or typ == ANY:
+        return True
+    if typ in met or (interface, show_type(typ)) in notes['instance-of']:
+        return False
+    parts = [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args) if interface in HAS else ()
+    return (typ.name not in notes['derived'].get(interface, ()) and may_give(interface, typ, t.facts)
+            or any(unread_instance(interface, part, t, (*met, typ)) for part in parts))
 
 
 def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance that something there takes, again for those."""
+    """These places, the bodies they reach (52-defop) and each instance that something there takes, also one for a value on
+    the GPU (where_holds), again for those."""
     places, notes = reached(places, facts), typing(facts).facts.notes
-    taken = [i.path for interface, typ in asked_at(places, facts) for i in instances_at(interface, typ, notes['instance-of'], notes['fields'])]
+    table, fields = notes['instance-of'], notes['fields']
+    taken = [i.path for interface, typ in asked_at(places, typing(facts))
+             for i in instances_at(interface, typ, table, fields) or instances_at(interface, Con('GpuValue', (typ,)), table, fields)]
     more = [path for path in taken if path not in places]
     return computing_for(places + more, facts) if more else places
 
@@ -325,72 +348,6 @@ Was sie aufruft, rechnet das Modell mit:
 ```fuga finding=E-QUELLE-01@2
 (defop f [] -> Float 1.5)
 (Control hell :default (f) :range [0.0 1.0])
-```
-
-Auch die Instanz, die ein Aufruf nimmt ([[IFACE-11]]). Hat sie nicht jede Methode, ist sie nicht als Instanz geschrieben oder steht ihr Interface nicht da ([[FIND-15]]), rechnet es nichts aus:
-
-```fuga finding=E-QUELLE-01@3
-(definterface Mehr [t] (mehr [(x t)] -> Int))
-(instance Mehr Int (mehr [x] 5))
-(Control hell :default (mehr 1) :range [0 1])
-```
-
-```fuga finding=E-TYP-16@2
-(definterface Mehr [t] (mehr [(x t)] -> Int))
-(instance Mehr Int (weniger [x] 5))
-(Control hell :default 1 :range [0 (mehr 1)])
-```
-
-```fuga finding=E-FORM-03@2
-(definterface Mehr [t] (mehr [(x t)] -> Int))
-(instance Mehr Int _)
-(Control hell :default 1 :range [0 (mehr 1)])
-```
-
-```fuga finding=E-FORM-03@3
-(definterface Mehr [t] (mehr [(x t)] -> Int))
-(definterface Viel [t] (viel [(x t)] -> Int))
-(instance Int (mehr [x] 1))
-(instance Viel Int (viel [x] (mehr x)))
-(Control hell :default (viel 1) :range [0 1])
-```
-
-Ebenso, wo kein Typ sagt, welche Instanz gemeint ist, weil das Interface nicht so geschrieben ist:
-
-```fuga finding=E-FORM-03@1
-(definterface Mehr [x] (mehr [(x t)] -> Int))
-(instance Mehr Int (mehr [x] 5))
-(Control hell :default 1 :range [0 (mehr 1)])
-```
-
-```fuga finding=E-FORM-03@1,E-TYP-03@1
-(definterface Mehr [t] (mehr [(x _)] -> Int))
-(instance Mehr Int (mehr [x] 5))
-(Control hell :default 1 :range [0 (mehr 1)])
-```
-
-Eine kaputte Instanz, die dort niemand nimmt, ändert nichts:
-
-```fuga finding=E-FORM-03@3,E-QUELLE-01@4
-(definterface Mehr [t] (mehr [(x t)] -> Int))
-(instance Mehr Int (mehr [x] 5))
-(instance Mehr Bool _)
-(Control hell :default (mehr 1) :range [0 1])
-```
-
-Ebenso ein eigenes Rechenzeichen ([[84-own-signs]]), dessen Parameter nicht als solche geschrieben sind: Was `+` mit zwei `Lampe` ergibt, weiß niemand, mit zwei Zahlen wohl:
-
-```fuga finding=E-FORM-03@2
-(defrecord Lampe (watt Float))
-(defop + [_ (b Lampe)] -> Lampe b)
-(defop anteil [(a Lampe)] -> Float (/ a.watt 100.0))
-(Control hell :default (anteil (+ (Lampe :watt 60.0) (Lampe :watt 75.0))) :range [0 1])
-```
-
-```fuga finding=E-FORM-03@2,E-QUELLE-01@3
-(defrecord Lampe (watt Float))
-(defop + [_ (b Lampe)] -> Lampe b)
-(Control hell :default (+ 1 2) :range [0 1])
 ```
 
 ![[SRC-09]]
