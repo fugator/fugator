@@ -717,23 +717,41 @@ with a line `;; === swap k` rehearses, and `run` gives such a block the same val
 What cannot take its place does not end the run. The old version plays on, standard error says `kept` with
 the reason, and the next time a file is saved is the next try:
 
-- The new version has an error: its findings stand behind the reason. So does a file that cannot be read.
+- The new version has an error: its findings stand behind the reason. A file that cannot be read, or that has
+  become empty, is no version either.
 - It has no place for something that the old one holds, such as a counter whose name is gone (SWAP-12,
   SWAP-14). It waits: the line `;; confirm` on standard input takes it and lets go what is lost, and
-  `--confirm` says so beforehand for every version of this run. The agent that changes a program does not
-  decide that for the one who plays it.
-- The engine stops at it, in the swap or in its first tick. It does so where the model does, above all at a
-  raster or a pool on the GPU that a `prev` or a `readback` reads, such as the picture of the tick before
-  in a feedback (box `gpu-state`), and at a `prev` that belongs to no name (NR-60). It also does so at what
-  its list of reasons names, such as an island that a swap takes away and another one brings back (#471).
+  `--confirm` says so beforehand for every version of this run. A line that came before the loss was told is
+  refused. The agent that changes a program does not decide this for the one who plays it.
+- The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
+  (`spec-commit`) does:
+  - at a raster or a pool on the GPU that a `prev` or a `readback` reads, so at every feedback of a picture
+    (box `gpu-state`),
+  - at a `prev` that belongs to no name (NR-60),
+  - at a Control with `:slew` that was moved (NR-99);
 
-The run itself reads and checks a version, between two ticks, and then takes it over: one of 600 lines costs
-about 15 ms, once, so a tick can be late. The versions that were played stay in memory, about 30 KB for each of a program
-of 20 KB. What a swap could still ask for is kept as well, such as the messages of the last second.
+  and at what its list of reasons names, above all at every program that has an island with `:in` or that
+  brings back an island that a swap took away (`fault of the model`, #471).
+- It could read messages that the run has dropped, as no island of the old one could read them any more
+  (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
+  as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very
+  many messages.
+
+The run itself reads and checks a version, between two ticks, and computes its first tick before it takes it.
+One of 600 lines costs about 15 ms, once, and that tick, so the ticks behind it can be late; a version whose
+first tick takes long holds up the old one, also when it is refused then. Each version that was read stays
+in memory, about 30 to 50 KB for one of 20 KB.
+
+The command looks at the files 20 times a second and reads one once it stands still between two looks. A
+program that writes a file in pieces, with a pause between them, had better write another file and give that
+its name: the first piece can be a version by itself, and with `--confirm` it lets go what the whole still
+needs.
 
 `--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
 nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well it does not yet, as
-ADR-0091 refuses a script beside several versions; the recording holds both all the same.
+ADR-0091 refuses a script beside several versions; the recording holds both all the same. While it plays,
+the recording is none of the modules in a folder that was named, but the next time it is one like any other
+`*.fuga`, so it belongs in another folder.
 
 #### What is told
 

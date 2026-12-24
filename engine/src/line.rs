@@ -8,7 +8,7 @@ use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::command::{
     Answer, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Rehearsal, Shown, Told,
@@ -210,7 +210,8 @@ impl Call {
     fn answered(&self, device: Option<Opens>) -> Result<(), String> {
         let (project, watched) = match self.plays {
             true => {
-                let read = Watched::gathered(Path::new(&self.program), &self.others)?;
+                let program = Path::new(&self.program);
+                let read = Watched::gathered(program, &self.others, self.record.as_deref())?;
                 (read.0, Some(read.1))
             }
             false => (self.project()?, None),
@@ -365,7 +366,7 @@ impl Call {
         } else {
             Root::Path(PathBuf::from(&self.program))
         };
-        gathered(root, &self.others, Path::new(""))
+        gathered(root, &self.others, None, Path::new(""))
     }
 }
 
@@ -383,7 +384,7 @@ fn incoming(changes: Sender<Changed>) -> Receiver<Result<String, String>> {
             let line = line.map_err(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
             let is = |other: &str| line.as_ref().is_ok_and(|line| line.trim() == other);
             let goes_on = if is(CONFIRM) {
-                changes.send(Changed::Confirm).is_ok()
+                changes.send(Changed::Confirm(Instant::now())).is_ok()
             } else {
                 is("") || send.send(line).is_ok()
             };

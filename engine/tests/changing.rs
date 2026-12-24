@@ -2,12 +2,12 @@
 //! stated here (AGENTS.md rule 30): what it gives while versions come in is held against the rehearsal
 //! of a block with the same versions (ADR-0076), and that is for the model to judge.
 
-use std::io::{BufRead, BufReader, Write};
+use std::io::{BufRead, BufReader, Read, Write};
 use std::ops::ControlFlow;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::mpsc::channel;
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{Watched, as_recorded};
@@ -37,7 +37,8 @@ struct Stage {
     now: u64,
     ticks: Vec<Tick>,
     came: Vec<(Came, Vec<Finding>)>,
-    refused: Vec<&'static str>,
+    /// What was said to each line, and of how many versions something was told by then.
+    judged: Vec<(usize, Result<(), &'static str>)>,
 }
 
 impl Host for Stage {
@@ -50,7 +51,7 @@ impl Host for Stage {
     }
 
     fn judged(&mut self, _: u64, _: &str, judged: Result<(), &'static str>) {
-        self.refused.extend(judged.err());
+        self.judged.push((self.came.len(), judged));
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -86,9 +87,24 @@ fn played(
     lines: &[(u64, &'static str)],
     ticks: usize,
 ) -> (Stage, Outcome) {
-    let versions = later.iter().rev().map(|&(before, text, confirm)| {
+    // Each is there from the last tick of `show` before on, so that no line comes in between.
+    let later: Vec<Later<'_>> = later
+        .iter()
+        .map(|&(k, text, of)| (2 * k - 1, text, of))
+        .collect();
+    played_from(text, &later, lines, ticks)
+}
+
+/// The same, where each version is there from its tick of `show` on.
+fn played_from(
+    text: &str,
+    later: &[Later<'_>],
+    lines: &[(u64, &'static str)],
+    ticks: usize,
+) -> (Stage, Outcome) {
+    let versions = later.iter().rev().map(|&(from, text, confirm)| {
         let text = text.to_string();
-        (2 * before - 1, New { text, confirm })
+        (from, New { text, confirm })
     });
     let mut stage = Stage {
         versions: versions.collect(),
@@ -225,7 +241,7 @@ fn a_version_that_is_not_taken_changes_nothing() {
             let later = [(k, other, false), (k + 1, text, false)];
             let (stage, outcome) = played(text, &later, &lines, 10);
             assert!(matches!(outcome, Outcome::Values { .. }), "{other}");
-            assert!(stage.refused.is_empty());
+            assert!(stage.judged.iter().all(|(_, judged)| judged.is_ok()));
             assert_eq!(stage.ticks, plain, "{other}");
             let [(first, findings), (second, _)] = &stage.came[..] else {
                 panic!("{other}: {:?}", stage.came);
@@ -268,21 +284,26 @@ fn a_fader_stays_where_it_was_moved_to() {
     let whole =
         "(Control a :default 5)\n(Control b :default 0.5)\n[(float (control a)) (control b)]";
     let (stage, _) = played(text, &[(3, whole, true)], &lines, 12);
-    assert!(matches!(stage.came[0].0, Came::Kept(_)), "{:?}", stage.came);
+    assert_eq!(stage.came[0].0, Came::Kept("type at a port".to_string()));
     assert_eq!(stage.ticks, plain);
 }
 
-/// What comes in with the first tick of a version is for that version.
+/// What comes in with the first tick of a version is for that version, and what comes in while it waits
+/// for that tick is for the one before.
 #[test]
 fn a_line_is_for_the_version_that_plays() {
     let one = "(Control a :default 1)\n(control a)";
     let two = "(Control a :default 1)\n(Control b :default 1)\n(+ (control a) (* 10 (control b)))";
     let lines = [(9, "b 2"), (10, "b 3"), (10, "a 4")];
-    let (stage, _) = played(one, &[(5, two, false)], &lines, 10);
-    assert_eq!(stage.came[0].0, Came::Swapped(5));
-    assert_eq!(stage.refused.len(), 1);
     let (whole, _) = played(two, &[], &lines[1..], 10);
-    assert_eq!(stage.ticks[6..], whole.ticks[6..]);
+    for from in [8, 9] {
+        let (stage, _) = played_from(one, &[(from, two, false)], &lines, 10);
+        assert_eq!(stage.came[0].0, Came::Swapped(5));
+        let judged = stage.judged.iter().map(|(came, of)| (*came, of.is_ok()));
+        let expected = [(0, false), (1, true), (1, true)];
+        assert!(judged.eq(expected), "{:?}", stage.judged);
+        assert_eq!(stage.ticks[6..], whole.ticks[6..]);
+    }
 }
 
 /// Something is written, and taken away again: the run goes on as if nothing had been, whatever was
@@ -320,27 +341,62 @@ fn a_version_reads_no_message_that_was_dropped() {
              \x20 (let [s (+ (prev s 0) (count (port a e{offset})))] (send s -> n)))\n(port b n)"
         )
     };
-    let (near, far) = (klang(" :offset 480"), klang(" :offset 48000"));
+    let (near, far) = (klang(" :offset 4320"), klang(" :offset 48000"));
     let slow = format!(
         "{sends}(defisland b :tick 1 :out [(n Int :init 0)]\n\
          \x20 (let [s (+ (prev s 0) (count (port a e)))] (send s -> n)))\n(port b n)"
     );
     let first = format!("{sends}(count (port a e))");
+    let then = format!("{sends}(* 2 (count (port a e)))");
     for (other, is_taken) in [(&near, true), (&slow, true), (&far, false)] {
-        let later = [(400, other.as_str(), true)];
-        let (stage, outcome) = played(&first, &later, &[], 520);
-        assert!(matches!(outcome, Outcome::Values { .. }));
-        let whole = match is_taken {
-            true => rehearsed(&block(&first, &later), 520),
-            false => rehearsed(&first, 520),
-        };
-        assert_eq!(stage.ticks, whole, "{other}");
-        assert_eq!(
-            matches!(stage.came[0].0, Came::Swapped(_)),
-            is_taken,
-            "{other}"
-        );
+        for k in [400, 419, 421] {
+            // Also where others came between.
+            let between = [(k - 3, then.as_str(), true), (k - 1, first.as_str(), true)];
+            for before in [&between[..0], &between] {
+                let mut later = before.to_vec();
+                later.push((k, other.as_str(), true));
+                let (stage, outcome) = played(&first, &later, &[], 520);
+                assert!(matches!(outcome, Outcome::Values { .. }));
+                let last = &stage.came.last().expect("something is told of it").0;
+                match is_taken {
+                    true => assert_eq!(*last, Came::Swapped(k), "{other}"),
+                    false => {
+                        let reason = "messages that the engine has dropped";
+                        assert_eq!(*last, Came::Kept(reason.to_string()), "{other}");
+                        later.pop();
+                    }
+                }
+                assert_eq!(
+                    stage.ticks,
+                    rehearsed(&block(&first, &later), 520),
+                    "{other}"
+                );
+            }
+        }
     }
+}
+
+/// What a reader read before anything was sent stays what it was at first (SWAP-03), also where a version
+/// without the reader came between.
+#[test]
+fn a_start_value_comes_back_with_its_reader() {
+    let of = |init: u32, body: &str| {
+        format!("(defisland a :tick 60 :out [(n Int :init {init})] 0)\n{body}")
+    };
+    let read = "(+ (port a n) 1)";
+    let [first, other] = [3, 5].map(|init| of(init, read));
+    let without = of(3, "7");
+    let plain = played(&first, &[], &[], 12).0;
+    let (stays, _) = played(&first, &[(2, &without, false), (4, &first, false)], &[], 12);
+    let came = stays.came.iter().map(|(came, _)| came);
+    assert!(came.eq(&[Came::Swapped(2), Came::Swapped(4)]));
+    assert_eq!(stays.ticks[4..], plain.ticks[4..]);
+
+    // Where it is another one now, the version is as little taken as without the one between.
+    let (goes, _) = played(&first, &[(4, &other, false)], &[], 12);
+    let (back, _) = played(&first, &[(2, &without, false), (4, &other, false)], &[], 12);
+    assert!(matches!(goes.came[0].0, Came::Kept(_)), "{:?}", goes.came);
+    assert_eq!(goes.came[0], back.came[1]);
 }
 
 /// STORE-19: what is found only between two versions stands beside the new one.
@@ -377,9 +433,10 @@ fn project(text: &str) -> Project {
     Project::new(file, Vec::new()).unwrap()
 }
 
-/// Of a performance: the versions wait from the beginning, and one more is sent each time one has been
-/// told. Gives everything but the ticks, and after which tick it was told.
-fn performed(text: &str, first: Vec<Changed>, then: Vec<Changed>) -> Vec<(usize, Told)> {
+/// Of a performance: the versions wait from the beginning, and each time something was told of one, the next
+/// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks,
+/// and after which tick it was told.
+fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
     let (send, changes) = channel();
     let (_keep, lines) = channel();
     first.into_iter().for_each(|of| send.send(of).unwrap());
@@ -400,7 +457,10 @@ fn performed(text: &str, first: Vec<Changed>, then: Vec<Changed>) -> Vec<(usize,
             Told::Findings(_) => {}
             _ => {
                 told.push((ticks, of));
-                then.next().map_or(Ok(()), |of| send.send(of)).unwrap();
+                if let Some(next) = then.next() {
+                    let now = || Changed::Confirm(Instant::now());
+                    send.send(next.unwrap_or_else(now)).unwrap();
+                }
             }
         }
         Ok(())
@@ -424,7 +484,7 @@ const DOUBLED: &str = "(let [n (+ (prev n 0) 1)] (* 2 n))";
 #[test]
 fn a_performance_tells_of_a_version() {
     let first = vec![version("(", false), version(DOUBLED, false)];
-    let told = performed(COUNTS, first, vec![version("(prev 1 true)", true)]);
+    let told = performed(COUNTS, first, vec![Some(version("(prev 1 true)", true))]);
     let [(before, swapped), (_, kept)] = &told[..] else {
         panic!("{told:?}");
     };
@@ -451,13 +511,14 @@ fn a_performance_tells_of_a_version() {
 /// has come.
 #[test]
 fn a_loss_can_be_confirmed_later() {
+    let before = Instant::now();
     let is_loss = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason == LOSS);
     let is_refused = |of: &Told| matches!(of, Told::Refused { line, .. } if line == CONFIRM);
     let is_swapped =
         |of: &Told, with: bool| matches!(of, Told::Swapped { confirm, .. } if *confirm == with);
     let of = |then| performed(COUNTS, vec![version("7", false)], then);
 
-    let told = of(vec![Changed::Confirm, Changed::Confirm]);
+    let told = of(vec![None, None]);
     let [(_, loss), (_, swapped), (_, refused)] = &told[..] else {
         panic!("{told:?}");
     };
@@ -466,12 +527,22 @@ fn a_loss_can_be_confirmed_later() {
         "{told:?}"
     );
 
-    let told = of(vec![version(DOUBLED, false), Changed::Confirm]);
+    let told = of(vec![Some(version(DOUBLED, false)), None]);
     let [(_, loss), (_, swapped), (_, refused)] = &told[..] else {
         panic!("{told:?}");
     };
     assert!(
         is_loss(loss) && is_swapped(swapped, false) && is_refused(refused),
+        "{told:?}"
+    );
+
+    // Who said it before the loss was told meant another version.
+    let told = of(vec![Some(Changed::Confirm(before)), None]);
+    let [(_, loss), (_, refused), (_, swapped)] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert!(
+        is_loss(loss) && is_refused(refused) && is_swapped(swapped, true),
         "{told:?}"
     );
 
@@ -489,7 +560,7 @@ fn folder(name: &str) -> PathBuf {
 
 /// A file that is written, also in the place of another one and with a text of the same length, a file
 /// that comes into a folder, and one that goes away: each gives the program once, and a file that is not
-/// of the program, or that is written again as it was, gives nothing.
+/// of the program, or that is written again as it was, gives nothing. So does the recording.
 #[test]
 fn a_change_of_a_file_is_seen() {
     let folder = folder("files");
@@ -502,7 +573,8 @@ fn a_change_of_a_file_is_seen() {
     write("b.fuga", "(module b)\n(defop f [(x Int)] -> Int x)");
     let show = folder.join("show.fuga");
     let others = [folder.clone()];
-    let (first, mut files) = Watched::gathered(&show, &others).unwrap();
+    let record = folder.join("evening.fuga");
+    let (first, mut files) = Watched::gathered(&show, &others, Some(&record)).unwrap();
     assert!(files.can_change());
     // More looks than those that read the files behind a change.
     let mut seen = || (0..100).filter_map(|_| files.look()).collect::<Vec<_>>();
@@ -531,7 +603,17 @@ fn a_change_of_a_file_is_seen() {
 
     write("d.fuga", "(module d)");
     write("show.fuga", "(use c)\n(f 2)");
+    write("evening.fuga", "(module c)");
     assert!(seen().is_empty());
+
+    // Whoever writes a file often empties it first.
+    write("show.fuga", "");
+    let [Err(problem)] = &seen()[..] else {
+        panic!()
+    };
+    assert!(problem.contains("show.fuga"), "{problem}");
+    write("show.fuga", "(use c)\n(f 2)");
+    assert_eq!(seen().len(), 1);
 
     std::fs::remove_file(&show).unwrap();
     let [Err(problem)] = &seen()[..] else {
@@ -541,38 +623,62 @@ fn a_change_of_a_file_is_seen() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// A file that looks another way each time is not read until it stands still.
+#[test]
+fn a_file_is_not_read_while_it_is_written() {
+    let folder = folder("written");
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, "1").unwrap();
+    let (_, mut files) = Watched::gathered(&show, &[], None).unwrap();
+    for k in 1..20 {
+        std::fs::write(&show, format!("(+ 1 {})", "1".repeat(k))).unwrap();
+        assert_eq!(files.look(), None);
+    }
+    let changed = files.look().expect("it stands still").unwrap();
+    assert_eq!(changed.text().trim(), format!("(+ 1 {})", "1".repeat(19)));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// What is no file can be read only once.
 #[cfg(unix)]
 #[test]
 fn a_program_from_a_pipe_does_not_change() {
-    let (_, files) = Watched::gathered("/dev/null".as_ref(), &[]).unwrap();
+    let (_, files) = Watched::gathered("/dev/null".as_ref(), &[], None).unwrap();
     assert!(!files.can_change());
 }
 
 /// The command, which plays until it is dropped.
 struct Playing {
     child: Child,
-    out: std::io::Lines<BufReader<std::process::ChildStdout>>,
+    /// What it says, line by line.
+    out: Receiver<String>,
 }
 
 impl Playing {
     fn begin(args: &[&str]) -> Playing {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fugator"));
-        let command = command.arg("play").args(args).args(["--json"]);
-        let command = command.stdin(Stdio::piped()).stdout(Stdio::piped());
+        let command = command.arg("play").args(args).stdin(Stdio::piped());
+        let command = command.stdout(Stdio::piped()).stderr(Stdio::piped());
         let mut child = command.spawn().unwrap();
-        let out = BufReader::new(child.stdout.take().unwrap()).lines();
+        let (send, out) = channel();
+        // With data everything stands on standard output.
+        let from: Box<dyn Read + Send> = match args.contains(&"--json") {
+            true => Box::new(child.stdout.take().unwrap()),
+            false => Box::new(child.stderr.take().unwrap()),
+        };
+        std::thread::spawn(move || {
+            let mut lines = BufReader::new(from).lines().map_while(Result::ok);
+            lines.try_for_each(|line| send.send(line))
+        });
         Playing { child, out }
     }
 
     /// The next lines, up to one that begins so.
     fn until(&mut self, with: &str) -> Vec<String> {
-        let mut lines = Vec::new();
-        while lines
-            .last()
-            .is_none_or(|line: &String| !line.starts_with(with))
-        {
-            lines.push(self.out.next().expect("it plays on").unwrap());
+        let mut lines: Vec<String> = Vec::new();
+        while lines.last().is_none_or(|line| !line.starts_with(with)) {
+            let next = self.out.recv_timeout(Duration::from_secs(60));
+            lines.push(next.unwrap_or_else(|_| panic!("no {with} behind {lines:?}")));
         }
         lines
     }
@@ -594,7 +700,7 @@ fn the_command_plays_what_is_saved() {
     let [show, record] = ["show.fuga", "recording.fuga"].map(|name| folder.join(name));
     let [show, record] = [&show, &record].map(|path| path.to_str().unwrap());
     std::fs::write(show, COUNTS).unwrap();
-    let mut playing = Playing::begin(&[show, "--record", record]);
+    let mut playing = Playing::begin(&[show, "--json", "--record", record]);
     let mut told = playing.until("{\"tick\": 3,");
     std::fs::write(show, DOUBLED).unwrap();
     told.extend(playing.until("{\"swapped\": "));
@@ -603,6 +709,8 @@ fn the_command_plays_what_is_saved() {
     // Where it could not be recorded, it does not play either.
     std::fs::write(show, "\"\n;; @ 0 k\n\"").unwrap();
     told.extend(playing.until("{\"kept\": "));
+    let kept = told.last().unwrap();
+    assert!(kept.contains("a line ;; @ in it"), "{kept}");
     std::fs::write(show, "7").unwrap();
     told.extend(playing.until("{\"kept\": "));
     let mut lines = playing.child.stdin.take().unwrap();
@@ -628,14 +736,39 @@ fn the_command_plays_what_is_saved() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
-/// With `--confirm` no version waits, and without data the command tells it beside the ticks.
+/// Without data the command tells on standard error what became of a version, and what helps.
+#[test]
+fn the_command_says_what_becomes_of_a_version() {
+    let folder = folder("said");
+    let show = folder.join("show.fuga");
+    let show = show.to_str().unwrap();
+    std::fs::write(show, COUNTS).unwrap();
+    let mut playing = Playing::begin(&[show]);
+    let mut lines = playing.child.stdin.take().unwrap();
+    // Only then it looks at the file.
+    writeln!(lines, "nothing").unwrap();
+    playing.until("refused  nothing: ");
+    std::fs::write(show, "(+ 1 true)").unwrap();
+    playing.until("kept     it has an error");
+    playing.until("finding  ");
+    std::fs::write(show, "7").unwrap();
+    let told = playing.until("kept     ");
+    let kept = told.last().unwrap();
+    assert!(kept.contains(LOSS) && kept.contains(CONFIRM), "{kept}");
+    writeln!(lines, "{CONFIRM}").unwrap();
+    playing.until("swapped  from tick ");
+    drop(playing);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// With `--confirm` no version waits.
 #[test]
 fn the_command_can_confirm_every_loss() {
     let folder = folder("confirm");
     let show = folder.join("show.fuga");
     let show = show.to_str().unwrap();
     std::fs::write(show, COUNTS).unwrap();
-    let mut playing = Playing::begin(&[show, "--confirm"]);
+    let mut playing = Playing::begin(&[show, "--json", "--confirm"]);
     playing.until("{\"tick\": 3,");
     std::fs::write(show, "7").unwrap();
     let told = playing.until("{\"swapped\": ");

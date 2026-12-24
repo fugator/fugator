@@ -261,18 +261,16 @@ impl Session {
     }
 
     /// Drops the messages that no tick to come reads, also none of an island with this clock that a
-    /// swap may bring.
+    /// swap may bring and that looks one tick back.
     fn forget(&mut self, to_come: Option<Clock>) {
         let to_come = to_come.map(|clock| Reads {
             clock,
             samples: false,
-            begun: clock.first_from(self.now()),
+            begun: clock.first_from(self.now()).saturating_sub(1),
         });
         let islands = &self.running;
-        self.post.forget(|| {
-            let islands = islands.iter().map(Running::reads);
-            islands.chain(to_come).collect()
-        });
+        let there = || islands.iter().map(Running::reads).collect();
+        self.post.forget(there, to_come);
     }
 
     /// The host starts anew, before the next tick of `main`: `main` and every island that does not

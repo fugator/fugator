@@ -20,7 +20,8 @@ pub(crate) type Takes<'t> =
     &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &str) -> Result<(), &'static str>;
 
 /// The clock of the slowest island for which the run keeps what it could read if a version to come
-/// brought it. For one that is slower, a swap looks whether something is missing.
+/// brought it, also with an `:offset` of one of its ticks. For any other one, and where there is no room
+/// for that, a swap looks whether something is missing.
 const SLOWEST: Clock = Clock::raster(1);
 
 /// A version that has passed the checker and waits for the next tick of `main`.

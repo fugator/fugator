@@ -43,6 +43,9 @@ const FORGOTTEN: &str = "messages that the engine has dropped";
 /// How many messages a run keeps at most (ADR-0053 sentence 5): those of the ticks that begin at one
 /// time and those that some tick may still read.
 pub(crate) const MOST_LETTERS: usize = 1 << 20;
+/// How many of them it keeps at most only for a version that may come: those that the program sends always
+/// find room.
+const SPARE: usize = MOST_LETTERS / 2;
 
 /// The reason to stop where only the types of the ports, or of what stands under `:init` in the head
 /// of an island, show an error: the model does not see them yet (#356).
@@ -408,16 +411,36 @@ impl Post {
     }
 
     /// Drops what no tick reads again: a message before one that every island has behind it,
-    /// whether it reads it or not. It looks only once there are twice as many as it left, so that
-    /// a run looks at each message a few times.
-    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<Reads>) {
-        if self.held + self.store.len() < self.full {
+    /// whether it reads it or not; one that a version to come may bring counts as far as there is room.
+    /// It looks only once there are twice as many as it left, so that a run looks at each message a few
+    /// times.
+    pub(crate) fn forget(&mut self, islands: impl Fn() -> Vec<Reads>, to_come: Option<Reads>) {
+        if self.held() < self.full {
             return;
         }
-        let islands = islands();
+        let mut islands = islands();
+        let there = islands.len();
+        islands.extend(to_come);
+        self.drop_behind(&islands);
+        let has_room = self.held() <= SPARE;
+        if to_come.is_some() && !has_room {
+            self.drop_behind(&islands[..there]);
+        }
+        self.full = 2 * self.held() + self.letters.len() + 1;
+        if to_come.is_some() && has_room {
+            self.full = self.full.min(SPARE + 1);
+        }
+    }
+
+    /// How many messages it holds, each `Save` among them.
+    fn held(&self) -> usize {
+        self.held + self.store.len()
+    }
+
+    fn drop_behind(&mut self, islands: &[Reads]) {
         let (latest, last) = (self.latest, &mut self.behind);
         let mut behind = |sent: i128, leaves: i128| {
-            let is_behind = is_behind((sent, leaves), &islands, latest);
+            let is_behind = is_behind((sent, leaves), islands, latest);
             if is_behind {
                 let (s, l) = last.unwrap_or((sent, leaves));
                 *last = Some((sent.max(s), leaves.max(l)));
@@ -431,7 +454,6 @@ impl Post {
         }
         self.store.forget(behind);
         self.held = self.letters.iter().map(VecDeque::len).sum();
-        self.full = 2 * (self.held + self.store.len()) + self.letters.len() + 1;
     }
 }
 
@@ -755,4 +777,43 @@ impl Turn<'_> {
             _ => Ok(()),
         }
     }
+}
+
+/// What is kept for a version to come takes no room from what the program sends: it sends far more than there
+/// is room for, and still an island to come finds what was sent last.
+#[test]
+fn a_message_for_a_version_to_come_takes_no_room() {
+    let mut post = Post {
+        letters: vec![VecDeque::new(); 2],
+        starts: HashMap::new(),
+        store: Store::default(),
+        gone: Gone::default(),
+        latest: 0,
+        behind: None,
+        held: 0,
+        full: 0,
+    };
+    let reads = |clock: Clock, begun: u64| Reads {
+        clock,
+        samples: false,
+        begun,
+    };
+    let to_come = Clock::raster(1);
+    for k in 0..50 {
+        let (now, then) = (Clock::DISPLAY.begins(k), Clock::DISPLAY.begins(k + 1));
+        for _ in 0..MOST_LETTERS / 32 {
+            for output in 0..2 {
+                let sent = post.send(output, now, then, &Value::Int(k as i32));
+                assert_eq!(sent, Ok(()), "in tick {k}");
+            }
+        }
+        let there = || vec![reads(Clock::DISPLAY, k + 1)];
+        post.forget(there, Some(reads(to_come, 0)));
+        for letters in &post.letters {
+            assert_eq!(letters.back().map(|of| of.sent), Some(now));
+        }
+    }
+    // And what it dropped it knows.
+    let behind = post.behind.expect("it dropped some");
+    assert!(!is_behind(behind, &[reads(to_come, 0)], 0));
 }

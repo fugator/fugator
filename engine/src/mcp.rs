@@ -144,7 +144,7 @@ fn schema(name: &str) -> Json {
         ]),
         "record" => text(
             "A new file *.fuga in that folder, for the program and what came in: run computes it \
-             again.",
+             again. In a folder that others names, a later call takes it for a module.",
         ),
         _ => list("string", "The lines, in their order."),
     }
@@ -321,10 +321,12 @@ impl Server {
             paths.collect::<Result<Vec<PathBuf>, String>>()
         };
         // A link in a folder can lead out of it.
-        let others = inside(files_of(&inside(others.collect())?)?)?;
+        let record = self.performing.as_ref().and_then(Performing::record);
+        let others = inside(files_of(&inside(others.collect())?, record)?)?;
         gathered(
             root,
             &others,
+            record,
             self.folder.as_deref().unwrap_or(Path::new("")),
         )
     }

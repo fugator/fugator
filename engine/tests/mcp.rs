@@ -197,7 +197,9 @@ fn a_program_plays_beside_the_server() {
 fn a_program_changes_while_it_plays() {
     let folder = folder("changes");
     let mut server = Server::default().within(&folder.join("show")).unwrap();
-    let version = |program: &str| Json::object([("program", text(program))]);
+    // The recording lies in that folder, too, and is none of its modules.
+    let version =
+        |program: &str| Json::object([("program", text(program)), ("others", list(&["."]))]);
     let one = "(let [n (+ (prev n 0) 1)] n)";
     let two = "(let [n (+ (prev n 0) 1)] (* 1000 n))";
     assert!(problem(&mut server, "swap", version(two)).contains("no program plays"));

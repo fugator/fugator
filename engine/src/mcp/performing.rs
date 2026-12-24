@@ -1,6 +1,7 @@
 //! The program that plays beside the server, in a thread of its own.
 
 use std::cell::Cell;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
@@ -75,7 +76,8 @@ impl Drop for Ending {
 pub(super) struct Performing {
     lines: Sender<Result<String, String>>,
     changes: Sender<Changed>,
-    is_recorded: bool,
+    /// Where the recording goes.
+    record: Option<PathBuf>,
     shared: Arc<Shared>,
     thread: Option<JoinHandle<()>>,
 }
@@ -89,7 +91,7 @@ impl Performing {
     ) -> Performing {
         let (send, lines) = channel();
         let (changes, changed) = channel();
-        let is_recorded = record.is_some();
+        let recorded = record.as_ref().map(|record| record.to().to_path_buf());
         let shared = Arc::new(Shared::default());
         let ending = Ending(Arc::clone(&shared));
         let thread = std::thread::spawn(move || {
@@ -140,10 +142,15 @@ impl Performing {
         Performing {
             lines: send,
             changes,
-            is_recorded,
+            record: recorded,
             shared,
             thread: Some(thread),
         }
+    }
+
+    /// The file into which the program is recorded.
+    pub(super) fn record(&self) -> Option<&Path> {
+        self.record.as_deref()
     }
 
     pub(super) fn goes_on(&self) -> bool {
@@ -172,7 +179,7 @@ impl Performing {
 
     /// What became of another version of the program.
     pub(super) fn swapped(&self, project: Project, confirm: bool) -> Result<Given, String> {
-        if self.is_recorded {
+        if self.record.is_some() {
             as_recorded(&project)?;
         }
         let project = Ok(project);

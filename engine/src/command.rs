@@ -193,8 +193,9 @@ pub enum Changed {
         /// Whether what the program holds may get lost.
         confirm: bool,
     },
-    /// The last version, which was not taken because something would get lost, is to come all the same.
-    Confirm,
+    /// The last version, which was not taken because something would get lost, is to come all the same. Who
+    /// says so says it at this time, and it holds only for a version that this was told of before.
+    Confirm(Instant),
 }
 
 /// What there is to tell of a performance, in the order it happens.
@@ -302,8 +303,8 @@ struct Stage<'s, 'k, 'h> {
     ticks: usize,
     /// The version that is on its way, and whether a loss is confirmed.
     coming: Option<(Project, bool)>,
-    /// The one that was not taken because of a loss.
-    losing: Option<Project>,
+    /// The one that was not taken because of a loss, and when that was told.
+    losing: Option<(Project, Instant)>,
     failed: Option<String>,
 }
 
@@ -402,12 +403,12 @@ impl Host for Stage<'_, '_, '_> {
                     self.losing = None;
                     next = Some((project, confirm));
                 }
-                Changed::Confirm => match self.losing.take() {
-                    Some(project) => next = Some((Ok(project), true)),
+                Changed::Confirm(at) => match self.losing.take_if(|(_, told)| *told <= at) {
+                    Some((project, _)) => next = Some((Ok(project), true)),
                     None => {
                         let _ = self.tell(Told::Refused {
                             line: CONFIRM.to_string(),
-                            reason: "no version waits for it".to_string(),
+                            reason: "no version waited for it".to_string(),
                         });
                     }
                 },
@@ -444,7 +445,7 @@ impl Host for Stage<'_, '_, '_> {
                 return;
             }
             Change::Loses => {
-                self.losing = Some(project);
+                self.losing = Some((project, Instant::now()));
                 LOSS
             }
             Change::Wrong => "it has an error",
