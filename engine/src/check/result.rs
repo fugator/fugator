@@ -18,7 +18,7 @@ use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
 use crate::part::FAULT;
-use crate::port::{Element, Owner, TYPE_AT_A_PORT};
+use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Role, Scoped};
 
@@ -171,6 +171,7 @@ impl Checker<'_, '_> {
         self.over_a_seq(&following);
         self.on_the_gpu(&following);
         self.over_rasters();
+        self.without_a_binder();
         self.what_stands();
     }
 
@@ -310,7 +311,8 @@ impl Checker<'_, '_> {
             true => self.variables_written(),
             false => HashMap::new(),
         };
-        let element = |of: &Option<Declared>| of.as_ref().map_or(Element::Other, Element::of);
+        let types = &self.scoped.types;
+        let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {
             findings: self.findings(),
             unstated: self.unstated,

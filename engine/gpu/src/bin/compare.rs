@@ -24,7 +24,7 @@ const LACKING: [(&str, &str); 1] = [("GPU body without a kernel", "#517")];
 
 /// Two reasons at one place, on the CPU and with the GPU: at a `sum` over nothing, where no one knows
 /// whether it is `0` or `0.0` (#361), a kernel says what it says of a number that is not finite.
-const ALIKE: (&str, &str) = ("raster-signatures", "non-finite");
+const ALIKE: (&str, &str) = ("signatures", "non-finite");
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();

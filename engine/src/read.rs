@@ -636,28 +636,12 @@ impl<'a> Tree<'a> {
 pub enum Failure {
     /// The text cannot be read, for the first time in this line: `E-READ-01`.
     Error {
-        /// The line of the error.
+        /// The line of the character at which the reading finds the error (READ-24), or of the innermost bracket
+        /// or the string that is still open at the end of the text (READ-25).
         line: u32,
     },
-    /// The text cannot be read, and the first error the reading meets touches two lines, between
-    /// which no rule chooses: a bracket closed by another kind in a later line (READ-04), brackets
-    /// of several lines that never close, a string that begins in one line and never ends
-    /// (READ-05), a backslash at the end of the text in a string that began in an earlier line
-    /// (READ-10). Where only one line is touched, the error is `Error` in that line.
-    Unplaced,
     /// The text has more lines than the engine counts (ADR-0053 sentence 5, "Grenzen als Zähler").
     Lines,
-}
-
-impl Failure {
-    /// The error in this line, or `Unplaced` where the error touches another line too.
-    fn placed(line: u32, other: u32) -> Failure {
-        if line == other {
-            Failure::Error { line }
-        } else {
-            Failure::Unplaced
-        }
-    }
 }
 
 /// Whether a character is white space: the four that separate leaves (READ-16) and the 25 others
@@ -730,8 +714,8 @@ impl Cursor<'_> {
         Ok(())
     }
 
-    /// Goes over a string that begins here (READ-05, READ-10). One that is never closed is an error
-    /// where it begins and at the end of the text: in one line only if both are in it.
+    /// Goes over a string that begins here (READ-05, READ-10). One that is never closed is an error where it
+    /// begins (READ-25), also where a backslash is the last character.
     fn string(&mut self) -> Result<(), Failure> {
         let begun = self.line;
         self.step('"');
@@ -752,7 +736,7 @@ impl Cursor<'_> {
                 _ => self.pass(c)?,
             }
         }
-        Err(Failure::placed(begun, self.line))
+        Err(Failure::Error { line: begun })
     }
 
     /// Goes over a leaf that is no string: up to white space, a bracket, a quote or a comment.
@@ -820,9 +804,7 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
                     cursor.step(c);
                     node.written = &text[node.from..cursor.at];
                 }
-                // A bracket of another kind: the error touches its line and this one.
-                Some(node) => return Err(Failure::placed(node.line, cursor.line)),
-                None => return Err(cursor.error()),
+                _ => return Err(cursor.error()),
             }
         } else {
             let (from, line) = (cursor.at, cursor.line);
@@ -834,13 +816,11 @@ fn walk<'a>(cursor: &mut Cursor<'a>) -> Result<Tree<'a>, Failure> {
             tree.add(&open, line, from, Item::Leaf(&text[from..cursor.at]));
         }
     }
-    // Brackets that never close: the error touches the line of each.
-    if let Some(&k) = open.last() {
-        let line = tree.nodes[k].line;
-        if open.iter().all(|&o| tree.nodes[o].line == line) {
-            return Err(Failure::Error { line });
-        }
-        return Err(Failure::Unplaced);
+    // READ-25: of brackets that never close, the innermost.
+    match open.last() {
+        Some(&k) => Err(Failure::Error {
+            line: tree.nodes[k].line,
+        }),
+        None => Ok(tree),
     }
-    Ok(tree)
 }

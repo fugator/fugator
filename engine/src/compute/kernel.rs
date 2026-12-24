@@ -17,6 +17,7 @@
 //! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
 //! the program, although the CPU alone would not have computed it.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -865,15 +866,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         (self.owner(body, name), name)
     }
 
-    /// The cell of a name outside the delegate, and the lane in it, where a value is held.
-    fn cell(&self, body: usize, used: usize) -> Option<(&'w Data, usize)> {
+    /// The names of the fields that stand behind the name where it is used.
+    pub(super) fn fields_of(&self, used: usize) -> impl Iterator<Item = &'t str> + use<'t> {
+        let path = self.leaf(self.walk.scoped.uses[used].node);
+        path.split('.').skip(1)
+    }
+
+    /// What the cell of a name outside the delegate holds, or the fields behind it that stand there, and
+    /// the lane in it, where a value is held.
+    fn cell(&self, body: usize, used: usize) -> Option<(Cow<'w, Data>, usize)> {
         let (Around::Outside(instance, lane), name) = self.cell_owner(body, used) else {
             return None;
         };
         let cell = self.walk.cells.values.get(&(instance, name))?;
         // An element of a `for-each` that is new has no lane there yet.
         let held = cell.active.get(lane) == Some(&true);
-        held.then_some((&cell.data, lane))
+        held.then(|| (cell.data.behind(self.fields_of(used)), lane))
     }
 
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
@@ -1103,16 +1111,16 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 Target::Name(used) => match self.cell_owner(body, used) {
                     (Around::Body(owner), name) => {
                         let start = self.given((body, *start));
-                        self.looks_back((owner, name), &start)?
+                        self.looks_back((owner, name), Some(used), &start)?
                     }
                     _ => match self.cell(body, used) {
-                        Some((data, lane)) => self.held_outside(data, lane, self.type_of(node))?,
+                        Some((data, lane)) => self.held_outside(&data, lane, self.type_of(node))?,
                         None => self.given((body, *start)),
                     },
                 },
                 Target::Expression(of) | Target::Unsaid(of) => {
                     let [of, start] = [of, *start].map(|k| self.given((body, k)));
-                    let last = self.looks_back(at, &start)?;
+                    let last = self.looks_back(at, None, &start)?;
                     self.with(last, of.step)?
                 }
             },

@@ -477,3 +477,22 @@ fn a_tick_has_a_limit_of_lanes() {
     };
     assert_eq!(reason, "more instances than the engine counts");
 }
+
+/// COLL-61, LET-15: what is no collection is none either where no element has a name, and ADR-0053 sentence 5:
+/// the engine does not abort there.
+#[test]
+fn what_is_no_collection_has_no_elements() {
+    for of in ["1", "true", "1.5", "(abs 1)", "(fn [x] x)"] {
+        for text in [
+            format!("(for-each [_ {of}] 1)"),
+            format!("(let [a {of}] (for-each [_ a] 1))"),
+            format!("(for-each [x [1 2] _ {of}] x)"),
+        ] {
+            let outcome = answer(&text, 1);
+            assert!(
+                !matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+    }
+}

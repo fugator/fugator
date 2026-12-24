@@ -230,7 +230,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 for site in self.sites_in(node) {
                     let is_inside = site.through.is_some_and(|branch| branch > node);
                     let cells = match self.out.roles[site.node] {
-                        Role::Bare { .. } => 0,
                         Role::Call { defop, .. } if !self.out.defops[defop].stateful => {
                             usize::from(self.out.defops[defop].reads && is_inside)
                         }

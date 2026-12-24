@@ -3,7 +3,7 @@
 
 use std::collections::HashSet;
 
-use super::{Context, Frame, Role, Step, Walk};
+use super::{Context, Frame, Hole, Role, Step, Walk};
 use crate::leaf::{self, Kind};
 use crate::module;
 use crate::part;
@@ -148,7 +148,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     }
                     Role::Hole {
                         args: parts.to_vec(),
-                        is_a_defop: false,
+                        of: Hole::Anything,
                     }
                 }
             };

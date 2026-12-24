@@ -43,7 +43,9 @@ impl Checker<'_, '_> {
                 }
             }
             Some(Name::List | Name::Pool) => Equality::OfTheLibrary,
-            Some(Name::Unit | Name::Events | Name::Retained) => Equality::Lacks,
+            Some(Name::Unit | Name::Events | Name::Retained | Name::Size(_) | Name::Place(_)) => {
+                Equality::Lacks
+            }
             _ => Equality::Has,
         };
         match has {

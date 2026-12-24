@@ -768,10 +768,7 @@ impl Data {
                 Data::record(names, fields.collect(), lanes)
             }
             Value::Vector(components) => {
-                let of = Vector {
-                    of_int: matches!(components[0], Value::Int(_)),
-                    count: components.len(),
-                };
+                let of = Vector::of_these(components);
                 let components = components.iter().map(|of| Data::of(of, lanes, types));
                 Data::record(&of.names(), components.collect(), lanes)
             }
@@ -797,15 +794,6 @@ impl Data {
             Value::Size(_) | Value::Raster { .. } => {
                 unreachable!("the engine stops at a raster in a message")
             }
-        }
-    }
-
-    /// Whether these are values of the record or the enum with these names.
-    pub(crate) fn is_of(&self, names: &Rc<Names>) -> bool {
-        match self {
-            Data::Record(of) => Rc::ptr_eq(&of.names, names),
-            Data::Case(of) => Rc::ptr_eq(&of.names, names),
-            _ => false,
         }
     }
 
@@ -1406,6 +1394,13 @@ impl Column {
     /// How much the value in one lane is once it is written out.
     pub(crate) fn size(&self, lane: usize) -> usize {
         self.data.sizes()[lane]
+    }
+
+    /// How much its values are, written out in each lane that computes.
+    pub(crate) fn written(&self) -> usize {
+        let sizes = self.data.sizes().into_iter().zip(&self.active);
+        let sizes = sizes.filter(|(_, active)| **active);
+        sizes.fold(0, |all, (size, _)| all.saturating_add(size))
     }
 
     /// The value in one lane.

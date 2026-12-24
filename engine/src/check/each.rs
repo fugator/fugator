@@ -383,6 +383,25 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// What gives a `for-each` its elements is a collection (COLL-61). At a `_`, which binds nothing, the model
+    /// does not look and fails in the tick.
+    pub(super) fn without_a_binder(&mut self) {
+        let all = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::ForEach { pairs, .. } => Some(pairs),
+            _ => None,
+        });
+        let unbound = all
+            .flatten()
+            .filter(|(name, _)| !self.bound.contains_key(name));
+        let kinds: Vec<Option<Name>> = unbound
+            .map(|&(_, k)| self.types.name(self.typ(k)))
+            .collect();
+        let is_one = |of: &Name| matches!(of, Name::Any | Name::List | Name::Pool | Name::Events);
+        if !kinds.iter().flatten().all(is_one) {
+            self.leave_open(FAULT);
+        }
+    }
+
     /// The hints on what stands from tick to tick and what does not: a `:key` where the elements have no state and
     /// nothing stands for them (COLL-56), and what is not small and runs in every tick (INCR-28).
     pub(super) fn what_stands(&mut self) {

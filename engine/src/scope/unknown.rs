@@ -8,7 +8,7 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::{Context, Role, Step, Walk, rates};
+use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
 use crate::part;
 use crate::read::Tree;
@@ -68,7 +68,7 @@ impl Walk<'_, '_> {
         self.open(reason);
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
-            is_a_defop: false,
+            of: Hole::Anything,
         };
         self.out.order.push(node);
     }

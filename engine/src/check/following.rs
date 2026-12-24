@@ -813,19 +813,19 @@ struct Ways<'w> {
     longer: HashMap<&'w [usize], Vec<&'w [usize]>>,
 }
 
-/// Whether something in the program makes a `Seq` (COLL-10, COLL-12).
-pub(super) fn makes_a_seq(scoped: &Scoped) -> bool {
-    let is_one = |role: &Role| match role {
-        Role::Operation { of, .. }
-        | Role::Miscalled {
+/// Whether something in the program makes a `Seq` (COLL-10, COLL-12). A `range` of which nobody can tell the
+/// arguments from the options (DEFOP-34) does not.
+pub(super) fn makes_a_seq(tree: &Tree, scoped: &Scoped) -> bool {
+    let makes_one = |of: &Operation| matches!(of, Operation::Range | Operation::Bounded);
+    let is_one = |(id, role): (usize, &Role)| match role {
+        Role::Operation { of, .. } => makes_one(of),
+        Role::Miscalled {
             gives: Given::Of(of),
             ..
-        } => {
-            matches!(of, Operation::Range | Operation::Bounded)
-        }
+        } => makes_one(of) && tree.options_apart(&tree.children(id)[1..]).is_some(),
         _ => false,
     };
-    scoped.roles.iter().any(is_one)
+    scoped.roles.iter().enumerate().any(is_one)
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -852,7 +852,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// E-SAMMLUNG-08 at an `append` to a `Seq` (COLL-65), E-SAMMLUNG-06 at a `:key` over one (COLL-13).
     pub(super) fn over_a_seq(&mut self, following: &OnceCell<Following<'t, 'a>>) {
         let (tree, scoped) = (self.tree, self.scoped);
-        if !makes_a_seq(scoped) {
+        if !makes_a_seq(tree, scoped) {
             return;
         }
         // The collection, the line where it stands, and the finding there.
