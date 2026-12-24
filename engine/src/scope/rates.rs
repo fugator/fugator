@@ -543,13 +543,17 @@ impl<'x, 'a> Program<'x, 'a> {
 /// Whether a call with this head has a rate that no name in it shows: what it reads may be another value in
 /// every tick (INCR-13), a port (INCR-36) or a `Stored` (INCR-37).
 pub(super) fn has_its_own_rate(head: Option<&str>) -> bool {
-    head.is_some_and(|head| RATED.contains(&head) || matches!(head, "port" | "stored"))
+    is_rated(head) || matches!(head, Some("port" | "stored"))
+}
+
+/// Whether this word gives another value in every tick by itself (INCR-13).
+pub(super) fn is_rated(word: Option<&str>) -> bool {
+    word.is_some_and(|word| RATED.contains(&word))
 }
 
 /// Whether the value here is another in every tick (INCR-13), where these brackets count as calls.
 fn ticks(small: &Small<'_, '_>, misread: &[usize], node: usize) -> bool {
     let tree = small.tree;
-    let is_rated = |word: Option<&str>| word.is_some_and(|word| RATED.contains(&word));
     match &small.out.roles[node] {
         Role::Moment(Moment::Now) => true,
         Role::Make(_) | Role::Miscalled { .. } => is_rated(tree.head(node)),

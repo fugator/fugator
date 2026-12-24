@@ -29,12 +29,7 @@ fn on_the_cpu(value: Value) -> Value {
             places,
             on_the_gpu: false,
         },
-        Value::Raster { size, texels } if size.is_empty() => match texels {
-            fugator::Texels::Int(of) => Value::Int(of[0]),
-            fugator::Texels::Float(of) => Value::Float(of[0]),
-            fugator::Texels::Bool(of) => Value::Bool(of[0]),
-            fugator::Texels::Others(of) => of[0].clone(),
-        },
+        Value::Raster { size, texels } if size.is_empty() => texels.value(0),
         other => other,
     }
 }

@@ -115,6 +115,21 @@ impl Checker<'_, '_> {
         self.by_raster(ByRaster::New(texel), size, node)
     }
 
+    /// `paper-grain`: a picture in colour, how strong the grain is, and how fine (MATH-49).
+    pub(super) fn grain(&mut self, picture: usize, strength: usize, scale: Option<usize>) -> Type {
+        let of = self.type_of_a_picture();
+        self.expect(of, self.typ(picture), picture, MISFIT);
+        for number in [strength].into_iter().chain(scale) {
+            self.expect(FLOAT, self.typ(number), number, MISFIT);
+        }
+        of
+    }
+
+    pub(super) fn type_of_a_picture(&mut self) -> Type {
+        let colour = self.types.atom(Name::Vector(Vector::COLOR));
+        self.types.raster(Dimensions::Two, colour)
+    }
+
     /// The size of a `generate` says which place its delegate gets (RASTER-82).
     pub(super) fn sized(&mut self, id: usize, size: usize) {
         let place = self.by_raster(ByRaster::Place, size, id);
@@ -178,17 +193,23 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        let makes = self.types.has_sides(self.typ(value))
+        let makes_one = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
-                    Role::Generate { .. } | Role::Fill { .. }
+                    Role::Generate { .. }
+                        | Role::Fill { .. }
+                        | Role::Grain { .. }
+                        | Role::Miscalled {
+                            gives: Given::Picture,
+                            ..
+                        }
                 ));
-        // The model reports at a chain what it does not at the calls that the chain stands for (DEFOP-31).
-        if makes && self.tree.is_a_chain(value) {
+        // The model takes a chain for something else than the call that it stands for (DEFOP-31).
+        if makes_one && self.tree.is_a_chain(value) {
             self.unstated.get_or_insert(FAULT);
         }
-        makes
+        makes_one
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).

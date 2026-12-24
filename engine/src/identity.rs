@@ -136,6 +136,12 @@ impl Hash {
         self.0 = pcg(self.0 ^ word);
     }
 
+    /// This one with a `Float` behind it.
+    pub(crate) fn and_float(mut self, x: f32) -> Hash {
+        self.word(word_of(x));
+        self
+    }
+
     pub(crate) fn text(&mut self, text: &str) {
         words_of_text(text, &mut |word| self.word(word));
     }
@@ -171,11 +177,19 @@ fn words_of_text(text: &str, word: &mut dyn FnMut(u32)) {
     }
 }
 
-/// The words of an argument, of one of the types of RAND-05. 0.0 and -0.0 are equal and mix alike.
+/// The word of a `Float`: 0.0 and -0.0 are equal and mix alike.
+fn word_of(x: f32) -> u32 {
+    match x == 0.0 {
+        true => 0,
+        false => x.to_bits(),
+    }
+}
+
+/// The words of an argument, of one of the types of RAND-05.
 pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
     match value {
         Value::Int(x) => word(*x as u32),
-        Value::Float(x) => word(if *x == 0.0 { 0 } else { x.to_bits() }),
+        Value::Float(x) => word(word_of(*x)),
         Value::Bool(x) => word((*x).into()),
         Value::String(text) | Value::Keyword(text) => words_of_text(text, word),
         Value::ShowTime(units) => {
