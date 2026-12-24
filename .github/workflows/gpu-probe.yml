@@ -23,7 +23,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/checkout@v7
         with:
-          ref: 2fe8fbd4a6f130684f5befa9f7b8ab0896ac6bb5
+          ref: bd2f566abdcdba05683364d28ed969648c68c888
           path: branch
       - uses: actions/setup-python@v7
         with:
@@ -37,5 +37,5 @@ jobs:
           bad=0
           c=../target/gpu/release/compare.exe
           case ${{ matrix.what }} in loops) g=gen32;; pools) g=gen31;; ticks) g=gen50;; esac
-          for seed in 61 62 63 64; do python ../../../probe/hunt.py $c ../../../probe/$g.py $seed 500 || bad=1; done
+          for seed in 71 72 73 74; do python ../../../probe/hunt.py $c ../../../probe/$g.py $seed 500 || bad=1; done
           exit $bad
