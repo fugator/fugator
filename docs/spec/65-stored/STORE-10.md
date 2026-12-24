@@ -28,7 +28,7 @@ Aus P2 ([[ADR-0074]], Satz N10). Dateien kennt das Modell nicht ([[65-stored]]);
 ```python
 def no_file(node):
     file = option(read_parts(node, 1)[1], ':file')
-    return None if file is None or is_string(file) else f'hinter :file steht {text_of(file)}, kein String-Literal'
+    return None if file is None or is_string(file) or with_hole(file) else f'hinter :file steht {text_of(file)}, kein String-Literal'
 
 
 STORED_FAULTS.append(no_file)

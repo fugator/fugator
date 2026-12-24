@@ -43,7 +43,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
-Kein `:device` und `:device :default` sind dasselbe. An einen DMX-Kanal hängt man nichts, was gefährlich ist, wenn es stehen bleibt, etwa Nebel: Er hält seinen letzten Wert ([[DEVICE-63]]), bis es `:fallback` gibt.
+Kein `:device` und `:device :default` sind dasselbe. Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
 
 Was eine Angabe wie `:baud` tut, tut der Host; das Modell liest ihren Wert nicht. Drei Typen, die ein Gerät liefert, schreibt das Modell mit Namen, die kein Programm schreiben kann: das Bild einer Kamera, denn einen Rastertyp an einem Port kennt es noch nicht (Kasten `island-rasters` in [[67-rasters]]), und den Ton an `audio`, weil sein Typ vom Takt des Lesers abhängt ([[DEVICE-20]]).
 
@@ -116,7 +116,7 @@ MORE_DEVICES = {
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
     'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
-    'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count'), takes=lamps),
+    'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count', ':fallback'), takes=lamps),
     'OscOut': Kind((':address', ':port'), (':address', ':port'), (':address', ':port'), takes=takes('messages')),
     'MidiOut': Kind((':device', ':channel'), (':device',), (':device', ':channel'), {':channel': '1'}, takes=takes('messages')),
 }
@@ -125,10 +125,10 @@ for name in MORE_DEVICES:
     SCANNERS[name] = scan_device
 ```
 
-Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
+Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht, auch an einem `Output`. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
 
 ```python
-FALLBACK = (':fallback', ':guard', ':arm')     # what another package brings
+ELSEWHERE = (':fallback', ':guard', ':arm')     # at a device or in one of its entries, what another package brings
 
 
 def option_faults(tree):
@@ -156,11 +156,12 @@ def device_stops(facts):
         what = f'{given_name(tree)} in Zeile {tree.line}'
         vector = option(pairs, kind.entries)
         inside_ = [item for item in getattr(vector, 'items', ()) if is_call(item)]
-        if any(key.text in FALLBACK for key, value in pairs) or any(is_keyword(i) and i.text in FALLBACK for item in inside_ for i in item.items):
+        if any(key.text in ELSEWHERE for key, value in pairs) or any(
+                is_keyword(i) and i.text in ELSEWHERE and i.text not in kind.words for item in inside_ for i in item.items):
             leave_open(facts, 'fallback', what)
         elif kind.entries and vector is None:
             leave_open(facts, 'device-entries', what)
-        elif kind.entries and own_entries(tree) is None:
+        elif kind.entries and own_entries(tree) is None and not with_hole(vector):
             facts.malformed.append((vector.line, f'ein Eintrag unter {kind.entries} von {what} ist nicht als (name Typ angaben…) geschrieben'))
         for word in option_faults(tree):
             leave_open(facts, 'signatures', f'{word} an {what}')
@@ -205,6 +206,11 @@ AFTER.append(device_stops)
 ```
 
 ```fuga clean open=signatures
+(Venue Foyer (Output wand :display 1 :fallback [:last-frame 2.0 :black] :fallback [:black]))
+1
+```
+
+```fuga clean open=signatures
 (DmxOut licht :universe 1 :in [(front Float :at "eins")])
 (ok? licht)
 ```
@@ -225,10 +231,15 @@ AFTER.append(device_stops)
 ```
 
 > [!missing] fallback
-> `:fallback`, `:guard` und `:arm` an einem Gerät oder an einem Eintrag (`ne-abschluss.md` 6.3, G7): was ein Ausgang zeigt, wenn ein Programm nichts mehr ausgibt, und was ein Gerät sichert, das gefährlich werden kann. Das bringt das Paket „Löcher und Fehler“ ([[ADR-0124]], P17 und W8); das Modell hält dort an.
+> `:guard` und `:arm` an einem Gerät oder an einem Eintrag (`ne-abschluss.md` 6.3, G7), was ein Gerät sichert, das gefährlich werden kann, und `:fallback` an einem Gerät, das keine Lampe und kein Bild ist, oder am `DmxOut` selbst statt an einem Eintrag. Wo `:fallback` steht und was es tut, sagen [[FALLBACK-01]] und die Regeln danach; an anderen Geräten sagt es noch kein Satz, und das Modell hält dort an.
 
 ```fuga clean open=fallback
-(DmxOut nebel :universe 1 :in [(stoss Float :at 1 :fallback 0.0)])
+(DmxOut nebel :universe 1 :in [(stoss Float :at 1 :guard 2.0)])
+(output nebel.stoss 0.5)
+```
+
+```fuga clean open=fallback
+(DmxOut nebel :universe 1 :fallback [:hold 2.0 (value 0.0)] :in [(stoss Float :at 1)])
 (output nebel.stoss 0.5)
 ```
 
@@ -238,7 +249,7 @@ AFTER.append(device_stops)
 ```
 
 > [!missing] device-entries
-> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). Was eine Baustelle im Lauf tut, bringt das Paket „Löcher und Fehler“; bis dahin hält das Modell an.
+> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). [[ADR-0125]] sagt nur, was ein Loch in einem Ausdruck tut ([[88-failure]]); welchen Typ ein Eintrag hat, den die Deklaration noch nicht nennt, sagt kein Satz, und das Modell hält an.
 
 ```fuga clean open=device-entries
 (OscIn sensor :port 9000)
@@ -746,3 +757,65 @@ def sound_where(node, t):
 ![[DEVICE-94]]
 
 ![[DEVICE-75]]
+
+### Wenn nichts Neues mehr kommt
+
+Was ein Ausgang zeigt, wenn nichts Neues mehr kommt, sagt `:fallback` mit einer Kette aus Schritten. Welcher Schritt gilt, rechnet das Modell aus der Kette, den Sekunden seit dem letzten Bild oder Wert und dem Modus; das Blenden ist Sache des Hosts.
+
+```python
+STEPS = {'Output': ((':last-frame', ':black'), 'still'), 'DmxOut': ((':hold',), 'value')}
+
+
+def chain_of(written, kind):
+    """The steps of a chain behind :fallback, each with its seconds, None for one without an end (FALLBACK-02,
+    FALLBACK-03); None where it is not written so (FALLBACK-12)."""
+    words, form = STEPS[kind]
+    out = []
+    for item in written.items if isinstance(written, Seq) and written.open == '[' else ():
+        if is_number(item) and out and out[-1][1] is None and number_of(item) > 0:
+            out[-1] = out[-1][0], number_of(item)
+        elif item.text in words if is_keyword(item) else is_form(item, form) and len(item.items) == 2 and (form == 'value' or is_string(item.items[1])):
+            out.append((item, None))
+        else:
+            return None
+    return out or None
+
+
+@scanner('DmxOut')
+def scan_lamps(node, scope, owner, facts):
+    """The declaration as any device; the values in the chains of its entries are expressions."""
+    scan_device(node, scope, owner, facts)
+    if node in facts.notes.get('devices', []):
+        for e in own_entries(node) or ():
+            for step, lasts in chain_of(e.get(':fallback'), 'DmxOut') or ():
+                if is_form(step, 'value'):
+                    scan(step.items[1], scope, owner, facts)
+```
+
+![[FALLBACK-01]]
+
+![[FALLBACK-02]]
+
+![[FALLBACK-12]]
+
+![[FALLBACK-03]]
+
+![[FALLBACK-04]]
+
+![[FALLBACK-05]]
+
+![[FALLBACK-06]]
+
+![[FALLBACK-09]]
+
+![[FALLBACK-10]]
+
+![[FALLBACK-11]]
+
+![[NR-165]]
+
+![[FALLBACK-07]]
+
+![[FALLBACK-08]]
+
+![[FALLBACK-13]]

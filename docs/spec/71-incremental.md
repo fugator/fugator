@@ -40,11 +40,6 @@ def ended(path):
     return isinstance(path[-1], tuple)
 
 
-@functools.lru_cache(maxsize=32)
-def facts_of(trees):
-    return gather(trees)
-
-
 @dataclass
 class Seen:
     """One expression that is not small, in one context: its letter in each tick, and the tick and inputs of the last
@@ -68,7 +63,7 @@ class Report:
     def __init__(self, told=None):
         self.told, self.held, self.seen, self.now, self.given = told, {}, {}, {}, {}
         self.tick, self.begun, self.run, self.trees = 0, 0, None, None
-        self.contexts, self.frames, self.operators, self.reads = [], [], [], []
+        self.contexts, self.frames, self.operators, self.reads, self.lacks = [], [], [], [], []
 
     def defined(self, trees):
         """The program of this tick; in a new version, what the swap finds is the same expression (INCR-40)."""
@@ -110,15 +105,20 @@ class Report:
         if self.told is not None:
             if self.told.get(key, {}).get(self.tick) in ('S', 'D') and key in self.held:
                 return self.held[key]
-            self.held[key] = value = self.within(node, compute)[0]
-            return value
-        value, reads = self.within(node, compute)
+            value, _, lacks = self.within(node, compute)
+            self.held[key] = value
+            if lacks:
+                del self.held[key]                        # INCR-25
+            return all_of([value])[0]
+        value, reads, lacks = self.within(node, compute)
         s = self.seen.setdefault(key, Seen(node, where(self, place)))
         s.node, s.where = node, where(self, place)        # after a swap, as it is written now
         before = s.letters.get(self.tick, 'S')             # behind :key it computes for each element (EACH-12), and a step may
         letter(self, s, node, run, {**inputs(), 'reads': reads})    # end and begin anew in one tick (chapter 91)
         s.letters[self.tick] = min(before, s.letters[self.tick], key='LDS'.index)
-        return value
+        if lacks:
+            s.letters[self.tick], s.anchor = 'L', None    # INCR-25
+        return all_of([value])[0]
 
     def quiet(self, compute):
         """Computes where nothing stands (INCR-21)."""
@@ -129,13 +129,20 @@ class Report:
             self.frames.pop()
 
     def within(self, node, compute):
-        """Computes the expression: its value, and what it read from outside, in the order in which it read it."""
+        """Computes the expression: its value or NoValue, what it read from outside, in the order in which it read it, and
+        what in it had no value."""
         self.frames.append(node)
         self.reads.append([])
+        self.lacks.append([])
         try:
-            return compute(), self.reads.pop()
+            return tried(compute), self.reads.pop(), self.lacks.pop()
         finally:
             self.frames.pop()
+
+    def lacked(self, run):
+        """An expression has no value in this tick: so say all around it, also where it is caught (INCR-25)."""
+        for lacks in self.lacks:
+            lacks.append(NoValue)
 
     def read(self, evaluate):
         """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a
@@ -151,17 +158,17 @@ class Report:
         """A binding that waits keeps where its let stands: the calls and expressions around it."""
         def init(w, *args):
             begin(w, *args)
-            w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads))
+            w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads, self.lacks))
         return init
 
     def binding(self, w, compute):
         """A binding that waits computes where its let stands, not where someone first needs it (LET-05, INCR-19)."""
-        saved = self.contexts, self.frames, self.operators, self.reads
-        self.contexts, self.frames, self.operators, self.reads = (list(a) for a in w.around)
+        saved = self.contexts, self.frames, self.operators, self.reads, self.lacks
+        self.contexts, self.frames, self.operators, self.reads, self.lacks = (list(a) for a in w.around)
         try:
             return compute()
         finally:
-            self.contexts, self.frames, self.operators, self.reads = saved
+            self.contexts, self.frames, self.operators, self.reads, self.lacks = saved
 
     def form(self, evaluate_form):
         """A form that runs over a collection or builds a list, or a list literal; a list literal written directly in
@@ -248,7 +255,7 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), Bound.__call__, MIXED[0])
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0])
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
@@ -260,13 +267,14 @@ def watching(report, text, ticks, size):
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
     Operator.__call__ = lambda o, args, run, call: report.operator(o.node, args, run, call, lambda: operator(o, args, run, call))
-    Bound.__call__ = lambda b, args, run, call: report.method(b.method, args, run, call, lambda: saved[11](b, args, run, call))
+    Bound.__call__ = lambda b, args, run, call: report.method(b.method, args, run, call, lambda: saved[12](b, args, run, call))
     MIXED[0] = report.mix
     Turn.enter = lambda t, env, run: report.entered(t, env, run, enter)
     Waiting.__init__ = report.waits(begin)
     Waiting.needed = lambda w: report.binding(w, lambda: needed(w))
     DEFINED.append(lambda trees, env: report.defined(trees))
     RESTARTED.append(report.restarted)
+    LACKING.append(report.lacked)
     try:
         return run_session(text, ticks, size)
     finally:
@@ -274,8 +282,8 @@ def watching(report, text, ticks, size):
         NAMES.update(saved[10])
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
-        DEFINED[:], RESTARTED[:] = saved[8:10]
-        Bound.__call__, MIXED[0] = saved[11:]
+        DEFINED[:], RESTARTED[:], LACKING[:] = saved[8], saved[9], saved[11]
+        Bound.__call__, MIXED[0] = saved[12:]
 
 
 def report(text, ticks=4, size=None):
