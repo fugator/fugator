@@ -6,6 +6,7 @@
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
 //!   of those that go over all the components of a vector (`73-library`, `79-poses`);
+//! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
 //! - [`state`]: `prev` (`40-state`);
@@ -84,6 +85,7 @@ mod same;
 mod state;
 mod stored;
 mod swap;
+mod text;
 mod time;
 mod trace;
 
@@ -545,9 +547,11 @@ impl<'t> Walk<'t, '_, '_> {
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         match &self.scoped.roles[id] {
-            Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
-                Task::each(instance, self.arguments(id).iter().copied(), active)
-            }
+            Role::Operator(_)
+            | Role::Timed(_)
+            | Role::Make(_)
+            | Role::Text(_)
+            | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -714,6 +718,10 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
+            Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
+            Role::Format(parts) => {
+                self.compute_format(instance, parts, self.arguments(id), active)?
+            }
             Role::Select(args) => self.compute_select(instance, args, active)?,
             Role::Texel {
                 raster,

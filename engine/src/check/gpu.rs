@@ -441,6 +441,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
         }
+        // The lines are looked for in the order of the text.
         unsure.sort_unstable();
         if !self.lines_on_the_gpu(&unsure).is_empty() {
             self.unstated.get_or_insert(FAULT);
