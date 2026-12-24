@@ -11,7 +11,7 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, Target, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -358,10 +358,10 @@ impl Checker<'_, '_> {
             }
             let is_outer = |&(each, _): &(usize, usize)| state.cell.is_some_and(|form| form < each);
             if over_events.last().is_some_and(is_outer) {
-                self.leave_open(OUTER_CELL);
+                self.leave_open_at(node, OUTER_CELL);
             }
             if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
-                self.leave_open(SIGNATURES);
+                self.leave_open_at(node, SIGNATURES);
                 if self.has_events_in_a_wrong_match() {
                     self.unstated.get_or_insert(FAULT);
                 }
@@ -392,7 +392,7 @@ impl Checker<'_, '_> {
             Name::Pool => {
                 let side = self.side_of_all_pools();
                 if side.is_none() {
-                    self.leave_open(DOMAINS);
+                    self.leave_open_at(collection, DOMAINS);
                 }
                 side
             }
@@ -512,7 +512,7 @@ impl Checker<'_, '_> {
         let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
         let side = shown.or_else(|| self.side_of_all_pools());
         if side.is_none() && self.makes_a_pool() {
-            self.leave_open(DOMAINS);
+            self.leave_open_at(pool, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)
     }
@@ -554,6 +554,19 @@ impl Checker<'_, '_> {
                 }
                 _ => None,
             };
+        }
+        // A name that a `prev` looks back at may be bound behind it.
+        for role in &scoped.roles {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = *role
+            {
+                let used = &scoped.uses[used];
+                if !self.is_a_path(used.node) {
+                    of[used.node] = of[scoped.bindings[used.binding].expression];
+                }
+            }
         }
         of
     }

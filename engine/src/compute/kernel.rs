@@ -37,7 +37,7 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::{Head, SOME};
+use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
@@ -45,8 +45,9 @@ use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; two lists with gaps beside each other; what a swap asks of a second `for-each` in
-/// the body; and a reading with an edge rule or a filter that no text names. The README says all of them.
+/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
+/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
+/// rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -564,6 +565,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         Ok(given)
     }
 
+    /// An operator over what these nodes of a body give.
+    fn operator_at(&mut self, body: usize, op: Op, args: &[usize]) -> Result<Held, &'static str> {
+        let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+        no_raster(&args)?;
+        self.operator(op, &args)
+    }
+
     /// An operator over these values, from the left (LIB-04).
     pub(super) fn operator(&mut self, op: Op, args: &[Held]) -> Result<Held, &'static str> {
         // Whether it is a number or a vector nobody knows yet.
@@ -585,7 +593,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let Op::Library(head) = op
             && !head.is_per_component()
         {
-            let held = self.over_all(head, args)?;
+            let held = match head.is_composed() {
+                true => self.composed(head, args)?,
+                false => self.over_all(head, args)?,
+            };
             return self.with(held, ways);
         }
         let vector = args.iter().find_map(|arg| match &arg.what {
@@ -944,6 +955,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         };
         match &self.walk.scoped.roles[node] {
             Role::Operator(_) => here(self.walk.arguments(node)),
+            Role::Named { args, .. } => here(args),
             Role::Name(used) => read(*used).into_iter().collect(),
             Role::Body { bound, body: last } => {
                 let mut nodes = handed_on(&self.eager(bound));
@@ -1010,7 +1022,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     false => here(&lists),
                 }
             }
-            Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
+            Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
@@ -1125,12 +1137,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     None => Held::the_same(literal.data),
                 }
             }
-            Role::Operator(op) => {
-                let args = walk.arguments(node).iter();
-                let args: Vec<Held> = args.map(|&arg| self.given((body, arg))).collect();
-                no_raster(&args)?;
-                self.operator(*op, &args)?
+            Role::Operator(op) => self.operator_at(body, *op, walk.arguments(node))?,
+            Role::Named { op, args } => {
+                let op = op.expect("the checker passes no call that does not fit");
+                self.operator_at(body, op, args)?
             }
+            Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => {
                 let text = self.leaf(node);
                 let path = match leaf::kind(text) {
@@ -1228,12 +1240,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Generic { of, args } => {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
-                match (of.case(), &args[..]) {
-                    (Some(case), _) => self.case_of(walk.scoped.option, case, args)?,
-                    (None, [option, otherwise]) => self.or_else(option, otherwise)?,
-                    // The CPU puts lists together.
-                    _ => return Err(NO_KERNEL),
+                match (of, &args[..]) {
+                    (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    _ => match of.case() {
+                        Some(case) => self.case_of(walk.scoped.option, case, args)?,
+                        // The functions over lists.
+                        None => return Err(NO_KERNEL),
+                    },
                 }
+            }
+            Role::Is { value, case } => {
+                let value = self.given((body, *value));
+                let (_, case) = case.expect("the engine stops at a case that nobody knows");
+                self.is_of(&value, case)?
             }
             Role::With { record, values, .. } => {
                 let held = self.given((body, *record));
@@ -1313,6 +1332,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.computed_before(&args, &mut |_, args| Ok(time::apply(*timed, args, &[true])))?
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
+            Role::Status { of, status } => {
+                let data = Data::of(&walk.status(*of, *status)?, 1, &walk.scoped.types);
+                self.held_outside(&data, 0, Type::Unknown)?
+            }
             Role::Fn { branch, reader, .. } => {
                 let code = (node, Types::default());
                 What::Function(self.inside(at, code, (*branch, *reader))).into()
@@ -1494,6 +1517,21 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.with(held, option.step.into_iter().chain(otherwise.step))
     }
 
+    /// Whether a value is of this case (LIB-56).
+    fn is_of(&mut self, value: &Held, case: usize) -> Result<Held, &'static str> {
+        let of = match &value.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Case(of) => of,
+            _ => return Err(NO_KERNEL),
+        };
+        let is_one = match of.payload(case) {
+            None => self.push(Step::Literal(Scalar::Bool(false)))?,
+            Some(_) if of.payloads.len() == 1 => self.push(Step::Literal(Scalar::Bool(true)))?,
+            Some(_) => self.is_the_case(of.case, case)?,
+        };
+        self.with(Held::of_step(is_one), value.step)
+    }
+
     /// One of two values by a condition, both computed (RASTER-36).
     fn selected(&mut self, args: &[Held]) -> Result<Held, &'static str> {
         let [condition, a, b] = args else {
@@ -1512,6 +1550,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 args.iter().copied().chain(options).collect()
             }
             Some(Role::Operator(_)) => self.walk.arguments(node).to_vec(),
+            Some(Role::Named { args, .. }) => args.clone(),
             Some(Role::Select(args)) => args.to_vec(),
             Some(Role::Call { args, .. }) => args.clone(),
             Some(Role::Texel { raster, place, .. }) => vec![*raster, *place],

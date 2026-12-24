@@ -95,10 +95,25 @@ pub struct Id(Arc<Parts>);
 
 #[derive(PartialEq)]
 struct Parts {
-    /// Of a `new-id` the number of the run, its call site and its tick; none of an `id-of` (ID-05).
-    made: Option<(u32, String, u64)>,
+    /// Of a `new-id`; none of an `id-of` (ID-05).
+    made: Option<Made>,
     /// The arguments, each with its type.
     from: Vec<Value>,
+}
+
+/// Where and when a `new-id` made an `Id` (ID-03).
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub(crate) struct Made {
+    /// The number of the run.
+    pub(crate) run: u32,
+    /// The call site.
+    pub(crate) site: String,
+    /// The number of the tick.
+    pub(crate) tick: u64,
+    /// The number of the elements of the `for-each` around the call, by their keys and their ranks (EACH-29),
+    /// among those that made one in this tick. It does not hold the keys: one of them can be an `Id`, which
+    /// would hold the one before it, and so on.
+    pub(crate) elements: usize,
 }
 
 /// No number in it is a NaN (NUM-02), so each `Id` is equal to itself.
@@ -111,7 +126,7 @@ impl std::hash::Hash for Id {
 }
 
 impl Id {
-    pub(crate) fn new(made: Option<(u32, String, u64)>, from: Vec<Value>) -> Id {
+    pub(crate) fn new(made: Option<Made>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
     }
 }
@@ -134,6 +149,12 @@ impl Hash {
 
     pub(crate) fn word(&mut self, word: u32) {
         self.0 = pcg(self.0 ^ word);
+    }
+
+    /// This one with a `Float` behind it.
+    pub(crate) fn and_float(mut self, x: f32) -> Hash {
+        self.word(word_of(x));
+        self
     }
 
     pub(crate) fn text(&mut self, text: &str) {
@@ -171,11 +192,19 @@ fn words_of_text(text: &str, word: &mut dyn FnMut(u32)) {
     }
 }
 
-/// The words of an argument, of one of the types of RAND-05. 0.0 and -0.0 are equal and mix alike.
+/// The word of a `Float`: 0.0 and -0.0 are equal and mix alike.
+fn word_of(x: f32) -> u32 {
+    match x == 0.0 {
+        true => 0,
+        false => x.to_bits(),
+    }
+}
+
+/// The words of an argument, of one of the types of RAND-05.
 pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
     match value {
         Value::Int(x) => word(*x as u32),
-        Value::Float(x) => word(if *x == 0.0 { 0 } else { x.to_bits() }),
+        Value::Float(x) => word(word_of(*x)),
         Value::Bool(x) => word((*x).into()),
         Value::String(text) | Value::Keyword(text) => words_of_text(text, word),
         Value::ShowTime(units) => {
@@ -198,7 +227,10 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Record { .. }
         | Value::Case { .. }
         | Value::Size(_)
-        | Value::Raster { .. } => {
+        | Value::Raster { .. }
+        | Value::Layers(_)
+        | Value::Curve(_)
+        | Value::Mesh(_) => {
             unreachable!("the checker passes only types that hash mixes")
         }
     }
@@ -254,14 +286,22 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let site = |run, tick| Some((run, "/main#0".to_string(), tick));
+        let made = |run, tick, elements| {
+            Some(Made {
+                run,
+                site: "/main#0".to_string(),
+                tick,
+                elements,
+            })
+        };
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(site(0, 0), vec![Value::Int(1)]),
-            Id::new(site(0, 1), vec![Value::Int(1)]),
-            Id::new(site(1, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 1, 0), vec![Value::Int(1)]),
+            Id::new(made(1, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 1), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {

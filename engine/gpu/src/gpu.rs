@@ -395,7 +395,9 @@ pub(crate) fn slice(texels: &Texels) -> Slice<'_> {
         Texels::Int(texels) => Slice::Int(texels),
         Texels::Float(texels) => Slice::Float(texels),
         Texels::Bool(texels) => Slice::Bool(texels),
-        Texels::Others(_) => unreachable!("a device gives numbers and bits alone"),
+        Texels::Vector(_) | Texels::Others(_) => {
+            unreachable!("a device gives numbers and bits alone")
+        }
     }
 }
 
