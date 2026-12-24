@@ -15,6 +15,10 @@
 //! program that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the
 //! first part of it that the engine cannot compute yet (`README.md` says in which order).
 
+// Programs that the tests of the library share with those in `tests/` name it so.
+#[cfg(test)]
+extern crate self as fugator;
+
 mod arithmetic;
 mod block;
 mod calls;
@@ -69,6 +73,7 @@ use std::rc::Rc;
 
 use block::Versions;
 use column::Names;
+use kernel::{Blocks, By};
 use port::Post;
 use session::Version;
 use source::Script;
@@ -305,7 +310,12 @@ pub enum Outcome {
 
 /// Reads, checks and computes a program for each tick of the recording.
 pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
-    run_with(program, recording, None)
+    run_with(program, recording, By::of(None))
+}
+
+/// The same, where the CPU computes these rasters in blocks.
+pub fn run_in_blocks(program: &Program<'_>, recording: &Recording, blocks: Blocks) -> Outcome {
+    run_with(program, recording, By::Cpu(blocks))
 }
 
 /// The same, where the device computes the texels of every raster: of a `generate`, and of what is
@@ -316,16 +326,12 @@ pub fn run_on(
     recording: &Recording,
     device: &mut (dyn kernel::Device + 'static),
 ) -> Outcome {
-    run_with(program, recording, Some(device))
+    run_with(program, recording, By::Device(device))
 }
 
-fn run_with(
-    program: &Program<'_>,
-    recording: &Recording,
-    device: Option<&mut (dyn kernel::Device + 'static)>,
-) -> Outcome {
+fn run_with(program: &Program<'_>, recording: &Recording, by: By<'_>) -> Outcome {
     let mut computed = Vec::new();
-    let mut outcome = run_each(program, recording, device, &mut |tick| {
+    let mut outcome = run_by(program, recording, by, &mut |tick| {
         computed.push(tick);
         ControlFlow::Continue(())
     });
@@ -345,6 +351,15 @@ pub fn run_each(
     device: Option<&mut (dyn kernel::Device + 'static)>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
 ) -> Outcome {
+    run_by(program, recording, By::of(device), each)
+}
+
+fn run_by(
+    program: &Program<'_>,
+    recording: &Recording,
+    by: By<'_>,
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Outcome {
     let each = &mut |tick| each(as_written(tick));
     let size = program.size;
     let result = match block::versions(program.text) {
@@ -359,7 +374,7 @@ pub fn run_each(
                     }
                     value_beside(&versions[0], size, value)
                 })?;
-                session::run(versions, &[], recording, script, device, each)
+                session::run(versions, &[], recording, script, by, each)
             })
         }
         Ok(Some(Versions { texts, stages })) => {
@@ -370,7 +385,7 @@ pub fn run_each(
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, size, recording, |versions, _, _| {
-                        session::run(versions, &stages, recording, Vec::new(), device, each)
+                        session::run(versions, &stages, recording, Vec::new(), by, each)
                     })
                 }
             }
