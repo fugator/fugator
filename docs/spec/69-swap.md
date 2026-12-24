@@ -270,6 +270,8 @@ def follows(cell, top):
     there = here and partner(here, name, p)
     if not there:
         return None
+    if holds(there.node) and HELD in str(name):
+        name = holds(there.node)                         # as many hold-when as stand around it there (SWAP-37)
     before = before if last else before + (AT,)          # the body of an element lies behind it
     if there is p.new.element:
         return before[:-1], name
@@ -286,14 +288,15 @@ def of_branch(name):
 
 def binder(s, name, p, old, new):
     """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
+    held = held_pairs(p) if holds(s.node) else {}
+    if s in held:
+        return held[s]
     key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
-    there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
-    if there and nested(old, key) != nested(new, found(key, old, new)):
-        open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
+    there = [q for q in new.get(found(key, old, new), ()) if p.new.at[q] not in held.values()]    # by its Stelle or its name (SWAP-08, SWAP-10)
     if len(old[key]) == len(there) == 1:
         return p.new.at[there[0]]
     if head_of(s.node) == 'let':
-        return twin(let_kind(name, s.node, p.a), s, p)
+        return None if holds(s.node) else twin(let_kind(name, s.node, p.a), s, p)
     if s.role == 'branch':                               # a pattern binds its names at its branch
         mate = twin(BRANCH, s, p)
         return mate if mate and mate.node.path in new.get(stelle(mate.labels, mate.bound, name), ()) else None
@@ -322,11 +325,6 @@ def partner(s, name, p):
         there = value and p.new.at[value.path]
         there = there if there and form_kind(there, p.b) == form_kind(s, p.a) else None
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
-
-
-def nested(names, key):
-    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
-    return {k[2] for k in names if k[1] in key[1:] and HELD in k[2]}
 
 
 CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
@@ -366,6 +364,8 @@ def bound_value(node, name):
 ![[SWAP-20]]
 
 ![[NR-60]]
+
+![[SWAP-37]]
 
 ![[NR-124]]
 
