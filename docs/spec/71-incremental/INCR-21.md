@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "kern 7 Nr. 16"
-implementation: "`Report.called` und `Report.operator` in [[71-incremental]]; in GPU-Körpern rechnet das Modell nichts, das nicht klein ist ([[66-gpu]]); nativen Code kennt es nicht (Kasten `library`)"
+implementation: "`Report.called`, `Report.operator` und `Report.method` in [[71-incremental]]; in GPU-Körpern rechnet das Modell nichts, das nicht klein ist ([[66-gpu]]); nativen Code kennt es nicht (Kasten `library`)"
 ---
 # INCR-21 Wo nichts stehen bleibt
 

@@ -57,16 +57,15 @@ def nodes_in(node):
         yield from nodes_in(kid)
 
 
-def reach(path, facts, sure=False):
+def reach(path, facts, leading=leads):
     """Where a part of the program computes: the part itself, and the body of each defop or method whose name stands in
-    it, as a call or as a function value, also through those. sure: only where the type says which method it is."""
+    it, as a call or as a function value, also through those. leading: which ones a name leads to."""
     todo, seen = [path], []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [form.path for use in facts.uses if lies_in(use.path, p) for forms in [leads(use, facts)]
-                     if len(forms) == 1 or not sure for form in forms]
+            todo += [form.path for use in facts.uses if lies_in(use.path, p) for form in leading(use, facts)]
     return seen
 
 

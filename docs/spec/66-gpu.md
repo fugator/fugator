@@ -141,6 +141,36 @@ Im Körper eines generischen `defop` sagt der Typ allein nicht, welche Instanz d
 (let [a (je "a")] (generate (rel 1.0) (fn [p] (+ a (je p.uv.x)))))
 ```
 
+Gefragt ist das nur, wo ein GPU-Körper die Methode nennt. Hier nennt sie der `fold` auf der CPU, und der GPU-Körper liest nur, was er ergibt:
+
+```fuga clean value=2x1[4.5;4.5] size=2x1
+(definterface Z [t] (zu [(a t) (b t)] -> t))
+(instance Z Int (zu [a b] (+ a b)))
+(instance Z Float (zu [a b] (+ a b)))
+(defop alle [(xs (List s)) (z s)] -> s :where [(Z s)] (fold z xs zu))
+(let [n (+ (float (alle [1 2] 0)) (alle [1.5] 0.0))] (generate (rel 1.0) (fn [p] n)))
+```
+
+Einen generischen Operator, den niemand aufruft, gibt es zu keinem Typ, und kein GPU-Körper in ihm läuft ([[GPU-80]]):
+
+```fuga clean value=1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] x))
+(instance Hell Int (hell [n] 1.0))
+(defop zeig [(s t)] -> (Texture Float) :where [(Hell t)] (generate (rel 1.0) (fn [p] (hell s))))
+1
+```
+
+Ein Aufruf, der selbst falsch ist, führt zu keiner Instanz, und es bleibt bei seinem Fehler:
+
+```fuga finding=E-AUFRUF-01@4 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] x))
+(instance Hell Int (hell [n] 1.0))
+(defop f [(n Int)] -> Float (hell n 1))
+(generate (rel 1.0) (fn [p] (f 3)))
+```
+
 Ein Aufruf über ein Raster liftet eine Methode wie einen Operator ([[RASTER-31]]), und ihr Körper rechnet je Texel:
 
 ```fuga finding=E-GPU-04@4 size=2x1
@@ -200,30 +230,36 @@ def behind_names(node, facts, seen=()):
 def called_from(place, facts):
     """The bodies a call at this place reaches, each with the line of the call: of a defop or a method, and of a function a
     name there stands for, a fn or the bare name of a defop or a method, which is a fn that calls it (FN-05)."""
-    functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
+    fns = {fn.path for fn, owner in facts.notes.get('fns', [])}
     heads = {id(head) for head in facts.notes.get('called', [])}
-    functions |= {use.path: form.path for use in facts.uses if id(use) not in heads for form in one_form(use, facts)}
+    bare = {use.path: use for use in facts.uses if id(use) not in heads}
     named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
     return ([(form.path, call.line) for call, head in facts.notes.get('calls', []) if lies_in(call.path, place) for form in one_form(head, facts)]
-            + [(functions[path], line) for path, line in named if path in functions])
+            + [(path, line) for path, line in named if path in fns]
+            + [(form.path, line) for path, line in named if path in bare for form in one_form(bare[path], facts)])
+
+
+def fitting(use, facts):
+    """The defop, or the methods, the name at this use may lead to (led_to in PURE-31): of several methods those whose
+    instance is for a type the place has, in a defop also through what its calls give (IFACE-11)."""
+    forms, given = led_to(use, facts), typing(facts).facts.notes.get('instantiated', {})
+    if len(forms) < 2:
+        return forms
+    interface = node_at(facts, use.binding.place).items[1].text
+    there = [t for typ in given.get(use.path, given.get(use.path[:-1], {})).values() for t in (typ, *at_calls(typ, use.path, facts))]
+    types = [resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ for typ in there]
+    places = [inst.path for (i, name), inst in facts.notes['instance-of'].items() if i == interface and name in [show_type(typ) for typ in types]]
+    return [m for m in forms if any(lies_in(m.path, place) for place in places)]
 
 
 def leads(use, facts):
-    """The defop, or the methods, the name at this use may lead to (led_to in PURE-31): of the methods those whose instance
-    is for a type the place has, in a defop also through what its calls give (IFACE-11); all of them where none is."""
-    forms, given = led_to(use, facts), typing(facts).facts.notes.get('instantiated', {})
-    if len(forms) < 2 or use.path not in given and use.path[:-1] not in given:
-        return forms
-    interface = node_at(facts, use.binding.place).items[1].text
-    [typ] = given.get(use.path, given.get(use.path[:-1])).values()
-    types = [resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ for typ in [typ, *at_calls(typ, use.path, facts)]]
-    places = [inst.path for (i, name), inst in facts.notes['instance-of'].items() if i == interface and name in [show_type(typ) for typ in types]]
-    return [m for m in forms if any(lies_in(m.path, place) for place in places)] or forms
+    """The same, and every method where none fits, as in a generic defop that nothing calls."""
+    return fitting(use, facts) or led_to(use, facts)
 
 
 def one_form(use, facts):
-    """The one defop or method the name at this use leads to; where the type does not say which, the model stops."""
-    forms = leads(use, facts)
+    """The one defop or method the name at this use leads to, none where none fits; where several do, the model stops."""
+    forms = fitting(use, facts)
     stop = f'welche Instanz {use.name} in Zeile {use.line} nimmt'
     if len(forms) > 1 and f'signatures: {stop}' not in facts.undetermined:
         leave_open(facts, 'signatures', stop)
