@@ -1,7 +1,9 @@
 //! Where a sequence goes on after a swap (STEP-34, STEP-35, STEP-42 to STEP-55): each step that it stands in has a
 //! partner in the new version, and there it stands on; or it begins anew.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::hash_map::Entry;
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use super::forms::Version;
 use super::{NEW, OLD};
@@ -36,30 +38,35 @@ type Before = (usize, usize, usize, Option<u32>, Option<&'static str>);
 /// A sequence of the old version and the one of the new version that takes it over.
 pub(super) struct Both<'c, 'v> {
     versions: [&'c Version<'v>; 2],
+    /// Their nodes.
+    nodes: [usize; 2],
     /// Their steps, in the order of the text.
     steps: [&'v [(usize, What)]; 2],
     /// The step of the new one for each of the old one that has a partner.
     pub(super) partners: HashMap<usize, usize>,
-    /// The actions, the waiting steps and those that last, each `do` taken apart (STEP-55).
+    /// The actions, the waiting steps and those that last, each `do` taken apart, in the order of the text (STEP-55).
     leaves: [Vec<usize>; 2],
 }
 
-/// Where a lane of a sequence stands: the steps, or the last one and the parts of a `together` that are over.
-pub(super) type Stands = Vec<(usize, Standing)>;
+/// Since when a sequence stands in a step of the new version, or has it behind it: by the numbers of the steps of the old
+/// one that say so.
+pub(super) enum Since {
+    /// It stands there as in this one.
+    As(usize),
+    /// It is over as long as the last of these.
+    Last(Vec<usize>),
+}
 
-/// What becomes of a lane.
-pub(super) enum Fate {
-    /// It begins anew.
-    Lost,
-    /// It would go on, but the new sequence is behind the bindings of these names, whose leaves these are, and cannot
-    /// compute them now (STEP-35, STEP-48).
-    Without(Vec<usize>),
-    GoesOn {
-        /// How it stands in the steps of the new version.
-        stands: Stands,
-        /// Those that are the partners of the ones it stood in.
-        running: Vec<usize>,
-    },
+/// Where a sequence goes on.
+pub(super) struct Way {
+    /// The leaves of the names that the new sequence must have there already, as it cannot compute them now (STEP-35,
+    /// STEP-48).
+    pub(super) needed: BTreeSet<usize>,
+    /// The leaves of all names that it holds there, and each `repeat` with `:times` around it, whose rounds it does
+    /// (STEP-53).
+    pub(super) held: HashSet<usize>,
+    /// Where it stands then, or the reason to stop.
+    pub(super) stands: Result<Vec<(usize, Since)>, &'static str>,
 }
 
 /// The innermost form around two nodes, of which the first stands before the second and not around it.
@@ -174,56 +181,49 @@ impl<'c, 'v> Both<'c, 'v> {
         }
         Both {
             versions,
+            nodes,
             steps,
             partners,
             leaves: [OLD, NEW].map(|side| leaves(versions[side], steps[side])),
         }
     }
 
-    /// What becomes of a lane that stands in these steps, or whose sequence is over, if there are none; `ended` are the
-    /// parts of a `together`, or the last step, that are over. Which names of the new version it has, `is_known` says.
-    pub(super) fn fate(
-        &self,
-        stands: &[(usize, Standing)],
-        ended: &[(usize, i128)],
-        is_known: impl Fn(usize) -> bool,
-    ) -> Result<Fate, &'static str> {
+    /// Where a sequence goes on that stands in the first `standing` of these steps, or that is over where there are none;
+    /// the others are the parts of a `together`, or the last step, that are over. None where it begins anew.
+    pub(super) fn way(&self, steps: &[(usize, Standing)], standing: usize) -> Option<Way> {
         let new = self.versions[NEW];
-        let behind: Stands = match stands {
-            [] => ended
-                .iter()
-                .map(|&(node, since)| (node, Standing::Over(since)))
-                .collect(),
-            _ => stands.to_vec(),
-        };
-        let partners = behind.iter().map(|(node, _)| self.partners.get(node));
-        let Some(running) = partners.map(|of| of.copied()).collect::<Option<Vec<_>>>() else {
-            return Ok(Fate::Lost);
-        };
+        let is_over = standing == 0;
+        let behind = if is_over { 0..steps.len() } else { 0..standing };
+        let running = steps[behind.clone()].iter();
+        let running = running.map(|(node, _)| self.partners.get(node).copied());
+        let running = running.collect::<Option<Vec<usize>>>()?;
         if !self.stand_together(&running)
-            || stands.is_empty() && new.side.checked.never_ending.contains(&running[0])
+            || is_over && new.side.checked.never_ending.contains(&running[0])
         {
-            return Ok(Fate::Lost);
+            return None;
         }
         let names = running.iter().flat_map(|&step| self.names_behind(step));
-        let missing = names.filter(|&(leaf, is_needed)| is_needed && !is_known(leaf));
-        let missing: BTreeSet<usize> = missing.map(|(leaf, _)| leaf).collect();
-        if !missing.is_empty() {
-            return Ok(Fate::Without(missing.into_iter().collect()));
-        }
-        let parts = if stands.is_empty() { &[] } else { ended };
-        let mut out = self.parts_done(&behind, parts, &running)?;
-        match ended.iter().max() {
-            // It goes on behind the partner of its last step (STEP-50).
-            Some(&(_, since)) if stands.is_empty() => out.push((running[0], Standing::Over(since))),
-            _ => {
-                let stands = stands.iter().zip(&running);
-                out.extend(stands.map(|(&(_, standing), &step)| (step, standing)));
+        let names: Vec<(usize, bool)> = names.collect();
+        let needed = names.iter().filter(|(_, is_needed)| *is_needed);
+        let is_counted = |&form: &usize| {
+            let role = &new.side.scoped.roles[form];
+            matches!(role, Role::Repeat { times: Some(_), .. })
+        };
+        let forms = running.iter().flat_map(|&step| self.around(NEW, step));
+        let counted = forms.map(|(form, _)| form).filter(is_counted);
+        let ended = if is_over { 0..0 } else { standing..steps.len() };
+        let mut stands = self.parts_done(steps, behind.clone(), ended, &running);
+        if let Ok(stands) = &mut stands {
+            match behind.clone().max_by_key(|&k| steps[k].0) {
+                // It goes on behind the partner of its last step (STEP-50).
+                Some(last) if is_over => stands.push((running[0], Since::Last(vec![last]))),
+                _ => stands.extend(behind.map(|k| (running[k], Since::As(k)))),
             }
         }
-        Ok(Fate::GoesOn {
-            stands: out,
-            running,
+        Some(Way {
+            needed: needed.map(|&(leaf, _)| leaf).collect(),
+            held: names.iter().map(|&(leaf, _)| leaf).chain(counted).collect(),
+            stands,
         })
     }
 
@@ -242,56 +242,71 @@ impl<'c, 'v> Both<'c, 'v> {
 
     /// The leaves of the names that a sequence of the new version holds in this step, each with whether it must have
     /// the value already: that of a pattern, and that of a waiting step (STEP-35, STEP-48).
-    pub(super) fn names_behind(&self, step: usize) -> Vec<(usize, bool)> {
+    fn names_behind(&self, step: usize) -> Vec<(usize, bool)> {
         let new = self.versions[NEW];
         let scoped = new.side.scoped;
         let mut out = Vec::new();
-        for &(form, what) in self.steps[NEW] {
-            if what != What::Through || !is_in(new, step, form) {
+        for (form, inside) in self.around(NEW, step) {
+            if scoped.sequences.what(form) != Some(What::Through) {
                 continue;
             }
+            let is_a_match = matches!(scoped.roles[form], Role::Match { .. });
             for &(leaf, expression) in scoped.sequences.names(form) {
-                match &scoped.roles[form] {
-                    Role::Match { branches, .. } => {
-                        let is_there = |&&branch: &&usize| {
-                            is_in(new, step, branch) && is_in(new, leaf, branch)
-                        };
-                        if branches.iter().any(|branch| is_there(&branch)) {
-                            out.push((leaf, true));
-                        }
+                if is_a_match {
+                    // The step lies in this branch.
+                    if is_in(new, leaf, inside) {
+                        out.push((leaf, true));
                     }
-                    _ if expression < step && !is_in(new, step, expression) => {
-                        let waits = matches!(scoped.roles[expression], Role::Waits(_));
-                        out.push((leaf, waits));
-                    }
-                    _ => {}
+                } else if expression < step && !is_in(new, step, expression) {
+                    let waits = matches!(scoped.roles[expression], Role::Waits(_));
+                    out.push((leaf, waits));
                 }
             }
         }
         out
     }
 
-    /// Whether this `repeat` with `:times` of the new version stands around one of these steps (STEP-53).
-    pub(super) fn repeats(&self, repeat: usize, running: &[usize]) -> bool {
-        let new = self.versions[NEW];
-        let is_counted = matches!(
-            new.side.scoped.roles[repeat],
-            Role::Repeat { times: Some(_), .. }
-        );
-        is_counted && running.iter().any(|&step| is_in(new, step, repeat))
+    /// The forms around a step in its sequence from inside out, the last one is that; each with the part of it in which
+    /// the step lies.
+    fn around(&self, side: usize, step: usize) -> impl Iterator<Item = (usize, usize)> {
+        let tree = self.versions[side].side.tree;
+        let (mut at, whole) = (step, self.nodes[side]);
+        std::iter::from_fn(move || {
+            if at == whole {
+                return None;
+            }
+            let inside = at;
+            at = tree.parent(at).expect("a sequence stands around");
+            Some((at, inside))
+        })
     }
 
-    /// The parts of the new version, beside those the sequence stands in, that are not new, each with how long it has
-    /// been over (STEP-55). `behind` are the steps it stands in or behind in the old version, and `ended` the parts
-    /// that are over there.
+    /// The leaves of a sequence in these nodes.
+    fn leaves_in(&self, side: usize, nodes: Range<usize>) -> &[usize] {
+        let leaves = &self.leaves[side];
+        let [from, to] = [nodes.start, nodes.end].map(|to| leaves.partition_point(|&k| k < to));
+        &leaves[from..to]
+    }
+
+    /// The parts of the new version, beside those the sequence stands in, that are not new, each with since when it has
+    /// been over (STEP-55). Of these steps of the old version it stands in or behind those of `behind`, and those of
+    /// `ended` are the parts that are over there.
     fn parts_done(
         &self,
-        behind: &[(usize, Standing)],
-        ended: &[(usize, i128)],
+        steps: &[(usize, Standing)],
+        behind: Range<usize>,
+        ended: Range<usize>,
         running: &[usize],
-    ) -> Result<Stands, &'static str> {
+    ) -> Result<Vec<(usize, Since)>, &'static str> {
         let [old, new] = self.versions;
-        let runs_in = |node: usize| running.iter().any(|&step| is_in(new, step, node));
+        let within = |side: usize, node: usize| node..self.versions[side].side.scoped.ends[node];
+        let mut sorted = running.to_vec();
+        sorted.sort_unstable();
+        let runs_in = |node: usize| {
+            let nodes = within(NEW, node);
+            let first = sorted.partition_point(|&step| step < nodes.start);
+            sorted.get(first).is_some_and(|step| nodes.contains(step))
+        };
         let mut parts = Vec::new();
         for &(node, _) in self.steps[NEW] {
             if let Role::Together(all) = &new.side.scoped.roles[node]
@@ -303,72 +318,85 @@ impl<'c, 'v> Both<'c, 'v> {
         if parts.is_empty() {
             return Ok(Vec::new());
         }
-        // What the old one has behind it, and since when.
-        let mut over: Vec<(usize, Standing)> = Vec::new();
-        let mut note = |node: usize, since: Standing| match over.iter_mut().find(|of| of.0 == node)
-        {
-            Some(of) => of.1 = since,
-            None => over.push((node, since)),
+        // What the old one has behind it, and by which of its steps.
+        let mut over: Vec<(usize, usize)> = Vec::new();
+        let mut places: HashMap<usize, usize> = HashMap::new();
+        let mut note = |leaves: &[usize], by: usize| {
+            for &node in leaves {
+                match places.entry(node) {
+                    Entry::Occupied(place) => over[*place.get()].1 = by,
+                    Entry::Vacant(place) => {
+                        place.insert(over.len());
+                        over.push((node, by));
+                    }
+                }
+            }
         };
-        for &(part, since) in ended {
-            let leaves = self.leaves[OLD].iter();
-            for &node in leaves.filter(|&&node| is_in(old, node, part)) {
-                note(node, Standing::Over(since));
+        for by in ended.clone() {
+            note(self.leaves_in(OLD, within(OLD, steps[by].0)), by);
+        }
+        // It ended when this step began, or earlier: all that comes before, but in another branch or part.
+        for by in behind {
+            let mut before = Vec::new();
+            for (form, inside) in self.around(OLD, steps[by].0) {
+                let role = &old.side.scoped.roles[form];
+                if !matches!(
+                    role,
+                    Role::If { .. } | Role::Match { .. } | Role::Together(_)
+                ) {
+                    before.push(self.leaves_in(OLD, form..inside));
+                }
+            }
+            for leaves in before.into_iter().rev() {
+                note(leaves, by);
             }
         }
-        // It ended when this step began, or earlier.
-        for &(step, since) in behind {
-            let leaves = self.leaves[OLD].iter();
-            for &node in leaves.filter(|&&node| self.is_before(node, step)) {
-                note(node, since);
-            }
+        // Of those with the same code the first one is taken.
+        let mut alike: HashMap<u32, VecDeque<usize>> = HashMap::new();
+        for (k, &(node, _)) in over.iter().enumerate() {
+            let code = old.code.whole[node];
+            alike.entry(code).or_default().push_back(k);
         }
-        let mut done: Vec<Option<Standing>> = Vec::new();
+        let mut is_left = vec![true; over.len()];
+        let mut done: Vec<Option<Vec<usize>>> = Vec::new();
         for &part in &parts {
-            let mut taken: Vec<usize> = Vec::new();
-            let leaves = self.leaves[NEW].iter();
-            let mut leaves = leaves.filter(|&&node| is_in(new, node, part));
-            let is_done = leaves.all(|&node| {
-                let code = new.code.whole[node];
-                let mut found = over.iter().map(|of| of.0);
-                let found = found.find(|k| !taken.contains(k) && old.code.whole[*k] == code);
-                taken.extend(found);
-                found.is_some()
-            });
-            if !is_done {
+            let mut wanted: HashMap<u32, usize> = HashMap::new();
+            for &node in self.leaves_in(NEW, within(NEW, part)) {
+                *wanted.entry(new.code.whole[node]).or_default() += 1;
+            }
+            let there = |code: &u32| alike.get(code).map_or(0, VecDeque::len);
+            if wanted.iter().any(|(code, &count)| there(code) < count) {
                 done.push(None);
                 continue;
             }
-            let mut since: Option<i128> = None;
-            for &node in &taken {
-                let of = over.iter().position(|of| of.0 == node);
-                let of = over.remove(of.expect("it has been found"));
-                let (Standing::Since(ago) | Standing::Over(ago)) = of.1 else {
-                    // The model knows no time of a step that lasts, and fails.
-                    return Err(FAULT);
-                };
-                since = Some(since.map_or(ago, |since| since.min(ago)));
+            let mut taken = Vec::new();
+            for (code, count) in wanted {
+                taken.extend(
+                    alike
+                        .get_mut(&code)
+                        .into_iter()
+                        .flat_map(|of| of.drain(..count)),
+                );
             }
-            done.push(since.map(Standing::Over));
+            for &k in &taken {
+                is_left[k] = false;
+            }
+            let by: BTreeSet<usize> = taken.iter().map(|&k| over[k].1).collect();
+            if by.iter().any(|&by| steps[by].1 == Standing::Lasting) {
+                // The model knows no time of a step that lasts, and fails.
+                return Err(FAULT);
+            }
+            done.push((!by.is_empty()).then(|| by.into_iter().collect()));
         }
         // Those that the swap has changed, counted from the first.
-        let is_changed = |part: usize| over.iter().any(|&(node, _)| is_in(old, node, part));
-        let mut changed = ended.iter().filter(|&&(part, _)| is_changed(part));
-        let done = parts.into_iter().zip(done).filter_map(|(part, since)| {
-            let since = since.or_else(|| changed.next().map(|&(_, since)| Standing::Over(since)));
-            Some((part, since?))
+        let left = over.iter().zip(&is_left).filter(|(_, is_left)| **is_left);
+        let left: BTreeSet<usize> = left.map(|((node, _), _)| *node).collect();
+        let is_changed = |&k: &usize| left.range(within(OLD, steps[k].0)).next().is_some();
+        let mut changed = ended.filter(is_changed);
+        let done = parts.into_iter().zip(done).filter_map(|(part, by)| {
+            let by = by.or_else(|| changed.next().map(|by| vec![by]))?;
+            Some((part, Since::Last(by)))
         });
         Ok(done.collect())
-    }
-
-    /// Whether a sequence of the old version that stands in the second step has the first one behind it: it comes before,
-    /// and in no other branch or part.
-    fn is_before(&self, node: usize, step: usize) -> bool {
-        let old = self.versions[OLD];
-        node < step
-            && !matches!(
-                old.side.scoped.roles[around(old, node, step)],
-                Role::If { .. } | Role::Match { .. } | Role::Together(_)
-            )
     }
 }

@@ -57,7 +57,7 @@ enum Bound<'v> {
 }
 
 /// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one, or a
-/// sequence holds it (STEP-45). Any other is computed anew in each tick, and so it is nothing to take over
+/// sequence holds it (STEP-22). Any other is computed anew in each tick, and so it is nothing to take over
 /// (SWAP-12).
 pub(super) fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
     let bindings = side.scoped.bindings.iter().enumerate();
@@ -527,6 +527,11 @@ impl<'v> Found<'v> {
             let place = &new.places[there];
             place.part != Part::Branch && versions[NEW].head(place.node) != Some("let")
         }))
+    }
+
+    /// Whether it is told which of the forms go together; the reason to stop where not.
+    pub(super) fn are_told(&self) -> Result<(), &'static str> {
+        self.forms.as_ref().map(|_| ()).map_err(|reason| *reason)
     }
 
     /// The place in the new body of the form or the branch at this place.

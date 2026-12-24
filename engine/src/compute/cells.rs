@@ -156,6 +156,16 @@ pub(super) enum Standing {
     Rounds(i32),
 }
 
+impl Standing {
+    /// How long it has waited, or been over.
+    pub(super) fn ago(self) -> Option<i128> {
+        match self {
+            Standing::Since(ago) | Standing::Over(ago) => Some(ago),
+            Standing::Not | Standing::Lasting | Standing::Rounds(_) => None,
+        }
+    }
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Clone, Default)]
 pub(crate) struct Cells {

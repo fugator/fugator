@@ -433,7 +433,7 @@ pub(crate) enum Role {
     Vector { of: Vector, parts: Vec<usize> },
     /// A `sequence` with its steps (STEP-01).
     Sequence(Vec<usize>),
-    /// A waiting step (STEP-07).
+    /// A waiting step (STEP-02).
     Waits(Waiting),
     /// A `repeat` with the number behind `:times` and its steps (STEP-24).
     Repeat {

@@ -309,6 +309,42 @@ fn a_held_name_keeps_its_value_over_a_swap() {
     }
 }
 
+/// STEP-20, STEP-50: a sequence that gives values does not end, but a swap can bring it behind the step that never does.
+/// No rule says what it is worth at its end, so the engine stops there, and does not abort: until then it gives what it
+/// gave without the swap.
+#[test]
+fn a_sequence_with_values_that_ends_stops() {
+    for [around, one, other] in [
+        ["#", "1", "2"],
+        ["(+ 1 #)", "1", "2"],
+        ["(if # 1 2)", "true", "false"],
+        ["(count #)", "[1 2]", "[3]"],
+        ["(for-each [e [1 2]] (+ e #))", "1", "2"],
+        ["[# 5]", "1", "2"],
+    ] {
+        let whole = |steps: &str| around.replace('#', &format!("(sequence {steps})"));
+        let short = format!("(stay {one} :for 0.05)");
+        let old = whole(&format!("{short} (stay {other})"));
+        let new = whole(&format!("(stay {other}) {short}"));
+        let text = format!("{old}\n;; === swap 1\n{new}");
+        let given = |text: &str, ticks: usize| match answer(text, ticks) {
+            Outcome::Values { ticks, .. } => ticks,
+            other => panic!("{text}: {other:?}"),
+        };
+        // The step is over in the fourth tick.
+        assert_eq!(given(&text, 3), given(&old, 3), "{text}");
+        // One that has ended before the swap stands behind its last step.
+        let done = format!("(do (sequence (send 1 -> p)) {one})");
+        let done = around.replace('#', &done);
+        let behind = whole(&format!("(stay {other}) (send 1 -> p)"));
+        let done = format!("{done}\n;; === swap 1\n{behind}");
+        for of in [text, done] {
+            let answer = answer(&of, TICKS);
+            assert!(matches!(answer, Outcome::Stop { .. }), "{of}: {answer:?}");
+        }
+    }
+}
+
 /// ADR-0053 sentence 5: no depth and no number of steps makes the engine abort, also at a swap.
 #[test]
 fn no_depth_of_steps_aborts() {

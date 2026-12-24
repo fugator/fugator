@@ -26,6 +26,8 @@ pub(super) struct Sequences {
     given: Vec<Given>,
     /// The steps behind which nothing comes (STEP-20).
     pub(super) never_ending: HashSet<usize>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give.
+    pub(super) valued: HashSet<usize>,
 }
 
 /// What is to do in a sequence; the number says which of [`Sequences`] a step gives its value to.
@@ -234,7 +236,7 @@ impl Checker<'_, '_> {
         out
     }
 
-    /// The answer, once it is known what the step waits for (STEP-14, STEP-39): with a `:timeout` what that is then.
+    /// The answer, once it is known what the step waits for (STEP-14, STEP-47): with a `:timeout` what that is then.
     pub(super) fn answer(&mut self, of: Type, until: usize, limited: Limited, out: Type) {
         self.expect(BOOL, of, until, MISFIT);
         let answer = match limited {
@@ -263,7 +265,7 @@ impl Checker<'_, '_> {
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
         let [never, maybe_never] =
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
-        let mut found = Vec::new();
+        let (mut found, mut valued) = (Vec::new(), HashSet::new());
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -274,6 +276,9 @@ impl Checker<'_, '_> {
             };
             if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
                 found.push(("E-ABLAUF-03", sequence.node));
+            }
+            if self.types.now(self.typ(sequence.node)) != UNIT {
+                valued.insert(sequence.node);
             }
             let mut series = vec![items.clone()];
             for &(node, what) in &sequence.steps {
@@ -298,6 +303,7 @@ impl Checker<'_, '_> {
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();
+        self.sequences.valued = valued;
     }
 }
 

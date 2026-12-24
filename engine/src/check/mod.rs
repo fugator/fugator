@@ -132,6 +132,8 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20).
+    pub(crate) valued: HashSet<usize>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).

@@ -1,4 +1,4 @@
-//! `sequence` and its steps (`91-sequences`): how they are written (STEP-01, STEP-07, STEP-24, STEP-26), what
+//! `sequence` and its steps (`91-sequences`): how they are written (STEP-01, STEP-02, STEP-24, STEP-26), what
 //! each step is for its sequence (STEP-05, STEP-06, STEP-27), and the findings that need no types.
 //!
 //! What a step is rests on what stands in it and on the operators that it calls, so only the whole program
@@ -12,7 +12,7 @@ use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 
-/// A waiting step (STEP-07): `wait`, `wait-for` or `stay`.
+/// A waiting step (STEP-02): `wait`, `wait-for` or `stay`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Waiting {
     /// What the sequence is worth while it stands in it; only a `stay` says that.
@@ -70,7 +70,7 @@ pub(crate) struct Sequences {
     what: HashMap<usize, What>,
     /// The number of each sequence.
     numbers: HashMap<usize, usize>,
-    /// For each `let` and each `match` through which a sequence goes, the names that it holds (STEP-45): the leaf
+    /// For each `let` and each `match` through which a sequence goes, the names that it holds (STEP-22): the leaf
     /// and the expression of each, which for a name in a pattern is the leaf.
     names: HashMap<usize, Vec<(usize, usize)>>,
 }
@@ -132,7 +132,7 @@ impl Sequences {
 }
 
 impl Waiting {
-    /// Whether nothing comes behind it (STEP-07).
+    /// Whether nothing comes behind it (STEP-15).
     pub(crate) fn never_ends(&self) -> bool {
         self.until.is_none() && self.limit.is_none()
     }
@@ -159,7 +159,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// `(wait t)`, `(wait-for c :timeout t)`, `(stay k :for t :until c)` or `(stay k :until c :timeout t)`, each also
-    /// with a name behind `:step` (STEP-07, STEP-33).
+    /// with a name behind `:step` (STEP-33, STEP-49).
     pub(super) fn waiting_form(
         &mut self,
         node: usize,

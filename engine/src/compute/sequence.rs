@@ -148,7 +148,7 @@ impl<'t> Walk<'t, '_, '_> {
             if what != What::Through {
                 continue;
             }
-            // The names that it holds have their values (STEP-45).
+            // The names that it holds have their values (STEP-22).
             for &(leaf, expression) in sequences.names(node) {
                 let Some(cell) = self.cells.values.get(&(instance, leaf)) else {
                     continue;
@@ -585,7 +585,7 @@ impl<'t> Walk<'t, '_, '_> {
                     Event::Over => match thread.levels.last() {
                         Some(_) => self.is_over(at, &mut thread, running, lane),
                         None => {
-                            self.has_ended(at, &thread, running, lane);
+                            self.has_ended(at, &thread, running, lane)?;
                             break true;
                         }
                     },
@@ -621,14 +621,6 @@ impl<'t> Walk<'t, '_, '_> {
             ..of
         });
         for column in value.into_iter().chain(nothing) {
-            let kind = |of: &Column| std::mem::discriminant(&of.data);
-            if running
-                .value
-                .as_ref()
-                .is_some_and(|of| kind(of) != kind(&column))
-            {
-                return Err(FAULT);
-            }
             Column::keep(&mut running.value, column);
         }
         Ok(())
@@ -895,7 +887,7 @@ impl<'t> Walk<'t, '_, '_> {
         })
     }
 
-    /// These names have their values from here on (STEP-45).
+    /// These names have their values from here on (STEP-22).
     fn hold<'n>(
         &mut self,
         instance: usize,
@@ -958,18 +950,25 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The sequence is at its end, and stands behind its last step from now on (STEP-19).
+    ///
+    /// One that gives other values than `()` has no end (STEP-20), but a swap can bring it behind the step that never
+    /// ends. What it is worth at its end no rule says; to the model that is `()`, whatever its type.
     fn has_ended(
         &mut self,
         (instance, id): Key,
         thread: &Thread,
         running: &mut Running,
         lane: usize,
-    ) {
+    ) -> Result<(), &'static str> {
+        if self.typed.valued.contains(&id) {
+            return Err(FAULT);
+        }
         let ago = thread.ago.expect("a step has ended in this tick");
         let last = *(self.scoped.steps_on(id, 0).last()).expect("it has a step");
         let lanes = running.threads.len();
         self.cells
             .stand((instance, last), (lane, lanes), Standing::Over(ago));
         running.ended[lane] = Some(ago);
+        Ok(())
     }
 }

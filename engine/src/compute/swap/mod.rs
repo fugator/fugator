@@ -53,7 +53,7 @@ use code::Codes;
 use forms::{Found, Kind, Version};
 use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
 use slower::Slower;
-use steps::{Both, Fate};
+use steps::{Both, Since};
 use structure::Origins;
 
 /// The reason to stop at state on the GPU, wherever it would go.
@@ -124,7 +124,7 @@ struct Undone {
 
 struct Swap<'v, 'c> {
     codes: Codes,
-    versions: [Version<'v>; 2],
+    versions: Rc<[Version<'v>; 2]>,
     roots: [Roots<'v>; 2],
     from: &'c Cells,
     to: Cells,
@@ -164,7 +164,7 @@ struct Swap<'v, 'c> {
     looks: bool,
     undone: Undone,
     /// For each lane of a sequence that begins anew only for want of them, the leaves of these names.
-    missing: Vec<Vec<usize>>,
+    missing: HashSet<Vec<usize>>,
 }
 
 /// Of each operator, whether such a node stands in it or in one that it calls or names.
@@ -507,7 +507,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
             codes,
-            versions,
+            versions: Rc::new(versions),
             roots,
             from,
             to: Cells::new(from.keeps),
@@ -533,7 +533,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             sequences: HashMap::new(),
             looks,
             undone: Undone::default(),
-            missing: Vec::new(),
+            missing: HashSet::new(),
         };
         for sequence in &sides[OLD].scoped.sequences.all {
             let steps = sequence.steps.iter().map(|&(step, _)| step);
@@ -709,7 +709,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.versions[OLD].held.contains(&leaf) != is_held {
                 continue;
             }
-            let [old, new] = &self.versions;
+            let [old, new] = &*self.versions;
             if !column.active.contains(&true) || !old.cells.contains(&k) {
                 continue;
             }
@@ -1025,8 +1025,19 @@ impl<'v, 'c> Swap<'v, 'c> {
                 .filter(|[(_, leaf), _]| names.contains(leaf))
                 .map(|&[(_, leaf), (_, there)]| [leaf, there])
                 .collect();
-            let versions = self.versions.each_ref();
-            let both = Both::new(versions, [sequence, other]);
+            let versions = Rc::clone(&self.versions);
+            let both = Both::new(versions.each_ref(), [sequence, other]);
+            for (step, _) in &held {
+                let codes = match versions[OLD].steps.contains(step) {
+                    false => between.codes,
+                    true => match both.partners.get(step) {
+                        Some(&there) => [*step, there].map(Whose::Step),
+                        None => continue,
+                    },
+                };
+                // The model finds the place of where it stands among those of all forms in that body.
+                self.found(codes)?.are_told()?;
+            }
             for &(step, of) in &held {
                 let stands = |of: &Standing| matches!(of, Standing::Since(_) | Standing::Lasting);
                 let Some(callee) = cells.called_at((from, step)) else {
@@ -1042,58 +1053,74 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             let lanes = held[0].1.len();
             let mut anew = vec![false; lanes];
+            let mut forgotten: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+            // Where it goes on depends on the steps, not on the time in them, and is worked out once for all lanes that
+            // stand in the same ones.
+            let mut ways = HashMap::new();
             for lane in 0..lanes {
-                let (mut stands, mut ended) = (Vec::new(), Vec::new());
+                let (mut steps, mut ended) = (Vec::new(), Vec::new());
                 for &(step, of) in &held {
                     match of[lane] {
-                        Standing::Since(_) | Standing::Lasting => stands.push((step, of[lane])),
-                        Standing::Over(since) => ended.push((step, since)),
+                        Standing::Since(_) | Standing::Lasting => steps.push((step, of[lane])),
+                        Standing::Over(_) => ended.push((step, of[lane])),
                         Standing::Not | Standing::Rounds(_) => {}
                     }
                 }
-                if stands.is_empty() && ended.is_empty() {
+                let standing = steps.len();
+                steps.append(&mut ended);
+                if steps.is_empty() {
                     continue;
                 }
-                let is_known = |leaf: usize| {
-                    let cell = self.to.values.get(&(to, leaf));
-                    cell.is_some_and(|cell| cell.active[lane])
+                let alike = steps
+                    .iter()
+                    .map(|&(step, of)| (step, of == Standing::Lasting));
+                let alike: Vec<(usize, bool)> = alike.collect();
+                let way = ways
+                    .entry((alike, standing))
+                    .or_insert_with(|| both.way(&steps, standing));
+                let Some(way) = way else {
+                    anew[lane] = true;
+                    continue;
                 };
-                let (stands, running) = match both.fate(&stands, &ended, is_known)? {
-                    Fate::GoesOn { stands, running } => (stands, running),
-                    Fate::Lost => {
-                        anew[lane] = true;
-                        continue;
-                    }
-                    Fate::Without(names) => {
-                        anew[lane] = true;
-                        self.missing.push(names);
-                        continue;
-                    }
+                let is_unknown = |leaf: &usize| {
+                    let cell = self.to.values.get(&(to, *leaf));
+                    !cell.is_some_and(|cell| cell.active[lane])
                 };
-                for (step, standing) in stands {
-                    self.to.stand((to, step), (lane, lanes), standing);
+                let unknown: Vec<usize> = way.needed.iter().copied().filter(is_unknown).collect();
+                if !unknown.is_empty() {
+                    anew[lane] = true;
+                    self.missing.insert(unknown);
+                    continue;
                 }
-                let bound = running.iter().flat_map(|&step| both.names_behind(step));
-                let bound: HashSet<usize> = bound.map(|(leaf, _)| leaf).collect();
-                let mut forgotten = Vec::new();
+                for (step, since) in way.stands.as_ref().map_err(|reason| *reason)? {
+                    let standing = match since {
+                        Since::As(k) => steps[*k].1,
+                        Since::Last(of) => {
+                            let ago = of.iter().filter_map(|&k| steps[k].1.ago());
+                            Standing::Over(ago.min().expect("one of them says so"))
+                        }
+                    };
+                    self.to.stand((to, *step), (lane, lanes), standing);
+                }
+                let mut forget = |node| {
+                    let of = forgotten.entry(node).or_insert_with(|| vec![false; lanes]);
+                    of[lane] = true;
+                };
                 for &[leaf, there] in &names {
-                    if !bound.contains(&there) && cells.values[&(from, leaf)].active[lane] {
-                        forgotten.push(leaf);
+                    if !way.held.contains(&there) && cells.values[&(from, leaf)].active[lane] {
+                        forget(leaf);
                     }
                 }
                 for &(step, there, of) in &rounds {
-                    match both.repeats(there, &running) {
+                    match way.held.contains(&there) {
                         true => self.to.stand((to, there), (lane, lanes), of[lane]),
-                        false if is_counted(&of[lane]) => forgotten.push(step),
+                        false if is_counted(&of[lane]) => forget(step),
                         false => {}
                     }
                 }
-                for node in forgotten {
-                    let mut lanes = vec![false; lanes];
-                    lanes[lane] = true;
-                    self.undone.held.push(((from, node), lanes));
-                }
             }
+            let forgotten = forgotten.into_iter();
+            (self.undone.held).extend(forgotten.map(|(node, lanes)| ((from, node), lanes)));
             if anew.contains(&true) {
                 self.undone.sequences.push(((from, sequence), anew));
             }

@@ -72,6 +72,12 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     }
 }
 
+/// Whether a finding is one that a sequence gets by the types of its steps (STEP-20, STEP-29). The model asks for these
+/// types once, without those of the Controls, and does not stop where they make a difference.
+fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
+    matches!(*code, "E-ABLAUF-01" | "E-ABLAUF-03")
+}
+
 /// Checks the definitions that a Control uses together with it, but not its numbers.
 pub(super) fn alone(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
     first(tree, scoped).checked
@@ -111,10 +117,14 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         let mut checker = Checker::typed(tree, scoped, Some(&known));
         checker.finish();
         let second = checker.what_counts();
+        let of_types = |counts: &Counts| {
+            let found = counts.found.iter().copied();
+            found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
+        };
         // An own sign is meant that no node of the tree names.
         if !checker.own_calls.is_empty()
             || second.open.is_some()
-            || second.found != first_counts.found
+            || of_types(&second) != of_types(&first_counts)
             || second.literals != first_counts.literals
         {
             first.open = Some(TYPE_OF_A_CONTROL);
@@ -136,7 +146,8 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         outputs = Checker::typed(tree, scoped, Some(&known)).types_of_outputs();
     }
     let mut checker = Checker::typed(tree, scoped, Some(&known));
-    if !checker.found.is_empty() || !checker.own_calls.is_empty() {
+    let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
+    if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     let second = checker.checked(&outputs);
@@ -352,6 +363,7 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
+                valued: std::mem::take(&mut self.sequences.valued),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
