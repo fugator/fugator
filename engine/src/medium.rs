@@ -189,6 +189,12 @@ impl Placed {
         Placed { size, channels }
     }
 
+    /// The texel at this place, counted from the upper left one on.
+    pub fn texel(&self, x: u32, y: u32) -> [f32; 4] {
+        let at = y as usize * self.size[0] as usize + x as usize;
+        self.channels.each_ref().map(|channel| channel[at])
+    }
+
     /// The same in half of the memory, for one that is shown later.
     pub fn packed(&self) -> Packed {
         let packed = |channel: &Vec<f32>| channel.iter().map(|&x| half::to_bits(x)).collect();

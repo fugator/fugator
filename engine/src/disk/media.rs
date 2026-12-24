@@ -153,6 +153,8 @@ pub(super) struct Shown {
     waits: bool,
     /// Where it comes from then.
     loading: Option<Receiver<Loaded>>,
+    /// The files of a folder that no one can read, each with the reason, as it was told last.
+    missed: Vec<(String, String)>,
 }
 
 /// What was read of such a source, and how it looked then; or why there is nothing to read it.
@@ -168,6 +170,7 @@ impl Shown {
             is_open: false,
             waits: false,
             loading: None,
+            missed: Vec::new(),
         };
         let state = match read {
             Err(reason) => State::Gone(reason),
@@ -199,6 +202,7 @@ impl Shown {
             is_open: is_there,
             waits: true,
             loading: None,
+            missed: Vec::new(),
         };
         let state = match is_there {
             true => State::Open(format!("{}, waits until the program reads it", shown.path)),
@@ -261,15 +265,15 @@ impl Shown {
 
     /// Holds what was read, and tells which files of a folder could not be (FILE-32).
     fn takes(&mut self, opened: Opened, told: &mut Vec<Told>) {
-        let missed = opened
-            .unreadable
-            .into_iter()
-            .map(|(file, reason)| Told::Missed {
-                device: self.of.name.clone(),
-                message: file,
-                reason,
-            });
-        told.extend(missed);
+        // One that no one could read before is told once.
+        let is_new = |of: &&(String, String)| !self.missed.contains(of);
+        let missed = opened.unreadable.iter().filter(is_new);
+        told.extend(missed.map(|(file, reason)| Told::Missed {
+            device: self.of.name.clone(),
+            message: file.clone(),
+            reason: reason.clone(),
+        }));
+        self.missed = opened.unreadable;
         self.medium = Some(opened.medium);
     }
 
@@ -309,9 +313,11 @@ impl Shown {
             return;
         }
         for (number, reason) in &unreadable {
+            let file = medium.named(*number);
+            self.missed.push((file.clone(), reason.clone()));
             told.push(Told::Missed {
                 device: name.clone(),
-                message: medium.named(*number),
+                message: file,
                 reason: reason.clone(),
             });
         }

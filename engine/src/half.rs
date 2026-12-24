@@ -27,13 +27,10 @@ pub(crate) fn to_bits(x: f32) -> u16 {
 
 /// The number with these bits, which is finite.
 pub(crate) fn from_bits(bits: u16) -> f32 {
-    let sign = u32::from(bits & 0x8000) << 16;
-    let digits = u32::from(bits & 0x3ff);
-    let size = match u32::from(bits >> 10 & 0x1f) {
-        0 => digits as f32 * SMALLEST,
-        power => f32::from_bits((power + 112) << 23 | digits << 13),
-    };
-    f32::from_bits(size.to_bits() | sign)
+    let [bits, sign] = [bits & 0x7fff, bits & 0x8000].map(u32::from);
+    // Its digits in their places in binary32, where the same power stands for another one: also for the smallest.
+    let size = f32::from_bits(bits << 13) * f32::from_bits((127 + 112) << 23);
+    f32::from_bits(size.to_bits() | sign << 16)
 }
 
 /// The smallest number of binary16 above 0.

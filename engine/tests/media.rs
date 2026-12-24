@@ -404,8 +404,8 @@ fn a_folder_leaves_out_what_no_one_can_read() {
         Told::Missed { message, .. } => Some(message.as_str()),
         _ => None,
     });
-    // Once at the start and once with the new file.
-    assert!(missed.eq(["b.png", "b.png"]));
+    // Once at the start, and not again with the new file.
+    assert!(missed.eq(["b.png"]));
     is_as_recorded(text, &told);
 }
 

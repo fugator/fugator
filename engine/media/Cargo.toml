@@ -1,0 +1,20 @@
+# The part of the engine that reads pictures, films and sounds and plays sound, and the only one that depends on the
+# crates of ADR-0160. A workspace of its own with its own Cargo.lock, so the engine in the folder above builds without
+# a crate from outside.
+[package]
+name = "fugator-media"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+
+# No other crate from outside without a decision (ADR-0059 sentence 2, ADR-0160).
+[dependencies]
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp"] }
+moxcms = "0.8.2"
+fugator = { path = ".." }
+
+[lints.rust]
+unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every block unsafe
