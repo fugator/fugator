@@ -26,13 +26,15 @@ use std::time::Duration;
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
-use crate::message::{self, Heard};
+use crate::content::reading::{Fails, value_in_file};
+use crate::message::Heard;
 use crate::osc::Message;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
 use crate::source::{Happens, NO_LINE, Script, Show};
 use crate::{
-    Finding, Input, Outcome, Place, Program, Recording, Tick, block, module, read, session,
+    Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, content, message,
+    module, read, session,
 };
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
@@ -75,6 +77,40 @@ pub enum Incoming {
     Gone(String),
     /// It has come back.
     Back(String),
+    /// Something new stands in the file of the `File` of this name.
+    File(String, Contents),
+}
+
+/// What stands in the file of a source, as the host has read it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Contents {
+    /// What is in the file, or why the host cannot read it.
+    pub bytes: Result<Vec<u8>, String>,
+    /// What stood there when it could be read last, where the program begins with the file: it holds where that
+    /// what stands there now cannot be read (FILE-47).
+    pub before: Option<Vec<u8>>,
+    /// Whether the file has rested, so that it counts that it cannot be read. If not, someone is still writing
+    /// it, and then only what can be read counts (FILE-64).
+    pub is_whole: bool,
+}
+
+/// Why no value comes of a file (FILE-45).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unreadable {
+    /// The line of the file in which it begins what cannot be read, counted from 1; none where that is the file
+    /// itself.
+    pub line: Option<u32>,
+    pub reason: String,
+}
+
+/// What a program has sent to a device that takes messages (PORT-48), such as a `CsvLog`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sent {
+    /// The name of the device.
+    pub device: String,
+    /// How long after the begin of the run the tick begins that sends it.
+    pub at: Duration,
+    pub message: Value,
 }
 
 /// A device that the program declares.
@@ -88,6 +124,8 @@ pub struct Peripheral {
     pub options: BTreeMap<String, String>,
     /// Whether the options say how to open it (DEVICE-58).
     pub is_set_up: bool,
+    /// The names of the fields of the record that a `CsvLog` takes, in their order (FILE-81).
+    pub fields: Vec<String>,
 }
 
 /// What stands around a program that plays: it has the clock, and it knows what happens outside.
@@ -99,6 +137,13 @@ pub trait Host {
     /// two with one name the first. The program takes each that is set up for open until the host says that it
     /// is gone, but for those that the version before had the same: they are as they were.
     fn opens(&mut self, _devices: &[Peripheral]) {}
+
+    /// What stands in the files of these sources, which the version that is to come reads or, in the beginning,
+    /// the program: they come in with its first tick. A source that goes on from the version before is none of
+    /// them.
+    fn loads(&mut self, _sources: &[Peripheral]) -> Vec<Incoming> {
+        Vec::new()
+    }
 
     /// What has come in for tick `k` of `show`, in its order, once that tick is to begin (see
     /// [`begins_at`]); none ends the run before that tick.
@@ -112,6 +157,10 @@ pub trait Host {
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
 
+    /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
+    /// it still holds. The lines that say so were judged before.
+    fn reads(&mut self, _source: &str, _contents: &Contents, _read: Result<(), Unreadable>) {}
+
     /// What `main` gives in a tick, as soon as it is computed. The run ends where the host breaks
     /// off.
     fn gives(&mut self, tick: Tick) -> ControlFlow<()>;
@@ -119,6 +168,9 @@ pub trait Host {
     /// Where the 512 channels of each device with lamps stand from now on, by its name (DEVICE-88), after each
     /// tick of `show`; of two with one name the first.
     fn shines(&mut self, _lights: &[(&str, Levels)]) {}
+
+    /// What the program has sent to devices that take messages, in its order, after each tick of `show`.
+    fn sends(&mut self, _sent: Vec<Sent>) {}
 
     /// Another version of the program, if there is one. It is asked for behind the ticks that begin with
     /// one of `show`, so that the version is read and checked in what is left until the next; and not
@@ -133,7 +185,12 @@ pub trait Host {
 
 /// How long after the begin of the run tick `k` of the island `show` begins (PORT-27).
 pub fn begins_at(k: u64) -> Duration {
-    let nanoseconds = Clock::SHOW.begins(k) * 1_000_000_000 / SECOND;
+    lasts(Clock::SHOW.begins(k))
+}
+
+/// So many units of show time from the begin of the run on.
+pub(crate) fn lasts(units: i128) -> Duration {
+    let nanoseconds = units * 1_000_000_000 / SECOND;
     Duration::from_nanos(nanoseconds.try_into().unwrap_or(u64::MAX))
 }
 
@@ -195,6 +252,10 @@ pub fn play(
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, message),
+            Incoming::File(name, contents) => {
+                let judged = stands(version, size, show, k, (name, contents));
+                return judged.unwrap_or(Judged::PassesBy);
+            }
         };
         let (tree, scoped) = (&version.tree, &version.scoped);
         let mut devices = scoped.outside.sources.devices.iter();
@@ -229,6 +290,87 @@ pub fn play(
         },
         Err(of) => crate::stop(of, findings),
     }
+}
+
+/// The sources of a program that read from files, each with its line; none where it is no program.
+pub(crate) fn sources(text: &str, size: Size) -> Vec<(u32, Peripheral)> {
+    let Ok(Ok(read)) = crate::read_as_far(text) else {
+        return Vec::new();
+    };
+    let program = module::read(text, &read, 0);
+    let version = program.as_ref().ok().and_then(|program| {
+        crate::version(text, &read, program, size, None).ok()
+    });
+    version.map_or_else(Vec::new, |version| version.sources_and_lines())
+}
+
+/// What a source takes of what stands in its file, with the lines that say the same (FILE-43, FILE-44, FILE-47);
+/// none where the program has no `File` of this name.
+fn stands(
+    version: &Version<'_>,
+    size: Size,
+    show: &mut Show,
+    k: u64,
+    (name, contents): (&str, &Contents),
+) -> Option<Judged> {
+    let (tree, scoped) = (&version.tree, &version.scoped);
+    let mut devices = scoped.outside.sources.devices.iter();
+    let number = devices.position(|of| of.name == name)?;
+    let device = &scoped.outside.sources.devices[number];
+    let (content, of) = device.content.zip(device.file.as_ref())?;
+    let path = device.path(tree)?;
+    let value = |bytes: &[u8]| {
+        let mut computes = |node: usize| crate::value_beside(version, size, &tree.text(node));
+        let text = content::text_of(bytes);
+        value_in_file(&path, &text, &of.declared, (tree, scoped), &mut computes)
+    };
+    let mut lines = Vec::new();
+    let mut take = |value: Option<Value>| {
+        let line = match &value {
+            Some(value) => message::written_as(value, &of.declared, scoped),
+            None => Ok(":unreadable".to_string()),
+        };
+        let (says, judged) = match line {
+            Ok(says) => {
+                let happens = Happens::stands(k, number, content, value);
+                (says, show.take(happens, scoped, &version.checked))
+            }
+            Err(reason) => ("what stands in its file".to_string(), Err(reason)),
+        };
+        lines.push((format!("{name} {says}"), judged));
+    };
+    let fails = match &contents.bytes {
+        Ok(bytes) => match value(bytes) {
+            Ok(value) => {
+                take(Some(value));
+                return Some(match lines[0].1 {
+                    Ok(()) => Judged::File(lines, Ok(())),
+                    Err(_) => Judged::Lines(lines),
+                });
+            }
+            Err(Fails::Refused(reason)) => {
+                let line = format!("{name} what stands in its file");
+                return Some(Judged::Lines(vec![(line, Err(reason))]));
+            }
+            Err(Fails::Wrong(wrong)) => Unreadable {
+                line: Some(wrong.line),
+                reason: wrong.why,
+            },
+        },
+        Err(reason) => Unreadable {
+            line: None,
+            reason: reason.clone(),
+        },
+    };
+    if !contents.is_whole {
+        return Some(Judged::Lines(lines));
+    }
+    let before = contents.before.as_ref();
+    if let Some(value) = before.and_then(|bytes| value(bytes).ok()) {
+        take(Some(value));
+    }
+    take(None);
+    Some(Judged::File(lines, Err(fails)))
 }
 
 /// What has come in as a line of a script, for this tick of `show`; none where it is more than one

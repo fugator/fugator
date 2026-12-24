@@ -358,6 +358,7 @@ impl Call {
             size: self.size,
             ticks: self.ticks,
             lines: &incoming(send.clone()),
+            writes: true,
             changes: Some(&changes),
         };
         self.look_at(watched, send);
@@ -402,7 +403,7 @@ impl Call {
         } else {
             Root::Path(PathBuf::from(&self.program))
         };
-        gathered(root, &self.others, None, Path::new(""))
+        gathered(root, &self.others, None, Some(Path::new("")))
     }
 }
 

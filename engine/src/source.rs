@@ -196,6 +196,26 @@ impl Happens {
             value,
         }
     }
+
+    /// From this tick on this value stands in the file of a source, whose content this output says; without one
+    /// no one can read the file.
+    pub(crate) fn stands(
+        k: u64,
+        device: usize,
+        content: usize,
+        value: Option<Value>,
+    ) -> Happens {
+        let says = match value {
+            Some(_) => Says::Holds(content),
+            None => Says::Unreadable,
+        };
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, says),
+            value: value.unwrap_or(Value::Unit),
+        }
+    }
 }
 
 /// Why a run stops, and the line of the script that stops it, by its number among them, counted from 0, if
