@@ -20,6 +20,14 @@ Satz N15 zu F9 ([[ADR-0124]]). Antwort A der Karte 9, „Ein Go, die 0 zählt ni
 [('zahl', 0.0)]
 ```
 
+Gleich, ob die 0.0 mit 32 oder mit 64 Bit kommt ([[DEVICE-96]]):
+
+```pycon
+>>> trees = read('(OscIn pult :port 8000 :out [(go (Events Unit)) (zahl (Events Float) :at "/go")])')
+>>> delivered(trees, '/go', [Single(0.0)]), delivered(trees, '/go', [Single(1.0)])
+([('zahl', 0.0)], [('go', ()), ('zahl', 1.0)])
+```
+
 Die Inspizienz drückt „Go“ und lässt los ([[SZ-07]]). `/pult/Go 1` kommt bei k = 2, `/pult/Go 0` bei k = 5; im Drehbuch steht nur, was geliefert wird, und aus „Aus“ wird „Standby“, nicht gleich die Show:
 
 ```pycon
@@ -44,5 +52,5 @@ Die Inspizienz drückt „Go“ und lässt los ([[SZ-07]]). `/pult/Go 1` kommt b
 ```python
 def counts(args):
     """Is a message for an event without a value one: not where its only argument is 0, 0.0 or false."""
-    return not (len(args) == 1 and type(args[0]) in (bool, int, float) and args[0] == 0)
+    return not (len(args) == 1 and isinstance(args[0], (int, float)) and args[0] == 0)
 ```

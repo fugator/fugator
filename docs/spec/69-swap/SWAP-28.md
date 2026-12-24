@@ -308,6 +308,14 @@ Und wo der Wert noch aus einer früheren Fassung stammt: Hier wartet der Körper
   (for-each [p [a b]] (* 10 (count (prev p p)))))
 ```
 
+Ein Loch gibt keinen Pool ([[HOLE-01]]); hier kommt der in der Zelle allein aus dem anderen Teil des `prev`:
+
+```fuga finding=W-ZUSTAND-03@1,W-ZUSTAND-03@3 value=_,0,0,1 unfinished=1,3
+(count (prev (pool Int :capacity 1 :domain :cpu) _))
+;; === swap 3
+(+ 1 (count (prev (pool Int :capacity 1 :domain :cpu) _)))
+```
+
 Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand flüchtig ist (B1 Regel 1), und gehört zum Kasten `gpu-state`, auch in einer Liste; ebenso ein Pool, den der Swap mit `:domain` auf die GPU legt („Von CPU nach GPU wird hochgeladen, von GPU nach CPU beginnt der Pool neu“, `nd-abschluss.md`, Abschnitt 1):
 
 ```fuga clean open=gpu-state ticks=4
@@ -376,7 +384,9 @@ def traced(node, calls, side, read=lambda node: node):
 
 def passed_on(node, side):
     """The expressions a form gets the pool it gives from, one of them or changed: append and filter take their first
-    argument, a for-each its collection; None where the model does not follow it."""
+    argument, a for-each its collection, a hole gives none; None where the model does not follow it."""
+    if is_blank(node):
+        return []
     head = built_in(node, side.facts)
     if head in ('append', 'filter'):
         return node.items[1:2]

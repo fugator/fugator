@@ -51,11 +51,6 @@ Hat der Prüfer in dem, was der `:default`, eine Grenze oder `:slew` rechnet, et
 (Control hell :default 1 :range [0 (mehr 1)])
 ```
 
-```fuga open=holes
-(defenum Ampel (Rot) (Gruen))
-(Control hell :default (match (Gruen) ((Rot) 9)) :range [0 5])
-```
-
 ```fuga finding=E-TYP-09@1
 (defop hell [(x Float)] -> Float (+ x true))
 (Control h :default (hell 1.0) :range [0 1])
@@ -98,6 +93,48 @@ Der Befund nennt den `:default` und den Bereich, wie der Prüfer sie rechnet:
 ```pycon
 >>> list(default_outside_range(gather(read('(Control hell :default 1.5 :range [0 1])'))))
 [Finding(code='E-QUELLE-01', line=1, text='der :default 1.5 liegt außerhalb von :range [0.0 1.0]')]
+```
+
+Hat eine der Zahlen keinen Wert, vergleicht der Prüfer nicht ([[FAIL-02]]), auch nicht, wenn einem `match` darin der Fall fehlt ([[MATCH-06]]):
+
+```fuga finding=W-HINWEIS-30@1 value=_
+(Control hell :default (at! [1.5] 1) :range [0 1])
+(control hell)
+```
+
+```fuga clean unfinished=2
+(defenum Ampel (Rot) (Gruen))
+(Control hell :default (match (Gruen) ((Rot) 9)) :range [0 5])
+```
+
+Führt der `:default` zu einem Namen, der wie ein Loch gilt ([[FIND-12]]), rechnet der Prüfer ihn nicht, auch wenn es der Fall eines Enums ist, dessen Name so gilt:
+
+```fuga finding=E-NAME-02@2
+(defrecord P (x Int))
+(defrecord P (y Int))
+(defop f [(p P)] -> Int p.x)
+(Control c :default (f (P :y 1)) :range [0 5])
+```
+
+```fuga finding=E-NAME-02@1
+(defenum Seq (Klein) (Gross))
+(derive Ord Seq)
+(Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+```
+
+Ein anderer `:default` in demselben Programm hat seinen Befund:
+
+```fuga finding=E-NAME-02@2,E-QUELLE-01@3
+(defrecord P (x Int))
+(defrecord P (y Int))
+(Control c :default (+ 3 4) :range [0 5])
+```
+
+```fuga finding=E-NAME-02@2,E-QUELLE-01@4
+(defrecord P (x Int))
+(defrecord P (y Int))
+(defenum Seite (Links) (Rechts))
+(Control c :default (match (Rechts) ((Links) 1) ((Rechts) 7)) :range [0 5])
 ```
 
 ## Modell

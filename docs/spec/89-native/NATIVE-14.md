@@ -40,6 +40,6 @@ Satz N14, die Antwort A auf Karte 2 ([[ADR-0131]]), wie `:max` an `iterate` ([[G
 @rule('NATIVE-14')
 def delay_most_in_text(facts):
     for node, t, most in delay_calls(facts):
-        if most is not None and not (is_number(most) and side_of_zero(most) > 0):
+        if most is not None and not (is_blank(most) or is_number(most) and side_of_zero(most) > 0):
             yield Finding('E-FORM-03', node.line, f'hinter :max steht an delay eine Zahl über 0 im Text, nicht {text_of(most)}')
 ```

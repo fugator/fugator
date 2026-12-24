@@ -232,6 +232,38 @@ In der Deklaration, die eine Kette ausschreibt, darf wieder eine stehen:
 (control x)
 ```
 
+Welchen Namen ein Wort nennt, sagt seine Stelle in dem Aufruf, den die Kette ausschreibt: `p/hell` steht dort hinter `control` und meint das Control des Moduls `pult` ([[MOD-21]]), auch neben einem `defop` desselben Namens:
+
+```fuga clean value=1.5
+(use pult :as p)
+(defop hell [] -> Int 1)
+(|> p/hell (control) (+ 0.5))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
+Ebenso, was `port` liest und worin ein `if` nach einem Trigger fragt; vor der ersten Nachricht ist `x` sein `:init` ([[PORT-20]]):
+
+```fuga clean value=2.5,3.0
+(use pult :as p)
+(if (|> p/los (fired?)) 0.0 (+ (|> p/a (port x)) 2.0))
+;; ---
+(module pult)
+(Trigger los)
+(defisland a :tick 60 :out [(x Float :init 0.5)] (send 1.0 -> x))
+```
+
+Mit `:as` heißt das Control nur `p/hell`; `hell` ohne Vorsatz sieht das Wurzelmodul auch in der Kette nicht ([[MOD-13]]):
+
+```fuga finding=E-NAME-07@2
+(use pult :as p)
+(|> hell (control))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
 Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
 ```fuga finding=E-REIN-05@2
@@ -273,7 +305,6 @@ Wie jeder Kopf einer Umschreibung verdeckt eine Bindung `|>` ([[LET-11]]); dann 
 
 ```python
 BINDING = ('let', 'fn', 'for-each', 'match', 'xfade')     # the forms that bind names in an expression (FIND-10)
-KERN_FORMS = [*CORE_FORMS, 'frame', 'try', 'when', 'hold-when', 'every', 'xfade', 'derive', '|>']    # kern 1.1 and 1.2 (LET-11), and the steps of a sequence (chapter 91)
 
 
 def piped(node, is_form):
@@ -284,7 +315,9 @@ def piped(node, is_form):
         return None
     value = node.items[1]
     for e in node.items[2:]:
-        if not (is_call(e) and is_name(e.items[0])):
+        if is_blank(e):                                  # a step that is not written yet is a call without its operator (HOLE-03)
+            e = Seq('(', (e,), e.line, e.path)
+        if not (is_call(e) and (is_name(e.items[0]) or is_blank(e.items[0]))):
             return None
         if e.items[0].text == 'for-each' and is_form(e) and len(e.items) > 1 and free_binder(e.items[1], value) is not None:
             value = Seq('(', (e.items[0], free_binder(e.items[1], value)) + e.items[2:], e.line, e.path)
@@ -315,7 +348,7 @@ def scan_pipe(node, scope, owner, facts):
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
         value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
-        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else e.items[1:] for e in node.items[1 + len(value):]]
+        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else expressions_in_cond(e) if e.items[0].text == 'cond' else e.items[1:] for e in node.items[1 + len(value):]]
         return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
     facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)

@@ -41,10 +41,10 @@ def start_of_a_device(facts):
 
 
 def types_of_entries(t):
-    """The :init of each entry a device names has the type of the entry (PORT-17), where that is one it can deliver."""
+    """The type of each entry a device names is read, and its :init has it (PORT-17), where it is one it can deliver."""
     for d in t.facts.notes.get('devices', []):
         for e in own_entries(d) or ():
-            if e.get(':init') is not None and ENTRY_TYPES[d.items[0].text](e, defined_in(t.facts)) is not False:
+            if ENTRY_TYPES[d.items[0].text](e, defined_in(t.facts)) is not False:
                 entry_init(port_type(e, t), e, t)
 
 

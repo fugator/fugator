@@ -33,7 +33,7 @@ Aus ist eine Lampe auch, wenn sie vorher an war:
 
 ```python
 def channels(islands, device, time):
-    """Where the channels 1 to 512 of a DmxOut stand at this time."""
+    """Where the channels 1 to 512 of a DmxOut stand at this time: what was given last, or what a chain says (FALLBACK-04)."""
     out = [0] * 512
     for target, sink in islands.heads.sinks.items():
         if sink.node is islands.heads.devices.get(device):
@@ -43,5 +43,10 @@ def channels(islands, device, time):
                 numbers = channels_of(sink.entry)
                 for c, x in zip(numbers, levels + [0] * len(numbers)):
                     out[c - 1] = out[c - 1] if x is None else x      # one that is not finite changes nothing (DEVICE-99)
+            last = max((when for when, v in islands.given.get(target, []) if when <= time), default=0)
+            fallen = fallen_back(islands, sink, (time - last) / SECOND)
+            if fallen is not None:                                   # each lamp of the entry gets the same (FALLBACK-11)
+                for k, c in enumerate(channels_of(sink.entry)):
+                    out[c - 1] = fallen[k % len(fallen)]
     return out
 ```

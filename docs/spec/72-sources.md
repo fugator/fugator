@@ -226,8 +226,8 @@ def computed_options(declaration, program):
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else evaluate(x, defined_env(tuple(facts.top)), run)
-    return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+    numbers = [None if x is None else tried(evaluate, x, defined_env(tuple(facts.top)), run) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
+    return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
 
 
 def faulty(parts, program):
@@ -235,8 +235,10 @@ def faulty(parts, program):
     the :default of a Control."""
     alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
-    lines = {n.line for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))}
-    return any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+    there = [n for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))]
+    holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
+    holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
+    return any(text_of(n) in holes for n in there) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
 def computing_for(places, facts):
@@ -258,7 +260,7 @@ def by_itself(nodes, facts):
 def on_own_lines(node, lines):
     line = next(lines)
     if isinstance(node, Atom):
-        return Atom(node.text, line)
+        return type(node)(node.text, line)
     return Seq(node.open, tuple(on_own_lines(item, lines) for item in node.items), line)
 
 
@@ -325,7 +327,7 @@ def typed_together(facts):
     kinds = {n.path: resolved(v) for n, v in second.literals}
     differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
                + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
-               + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
+               + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
     if differs:
         leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
     given = second.facts.notes.get('control-types', {})
@@ -428,11 +430,12 @@ def control_value(islands, declared, k):
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     turn = turn_of(islands, 'show', k, ())
-    start = None if default is None else once(islands, default, turn)
+    start = None if default is None else tried(once, islands, default, turn)
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
-    if start is not None and not of_control(islands, default, f, start):
+    all_of([f])
+    if not isinstance(start, (NoValue, type(None))) and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
         open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
@@ -452,7 +455,9 @@ def show_sends(islands, k):
     sent = []
     for declared in islands.controls:
         name = declared.items[1].text
-        value = control_value(islands, declared, k)
+        value = tried(control_value, islands, declared, k)
+        if isinstance(value, NoValue):                    # it has nothing to send (FAIL-02)
+            continue
         if not same_value(islands.shown.get(name), value):
             sent.append((name, value))
         islands.shown[name] = value
@@ -820,7 +825,7 @@ def script_value(islands, line, own):
     tree, forced = read_beside(islands.trees.modules, behind(islands.trees, line.written), place)
     trees = Program(islands.trees + (placed(tree, place),))
     trees.modules = Modules([], [], forced, [])
-    trees = written_out(said, trees)                     # a chain in a call of an own operator is one only beside the program (DEFOP-31)
+    trees = written_out(said, conds_read(said, trees))   # a cond (36-cond) and a chain (DEFOP-31) in a call of an own operator is one only beside the program
     (facts, findings), value = checked(tuple(trees)), trees[-1].items[1]
     places = environment_places(facts)
     for p in [n.path for n in facts.notes.get('zone-reads', [])]:        # the script says the time zone itself (74-time)
@@ -836,7 +841,10 @@ def script_value(islands, line, own):
             not_modelled(box, what)
     for in_run in BESIDE:
         trees = in_run(trees)
-    return evaluate(trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+    said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+    if isinstance(said_now, NoValue):
+        raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
+    return said_now
 
 
 def behind(trees, value):
@@ -878,6 +886,15 @@ Eine Kette `|>` steht im Wert für ihren Aufruf ([[DEFOP-31]]), auch als Argumen
 (Control c :default 0.0)
 (control c)
 ;; @ 1 c (doppelt (|> 2.0 (+ 1.0)))
+```
+
+Ebenso steht ein `cond` im Wert für seine Treppe aus `if` ([[COND-01]]), auch in einer Kette:
+
+```fuga clean value=0.0,8.0
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(Control c :default 0.0)
+(control c)
+;; @ 1 c (doppelt (|> 1.0 (+ (cond (false 1.0) (true 3.0) :else 2.0))))
 ```
 
 Auch die Zone des Rechners liest ein Wert, wo das Drehbuch sie davor nennt ([[74-time]]), denn dann steht sie darin:
@@ -971,6 +988,10 @@ ValueError: Zeile 4: (zaehle) liest, hat Zustand oder wirkt und ist kein Wert de
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: (+ 1.0 true) hat den Befund E-TYP-09 und ist kein Wert des Drehbuchs
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (at! [1.0] 5)', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: (at! [1.0] 5) hat keinen Wert und ist kein Wert des Drehbuchs
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (no-such-op 1.0)', 'main', 2)
 Traceback (most recent call last):
     ...

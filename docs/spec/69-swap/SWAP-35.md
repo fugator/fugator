@@ -96,6 +96,15 @@ Anders geschrieben ist es keines. Es hat zwei Stellen, jede ein Vektor, der mit 
 1
 ```
 
+Steht ein `_` für eine ganze Stelle, fehlt sie noch: ein Loch und kein Fehler ([[HOLE-01]]). Was ein Loch in einer Deklaration tut, rechnet das Modell nicht (Kasten `holes`):
+
+```fuga clean open=holes unfinished=3 ticks=4
+(let [t (+ (prev t 0) 1)] t)
+;; === swap 2
+(Moved [main t] _)
+(let [t (+ (prev t 0) 1)] t)
+```
+
 ```fuga finding=E-FORM-04@1
 [1 (Moved [main t] [main takt])]
 ```
@@ -114,6 +123,6 @@ def hint_not_written_as_one(facts):
     for node in facts.notes.get('moved', []):
         if len(node.path) > 1:
             yield Finding('E-FORM-04', node.line, 'ein Moved steht nur auf oberster Ebene')
-        elif not well_written(node):
+        elif len(node.items) != 3 or any(segments(n) is None and not is_blank(n) for n in node.items[1:]):
             yield Finding('E-FORM-03', node.line, 'Moved ist nicht als (Moved [stelle] [stelle]) geschrieben')
 ```

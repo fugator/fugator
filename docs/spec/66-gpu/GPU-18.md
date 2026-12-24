@@ -10,27 +10,48 @@ decisions:
 
 > `!`, `raise`, `catch` und `try` in einem GPU-Körper sind `E-GPU-05`.
 
-Satz N4 zu F2 ([[ADR-0058]]). Für `catch` sagt NE3 Nr. 3 nur „in einem GPU-Körper steht es nicht“; der Code für `catch` und `try` ist neu. Was scheitern kann, sind `raise` und die Formen mit `!` (kern 9.4); das Modell kennt keine von ihnen und hält an (Kasten `failure` in [[50-fn]], Kasten `library` in [[20-expressions]]):
+Satz N4 zu F2 ([[ADR-0058]]). Für `catch` sagt NE3 Nr. 3 nur „in einem GPU-Körper steht es nicht“; der Code für `catch` und `try` ist neu. Was scheitern kann, sind `raise` ([[FAIL-14]]) und die Formen mit `!` (kern 9.4); `catch` und `try` fangen es ([[88-failure]]):
 
-```pycon
->>> facts = gather(read('(generate (rel 1.0) (fn [p] (raise 1.0)))'))
->>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
-([('E-GPU-05', 1)], ['library: Operator raise in Zeile 1'])
+```fuga finding=E-GPU-05@4 size=2x1
+(let [a (generate (rel 1.0) (fn [p] 1.0))
+      fehler (Error :text "kaputt" :unfinished false)]
+  (generate (rel 1.0) (fn [p]
+    (+ p.uv.x (raise fehler)))))
 ```
 
-```pycon
->>> facts = gather(read('(generate (rel 1.0) (fn [p] (try (div! 1.0 p.uv.x))))'))
->>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
-([('E-GPU-05', 1)], ['library: Operator try in Zeile 1'])
+Steht der Text gleich hinter `raise`, ist er dazu ein String im GPU-Körper ([[GPU-41]]):
+
+```fuga finding=E-GPU-04@2,E-GPU-05@2 size=2x1
+(generate (rel 1.0) (fn [p]
+  (+ p.uv.x (raise "kaputt"))))
 ```
 
-```pycon
->>> facts = gather(read('(generate (rel 1.0) (fn [p] (catch 1.0)))'))
->>> [(f.code, f.line) for f in RULES['GPU-18'](facts)], facts.undetermined
-([('E-GPU-05', 1)], ['library: Form catch in Zeile 1'])
+```fuga finding=E-GPU-05@2,W-HINWEIS-31@2 size=2x1
+(generate (rel 1.0) (fn [p]
+  (try 1.0 :else 0.0)))
 ```
 
-Außerhalb eines GPU-Körpers meldet der Prüfer nichts:
+```fuga finding=E-GPU-05@2,W-HINWEIS-31@2 size=2x1
+(generate (rel 1.0) (fn [p]
+  (match (catch 1.0) ((Ok x) x) ((Err e) 0.0))))
+```
+
+Welche Formen mit `!` es gibt, sagt die Bibliothek; `div!` kennt das Modell nicht:
+
+```fuga finding=E-GPU-05@2 open=library size=2x1
+(generate (rel 1.0) (fn [p]
+  (div! 1.0 p.uv.x)))
+```
+
+Außerhalb eines GPU-Körpers meldet der Prüfer nichts, auch in einer Funktion, die auf der CPU läuft:
+
+```fuga clean value=1.0
+(try (raise "kaputt") :else 1.0)
+```
+
+```fuga clean value=2
+(fold 0 [1] (fn [a x] (try (raise "kaputt") :else 2)))
+```
 
 ```fuga clean open=library
 (div! 1.0 2.0)
