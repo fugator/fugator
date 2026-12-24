@@ -204,14 +204,26 @@ impl<'a> Walk<'_, 'a> {
     }
 
     pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        self.read_types(&reading);
+        declared
+    }
+
+    /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
+    /// engine knows.
+    pub(super) fn type_of_an_unread_port(&self, entry: &Entry) -> Option<Declared> {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        reading.is_understood().then_some(declared)
+    }
+
+    fn type_in(&self, entry: &Entry, reading: &mut Reading<'a>) -> Declared {
         let of = match entry.events && self.definitions.types.contains_key("Events") {
             true => self.tree.children(entry.node)[1],
             false => entry.of,
         };
-        let mut reading = Reading::default();
-        let declared = self.declared(of, 0, &mut reading);
-        self.read_types(&reading);
-        declared
+        self.declared(of, 0, reading)
     }
 
     /// The entries in a vector (PORT-01, DEVICE-01), each of which may say these words; none where one of them is
