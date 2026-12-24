@@ -66,7 +66,8 @@ impl<'v> Session<'v> {
         let sides = [self.version.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
-        let (mut lost, mut doubtful, mut lost_as_a_match) = (false, false, false);
+        let (mut lost, mut doubtful) = (false, false);
+        let (mut lost_as_a_match, mut unlike_a_match) = (false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -100,6 +101,7 @@ impl<'v> Session<'v> {
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
             lost_as_a_match |= of_island.lost_as_a_match;
+            unlike_a_match |= of_island.unlike_a_match;
         }
         let is_back = |island: &Running<'_>| self.gone.contains(island.name);
         if session.running.iter().any(is_back) {
@@ -110,6 +112,9 @@ impl<'v> Session<'v> {
         }
         if !confirm && lost {
             return Ok(self);
+        }
+        if unlike_a_match {
+            return Err(IS_AS_A_MATCH);
         }
         // The model takes for state what is none, and so it may see a loss.
         if !confirm && doubtful {

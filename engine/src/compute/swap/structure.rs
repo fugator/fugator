@@ -204,6 +204,10 @@ impl<'v> Origins<'v> {
                 return Depends::OnAll;
             }
             out.push(node);
+            // What an enum of the program is built of, the model does not follow.
+            if matches!(scoped.roles[node], Role::Case { .. }) {
+                return Depends::OnAll;
+            }
             if tree.leaf(node).is_none() {
                 match self.built_in(node) {
                     Some("port" | "stored") => return Depends::OnAll,

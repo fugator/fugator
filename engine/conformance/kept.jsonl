@@ -830,3 +830,7 @@
 ["(is Some (+ 1 true))", "an `is` with a case in place of its value and no name at its end: nothing in it is read (LIB-57)"]
 ["(is (+ 1 true) (+ 1 true))", "an `is` with no name at its end: only its value is read (LIB-57)"]
 ["(defenum E (A) (B Int))\n(generate (rel 1.0) (fn [p] (is (if (= p.px.x 0) (A) (B p.px.y)) B)))", "an `is` over a value that is another case from texel to texel (LIB-56, GPU-30)"]
+["(|> 1\n  (is Some))", "a case of another type in an `is` that is a step of a `|>` in the line before it (LIB-56, FIND-07)"]
+["(defenum E (A) (B))\n(let [e (A)]\n  (is e A))\n;; === swap 2\n(defenum E (A) (B))\n(let [e (A)]\n  (match e ((A) (entered?)) (_ false)))", "a swap in which an `is` becomes a `match` with an `(entered?)` in its branch (LIB-56, ENTER-15)"]
+["(defenum E (A) (B))\n(let [t (+ (prev t 0) 1)]\n  (every-when (= t 1) (if (is (A) A) t 0)))\n;; === swap 2\n(defenum E (A) (B))\n(let [t (+ (prev t 0) 1)]\n  (every-when (= t 1) (if (match (A) ((A) true) (_ false)) t 0)))", "a swap in which an `is` in an `every-when` becomes the `match` that it stands for (LIB-56, EVERY-16)"]
+["(defenum E (A) (B))\n(- (let [n (+ (prev n 0) (* 1 (count (range 1 :max 2))))] n)\n   (let [n (+ (prev n 0) (* 10 (count (range 1 :max 5))))] n))\n;; === swap 2\n(defenum E (A) (B))\n(- (let [n (+ (prev n 0) (* 10 (count (range 1 :max 5))))] n)\n   (let [n (+ (prev n 0) (* 1 (count (range (if (= (A) (A)) 1 1) :max 2))))] n))", "a swap of two forms that are alike but for literals, of which one lies beside a case of an enum of the program (SWAP-19, SWAP-27)"]

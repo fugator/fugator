@@ -531,9 +531,9 @@ Versions, `Stored` and transitions add `journal`, where an exact island saves; `
 cell or a `Stored` goes on under another type; `gpu-state`, where a swap leaves a cell without a place
 that holds a value on the GPU; `hints` at `Keep` and `Moved`; `show-engine` at an
 effect in a branch of an `xfade` while another one runs; the questions NR-40, NR-42 and NR-60 of
-which place a cell has for a swap; `is over a swap` where it matters whether an `is` loses the bit of
-a branch as its `match` does, such as one with a counter in its value that asks for another case
-(#635); NR-91 at a name that is the whole pattern of a branch of an
+which place a cell has for a swap; `is over a swap` where it matters whether a swap sees an `is` as
+the `match` that it stands for, such as at one with a counter in its value that asks for another case,
+or at one that becomes a `match` with an `(entered?)` (#635); NR-91 at a name that is the whole pattern of a branch of an
 `xfade`; NR-97 where the time and the weight of a missing element of a `retain` do not end in one
 tick; and NR-99 at a Control with `:slew` after a swap. Where the model says something else than the
 rules of a swap or a restart, the engine stops for `fault of the model` (#471), such as at an input

@@ -114,6 +114,18 @@ impl Codes {
         self.bracket(Bracket::Round, vec![pulse, number])
     }
 
+    /// The masked code of `(match value ((case _ …) true) (_ false))`, by those of the value and the case.
+    pub(super) fn written_out(&mut self, value: u32, case: u32, parts: usize) -> u32 {
+        // A name that nothing reads has the same mark as a literal.
+        let gap = self.word("_");
+        let mut pattern = vec![case];
+        pattern.resize(1 + parts, gap);
+        let branches = [self.bracket(Bracket::Round, pattern), gap];
+        let [yes, no] = branches.map(|of| self.bracket(Bracket::Round, vec![of, gap]));
+        let head = self.word("match");
+        self.bracket(Bracket::Round, vec![head, value, yes, no])
+    }
+
     /// The code of a form that has a cell or a branch at this node, by that of the node: at the `n` of an
     /// `every` stands its `pulse-every`.
     pub(super) fn of_a_form(&mut self, side: Side<'_>, node: usize, code: u32) -> u32 {

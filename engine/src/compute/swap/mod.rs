@@ -75,8 +75,9 @@ pub(crate) struct Carried {
     pub(crate) lost: bool,
     /// Only what the model takes for state may find none.
     pub(crate) doubtful: bool,
-    /// Whether state finds no place in it if an `is` is a `match` to a swap as well.
+    /// The same as `lost` if an `is` is a `match` to a swap as well, and whether something else goes on then.
     pub(crate) lost_as_a_match: bool,
+    pub(crate) unlike_a_match: bool,
 }
 
 /// An island in both versions.
@@ -143,6 +144,10 @@ struct Swap<'v, 'c> {
     bits: Vec<bool>,
     /// Of each operator of the new version, whether an `(entered?)` does.
     entered: Vec<bool>,
+    /// Of each operator of the old version, whether an `is` does.
+    asking: Vec<bool>,
+    /// An `(entered?)` of the new version asks for the bit of a branch that was one of an `is`.
+    is_asked_for: bool,
     /// Where the bit of a branch goes, and the first expression of the body of a `for-each`, which
     /// stands for the context that an element is.
     contexts: HashMap<Key, Key>,
@@ -335,19 +340,20 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
-    let mut lost_as_a_match = swap.lost;
+    let (mut lost_as_a_match, mut unlike_a_match) = (swap.lost, false);
     if sides.iter().any(|side| side.has_an_is()) {
         let as_a_match = read(Reading {
             is_as_a_match: true,
             ..Reading::default()
         });
-        let as_a_match = as_a_match.map_err(|_| IS_AS_A_MATCH)?;
-        // Nothing can ask for the bit of a branch of an `is`: that is `true` or `false`.
-        let moves = as_a_match.moves.iter();
-        let mut moves = moves.filter(|[_, (_, to)]| !sides[NEW].is_branch_of_an_is(*to));
-        if !moves.by_ref().eq(&swap.moves) {
+        let mut as_a_match = as_a_match.map_err(|_| IS_AS_A_MATCH)?;
+        if as_a_match.writes_out_an_is() {
             return Err(IS_AS_A_MATCH);
         }
+        // Nothing in this version can ask for the bit of a branch of an `is`: that is `true` or `false`.
+        let moves = as_a_match.moves.iter();
+        let moves = moves.filter(|[_, (_, to)]| !sides[NEW].is_branch_of_an_is(*to));
+        unlike_a_match = as_a_match.is_asked_for || !moves.eq(&swap.moves);
         lost_as_a_match = as_a_match.lost;
     }
     Ok(Carried {
@@ -355,6 +361,7 @@ pub(crate) fn carried(
         lost: swap.lost,
         doubtful: swap.doubtful,
         lost_as_a_match,
+        unlike_a_match,
     })
 }
 
@@ -472,6 +479,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             entered: reaching(sides[NEW].scoped, |role| {
                 matches!(role, Role::Entered { .. })
             }),
+            asking: reaching(sides[OLD].scoped, |role| matches!(role, Role::Is { .. })),
+            is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
             slower: HashMap::new(),
         };
@@ -489,9 +498,6 @@ impl<'v, 'c> Swap<'v, 'c> {
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
-            if reading.is_as_a_match && from.ran {
-                swap.bits_of_an_is(&found)?;
-            }
             swap.calls(&pair, &found, &mut todo)?;
             // Before the first tick no bit is there to lose.
             if from.ran {
@@ -499,6 +505,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         swap.entries();
+        if reading.is_as_a_match && from.ran {
+            swap.look_at_each_is()?;
+        }
         Ok(swap)
     }
 
@@ -784,24 +793,6 @@ impl<'v, 'c> Swap<'v, 'c> {
         Ok(())
     }
 
-    /// The bits of the branches of each `is` in this pair, as those of a `match`: one that finds no place is a
-    /// loss where state or an `(entered?)` stands in the `is` (SWAP-34 in the rules after the commit of the
-    /// model). Whether the old version has computed the `is`, the engine does not know.
-    fn bits_of_an_is(&mut self, found: &Found<'v>) -> Result<(), &'static str> {
-        let old = &self.versions[OLD];
-        let body = &found.bodies[OLD];
-        for (k, place) in body.inside() {
-            let around = place.around.map(|around| body.places[around].node);
-            if old.side.is_branch_of_an_is(place.node)
-                && around.is_some_and(|is| old.holds_state(is))
-                && found.form(k, Kind::Branch)?.is_none()
-            {
-                self.lost = true;
-            }
-        }
-        Ok(())
-    }
-
     /// The instances of the calls in this pair.
     fn calls(
         &mut self,
@@ -877,13 +868,8 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Whether it matters which elements a `for-each` had: a bit in it is known of some of them, or the new
     /// one asks whether they were there.
     fn reads_elements(&self, old: usize, new: usize) -> bool {
-        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
-        let mut roles = there.roles[new..there.ends[new]].iter();
-        self.has_bits(old + 1..here.ends[old])
-            || roles.any(|role| match role {
-                Role::Call { defop, .. } | Role::Bare { defop, .. } => self.entered[*defop],
-                role => matches!(role, Role::Entered { .. }),
-            })
+        let here = self.versions[OLD].side.scoped;
+        self.has_bits(old + 1..here.ends[old]) || self.asks(new)
     }
 
     /// Whether the type variables of an operator stand for other types in the new call.
@@ -916,7 +902,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let found = self.found(codes)?;
-            let [here, new] = self.versions.each_ref().map(|of| of.side.scoped);
+            let here = self.versions[OLD].side.scoped;
             for (k, place) in found.bodies[OLD].inside() {
                 let role = &here.roles[place.node];
                 let is_a_value = matches!(role, Role::Bare { .. });
@@ -931,24 +917,97 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { .. } => {}
                     _ => continue,
                 }
-                let there = found.call(place.node)?.map(|of| (of, &new.roles[of]));
-                let codes = match (role, there) {
-                    (Role::ForEach { .. }, Some((other, Role::ForEach { .. }))) => {
-                        Some([place.node, other])
-                    }
-                    (
-                        Role::Call { defop: a, .. } | Role::Bare { defop: a, .. },
-                        Some((_, Role::Call { defop: b, .. } | Role::Bare { defop: b, .. })),
-                    ) => Some([here.defops[*a].node, new.defops[*b].node]),
-                    _ => None,
-                };
-                match codes {
+                match self.called(&found, place.node)? {
                     Some(codes) => todo.push((codes, true)),
                     None => self.doubtful = true,
                 }
             }
         }
         Ok(())
+    }
+
+    /// The bodies that the `for-each`, the call or the bare name at this node of the old version computes, and what
+    /// the swap finds for it.
+    fn called(&self, found: &Found<'v>, node: usize) -> Result<Option<[usize; 2]>, &'static str> {
+        let [here, new] = self.versions.each_ref().map(|of| of.side.scoped);
+        let there = found.call(node)?.map(|of| (of, &new.roles[of]));
+        Ok(match (&here.roles[node], there) {
+            (Role::ForEach { .. }, Some((other, Role::ForEach { .. }))) => Some([node, other]),
+            (
+                Role::Call { defop: a, .. } | Role::Bare { defop: a, .. },
+                Some((_, Role::Call { defop: b, .. } | Role::Bare { defop: b, .. })),
+            ) => Some([here.defops[*a].node, new.defops[*b].node]),
+            _ => None,
+        })
+    }
+
+    /// Looks for the bits of the branches of each `is` of the old version, as those of a `match`: one that finds
+    /// no place is a loss where state or an `(entered?)` stands in the `is` (SWAP-34 in the rules after the
+    /// commit of the model), and one that finds a branch of a written `match` may be asked for there (ENTER-15).
+    /// Whether the old version has computed an `is`, the engine does not know.
+    fn look_at_each_is(&mut self) -> Result<(), &'static str> {
+        let (mut todo, mut seen) = (vec![[ISLAND; 2]], HashSet::new());
+        while let Some(codes) = todo.pop() {
+            if !seen.insert(codes) {
+                continue;
+            }
+            let found = self.found(codes)?;
+            let here = &self.versions[OLD];
+            let body = &found.bodies[OLD];
+            for (k, place) in body.inside() {
+                match here.side.scoped.roles[place.node] {
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } if !self.asking[defop] => {}
+                    Role::Call { .. } | Role::Bare { .. } | Role::ForEach { .. } => {
+                        todo.extend(self.called(&found, place.node)?);
+                    }
+                    _ => {}
+                }
+                if !here.side.is_branch_of_an_is(place.node) {
+                    continue;
+                }
+                let around = place.around.map(|around| body.places[around].node);
+                match found.form(k, Kind::Branch)? {
+                    None => self.lost |= around.is_some_and(|is| here.holds_state(is)),
+                    Some(there) => {
+                        let there = found.bodies[NEW].places[there].node;
+                        self.is_asked_for |= self.asks(there);
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether an `(entered?)` stands in this form of the new version or in an operator that it calls.
+    fn asks(&self, node: usize) -> bool {
+        let scoped = self.versions[NEW].side.scoped;
+        let mut roles = scoped.roles[node..scoped.ends[node]].iter();
+        roles.any(|role| match role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.entered[*defop],
+            role => matches!(role, Role::Entered { .. }),
+        })
+    }
+
+    /// Whether one version has an `is` where the other has the `match` that it stands for, written out: to a swap
+    /// that reads them as one, no text around them has changed (EVERY-16, SWAP-05, SWAP-19).
+    fn writes_out_an_is(&mut self) -> bool {
+        [OLD, NEW].into_iter().any(|side| {
+            let [version, other] = [side, 1 - side].map(|side| &self.versions[side]);
+            let nodes = other.side.scoped.roles.iter().zip(&other.code.masked);
+            let written = nodes.filter(|(role, _)| matches!(role, Role::Match { .. }));
+            let written: HashSet<u32> = written.map(|(_, &code)| code).collect();
+            let mut roles = version.side.scoped.roles.iter().enumerate();
+            roles.any(|(node, role)| match role {
+                Role::Is { value, case } => {
+                    let types = &version.side.scoped.types;
+                    let parts = case.map_or(0, |(of, case)| types[of].parts_of(case));
+                    let case = version.side.tree.children(node)[2];
+                    let [value, case] = [*value, case].map(|node| version.code.masked[node]);
+                    written.contains(&self.codes.written_out(value, case, parts))
+                }
+                _ => false,
+            })
+        })
     }
 
     /// Whether a branch or an element has a bit in these nodes of the old version.
