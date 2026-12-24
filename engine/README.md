@@ -99,8 +99,8 @@ script knows no more than the size, the rate, the length and the names, and the 
 the number k; whoever plays gives the pictures themselves (`Frames` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
-its factor (FILE-07, FILE-20); each keeps the way of calls that leads to its `audio`, by which it goes on in the
-next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
+its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
+`for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root
 and every module that `use` reaches (MOD-33), each name that a module defines with the number of its

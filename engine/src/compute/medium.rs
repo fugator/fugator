@@ -9,7 +9,7 @@ use super::raster::LARGE;
 use super::{Task, Walk};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
-use crate::medium::{Fit, Look, Medium, OnARaster};
+use crate::medium::{Fit, Look, Medium, OnARaster, Shown};
 use crate::part::FAULT;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
@@ -38,11 +38,21 @@ impl Reads<'_> {
 /// Which picture of a source a lane shows.
 #[derive(Clone)]
 enum Which {
-    Number(usize),
-    /// None yet: transparent, as large as one would be (FILE-18).
+    Of(Shown),
+    /// None before the first event: transparent, as large as one would be (FILE-18).
     NoneYet,
+    /// The first one that is to stand is not unpacked yet (FILE-06, FILE-24).
+    NotUnpacked,
     /// There is none to show (FILE-24, FILE-35, FILE-36).
     Missing,
+}
+
+impl Which {
+    fn of(content: &Medium, number: usize) -> Which {
+        content
+            .picture(number)
+            .map_or(Which::NotUnpacked, Which::Of)
+    }
 }
 
 /// No voices in so many lanes.
@@ -191,19 +201,22 @@ impl<'t> Walk<'t, '_, '_> {
         let missing = || vec![Which::Missing; lanes];
         let which: Vec<Which> = match declared.kind.name {
             "Image" => match content {
-                Some(_) => vec![Which::Number(1); lanes],
+                Some(content) => vec![Which::of(content, 1); lanes],
                 None => missing(),
             },
             "Images" => {
                 let which = &self.computed((instance, reads.args[0])).data;
-                let number = |lane: usize| match which {
-                    Data::Int(places) => content?.at_the_place(places[lane]),
-                    Data::String(names) => content?.of_the_name(&names[lane]),
-                    _ => unreachable!("the checker saw a place or a name"),
+                let shown = |lane: usize| {
+                    let content = content.filter(|_| active[lane])?;
+                    let number = match which {
+                        Data::Int(places) => content.at_the_place(places[lane]),
+                        Data::String(names) => content.of_the_name(&names[lane]),
+                        _ => unreachable!("the checker saw a place or a name"),
+                    };
+                    Some(Which::of(content, number?))
                 };
-                let which = (0..lanes).map(|lane| active[lane].then(|| number(lane))?);
-                which
-                    .map(|of| of.map_or(Which::Missing, Which::Number))
+                (0..lanes)
+                    .map(|lane| shown(lane).unwrap_or(Which::Missing))
                     .collect()
             }
             _ => {
@@ -213,7 +226,8 @@ impl<'t> Walk<'t, '_, '_> {
                     (None, _) => Ok(Which::Missing),
                     (_, None) => Ok(Which::NoneYet),
                     (Some(content), Some(time)) => {
-                        content.picture_at(time, loops).map(Which::Number)
+                        let number = content.picture_at(time, loops)?;
+                        Ok(Which::of(content, number))
                     }
                 });
                 which.collect::<Result<_, _>>()?
@@ -222,7 +236,7 @@ impl<'t> Walk<'t, '_, '_> {
         let mut rasters = vec![Raster::none(); lanes];
         for (lane, which) in which.into_iter().enumerate().filter(|of| active[of.0]) {
             rasters[lane] = match (&which, reads.otherwise, content) {
-                (Which::Missing, Some(otherwise), _) => {
+                (Which::Missing | Which::NotUnpacked, Some(otherwise), _) => {
                     let Data::Raster(others) = &self.computed((instance, otherwise)).data else {
                         unreachable!("the checker saw a picture behind `:else`")
                     };
@@ -237,11 +251,11 @@ impl<'t> Walk<'t, '_, '_> {
                         true => content.size(),
                         false => self.size_of_reference()?,
                     };
-                    let number = match which {
-                        Which::Number(number) => Some(number),
+                    let shown = match which {
+                        Which::Of(shown) => Some(shown),
                         _ => None,
                     };
-                    self.picture(of, number.map(|number| (content, number)), size)?
+                    self.picture(of, shown, size)?
                 }
             };
         }
@@ -258,12 +272,12 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// The picture of this number on a raster of this size, or a transparent one. The one that a tick shows is there
-    /// for the next, which most often shows the same.
+    /// This picture of a source on a raster of this size, or a transparent one. The one that a tick shows is there for
+    /// the next, which most often shows the same.
     fn picture(
         &mut self,
         of: usize,
-        picture: Option<(&Arc<Medium>, usize)>,
+        shown: Option<Shown>,
         size: [u32; 2],
     ) -> Result<Raster, &'static str> {
         let declared = &self.scoped.outside.sources.devices[of];
@@ -271,7 +285,7 @@ impl<'t> Walk<'t, '_, '_> {
             .option(":fit")
             .and_then(|node| self.tree.leaf(node));
         let picture = OnARaster {
-            of: picture.map(|(medium, number)| medium.picture(number)),
+            of: shown,
             size,
             fit: fit.and_then(Fit::of).unwrap_or_default(),
         };

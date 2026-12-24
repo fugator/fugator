@@ -15,6 +15,7 @@ use std::rc::Rc;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
 
@@ -118,6 +119,24 @@ pub(super) enum ElementKey {
 }
 
 impl ElementKey {
+    /// The key for someone outside of the engine; that of a place is its number and its generation.
+    pub(super) fn value(&self) -> Value {
+        let number = |n: usize| Value::Int(n as i32);
+        match self {
+            ElementKey::Int(n) => Value::Int(*n),
+            ElementKey::String(text) => Value::String(text.to_string()),
+            ElementKey::Id(id) => Value::Id(id.clone()),
+            ElementKey::Case(case, parts) => Value::Case {
+                name: case.name().to_string(),
+                payload: parts.iter().map(ElementKey::value).collect(),
+            },
+            ElementKey::Place(place, generation) => {
+                Value::List(vec![number(*place), number(*generation as usize)])
+            }
+            ElementKey::Some => Value::Unit,
+        }
+    }
+
     /// The names of the cases in it.
     pub(super) fn names(&self) -> Vec<&str> {
         match self {

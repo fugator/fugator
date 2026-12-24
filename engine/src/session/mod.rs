@@ -280,6 +280,7 @@ impl Session {
                 }
             }
         }
+        post.pictures.forget(now);
         Ok(())
     }
 
