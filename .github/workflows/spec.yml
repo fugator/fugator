@@ -10,15 +10,16 @@
 # Linux; drafts are not checked; a newer push cancels the run of the same pull request. What spec.py check
 # spreads over the cores, the small programs, is worked out before it by four runners at once (ADR-0142). They
 # and risk run under PyPy 3.11, which ran the small programs two to five times as fast as CPython 3.13 here
-# (#242), and so does spec.py check on Windows, so that every example runs under PyPy too; everything else runs
-# under CPython 3.13, which is faster for many short runs and for the examples, whose lines PyPy has to trace.
+# (#242); everything else runs under CPython 3.13, which is faster for many short runs and for the examples, whose
+# lines PyPy has to trace. Until ADR-0148 spec.py check on Windows ran under PyPy too, which took from 10 to 98
+# minutes; all-platforms now runs every example under PyPy once a week.
 # The tools need Python 3.11 or newer, and spec.py also runs under PyPy.
 #
 # How long a job may run: every job up to 360 minutes, the most GitHub allows on its own runners, so
 # that only a run that hangs is ended; Johannes chose on a card on 2026-12-16 that a time no longer
 # turns a check red. Each job that does work ends with a step that writes its minutes into the summary
 # of the run and gives a warning when they pass its budget: spec.py check 10 on Linux, where the shares of the drivers
-# before it have 30 each (60 for all in one job until ADR-0142), and 30 on Windows, each part of the self-test 30
+# before it have 30 each (60 for all in one job until ADR-0142), and on Windows, each part of the self-test 30
 # (45 for the whole until ADR-0102), each part of mutation 60, risk 20; the warning changes no result. Until then a job was ended at a limit
 # and failed, and the limits grew with the specification: check and the self-test 150 minutes each,
 # where the self-test runs the drivers in its copies only over the small programs up to the number of
@@ -40,6 +41,10 @@
 # drivers, mutation and the verdicts of risk give what they gave there, since the model and the drivers are
 # determined: spec.py check then runs without the drivers, mutation and risk's verdicts not at all. Of the
 # 30 merges before 2026-12-21, 13 were such a change: records, research, rules of work, proposals.
+#
+# What a pull request passed with is not checked again on main (ADR-0148): after the merge the job `known` looks
+# whether the tree of the new commit is the one the pull request passed this workflow with. If so, the jobs that
+# work are skipped, and check and mutation pass and name that run; if not, or if it cannot tell, everything runs.
 name: spec
 
 on:
@@ -61,21 +66,59 @@ defaults:
     shell: bash
 
 jobs:
+  # On main only: the run of the pull request this commit came with, if that run passed on the same tree (ADR-0148).
+  # The pull request checked its head merged with main. Where its head contains the commit before the push, that is
+  # the tree of the head, and it was compared with the same main. Any answer that is missing leaves the output
+  # empty, and then everything runs.
+  known:
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      run: ${{ steps.known.outputs.run }}
+    steps:
+      - id: known
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          tree() { gh api "repos/$REPO/git/commits/$1" --jq .tree.sha; }
+          say() { echo "$1" | tee -a "$GITHUB_STEP_SUMMARY"; }
+          head=$(gh api "repos/$REPO/commits/$GITHUB_SHA/pulls" \
+            --jq '[.[] | select(.merged_at != null and .base.ref == "main")][0].head.sha // empty')
+          if [ -z "$head" ]; then say "No merged pull request brought $GITHUB_SHA: everything runs."; exit 0; fi
+          passed=$(tree "$head") pushed=$(tree "$GITHUB_SHA")
+          if [ -z "$passed" ] || [ "$passed" != "$pushed" ]; then say "The tree is not that of $head: everything runs."; exit 0; fi
+          behind=$(gh api "repos/$REPO/compare/$BEFORE...$head" --jq .behind_by)
+          if [ "$behind" != 0 ]; then say "$head does not contain $BEFORE: everything runs."; exit 0; fi
+          run=$(gh api "repos/$REPO/actions/workflows/spec.yml/runs?event=pull_request&head_sha=$head&per_page=100" \
+            --jq '.workflow_runs | max_by(.run_number) | select(.status == "completed" and .conclusion == "success") | .html_url')
+          if [ -z "$run" ]; then say "The last run on $head did not pass: everything runs."; exit 0; fi
+          say "The same tree passed in $run: nothing runs again."
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+
   # spec.py check and the self-test each in a job of its own, on both systems at the same time (#240).
   # On Windows check runs without the drivers: they gave the same lines on both systems (2026-12-16), and
   # all-platforms runs them there once a week (ADR-0101 sentence 7).
   spec-check-windows:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
     strategy:
       matrix:
         include:
-          - {os: windows-latest, python: pypy3.11}
+          - {os: windows-latest, python: "3.13"}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 360
     env:
       LABEL: spec.py check (${{ matrix.os }}, ${{ matrix.python }})
-      BUDGET: 30
+      BUDGET: 10
     steps:
       # The first step of every job that does work notes when it began; its last reports how long it ran.
       - &begin
@@ -113,7 +156,8 @@ jobs:
 
   # What the drivers spread over the cores, the small programs, in four shares on four runners at once (ADR-0142).
   drivers:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: drivers, share ${{ matrix.part }} of 4
     strategy:
       fail-fast: false
@@ -155,7 +199,7 @@ jobs:
   # read changed on main between them and this job, check refuses them (exit code 2), and one runner works everything
   # out, under PyPy.
   spec-check:
-    if: ${{ !github.event.pull_request.draft }}
+    if: ${{ !cancelled() && !github.event.pull_request.draft && needs.drivers.result == 'success' }}
     name: spec.py check (ubuntu-latest, 3.13)
     needs: drivers
     runs-on: ubuntu-latest
@@ -200,7 +244,8 @@ jobs:
   # The self-test in four parts on each system at the same time (ADR-0142, two until then); each part makes every
   # fourth case, and each part with defects checks the unchanged copy first (ADR-0102).
   selftest:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: selftest (${{ matrix.os }}, ${{ matrix.python }}, part ${{ matrix.part }} of 4)
     strategy:
       fail-fast: false
@@ -224,12 +269,12 @@ jobs:
   # The two names the ruleset of main requires, check (ubuntu-latest, 3.13) and check (windows-latest,
   # 3.13): each passes only if spec.py check and the self-test passed on both systems, since GitHub gives
   # one result for all the runs of a matrix job. The 3.13 in the names is the Python of the self-test and of
-  # spec.py check on Linux (ADR-0142); on Windows that runs under PyPy 3.11 (#242). So on a pull request the
-  # self-test sees only the counting of lines with sys.monitoring; the trace function that PyPy and Python 3.11
-  # use is self-tested in all-platforms.yml, on main and by hand.
+  # spec.py check on both systems (ADR-0142, ADR-0148). So on a pull request lines are counted only with
+  # sys.monitoring; the trace function that PyPy and Python 3.11 use runs in all-platforms.yml, once a week and
+  # by hand. On main they pass at once where the pull request passed with the same tree.
   check:
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: [spec-check, spec-check-windows, selftest]
+    needs: [known, spec-check, spec-check-windows, selftest]
     strategy:
       fail-fast: false
       matrix:
@@ -240,17 +285,20 @@ jobs:
     timeout-minutes: 360
     steps:
       - env:
+          KNOWN: ${{ needs.known.outputs.run }}
           LINUX: ${{ needs.spec-check.result }}
           WINDOWS: ${{ needs.spec-check-windows.result }}
           SELFTEST: ${{ needs.selftest.result }}
         run: |
+          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148)."; exit 0; fi
           echo "spec.py check on Linux: $LINUX, on Windows: $WINDOWS; the self-test on both systems: $SELFTEST"
           test "$LINUX" = success && test "$WINDOWS" = success && test "$SELFTEST" = success
 
   # mutation.py in four parts on four runners at once (#222); each part makes every fourth change of those the
   # pull request or the push can touch (ADR-0103).
   mutation-part:
-    if: ${{ !github.event.pull_request.draft }}
+    needs: known
+    if: ${{ !cancelled() && !github.event.pull_request.draft && !needs.known.outputs.run }}
     name: mutation part ${{ matrix.part }} of 4
     strategy:
       fail-fast: false
@@ -285,13 +333,15 @@ jobs:
   # The name the ruleset of main requires: it passes only if all four parts passed.
   mutation:
     if: ${{ always() && !github.event.pull_request.draft }}
-    needs: mutation-part
+    needs: [known, mutation-part]
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
       - env:
+          KNOWN: ${{ needs.known.outputs.run }}
           PARTS: ${{ needs.mutation-part.result }}
         run: |
+          if [ -n "$KNOWN" ]; then echo "The same tree passed in $KNOWN (ADR-0148)."; exit 0; fi
           echo "The four parts of mutation: $PARTS"
           test "$PARTS" = success
 

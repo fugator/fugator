@@ -46,7 +46,7 @@ An agent merges a pull request of any class when Johannes asks for exactly that 
 ## After the merge
 
 13. Tell Johannes the commit on `main`. The issue that the pull request names with `Closes` closes with the merge; his word covers that.
-14. Look at the next run of the checks on `main`. If it fails, tell him at once: two pull requests that passed alone can fail together, and GitHub does not stop that here.
+14. Look at the next run of the checks on `main`. If it fails, tell him at once: two pull requests that passed alone can fail together, and GitHub does not stop that here. Where the commit has the tree its pull request passed `spec` with, that run names the one of the pull request and skips its other jobs (ADR-0148); what it skips so counts as finished.
 15. The branch and the worktree are removed by whoever owns them (skill `work-on-issue`, step 17). Do not delete a branch that is not yours without asking (`AGENTS.md` rule 7).
 
 ## A merge list and its run
