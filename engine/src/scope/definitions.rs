@@ -225,6 +225,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
                 // With `:gpu` it is like one that is not written as it must be (box `options`).
                 Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
+                // Where no expression stands the checker does not look at it.
+                _ if matches!(
+                    self.tree.head(of.top),
+                    Some("defrecord" | "defenum" | "definterface")
+                ) =>
+                {
+                    Meaning::Hole(None)
+                }
                 _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);

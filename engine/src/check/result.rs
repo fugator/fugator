@@ -5,8 +5,8 @@
 //! (NR-137), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
 //! it finds nothing where such a value stands wrong, and its number literals stay as they are beside
 //! it. So the engine types a program that reads one twice: once as the model does, and that gives the
-//! findings; then with the types that these values have ([`Known`]). Where the second one finds more,
-//! the engine stops.
+//! findings; then with the types that these values have ([`Known`]). Where the second one finds more, or an own
+//! sign for one of these types, the engine stops.
 
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
@@ -111,7 +111,9 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         let mut checker = Checker::typed(tree, scoped, Some(&known));
         checker.finish();
         let second = checker.what_counts();
-        if second.open.is_some()
+        // An own sign is meant that no node of the tree names.
+        if !checker.own_calls.is_empty()
+            || second.open.is_some()
             || second.found != first_counts.found
             || second.literals != first_counts.literals
         {
@@ -134,7 +136,7 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         outputs = Checker::typed(tree, scoped, Some(&known)).types_of_outputs();
     }
     let mut checker = Checker::typed(tree, scoped, Some(&known));
-    if !checker.found.is_empty() {
+    if !checker.found.is_empty() || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     let second = checker.checked(&outputs);
@@ -338,9 +340,9 @@ impl Checker<'_, '_> {
             true => self.variables_written(),
             false => HashMap::new(),
         };
+        let is_a_fault = self.is_counted_twice() || self.takes_two_types_for_one();
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
-        let is_a_fault = self.is_counted_twice() || self.takes_two_types_for_one();
         Checked {
             findings: self.findings(),
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),

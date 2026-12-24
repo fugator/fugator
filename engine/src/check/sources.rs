@@ -4,7 +4,7 @@
 //! else is wrong in the program or keeps the checker from an answer does not matter there, not even in
 //! the same line (FIND-02).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 
 use super::result::alone;
@@ -15,7 +15,7 @@ use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Role, Scoped, resolve};
+use crate::scope::{Hole, Role, Scoped, resolve};
 use crate::source::Control;
 use crate::{compute, source};
 
@@ -71,23 +71,27 @@ pub(super) fn add_findings(
     if checked.unstated.is_some() {
         return;
     }
+    let controls = &scoped.outside.sources.controls;
+    let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
-    for control in &scoped.outside.sources.controls {
+    let mut numbers: HashMap<usize, Found> = match is_whole {
+        true => {
+            let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
+            controls.iter().filter(has_numbers).map(codes).collect()
+        }
+        false => beside_definitions(tree, modules, scoped, controls.iter().filter(has_numbers)),
+    };
+    for control in controls {
         let mut codes = Vec::new();
         // SRC-17.
         if control.slew.is_some() && !control.has_range {
             codes.push("E-QUELLE-02");
         }
-        if control.default.is_some() && (control.has_range || control.slew.is_some()) {
-            let found = match is_whole {
-                true => codes_of_numbers(tree, scoped, checked, control),
-                false => codes_beside_definitions(tree, modules, scoped, control),
-            };
-            match found {
-                Ok(found) => codes.extend(found),
-                Err(Stop::Open(reason)) => _ = checked.open.get_or_insert(reason),
-                Err(Stop::Unstated(reason)) => _ = checked.unstated.get_or_insert(reason),
-            }
+        match numbers.remove(&control.node) {
+            Some(Ok(found)) => codes.extend(found),
+            Some(Err(Stop::Open(reason))) => _ = checked.open.get_or_insert(reason),
+            Some(Err(Stop::Unstated(reason))) => _ = checked.unstated.get_or_insert(reason),
+            None => {}
         }
         let line = tree.nodes()[control.node].line;
         checked
@@ -102,26 +106,55 @@ pub(super) fn add_findings(
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
 }
 
-/// The codes of the findings on the numbers of a Control in a program of which only the definitions count
-/// that it uses.
-fn codes_beside_definitions(
+/// The codes of the findings on the numbers of a Control, or why nobody knows them.
+type Found = Result<Vec<&'static str>, Stop>;
+
+/// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
+/// count that it uses. Those that use the same ones are looked at together, as long as nothing is wrong there; at
+/// the first one of which nobody can say it, that is all.
+fn beside_definitions<'c>(
     tree: &Tree<'_>,
     modules: &Modules,
     scoped: &Scoped,
-    control: &Control,
-) -> Result<Vec<&'static str>, Stop> {
-    let kept = with_definitions(tree, control.node);
-    let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
-    let scoped = resolve(&tree, &modules, scoped.size);
-    let [control] = &scoped.outside.sources.controls[..] else {
-        unreachable!("the one that is kept")
-    };
-    codes_of_numbers(&tree, &scoped, &alone(&tree, &scoped), control)
+    controls: impl Iterator<Item = &'c Control>,
+) -> HashMap<usize, Found> {
+    let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+    let about = about(tree);
+    for control in controls {
+        let used = definitions_of(tree, &about, control.node);
+        together.entry(used).or_default().push(control.node);
+    }
+    let mut todo: Vec<(Vec<usize>, Vec<usize>)> = together.into_iter().collect();
+    let mut found = HashMap::new();
+    while let Some((definitions, nodes)) = todo.pop() {
+        let kept = definitions.iter().chain(&nodes).copied().collect();
+        let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
+        let scoped = resolve(&tree, &modules, scoped.size);
+        let checked = alone(&tree, &scoped);
+        let is_wrong = checked.unstated.or(checked.open).is_some()
+            || checked.findings.iter().any(Finding::is_error);
+        if is_wrong && nodes.len() > 1 {
+            todo.extend(
+                nodes
+                    .into_iter()
+                    .map(|node| (definitions.clone(), vec![node])),
+            );
+            continue;
+        }
+        for control in &scoped.outside.sources.controls {
+            let codes = codes_of_numbers(&tree, &scoped, &checked, control);
+            let is_the_end = matches!(codes, Err(Stop::Unstated(_)));
+            found.insert(control.node, codes);
+            if is_the_end {
+                return found;
+            }
+        }
+    }
+    found
 }
 
-/// This form on the top level and the definitions that it can use: each that says something about a word in
-/// one of them.
-fn with_definitions(tree: &Tree<'_>, top: usize) -> HashSet<usize> {
+/// The definitions that say something about each word.
+fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
     let mut about: HashMap<&str, Vec<usize>> = HashMap::new();
     for &top in tree.tops() {
         let parts = tree.children(top).get(1..).unwrap_or_default();
@@ -141,15 +174,24 @@ fn with_definitions(tree: &Tree<'_>, top: usize) -> HashSet<usize> {
             about.entry(word).or_default().push(top);
         }
     }
-    let mut kept = HashSet::from([top]);
+    about
+}
+
+/// The definitions that this form on the top level can use, in the order of the text: each that says something about
+/// a word in it or in one of them.
+fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, top: usize) -> Vec<usize> {
+    let mut used = BTreeSet::new();
+    let mut words = HashSet::new();
     let mut todo = vec![top];
     while let Some(top) = todo.pop() {
         for word in (top..tree.end(top)).filter_map(|node| tree.leaf(node)) {
-            let of = about.remove(word).unwrap_or_default();
-            todo.extend(of.into_iter().filter(|&of| kept.insert(of)));
+            if words.insert(word) {
+                let of = about.get(word).into_iter().flatten().copied();
+                todo.extend(of.filter(|&of| used.insert(of)));
+            }
         }
     }
-    kept
+    used.into_iter().collect()
 }
 
 /// The codes of the findings on the numbers of a Control (SRC-12, SRC-13).
@@ -158,7 +200,7 @@ fn codes_of_numbers(
     scoped: &Scoped,
     checked: &Checked,
     control: &Control,
-) -> Result<Vec<&'static str>, Stop> {
+) -> Found {
     let Some(default) = control.default.filter(|_| control.known) else {
         return Ok(Vec::new());
     };
@@ -169,11 +211,27 @@ fn codes_of_numbers(
     if let Some(reason) = checker.unstated.or(checker.open) {
         return Err(Stop::Unstated(reason));
     }
-    let mut roles = scoped.roles[control.node..scoped.ends[control.node]].iter();
-    let calls = roles.any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
+    let roles = &scoped.roles[control.node..scoped.ends[control.node]];
+    // A name that nobody knows beside the definitions, or that its module does not see (MOD-12, MOD-23).
+    let is_unknown = |role: &Role| match role {
+        Role::Hole { of, .. } => *of != Hole::Defop,
+        role => matches!(role, Role::Apart(_)),
+    };
+    if roles.iter().any(is_unknown) {
+        return Ok(Vec::new());
+    }
+    let calls = |role: &Role| matches!(role, Role::Call { .. } | Role::Bare { .. });
+    // One with `:gpu`, which no rule explains.
+    let calls_unread = |role: &Role| match role {
+        Role::Hole { of, .. } => *of == Hole::Defop,
+        _ => false,
+    };
     let is_broken = checked.unstated.or(checked.open).is_some()
-        || checked.findings.iter().any(Finding::is_error);
-    if calls && is_broken {
+        || has_an_error_outside(tree, scoped, checked, control.node);
+    if roles
+        .iter()
+        .any(|role| calls_unread(role) || is_broken && calls(role))
+    {
         return Err(Stop::Unstated(BROKEN_OPERATOR));
     }
     let of = checker.types.now(checker.typ(default));
@@ -197,4 +255,30 @@ fn codes_of_numbers(
         bounds.as_ref(),
         control.slew.map(of),
     ))
+}
+
+/// Whether something is wrong outside of this declaration: what is wrong with a name in it, such as one that its
+/// module does not see, breaks no operator.
+fn has_an_error_outside(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    checked: &Checked,
+    declaration: usize,
+) -> bool {
+    let errors = checked.findings.iter().filter(|of| of.is_error());
+    let errors: Vec<u32> = errors.map(|of| of.line).collect();
+    if errors.is_empty() {
+        return false;
+    }
+    let (mut own, mut others) = (HashSet::new(), HashSet::new());
+    for &top in tree.tops() {
+        let lines = match top == declaration {
+            true => &mut own,
+            false => &mut others,
+        };
+        let nodes = &tree.nodes()[top..scoped.ends[top]];
+        lines.extend(nodes.iter().map(|node| node.line));
+    }
+    let is_outside = |line| !own.contains(line) || others.contains(line);
+    errors.iter().any(is_outside)
 }

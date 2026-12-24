@@ -732,16 +732,21 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        (node..self.ends[node]).any(|k| match self.roles[k] {
-            Role::Apart(_) => tree.leaf(k).is_none(),
+        (node..self.ends[node]).any(|k| self.is_like_a_hole(tree, k))
+    }
+
+    /// Whether the node itself is like one.
+    pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
                 delay: None,
                 ..
             } => true,
-            _ => self.holes.contains(&k),
-        })
+            _ => self.holes.contains(&node),
+        }
     }
 
     /// Whether the node stands under `:init` in the head of an island.

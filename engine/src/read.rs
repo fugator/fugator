@@ -481,6 +481,20 @@ impl<'a> Tree<'a> {
     /// The program of these forms on the top level alone.
     pub(crate) fn only(&self, kept: &HashSet<usize>) -> Tree<'a> {
         let mut out = self.clone();
+        // What stands in the others is still counted, but as nothing that a program could mean.
+        let mut is_kept = false;
+        for (k, node) in out.nodes.iter_mut().enumerate() {
+            if node.parent.is_none() {
+                is_kept = kept.contains(&k);
+            }
+            if !is_kept {
+                node.item = Item::Seq {
+                    bracket: Bracket::Square,
+                    children: Vec::new(),
+                };
+                (node.chain, node.unseen, node.whole, node.sign) = (None, None, false, None);
+            }
+        }
         out.tops.retain(|top| kept.contains(top));
         out.values.clear();
         out

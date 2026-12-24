@@ -63,10 +63,12 @@ mod types;
 mod waiting;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::ops::Range;
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::library::Vector;
+use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
 use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
@@ -251,7 +253,7 @@ struct Checker<'t, 'a> {
     stored: Vec<Type>,
     is_blind: bool,
     /// The nodes of the one declaration that is typed beside the definitions alone ([`sources`]).
-    alone: Option<std::ops::Range<usize>>,
+    alone: Option<Range<usize>>,
     /// For each expression the kinds of its collection, once the types are known; and before that, once
     /// something asks where a pool lies.
     kinds: Vec<Kinds>,
@@ -1365,13 +1367,40 @@ impl<'t, 'a> Checker<'t, 'a> {
         others.any(|of| of.code.starts_with("E-TYP-") && !once.insert((of.line, &of.code)))
     }
 
-    /// Whether the model takes a type of the program for a built-in one because it has its name, which is
-    /// `E-NAME-02` (MOD-31): where the program computes with values or builds one of its own.
-    fn takes_two_types_for_one(&self) -> bool {
-        let is_built_in = |name: &str| crate::module::is_built_in(crate::module::written(name));
-        let mut types = self.scoped.types.iter();
-        let does_so = |role: &Role| matches!(role, Role::Operator(_)) || role.is_built();
-        types.any(|of| is_built_in(&of.names.name)) && self.scoped.roles.iter().any(does_so)
+    /// Whether the model says something else because it takes a type of the program for a built-in one with its name
+    /// (E-NAME-02 for most of them, MOD-31): beside a type that does not fit, in an operator, in a GPU body, and
+    /// wherever a value of an own `Fn` stands.
+    fn takes_two_types_for_one(&mut self) -> bool {
+        let scoped = self.scoped;
+        let name_of = |name: &str| ALIKE_BY_NAME.into_iter().find(|&of| of == written(name));
+        let own = scoped.types.iter().map(|of| name_of(&of.names.name));
+        let own: Vec<Option<&str>> = own.collect();
+        if own.iter().all(Option::is_none) {
+            return false;
+        }
+        let misfits = self.found.iter().chain(&self.there).copied();
+        let misfits = misfits.filter(|(_, code)| ["E-TYP-05", MISFIT, "E-TYP-12"].contains(code));
+        let misfits: HashSet<u32> = misfits.map(|(line, _)| line).collect();
+        let there = self.places.bodies.iter();
+        let there: Vec<Range<usize>> = there.map(|of| of.node..scoped.ends[of.node]).collect();
+        (0..scoped.roles.len()).any(|node| {
+            let of = self.typ(node);
+            let up = self.tree.parent(node).map(|up| &scoped.roles[up]);
+            let is_computed_with = matches!(up, Some(Role::Operator(_)));
+            match self.types.name(of) {
+                Some(Name::Defined(k)) if own[k].is_some() => {
+                    let is_there = || there.iter().any(|body| body.contains(&node));
+                    let is_beside_one = misfits.contains(&self.line(node));
+                    own[k] == Some("Fn") || is_computed_with || is_beside_one || is_there()
+                }
+                Some(Name::Float) => is_computed_with && own.contains(&Some("Float")),
+                Some(Name::List) => is_computed_with && own.contains(&Some("List")),
+                Some(Name::Int) if !matches!(scoped.roles[node], Role::Literal) => {
+                    is_computed_with && own.contains(&Some("Int"))
+                }
+                _ => false,
+            }
+        })
     }
 
     /// Every finding, one for each code and line where the rules say so (TYPE-21, FIND-06), in the order
@@ -1393,6 +1422,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         findings
     }
 }
+
+/// The built-in types that the model tells from one of the program by nothing but the name.
+const ALIKE_BY_NAME: [&str; 14] = [
+    "Int", "Float", "Bool", "String", "Keyword", "Unit", "Id", "List", "Fn", "Events", "Pool",
+    "GpuValue", "Texture", "Volume",
+];
 
 /// The code of a type that does not fit where no other rule names one (TYPE-04).
 const MISFIT: &str = "E-TYP-09";

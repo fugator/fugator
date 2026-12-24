@@ -534,7 +534,7 @@ the reason, and the next time a file is saved is the next try:
 - The engine stops at it, in the swap or in its first tick. It does so where the model that judges it
   (`spec-commit`) does, at a raster or a pool on the GPU that a `prev` or a `readback` reads, so at every
   feedback of a picture (box `gpu-state`, #575), and at what its list of reasons names, above all at a program
-  that brings back an island that a swap took away (`fault of the model`, #471).
+  that brings back an island that a swap took away (`fault of the model`, #593).
 - It could read messages that the run has dropped, as no island of the old one could read them any more
   (`messages that the engine has dropped`). The run keeps what was sent in the last second at least, as long
   as that is no more than half a million messages; so this takes a longer `:offset`, a slower island, or very

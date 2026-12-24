@@ -6,7 +6,7 @@ use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
-use crate::part::LIBRARY;
+use crate::part::{FAULT, LIBRARY};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Role, Scoped, Target};
 
@@ -147,12 +147,17 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        self.types.has_sides(self.typ(value))
+        let makes = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
                     Role::Generate { .. } | Role::Fill { .. }
-                ))
+                ));
+        // The model reports at a chain what it does not at the calls that the chain stands for (DEFOP-31).
+        if makes && self.tree.is_a_chain(value) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        makes
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).

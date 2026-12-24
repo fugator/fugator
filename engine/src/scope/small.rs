@@ -295,6 +295,7 @@ impl<'x, 'a> Small<'x, 'a> {
             return Ok(computed.map_or(Size::NotSmall, Size::OfThese));
         }
         let function = match &self.out.roles[id] {
+            Role::Hole { .. } if self.is_of_an_unread(id) => id,
             Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
@@ -320,8 +321,50 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
                 Size::OfTheBody(function, self.body_of(&self.out.defops[*defop])?)
             }
+            Role::Hole { .. } if !self.comes_back(function) => Size::Small,
             _ => Size::NotSmall,
         })
+    }
+
+    /// Whether the name here, or at the head of this call, is that of a `defop` with an option that no rule
+    /// explains (box `options`): none of what it computes counts.
+    fn is_of_an_unread(&self, id: usize) -> bool {
+        let is_one = matches!(
+            self.out.roles[id],
+            Role::Hole {
+                of: Hole::Defop,
+                ..
+            }
+        );
+        let head = self.tree.children(id).first().copied();
+        is_one && !self.out.is_like_a_hole(self.tree, head.unwrap_or(id))
+    }
+
+    /// Whether the `defop` whose name stands here, one with such an option, comes back to itself (INCR-18), by the
+    /// names in the text of it and of those that it names.
+    fn comes_back(&self, id: usize) -> bool {
+        let tree = self.tree;
+        let defops = tree.tops().iter().copied();
+        let defops = defops.filter(|&top| tree.head(top) == Some("defop"));
+        let name = |defop: usize| {
+            tree.children(defop)
+                .get(1)
+                .and_then(|&name| tree.leaf(name))
+        };
+        let defops: HashMap<Option<&str>, usize> =
+            defops.map(|defop| (name(defop), defop)).collect();
+        let first = defops.get(&tree.leaf(id).or(tree.head(id)));
+        let (mut todo, mut seen) = (Vec::from_iter(first), HashSet::new());
+        while let Some(&defop) = todo.pop() {
+            for id in tree.children(defop)[1] + 1..self.out.ends[defop] {
+                let next = tree.leaf(id).and_then(|word| defops.get(&Some(word)));
+                if next.is_some() && next == first {
+                    return true;
+                }
+                todo.extend(next.filter(|&next| seen.insert(next)));
+            }
+        }
+        false
     }
 
     /// The body of a `defop`. The model takes what `:where` asks for as an expression of it.
@@ -433,7 +476,7 @@ impl<'x, 'a> Small<'x, 'a> {
 
     /// The function that the name at the head of a call, or a name alone, means: a `defop`, or what a `let`
     /// binds to it, also through a name that a `let` binds to another; none where only a call knows it, as at a
-    /// method.
+    /// method. Of a `defop` that nobody reads it is its name.
     fn function_named(&self, node: usize) -> Option<usize> {
         let mut at = &self.out.roles[node];
         let mut seen = HashSet::new();
@@ -453,8 +496,15 @@ impl<'x, 'a> Small<'x, 'a> {
                 return None;
             }
             at = &self.out.roles[of.expression];
-            if matches!(at, Role::Fn { .. }) {
-                return Some(of.expression);
+            match at {
+                Role::Fn { .. } => return Some(of.expression),
+                // What a call gives, only that call knows.
+                Role::Call { .. } => return None,
+                Role::Hole { .. } if self.is_of_an_unread(of.expression) => {
+                    let is_a_name = self.tree.leaf(of.expression).is_some();
+                    return is_a_name.then_some(of.expression);
+                }
+                _ => {}
             }
         }
     }
@@ -493,8 +543,11 @@ impl<'x, 'a> Small<'x, 'a> {
                         Item::Seq { bracket: Bracket::Round, children } if children[0] == place
                     )
                 });
-                let is_given_to_one = holder
-                    .is_some_and(|holder| matches!(self.out.roles[holder], Role::Operation { .. }));
+                let is_given_to_one = holder.is_some_and(|holder| match self.out.roles[holder] {
+                    Role::Operation { .. } | Role::Pool { .. } => true,
+                    Role::Miscalled { .. } => self.tree.head(holder).is_some_and(is_of_collections),
+                    _ => false,
+                });
                 match (is_the_head, is_given_to_one) {
                     (true, _) => called.push(place),
                     (false, true) => {}

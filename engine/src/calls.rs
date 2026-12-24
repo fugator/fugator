@@ -277,6 +277,12 @@ impl<'s, 'a> Program<'s, 'a> {
         self.visited > MOST_VISITED
     }
 
+    /// Whether it is one of an interface: which instance a call of it takes, nobody follows here.
+    fn is_a_method(&self, defop: usize) -> bool {
+        let defop = &self.scoped.defops[defop];
+        defop.method.is_some() || defop.free
+    }
+
     /// The binding that the value at `node` is given to: the name of a `let`, or the parameter whose argument it is.
     fn holder(&self, node: usize) -> Option<usize> {
         if self.bound[node].is_some() {
@@ -339,7 +345,9 @@ impl<'s, 'a> Program<'s, 'a> {
                         Some(None) => return Ok(None),
                         None => return Err(up),
                     },
-                    Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                    Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
+                        self.called[*defop].clone()
+                    }
                     _ => return Ok(None),
                 }
             };
@@ -387,7 +395,9 @@ impl<'s, 'a> Program<'s, 'a> {
                                 others.extend(lost);
                                 given
                             }
-                            Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                            Role::Defop(defop) if is_last && !self.is_a_method(*defop) => {
+                                self.called[*defop].clone()
+                            }
                             _ => {
                                 others.push(at);
                                 continue;

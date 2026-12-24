@@ -231,6 +231,32 @@ fn a_call_of_a_wrong_defop_says_nothing_more() {
     }
 }
 
+/// DEFOP-06, FIND-12: a `defop` that stands where a type has its fields, cases or methods defines nothing, so
+/// the call of its name is as unknown as any other.
+#[test]
+fn a_defop_in_a_type_defines_nothing() {
+    for (around, wrong) in [
+        ("(defrecord P (a Int) ?)", "(defop f [(x Int)] -> Int x)"),
+        ("(defenum E (A) ?)", "(defop f [(x Int)] -> Int (sum [x]))"),
+        ("(definterface I [t] ?)", "(defop f [(x t)] -> t x)"),
+    ] {
+        for main in [
+            "(f 1)",
+            "(+ (f 1) true)",
+            "(count [(f true)])",
+            "(let [g f] (g 1 2))",
+        ] {
+            let of = |name: &str| {
+                let main = main
+                    .replace("(f", &format!("({name}"))
+                    .replace(" f]", &format!(" {name}]"));
+                format!("{}\n{main}", around.replace('?', wrong))
+            };
+            same(&of("f"), &of("nobody"));
+        }
+    }
+}
+
 /// ADR-0010, GPU-30, GPU-36, RAND-08: what stands in an unknown part is read for no rule, also for none of
 /// GPU bodies and of rasters as conditions.
 #[test]
