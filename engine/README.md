@@ -130,6 +130,17 @@ outside the delegate what no texel needs (IF-02). The kernel is made with any va
 computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
 `src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
 
+**Long loops.** A long loop outside a raster the CPU computes from a kernel, too, also where a device computes
+the texels: a `fold`, an `iterate` or an `iterate-until` that can make 16 rounds or more for each lane it is
+computed in is there the kernel of one value for each lane, in 32 lanes at most (`src/compute/long.rs`). A
+shorter one goes round by round and node by node, and so does one in more lanes, which the walk computes side
+by side, and one that has no kernel, such as one that keeps a list, a function or a raster from round to round
+or whose delegate makes a list or a time, or one whose rounds make more than four million steps. It is the same
+where the kernel would take longer than the rounds: where the delegate is too large for so few of them, and an
+`iterate-until`, which can end early, counts for 128 at most; and where a late round is the first to need a
+name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
+engine's stops holds here, too.
+
 ## On the GPU
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
@@ -350,8 +361,10 @@ an expression takes one for each of its lanes and 256 more, and where it reads a
 or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
 a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
 a single thread it can be half a minute. Each step of a delegate counts for each texel. What the CPU computes
-in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel, and what goes
-beyond them it computes without blocks, so a large raster with a long delegate can reach the limit.
+in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel and 16 more for
+a whole block, and what goes beyond them it computes without blocks, so a large raster with a long delegate
+can reach the limit. The rounds of a loop that is a kernel count there, each step of them at least 64 times,
+with the making of the kernel, and not among the elements.
 
 ## The files
 
@@ -472,7 +485,7 @@ Beside them:
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
   in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
-  the CPU, and `compute/trace.rs` one step by step, to compare with.
+  the CPU, `compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
