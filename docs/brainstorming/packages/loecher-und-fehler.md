@@ -780,3 +780,9 @@ Dazu drei Zahlen und Fristen, die 6.3 offen lässt oder weicher sagt: Die halbe 
 29. S15b meint einen Schritt, der selbst `_` ist. Fehlt nur der Wert einer Handlung, wie in `(send _ -> p)`, findet der Swap sie wie jede andere über ihren Text ([[STEP-56]]).
 
 Behoben, ohne dass ein Satz sich ändert: Ein eigener Typ namens `Result`, den das Programm benutzt, ließ den Prüfer abstürzen und bekommt jetzt `E-NAME-02`; ein Zweig für einen Typ, den es bei einem Aufruf nicht gibt, zählte bei der Tiefe der Rekursion mit; an einem Port fehlte der erwartete Typ eines Lochs; ein `raise` in einem Startwert neben einem bekannten Typ war `E-TYP-01`; und 1000 Aufrufe durch einen übergebenen Operator reichten für einen Absturz.
+
+## Nachtrag vom 24.12.2026, 03:23 UTC: Zwei Folgefehler und eine Lesart
+
+Kein Satz ändert sich. Veränderte Programme haben zwei Stellen gezeigt, an denen ein Loch in einer Deklaration noch einen Fehler nach sich zog. Hinter `(File a … :type (List _) :else [])` meldete der Prüfer am `:else`, dass nichts den Typ festlegt (`E-TYP-01`). Und an einem `CsvLog` mit `:time _` meldete er die zweite Spalte `time` (`E-DATEI-01`), obwohl dort noch `false` stehen kann. Beides ist behoben ([[FILE-41]], [[FILE-79]]).
+
+30. An der Stelle eines Typs in einer Definition, etwa in `(defop f [(x _)] …)` oder `(defrecord R (a _))`, ist `_` kein Loch, sondern kein Typ, und das ist wie bisher `E-TYP-03` ([[HOLE-01]]). Ein Loch steht nach `kern.md` 2 Nr. 13, „wo ein Ausdruck oder das Feld einer Deklaration stehen müsste“, und eine Definition ist nach 1.4 keine Deklaration. S4e meint die Aufrufe, die eine Zahl, einen Text oder einen Typ im Programm verlangen.
