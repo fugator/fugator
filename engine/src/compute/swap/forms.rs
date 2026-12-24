@@ -379,15 +379,13 @@ impl<'v> Found<'v> {
             calls: Err(FAULT),
             by_module,
         };
-        let (all, unnamed) = match out.forms_inside(codes, versions, is_between) {
+        let forms = match out.forms_inside(codes, versions, is_between) {
             Ok(forms) => forms,
             Err(reason) => {
                 (out.forms, out.calls) = (Err(reason), Err(reason));
                 return out;
             }
         };
-        let bodies = out.bodies.each_ref().map(|body| &**body);
-        let forms = Forms::of(versions, bodies, all, unnamed);
         let pairs = forms.pairs(codes, versions, is_between);
         // No instance of a call lies there: a sequence computes each expression in one of its own.
         if !is_between {
@@ -412,7 +410,7 @@ impl<'v> Found<'v> {
         codes: &mut Codes,
         versions: [&Version<'v>; 2],
         is_between: bool,
-    ) -> Result<([Vec<Form<'v>>; 2], [Vec<Unnamed>; 2]), &'static str> {
+    ) -> Result<Forms<'v>, &'static str> {
         let (mut all, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
         for side in [OLD, NEW] {
@@ -440,7 +438,8 @@ impl<'v> Found<'v> {
                 }
             }
         }
-        Ok((all, unnamed))
+        let bodies = self.bodies.each_ref().map(|body| &**body);
+        Ok(Forms::of(versions, bodies, all, unnamed))
     }
 
     /// The spot in the new body of a name that the old one binds at this spot: the same, or that of the
