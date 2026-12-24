@@ -1,0 +1,19 @@
+[package]
+name = "s3-outputs"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+wgpu.workspace = true
+winit.workspace = true
+pollster.workspace = true
+bytemuck.workspace = true
+
+# The DXGI types of the windows version that wgpu-hal 31 uses (it names 0.62 in its Cargo.toml), so that the
+# swap chain from `as_hal` can be asked for its frame statistics. The lock holds 0.62 once, as wgpu-hal needs it.
+[target.'cfg(windows)'.dependencies.windows62]
+package = "windows"
+version = "0.62"
+default-features = false
+features = ["Win32_Graphics_Dxgi", "Win32_System_Performance"]
