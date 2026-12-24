@@ -26,6 +26,8 @@
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
 //! - [`readback`]: `readback` (`66-gpu`);
+//! - [`draw`]: `draw` and `draw-strokes` (`77-draw`), with [`triangles`], [`strokes`] and their [`target`], and
+//!   [`vertex`]: cameras (`76-camera`), curves and meshes;
 //! - [`lifted`]: operators and `select` over rasters (`67-rasters`);
 //! - [`kernel`]: the delegate of a `generate`, for a device that computes in the place of the CPU;
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
@@ -55,6 +57,7 @@ mod cells;
 mod collections;
 mod components;
 mod defop;
+mod draw;
 mod each;
 mod effect;
 mod fade;
@@ -85,10 +88,14 @@ mod same;
 mod state;
 mod stateful;
 mod stored;
+mod strokes;
 mod swap;
+mod target;
 mod text;
 mod time;
 mod trace;
+mod triangles;
+mod vertex;
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -106,6 +113,7 @@ use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
+use draw::Drawings;
 use effect::Act;
 use fade::Share;
 use function::Applied;
@@ -202,6 +210,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
     /// computed.
     generated: BTreeMap<Key, Generated>,
+    /// For a `draw` or a `draw-strokes`, what it has drawn so far.
+    drawn: BTreeMap<Key, Drawings>,
     /// For a reader what it reads; none where that is its start value.
     read: BTreeMap<Key, Option<Column>>,
     acts: Vec<Act>,
@@ -275,6 +285,7 @@ pub(crate) fn tick(
         outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
         generated: BTreeMap::new(),
+        drawn: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
         sent: 0,
@@ -429,7 +440,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Counts the parts of the values that this node has made, or gives the reason to stop at too
     /// many.
-    fn weigh(&mut self, (_, id): Key, column: &Column) -> Result<(), &'static str> {
+    fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         if matches!(
             self.scoped.roles[id],
             Role::Record { .. } | Role::Case { .. } | Role::With { .. }
@@ -445,7 +456,11 @@ impl<'t> Walk<'t, '_, '_> {
         }
         match column.active.len() {
             // Each part has a value for each lane.
-            lanes if lanes > 1 && size > 1 => self.more_elements(size * lanes),
+            lanes if lanes > 1 && size > 1 => {
+                let frame = self.frames.get_mut(&instance).expect("it computes");
+                frame.elements += size * lanes;
+                self.more_elements(size * lanes)
+            }
             _ => Ok(()),
         }
     }
@@ -529,6 +544,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
+            Role::Draw(drawing) => self.begin_draw(at, drawing, active)?,
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
             _ => false,
@@ -601,6 +617,12 @@ impl<'t> Walk<'t, '_, '_> {
                 let needs = self.needs_of_the_texels(at);
                 needs.unwrap_or_else(|| Task::each(instance, [*size, *delegate], active))
             }
+            Role::Draw(drawing) => self.needs_of_draw(at, drawing, active),
+            Role::Camera(fields) => {
+                Task::each(instance, fields.iter().map(|&(_, value)| value), active)
+            }
+            Role::Geometry { list, .. } => Task::each(instance, [*list], active),
+            Role::FitCurve { list, tolerance } => Task::each(instance, [*list, *tolerance], active),
             Role::Select(args) => Task::each(instance, *args, active),
             Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
             Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
@@ -718,6 +740,12 @@ impl<'t> Walk<'t, '_, '_> {
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
             Role::Generate { .. } => self.compute_generate(at, active),
             Role::Fill { size, value } => self.compute_fill(instance, [*size, *value], active)?,
+            Role::Draw(_) => self.compute_draw(at, active),
+            Role::Camera(fields) => self.compute_camera(instance, fields, active),
+            Role::Geometry { of, list } => self.compute_geometry(*of, (instance, *list), active),
+            Role::FitCurve { list, tolerance } => {
+                self.compute_fit((instance, *list), (instance, *tolerance), active)?
+            }
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)

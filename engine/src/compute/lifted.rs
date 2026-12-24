@@ -96,7 +96,7 @@ impl Walk<'_, '_, '_> {
         if self.comes_in_blocks(size) {
             self.to_look_at.set(self.parts_for(size));
             if let Ok(kernel) = self.kernel_over(of, args, lane)
-                && let InBlocks::Computed(texels) = self.texels_in_blocks(&kernel, size, true)
+                && let InBlocks::Computed(texels) = self.counted_in_blocks(&kernel, size)?
             {
                 return Ok(Raster::new(size, Rc::new(texels)));
             }
@@ -111,6 +111,7 @@ impl Walk<'_, '_, '_> {
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
+            self.more_texels(column.data.size(), part.len())?;
             parts.push(column.data);
         }
         Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
