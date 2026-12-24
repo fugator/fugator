@@ -95,6 +95,28 @@ Ebenso ein `Stored`, dem eine Angabe fehlt oder dessen Angaben nicht stimmen, au
 (not (stored n))
 ```
 
+Hat ein Operator noch eine zweite Definition, geht der Prüfer von einem Gebrauch seines Namens in keine der beiden hinein. Ob das `zahl` nach der Reparatur Zustand hat, weiß er nicht, auch nicht, wo es als Funktion steht oder ein Vorgabewert es ruft:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop zahl)
+(let [f (fn [x] (+ x (zahl)))] (f 1))
+```
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [(x Int)] -> Int (let [n (+ (prev n 0) x)] n))
+(defop zahl)
+(defop zwei [(g (Fn [Int] Int))] -> Int (+ (g 1) (g 2)))
+(zwei zahl)
+```
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop zahl [] -> Int (let [n (+ (prev n 0) 1)] n))
+(defop zahl)
+(defop g [(x Int) :k (k Int :default (zahl))] -> Int (+ x k))
+(g 1)
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1

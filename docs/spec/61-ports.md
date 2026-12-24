@@ -837,7 +837,7 @@ def default_free(facts):
     """A default reads nothing, holds no state and does not act: not in itself and its delegates, not in what it calls
     and not in an operator it names as a function value (kern 3 Nr. 1)."""
     places = environment_places(facts)
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     for node, default in defaults(facts):
         named = [defops[id(u.binding)] for u in facts.uses if id(u.binding) in defops and lies_in(u.path, default.path)]
         if any(lies_in(p, default.path) for p in places) or any(in_body(d, places, facts) for d in named):

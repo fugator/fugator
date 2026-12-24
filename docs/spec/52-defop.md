@@ -203,9 +203,14 @@ def scan_defop(node, scope, owner, facts):
 Für die Regeln unten sammelt der Prüfer die Aufrufe eines `defop` und die Orte im Programm, an denen eine Zelle entsteht oder der Kontext gelesen wird: `prev`, `every-when` und `(entered?)`. Ob ein solcher Ort im Körper eines `defop` liegt, fragt er auch durch die Aufrufe im Körper hindurch und durch die bloßen Namen dort, die für einen Aufruf stehen ([[FN-05]]). Was sonst liest, etwa `tick-rate` und `(control x)`, kennen erst spätere Kapitel; sie hängen es an `READERS` an ([[PORT-22]]).
 
 ```python
+def meant_operators(facts):
+    """The defop that a use of a name means, by the binding of the use. A name that is like a hole means none (FIND-12)."""
+    return {id(b): node for node, b in facts.notes.get('defops', []) if b.name not in facts.notes.get('like-holes', ())}
+
+
 def operator_calls(facts):
     """The calls of a defop on the top level: (call, the defop)."""
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     return [(call, defops[id(head.binding)]) for call, head in facts.notes.get('calls', []) if id(head.binding) in defops]
 
 
@@ -365,7 +370,7 @@ Wie ein `fn` schreibt der bloße Name das Bit der obersten Ebene, wenn er ausgew
 ```python
 def operator_names(facts):
     """Each use of the name of a defop on the top level, at the head of a call or as a function value: (use, the defop)."""
-    defops = {id(b): node for node, b in facts.notes.get('defops', [])}
+    defops = meant_operators(facts)
     return [(use, defops[id(use.binding)]) for use in facts.uses if id(use.binding) in defops]
 
 
