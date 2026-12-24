@@ -20,7 +20,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [engine/652-windows-folder, engine/665-docking]
+        ref: [engine/652-windows-folder]
     env:
       PYTHONUTF8: '1'
     steps:
