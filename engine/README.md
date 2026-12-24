@@ -67,7 +67,7 @@ of its `defop` once the types say which one it means (`src/sign.rs`); then the p
 Which body a method takes, the types say as well (IFACE-11).
 
 **Comparing, ordering, hashing and mixing.** What `=`, `<`, a `hash` and `lerp` do with a value of several parts
-(IFACE-20 to IFACE-35), goes over the columns of these parts: `=` and `<` part by part to the first that
+(DATA-37, IFACE-23 to IFACE-28), goes over the columns of these parts: `=` and `<` part by part to the first that
 differs, a `hash` from one part to the next, and `lerp` for each field of a record by itself. A list goes under
 `=` alone (DATA-38). Where an `instance` of the program says how two values mix, `lerp`, `mix`, `xfade` and
 `smooth` call its method for each of them (`src/compute/mixing.rs`), and an `xfade` with more than two branches
@@ -352,6 +352,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `unicode` | `10-reading`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-121`, `NR-125` | `83-state-operators` |
+| `NR-123` | `85-data` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
 (TEXT-31). The model asks its Python and stops for `unicode` where two versions could differ, or where it does
