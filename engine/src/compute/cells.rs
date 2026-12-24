@@ -130,7 +130,7 @@ impl ElementKey {
     }
 }
 
-/// An element of a `for-each` that has state.
+/// An element of a `for-each` that has state, or in which a `new-id` can stand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Element {
     /// The lane of the instance around the `for-each` whose element it is.
