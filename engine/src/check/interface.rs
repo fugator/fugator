@@ -3,7 +3,7 @@
 
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
-use super::{Checker, MISFIT};
+use super::{Checker, MISFIT, Met};
 use crate::part::{FAULT, INTERFACES, LIBRARY};
 use crate::scope::{Common, Declared, Dimensions, Parts, Role};
 use std::rc::Rc;
@@ -43,7 +43,11 @@ impl Checker<'_, '_> {
         let has_it = self.has_inside(interface, of);
         if has_it {
             if interface != Common::Lerp {
-                self.interfaces_met.push((node, of));
+                self.interfaces_met.push(Met {
+                    node,
+                    of,
+                    is_unsure: false,
+                });
             }
             if !self.is_computed(interface, of) {
                 self.leave_open(INTERFACES);
@@ -168,7 +172,16 @@ impl Checker<'_, '_> {
     fn has_an_instance(&mut self, interface: usize, of: Type, node: usize) -> bool {
         let interface = &self.scoped.interfaces[interface];
         if let Some(common) = interface.common {
-            return self.has(common, of, node);
+            let before = self.interfaces_met.len();
+            let has_it = self.has(common, of, node);
+            let name = common.name();
+            let written = self.types.written(of);
+            let written = written.map_or(name.to_string(), |of| self.scoped.written(&of));
+            let is_unsure = self.scoped.is_maybe_given(name, &written);
+            for met in &mut self.interfaces_met[before..] {
+                met.is_unsure = is_unsure;
+            }
+            return has_it;
         }
         let is_there = |of: &Declared| interface.instances.contains_key(of);
         let of = match self.types.is_any(of) {

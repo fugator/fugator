@@ -302,6 +302,31 @@ impl<'t, 'a> Walk<'t, 'a> {
         is_there && !self.definitions.in_patterns.contains(&node)
     }
 
+    /// Whether a form that defines a name has it at this node.
+    pub(super) fn is_the_name_of_a_definition(&self, node: usize) -> bool {
+        self.definitions.all.iter().any(|of| of.name == node)
+    }
+
+    /// Whether a definition that does not stand on the top level defines the name of this path; then what it
+    /// names is like a hole (FIND-12), and whether the model follows that where a value or a call names it: not
+    /// for an enum, an interface or a record with a small letter, nor for a name with a prefix where the checker
+    /// does not look at the definition.
+    pub(super) fn is_defined_beside_the_top(&self, path: &str) -> Option<bool> {
+        let name = module::without_fields(path);
+        let all = self.definitions.all.iter();
+        let beside = all.filter(|of| of.node != of.top && self.leaf(of.name) == Some(name));
+        let is_followed = |of: &Definition| {
+            let is_named = match of.sort {
+                Sort::Operator => true,
+                Sort::Record => module::without_a_prefix(name).starts_with(char::is_uppercase),
+                Sort::Enum | Sort::Interface => false,
+            };
+            is_named && (!module::is_prefixed(name) || self.is_met(of.node))
+        };
+        let followed: Vec<bool> = beside.map(is_followed).collect();
+        (!followed.is_empty()).then(|| followed.contains(&true))
+    }
+
     /// Whether the same names are like holes where these definitions are not met.
     pub(super) fn has_the_holes_without(&self, unmet: &HashSet<usize>) -> bool {
         self.names_like_holes(unmet) == self.definitions.holes

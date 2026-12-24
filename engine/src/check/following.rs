@@ -432,7 +432,8 @@ impl<'c, 'a> Following<'c, 'a> {
             }
             // One that is not written as it must be gives what the branches give that are.
             Role::Apart(_) if matches!(tree.head(node), Some("match" | "xfade")) => {
-                let branches = items[1..].iter().filter_map(|&branch| tree.call_of(branch));
+                let branches = items.get(2..).unwrap_or_default().iter();
+                let branches = branches.filter_map(|&branch| tree.call_of(branch));
                 let pairs =
                     branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
                 let pairs: Vec<usize> = pairs.copied().collect();

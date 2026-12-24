@@ -112,11 +112,17 @@ impl Checker<'_, '_> {
         self.by_raster(ByRaster::New(texel), size, node)
     }
 
-    /// The size says which place the delegate gets, and with the type the delegate gives, which raster comes
-    /// out (RASTER-82). A value on the GPU counts there as its texel.
+    /// The size of a `generate` says which place its delegate gets (RASTER-82).
+    pub(super) fn sized(&mut self, id: usize, size: usize) {
+        let place = self.by_raster(ByRaster::Place, size, id);
+        self.begun.insert(id, place);
+    }
+
+    /// With the type that the delegate gives, the size says which raster comes out (RASTER-82). A value on the
+    /// GPU counts there as its texel.
     pub(super) fn generate(&mut self, id: usize, size: usize, delegate: usize) -> Type {
         let texel = self.types.left(self.line(id), Left::Waits);
-        let place = self.by_raster(ByRaster::Place, size, id);
+        let place = self.begun.remove(&id).expect("its size comes first");
         let given = match self.gives_its_raster(delegate) {
             true => ANY,
             false => self.types.one_or_raster(self.line(id), texel, true),

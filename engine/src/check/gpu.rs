@@ -7,7 +7,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type};
-use super::{BOOL, Checker, INT, MISFIT};
+use super::{BOOL, Checker, INT, MISFIT, Met};
 use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
@@ -195,7 +195,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         match self.loose_lines(&loose, of, node) {
             Some(lines) => !lines.is_empty(),
             None => {
-                self.leave_open(FLOW);
+                // There the model stops as a whole and does not say what else it found (FIND-02).
+                self.unstated.get_or_insert(FLOW);
                 true
             }
         }
@@ -424,17 +425,26 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_one = |checker: &Self, id: usize| checker.types.now(checker.typ(id)) == wanted;
         let mut found: Vec<usize> = typed.to_vec();
         found.retain(|&id| is_one(self, id));
-        for (node, of) in self.interfaces_met.clone() {
+        let mut unsure = Vec::new();
+        for met in self.interfaces_met.clone() {
+            let Met { node, of, .. } = met;
             let stands_beside = || {
                 let mut items = self.tree.children(node).iter();
                 items.any(|&item| self.of[item].is_some() && is_one(self, item))
             };
             let is_wanted = self.types.now(of) == wanted;
             if is_wanted && !stands_beside() || !is_wanted && self.carries(of, wanted) {
-                found.push(node);
+                match met.is_unsure {
+                    true => unsure.push(node),
+                    false => found.push(node),
+                }
             }
         }
         // The lines are looked for in the order of the text.
+        unsure.sort_unstable();
+        if !self.lines_on_the_gpu(&unsure).is_empty() {
+            self.unstated.get_or_insert(FAULT);
+        }
         found.sort_unstable();
         self.found_at(code, &found);
     }
