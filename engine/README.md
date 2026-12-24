@@ -343,6 +343,9 @@ src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/files.rs          what the commands read from files, also when they change, and write into them
 src/mcp.rs, src/mcp/  the commands for a client of MCP
+src/meaning.rs        what each node of a text is and what each name in it means, also of a program
+                      with errors, for the tools that show or change a text
+src/edit/             writes a gesture of the graph into the text, below
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
@@ -407,6 +410,31 @@ Beside them:
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
 (ADR-0053 sentence 5).
+
+## A gesture in the text
+
+`fugator::edit::change(text, gesture)` writes what someone does in the graph of a program into its
+text: a value at an input, a wire, a node added, deleted, copied or dropped on a wire, a name given
+or taken, nodes put into a `defop` and one dissolved, a comment. It gives the new text, the pieces
+of the old one that it replaces, and which expression became which, so that a swap can leave its
+state with it. `src/edit/mod.rs` lists the gestures and why one is refused.
+
+- Every byte outside of these pieces stays, and every comment. What moves takes its lines and the
+  comments at it along.
+- It computes and checks nothing. An open input is a hole `_`, a node that nobody reads is a binding
+  that nobody uses, and a wrong wire is written as it is drawn; the checker says what is wrong.
+- Every name it does not touch goes on to mean what it meant (`src/meaning.rs`), else the gesture
+  is refused.
+- A node without a name that needs one is called after its operator, with a number: `weich1`
+  (`Draft::free_name` in `src/edit/draft.rs`).
+- It takes one module at a time. It deletes no definition and no declaration, and renames no
+  declaration and no port.
+- It does not know types: who puts nodes into a `defop` says those of its parameters and its
+  result, and who dissolves one has to look at where its signature made a `Float` of an `Int`,
+  because the copy does not.
+
+`tests/edit.rs` holds the texts that gestures are to give, 31 of them first written by hand, and
+random gestures one after another.
 
 ## The command
 
