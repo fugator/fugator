@@ -548,6 +548,8 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 
 ![[FILE-24]]
 
+![[NR-237]]
+
 ### Größe
 
 ![[FILE-26]]
