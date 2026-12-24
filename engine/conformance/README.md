@@ -36,7 +36,8 @@ reject the copy.
   it still shows the difference, and why it is kept. They are compared in every run. What they give
   says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
   difference at a damaged copy, or at a program that the comparison does not hold, adds its smallest
-  program here.
+  program here. Others are kept because without them nothing noticed a fault that
+  [../mutation/](../mutation/README.md) built into the engine.
 - `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
   form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
   it. At such a program nothing is compared, except that the engine must not panic. A failure
@@ -126,6 +127,12 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
 | came to no end with a damaged copy | is not asked | allowed and counted |
+
+The engine runs every program a second time, with a device that takes the steps of each kernel on the CPU
+(`../tests/shared/device.rs`), and the engine must say the same as without it: what computes on the GPU
+means what it means on the CPU (GPU-16). Only the stop for `GPU body without a kernel` (#517) is allowed
+there, and counted. Anything else is a deviation, whatever the model says to the program. What a GPU
+computes of the same kernels is compared in [../gpu/](../gpu/README.md).
 
 Findings are compared as a list without their order: the same codes in the same lines, each as
 often. The comparison fails at every deviation, at every stop whose reason the list does not name,

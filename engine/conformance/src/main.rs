@@ -10,8 +10,14 @@
 //! failure is a fault of the model, and it holds if it stands in the list of its crashes, which is
 //! kept like the list of reasons. With `--report` it says the same and fails at nothing, for the
 //! run on `main` against the newest model.
+//!
+//! It also runs the engine on every program a second time, with a device that takes the steps of each
+//! kernel on the CPU, and fails where the engine then says something else: what computes on the GPU
+//! means what it means on the CPU (GPU-16).
 
 mod compare;
+#[path = "../../tests/shared/device.rs"]
+mod device;
 mod json;
 
 use std::collections::BTreeMap;
@@ -20,7 +26,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::process::ExitCode;
 
 use compare::{Judgement, Said, case_of, judge};
-use fugator::{Program, Recording, run};
+use fugator::{Outcome, Program, Recording, run, run_on};
 
 /// The deviations shown in full; the others are counted.
 const SHOWN: usize = 20;
@@ -134,7 +140,39 @@ struct Tally {
     crashed: BTreeMap<String, usize>,
     /// crash not in the list -> the first program at which the model failed with it
     unknown: BTreeMap<String, String>,
+    /// programs of which a device computed a kernel, and the engine says the same as without it
+    on_a_device: usize,
+    /// programs at which the engine stops with a device, as it has no kernel for a GPU body
+    without_a_kernel: usize,
     deviations: Vec<String>,
+}
+
+/// What the engine says to a program with a device, beside what it says without one.
+enum OnADevice {
+    /// the same, and whether the device computed a kernel
+    Same(bool),
+    /// a GPU body in it has no kernel (#517)
+    WithoutAKernel,
+    /// something else, which must not be
+    Other(String),
+}
+
+/// Runs the engine on the program with a device that takes the steps of each kernel on the CPU.
+fn on_a_device(program: &Program<'_>, recording: &Recording, without: &Outcome) -> OnADevice {
+    let mut device = device::StepByStep::default();
+    let with = catch_unwind(AssertUnwindSafe(|| run_on(program, recording, &mut device)));
+    match with {
+        Err(_) => OnADevice::Other("the engine panicked with a device".to_string()),
+        Ok(Outcome::Stop { reason, .. }) if reason == "GPU body without a kernel" => {
+            OnADevice::WithoutAKernel
+        }
+        Ok(with) if format!("{with:?}") == format!("{without:?}") => {
+            OnADevice::Same(!device.kernels.is_empty())
+        }
+        Ok(with) => OnADevice::Other(format!(
+            "with a device the engine says {with:?}, without one {without:?}"
+        )),
+    }
 }
 
 fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>, String> {
@@ -163,9 +201,17 @@ fn compare_all(verdicts: &str, stops: &str, crashes: &str) -> Result<Vec<String>
             text: &case.program,
             size: case.size,
         };
-        let outcome = catch_unwind(AssertUnwindSafe(|| {
-            run(&program, &Recording::of_block(program.text, case.ticks))
-        }));
+        let recording = Recording::of_block(program.text, case.ticks);
+        let outcome = catch_unwind(AssertUnwindSafe(|| run(&program, &recording)));
+        if let Ok(outcome) = &outcome {
+            match on_a_device(&program, &recording, outcome) {
+                OnADevice::Same(computed) => tally.on_a_device += usize::from(computed),
+                OnADevice::WithoutAKernel => tally.without_a_kernel += 1,
+                OnADevice::Other(problem) => tally
+                    .deviations
+                    .push(format!("{} {:?}: {problem}", case.source, case.case)),
+            }
+        }
         if let (Said::Crash { text }, true, Ok(_)) = (&case.said, broken(&case.source), &outcome) {
             let crash = text.split(": ").next().unwrap_or_default();
             if !known.contains_key(crash) {
@@ -246,6 +292,10 @@ fn summary(
     out.push(format!(
         "the engine: says what the model says {}, stops {stopped}, gives nothing else where the model is not determined {}",
         tally.same, tally.nothing
+    ));
+    out.push(format!(
+        "with a device: {} programs with a kernel say the same, {} have a GPU body without one",
+        tally.on_a_device, tally.without_a_kernel
     ));
     out.push(
         "reasons to stop (where the model gives values or an error / where it is not determined):"
@@ -365,6 +415,26 @@ mod tests {
         assert_eq!(result(&tally), "Result: FAIL");
         tally.crashed.insert("KeyError in f".into(), 1);
         assert_eq!(result(&tally), "Result: ok");
+    }
+
+    #[test]
+    fn with_a_device_the_engine_must_say_the_same() {
+        let recording = Recording::ticks(4);
+        let without = |text: &str| run(&Program::new(text), &recording);
+        let with = |text: &str, said: &Outcome| on_a_device(&Program::new(text), &recording, said);
+        let raster = "(generate (vox 2 1 1) (fn [p] p.uvw.x))";
+        for (text, computed) in [(raster, true), ("1", false)] {
+            let said = with(text, &without(text));
+            assert!(matches!(said, OnADevice::Same(kernel) if kernel == computed));
+        }
+        assert!(matches!(with(raster, &without("1")), OnADevice::Other(_)));
+        // The reason why the engine has no kernel for this one stands in its README, "a list from outside
+        // whose elements hold more than numbers". Once it has one, another program belongs here.
+        let lists = "(defrecord S (xs (List Float)))
+            (let [ss [(S :xs [1.0 2.0]) (S :xs [3.0])]]
+              (generate (vox 2 1 1) (fn [p] (sum (for-each [s (bounded ss 4)] (sum (bounded s.xs 4)))))))";
+        let said = with(lists, &without(lists));
+        assert!(matches!(said, OnADevice::WithoutAKernel));
     }
 
     #[test]

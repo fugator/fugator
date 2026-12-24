@@ -626,6 +626,19 @@ fn the_same_values_pass_and_every_other_fails() {
 }
 
 #[test]
+fn the_report_counts_the_programs_that_a_device_computes() {
+    let mut lines = String::new();
+    for text in ["(generate (vox 2 1 1) (fn [p] p.uvw.x))", "7"] {
+        let (found, given) = given(text);
+        let texts: Vec<String> = given.iter().map(shown).collect();
+        lines += &line(text, &values(&found, &texts, None)).repeat(2);
+    }
+    let ran = compared("device", &lines, "", &[]);
+    ran.passed();
+    ran.says("with a device: 2 programs with a kernel say the same, 0 have a GPU body without one");
+}
+
+#[test]
 fn a_stop_needs_its_line_in_the_list_only_where_the_model_is_determined() {
     let (text, reason) = a_stop();
     let determined = line(text, "[\"error\", [[\"E-X\", 1]]]");
