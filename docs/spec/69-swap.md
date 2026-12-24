@@ -184,7 +184,7 @@ class Pair:
         """How the swap reads an expression of this version, in this body or behind the calls that `body` names from here on,
         to compare it with one of the other version (SWAP-46)."""
         names = self.once((names_by_hints, side is self.a), lambda: names_by_hints(self, side))
-        return lambda node, body=(): with_names(node, lambda path: names(path, body))
+        return lambda node, body=(): named_as(node, lambda path: names(path, body))
 
     def once(self, what, compute):
         """What compute gives, computed once for this pair."""
@@ -271,9 +271,9 @@ class Named:
         return tuple(k for at, key in self.way if key == AT for k in at + (AT,))
 
     def value(self, side):
-        """Where its value is computed, seen from the body where the Stelle begins (computed)."""
+        """Where its value is computed, seen from the body where the Stelle begins (place_of_value)."""
         written = self.written()
-        return computed(written, side) if self.node else computed_by(self.bound, written, side)
+        return place_of_value(written, side) if self.node else computed_by(self.bound, written, side)
 
     def holds(self, other):
         """Does the expression that this names hold what the other names, seen from the same body?"""
@@ -326,7 +326,7 @@ def inside_of(named, way):
     return named
 
 
-def along(way, place):
+def along_way(way, place):
     """The keys of the elements on this way that the hint leaves open, as this place goes it, and the place behind the way;
     None where the place goes elsewhere."""
     keys = []
@@ -349,7 +349,7 @@ def place_behind(way, keys):
 
 def by_hint(move, place, name, p):
     """What frame gives for a cell of A that this hint takes along; None where it does not, False where B has no place for it."""
-    found = along(move.old.way, place)
+    found = along_way(move.old.way, place)
     if found is None:
         return None
     rest, before = found[1], place_behind(move.new.way, found[0])
@@ -458,11 +458,11 @@ def nodes_of(body):
     for s in body.spots:
         head = head_of(s.node) or s.node.path in operators and s.node.text
         head = 'if' if head == 'when' else head          # the if that stands for it (REWRITE-02)
-        if head and head != 'defop' and not any(beside(outer, inner) for outer, inner in zip(s.around, s.around[1:] + (s,))):
+        if head and head != 'defop' and not any(hidden_in(outer, inner) for outer, inner in zip(s.around, s.around[1:] + (s,))):
             yield s.labels, s.bound and (s.bound[1] or s.bound[2]), head, s
 
 
-def beside(outer, inner):
+def hidden_in(outer, inner):
     """Is the inner spot the pattern of a branch or a part of a defop before its body? In them stand no calls to name."""
     if outer.role == 'branch' and outer.labels[-1][0] == 'case':
         return inner.node is outer.node.items[0]
@@ -676,7 +676,7 @@ def follows(cell, top):
 def takers(cell, top):
     """The cells in B that take over the value of a cell of A in an island: the one that it is and, where what a hint names
     stands in it and gives its value, each other of B of which that is so (SWAP-51)."""
-    around, there = same_value(cell, top)
+    around, there = holds_value(cell, top)
     there = {c: v for c, v in there.items() if c[1] is None or keeps_value(c, top.b)}
     named = [c for c in there if c[1] == cell[1]]
     own = None if around else own_place(cell, top)
@@ -711,7 +711,7 @@ def own_place(cell, top, wire=False):
     return before + there.node.path, name
 
 
-def computed(place, side, seen=()):
+def place_of_value(place, side, seen=()):
     """What computes the value of the expression at this place of the run, as its place and None: a let gives that of its
     last expression, a call that of the body of its defop, a name that of its binding; where the binding has no expression,
     as an input, the place of the form that binds it, and the name. A defop whose value is its own call computes none: the
@@ -724,7 +724,7 @@ def computed(place, side, seen=()):
     else:
         b = binding_at(node, side) if is_name(node) else None
         return computed_by(b, body + b.place, side, seen) if b and b.name == node.text else (place, None)
-    return computed(body + there, side, seen) if written(there) not in seen else (place, None)
+    return place_of_value(body + there, side, seen) if written(there) not in seen else (place, None)
 
 
 def computed_by(b, place, side, seen=()):
@@ -732,10 +732,10 @@ def computed_by(b, place, side, seen=()):
     value = bound_value(side.nodes[b.place], b.name)
     if not value:
         return place, b.name
-    return computed(place_beside(place, value.path), side, seen) if value.path not in seen else (place_beside(place, value.path), None)
+    return place_of_value(place_beside(place, value.path), side, seen) if value.path not in seen else (place_beside(place, value.path), None)
 
 
-def values_of(node, side):
+def values_kept(node, side):
     """The expressions whose value a form keeps, each with the name of its cell: of a let what it binds, of a prev without a
     name what it looks back at."""
     if head_of(node) == 'let' and let_parts(node):
@@ -751,7 +751,7 @@ def same_wire(s, name, p):
     return p.new.at[there[here.index(s.node.path)]] if here and len(here) == len(there) else None
 
 
-def bodies(place):
+def bodies_around(place):
     """The places before the body of the run that holds this place and before each around it, from outside."""
     return [()] + [place[:i + 1] for i, step in enumerate(place) if step == AT]
 
@@ -759,25 +759,25 @@ def bodies(place):
 def holding(place, side):
     """The cells that hold exactly the value of the expression at this place of the run, a binding of a let or a prev without
     a name, and of each whether the expression stands in it (SWAP-51)."""
-    end = computed(place, side)
-    return {(body + at, name): lies_in(place, body + value.path) for body in bodies(end[0]) for at, node in side.nodes.items()
-            for name, value in values_of(node, side) if computed(body + value.path, side) == end}
+    end = place_of_value(place, side)
+    return {(body + at, name): lies_in(place, body + value.path) for body in bodies_around(end[0]) for at, node in side.nodes.items()
+            for name, value in values_kept(node, side) if place_of_value(body + value.path, side) == end}
 
 
-def same_value(cell, top):
+def holds_value(cell, top):
     """Does what a hint names stand in this cell of A and give its value, and the cells of B with the value of the same, each
     with whether what the hint names stands in it; of several hints those of whose this is so (SWAP-51)."""
     a, (place, name), node = top.a, cell, top.a.nodes.get(site(cell))
     hits = {}
-    for value in [v for n, v in values_of(node, a) if n == name] if node else ():
+    for value in [v for n, v in values_kept(node, a) if n == name] if node else ():
         whole = place[:len(place) - len(written(place))] + value.path
-        end = computed(whole, a)
-        for body in bodies(end[0]):
+        end = place_of_value(whole, a)
+        for body in bodies_around(end[0]):
             f = frame(body, top)
             for move in f[0].hints.here if f else ():
-                on = along(move.old.way, end[0][len(body):]) if move.old.node and move.new.node else None
+                on = along_way(move.old.way, end[0][len(body):]) if move.old.node and move.new.node else None
                 at = on and end[0][:len(end[0]) - len(on[1])] + move.old.node.path
-                if at and computed(at, a) == end:
+                if at and place_of_value(at, a) == end:
                     there = holding(f[1] + place_behind(move.new.way, on[0]) + move.new.node.path, top.b)
                     found = hits.setdefault(lies_in(at, whole), {})
                     found.update({c: v or found.get(c, False) for c, v in there.items()})
@@ -995,7 +995,7 @@ def names_by_hints(p, side):
         else of those whose value it has."""
         named = known.setdefault(id(moves), numbered(moves, p, side))
         return [n for x, value, n in named if x.bound is b and x.body() == body] or [
-            n for x, value, n in named if value == computed_by(b, body + b.place, side)] * (b.name not in others.get(defined_in(b, p, side), ()))
+            n for x, value, n in named if value == computed_by(b, body + b.place, side)] * (b.name not in others.get(home_of(b, p, side), ()))
 
     def name_at(path, body):
         b = uses.get(path)
@@ -1025,7 +1025,7 @@ def numbered(moves, p, side):
     return [(x, x.value(side), n) for x, n in zip([m.old if side is p.a else m.new for m in moves], number) if x]
 
 
-def defined_in(b, p, side):
+def home_of(b, p, side):
     """The island or the defop in which a name is bound, a defop by its name in B; None for main."""
     form = side.nodes.get(b.place[:1])
     name = form.items[1].text if head_of(form) in ('defop', 'defisland') else None
@@ -1038,7 +1038,7 @@ def names_without_hints(p, side):
     out = {}
     for b in side.facts.bindings:
         if not any(x and x.bound is b for x in named):
-            out.setdefault(defined_in(b, p, side), set()).add(b.name)
+            out.setdefault(home_of(b, p, side), set()).add(b.name)
     return out
 
 
@@ -1052,10 +1052,10 @@ def where_bound(b, side):
     return next((n.path for n in inside(form) if isinstance(n, Atom) and n.text == b.name and n.path != form.path + (1,)), None)
 
 
-def with_names(node, name_at):
+def named_as(node, name_at):
     """The node with the name that name_at gives at each place, None for its own; what follows a point stays."""
     if isinstance(node, Seq):
-        return Seq(node.open, tuple(with_names(n, name_at) for n in node.items), node.line, node.path)
+        return Seq(node.open, tuple(named_as(n, name_at) for n in node.items), node.line, node.path)
     name = name_at(node.path)
     return Atom('.'.join([name] + node.text.split('.')[1:]), node.line, node.path) if name else node
 
@@ -1115,12 +1115,12 @@ def swap(s, trees, confirm):
         top = pair_for(a, b, name)
         if name in s.ran:                                # its top level ran: a context the swap finds, no entry (ENTER-13)
             new.cells[name][(TOP, ENTRY)] = True
-        cells_of_b, hinted = {cell: moved(cell, top) for cell in state}, [cell for cell in state if any(same_value(cell, top))]
+        cells_of_b, hinted = {cell: moved(cell, top) for cell in state}, [cell for cell in state if any(holds_value(cell, top))]
         held = {there for cell in hinted for there in takers(cell, top)}
         cells_of_b.update({cell: None for cell, there in cells_of_b.items() if there in held and cell not in hinted})     # a hint goes first (SWAP-36)
         for undo in UNDONE:
             undo(cells_of_b, top, state, new.cells[name])
-        more, inputs = [(cell, there) for cell in hinted for there in takers(cell, top)], handed(state, top)
+        more, inputs = [(cell, there) for cell in hinted for there in takers(cell, top)], handed_over(state, top)
         pairs = {there: cell for cell, there in more[::-1] + inputs[::-1] + list(cells_of_b.items()) if there}
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs})
         for there, cell in pairs.items():
