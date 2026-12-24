@@ -301,7 +301,7 @@ impl Shell {
         }
         let input = drawing.input.take_egui_input(&window);
         let (mut asked, mut chosen) = (Vec::new(), None);
-        let output = drawing.context.run_ui(input, |ui| match &mut self.stage {
+        let mut output = drawing.context.run_ui(input, |ui| match &mut self.stage {
             Some(stage) => asked.extend(stage.desk.show(ui)),
             None => chosen = self.start.show(ui).or(chosen.take()),
         });
@@ -327,7 +327,7 @@ impl Shell {
         self.next = root.and_then(|of| Instant::now().checked_add(of.repaint_delay));
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
-        drawing.painter.take(&output.textures_delta);
+        drawing.painter.take(&mut output.textures_delta);
         if let Some(frame) = drawing.frame() {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
@@ -339,7 +339,7 @@ impl Shell {
             window.pre_present_notify();
             drawing.painter.present(frame);
         }
-        drawing.painter.let_go(&output.textures_delta);
+        drawing.painter.let_go(&mut output.textures_delta);
         if leaves {
             self.stage = None;
             self.is_named();
