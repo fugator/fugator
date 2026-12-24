@@ -1149,20 +1149,20 @@ def on_either_side(want, node, t):
     """The type a use in a GPU body wants of a name: there a T is a (GpuValue T) too, and what another use on the top
     level or a call may still fix is which of the two it is. Where the type of the use is open, it is not known yet
     whether it is a texture or a volume, which the name then takes as it is, before anything else waits for that type."""
-    want = resolved(want)
-    if want == ANY or shape(want) in ('Texture', 'Volume') or isinstance(want, Var) and one_alone(want):
+    whole = resolved(want)
+    if whole == ANY or shape(whole) in ('Texture', 'Volume') or isinstance(whole, Var) and one_alone(whole):
         return want
-    if isinstance(want, Var):
-        either = one_or_raster(node.line, texel_view(want, t), near=False)
+    if isinstance(whole, Var):
+        either = one_or_raster(node.line, texel_view(whole, t), near=False)
 
-        def images():
-            return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
-        t.later = [(images, lambda: t.expect(either, want, node, text_of(node)), node.path), *t.later]
-        t.at_end.append(lambda: open_vars(want) and t.expect(either, want, node, text_of(node)))    # no other use says it
+        def known():
+            return resolved(either) == ANY or any(shape(typ) in ('Texture', 'Volume') for typ in (whole, either))
+        t.later = [(known, lambda: t.expect(either, whole, node, text_of(node)), node.path), *t.later]
+        t.at_end.append(lambda: open_vars(whole) and t.expect(either, whole, node, text_of(node)))    # no other use says it
         return either
-    if want.args and shape(want) == '':
-        return Con(want.name, tuple(on_either_side(a, node, t) for a in want.args))
-    return one_or_raster(node.line, want.args[0] if want.args else want)
+    if whole.args and shape(whole) == '':
+        return Con(whole.name, tuple(on_either_side(a, node, t) for a in whole.args))
+    return one_or_raster(node.line, whole.args[0] if whole.args else want)
 
 
 def unused(t):

@@ -120,11 +120,43 @@ Das gilt auch, wo der Name nur einmal steht. Neben einem Texel im GPU-Körper ni
   (f (fill (rel 1.0) 0.25) (fill (rel 1.0) 0.5)))
 ```
 
+In welchem Zweig er steht, ist gleich, und in den Fällen eines `match` ist es ebenso:
+
+```fuga clean value=2x1[0.5;1.0] size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (texel r p.px) m))))]
+  (f 1.0 (fill (rel 1.0) 0.5)))
+```
+
+```fuga clean value=2x1[1.0;0.5] size=2x1
+(defenum Seite (Links) (Rechts))
+(let [f (fn [m r s] (generate (rel 1.0) (fn [p] (match (texel s p.px) ((Links) m) ((Rechts) (texel r p.px))))))]
+  (f 1.0 (fill (rel 1.0) 0.5) (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (Links) (Rechts))))))
+```
+
 Bringt der Aufruf einen Typ mit, der neben den Texel nicht passt, ist nur das ein Befund ([[TYPE-20]]); dass ein `Bool` kein `<` hat, kommt nicht dazu:
 
-```fuga finding=E-TYP-09@1 size=2x1
-(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< m (texel r p.px)) 1.0 0.0))))]
+```fuga finding=E-TYP-09@2 size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< (texel r p.px) m) 1.0 0.0))))]
   (f true (fill (rel 1.0) 0.5)))
+```
+
+Ebenso, wo zwei Namen denselben Typ haben müssen und nicht haben:
+
+```fuga finding=E-TYP-09@4 size=2x1
+(let [f (fn [m r] (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) m r))))]
+  (f
+    (fill (rel 1.0) 0.5)
+    true))
+```
+
+Gibt ein `fn` im Körper eine Textur, steht der Befund am Zweig daneben, der nicht passt ([[TYPE-04]]), nicht im `fn`:
+
+```fuga finding=E-TYP-09@5 size=2x1
+(let [r (fill (rel 1.0) 0.5)
+      g (fn [k] (sin k))]
+  (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5)
+                                (g r)
+                                1.0))))
 ```
 
 Auch wo den Typ des Namens erst das festlegt, was außen steht, gilt er an jedem Gebrauch. Der Parameter des Delegate hat an einem `vox` kein Feld `nix` ([[REC-04]]), auch wenn der Delegate einen Namen hat, und ein Float keines:
