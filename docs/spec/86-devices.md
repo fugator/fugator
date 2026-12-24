@@ -447,6 +447,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-43]]
 
+![[NR-218]]
+
 ![[DEVICE-81]]
 
 ### Nach einem Swap oder Neustart
