@@ -327,14 +327,20 @@ impl Checker<'_, '_> {
     /// The types of what kernels can get from outside ([`Typed::outside`]).
     fn types_outside(&self) -> HashMap<usize, FromOutside> {
         let mut types = HashMap::new();
-        if self.places.bodies.is_empty() {
+        // A long loop outside a GPU body can be a kernel, too.
+        let loops = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Operation { of, args, .. } if !of.delegates().is_empty() => Some(args),
+            _ => None,
+        });
+        let loops: Vec<usize> = loops.flatten().copied().collect();
+        if self.places.bodies.is_empty() && loops.is_empty() {
             return types;
         }
         let bindings = self.scoped.bindings.iter();
         let named = bindings.map(|binding| binding.expression);
         let cells = |role: &Role| matches!(role, Role::Prev { .. } | Role::Read(_));
         let cells = self.scoped.all(cells);
-        for node in named.chain(cells) {
+        for node in named.chain(cells).chain(loops) {
             let of = self.types.off_the_gpu(self.typ(node));
             let held = match self.types.name(of) {
                 Some(Name::List | Name::Pool) => self.types.args(of)[0],
