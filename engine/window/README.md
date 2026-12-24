@@ -63,11 +63,13 @@ every other type one types an expression and Enter. A number can be typed, too, 
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
 its fader stands, not what `show` sends on its way there under `:slew`.
 
-**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab and lets go of it at
-an edge of another one, so that it lies beside it, above or below, or in its middle or among its tabs, so that both lie
-over each other and a click brings each to the front. The line between two areas moves, too. No area can be closed. One
-that has nothing to show, as the Controls of a program without any, is not seen meanwhile and comes back where it was.
-A window begins with the Controls beside the picture; it does not remember yet how one left it.
+**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
+each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
+below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
+line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
+without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
+Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it. The areas stay
+where they are when another program is opened in the window, but after a restart it does not know them any more.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.

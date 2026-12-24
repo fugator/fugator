@@ -55,7 +55,6 @@ pub struct Desk {
     latest: Option<Seen>,
     /// Whether nothing is seen but the picture.
     is_alone: bool,
-    areas: Areas,
     rate: Rate,
 }
 
@@ -181,7 +180,6 @@ impl Desk {
             has_ended: false,
             latest: None,
             is_alone: false,
-            areas: Areas::default(),
             rate: Rate::default(),
         }
     }
@@ -287,8 +285,8 @@ impl Desk {
         self.triggers = movable.triggers;
     }
 
-    /// Shows the desk, and gives what is asked for at it.
-    pub fn show(&mut self, ui: &mut Ui) -> Vec<Asked> {
+    /// Shows the desk with its areas where they are, and gives what is asked for at it.
+    pub fn show(&mut self, areas: &mut Areas, ui: &mut Ui) -> Vec<Asked> {
         if is_pressed(ALONE, ui) || (self.is_alone && is_pressed(Key::Escape, ui)) {
             self.is_alone = !self.is_alone;
         }
@@ -301,18 +299,20 @@ impl Desk {
             return asked;
         }
         egui::Panel::bottom("says").show(ui, |ui| self.says(ui, &mut asked));
-        let mut areas = std::mem::take(&mut self.areas);
-        let is_moved = !(self.faders.is_empty() && self.triggers.is_empty());
-        areas.has(Area::Controls, is_moved);
+        let moves_nothing = self.faders.is_empty() && self.triggers.is_empty();
+        let seen: &[Area] = if moves_nothing {
+            &[Area::Picture]
+        } else {
+            &[Area::Picture, Area::Controls]
+        };
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
-            areas.show(ui, |area, ui| match area {
+            areas.show(ui, seen, |area, ui| match area {
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });
         });
-        self.areas = areas;
         asked
     }
 

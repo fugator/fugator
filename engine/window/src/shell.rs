@@ -16,6 +16,7 @@ use fugator::Size;
 use fugator::command::Opens;
 use fugator::files::Record;
 
+use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
 use crate::paint::{Painter, Target};
 use crate::performer::{Call, News, Performer};
@@ -76,6 +77,7 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
         wakes: events.create_proxy(),
         start,
         stage: None,
+        areas: Areas::default(),
         dropped: Vec::new(),
         fonts,
         window: None,
@@ -112,6 +114,7 @@ struct Shell {
     start: Start,
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
+    areas: Areas,
     /// The files that were dropped on the window just now.
     dropped: Vec<PathBuf>,
     fonts: FontDefinitions,
@@ -301,8 +304,8 @@ impl Shell {
         }
         let input = drawing.input.take_egui_input(&window);
         let (mut asked, mut chosen) = (Vec::new(), None);
-        let output = drawing.context.run_ui(input, |ui| match &mut self.stage {
-            Some(stage) => asked.extend(stage.desk.show(ui)),
+        let mut output = drawing.context.run_ui(input, |ui| match &mut self.stage {
+            Some(stage) => asked.extend(stage.desk.show(&mut self.areas, ui)),
             None => chosen = self.start.show(ui).or(chosen.take()),
         });
         let mut leaves = false;
@@ -327,7 +330,7 @@ impl Shell {
         self.next = root.and_then(|of| Instant::now().checked_add(of.repaint_delay));
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
-        drawing.painter.take(&output.textures_delta);
+        drawing.painter.take(&mut output.textures_delta);
         if let Some(frame) = drawing.frame() {
             let view = frame.texture.create_view(&Default::default());
             let target = Target {
@@ -339,7 +342,7 @@ impl Shell {
             window.pre_present_notify();
             drawing.painter.present(frame);
         }
-        drawing.painter.let_go(&output.textures_delta);
+        drawing.painter.let_go(&mut output.textures_delta);
         if leaves {
             self.stage = None;
             self.is_named();

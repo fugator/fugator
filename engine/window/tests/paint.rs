@@ -9,6 +9,7 @@ use fugator::command::{Shown, Told};
 use fugator::picture::Picture;
 use fugator::{Texels, Value};
 use fugator_gpu::wait;
+use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::paint::{Painter, Target};
 use fugator_window::performer::{Latest, News};
@@ -65,22 +66,23 @@ fn drawn(
     });
     let view = texture.create_view(&Default::default());
     let points = Vec2::from(SIZE.map(|side| side as f32 / scale));
+    let mut areas = Areas::default();
     // The first frame finds out how much place everything takes.
     for _ in 0..3 {
         let input = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, points)),
             ..RawInput::default()
         };
-        let output = context.run_ui(input, |ui| assert!(desk.show(ui).is_empty()));
+        let mut output = context.run_ui(input, |ui| assert!(desk.show(&mut areas, ui).is_empty()));
         let primitives = context.tessellate(output.shapes, output.pixels_per_point);
-        painter.take(&output.textures_delta);
+        painter.take(&mut output.textures_delta);
         let target = Target {
             view: &view,
             size: SIZE,
             pixels_per_point: output.pixels_per_point,
         };
         painter.paint(target, &primitives);
-        painter.let_go(&output.textures_delta);
+        painter.let_go(&mut output.textures_delta);
     }
     gpu.read(&texture)
 }
@@ -199,7 +201,9 @@ fn alone() -> Desk {
         }],
         ..RawInput::default()
     };
-    let output = context.run_ui(input, |ui| assert!(desk.show(ui).is_empty()));
+    let output = context.run_ui(input, |ui| {
+        assert!(desk.show(&mut Areas::default(), ui).is_empty())
+    });
     output.drop_without_applying_deltas();
     assert!(desk.is_alone());
     desk

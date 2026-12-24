@@ -3,7 +3,8 @@
 
 use egui::{Id, Ui, WidgetText};
 use egui_tiles::{
-    Behavior, Linear, LinearDir, SimplificationOptions, Tabs, TileId, Tiles, Tree, UiResponse,
+    Behavior, Container, Linear, LinearDir, SimplificationOptions, Tabs, Tile, TileId, Tiles, Tree,
+    UiResponse,
 };
 
 /// What stands in an area of its own.
@@ -14,6 +15,8 @@ pub enum Area {
 }
 
 impl Area {
+    const ALL: [Area; 2] = [Area::Picture, Area::Controls];
+
     /// What stands on its tab.
     pub fn title(self) -> &'static str {
         match self {
@@ -23,42 +26,78 @@ impl Area {
     }
 }
 
-/// The part of the width that the picture takes at first.
-const PICTURE: f32 = 0.78;
+/// How wide the Controls are at first, in points, but never more than half of the window.
+const SIDE: f32 = 280.0;
 
-/// Where each area is.
-pub struct Areas(Tree<Area>);
-
-impl Default for Areas {
-    /// As a window begins: the Controls beside the picture (ADR-0155 sentence 1).
-    fn default() -> Areas {
-        let mut tiles = Tiles::default();
-        let beside = [Area::Picture, Area::Controls].map(|area| {
-            let area = tiles.insert_pane(area);
-            tiles.insert_tab_tile(vec![area])
-        });
-        let beside = Linear::new_binary(LinearDir::Horizontal, beside, PICTURE);
-        let root = tiles.insert_container(beside);
-        Areas(Tree::new(Id::unique("areas"), root, tiles))
-    }
+/// Where each area is. That belongs to the window, and not to the program that performs in it.
+#[derive(Default)]
+pub struct Areas {
+    /// None before they are shown for the first time.
+    tree: Option<Tree<Area>>,
+    /// The areas that are not seen and lay in front of others before.
+    in_front: Vec<Area>,
 }
 
 impl Areas {
-    /// Whether this area has something to show. One that has nothing is not seen, and comes back where it was.
-    pub fn has(&mut self, area: Area, has: bool) {
-        if let Some(tile) = self.0.tiles.find_pane(&area) {
-            self.0.set_visible(tile, has);
+    /// Shows each of these areas where it is, and takes what one does with them. Any other has nothing to show just now:
+    /// it is not seen, and comes back where it was.
+    pub fn show(&mut self, ui: &mut Ui, seen: &[Area], mut shows: impl FnMut(Area, &mut Ui)) {
+        let width = ui.available_width();
+        let tree = self.tree.get_or_insert_with(|| at_first(width));
+        for area in Area::ALL {
+            let Some(tile) = tree.tiles.find_pane(&area) else {
+                continue;
+            };
+            let is_seen = seen.contains(&area);
+            if is_seen == tree.is_visible(tile) {
+                continue;
+            }
+            tree.set_visible(tile, is_seen);
+            // Meanwhile another one of its tabs comes to the front.
+            let tabs = tree.tiles.parent_of(tile);
+            if let Some(Tile::Container(Container::Tabs(tabs))) =
+                tabs.and_then(|of| tree.tiles.get_mut(of))
+            {
+                if !is_seen && tabs.is_active(tile) {
+                    self.in_front.push(area);
+                } else if is_seen && self.in_front.contains(&area) {
+                    tabs.set_active(tile);
+                }
+            }
+            if is_seen {
+                self.in_front.retain(|of| *of != area);
+            }
         }
-    }
-
-    /// Shows each area where it is, and takes what one does with them.
-    pub fn show(&mut self, ui: &mut Ui, mut shows: impl FnMut(Area, &mut Ui)) {
-        let tiles = &self.0.tiles;
-        let areas = tiles.iter().filter(|(_, of)| of.is_pane());
         // One alone has no other place to go to, so it needs no tab.
-        let has_tabs = areas.filter(|(tile, _)| tiles.is_visible(**tile)).count() > 1;
+        let has_tabs = seen.len() > 1;
         let shows = &mut shows;
-        self.0.ui(&mut Shown { shows, has_tabs }, ui);
+        tree.ui(&mut Shown { shows, has_tabs }, ui);
+    }
+}
+
+/// As a window of this width begins: the Controls beside the picture (ADR-0155 sentence 1).
+fn at_first(width: f32) -> Tree<Area> {
+    let mut tiles = Tiles::default();
+    let beside = [Area::Picture, Area::Controls].map(|area| {
+        let area = tiles.insert_pane(area);
+        tiles.insert_tab_tile(vec![area])
+    });
+    let picture = 1.0 - (SIDE / width).min(0.5);
+    let beside = Linear::new_binary(LinearDir::Horizontal, beside, picture);
+    let root = tiles.insert_container(beside);
+    Tree::new(Id::unique("areas"), root, tiles)
+}
+
+/// What stands on the tab of a tile: its area, or those that lie in it.
+fn title(tiles: &Tiles<Area>, tile: TileId) -> String {
+    match tiles.get(tile) {
+        Some(Tile::Pane(area)) => area.title().to_string(),
+        Some(Tile::Container(of)) => {
+            let seen = of.children().filter(|of| tiles.is_visible_in_layout(**of));
+            let titles: Vec<String> = seen.map(|of| title(tiles, *of)).collect();
+            titles.join(", ")
+        }
+        None => String::new(),
     }
 }
 
@@ -70,6 +109,10 @@ struct Shown<'a> {
 impl Behavior<Area> for Shown<'_> {
     fn tab_title_for_pane(&mut self, area: &Area) -> WidgetText {
         area.title().into()
+    }
+
+    fn tab_title_for_tile(&mut self, tiles: &Tiles<Area>, tile: TileId) -> WidgetText {
+        title(tiles, tile).into()
     }
 
     fn pane_ui(&mut self, ui: &mut Ui, _: TileId, area: &mut Area) -> UiResponse {
