@@ -165,6 +165,21 @@ Nennt ein Zuordnungshinweis einen Namen nur in einem Element, ist er in den ande
     (let [m (* 2 x)] (every-when (= t 1) (+ m t)))))
 ```
 
+Ruft der Körper eine Methode, gehört ihr Code dazu ([[EVERY-20]]), und auch ihre Namen sind darin sie selbst:
+
+```fuga clean value=10,10,110,110
+(definterface Mass [t] (mass [(a t)] -> Int))
+(instance Mass Int (mass [a] (* 10 a)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (mass t)))
+;; === swap 2
+(Moved [main t] [main takt])
+(definterface Mass [t] (mass [(a t)] -> Int))
+(instance Mass Int (mass [a] (* 10 a)))
+(let [takt (+ (prev takt 0) 1)]
+  (+ 100 (every-when (= takt 1) (mass takt))))
+```
+
 Eine Bindung im Körper selbst:
 
 ```fuga clean value=3,3,103,103
@@ -359,6 +374,41 @@ Steht der Name nur noch in einer der beiden Fassungen, zählt der Wert. `k` war 
   (+ 100 (every-when (= takt 1) (* 10 takt))))
 ```
 
+Jede Island und jeder `defop` hat seine eigenen Namen. Dass auch in `halb` etwas `k` heißt, ändert daran nichts:
+
+```fuga clean value=10,10,110,110
+(defop halb [(v Int)] -> Int (let [k (/ v 2)] k))
+(let [t (+ (prev t 0) 1)
+      k t]
+  (every-when (= t 1) (* 10 k)))
+;; === swap 2
+(Moved [main t] [main takt])
+(defop halb [(v Int)] -> Int (let [k (/ v 2)] k))
+(let [takt (+ (prev takt 0) 1)]
+  (+ 100 (every-when (= takt 1) (* 10 takt))))
+```
+
+Und in einem `defop`, der jetzt anders heißt, stehen noch seine Namen; `t` nennt darin niemand:
+
+```fuga clean value=10,10,110,110
+(defop z [(s Int)] -> Int
+  (let [t (+ (prev t 0) s)
+        c t
+        h (every-when (= t 1) (* 10 t))]
+    (+ h (* 0 c))))
+(let [a (z 1)] a)
+;; === swap 2
+(Moved [z] [y])
+(Moved [z c] [y c g c])
+(defop g [(t Int)] -> Int (let [c t] c))
+(defop y [(s Int)] -> Int
+  (let [t (+ (prev t 0) s)
+        c (g t)
+        h (every-when (= t 1) (* 10 t))]
+    (+ 100 h (* 0 c))))
+(let [a (y 1)] a)
+```
+
 Haben die Genannten zweier Zuordnungshinweise in einer der Fassungen denselben Wert, zählen beide für den Vergleich als einer. `a` ist `t`; `t` wird umbenannt und `a` gruppiert:
 
 ```fuga clean value=8,8,108,108
@@ -413,6 +463,19 @@ Eine Bindung oder ein Eingang in einem Operator, den der Körper aufruft, heißt
 (Moved [z n] [z m])
 (defop y [(x Int)] -> Int (z x))
 (defop z [(wert Int)] -> Int (let [m (* 2 wert)] (+ m 1)))
+(let [t (+ (prev t 0) 1)]
+  (+ 100 (every-when (= t 1) (y t))))
+```
+
+```fuga clean value=3,3,103,103
+(defop y [(x Int)] -> Int (z x))
+(defop z [(x Int)] -> Int (let [n (* 2 x)] (+ n 1)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (y t)))
+;; === swap 2
+(Moved [y z n] [y z m])
+(defop y [(x Int)] -> Int (z x))
+(defop z [(x Int)] -> Int (let [m (* 2 x)] (+ m 1)))
 (let [t (+ (prev t 0) 1)]
   (+ 100 (every-when (= t 1) (y t))))
 ```
@@ -485,6 +548,18 @@ Wandert ein Körper in eine neue Definition, heißt ihr Eingang darum am besten 
 (defop g [(t Int)] -> Int
   (let [a (every-when (= t 1) (+ t 7))] a))
 (let [takt (+ (prev takt 0) 1) a (g takt)] a)
+```
+
+Verschieden sind zwei, die verschiedene Zuordnungshinweise nennen:
+
+```fuga clean value=5,5,107,107
+(let [t (+ (prev t 0) 1) a 5 b 7]
+  (every-when (= t 1) a))
+;; === swap 2
+(Moved [main a] [main x])
+(Moved [main b] [main y])
+(let [t (+ (prev t 0) 1) x 5 y 7]
+  (+ 100 (every-when (= t 1) y)))
 ```
 
 Verschieden sind auch zwei, die gleich geschrieben sind und nicht mehr dasselbe nennen. `b` ist jetzt das alte `a`, das alte `b` ist weg; `(+ b b)` ist nicht `(+ a b)`, und der Wert wird neu geholt:

@@ -148,6 +148,20 @@ Eine Bindung und der Aufruf, der ihr ganzer Wert ist, sind zweierlei: `licht` he
   lampe)
 ```
 
+```fuga clean value=1,2,30,0,10
+(defop schritt [(s Int)] -> Int
+  (let [n (+ (prev n 0) s)] (mod n 4)))
+(let [licht (schritt 1)] licht)
+;; === swap 2
+(Moved [main licht schritt] [main roh])
+(Moved [main licht] [main lampe])
+(defop schritt [(s Int)] -> Int
+  (let [n (+ (prev n 0) s)] (mod n 4)))
+(let [roh (schritt 1)
+      lampe (* 10 roh)]
+  lampe)
+```
+
 Was der ganze Wert einer Bindung hält, geht mit ihr, wo immer ihr `let` jetzt steht:
 
 ```fuga clean value=10,10,110,110

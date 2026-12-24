@@ -105,6 +105,36 @@ Auch ein Eingang mit Schlüsselwort, und auch, wenn der Draht im selben Swap umb
   (+ 100 tempo))
 ```
 
+Ein Eingang, auf den kein `prev` schaut, ist keine Zelle und bekommt nichts:
+
+```fuga clean value=10,20,3.0,3.0
+(let [ort (+ (prev ort 0) 5)
+      tempo (* 2 ort)]
+  tempo)
+;; === swap 2 confirm
+(Moved [main tempo] [main tempo g tempo])
+(defop g [(ort Float)] -> Float
+  (let [tempo (* 2.0 ort)] tempo))
+(let [ort 1.5
+      tempo (g ort)]
+  tempo)
+```
+
+Schaut eines auf ihn, müssen beide denselben Typ haben ([[SWAP-11]]). `ort` war ein `Int`, und der Eingang ist ein `Float`:
+
+```fuga clean open=shapes ticks=4
+(let [ort (+ (prev ort 0) 5)
+      tempo (- ort (prev ort 0))]
+  [tempo])
+;; === swap 2
+(Moved [main tempo] [main tempo g tempo])
+(defop g [(ort Float)] -> Float
+  (let [tempo (- ort (prev ort 0.0))] tempo))
+(let [ort 1.5
+      tempo (g ort)]
+  [tempo])
+```
+
 Gibt ein Aufruf den Eingang weiter, zählt der Name ganz außen:
 
 ```fuga clean value=5,5,105,105
@@ -136,6 +166,23 @@ Heißen mehrere Drähte so, zählt ihre Reihenfolge im Text:
 (let [t (+ (prev t 0) 1)]
   [(let [x (* 2 t) y (g x)] (+ 100 y))
    (let [x (* 20 t) z (g x)] z)])
+```
+
+Sonst sagt es ihre Stelle. Der Draht `ort` in `x` ist nicht der außen:
+
+```fuga clean value=[5|2],[5|2],[105|2],[105|2]
+(let [t (+ (prev t 0) 1)
+      ort (* 5 t)
+      x (let [ort (* 2 t) tempo (- ort (prev ort 0))] tempo)]
+  [(- ort (prev ort 0)) x])
+;; === swap 2
+(Moved [main x tempo] [main x g tempo])
+(defop g [(ort Int)] -> Int
+  (let [tempo (- ort (prev ort 0))] tempo))
+(let [t (+ (prev t 0) 1)
+      ort (* 5 t)
+      x (let [ort (* 2 t) tempo (g ort)] tempo)]
+  [(+ 100 (- ort (prev ort 0))) x])
 ```
 
 In einem `defop` kann der Name selbst ein Eingang sein:
@@ -278,15 +325,15 @@ def crossings(state, top):
     for place, name in state:
         for body in bodies_around(place):
             f = frame(body, top)
-            for move in f[0].hints.here if f and f[0] else ():
+            for move in f[0].hints.here if f else ():
                 on = along_way(move.old.way, place[len(body):])
                 if on:
                     old, new = ({start + place_behind(way[:i], on[0]) + at: defops_at(side.facts)[at].items[1].text
                                  for i, (at, key) in enumerate(way) if key == AT}
                                 for side, start, way in ((top.a, body, move.old.way), (top.b, f[1], move.new.way)))
                     old = {call: top.hints.same.get(name, name) for call, name in old.items()}
-                    out.append(([c for c in old if old[c] not in new.values()], [c for c in new if new[c] not in old.values()]))
-    return [x for i, x in enumerate(out) if any(x) and x not in out[:i]]
+                    out.append((tuple(c for c in old if old[c] not in new.values()), tuple(c for c in new if new[c] not in old.values())))
+    return dict.fromkeys(out)
 
 
 def handed_over(state, top):

@@ -183,7 +183,7 @@ class Pair:
     def reads(self, side):
         """How the swap reads an expression of this version, in this body or behind the calls that `body` names from here on,
         to compare it with one of the other version (SWAP-46)."""
-        names = self.once((names_by_hints, side is self.a), lambda: names_by_hints(self, side))
+        names = self.once((names_by_hints, id(side)), lambda: names_by_hints(self, side))
         return lambda node, body=(): named_as(node, lambda path: names(path, body))
 
     def once(self, what, compute):
@@ -526,8 +526,6 @@ def hints_of(a, b):
         if text_of(t) not in old:
             why = add_hint(t, a, b, out)
             wrong += [(t, why)] if why else []
-    for moves in out.moves.values():                     # what lies in another is looked at first
-        moves.sort(key=lambda m: (-len(m.old.way), len(list(inside(m.old.node)) if m.old.node else []), not m.old.call()))
     return out, wrong
 
 
@@ -620,7 +618,7 @@ def frame(place, p, name=None):
     here = p.a.nodes[place[:cut]]
     if (head_of(there) == 'for-each') != isinstance(place[cut], tuple):
         return None                                      # an element finds no body of an operator, nor the reverse
-    inner = p.once(place[:cut + 1], lambda: pair_inside(p, here, there, place[cut]))
+    inner = p.once((here.path, place[cut]), lambda: pair_inside(p, here, there, place[cut]))
     step = place[cut:cut + 1 + isinstance(place[cut], tuple)]
     f = frame(place[cut + len(step):], inner, name)
     return f and (f[0], there.path + step + f[1], f[2])
@@ -746,9 +744,9 @@ def values_kept(node, side):
 def same_wire(s, name, p):
     """The spot of B that binds this name as this one of A does: the one of its Stelle or its name; of several the one that
     has the same number among them, where both versions have as many."""
-    key = next((k for k, places in p.old.wires.items() if s.node.path in places and k[2] == name), None)
-    here, there = p.old.wires.get(key, ()), key and p.new.wires.get(found(key, p.old.wires, p.new.wires), ())
-    return p.new.at[there[here.index(s.node.path)]] if here and len(here) == len(there) else None
+    key = next(k for k, places in p.old.wires.items() if s.node.path in places and k[2] == name)
+    here, there = p.old.wires[key], p.new.wires.get(found(key, p.old.wires, p.new.wires), ())
+    return p.new.at[there[here.index(s.node.path)]] if len(here) == len(there) else None
 
 
 def bodies_around(place):
@@ -1133,7 +1131,7 @@ def swap(s, trees, confirm):
         for undo in UNDONE:
             undo(cells_of_b, top, state, new.cells[name])
         more, inputs = [(cell, there) for cell in hinted for there in takers(cell, top)], handed_over(state, top)
-        pairs = {there: cell for cell, there in more[::-1] + inputs[::-1] + list(cells_of_b.items()) if there}
+        pairs = {there: cell for cell, there in more + inputs[::-1] + list(cells_of_b.items()) if there}
         lost = lost or any(is_loss(cell, a, name) for cell in {c for c, there in cells_of_b.items() if not there} - {c for c, there in inputs})
         for there, cell in pairs.items():
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
