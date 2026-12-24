@@ -74,6 +74,11 @@ Ein Port und ein Control haben schon vor der ersten Nachricht einen Wert, ein `S
 (try (stored s) :else 7)
 ```
 
+```fuga finding=W-HINWEIS-30@1 value=0.0,1.0
+(defisland a :tick 60 :out [(q Float :init (at! [1.0] 3))] (send 1.0 -> q))
+(try (port a q) :else 0.0)
+```
+
 Gilt an der Stelle ein eigenes `:init`, braucht sie den Wert des Ports nicht:
 
 ```fuga finding=W-HINWEIS-30@1,W-HINWEIS-31@2 value=0.25

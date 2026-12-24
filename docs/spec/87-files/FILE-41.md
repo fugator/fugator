@@ -62,6 +62,13 @@ Mit einer Zeit dahinter kennt das Modell `file` nicht (Kasten `signatures` in [[
 (file hell (seconds 1.0))
 ```
 
+Ist der Typ noch ein Loch, sagt nichts, welchen das `:else` hat, und das ist kein Fehler ([[20-expressions]], Kasten `holes`):
+
+```fuga open=holes unfinished=1
+(File a :file "a.json" :type (List _) :else [] :watch true)
+(count (file a))
+```
+
 Ohne `:type` prüft der Prüfer das `:else` trotzdem:
 
 ```fuga finding=E-FORM-03@1,E-TYP-09@2,W-HINWEIS-25@1
@@ -76,7 +83,7 @@ Ohne `:type` prüft der Prüfer das `:else` trotzdem:
 def content_entry(name, facts):
     """The entry of what a File gives; None where its :type or its :else is missing or no file gives the type."""
     entry = heads_in(facts).outside.get((name, CONTENT))
-    return None if entry is None or in_a_file(entry.type, defined_in(facts)) is False else entry
+    return None if entry is None or in_a_file(entry.type, defined_in(facts)) is False and not with_hole(entry.type) else entry
 
 
 def type_file(node, t):

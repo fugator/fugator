@@ -669,6 +669,13 @@ Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Ty
 1
 ```
 
+Fehlt der Name, führt das Modell das Loch auch; anhalten muss es dort schon, weil es eine Deklaration ohne Namen nicht kennt (Kasten `library`):
+
+```fuga clean open=library unfinished=1
+(Control _ :default 0.5)
+1
+```
+
 ```python
 def holes_in_declarations(facts):
     """Every hole in a declaration the checker reads: those in its expressions the walk found; here come those in its

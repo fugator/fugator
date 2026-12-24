@@ -54,7 +54,7 @@ def scan_venue(node, scope, owner, facts):
         found = [[]]
     for o in found[0]:
         if twice(read_parts(o, 1)[1]):
-            leave_open(facts, 'signatures', f'eine Angabe zweimal an {o.items[1].text} in Zeile {o.line}')
+            leave_open(facts, 'signatures', f'eine Angabe zweimal an {given_name(o)} in Zeile {o.line}')
     for named in (node, *found[0]):
         facts.note('venues', named)
 

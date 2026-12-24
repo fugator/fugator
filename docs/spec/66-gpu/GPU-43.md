@@ -58,15 +58,15 @@ def literal(node):
     return node is not None and (is_number(node) or is_blank(node))
 
 
-def bounds_of(node):
+def loop_bounds(node):
     """What stands where the loop at this call takes its number: :max, and its number of steps."""
-    head, (args, options) = node.items[0].text, call_parts(node)
-    return [options.get(':max'), *(args[COUNTS[head]:][:1] if head in COUNTS else ())]
+    args, options = call_parts(node)
+    return [options.get(':max'), *(a for k, a in enumerate(args) if k == COUNTS.get(node.items[0].text))]
 
 
 def fixed_bound(node):
     """Does the text give the loop at this call a number?"""
-    return any(literal(n) for n in bounds_of(node))
+    return any(literal(n) for n in loop_bounds(node))
 
 
 @rule('GPU-43')
