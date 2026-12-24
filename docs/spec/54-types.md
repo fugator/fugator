@@ -1743,7 +1743,7 @@ def is_variable(typ):
 
 
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
-TYPE_HEADS = ('List', 'Fn', 'Events', 'Op', 'Seq')     # the heads of types written with arguments that the model knows (T3)
+TYPE_HEADS = ('List', 'Fn', 'Events', 'Pool', 'Seq')   # the heads of types written with arguments that the model knows (T3, MOD-54)
 WITH_ONE_TYPE = ['List', 'Events', *RASTERS]                    # the heads of types written with one type as argument (chapter 73: Option)
 WITH_TWO_TYPES = []                                    # the heads of types written with two types as arguments (chapter 85: Pair, Map)
 LIBRARY_TYPES = {}        # name -> the type of a name the library gives a type (chapter 73)

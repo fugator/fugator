@@ -28,6 +28,13 @@ Ebenso ein Record, der wie ein Typ der Bibliothek heißt, hier wie der eines Paa
   (= (pair p.links p.rechts) (pair 2 3)))
 ```
 
+Auch am ersten Platz einer Liste, wo sonst ein Typ stehen kann ([[COLL-05]]):
+
+```fuga clean value=1
+(defrecord Curve (a Int))
+(count (list (Curve :a 1)))
+```
+
 Auch in einem Programm aus einem Modul: Das eigene `Eq` verdeckt das der Bibliothek, und für ein Interface des Programms schreibt `derive` keine Instanz ([[IFACE-32]]):
 
 ```fuga finding=E-TYP-16@3

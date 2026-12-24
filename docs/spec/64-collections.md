@@ -75,7 +75,7 @@ def written_as_type(node, scope, owner, facts):
     """An argument of list or pool written as a type: a name with a capital letter first that nothing but a type
     definition binds, or a type such as (List Int) or (Curve Vec2) (COLL-05, N20). A name a let binds means its value (LET-08)."""
     if is_call(node):
-        return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES)
+        return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES) and resolve(node.items[0], scope, owner).binding is None
     if not (is_name(node) and capital(node.text)):
         return False
     b = resolve(node, scope, owner).binding
@@ -482,9 +482,9 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
-An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; der Befund ist nur, dass `Lerp` keine solche Methode hat ([[IFACE-09]]), und den Typ `Ton` kennt hier nur die Bibliothek:
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; `Lerp` hat keine solche Methode ([[IFACE-09]]), ihr Körper ist dennoch zu prüfen ([[IFACE-41]]), und den Typ `Ton` kennt hier nur die Bibliothek:
 
-```fuga finding=E-TYP-16@1 open=library
+```fuga finding=E-AUFRUF-01@1,E-TYP-16@1 open=library
 (instance Lerp Ton (let [a b w] (< w )))
 ```
 

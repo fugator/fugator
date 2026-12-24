@@ -663,6 +663,8 @@ def forced_findings(facts, code, prefixed):
 
 ![[MOD-31]]
 
+![[MOD-54]]
+
 ## Namen mit Vorsatz
 
 ![[MOD-19]]
