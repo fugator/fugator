@@ -62,7 +62,7 @@ mod time;
 mod types;
 mod waiting;
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::Finding;
 use crate::leaf::{self, Kind};
@@ -242,8 +242,8 @@ struct Checker<'t, 'a> {
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
     unseen: Vec<usize>,
-    /// The types of the uses of a `defop` that is not written as it must be.
-    unread: Vec<Type>,
+    /// Each `defop` that is not written as it must be, by its name, with the types of its uses.
+    unread: VecDeque<(&'a str, Vec<Type>)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -267,6 +267,8 @@ struct Checker<'t, 'a> {
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
     sides: Vec<(usize, &'static str)>,
+    /// Those of them at which a value on the GPU, whose type is a hole, needs an instance.
+    holes_there: HashSet<usize>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
     /// The names whose uses have still to meet, in the end of a round.
@@ -337,7 +339,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             cases: HashMap::new(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
-            unread: Vec::new(),
+            unread: VecDeque::new(),
             sent: HashMap::new(),
             stored: Vec::new(),
             is_blind: false,
@@ -349,6 +351,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             own_calls: Calls::new(),
             lifts: HashSet::new(),
             sides: Vec::new(),
+            holes_there: HashSet::new(),
             places: Places::default(),
             unmet: Unmet::default(),
             unstated: scoped.unstated,
@@ -752,7 +755,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Generate { size, delegate } => self.generate(id, *size, *delegate),
             Role::Fill { size, value } => self.fill(id, *size, *value),
             Role::Select(args) => self.select(id, *args),
-            Role::Texel { raster, place, how } => self.texel(id, *raster, *place, how.filter),
+            Role::Texel {
+                raster,
+                place,
+                filter,
+                ..
+            } => self.texel(id, *raster, *place, *filter),
             _ => ANY,
         }
     }
@@ -964,7 +972,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Role::Body { body, .. }
                 | Role::ResetWhen { body, .. }
                 | Role::EveryWhen { body, .. } => *body.last().expect("a body has an expression"),
-                Role::Name(used) => match self.brought(node, *used) {
+                Role::Name(_) | Role::Other => match self.brought(node) {
                     Some(place) => {
                         code = place.code;
                         place.node
@@ -993,7 +1001,14 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
     /// call, or the name of the `fn` where a function is expected.
-    fn brought(&self, node: usize, used: usize) -> Option<types::Place> {
+    fn brought(&self, node: usize) -> Option<types::Place> {
+        let around = self.tree.parent(node).map(|call| &self.scoped.roles[call]);
+        let used = match (&self.scoped.roles[node], around) {
+            (&Role::Name(used), _) => used,
+            // The head of a call that is a name.
+            (_, Some(&Role::Apply(used))) if self.scoped.uses[used].node == node => used,
+            _ => return None,
+        };
         let binding = self.scoped.uses[used].binding;
         let form = self.scoped.bindings[binding].form();
         if self.tree.leaf(node)?.contains('.')
@@ -1103,9 +1118,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         self.meet_all();
-        let unread = std::mem::take(&mut self.unread);
-        self.give_up(&unread);
-        self.run_waiting();
         for check in std::mem::take(&mut self.at_end) {
             self.run(check);
             self.run_waiting();
@@ -1241,7 +1253,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.found.extend(wrong[0].intersection(&other));
     }
 
-    /// The uses of the names meet, first those of each whose own type is known: it says what they are. The
+    /// The uses of the names meet, first those of each whose own type is known: it says what they are; then
+    /// those of a `defop` that is not written as it must be, for that is a hole. The
     /// model looks once more at those that have met in a start value; what it finds then at a use that has
     /// its finding, no rule says.
     fn meet_all(&mut self) {
@@ -1265,6 +1278,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
             let next = self.unmet.known.pop_first();
+            if next.is_none()
+                && let Some((_, uses)) = self.unread.pop_front()
+            {
+                self.give_up(&uses);
+                self.run_waiting();
+                continue;
+            }
             let Some(next) = next.or_else(|| self.unmet.open.pop_first()) else {
                 return;
             };

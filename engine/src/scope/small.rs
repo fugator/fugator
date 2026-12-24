@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
 use super::defop::Defop;
-use super::{GpuBody, Hole, Role, Scoped};
+use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
@@ -31,6 +31,31 @@ pub(crate) struct Small<'x, 'a> {
     named: HashMap<usize, Vec<usize>>,
     /// Of each function that was looked at, whether something in its body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
+}
+
+/// Whether a call with this head can be an expression that the text describes. None is one of a type or a
+/// declaration, of a form that stands elsewhere, or of a name that has a value; of `catch`, `frame`, `try` and
+/// `hold-when` the text says only what they are called.
+fn is_of_an_expression(head: &str) -> bool {
+    let is_none = matches!(
+        head,
+        "catch"
+            | "frame"
+            | "try"
+            | "hold-when"
+            | "wait"
+            | "wait-for"
+            | "stay"
+            | "repeat"
+            | "together"
+            | "now"
+            | "tick-dt"
+            | "tick-rate"
+    );
+    module::is_given(head)
+        && !is_none
+        && !head.starts_with(char::is_uppercase)
+        && !TOP_LEVEL_FORMS.contains(&head)
 }
 
 /// Where each function is named: a `defop` by its name, the `fn` that a `let` binds by the bound name, any other
@@ -279,7 +304,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 if self
                     .tree
                     .head(id)
-                    .is_some_and(|head| !module::is_given(head)) =>
+                    .is_some_and(|head| !is_of_an_expression(head)) =>
             {
                 return Err(part::LIBRARY);
             }
