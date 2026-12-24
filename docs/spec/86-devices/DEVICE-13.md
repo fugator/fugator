@@ -33,5 +33,7 @@ def as_kind(arg, name):
         return finite_single(arg)
     if name == 'Bool' and type(arg) in (bool, int, float) and arg in (0, 1):
         return bool(arg)
-    return arg if type(arg) is KINDS[name] and name in ('Int', 'String') else None
+    if name == 'Int':
+        return arg if type(arg) is int and INT_MIN <= arg <= INT_MAX else None
+    return arg if name == 'String' and type(arg) is str else None
 ```

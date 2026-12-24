@@ -449,6 +449,15 @@ Eine Liste, die der Text nicht als Liste zeigt, etwa der Payload eines Enums, de
   (generate (rel 1.0) (fn [p] (match v ((Viele xs) (sum (bounded xs 4))) ((Keins) 0.0)))))
 ```
 
+Welche Länge die Liste hat, die in einer Methode ankommt, verfolgt der Prüfer nicht; ruft ein GPU-Körper die Methode auf, hält er an (Kasten `fn-flow` in [[63-transitions]]):
+
+```fuga clean open=fn-flow size=2x1
+(definterface Summe [t] (summe [(xs t)] -> Float))
+(instance Summe (List Float) (summe [xs] (sum xs)))
+(let [xs [0.5 0.25]]
+  (generate (rel 1.0) (fn [p] (summe (bounded xs 2)))))
+```
+
 Ebenso der Parameter eines Operators, den der GPU-Körper aufruft; der Fehler steht am Aufruf. Kommt dort eine `Seq` an, ist sie begrenzt, und der Körper darf sie lesen ([[COLL-69]]):
 
 ```fuga finding=E-GPU-04@3 size=2x1
@@ -522,12 +531,20 @@ Ruft sie niemand auf, zeigt der Text nur eine Liste ohne Länge:
 1
 ```
 
-Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier:
+Was eine Methode gibt, sieht der Prüfer nicht. Ist es eine Liste, hält das Modell an (Kasten `fn-flow` in [[63-transitions]]), denn ihre Länge kann feststehen, wie hier. Dass die Methode die Liste im GPU-Körper anlegt, ist daneben der Fehler aus [[GPU-29]]:
+
+```fuga finding=E-GPU-04@3 open=fn-flow size=2x1
+(definterface Folge [t] (folge [(n t)] -> (List Float)))
+(instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
+(readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
+```
+
+Ruft das Programm die Methode außerhalb auf, legt der GPU-Körper nichts an, und das Modell hält nur an:
 
 ```fuga clean open=fn-flow size=2x1
 (definterface Folge [t] (folge [(n t)] -> (List Float)))
 (instance Folge Int (folge [n] (bounded [0.5 0.25] 2)))
-(readback (mean (generate (rel 1.0) (fn [p] (sum (folge 3)))) :else 0.0) 0.75)
+(let [xs (folge 3)] (readback (mean (generate (rel 1.0) (fn [p] (sum xs))) :else 0.0) 0.75))
 ```
 
 Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die Methode auch gibt:
@@ -576,6 +593,8 @@ def lines_unbounded(node, facts):
         return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
     if any(lies_in(node.path, place) for place in bodies_only(facts)):
         return set() if seq(()) else {node.line}
+    if any(lies_in((*way, node.path)[0], inst.path) for way in ways for inst in facts.notes.get('instance-forms', [])):
+        not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')
     return {entry(way, facts).line for way in ways if entry(way, facts) is not None and not seq(way)}
 
 

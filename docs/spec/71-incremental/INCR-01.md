@@ -34,6 +34,15 @@ Braucht `main` den Namen, wird die Bindung gerechnet, und das Modell hält an, w
   (if true x 0.0))
 ```
 
+Auch ein Zweig eines `match` ist ein Kontext mit einem Bit ([[ENTER-02]]). Es läuft ab dem ersten Tick, obwohl erst der zweite `w` braucht, und dort ist `(entered?)` nicht mehr wahr:
+
+```fuga clean value=0,8,8,8
+(defenum Phase (A) (B))
+(let [t (+ (prev t 0) 1)
+      w (match (A) ((A) (if (entered?) 7 8)) ((B) 0))]
+  (if (= t 1) 0 w))
+```
+
 Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert braucht ([[INCR-27]]), und mit ihr, was in ihrer Bindung steht, ebenso eine Wirkung ([[EFFECT-08]]).
 
 ## Modell
@@ -48,19 +57,19 @@ def nodes_in(node):
         yield from nodes_in(kid)
 
 
-def reach(path, facts):
-    """Where a part of the program computes: the part itself, and the body of each defop whose name stands in it, as a
-    call or as a function value, also through those."""
+def reach(path, facts, leading=leads):
+    """Where a part of the program computes: the part itself, and the body of each defop or method whose name stands in
+    it, as a call or as a function value, also through those. leading: which ones a name leads to."""
     todo, seen = [path], []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for use, defop in operator_names(facts) if lies_in(use.path, p)]
+            todo += [form.path for use in facts.uses + mixes(facts) if lies_in(use.path, p) for form in leading(use, facts)]
     return seen
 
 
-CONTEXTS = ('if', 'when', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
+CONTEXTS = ('if', 'when', 'match', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
 
 
 def arises(trees, top, place):

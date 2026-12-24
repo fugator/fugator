@@ -35,6 +35,14 @@ Ebenso eine Liste in Klammern, `append` und ein Pool:
   (for-each [x ps] (count (append (pool Float :capacity 2 :domain :cpu) [x]))))
 ```
 
+Ebenso eine Liste in einer Instanz von `Lerp`, mit der `mix` dort mischt ([[IFACE-28]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(generate (rel 1.0) (fn [p] (let [s (mix (Stufe :n p.uv.x) (Stufe :n 1.0) 0.5)] s.n)))
+```
+
 ## Modell
 
 ```python

@@ -500,10 +500,19 @@ def bound_expression(node, facts):
     return None
 
 
+def computing(facts):
+    """The places of the forms and of the calls. A branch or a pattern of a match, a parameter and a type are none, whatever
+    name they begin with."""
+    if 'computing' not in facts.notes:
+        facts.notes['computing'] = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+    return facts.notes['computing']
+
+
 def built_in(node, facts):
     """The operation a call calls, where no binding hides its name; None for anything else, also for a form that is not
     written as it must be and where the checker does not look (unchecked)."""
-    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS):
+    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS) \
+            and (node.path in computing(facts) or node.path in facts.notes.get('apart', {})):
         return node.items[0].text
     return None
 
@@ -987,7 +996,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+        self.heard = computing(facts)
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False

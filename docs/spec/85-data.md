@@ -60,10 +60,6 @@ def data_signature(name, params, result, where=()):
     TYPERS[name] = typed_list_call
 
 
-def type_variables(typ):
-    return [typ] if is_variable(typ) else [v for a in typ.args for v in type_variables(a)]
-
-
 def data_values(head, node, env, run):
     """The arguments of a call of a name of this package. Events are one where it takes a list (COLL-74); what it does with
     them as an element, a key or a value, no sentence says."""

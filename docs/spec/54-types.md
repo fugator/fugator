@@ -587,12 +587,12 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or use.binding in t.schemes and use.name in t.facts.notes.get('like-holes', ()))
+            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
 
 
 def misdefined(use, t):
     """Does this use a name whose one definition is not written as it must be (FIND-12)?"""
-    return use.binding in t.schemes and use.name not in t.facts.notes.get('two-definitions', ())
+    return (use.binding in t.schemes or use.binding.index is None) and use.name not in t.facts.notes.get('two-definitions', ())
 
 
 def circled(b, t):
@@ -1851,6 +1851,12 @@ def is_variable(typ):
     return isinstance(typ, Con) and not typ.args and small(typ.name)
 
 
+def type_variables(typ):
+    """The type variables of a signature in a type, as far as it is known."""
+    typ = resolved(typ)
+    return [typ] if is_variable(typ) else [v for a in getattr(typ, 'args', ()) for v in type_variables(a)]
+
+
 KNOWN = ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id')
 TYPE_HEADS = ('List', 'Fn', 'Events', 'Pool', 'Seq')   # the heads of types written with arguments that the model knows (T3, MOD-54)
 WITH_ONE_TYPE = ['List', 'Events', *RASTERS]                    # the heads of types written with one type as argument (chapter 73: Option)
@@ -1862,10 +1868,15 @@ BARE_TYPES = {}           # name -> function(node, typing) giving the type where
 WRITTEN = []              # functions(type, node, typing) told of each type written with one type or two as arguments (chapters 77, 85)
 
 
+def written_head(node):
+    """The name of a written type, with or without types as arguments."""
+    return text_of(node.items[0]) if is_call(node) else text_of(node)
+
+
 def type_from(node, t, rigid=None):
     """The type written at the place of a type (T3). rigid: the type variables of a defop or an interface by name;
     None where no type variable may stand (TYPE-09)."""
-    if is_name(node) and (any(waits(node.text) for waits in WAITING_TYPES) or node.text in t.facts.notes.get('like-holes', ())):
+    if is_name(node) and any(waits(node.text) for waits in WAITING_TYPES) or written_head(node) in t.facts.notes.get('like-holes', ()):
         return ANY
     if is_name(node) and node.text in KNOWN:
         return Con(node.text)
@@ -2038,7 +2049,7 @@ def declare_defops(t):
 
 
 def as_value(sig, node, t):
-    """The bare name of a defop: a function of its positional parameters; with a named parameter that has no default,
+    """The bare name of a defop or of a method: a function of its positional parameters; with a named parameter that has no default,
     it fits no function type (Z1.13)."""
     missing = [word for word, (typ, value) in sig.named.items() if value is None]
     if missing:

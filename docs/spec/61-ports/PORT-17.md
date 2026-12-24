@@ -376,8 +376,8 @@ HOLDS = {}                # name of a type of the library -> function(value, arg
 
 
 def carried(entry):
-    """The type of one value of a port, as it is written."""
-    return entry.type.items[1] if is_events(entry) else entry.type
+    """The type of one value of a port, as it is written; the whole where Events does not name one type."""
+    return entry.type.items[1] if is_events(entry) and len(entry.type.items) == 2 else entry.type
 
 
 def port_kind(entry):
