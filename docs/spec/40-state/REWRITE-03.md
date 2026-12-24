@@ -54,6 +54,16 @@ Ein `prev` mit `:reset` darin steht für sein `if` ([[PREV-15]]); hier wird `n` 
   (hold-when (< t 5) (let [n (+ (prev n 0 :reset (= t 3)) 1)] n) :init 0))
 ```
 
+Ebenso in einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=11,12,11,12,12,12
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 5)
+    (|> (let [n (+ (prev n 0 :reset (= t 3)) 1)] n)
+        (+ 10))
+    :init 0))
+```
+
 Eine Zelle, die `k` anlegt, liegt in dem Zweig, und ein Bild geht wie eine Zahl; so hält `16-abend` das Bild des letzten Akts:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[2.0;2.0],2x1[2.0;2.0] size=2x1
