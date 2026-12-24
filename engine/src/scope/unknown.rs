@@ -103,7 +103,7 @@ impl Walk<'_, '_> {
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
         // What a function that the engine calls is as a value, no rule says, as of one it does not know.
-        let is_called = Head::of(name).is_some() || Generic::of(name).is_some();
+        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
         if part != part::UNKNOWN && !is_called {
             return self.is_lacking(node, part);
         }
