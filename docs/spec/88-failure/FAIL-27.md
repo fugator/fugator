@@ -54,6 +54,38 @@ Es ist ein Enum wie `Option`: `match` braucht beide Fälle ([[MATCH-06]]), und `
 (= (Ok 1) (Ok 1))
 ```
 
+Schlüssel eines `for-each` oder einer Map ist es, wo beide Typen es sind ([[EACH-24]]):
+
+```fuga clean value=2
+(defop zahl [(r (Result Int String))] -> Int (or-else (get {r 2} r) 0))
+(zahl (Err "a"))
+```
+
+```fuga finding=E-TYP-02@1
+(defop zahl [(r (Result String Float))] -> Int (or-else (get {r 2} r) 0))
+(zahl (Err 1.0))
+```
+
+```fuga finding=E-TYP-02@1
+{(Ok 1) 2}
+```
+
+Es geht auch durch einen Port, und ein Wert aus dem Drehbuch, der den Typ nicht hat, hält das Modell an wie bei jedem anderen ([[PORT-17]]):
+
+```fuga clean value=7,1,-1,3
+(defisland a :tick 60 :out [(r (Result Int String) :init (Ok 7))]
+  (let [t (+ (prev t 0) 1)]
+    (send (if (= t 2) (Err "leer") (Ok t)) -> r)))
+(match (port a r) ((Ok v) v) ((Err _) -1))
+```
+
+```fuga clean open=signatures ticks=2
+(defisland a :tick 60 :in [(r (Result Int String) :init (Ok 7))] :out [(n Int :init 0)]
+  (send (match r ((Ok v) v) ((Err _) -1)) -> n))
+(port a n)
+;; @ 1 a r (Ok "x")
+```
+
 Jeder der beiden Fälle hat genau einen Teil, nach Position ([[ENUM-05]]):
 
 ```fuga finding=E-AUFRUF-02@1,E-AUFRUF-02@2,E-AUFRUF-02@3
