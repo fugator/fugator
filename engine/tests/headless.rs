@@ -8,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 use std::time::Duration;
 
-use fugator::command::{Answer, Placed, Rehearsal, in_short, rehearse};
+use fugator::command::{Answer, At, Placed, Rehearsal, as_text, in_short, rehearse};
 use fugator::picture::Picture;
 use fugator::project::{File, Project};
 use fugator::shown::{shortened_value, shown_value};
-use fugator::{Outcome, Program, Recording, Size, Tick, run, run_each};
+use fugator::{Outcome, Place, Program, Recording, Size, Texels, Tick, Value, run, run_each};
 
 /// Programs with values and effects, islands, a script and several versions, with records of a
 /// module, with an error, a warning and a stop, and two that stop in a later tick.
@@ -281,9 +281,11 @@ fn a_rehearsal_answers_what_the_run_gives() {
         let given = each(text, 4, usize::MAX).0;
         let (findings, stops) = match run(&program(text), &Recording::of_block(text, 4)) {
             Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
-            Outcome::Stop { reason, findings } => (findings, Some(reason)),
+            Outcome::Stop {
+                reason, findings, ..
+            } => (findings, Some(reason)),
         };
-        assert_eq!(answer.stops, stops);
+        assert_eq!(answer.stops.map(|of| of.says), stops);
         assert_eq!(answer.ticks.len(), given.len());
         for (shown, tick) in answer.ticks.iter().zip(&given) {
             assert_eq!(shown.value, tick.value.as_ref().map(in_short));
@@ -387,10 +389,15 @@ fn fugator(args: &[&str]) -> Output {
     command.args(args).output().expect("the command starts")
 }
 
-fn printed(args: &[&str]) -> String {
+/// What a command prints that ends with this status.
+fn ends_with(status: i32, args: &[&str]) -> String {
     let output = fugator(args);
-    assert!(output.status.success(), "{args:?}: {output:?}");
+    assert_eq!(output.status.code(), Some(status), "{args:?}: {output:?}");
     String::from_utf8(output.stdout).expect("it prints text")
+}
+
+fn printed(args: &[&str]) -> String {
+    ends_with(0, args)
 }
 
 /// The answer with data is that of the rehearsal, wherever the files are named from: each on its own,
@@ -467,7 +474,7 @@ fn the_command_writes_the_pictures() {
         assert!(line.ends_with(&path.display().to_string()), "{line}");
         let name = format!("{number:06}.png\"}}");
         assert!(data.contains(&name), "{data}");
-        let picture = tick.value.as_ref().and_then(Picture::of);
+        let picture = tick.value.as_ref().and_then(|of| Picture::of(of).ok());
         let picture = picture.expect("the program gives a picture");
         assert_eq!(std::fs::read(&path).unwrap(), picture.png());
     }
@@ -475,9 +482,22 @@ fn the_command_writes_the_pictures() {
 
     let main = folder.write("b.fuga", "7");
     let out = folder.path("nothing");
-    let lines = printed(&["run", &main, "--pictures", &out, "--ticks", "1"]);
-    assert_eq!(lines.lines().count(), 1);
+    let args = ["run", &main, "--pictures", &out];
+    // Why there is none stands there once, and not for each tick.
+    let lines = printed(&args);
+    let why: Vec<&str> = lines
+        .lines()
+        .filter(|of| of.starts_with("picture "))
+        .collect();
+    assert_eq!(why.len(), 1, "{lines}");
+    assert!(why[0].contains("tick 1 ") && why[0].contains("no raster"));
+    assert_eq!(lines.lines().count(), 5);
+    let data = printed(&[&args[..], &["--json"]].concat());
+    assert_eq!(data.matches("\"no_picture\": ").count(), 4, "{data}");
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
+    // Who asks for no picture hears of none.
+    let asks = |more: &[&str]| printed(&[&["run", &main], more].concat());
+    assert!(!asks(&[]).contains("picture") && !asks(&["--json"]).contains("picture"));
 }
 
 /// Pictures before a stop are there, and so the answer names them.
@@ -488,11 +508,22 @@ fn the_command_names_the_pictures_before_a_stop() {
         "(let [n (+ (prev n 0) 1)] (generate (rel (/ 1.0 (- 3.0 (float n)))) (fn [p] p.uv.x)))";
     let main = folder.write("a.fuga", text);
     let out = folder.path("out");
-    let lines = printed(&["run", &main, "--pictures", &out, "--size", "8x8"]);
+    let lines = ends_with(1, &["run", &main, "--pictures", &out, "--size", "8x8"]);
     let count = std::fs::read_dir(&out).unwrap().count();
     assert!(count > 0, "{lines}");
     assert_eq!(lines.lines().count(), count + 1, "{lines}");
-    assert!(lines.lines().last().unwrap().starts_with("stops "));
+    let stops = lines.lines().last().unwrap();
+    assert!(stops.starts_with("stops ") && stops.ends_with(&format!(", after tick {count}")));
+
+    // Where those ticks have none, it says why.
+    let main = folder.write("b.fuga", &text.replace("p.uv.x", "1"));
+    let out = folder.path("none");
+    let lines = ends_with(1, &["run", &main, "--pictures", &out, "--size", "8x8"]);
+    let [why, stops] = lines.lines().collect::<Vec<_>>()[..] else {
+        panic!("{lines}");
+    };
+    assert!(why.starts_with("picture  none from tick 1 on: "), "{lines}");
+    assert!(stops.starts_with("stops "), "{lines}");
 }
 
 /// A finding names its file in a line of text where the program has several, and in none where it is
@@ -517,8 +548,230 @@ fn a_line_of_text_names_the_file_where_there_are_several() {
         };
         findings.iter().map(line).collect()
     };
-    assert_eq!(printed(&["run", &main, &b]), lines(&several, true));
-    assert_eq!(printed(&["run", &b]), lines(&one, false));
+    assert_eq!(ends_with(1, &["run", &main, &b]), lines(&several, true));
+    assert_eq!(ends_with(1, &["run", &b]), lines(&one, false));
+}
+
+/// Programs at which the engine stops because of one place, with the word and the line of it.
+const PLACES: &[(&str, &str, u32)] = &[
+    // Names, the first of two, one in a later version, and a type.
+    ("(+ 1\n   (hel 2))", "hel", 2),
+    ("(generate (rel 1.0)\n  (fn [p] (* p.uv.x hel)))", "hel", 2),
+    ("(+ (hal 1)\n   (hel 2))", "hal", 1),
+    ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
+    ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
+    // A form that the engine lacks, and a number at a port.
+    ("(+ 1\n   (sequence))", "sequence", 2),
+    (
+        "(defisland a :tick 60 :out [(n Float :init 0.0)]\n  (send 1 -> n))\n(port a n)",
+        "1",
+        2,
+    ),
+    // An edge rule that no text names, at which only a tick stops.
+    (
+        "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge :wrop)",
+        ":wrop",
+        2,
+    ),
+    // A call with state in a branch, beside another one, and events of which the text does not show whether they
+    // are read.
+    (
+        "(defop z [] -> Int (let [n (+ (prev n 0) 1)] n))\n(+ (z)\n  (if true (z) 0))",
+        "z",
+        3,
+    ),
+    (
+        "(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))\n\
+         (defop g [(x Int)] -> Int\n  (let [y (if true x 0)] (every-when true y)))\n(+ (count (port a e)) (g 1))",
+        "every-when",
+        3,
+    ),
+    // Lines of a script: one that is none, a value with an unknown name, and values that a fader, an input,
+    // an input with `:from` and a device do not take, whenever their tick comes.
+    (
+        "(Control k :default 0.5)\n(control k)\n;; @ 0 k 0.7\n;; @ 4 k",
+        ";; @ 4 k",
+        4,
+    ),
+    (
+        ";; @ 1 k 0.7\n;; @ 4 k hel\n(Control k :default 0.5)\n(control k)",
+        ";; @ 4 k hel",
+        2,
+    ),
+    (
+        "(Control k :default 0.5)\n;; @ 0 k 0.7\n  ;; @ 4 k true\n(control k)",
+        ";; @ 4 k true",
+        3,
+    ),
+    (
+        "(defisland w :tick 60 :in [(x Float :init 0.0)] :out [(y Float :init 0.0)] (send x -> y))\n\
+         (Control k :default 0.5)\n(+ (control k) (port w y))\n;; @ 90000 k true\n;; @ 99999 w x true",
+        ";; @ 99999 w x true",
+        5,
+    ),
+    (
+        "(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))\n\
+         (defisland b :tick 60 :in [(x Int :from a)] x)\n;; @ 1 b x 5",
+        ";; @ 1 b x 5",
+        3,
+    ),
+    (
+        "(Pen stift)\n1\n;; @ 1 stift pen 3",
+        ";; @ 1 stift pen 3",
+        3,
+    ),
+    // A line that is none between versions, and one of a script beside them.
+    ("1\n;; === swop 2\n2", ";; === swop 2", 2),
+    ("1\n;; @ 0 k 1\n;; === swap 2\n2", ";; @ 0 k 1", 2),
+];
+
+/// Programs that stop, but at none of their lines alone: in a tick, at a value that a line of the script
+/// brings whose tick has not come, and at one of which only the reader knows that it does not take it.
+const NO_PLACES: &[&str] = &[
+    "(sqrt -1.0)",
+    "(Trigger f)\n(Control k :default 0)\n(+ (control k) (count (append (port show f) [])))\n\
+     ;; @ 90000 k true",
+    "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
+     ;; @ 0 k 0.5\n;; @ 1 j true",
+];
+
+/// Where a stop comes from one place, it says the word and the line there.
+#[test]
+fn a_stop_says_where() {
+    let folder = Folder::new("where");
+    for &(text, word, line) in PLACES {
+        let outcome = run(&program(text), &Recording::of_block(text, 4));
+        let Outcome::Stop { reason, at, .. } = outcome else {
+            panic!("{text:?}: {outcome:?}");
+        };
+        let word = word.to_string();
+        let place = Place {
+            word: Some(word.clone()),
+            line,
+        };
+        assert_eq!(at, Some(place), "{text:?}");
+        // The command says it, in words and as data.
+        let main = folder.write("a.fuga", text);
+        let args = ["run", "--size", "5x3", &main];
+        let said = ends_with(1, &args);
+        let says = format!("stops    {reason}: {word}, line {line}");
+        let said = said.lines().last().unwrap();
+        assert!(said.starts_with(&says), "{said}");
+        let data = ends_with(1, &[&args[..], &["--json"]].concat());
+        let says = format!("\"where\": {{\"word\": \"{word}\", \"file\": ");
+        assert!(data.contains(&says), "{data}");
+        assert!(data.contains(&format!("\"line\": {line}}}")), "{data}");
+    }
+    let of_its_own = NO_PLACES.iter().map(|&text| (text, text));
+    // A script that is not in the text has no place there.
+    let control = "(Control k :default 0.5)\n;; @ 1 k 0.5";
+    for (text, script) in of_its_own.chain([(control, ";; @ 0 hel")]) {
+        let outcome = run(&program(text), &Recording::of_block(script, 4));
+        assert!(
+            matches!(outcome, Outcome::Stop { at: None, .. }),
+            "{outcome:?}"
+        );
+    }
+}
+
+/// A text in quotes is no word of the program.
+#[test]
+fn a_stop_at_a_text_says_its_line() {
+    let text = "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge \"a{b}\nc\")";
+    let outcome = run(&program(text), &Recording::of_block(text, 1));
+    let Outcome::Stop { at: Some(at), .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    let line = 2;
+    assert_eq!(at, Place { word: None, line });
+}
+
+/// The place of a stop is one in the file where it stands.
+#[test]
+fn a_stop_names_its_file() {
+    let wrong = "(module b)\n(defop f [(x Flaot)] -> Float x)";
+    let project = Project::new(file("a", "(use b)\n1"), vec![file("b", wrong)]).unwrap();
+    let at = answer(&project, 1).stops.and_then(|of| of.at);
+    let at_the_type = At {
+        word: Some("Flaot".to_string()),
+        file: "b".to_string(),
+        line: 2,
+    };
+    assert_eq!(at, Some(at_the_type));
+}
+
+/// A person reads the same number, written as short as it can be, with pictures and without them.
+#[test]
+fn a_number_is_written_short() {
+    let numbers = [0.6, 0.1, -0.0, 16_777_216.0, 1e10, 1e-7, f32::MIN_POSITIVE];
+    for x in numbers {
+        let short = as_text(&Value::Float(x));
+        assert_eq!(short.parse::<f32>().unwrap().to_bits(), x.to_bits());
+        assert!(short.len() <= in_short(&Value::Float(x)).len(), "{short}");
+    }
+    // Also where it stands in another value.
+    let list = Value::List(numbers.map(Value::Float).to_vec());
+    let raster = Value::Raster {
+        size: vec![7, 1],
+        texels: Texels::Float(numbers.to_vec()),
+    };
+    for (whole, short) in [&list, &raster].map(|of| (in_short(of), as_text(of))) {
+        let mut rest = short.as_str();
+        for x in numbers {
+            let written = as_text(&Value::Float(x));
+            let at = rest.find(&written);
+            rest = &rest[at.unwrap_or_else(|| panic!("{short}: {written}")) + written.len()..];
+        }
+        assert!(short.len() < whole.len());
+    }
+    let folder = Folder::new("numbers");
+    let main = folder.write("a.fuga", "(do (send 0.6 -> saal) 0.1)");
+    let out = folder.path("out");
+    let without = printed(&["run", &main]);
+    let with = printed(&["run", &main, "--pictures", &out]);
+    let played = printed(&["play", &main, "--ticks", "4"]);
+    let rehearsal = Rehearsal {
+        ticks: 4,
+        size: Size::Unknown,
+        limit: None,
+    };
+    let read = file("a", &std::fs::read_to_string(&main).unwrap());
+    let project = Project::new(read, Vec::new()).unwrap();
+    let answer = rehearse(&project, rehearsal, None, as_text, None).unwrap();
+    let expected: Vec<String> = (1..)
+        .zip(&answer.ticks)
+        .map(|(k, tick)| {
+            let (value, target) = &tick.effects[0];
+            let own = tick.value.as_ref().unwrap();
+            format!("tick {k}   {own}   {value} -> {target}")
+        })
+        .collect();
+    assert_eq!(expected.len(), 4);
+    for said in [without, with, played] {
+        let ticks = said.lines().filter(|line| line.starts_with("tick "));
+        assert_eq!(ticks.collect::<Vec<_>>(), expected);
+    }
+}
+
+/// The status says whether the program was computed: 1 where it has an error or the engine stops at it.
+#[test]
+fn the_status_says_whether_it_was_computed() {
+    let folder = Folder::new("status");
+    for text in TEXTS {
+        let main = folder.write("a.fuga", text);
+        let outcome = run(&program(text), &Recording::of_block(text, 4));
+        let status = match outcome {
+            Outcome::Values { .. } => 0,
+            Outcome::Error { .. } | Outcome::Stop { .. } => 1,
+        };
+        for more in [&[][..], &["--json"]] {
+            ends_with(status, &[&["run", &main, "--size", "5x3"], more].concat());
+        }
+        // Versions follow one another only in a rehearsal, and there a line of the script counts.
+        if !text.contains(";; ") {
+            ends_with(status, &["play", &main, "--size", "5x3", "--ticks", "4"]);
+        }
+    }
 }
 
 /// A call that is not one says how to call it, and one that cannot be carried out what is wrong with

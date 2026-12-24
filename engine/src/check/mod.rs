@@ -107,6 +107,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// The first node that is why the engine stops for a reason, where one is.
+    pub(crate) place: Option<(&'static str, usize)>,
     pub(crate) typed: Typed,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: Vec<Option<Declared>>,
@@ -311,6 +313,7 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
+    place: Option<(&'static str, usize)>,
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -394,6 +397,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unmet: Unmet::default(),
             unstated: scoped.unstated,
             open: scoped.open,
+            place: None,
         }
     }
 
@@ -445,7 +449,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             if self.types.is_function(of_main) {
                 self.report("E-FUNKTION-02", self.line(last)); // FN-32
             } else if !is_wrong && self.types.has_function(of_main) {
-                self.leave_open(FUNCTION_INSIDE);
+                self.leave_open_at(last, FUNCTION_INSIDE);
             }
         }
     }
@@ -945,6 +949,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.open.get_or_insert(reason);
     }
 
+    /// The same, because of this node.
+    fn leave_open_at(&mut self, node: usize, reason: &'static str) {
+        self.place.get_or_insert((reason, node));
+        self.leave_open(reason);
+    }
+
     /// A call whose arguments do not fit the parameters (DEFOP-34): which of them is one too many, or
     /// stands in the place of a missing one, no rule says, so nothing is expected of any (FIND-16).
     fn miscalled(&mut self, id: usize, args: &[usize]) {
@@ -1008,9 +1018,9 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn misplaced(&mut self, want: Type, got: Type, node: usize, code: &'static str) {
         let (line, code) = self.blamed(node, code);
         if self.are_events_beside_a_list(want, got) {
-            self.leave_open(SIGNATURES);
+            self.leave_open_at(node, SIGNATURES);
         } else if self.may_be_records(want, got) || self.may_be_records(got, want) {
-            self.leave_open(RECORD_OF_RASTERS);
+            self.leave_open_at(node, RECORD_OF_RASTERS);
         } else {
             let code = self.mismatch(want, got, code);
             self.report(code, line);
@@ -1257,13 +1267,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
                 FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open(NON_FINITE); // NUM-10
+                    self.leave_open_at(id, NON_FINITE); // NUM-10
                 }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
                 // Among the sides of a `vox` the model does not look.
-                ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
+                ANY if text.parse::<i32>().is_err() => self.leave_open_at(id, FAULT),
                 _ => {}
             }
         }

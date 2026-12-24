@@ -34,6 +34,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let checker = Checker {
             alone: Some(node..scoped.ends[node]),
             open: None,
+            place: None,
             ..checker
         };
         checker.rounds()
@@ -89,8 +90,14 @@ pub(super) fn add_findings(
         }
         match numbers.remove(&control.node) {
             Some(Ok(found)) => codes.extend(found),
-            Some(Err(Stop::Open(reason))) => _ = checked.open.get_or_insert(reason),
-            Some(Err(Stop::Unstated(reason))) => _ = checked.unstated.get_or_insert(reason),
+            Some(Err(Stop::Open(reason))) => {
+                checked.place.get_or_insert((reason, control.node));
+                checked.open.get_or_insert(reason);
+            }
+            Some(Err(Stop::Unstated(reason))) => {
+                checked.place.get_or_insert((reason, control.node));
+                checked.unstated.get_or_insert(reason);
+            }
             None => {}
         }
         let line = tree.nodes()[control.node].line;

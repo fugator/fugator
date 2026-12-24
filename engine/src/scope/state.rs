@@ -171,7 +171,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // DEFOP-31: a chain is the call that it writes, which the model does not see here.
             let mut inside = node + 1..self.out.ends[node];
             match inside.any(|k| self.tree.is_a_chain(k)) {
-                true => self.unstated(part::FAULT),
+                true => self.unstated_at(node, part::FAULT),
                 false => self.found("W-HINWEIS-21", self.line(node)),
             }
         }
@@ -273,10 +273,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
                 // Nothing binds `pi` or `tau`, so no rule says which form holds the cell (PREV-06). In a
                 // `for-each` the checker of the model takes it for no state of an element, and its run does.
-                self.open(match constant(name) {
+                let reason = match constant(name) {
                     Some(_) => part::FAULT,
                     None => TIME_VALUES,
-                });
+                };
+                self.open_at(target, reason);
             }
             return Target::Unsaid(target);
         };
@@ -304,12 +305,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => false,
             };
             if !fits {
-                self.open(RASTER_SIGNATURES);
+                self.open_at(node, RASTER_SIGNATURES);
                 return 1;
             }
         }
         if latest && delay.is_some() {
-            self.open(RASTER_SIGNATURES);
+            self.open_at(node, RASTER_SIGNATURES);
             return 1;
         }
         if let Some(scale) = scale {

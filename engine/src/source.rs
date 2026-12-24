@@ -113,40 +113,47 @@ struct Line<'r> {
 }
 
 impl<'r> Script<'r> {
-    /// The script in a recording, as ADR-0091 says it is written; the reason to stop at a line that
-    /// is none.
+    /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
         tree: &Tree<'_>,
         scoped: &Scoped,
         recording: &'r Recording,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, Halt> {
         let mut lines: Vec<Line<'r>> = Vec::new();
         for input in recording.inputs() {
             let Input::Script(line) = input else {
                 continue;
             };
+            let stops = |reason| Halt {
+                reason,
+                line: Some(lines.len()),
+            };
             let line = line_of(tree, scoped, line).ok_or_else(|| match sets_the_clock(line) {
-                true => part::CALENDAR,
-                false => NO_LINE,
+                true => stops(part::CALENDAR),
+                false => stops(NO_LINE),
             })?;
             if lines.last().is_some_and(|before| before.k > line.k) {
-                return Err(NO_LINE);
+                return Err(stops(NO_LINE));
             }
             lines.push(line);
         }
         Ok(Script { lines })
     }
 
-    /// What the lines let happen, in their order, with the value of what each writes.
+    /// What the lines let happen, in their order, with the value of what each writes; or the first of them
+    /// whose value is none.
     pub(crate) fn happens(
         &self,
         mut value: impl FnMut(&str) -> Result<Value, &'static str>,
-    ) -> Result<Vec<Happens>, &'static str> {
-        let happens = self.lines.iter().map(|line| {
+    ) -> Result<Vec<Happens>, Halt> {
+        let happens = self.lines.iter().enumerate().map(|(number, of)| {
+            let value = of.value.map_or(Ok(Value::Unit), &mut value);
+            let line = Some(number);
             Ok(Happens {
-                k: line.k,
-                moves: line.moves,
-                value: line.value.map_or(Ok(Value::Unit), &mut value)?,
+                line: number,
+                k: of.k,
+                moves: of.moves,
+                value: value.map_err(|reason| Halt { reason, line })?,
             })
         });
         happens.collect()
@@ -156,11 +163,27 @@ impl<'r> Script<'r> {
 /// What a line of a script lets happen.
 #[derive(Clone, Debug)]
 pub(crate) struct Happens {
+    /// The number of the line among those of the script, counted from 0.
+    line: usize,
     /// The tick of `show`.
     k: u64,
     moves: Moves,
     /// A trigger has `Unit`.
     value: Value,
+}
+
+/// Why a run stops, and the line of the script that stops it, by its number among them, counted from 0, if
+/// it is known to be one of them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Halt {
+    pub(crate) reason: &'static str,
+    pub(crate) line: Option<usize>,
+}
+
+impl From<&'static str> for Halt {
+    fn from(reason: &'static str) -> Halt {
+        Halt { reason, line: None }
+    }
 }
 
 /// One line `;; @ k word…`: what it says about the program.
@@ -250,20 +273,28 @@ struct Fader {
     step: Option<f32>,
     /// From which tick on it stands on which value: the last one before the next tick, and those to
     /// come.
-    moves: VecDeque<(u64, Value)>,
+    moves: VecDeque<Move>,
     /// What `show` computed of it last.
     shown: Option<Value>,
     /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
     sent: Option<Value>,
 }
 
+/// A fader stands on this value from a tick on.
+#[derive(Clone)]
+struct Move {
+    k: u64,
+    value: Value,
+    /// The number of the line that says so, as in [`Happens`].
+    line: usize,
+}
+
 impl Show {
-    /// The island as a run begins at this time, with what a script lets happen.
+    /// The island as a run begins at this time. Nothing happens outside so far.
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
-        script: Vec<Happens>,
         now: i128,
     ) -> Result<Show, &'static str> {
         let mut post = Post::new(tree, scoped)?;
@@ -295,15 +326,25 @@ impl Show {
                 sent: None,
             });
         }
-        let mut show = Show {
+        Ok(Show {
             begun: Clock::SHOW.first_from(now),
             faders,
             sends: VecDeque::new(),
-        };
-        for of in script {
-            show.place(of, scoped, checked)?;
-        }
-        Ok(show)
+        })
+    }
+
+    /// Lets this happen, in this order.
+    pub(crate) fn follow(
+        &mut self,
+        script: Vec<Happens>,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), Halt> {
+        script.into_iter().try_for_each(|of| {
+            let line = Some(of.line);
+            let placed = self.place(of, scoped, checked);
+            placed.map_err(|reason| Halt { reason, line })
+        })
     }
 
     fn place(
@@ -312,9 +353,17 @@ impl Show {
         scoped: &Scoped,
         checked: &Checked,
     ) -> Result<(), &'static str> {
-        let Happens { k, moves, value } = of;
+        let Happens {
+            line,
+            k,
+            moves,
+            value,
+        } = of;
         match moves {
-            Moves::Fader(control) => self.faders[control].moves.push_back((k, value)),
+            Moves::Fader(control) => {
+                let moves = &mut self.faders[control].moves;
+                moves.push_back(Move { k, value, line });
+            }
             Moves::Fire(output) => self.sends.push_back((k, output, value)),
             Moves::Send(output) => {
                 // PORT-17.
@@ -347,9 +396,9 @@ impl Show {
         let k = of.k;
         self.place(of, scoped, checked)?;
         let fader = &mut self.faders[control];
-        if let Err(reason) = fader.value(k) {
+        if let Err(halt) = fader.value(k) {
             fader.moves.pop_back();
-            return Err(reason);
+            return Err(halt.reason);
         }
         Ok(())
     }
@@ -368,8 +417,8 @@ impl Show {
                 continue;
             };
             let moves = &before.faders[stood].moves;
-            for (_, value) in moves {
-                is_read_as(fader.output, value, new, checked)?;
+            for of in moves {
+                is_read_as(fader.output, &of.value, new, checked)?;
             }
             fader.moves.clone_from(moves);
         }
@@ -383,7 +432,7 @@ impl Show {
 
     /// Its next tick: each Control whose value changes, then what the script lets it send
     /// (PORT-24, SRC-08, SRC-19).
-    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), &'static str> {
+    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), Halt> {
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
@@ -412,20 +461,25 @@ impl Show {
 impl Fader {
     /// Drops the values it has left by tick `k`.
     fn forget(&mut self, k: u64) {
-        let begun = self.moves.partition_point(|of| of.0 <= k);
+        let begun = self.moves.partition_point(|of| of.k <= k);
         self.moves.drain(..begun.saturating_sub(1));
     }
 
     /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
-    fn value(&self, k: u64) -> Result<Option<Value>, &'static str> {
-        let moved = self.moves.partition_point(|of| of.0 <= k).checked_sub(1);
-        let stands = moved.map(|k| &self.moves[k].1).or(self.start.as_ref());
+    fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
+        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
+        let moved = moved.map(|k| &self.moves[k]);
+        let stands = moved.map(|of| &of.value).or(self.start.as_ref());
         let Some(stands) = stands else {
             return Ok(None);
         };
         let start = self.start.as_ref();
         if start.is_some_and(|s| std::mem::discriminant(s) != std::mem::discriminant(stands)) {
-            return Err(SIGNATURES);
+            // It is another one than the start value, so a line has moved it there.
+            return Err(Halt {
+                reason: SIGNATURES,
+                line: moved.map(|of| of.line),
+            });
         }
         let Some([lo, hi]) = &self.bounds else {
             return Ok(Some(stands.clone()));
@@ -436,16 +490,16 @@ impl Fader {
                 return Ok(Some(Value::Int(clamped(*f, *lo, *hi))));
             }
             (Value::Float(f), Value::Float(lo), Value::Float(hi)) => clamped(*f, *lo, *hi),
-            _ => return Err(SIGNATURES),
+            _ => return Err(SIGNATURES.into()),
         };
         let Some(step) = self.step else {
             return Ok(Some(Value::Float(value)));
         };
         let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
         let Some(&Value::Float(before)) = before else {
-            return Err(SIGNATURES);
+            return Err(SIGNATURES.into());
         };
-        slewed(before, value, step).map(|v| Some(Value::Float(v)))
+        Ok(Some(Value::Float(slewed(before, value, step)?)))
     }
 }
 

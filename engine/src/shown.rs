@@ -3,22 +3,38 @@
 
 use crate::{Effect, Value};
 
+/// How a value is written.
+#[derive(Clone, Copy)]
+struct Way {
+    /// Of a raster with more texels only the size is written.
+    most: usize,
+    float: fn(f32) -> String,
+}
+
 /// What the model shows of a value, for the values the engine computes. A Float is shown as its
 /// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
 pub fn shown_value(value: &Value) -> String {
-    shown(value, usize::MAX)
+    shortened_value(value, usize::MAX)
 }
 
 /// The same, but of a raster with more texels than `most` only its size, as in `640x360[…]`.
 pub fn shortened_value(value: &Value, most: usize) -> String {
-    shown(value, most)
+    let float = |x: f32| format!("{:?}", f64::from(x));
+    shown(value, Way { most, float })
 }
 
-fn shown(value: &Value, most: usize) -> String {
-    let shown_value = |value: &Value| shown(value, most);
+/// The same for a person: of a Float the shortest number that is the same Float, so `0.6` and not
+/// `0.6000000238418579`.
+pub fn readable_value(value: &Value, most: usize) -> String {
+    let float = |x: f32| format!("{x:?}");
+    shown(value, Way { most, float })
+}
+
+fn shown(value: &Value, way: Way) -> String {
+    let shown_value = |value: &Value| shown(value, way);
     match value {
         Value::Int(n) => n.to_string(),
-        Value::Float(x) => format!("{:?}", f64::from(*x)),
+        Value::Float(x) => (way.float)(*x),
         Value::Bool(b) => b.to_string(),
         Value::String(text) => {
             let mut out = String::from("\"");
@@ -41,7 +57,7 @@ fn shown(value: &Value, most: usize) -> String {
             sides.join("x")
         }
         Value::Raster { size, .. }
-            if size.iter().map(|&side| side as usize).product::<usize>() > most =>
+            if size.iter().map(|&side| side as usize).product::<usize>() > way.most =>
         {
             format!("{}[…]", shown_value(&Value::Size(size.clone())))
         }

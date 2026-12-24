@@ -79,7 +79,7 @@ use column::Names;
 use kernel::{Blocks, By};
 use port::Post;
 use session::Version;
-use source::Script;
+use source::{Halt, Script};
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -162,7 +162,8 @@ impl Recording {
     /// Without it the engine reads such a line as Fuga does: as a comment.
     pub fn of_block(text: &str, count: usize) -> Self {
         let lines = block::script(text);
-        let mut inputs: Vec<Input> = lines.map(|line| Input::Script(line.to_string())).collect();
+        let lines = lines.map(|(_, line)| Input::Script(line.to_string()));
+        let mut inputs: Vec<Input> = lines.collect();
         inputs.resize(inputs.len() + count, Input::Tick);
         Recording { inputs }
     }
@@ -380,7 +381,30 @@ pub enum Outcome {
         reason: String,
         /// The findings the engine has given before it stopped.
         findings: Vec<Finding>,
+        /// Where the program gives that reason, if it is one place that the engine knows.
+        at: Option<Place>,
     },
+}
+
+/// A place of the program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Place {
+    /// The word that stands there: a name, or a line of a script.
+    pub word: Option<String>,
+    /// The line, counted from 1.
+    pub line: u32,
+}
+
+/// Why the engine stops, and where the program gives the reason.
+struct Stopped {
+    reason: &'static str,
+    at: Option<Place>,
+}
+
+impl From<&'static str> for Stopped {
+    fn from(reason: &'static str) -> Stopped {
+        Stopped { reason, at: None }
+    }
 }
 
 /// Reads, checks and computes a program for each tick of the recording.
@@ -438,29 +462,41 @@ fn run_by(
     let each = &mut |tick| each(as_written(tick));
     let size = program.size;
     let result = match block::versions(program.text) {
-        Err(reason) => Err(stop(reason, Vec::new())),
+        Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
+                let version = &versions[0];
                 let script = script.happens(|value| {
                     // The module in whose text the line stands reads its names (MOD-01).
                     if !leaf::is_value(value) && block::has_a_script_behind(text) {
                         return Err(part::SCRIPTS);
                     }
-                    value_beside(&versions[0], size, value)
-                })?;
-                session::run(versions, &[], recording, script, by, each)
+                    value_beside(version, size, value)
+                });
+                script
+                    .and_then(|script| session::run(versions, &[], recording, script, by, each))
+                    .map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
                 // A script stands in no such block (ADR-0091).
-                true => Err(stop(source::NO_LINE, Vec::new())),
+                true => {
+                    let halt = Halt {
+                        reason: source::NO_LINE,
+                        line: Some(0),
+                    };
+                    let halt = in_a_script(program.text, recording, halt);
+                    Err(stop(halt, Vec::new()))
+                }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, size, recording, |versions, _, _| {
-                        session::run(versions, &stages, recording, Vec::new(), by, each)
+                        let script = Vec::new();
+                        let ran = session::run(versions, &stages, recording, script, by, each);
+                        ran.map_err(|halt| halt.reason.into())
                     })
                 }
             }
@@ -484,7 +520,7 @@ fn of_versions(
     texts: &[&str],
     size: Size,
     recording: &Recording,
-    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), &'static str>,
+    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), Stopped>,
 ) -> Result<Outcome, Outcome> {
     let nothing = |reason: &'static str| stop(reason, Vec::new());
     let mut findings = Vec::new();
@@ -506,11 +542,12 @@ fn of_versions(
     let mut names = Vec::new();
     for ((k, read), program) in trees.iter().zip(&programs) {
         let names = (texts.len() > 1).then_some(&mut names);
-        let version = version(texts[*k], read, program, size, names).map_err(nothing)?;
+        let version = version(texts[*k], read, program, size, names);
+        let version = version.map_err(|of| stop(of, Vec::new()))?;
         if texts.len() == 1 {
             match Script::of(&version.tree, &version.scoped, recording) {
                 Ok(lines) => script = lines,
-                Err(reason) => unread = Some(reason),
+                Err(of) => unread = Some(in_a_script(texts[*k], recording, of)),
             }
         }
         findings.extend(version.checked.findings.iter().cloned());
@@ -523,15 +560,52 @@ fn of_versions(
         }
     }
     let findings = passed(&versions, findings)?;
-    if let Some(reason) = unread {
-        return Err(stop(reason, findings));
+    if let Some(of) = unread {
+        return Err(stop(of, findings));
     }
     match computed(&versions, &script, &findings) {
         Ok(()) => Ok(Outcome::Values {
             findings,
             ticks: Vec::new(),
         }),
-        Err(reason) => Err(stop(reason, findings)),
+        Err(of) if of.at.is_some() => Err(stop(of, findings)),
+        // In a tick: of several versions the first that has such a place.
+        Err(of) => {
+            let mut stopped = versions.iter().map(|version| version.stopped(of.reason));
+            let of = stopped.find(|of| of.at.is_some()).unwrap_or(of);
+            Err(stop(of, findings))
+        }
+    }
+}
+
+/// Why the engine stops, and the line of the script that stops it, where one does and the script is that of
+/// the text.
+fn in_a_script(text: &str, recording: &Recording, halt: Halt) -> Stopped {
+    let Halt {
+        reason,
+        line: Some(k),
+    } = halt
+    else {
+        return halt.reason.into();
+    };
+    let of_recording = recording.inputs().iter().filter_map(|input| match input {
+        Input::Script(line) => Some(line.as_str()),
+        Input::Tick => None,
+    });
+    let line = block::script(text).nth(k);
+    match line.filter(|of| of_recording.clone().nth(k) == Some(of.1)) {
+        Some((line, _)) => at_a_line(text, line, reason),
+        None => reason.into(),
+    }
+}
+
+/// Why the engine stops at this line of a text, counted from 1.
+fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
+    let word = text.split('\n').nth(line as usize - 1);
+    let word = word.map(|word| word.trim_matches(read::is_space).to_string());
+    Stopped {
+        reason,
+        at: Some(Place { word, line }),
     }
 }
 
@@ -552,7 +626,7 @@ fn version<'b>(
     program: &'b module::Written,
     size: Size,
     names: Option<&mut Vec<Rc<Names>>>,
-) -> Result<Version<'b>, &'static str> {
+) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
     let tree = program.tree(read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
@@ -563,7 +637,7 @@ fn version<'b>(
     }
     let checked = check::check(&tree, &program.modules, &scoped);
     match checked.unstated {
-        Some(reason) => Err(reason),
+        Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
             text,
             written,
@@ -587,10 +661,42 @@ fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Fi
     if findings.iter().any(Finding::is_error) {
         return Err(Outcome::Error { findings });
     }
-    match versions.iter().find_map(|of| of.checked.open) {
-        Some(reason) => Err(stop(reason, findings)),
+    let mut open = versions.iter().filter_map(|of| {
+        let reason = of.checked.open?;
+        Some(of.stopped(reason))
+    });
+    match open.next() {
+        Some(of) => Err(stop(of, findings)),
         None => Ok(findings),
     }
+}
+
+impl Version<'_> {
+    /// Why it stops, before a tick or in one, and the first place that gives this reason, if one does.
+    fn stopped(&self, reason: &'static str) -> Stopped {
+        at_its_place(&self.tree, &self.scoped, &self.checked, reason)
+    }
+}
+
+/// Why the engine stops at a program, and the first place that gives this reason, if one does.
+fn at_its_place(
+    tree: &read::Tree<'_>,
+    scoped: &scope::Scoped,
+    checked: &check::Checked,
+    reason: &'static str,
+) -> Stopped {
+    let of_a_type = checked.place.filter(|of| of.0 == reason);
+    let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
+    let at = node.map(|node| Place {
+        // A text in quotes is no word, and it can hold more than one line.
+        word: tree
+            .leaf(node)
+            .or_else(|| tree.head(node))
+            .filter(|word| !word.starts_with('"'))
+            .map(|word| module::without_a_number(word).into_owned()),
+        line: tree.nodes()[node].line,
+    });
+    Stopped { reason, at }
 }
 
 /// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
@@ -658,9 +764,11 @@ fn unreadable(line: u32) -> Finding {
     }
 }
 
-fn stop(reason: &str, findings: Vec<Finding>) -> Outcome {
+fn stop(of: impl Into<Stopped>, findings: Vec<Finding>) -> Outcome {
+    let Stopped { reason, at } = of.into();
     Outcome::Stop {
         reason: reason.to_string(),
         findings,
+        at,
     }
 }

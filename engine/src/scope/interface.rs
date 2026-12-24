@@ -448,11 +448,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Meant::Hole => {}
             Meant::Derived => self.of_a_type("E-TYP-16", line),
             // What it says of the types that only the library knows, nobody knows (IFACE-07).
-            Meant::Library => self.open(LIBRARY),
+            Meant::Library => self.open_at(top, LIBRARY),
             Meant::Interface(interface) => {
                 // Which one a GPU body takes, no rule says.
                 if let Declared::Raster(Dimensions::Zero, _) = of {
-                    self.open(ON_THE_GPU);
+                    self.open_at(top, ON_THE_GPU);
                 }
                 let of_the_library = self.out.interfaces[interface].common;
                 second = self.out.interfaces[interface].instances.contains_key(&of)
@@ -462,7 +462,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.of_a_type("E-TYP-14", line);
                     // The model takes all that is no type for one.
                     if of == Declared::Untyped {
-                        self.unstated(part::FAULT);
+                        self.unstated_at(top, part::FAULT);
                     }
                 }
             }
@@ -510,7 +510,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             // Where they differ, the model takes the last one.
             if is_unlike {
-                self.unstated(part::FAULT);
+                self.unstated_at(top, part::FAULT);
             }
             if !is_whole || defined.contains(&None) {
                 self.of_a_type("E-TYP-16", line);
@@ -621,7 +621,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (top, common, of) in again {
             let has_it = self.out.has(common, &of);
             if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
-                self.open(LIBRARY);
+                self.open_at(top, LIBRARY);
                 continue;
             }
             let code = match has_it {
@@ -651,13 +651,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let is_unsure = others.iter().any(is_small);
                 let (rasters, others) = (rasters.is_empty(), others.is_empty());
                 if is_unsure {
-                    self.unstated(part::FAULT);
+                    self.unstated_at(top, part::FAULT);
                 }
                 if is_open {
-                    self.open(LIBRARY);
+                    self.open_at(top, LIBRARY);
                 }
                 if !rasters {
-                    self.open(RASTERS_IN_FIELDS);
+                    self.open_at(top, RASTERS_IN_FIELDS);
                 }
                 if !others {
                     self.of_a_type("E-TYP-12", self.line(top));
@@ -680,7 +680,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return None;
         }
         let Some(common) = Common::named(name) else {
-            self.open(LIBRARY);
+            self.open_at(interface, LIBRARY);
             return None;
         };
         let number = self.out.common(common);
@@ -697,7 +697,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_an_enum = self.out.types[of].is_an_enum();
         if self.out.types[of].begins_small() && !(is_an_enum && common == Common::Eq) {
             // To the model a type with a small letter first (`E-NAME-04`) is a type variable, which has it.
-            self.unstated(part::FAULT);
+            self.unstated_at(top, part::FAULT);
         }
         if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
             return Some(common);

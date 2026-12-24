@@ -69,7 +69,7 @@ impl Session {
     ) -> Result<Option<Self>, &'static str> {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
-        let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
+        let mut session = Session::begin(to, self.number, self.now(), true)?;
         let (mut lost, mut doubtful) = (false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {

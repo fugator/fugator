@@ -97,11 +97,11 @@ impl Walk<'_, '_> {
         self.out.effects.acts.push(place);
         let read = match head {
             "output" => {
-                self.unstated(OUTPUTS);
+                self.unstated_at(place.node, OUTPUTS);
                 2
             }
             _ => {
-                self.open(EMIT);
+                self.open_at(place.node, EMIT);
                 1
             }
         };
@@ -144,7 +144,7 @@ impl Walk<'_, '_> {
     /// (MOD-52).
     fn entry_of_a_device(&mut self, node: usize, target: usize, device: &str) -> Goal {
         if self.out.outside.declared.contains(device) {
-            self.unstated(part::DEVICES);
+            self.unstated_at(node, part::DEVICES);
         } else if !self.may_be_brought(target) {
             self.found("E-PORT-04", self.line(node));
             self.unknown_to_an_operator(node, target);
@@ -169,14 +169,14 @@ impl Walk<'_, '_> {
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
         let takes_none = self.takes_no_message(name);
         if BUILT_IN.contains(&name) && !takes_none {
-            self.open(TARGETS);
+            self.open_at(node, TARGETS);
             return Goal::None;
         }
         // The own output, also where a declaration has its name (PORT-36).
         if let Some(output) = island.and_then(|island| self.out.outside.own(island, name)) {
             if BUILT_IN.contains(&name) {
                 // Under the name of an island that is built in the model takes the declaration first.
-                self.unstated(FAULT);
+                self.unstated_at(node, FAULT);
             }
             return Goal::Own(output);
         }
@@ -185,7 +185,7 @@ impl Walk<'_, '_> {
             return Goal::None;
         }
         if self.out.outside.declared.contains(name) {
-            self.unstated(part::DEVICES);
+            self.unstated_at(node, part::DEVICES);
             return Goal::None;
         }
         // What shows a picture takes no message (PORT-48).

@@ -388,6 +388,7 @@ impl Checker<'_, '_> {
             findings: self.findings(),
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
+            place: self.place,
             typed: Typed {
                 floats: self.floats(),
                 vectors: self.vectors(),

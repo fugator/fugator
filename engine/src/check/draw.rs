@@ -168,7 +168,7 @@ impl<'t> Checker<'t, '_> {
         let defop = defops.find(|defop| defop.variables.contains(&variable));
         let defop = defop.filter(|defop| !defop.free && defop.method.is_none());
         let Some(defop) = defop else {
-            return self.leave_open(VERTEX_OF_A_METHOD);
+            return self.leave_open_at(node, VERTEX_OF_A_METHOD);
         };
         let brings = |of: &Declared| matches!(of, Declared::Geometry(_, of) if **of == Declared::Variable(variable));
         let mut params = defop.types.iter().zip(&defop.defaults);
@@ -257,7 +257,7 @@ impl<'t> Checker<'t, '_> {
                 self.becomes(self.types.args(got)[0], out, node);
                 return;
             }
-            Some(Name::Events) => self.leave_open(SIGNATURES),
+            Some(Name::Events) => self.leave_open_at(node, SIGNATURES),
             _ if self.types.is_any(got) => {}
             _ => {
                 let (line, _) = self.blamed(item, MISFIT);
@@ -370,7 +370,7 @@ impl<'t> Checker<'t, '_> {
             self.by_raster(ByRaster::IsASize, size, id);
         }
         if self.is_with_depth(drawing).is_none() {
-            self.leave_open(DEPTH_IN_THE_RUN);
+            self.leave_open_at(id, DEPTH_IN_THE_RUN);
         }
         self.soon(match drawing.option(Says::Into) {
             Some(target) => Later::Target {
@@ -645,7 +645,7 @@ impl<'t> Checker<'t, '_> {
             }
         };
         match blend {
-            None => self.leave_open(BLEND_IN_THE_RUN),
+            None => self.leave_open_at(node, BLEND_IN_THE_RUN),
             Some(":replace") => {}
             Some(_) => self.found_there("E-ZEICHNEN-03", line),
         }

@@ -68,18 +68,31 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for one
-    /// that no text names ([`SIGNATURES`]).
-    fn reading(&self, head: &str, options: &[(usize, usize)]) -> (Option<Edge>, Option<Filter>) {
-        let written = |word: &str| {
+    /// that no text names: a run stops there ([`SIGNATURES`]) as soon as it reads a texel.
+    fn reading(
+        &mut self,
+        head: &str,
+        options: &[(usize, usize)],
+    ) -> (Option<Edge>, Option<Filter>) {
+        let value = |word: &str| {
             let option = options.iter().find(|of| self.leaf(of.0) == Some(word));
-            option.map(|&(_, value)| self.leaf(value).unwrap_or_default())
+            option.map(|of| of.1)
         };
-        let edge = written(":edge").map_or(Some(Edge::Clamp), Edge::of);
-        let filter = match (head, written(":filter")) {
+        let [at_edge, at_filter] = [":edge", ":filter"].map(value);
+        let word = |value: usize| self.leaf(value).unwrap_or_default();
+        let edge = at_edge.map_or(Some(Edge::Clamp), |value| Edge::of(word(value)));
+        let filter = match (head, at_filter) {
             ("sample", None) => Some(Filter::Linear),
-            ("sample", Some(word)) => (word == ":nearest").then_some(Filter::Nearest),
+            ("sample", Some(value)) => (word(value) == ":nearest").then_some(Filter::Nearest),
             _ => Some(Filter::None),
         };
+        let unnamed = [
+            at_edge.filter(|_| edge.is_none()),
+            at_filter.filter(|_| filter.is_none()),
+        ];
+        if let Some(first) = unnamed.into_iter().flatten().min() {
+            self.out.stops_at(first, SIGNATURES);
+        }
         (edge, filter)
     }
 
@@ -172,8 +185,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             let parts = self.tree.children(id).iter();
             parts.skip(1).any(|&part| self.keyword(part).is_some())
         };
-        if is_without_a_size && !each.is_empty() || each.iter().any(has_options) {
-            self.unstated(part::FAULT);
+        let with_options = each.iter().copied().find(has_options);
+        let first = each.first().copied().filter(|_| is_without_a_size);
+        if let Some(at) = first.or(with_options) {
+            self.unstated_at(at, part::FAULT);
         }
     }
 

@@ -129,7 +129,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     .flat_map(|sign| &sign.types)
                     .any(|of| breaks(of))
                 {
-                    self.unstated(FAULT);
+                    self.unstated_at(node, FAULT);
                 }
                 self.definitions.signs.insert(node, written);
                 continue;
