@@ -1065,9 +1065,9 @@ def either_number(types, t):
 
 
 def whatever_there(given_up, t):
-    """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): the findings all shapes have in
-    common that fit where the hole and what depends on it stand, else those of the shape with the fewest. What is found
-    once nothing fixes these types any more comes by itself."""
+    """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): of the shapes that fit where the
+    hole and what depends on it stand, the findings of the one with the fewest. What is found once nothing fixes these
+    types any more comes by itself."""
     start = len(t.trail)
     t.give_up(*given_up)
     later = findings_now(t)
@@ -1081,8 +1081,7 @@ def whatever_there(given_up, t):
             undo(t.trail, start)
         if all(found):
             fitting = [f for f in found if not around & {(code[:5], place) for (code, _), (_, place) in f.items()}] or found
-            first = min(fitting, key=len)
-            t.found.update({at: first[at][0] for at in [at for at in first if all(at in f for f in fitting)] or first})
+            t.found.update({at: f for at, (f, _) in min(fitting, key=len).items()})
 
 
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field

@@ -403,6 +403,11 @@ Ebenso im Texel eines Rasters ([[RASTER-08]]), in `with`, als Schlüssel einer A
   (pair (with a :n 1) (hash a)))
 ```
 
+```fuga clean open=holes
+(let [a _]
+  (pair (with a :n 1) (mesh [a])))
+```
+
 Eine Zahl ist auch ein neuer Record nicht:
 
 ```fuga finding=E-TYP-11@2 open=holes
