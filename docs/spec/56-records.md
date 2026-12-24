@@ -289,7 +289,7 @@ def build_case(case, call, t):
     """The payload of a case is positional (Z1.24), each part with its type (TYPE-05); otherwise E-AUFRUF-02."""
     payload, parts = t.facts.notes['payloads'][case], call.items[1:]
     args = [type_of(a, t) for a in parts]
-    if len(args) != len(payload) or any(is_keyword(a) for a in parts):
+    if len(args) != len(payload):
         t.report('E-AUFRUF-02', call.line, f'{case} hat {len(payload)} Teile im Payload, nach Position')
         t.give_up(*args)
     else:
@@ -518,6 +518,8 @@ Ein Fall und ein Feld haben einen Namen. Eine Zahl, ein Feldpfad oder `true` an 
 ![[ENUM-02]]
 
 ![[ENUM-05]]
+
+![[ENUM-06]]
 
 ## Werte
 
