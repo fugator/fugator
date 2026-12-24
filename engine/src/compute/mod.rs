@@ -6,6 +6,7 @@
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
 //!   of those that go over all the components of a vector (`73-library`, `79-poses`);
+//! - [`generic`]: `Some`, `None`, `or-else` and `flatten` (`73-library`);
 //! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
@@ -64,6 +65,7 @@ mod effect;
 mod fade;
 mod fading;
 mod function;
+mod generic;
 mod grain;
 mod held;
 mod identity;
@@ -107,7 +109,7 @@ use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
-use crate::library::Head;
+use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -446,7 +448,13 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         if matches!(
             self.scoped.roles[id],
-            Role::Record { .. } | Role::Case { .. } | Role::With { .. }
+            Role::Record { .. }
+                | Role::Case { .. }
+                | Role::Generic {
+                    of: Generic::Some,
+                    ..
+                }
+                | Role::With { .. }
         ) {
             self.parts += column.data.parts();
         }
@@ -641,7 +649,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
-            Role::Case { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::Case { parts, .. } | Role::Generic { args: parts, .. } => {
+                Task::each(instance, parts.iter().copied(), active)
+            }
             Role::With { record, values, .. } => {
                 let values = values.iter().map(|&(_, value)| value);
                 Task::each(instance, [*record].into_iter().chain(values), active)
@@ -769,6 +779,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Case { of, case, parts } => {
                 self.compute_case(instance, (*of, *case), parts, active)
             }
+            Role::Generic { of, args } => self.compute_generic(instance, *of, args, active)?,
             Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,

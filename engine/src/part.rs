@@ -11,10 +11,11 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
 //! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
-//! ids, `hash` and `random`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
-//! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! ids, `hash` and `random`, `Some`, `None`, `or-else` and `flatten`, the operators with state but for `became?`,
+//! the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`,
+//! `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one, vectors, own
+//! signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`, `fit-curve`,
+//! `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

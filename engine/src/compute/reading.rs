@@ -8,6 +8,7 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::slice;
 
 use super::Walk;
 use super::collections::{aggregate, aggregate_of_vectors};
@@ -334,6 +335,10 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let values = values.into_iter();
             Value::List(values.map(|value| on_the_gpu(value, of, types)).collect())
         }
+        (Value::Case { name, payload }, Declared::Option(of)) => Value::Case {
+            name,
+            payload: all(payload, slice::from_ref(&**of)),
+        },
         (Value::Record { name, fields }, &Declared::Named(number)) => {
             let Parts::Record(of) = &types[number].parts else {
                 unreachable!("the checker gives a record its type")

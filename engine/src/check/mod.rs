@@ -11,7 +11,7 @@
 //! - [`function`]: `fn`, definitions and their calls (`50-fn`, `52-defop`);
 //! - [`interface`]: what a type needs: `=`, `<`, an instance (`59-interfaces`);
 //! - [`record`] and [`matching`]: records, enums, `match` and `xfade` (`56-records`, `58-match`,
-//!   `63-transitions`);
+//!   `63-transitions`); [`generic`]: `Option`, `or-else` and `flatten` (`73-library`);
 //! - [`collections`] and [`each`]: lists, pools, the operations over them and `for-each`
 //!   (`64-collections`, `48-for-each`);
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
@@ -44,6 +44,7 @@ mod draw;
 mod each;
 mod following;
 mod function;
+mod generic;
 mod gpu;
 mod interface;
 mod matching;
@@ -649,9 +650,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
-            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
-                args.clone()
-            }
+            Role::Generic { args, .. }
+            | Role::Miscalled { args, .. }
+            | Role::Apart(args)
+            | Role::Hole { args, .. } => args.clone(),
             Role::Named { args, .. } => {
                 let mut args = args.clone();
                 args.sort_unstable();
@@ -793,13 +795,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Miscalled { args, gives, .. } => {
                 self.miscalled(id, args);
-                self.of_a_miscalled(gives)
+                self.of_a_miscalled(gives, args)
             }
             Role::Hole {
                 of: Hole::Defop, ..
             } => self.unread(id),
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
+            Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
             Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
@@ -918,6 +921,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let element = self.declared(of);
                 self.types.list(element)
             }
+            Declared::Option(of) => {
+                let held = self.declared(of);
+                self.option(held)
+            }
             Declared::Events(of) => {
                 let element = self.declared(of);
                 self.types.made(Name::Events, &[element])
@@ -969,8 +976,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// What a call gives whose arguments do not fit.
-    fn of_a_miscalled(&mut self, given: &Given) -> Type {
+    fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
+            Given::List if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) => ANY,
+            Given::List => self.types.list(ANY),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
@@ -1281,7 +1290,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.settle_cells();
         let left = self.types.left_open();
         for id in 0..self.of.len() {
-            if let Some(of) = self.of[id] {
+            // A name in a pattern is no expression: what is open there is so at its value or at a use.
+            let is_caught = matches!(self.scoped.roles[id], Role::Caught);
+            if let (false, Some(of)) = (is_caught, self.of[id]) {
                 self.still_open(id, of, &left);
             }
         }
