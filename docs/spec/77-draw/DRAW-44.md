@@ -51,19 +51,19 @@ Steht erst im Lauf fest, mit welcher Art `draw` mischt, ist es derselbe Fehler (
 ```python
 @rule('DRAW-44')
 def one_probe_replaces(facts):
-    for node, ones in with_one_probe(facts):
+    for node, what in with_one_probe(facts):
         if blend_shown(node, facts) not in (':replace', None):    # what the text does not show: LAYER-04
-            yield Finding('E-ZEICHNEN-03', node.line, f'{"das Raster" if ones[0] is None else "das Feld " + ones[0]} hat einen Probepunkt und geht nur mit :blend :replace')
+            yield Finding('E-ZEICHNEN-03', node.line, f'{what} hat einen Probepunkt und geht nur mit :blend :replace')
 
 
 def with_one_probe(facts):
-    """Each draw and draw-strokes that writes into fields with a single probe, with their names."""
+    """Each draw and draw-strokes that writes into fields with a single probe, with what a message calls the first."""
     t = typing(facts)
     for node, value in drawn_values(facts):
         kinds = {name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()}
         ones = [name for name, kind in kinds.items() if kind is not None and one_probe(kind)]
         if ones:
-            yield node, ones
+            yield node, "das Raster" if ones[0] is None else "das Feld " + ones[0]
 
 
 def blend_shown(node, facts):

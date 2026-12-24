@@ -97,6 +97,12 @@ Ein Loch dort kann noch eines der Wörter werden, auch an `at`:
 (port a n :read _)
 ```
 
+Eine Angabe, die der Operator nicht hat, meldet nur [[DEFOP-34]]:
+
+```fuga finding=E-AUFRUF-01@1
+(count [1] :domain 3)
+```
+
 ## Modell
 
 Ein `:read` an einem Eingang mit Events ist schon nach [[PORT-21]] `E-FORM-03`.
@@ -107,7 +113,7 @@ def words_behind(facts):
     for head, word, words in (('texel', ':edge', tuple(EDGES)), ('sample', ':edge', tuple(EDGES)), ('sample', ':filter', (':nearest',)),
                                 ('pool', ':domain', (':cpu', ':gpu')), ('pool', ':overflow', (':ring',))):
         for node in facts.notes.get(head if head != 'pool' else 'operations', []):
-            if node.items[0].text == head and call_parts(node) is not None:
+            if node.items[0].text == head:
                 yield word, call_parts(node)[1].get(word), words
     reads = [read_parts(node, 2)[1] for node in facts.notes.get('port-reads', [])]
     reads += [read_parts(node, 1)[1] for node in facts.notes.get('control-reads', [])]

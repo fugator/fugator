@@ -36,6 +36,15 @@ Es zählt die Instanz für den Typ des Aufrufs. Hier ist es die für `Bool`, und
 (z true (fn [] (entered?)))
 ```
 
+In einem Körper der GPU ist ein gelesenes Texel vom Typ des Texels, und es gilt die Instanz für ihn ([[GPU-79]]):
+
+```fuga finding=W-HINWEIS-03@4 size=2x1
+(definterface Z [t] (z [(x t) (g (Fn [] Bool))] -> Float))
+(instance Z Float (z [x g] (if true (if (g) 1.0 0.0) x)))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (z (texel a p.px) (fn [] (entered?))))))
+```
+
 In einem `defop` mit Typvariable steht der Typ nicht fest. Der Hinweis steht am Aufruf des `defop` und kommt, sobald eine der Instanzen es so macht; welche der Aufruf in Zeile 5 trifft, prüft `check` nicht:
 
 ```fuga finding=W-HINWEIS-03@5 value=1,0,0,0

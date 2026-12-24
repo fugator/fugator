@@ -20,6 +20,16 @@ Satz N15 ([[ADR-0150]]), Karte zu [[NR-124]]. Ein `hold-when` steht für ein `le
   (hold-when (< t 9) (hold-when (< t 3) t :init 0) :init 9))
 ```
 
+Auch wenn das neue erst mit dem Wert des inneren rechnet:
+
+```fuga clean value=1,2,2,102 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 3) t :init 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 9) (+ 100 (hold-when (< t 3) t :init 0)) :init 9))
+```
+
 Ist das neue beim Swap schon zu, zeigt es seinen eigenen Startwert:
 
 ```fuga clean value=1,2,2,9,9 ticks=5
@@ -82,6 +92,33 @@ Der Zweig gehört zur Stelle ([[SWAP-09]]). Das unveränderte steht hier in eine
 ;; === swap 3
 (let [t (+ (prev t 0) 1)]
   (if (< t 4) (hold-when (> t 9) t :init 0) (hold-when (< t 3) t :init 5)))
+```
+
+Ebenso gehört der Name dazu, an den ein `let` den Wert bindet, und kein anderer aus demselben `let`:
+
+```fuga clean value=1,2,2,2 ticks=4
+(let [t (+ (prev t 0) 1)
+      x (hold-when (< t 3) t :init 0)]
+  x)
+;; === swap 3
+(let [u 1
+      t (+ (prev t 0) 1)
+      x (hold-when (< t 9) (hold-when (< t 3) t :init 0) :init 9)]
+  x)
+```
+
+Hier findet keines ein unverändertes. `a` und `b` behalten trotzdem jedes seinen Wert, auch in der anderen Reihenfolge:
+
+```fuga clean value=[1|10],[2|10],[2|10],[2|10] ticks=4
+(let [t (+ (prev t 0) 1)
+      a (hold-when (< t 3) t :init 0)
+      b (hold-when (< t 2) (* 10 t) :init 0)]
+  [a b])
+;; === swap 3
+(let [t (+ (prev t 0) 1)
+      b (hold-when (= t 9) (+ 10 t) :init 0)
+      a (hold-when (= t 9) (+ t 1) :init 0)]
+  [a b])
 ```
 
 Was sonst in einem `hold-when` Zustand hat, findet sich wie bisher ([[SWAP-08]] bis [[SWAP-10]]):

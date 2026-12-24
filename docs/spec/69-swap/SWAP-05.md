@@ -184,15 +184,18 @@ def texts_of(xs, ys, p):
         group.update(dict.fromkeys(one, one))
     for one in group.values():
         texts, types, sure = {x.text for x in one}, {x.type for x in one}, {x.sure for x in one}
-        if len(texts) == 1 or any({x.sure for x in one if x.version == v} == {2} for v in (0, 1)):
-            ways[one] = [0]                              # the same, whatever it is, or of structure in one version
+        by_version = {}
+        for x in one:
+            by_version.setdefault(x.version, set()).add(x.sure)
+        if len(texts) == 1 or {2} in by_version.values():
+            ways[one] = [None]                           # the same, whatever it is, or of structure in one version
         elif len(types) == 1 and sure == {0}:
-            ways[one] = [1]
+            ways[one] = [*sure]
         else:
-            ways[one] = [0] + [s + 1 for s in sure]
+            ways[one] = [None, *sure]
     texts = set()
-    for least in (dict(zip(ways, way)) for way in itertools.product(*ways.values())):
-        found = [(form, tuple(x in group and (x.text if x.sure >= least[group[x]] else x.type) for x in literals))
+    for above in (dict(zip(ways, way)) for way in itertools.product(*ways.values())):       # which count: None is all
+        found = [(form, tuple(x in group and (x.text if above[group[x]] is None or x.sure > above[group[x]] else x.type) for x in literals))
                  for form, literals in parts.values()]
         texts.add(tuple(found.index(text) for text in found))
     return [dict(zip(parts, text)) for text in sorted(texts)]

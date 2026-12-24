@@ -33,6 +33,11 @@ Ein Typ an einem Parameter ist auch einer zu viel; im Körper gilt der, den das 
 ```
 
 ```fuga finding=E-TYP-16@2,E-TYP-09@2
+(definterface Z [t] (z [(x t)] -> Bool))
+(instance Z Int (z [(x (List Int))] (not x)))
+```
+
+```fuga finding=E-TYP-16@2,E-TYP-09@2
 (definterface Z [t] (z [(x t)] -> Int))
 (instance Z Int (z [3] (+ 1 true)))
 ```

@@ -103,6 +103,13 @@ Ebenso eine Zahl ohne Punkt, die mit einem `Float` im Loch einer wäre ([[NUM-08
   (+ p.farbe 3000000000))
 ```
 
+Eine Zahl, an deren Typ das Loch nichts ändern kann, bleibt, was sie ohne es wäre. Hier macht der Aufruf mit 1 aus ihr einen `Int`, und dafür ist sie zu groß:
+
+```fuga finding=E-TYP-09@1 open=holes
+(pair _ (let [f (fn [x] (+ x 3000000000))]
+  (f 1)))
+```
+
 Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das `prev` über einem Loch steht. Ist der Startwert selbst eines, sagt es der Ausdruck dort:
 
 ```fuga finding=E-TYP-09@3 open=holes
@@ -120,6 +127,14 @@ Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das 
 
 ```fuga clean open=holes
 (let [x (+ (prev x _) 1)] x)
+```
+
+Ein `prev` liest die Zelle seiner Bindung; ist sein Startwert ein Loch, ist es also immer noch, was `y` ist:
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [y true
+      x (prev y _)]
+  (+ x 1))
 ```
 
 Einen Typ mit einem Feld `farbe` nennt dieses Programm nicht; wer das Loch füllt, schreibt vielleicht erst den Record dazu:

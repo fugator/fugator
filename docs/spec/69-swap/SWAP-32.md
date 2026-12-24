@@ -251,6 +251,31 @@ Kommt ein zweiter Swap, bevor ein `prev` den neuen Platz liest, ändert das nich
   (if (= t 3) 0 (let [ps (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] 7)))] (fold 0 ps (fn [a p] (+ a p))))))
 ```
 
+Ebenso bei zwei `prev` derselben Zelle mit verschiedenen `:init` ([[PREV-04]]), auch wenn der zweite Swap nur ihre Reihenfolge ändert:
+
+```fuga finding=W-HINWEIS-02@4,W-HINWEIS-02@11,W-HINWEIS-02@18 open=shapes ticks=4
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (let [a (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] 5)))
+                   b (prev ps (pool Int :capacity 1 :domain :cpu :init (fn [i] 7)))]
+               (if (< t 9) a b))]
+      (fold 0 ps (fn [a p] (+ a p))))))
+;; === swap 2
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (let [a (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] 5)))
+                   b (prev ps (pool Int :capacity 2 :domain :cpu :init (fn [i] 7)))]
+               (if (< t 9) a b))]
+      (fold 0 ps (fn [a p] (+ a p))))))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (= t 3) 0
+    (let [ps (let [a (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] 7)))
+                   b (prev ps (pool Int :capacity 3 :domain :cpu :init (fn [i] 5)))]
+               (if (< t 9) a b))]
+      (fold 0 ps (fn [a p] (+ a p))))))
+```
+
 Belegt ist der neue Platz schon seit dem ersten Swap. In einer exakten Island braucht deshalb eine Bestätigung, wer ihn wieder wegnimmt ([[SWAP-30]]). Ohne sie wird der zweite Swap hier abgesagt, und es bleiben vier; `main` liest einen Tick später:
 
 ```fuga clean value=0,1,1,0,4
