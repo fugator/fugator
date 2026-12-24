@@ -725,9 +725,11 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - On Windows and macOS, too, a path is only right with its capital and small letters (FILE-75): what is called the same
   but for them is not there, and nothing is written over it.
 - The run reads files between two ticks. A table of 10 000 rows takes about 20 ms, which makes a tick late; one of 1000
-  does not. Each version of the program that comes looks once at every file it names.
-- `run` reads and writes none of these files; what stands in them its lines `;; @` say. Both commands give the hint
-  `W-HINWEIS-24` where a file is missing or cannot be opened (FILE-72).
+  does not. Each version of the program that comes looks once at every file it names, and reads those again that have
+  changed or whose types have.
+- `run` writes none of these files, and what a source delivers there its lines `;; @` say, not the file. Both commands
+  give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
+  `run` says before the show that a table has a fault.
 
 #### Changing it while it plays
 

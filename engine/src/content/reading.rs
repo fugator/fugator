@@ -2,6 +2,8 @@
 //!
 //! The types that the engine lacks, such as those of the calendar, `Option` and `Map`, come here with them.
 
+use std::collections::HashMap;
+
 use super::{Part, What, Wrong, json, table};
 use crate::Value;
 use crate::leaf::{self, Kind as Leaf};
@@ -44,6 +46,7 @@ pub(crate) fn value_in_file(
         scoped,
         separator: is_a_table.then(|| table::separator_of(text)),
         computes,
+        computed: HashMap::new(),
     };
     match of {
         Declared::String => Ok(Value::String(text.to_string())),
@@ -58,6 +61,8 @@ struct Reader<'r> {
     /// The sign between the cells of a table.
     separator: Option<char>,
     computes: Computes<'r>,
+    /// What stands behind each `:else` that some row needed: it is the same in every row.
+    computed: HashMap<usize, Value>,
 }
 
 impl Reader<'_> {
@@ -193,7 +198,10 @@ impl Reader<'_> {
                 // FILE-55, FILE-57.
                 None => match otherwise {
                     Some(node) => {
-                        let value = (self.computes)(node).map_err(Fails::Refused)?;
+                        let known = self.computed.get(&node).cloned();
+                        let value = known.map_or_else(|| (self.computes)(node), Ok);
+                        let value = value.map_err(Fails::Refused)?;
+                        self.computed.insert(node, value.clone());
                         as_float(value, of)
                     }
                     None if part.is_some() && *of == Declared::String => {

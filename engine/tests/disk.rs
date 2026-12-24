@@ -497,7 +497,93 @@ fn a_file_that_is_missing_is_a_hint() {
     assert_eq!(hints(findings), [2, 3, 4]);
     fs::create_dir(folder.0.join("c")).unwrap();
     folder.write("b.json", "?");
+    assert_eq!(hints(&rehearsed_in(&project)), [2, 4]);
+    folder.write("b.json", "2");
     assert_eq!(hints(&rehearsed_in(&project)), [4]);
+}
+
+/// FILE-72 with FILE-44, FILE-56 and FILE-58: so is one at a file that does not hold what the program takes it for.
+/// Of a program with an error only a missing file is said.
+#[test]
+fn a_file_with_a_fault_is_a_hint() {
+    let folder = Folder::new("fault");
+    let text = "(defrecord Cue (name String) (level Float :else 1.0))\n\
+                (File a :file \"a.csv\" :type (List Cue) :else (list Cue) :watch true)\n\
+                (File b :type Int :else 0 :watch true)\n(count (file a))";
+    let project = folder.project(text);
+    let expected = [
+        ("name;level\nRot;0,5", 0),
+        ("level\n0.5", 1),
+        ("name,level\nRot,laut", 1),
+        ("name\nRot", 0),
+        ("name,level\nRot,0.5,7", 1),
+        ("name,level", 0),
+    ];
+    for (table, faults) in expected {
+        folder.write("a.csv", table);
+        let found = hints(&rehearsed_in(&project));
+        assert_eq!(found, vec![2; faults], "{table}");
+        // The run says the same: the hint comes where the file cannot be read.
+        let told = folder.performed(text, 2);
+        let is_open = matches!(states(&told, "a")[..], [State::Open(_)]);
+        assert_eq!(is_open, faults == 0, "{table}: {told:?}");
+    }
+    folder.write("a.csv", "level\n0.5");
+    let wrong = folder.project(&format!("{text}\n(nothing)"));
+    assert_eq!(hints(&rehearsed_in(&wrong)), [0; 0]);
+    let table = format!("name\n{}", "Rot\n".repeat(1 << 19));
+    folder.write("a.csv", &table);
+    assert_eq!(hints(&rehearsed_in(&project)), [2]);
+}
+
+/// FILE-72: each version that comes while a program plays says it of itself, also where the file stayed the same.
+#[test]
+fn each_version_has_its_hints() {
+    let folder = Folder::new("hints");
+    folder.write("a.json", "[1]");
+    let version = |of: &str, rest: &str| {
+        format!("(File a :file \"a.json\" :type {of} :watch true)\n(count (file a)){rest}")
+    };
+    let numbers = version("(List Int) :else (list 1)", "");
+    let truths = |rest: &str| version("(List Bool) :else (list true)", rest);
+    // Nothing is said of what stands in a file for a program with an error, and nothing is remembered of it.
+    let to_come = [
+        (truths(" (nothing)"), 0),
+        (truths(""), 1),
+        (truths(" 1"), 1),
+        (numbers.clone(), 0),
+    ];
+    let expected = to_come.each_ref().map(|&(_, hints)| vec![1; hints]);
+    let mut versions = to_come.into_iter();
+    let mut heard = 0;
+    let found = |told: &[Told]| {
+        let findings = told.iter().filter_map(|of| match of {
+            Told::Swapped { findings, .. } | Told::Kept { findings, .. } => Some(hints(findings)),
+            _ => None,
+        });
+        findings.collect::<Vec<_>>()
+    };
+    let told = performed(
+        &folder.project(&numbers),
+        60 * 60,
+        true,
+        |told, send, change| {
+            if !matches!(told.last(), Some(Told::Tick { .. })) || found(told).len() < heard {
+                return;
+            }
+            heard += 1;
+            match versions.next() {
+                Some((text, _)) => change
+                    .send(Changed::Version {
+                        project: Ok(folder.project(&text)),
+                        confirm: true,
+                    })
+                    .unwrap(),
+                None => send.send(Ok(END.to_string())).unwrap(),
+            }
+        },
+    );
+    assert_eq!(found(&told), expected);
 }
 
 /// DEVICE-53, FILE-65: a source that a swap brings is read before its first tick, one that stays is not read again,

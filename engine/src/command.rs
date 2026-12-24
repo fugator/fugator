@@ -181,7 +181,7 @@ pub fn rehearse(
             at,
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
-    let missing = missing_files(project, rehearsal.size);
+    let missing = missing_files(project, rehearsal.size, &mut Disk::of(project, false));
     Ok(Answer {
         findings: all_placed(project, &findings, &missing),
         ticks,
@@ -240,15 +240,16 @@ fn shown(
 }
 
 /// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
-fn missing_files(project: &Project, size: Size) -> Vec<Finding> {
-    let sources = play::sources(project.text(), size);
-    let disk = Disk::of(project, false);
-    let missing = sources.iter().filter(|(_, of)| !disk.has(of));
-    let hint = |&(line, _): &(u32, Peripheral)| Finding {
-        code: "W-HINWEIS-24".to_string(),
-        line,
-    };
-    missing.map(hint).collect()
+fn missing_files(project: &Project, size: Size, disk: &mut Disk) -> Vec<Finding> {
+    let mut missing = Vec::new();
+    play::sources(project.text(), size, &mut |source| {
+        if !disk.can_read(source) {
+            let code = "W-HINWEIS-24".to_string();
+            let line = source.line;
+            missing.push(Finding { code, line });
+        }
+    });
+    missing
 }
 
 /// These findings and those at the files of a program, each in its file.
@@ -414,7 +415,7 @@ pub fn perform(
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     if stage.begun.is_none() {
-        let missing = missing_files(project, performance.size);
+        let missing = missing_files(project, performance.size, &mut stage.disk);
         hear(Told::Findings(all_placed(project, &findings, &missing)))?;
     }
     stops.map_or(Ok(()), |reason| hear(Told::Stops(reason)))
@@ -530,7 +531,7 @@ impl Stage<'_, '_, '_> {
 
 impl Host for Stage<'_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
-        let missing = missing_files(self.project, self.performance.size);
+        let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
         let _ = self.tell(Told::Findings(findings));
         self.begun = Some(Instant::now());
@@ -648,7 +649,7 @@ impl Host for Stage<'_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
-                let missing = missing_files(&project, self.performance.size);
+                let missing = missing_files(&project, self.performance.size, &mut self.disk);
                 self.coming = Some((project, confirm, missing));
                 Some(New { text, confirm })
             }

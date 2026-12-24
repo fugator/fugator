@@ -7,6 +7,7 @@
 mod watch;
 mod writer;
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -15,7 +16,7 @@ use crate::command::{State, Told};
 use crate::compute::string_of;
 use crate::content::log::Log;
 use crate::device::{PATHS, plain};
-use crate::play::{Contents, Incoming, Peripheral, Sent, Unreadable};
+use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
 use watch::{Look, Place, Seen, Watch};
 use writer::{Content, Files, Lines};
@@ -35,6 +36,8 @@ pub(crate) struct Disk {
     is_confined: bool,
     /// Whether anything is written.
     writes: bool,
+    /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
+    known: HashMap<String, ((Look, String), bool)>,
     sources: Vec<Source>,
     /// What was read for the version that is to come.
     coming: Vec<Loaded>,
@@ -101,6 +104,7 @@ impl Disk {
             folder: project.folder().map(Path::to_path_buf),
             is_confined: project.is_confined(),
             writes,
+            known: HashMap::new(),
             sources: Vec::new(),
             coming: Vec::new(),
             logs: Vec::new(),
@@ -131,8 +135,35 @@ impl Disk {
         !self.is_confined || place.lies_there()
     }
 
-    /// Whether what a source reads is there and can be read (FILE-72), also where the program names no file.
-    pub(crate) fn has(&self, of: &Peripheral) -> bool {
+    /// Whether what a source reads is there and can be read as what it is for the program (FILE-72), also where the
+    /// program names no file.
+    pub(crate) fn can_read(&mut self, source: &play::Source<'_>) -> bool {
+        let of = &source.of;
+        if !self.has(of) || of.kind != "File" {
+            return self.has(of);
+        }
+        let Ok(place) = self.place(of) else {
+            return true;
+        };
+        // A large file is not read again for each version of the program that comes.
+        let known = (place.look(), source.types());
+        if let Some((last, can_read)) = self.known.get(&of.name)
+            && *last == known
+        {
+            return *can_read;
+        }
+        let Some(Ok(bytes)) = place.read() else {
+            return false;
+        };
+        let can_read = source.takes(&bytes);
+        if let Some(can_read) = can_read {
+            self.known.insert(of.name.clone(), (known, can_read));
+        }
+        can_read.unwrap_or(true)
+    }
+
+    /// Whether what a source reads is there and can be opened, also where the program names no file.
+    fn has(&self, of: &Peripheral) -> bool {
         let Some(path) = path_of(of) else { return true };
         let place = self.place(of).ok().filter(Place::is_written_so);
         place.is_some_and(|place| match path.is_empty() {

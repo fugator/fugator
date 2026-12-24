@@ -29,12 +29,14 @@ use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
 use crate::message::Heard;
 use crate::osc::Message;
+use crate::port::Load;
+use crate::scope::Declared;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
-use crate::source::{Happens, NO_LINE, Script, Show};
+use crate::source::{self, Happens, NO_LINE, Script, Show};
 use crate::{
-    Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, content, message,
-    module, read, session,
+    Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried, content,
+    message, module, read, session,
 };
 
 /// The reason to stop at a program with lines `;; ===`: when it changes to the next version, a
@@ -292,17 +294,75 @@ pub fn play(
     }
 }
 
-/// The sources of a program that read from files, each with its line; none where it is no program.
-pub(crate) fn sources(text: &str, size: Size) -> Vec<(u32, Peripheral)> {
+/// A source of a program that reads from a file.
+pub(crate) struct Source<'v> {
+    /// The line of its declaration.
+    pub(crate) line: u32,
+    pub(crate) of: Peripheral,
+    version: &'v Version<'v>,
+    size: Size,
+}
+
+impl Source<'_> {
+    /// Whether this can be read as what it is for the program (FILE-72), as [`stands`] judges it; none where the
+    /// program does not play at all.
+    pub(crate) fn takes(&self, bytes: &[u8]) -> Option<bool> {
+        let (tree, scoped) = (&self.version.tree, &self.version.scoped);
+        let checked = &self.version.checked;
+        if checked.open.is_some() || checked.findings.iter().any(Finding::is_error) {
+            return None;
+        }
+        let device = scoped.outside.sources.device(&self.of.name)?;
+        let (path, of) = device.path(tree).zip(device.file.as_ref())?;
+        let value = value_of(self.version, self.size, (&path, &of.declared), bytes);
+        Some(value.is_ok_and(|value| {
+            let can_come = Load::can_come(carried::size(&value), source::BESIDE_CONTENT);
+            can_come && message::written_as(&value, &of.declared, scoped).is_ok()
+        }))
+    }
+
+    /// The types that say so: as long as they are the same, the answer is.
+    pub(crate) fn types(&self) -> String {
+        let (tree, scoped) = (&self.version.tree, &self.version.scoped);
+        let device = scoped.outside.sources.device(&self.of.name);
+        let of = device.map(|device| tree.text(device.node));
+        let types = scoped.types.iter().map(|of| tree.text(of.node));
+        of.into_iter().chain(types).collect()
+    }
+}
+
+/// Says each source of a program that reads from a file; none where it is no program.
+pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)) {
     let Ok(Ok(read)) = crate::read_as_far(text) else {
-        return Vec::new();
+        return;
     };
     let program = module::read(text, &read, 0);
     let version = program
         .as_ref()
         .ok()
         .and_then(|program| crate::version(text, &read, program, size, None).ok());
-    version.map_or_else(Vec::new, |version| version.sources_and_lines())
+    let Some(version) = &version else { return };
+    for (line, of) in version.sources_and_lines() {
+        hears(&Source {
+            line,
+            of,
+            version,
+            size,
+        });
+    }
+}
+
+/// The value of this type that stands in the file at this path (FILE-49, FILE-50).
+fn value_of(
+    version: &Version<'_>,
+    size: Size,
+    (path, of): (&str, &Declared),
+    bytes: &[u8],
+) -> Result<Value, Fails> {
+    let (tree, scoped) = (&version.tree, &version.scoped);
+    let mut computes = |node: usize| crate::value_beside(version, size, &tree.text(node));
+    let text = content::text_of(bytes);
+    value_in_file(path, &text, of, (tree, scoped), &mut computes)
 }
 
 /// What a source takes of what stands in its file, with the lines that say the same (FILE-43, FILE-44, FILE-47);
@@ -320,11 +380,7 @@ fn stands(
     let device = &scoped.outside.sources.devices[number];
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
-    let value = |bytes: &[u8]| {
-        let mut computes = |node: usize| crate::value_beside(version, size, &tree.text(node));
-        let text = content::text_of(bytes);
-        value_in_file(&path, &text, &of.declared, (tree, scoped), &mut computes)
-    };
+    let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
