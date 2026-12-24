@@ -88,7 +88,7 @@ Liest kein `prev` die Zelle gleich nach dem Swap, wird das Bild umgerechnet, sob
 
 Scheitert der Startwert in dem Tick, steht die Größe noch nicht fest, und der Wert fehlt; im nächsten ist er da:
 
-```fuga finding=W-HINWEIS-30@7 value=2x1[0.25;0.75],2x1[0.25;0.75],_,1x1[0.5] size=2x1
+```fuga finding=W-HINWEIS-30@6 value=2x1[0.25;0.75],2x1[0.25;0.75],_,1x1[0.5] size=2x1
 (let [t (+ (prev t 0) 1)
       s (prev s (generate (rel 1.0) (fn [p] p.uv.x)))]
   s)
