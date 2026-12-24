@@ -10,10 +10,10 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! names of time, ids, `hash` and `random`, the operators with state but for `became?`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, own signs, and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and
-//! `draw-strokes`.
+//! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
+//! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -83,12 +83,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
-        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "str" | "format"
-        | "upper" | "lower" | "trim" | "join" | "split" | "chars" | "graphemes"
-        | "drop-last-grapheme" | "parse-int" | "parse-float" | "starts-with?" | "pulse-rate"
-        | "changed?" | "became?" | "first?" | "rising" | "falling" | "time-true"
-        | "since-enter" | "added" | "removed" | "history" | "smooth" | "debounce" | "gather"
-        | "ease-in" | "ease-out" | "ease-in-out" => LIBRARY,
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "parse-int"
+        | "parse-float" | "became?" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

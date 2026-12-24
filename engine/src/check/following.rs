@@ -24,7 +24,7 @@ const FOLLOWED: &str = "a Seq that a function passes on";
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 38] = [
+const FORMS: [&str; 39] = [
     "control",
     "defenum",
     "definterface",
@@ -40,6 +40,7 @@ const FORMS: [&str; 38] = [
     "fired?",
     "fn",
     "for-each",
+    "format",
     "if",
     "instance",
     "is",

@@ -35,6 +35,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What an operator keeps for a later tick is no function (STATE-06, STATE-28, STATE-29).
+    Kept {
+        of: Type,
+        node: usize,
+    },
     /// A type needs an instance of an interface (IFACE-03).
     Needs {
         interface: usize,
@@ -137,6 +142,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
         call: usize,
+    },
+    /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
+    Shown {
+        of: Type,
+        node: usize,
     },
     /// The value is a part of the `Id` that this call makes.
     PartOfAnId {
@@ -262,6 +272,7 @@ impl Later<'_> {
             Later::Field { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
+                | Later::Kept { .. }
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
@@ -269,6 +280,7 @@ impl Later<'_> {
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
                 | Later::Mixed { .. }
+                | Later::Shown { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
@@ -308,6 +320,7 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
@@ -315,6 +328,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
             | Later::Mixed { of, .. }
+            | Later::Shown { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
@@ -496,6 +510,7 @@ impl<'a> Checker<'_, 'a> {
                     self.report("E-FUNKTION-03", self.line(node));
                 }
             }
+            Later::Kept { of, node } => self.kept(of, node),
             Later::Needs {
                 interface,
                 of,
@@ -535,6 +550,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::Shown { of, node } => self.has_a_text(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,
