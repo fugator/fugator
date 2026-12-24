@@ -113,7 +113,7 @@ Das Genannte ist das Genannte, auch wo der neue Ausdruck darin noch einmal hat, 
   (+ 1000 (+ t h)))
 ```
 
-Darin gelten die übrigen Sätze: Was der neue Ausdruck nicht mehr hat, ist verloren ([[SWAP-13]]). Aus `x` wird `y`, und die Zelle `n` darin fällt weg; der Swap wird abgelehnt:
+Darin gelten die übrigen Sätze: Was der neue Ausdruck nicht mehr hat, ist verloren ([[SWAP-12]]). Aus `x` wird `y`, und die Zelle `n` darin fällt weg; der Swap wird abgelehnt:
 
 ```fuga clean value=1,2,3,4
 (let [x (let [n (+ (prev n 0) 1)] n)] x)

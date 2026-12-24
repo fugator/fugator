@@ -451,3 +451,23 @@ Dasselbe in einem Swap gibt `8, 8, 10, 10`:
 Es geht auch hier nur um einen Wert, den der nächste Lauf ohnehin holt, und nie um einen Zustand. Wer ihn halten will, macht aus den zwei Gesten zwei Swaps. **Gegenposition:** H16 sieht den Eingang als den umbenannten Draht an, weil sein Argument der Draht ist. Dann hinge der Vergleich zweier Texte daran, was außen übergeben wird, und ein Eingang mit zwei Aufrufen wäre im einen Aufruf derselbe Name und im anderen nicht.
 
 **Die drei Vergleiche** laufen mit H19 und dem neuen H16 noch einmal, auf dem Stand mit den Pull Requests, die vor diesem auf `main` kommen. Ihre Zahlen stehen in der Entscheidung.
+
+## Nachtrag 3, 24.12.2026, 15:34 UTC: was H19 beim Auflösen offen lässt
+
+**Mehrere Eingänge, ein Draht.** H19 sagt: „der Wert eines Eingangs der alten geht an sie über“. Löst der Editor eine Definition auf, die in einem `for-each` steht, gehen die Eingänge aller Elemente an denselben Draht über. Haben sie alle im letzten Tick gerechnet, halten sie denselben Wert, seinen. Steht der Aufruf in einem Zweig, der in einem Element nicht läuft, hält dieses noch den Wert von damals:
+
+```
+(defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
+(let [t (+ (prev t 0) 1) a (* 2 t)]
+  (for-each [x [1 2]] (if (or (= x 2) (< t 2)) (g a) 0)))
+;; === swap 4
+(Moved [main for-each (then) g d] [main for-each (then) d])
+(let [t (+ (prev t 0) 1) a (* 2 t)]
+  (for-each [x [1 2]] (if (or (= x 2) (< t 2)) (let [d (- a (prev a 0))] d) 0)))
+```
+
+Beim Swap hält das erste Element die 2 aus Tick 1, das zweite die 8 aus Tick 4. Mit der 8 gibt Tick 5 `[0 2]` wie ohne Swap, mit der 2 gibt er `[0 8]`. Welcher Wert gilt, sagt kein entschiedener Text und kein Satz oben. Das bleibt eine offene Frage, NR-208, mit drei Antworten; empfohlen ist der Wert, der zuletzt gerechnet wurde. Bis dahin hält das Modell in diesem Fall an. Dieselbe Frage stellt sich bei H17, wo zwei Zellen, die genau den Wert des Genannten haben, eine werden.
+
+**Ein `for-each` ohne Element.** Gruppierst du in einem `for-each`, das beim Swap kein Element hat, gibt es den neuen Eingang noch nirgends, und die Zelle des Drahts, auf den vorher das `prev` schaute, ist verloren. Der Swap wird abgelehnt und braucht eine Bestätigung ([[SWAP-14]]); es geht der Wert eines Ticks verloren, den kein Element gelesen hätte. **Gegenposition:** Ohne Element liest den Wert niemand, also ist er kein Verlust. Nach [[SWAP-12]] ist aber jede Zelle auf der CPU, die der Swap nicht wiederfindet, ein Verlust, und eine Ausnahme dafür wäre eine neue Regel.
+
+An den Sätzen H1 bis H19 und an beiden Antworten ändert dieser Nachtrag nichts.
