@@ -6,6 +6,7 @@ use fugator::{Head, Op};
 
 use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
+use crate::near;
 use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
@@ -197,6 +198,10 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
     let smaller = |a: &str, b: &str| format!("select({a}, {b}, {b} < {a})");
     let larger = |a: &str, b: &str| format!("select({a}, {b}, {a} < {b})");
     let of_a_float = |rounded: &str| format!("with_sign({rounded}({}), {})", names[0], names[0]);
+    let called = |arguments: &str| {
+        let name = near::name(head).expect("it has a function");
+        format!("{name}({arguments})")
+    };
     let (text, of) = match (head, kind, names) {
         (Head::And, Kind::Bool, [_, _, ..]) => (names.join(" && "), Kind::Bool),
         (Head::Or, Kind::Bool, [_, _, ..]) => (names.join(" || "), Kind::Bool),
@@ -223,6 +228,16 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
         (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
+        // Their values stay among the finite numbers, those of the others can leave them.
+        (Head::Sin | Head::Cos | Head::Tan, Kind::Float, [a]) => (called(a), kind),
+        (Head::Atan, Kind::Float, [y]) => (called(&format!("{y}, 1.0")), kind),
+        (Head::Atan2, Kind::Float, [y, x]) => (called(&format!("{y}, {x}")), kind),
+        (Head::Asin | Head::Acos | Head::Exp | Head::Log, Kind::Float, [a]) => {
+            return Some((What::Rounded(called(a)), kind));
+        }
+        (Head::Pow, Kind::Float, [x, y]) => {
+            return Some((What::Rounded(called(&format!("{x}, {y}"))), kind));
+        }
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -254,6 +269,12 @@ pub(crate) fn same(a: usize, b: usize, kind: Kind) -> String {
 pub(crate) fn hash_float(hash: usize) -> String {
     let hash = name(hash);
     format!("rounded(f32(bitcast<u32>({hash}) >> 8u) / 16777216.0)")
+}
+
+/// The noise at a place, with a seed (MATH-30).
+pub(crate) fn noise(at: &[usize], seed: usize) -> String {
+    let arguments: Vec<String> = at.iter().chain([&seed]).map(|&k| name(k)).collect();
+    format!("noise{}({})", at.len(), arguments.join(", "))
 }
 
 /// A number rounded to binary16 (RASTER-50).
@@ -401,6 +422,7 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  let {} = {value};\n", name(k));
     }
+    functions += &near::called(&body);
     let (end, needed) = watch.map_or_else(Default::default, Watch::at_the_end);
     body += &end;
     let results = kernel.results();

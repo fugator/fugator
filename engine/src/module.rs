@@ -21,6 +21,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::device;
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
@@ -28,6 +29,9 @@ use crate::read::{self, Item, Tree};
 use crate::scope::{CORE_FORMS, KERN_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
+/// The reason to stop at a program of several modules with a device or an output for a picture: which of them
+/// sees its name (MOD-13, MOD-14) the engine does not know yet.
+const IN_MODULES: &str = "device beside modules";
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
 
@@ -169,15 +173,19 @@ pub(crate) fn as_written(value: &mut Value) {
                 name.truncate(written(name).len());
                 todo.extend(fields.iter_mut().map(|(_, value)| value));
             }
+            Value::Layers(fields) => todo.extend(fields.iter_mut().map(|(_, value)| value)),
             Value::Case { name, payload } => {
                 name.truncate(written(name).len());
                 todo.extend(payload);
             }
-            Value::List(values) | Value::Events(values) => todo.extend(values),
+            Value::List(values)
+            | Value::Events(values)
+            | Value::Curve(values)
+            | Value::Mesh(values) => todo.extend(values),
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
-                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) => {}
+                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) | Texels::Vector(_) => {}
             },
             Value::Int(_)
             | Value::Float(_)
@@ -1198,9 +1206,24 @@ impl<'t, 'a> View<'t, 'a> {
                 }
             }
         }
+        if program.len() > 1 && program.iter().any(|m| self.has_a_device(m)) {
+            unstated = Some(IN_MODULES);
+        }
         // MOD-25.
         dropped.iter().for_each(|&form| at("E-MODUL-03", form));
         (out, unstated)
+    }
+
+    /// Whether a device, a `Venue` or what a program does with one stands in a module.
+    fn has_a_device(&self, m: &Module<'a>) -> bool {
+        let nodes = m.forms.iter().flat_map(|&form| form..self.tree.end(form));
+        nodes.into_iter().any(|node| match self.tree.leaf(node) {
+            Some(word) => word == ":to",
+            None => self.tree.head(node).is_some_and(|head| {
+                matches!(head, "Venue" | "output" | "ok?" | "ready?" | "age")
+                    || device::Kind::of(head).is_some()
+            }),
+        })
     }
 
     /// MOD-39, MOD-40: an option that stands twice, and a name that stands twice in its vector.

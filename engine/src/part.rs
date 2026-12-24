@@ -9,11 +9,13 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first`
-//! to `find-last`, the operators with state but for `became?`, and of rasters `rel`, `vox`, `pixels`,
+//! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
+//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
+//! ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last`, the
+//! operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
 //! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
-//! operators and `defop`s that get one, vectors, own signs, and the functions over text, `format` among them.
+//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -26,7 +28,7 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// `hold-when`, and `prev` with `:reset` (PREV-15, REWRITE-03).
 pub(crate) const REWRITES: &str = "rewrites";
-/// A device or an output for sound, light, messages or a picture, and what a program does with one (`86-devices`).
+/// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
 /// A source from a file, or a file that a program writes (`87-files`).
 pub(crate) const FILES: &str = "file";
@@ -52,8 +54,8 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Pen" | "OscIn" | "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch"
-        | "Camera" | "AudioOut" | "DmxOut" | "OscOut" | "MidiOut" | "Venue" => DEVICES,
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
+        | "OscOut" | "MidiOut" => DEVICES,
         "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
         _ => return None,
     })
@@ -63,31 +65,27 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
-        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
-        "camera" | "project" => "camera",
-        "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
+        "anim" | "anim-at" | "fit-anim" => "anim",
+        "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
+        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
+        | "WriteImage" => FILES,
         "hold-when" => REWRITES,
         "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
         | "Sunday" => CALENDAR,
-        "output" | "ok?" | "ready?" | "age" | "osc" | "NoteOn" | "NoteOff" | "ControlChange"
-        | "TouchPoint" => DEVICES,
-        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
-        | "WriteImage" => FILES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
-        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
-        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
-        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
-        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "parse-int" | "parse-float" | "became?" => {
-            LIBRARY
-        }
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
+        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
+        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
+        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
+        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
+        | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "parse-int"
+        | "parse-float" | "became?" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

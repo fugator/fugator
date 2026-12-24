@@ -338,7 +338,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 let inner = self.called[&at];
                 let frame = self.frames.get_mut(&inner).expect("just made");
-                frame.elements = elements_there;
+                frame.for_ids = elements_there;
             }
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);

@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use super::Walk;
-use super::cells::Key;
 use super::components::over_all;
+use super::composed::over_lanes;
 use super::library;
 use super::lifted::Texel;
 use super::time::over_times;
@@ -16,11 +16,10 @@ use crate::op::Op;
 impl Walk<'_, '_, '_> {
     pub(super) fn compute_operator(
         &mut self,
-        (instance, id): Key,
+        (instance, nodes): (usize, &[usize]),
         op: Op,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        let nodes = self.arguments(id);
         if let Some(rasters) =
             self.over_rasters(&Texel::Operator(op), (instance, nodes), &active)?
         {
@@ -38,6 +37,11 @@ impl Walk<'_, '_, '_> {
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+    if let Op::Library(head) = op
+        && head.is_composed()
+    {
+        return over_lanes(head, args, &active);
+    }
     if let Op::Library(head) = op
         && !head.is_per_component()
     {

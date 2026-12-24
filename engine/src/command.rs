@@ -5,13 +5,16 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
-use crate::picture::Picture;
-use crate::play::{self, Change, Host, New, begins_at};
+use crate::network::Network;
+use crate::osc::Message;
+use crate::picture::{NO_RASTER, Picture};
+use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
 use crate::project::Project;
-use crate::shown::shortened_value;
-use crate::{Finding, Outcome, Program, Recording, Size, Tick, Value, run_each};
+use crate::shown::{readable_value, shortened_value, tame};
+use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
 const TEXELS: usize = 64;
@@ -36,7 +39,49 @@ pub struct Answer {
     /// stops in a later tick, those before it are what a shorter run gives.
     pub ticks: Vec<Shown>,
     /// What the engine lacks to go on, where it stopped, or that the time was over.
-    pub stops: Option<String>,
+    pub stops: Option<Reason>,
+}
+
+/// Why the engine does not do something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reason {
+    /// The reason in words.
+    pub says: String,
+    /// Where the program gives it, if that is one place that the engine knows.
+    pub at: Option<At>,
+}
+
+/// A place in a file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct At {
+    /// The word that stands there.
+    pub word: Option<String>,
+    /// The name of the file.
+    pub file: String,
+    /// The line of that file, counted from 1.
+    pub line: u32,
+}
+
+impl From<&str> for Reason {
+    fn from(says: &str) -> Reason {
+        let says = says.to_string();
+        Reason { says, at: None }
+    }
+}
+
+impl Reason {
+    /// A reason that the engine gives, with its place in a file of the project.
+    fn of(project: &Project, says: &str, at: Option<&Place>) -> Reason {
+        let at = at.map(|Place { word, line }| {
+            let (file, line) = project.place(*line);
+            At {
+                word: word.clone(),
+                file: file.name.clone(),
+                line,
+            }
+        });
+        Reason { at, ..says.into() }
+    }
 }
 
 /// A finding in its file.
@@ -60,6 +105,8 @@ pub struct Shown {
     pub effects: Vec<(String, String)>,
     /// Where its picture is, if one was taken.
     pub picture: Option<String>,
+    /// Why there is none, where one was to be taken.
+    pub no_picture: Option<String>,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
@@ -97,6 +144,7 @@ pub fn rehearse(
     let recording = Recording::of_block(&project.program().text, rehearsal.ticks);
     let mut ticks = Vec::new();
     let mut failed = None;
+    let mut screen = Screen::default();
     let begun = Instant::now();
     let is_over = || {
         rehearsal
@@ -104,7 +152,7 @@ pub fn rehearse(
             .is_some_and(|limit| begun.elapsed() >= limit)
     };
     let mut each = |tick| {
-        match shown(ticks.len() + 1, tick, show, &mut keep) {
+        match shown(ticks.len() + 1, tick, show, &mut keep, &mut screen) {
             Ok(tick) => ticks.push(tick),
             Err(problem) => failed = Some(problem),
         }
@@ -120,11 +168,15 @@ pub fn rehearse(
     let (findings, stops) = match outcome {
         Outcome::Values { findings, .. } => {
             let is_whole = ticks.len() == rehearsal.ticks;
-            let over = || "the time for the rehearsal was over".to_string();
+            let over = || "the time for the rehearsal was over".into();
             (findings, (!is_whole).then(over))
         }
         Outcome::Error { findings } => (findings, None),
-        Outcome::Stop { reason, findings } => (findings, Some(reason)),
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     Ok(Answer {
         findings: placed(project, &findings),
@@ -133,23 +185,53 @@ pub fn rehearse(
     })
 }
 
-/// What a tick gives, as text, with its picture kept.
+/// What an output for a picture shows, which is the picture of a program that has one: it stays until the
+/// program gives it something else, also over a swap (DEVICE-63). Of several outputs it is the one to which the
+/// program, or the version that performs, gave something first.
+#[derive(Default)]
+struct Screen {
+    /// The name of the output and what it shows.
+    shows: Option<(String, Value)>,
+    is_of_a_version_before: bool,
+}
+
+impl Screen {
+    fn is_given(&mut self, effects: &[Effect]) {
+        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+            if is_of_it || self.is_of_a_version_before {
+                self.shows = Some((target.clone(), value.clone()));
+                self.is_of_a_version_before = false;
+            }
+        }
+    }
+}
+
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
 fn shown(
     number: usize,
     tick: Tick,
     show: fn(&Value) -> String,
     keep: &mut Option<Keep<'_>>,
+    screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
-    let picture = match (keep, value.as_ref().and_then(Picture::of)) {
-        (Some(keep), Some(picture)) => keep(number, picture)?,
-        _ => None,
-    };
+    let (mut picture, mut no_picture) = (None, None);
+    if let Some(keep) = keep {
+        screen.is_given(&effects);
+        let given = screen.shows.as_ref().map(|(_, value)| value);
+        let nothing = || Err("the program has no value".to_string());
+        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
+            Ok(of) => picture = keep(number, of)?,
+            Err(why) => no_picture = Some(why),
+        }
+    }
     let effects = effects.into_iter();
     Ok(Shown {
         value: value.as_ref().map(show),
         effects: effects.map(|of| (show(&of.value), of.target)).collect(),
         picture,
+        no_picture,
     })
 }
 
@@ -204,10 +286,22 @@ pub enum Told {
     /// What the checker says, once and before everything else. Where one is an error, nothing
     /// follows; else the performance begins.
     Findings(Vec<Placed>),
-    /// A line was taken in this tick of the island `show`.
-    Took { at: u64, line: String },
+    /// A line was taken in this tick of the island `show`, behind the tick of the program with this number,
+    /// 0 where it had given none.
+    Took { at: u64, after: usize, line: String },
     /// A line was not taken, for this reason, and changes nothing.
     Refused { line: String, reason: String },
+    /// How it is with a device from now on.
+    Device { name: String, state: State },
+    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
+    /// line.
+    Heard { at: u64, after: usize, line: String },
+    /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
+    Missed {
+        device: String,
+        message: String,
+        reason: String,
+    },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -227,11 +321,22 @@ pub enum Told {
     },
     /// Another version cannot take the place of the one that performs, for this reason, and changes nothing.
     Kept {
-        reason: String,
+        reason: Reason,
         findings: Vec<Placed>,
     },
     /// What the engine lacks to go on; nothing follows.
-    Stops(String),
+    Stops(Reason),
+}
+
+/// How it is with a device of the program that performs.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum State {
+    /// It is open, and so.
+    Open(String),
+    /// It is not, for this reason. The program goes on without it, and the engine tries again.
+    Gone(String),
+    /// The program does not have it any more.
+    Closed,
 }
 
 /// Hears what there is to tell; where it fails, the performance ends with that problem.
@@ -264,6 +369,8 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
+        network: Network::default(),
+        screen: Screen::default(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
@@ -272,7 +379,11 @@ pub fn perform(
     }
     let (findings, stops) = match outcome {
         Outcome::Error { findings } | Outcome::Values { findings, .. } => (findings, None),
-        Outcome::Stop { reason, findings } => (findings, Some(reason)),
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
     if stage.begun.is_none() {
         hear(Told::Findings(placed(project, &findings)))?;
@@ -283,8 +394,14 @@ pub fn perform(
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
 
+/// How much of a message is told where the program takes nothing of it.
+const MESSAGE: usize = 200;
+
 /// The line that stands for [`Changed::Confirm`].
 pub const CONFIRM: &str = ";; confirm";
+
+/// The line that ends a performance, as the last of its ticks does: what a device waits for is said.
+pub const END: &str = ";; end";
 
 /// Why a version is not taken that would lose something.
 pub const LOSS: &str = "something that the program holds would get lost";
@@ -305,6 +422,8 @@ struct Stage<'s, 'k, 'h> {
     coming: Option<(Project, bool)>,
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
+    network: Network,
+    screen: Screen,
     failed: Option<String>,
 }
 
@@ -330,24 +449,36 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
-    fn begins(&mut self, findings: &[Finding]) {
-        let _ = self.tell(Told::Findings(placed(self.project, findings)));
-        self.begun = Some(Instant::now());
+impl Stage<'_, '_, '_> {
+    fn tell_all(&mut self, all: Vec<Told>) {
+        let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
-        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
-        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
-        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
-            return None;
+    /// Tells that a message is of no use for this reason, unless one with its address was told before.
+    fn miss(&mut self, device: &str, message: &Message, reason: &str) {
+        if !self.network.misses(device, &message.address) {
+            return;
         }
-        let begins = self.begun? + begins_at(k);
+        let mut shown = message.to_string();
+        if shown.len() > MESSAGE {
+            shown.truncate(shown.floor_char_boundary(MESSAGE));
+            shown.push('…');
+        }
+        let _ = self.tell(Told::Missed {
+            device: device.to_string(),
+            message: shown,
+            reason: reason.to_string(),
+        });
+    }
+
+    /// The lines that have come in until this moment; none after a problem, or behind the last one.
+    fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
         let mut lines = Vec::new();
         for _ in 0..LINES {
             match self.performance.lines.recv_timeout(left()) {
-                Ok(Ok(line)) => lines.push(line),
+                Ok(Ok(line)) if line.trim() == END => return None,
+                Ok(Ok(line)) => lines.push(Incoming::Line(line)),
                 Ok(Err(line)) => {
                     let reason = "no text in UTF-8".to_string();
                     if self.tell(Told::Refused { line, reason }).is_break() {
@@ -361,16 +492,55 @@ impl Host for Stage<'_, '_, '_> {
         std::thread::sleep(left());
         Some(lines)
     }
+}
 
-    fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
-        let line = line.to_string();
-        let _ = self.tell(match judged {
-            Ok(()) => Told::Took { at: k, line },
-            Err(reason) => Told::Refused {
+impl Host for Stage<'_, '_, '_> {
+    fn begins(&mut self, findings: &[Finding]) {
+        let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        self.begun = Some(Instant::now());
+    }
+
+    fn opens(&mut self, devices: &[Peripheral]) {
+        let told = self.network.opens(devices);
+        self.tell_all(told);
+        self.screen.is_of_a_version_before = true;
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        // The last tick of `main` ends as in a rehearsal: when the next one would begin.
+        let is_over = |ticks| k >= OF_SHOW * ticks as u64;
+        if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
+            return None;
+        }
+        let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
+        let (from_devices, told) = self.network.comes_in();
+        self.tell_all(told);
+        incoming.extend(from_devices);
+        Some(incoming)
+    }
+
+    fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(match (judged, of) {
+            (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
+            (Ok(()), _) => Told::Heard { at, after, line },
+            (Err(reason), Incoming::Message(device, message)) => {
+                return self.miss(device, message, reason);
+            }
+            (Err(reason), _) => Told::Refused {
                 line,
                 reason: reason.to_string(),
             },
         });
+    }
+
+    fn passes_by(&mut self, device: &str, message: &Message) {
+        self.miss(device, message, "no entry of the device takes it");
+    }
+
+    fn shines(&mut self, lights: &[(&str, Levels)]) {
+        let told = self.network.shines(lights);
+        self.tell_all(told);
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
@@ -379,7 +549,8 @@ impl Host for Stage<'_, '_, '_> {
         }
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
-        match shown(self.ticks, tick, self.show, &mut self.keep) {
+        let (keep, screen) = (&mut self.keep, &mut self.screen);
+        match shown(self.ticks, tick, self.show, keep, screen) {
             Ok(shown) => {
                 let since = self.since(k);
                 self.tell(Told::Tick {
@@ -421,9 +592,11 @@ impl Host for Stage<'_, '_, '_> {
                 self.coming = Some((project, confirm));
                 Some(New { text, confirm })
             }
-            Err(reason) => {
-                let findings = Vec::new();
-                let _ = self.tell(Told::Kept { reason, findings });
+            Err(problem) => {
+                let _ = self.tell(Told::Kept {
+                    reason: problem.as_str().into(),
+                    findings: Vec::new(),
+                });
                 None
             }
         }
@@ -446,12 +619,11 @@ impl Host for Stage<'_, '_, '_> {
             }
             Change::Loses => {
                 self.losing = Some((project, Instant::now()));
-                LOSS
+                LOSS.into()
             }
-            Change::Wrong => "it has an error",
-            Change::Kept { reason } => reason,
+            Change::Wrong => "it has an error".into(),
+            Change::Kept { reason, at } => Reason::of(&project, reason, at),
         };
-        let reason = reason.to_string();
         let _ = self.tell(Told::Kept { reason, findings });
     }
 }
@@ -461,15 +633,60 @@ pub fn in_short(value: &Value) -> String {
     shortened_value(value, TEXELS)
 }
 
+/// The same as text for a person, who knows a Float by its shortest number, and whose terminal a text that came
+/// from outside is to leave alone.
+pub fn as_text(value: &Value) -> String {
+    tame(&readable_value(value, TEXELS))
+}
+
 impl Answer {
+    /// Whether the program was computed: no finding is an error, and nothing stopped the engine.
+    pub fn is_whole(&self) -> bool {
+        self.stops.is_none() && !self.findings.iter().any(|of| of.error)
+    }
+
     /// The answer as JSON, with the names and the texts that the model uses in its answers over MCP
     /// (`model/mcp_server.py`): what the engine lacks stands under `stops`, what a finding means it
     /// does not say. Without a picture and without a stop their names are left out.
     pub fn json(&self) -> Json {
-        let ticks = Json::list(&self.ticks, |of| Json::object(of.entries()));
+        self.with(Json::list(&self.ticks, |of| Json::object(of.entries())))
+    }
+
+    /// The same with one entry for ticks that show the same one after the other: `times` says how many.
+    pub fn in_brief(&self) -> Json {
+        let ticks: Vec<&[Shown]> = self.ticks.chunk_by(|a, b| a == b).collect();
+        self.with(Json::list(&ticks, |same| {
+            let mut entries = same[0].entries();
+            if same.len() > 1 {
+                entries.push(("times", Json::Int(same.len() as i64)));
+            }
+            Json::object(entries)
+        }))
+    }
+
+    fn with(&self, ticks: Json) -> Json {
         let mut entries = vec![("findings", Json::list(&self.findings, Placed::json))];
         entries.push(("ticks", ticks));
-        entries.extend(self.stops.as_deref().map(|reason| ("stops", reason.into())));
+        entries.extend(self.stops.iter().flat_map(|of| of.entries("stops")));
+        Json::object(entries)
+    }
+}
+
+impl Reason {
+    /// The reason under this name, and beside it `where` it is.
+    fn entries(&self, name: &'static str) -> Vec<(&'static str, Json)> {
+        let mut entries = vec![(name, self.says.as_str().into())];
+        entries.extend(self.at.as_ref().map(|at| ("where", at.json())));
+        entries
+    }
+}
+
+impl At {
+    fn json(&self) -> Json {
+        let word = self.word.as_deref();
+        let mut entries: Vec<_> = word.map(|word| ("word", word.into())).into_iter().collect();
+        entries.push(("file", self.file.as_str().into()));
+        entries.push(("line", Json::Int(self.line.into())));
         Json::object(entries)
     }
 }
@@ -486,6 +703,12 @@ impl Placed {
 }
 
 impl Shown {
+    /// Who has not asked for a picture sees by the value itself that it is no raster.
+    pub(crate) fn hide_no_raster(&mut self) {
+        let is_seen = self.value.is_none() || self.no_picture.as_deref() == Some(NO_RASTER);
+        self.no_picture.take_if(|_| is_seen);
+    }
+
     fn entries(&self) -> Vec<(&'static str, Json)> {
         let value = self.value.as_deref().map_or(Json::Null, Json::from);
         let effects = Json::list(&self.effects, |(value, target)| {
@@ -493,13 +716,20 @@ impl Shown {
         });
         let mut entries = vec![("value", value), ("effects", effects)];
         entries.extend(self.picture.as_deref().map(|at| ("picture", at.into())));
+        entries.extend(
+            self.no_picture
+                .as_deref()
+                .map(|why| ("no_picture", why.into())),
+        );
         entries
     }
 }
 
 impl Told {
     /// What is told as JSON, with the names of [`Answer::json`]: `findings`, `took` with the tick `at`
-    /// which it was, `refused` with its `reason`, the number of a `tick` with what it gives, `swapped`
+    /// which it was, `refused` with its `reason`, the name of a `device` with how it is `open`, with the reason why it
+    /// is `gone`, or `closed`, what was `heard` of one, as `took`, and `missed` with the message that nothing was taken of and the
+    /// `reason`, the number of a `tick` with what it gives, `swapped`
     /// with the number of the first tick of another version, or `kept` with the reason why the old one
     /// goes on, each beside the `findings` of the new one, and `stops`. How `late` a tick was stands
     /// there in milliseconds, and only where it was.
@@ -511,11 +741,35 @@ impl Told {
         let number = |n: u128| Json::Int(n.try_into().unwrap_or(i64::MAX));
         match self {
             Told::Findings(findings) => vec![("findings", Json::list(findings, Placed::json))],
-            Told::Took { at, line } => {
-                vec![("took", line.as_str().into()), ("at", number((*at).into()))]
-            }
+            Told::Took { at, after, line } => vec![
+                ("took", line.as_str().into()),
+                ("at", number((*at).into())),
+                ("after", number(*after as u128)),
+            ],
             Told::Refused { line, reason } => vec![
                 ("refused", line.as_str().into()),
+                ("reason", reason.as_str().into()),
+            ],
+            Told::Device { name, state } => vec![
+                ("device", name.as_str().into()),
+                match state {
+                    State::Open(how) => ("open", how.as_str().into()),
+                    State::Gone(reason) => ("gone", reason.as_str().into()),
+                    State::Closed => ("closed", Json::Bool(true)),
+                },
+            ],
+            Told::Heard { at, after, line } => vec![
+                ("heard", line.as_str().into()),
+                ("at", number((*at).into())),
+                ("after", number(*after as u128)),
+            ],
+            Told::Missed {
+                device,
+                message,
+                reason,
+            } => vec![
+                ("missed", message.as_str().into()),
+                ("device", device.as_str().into()),
                 ("reason", reason.as_str().into()),
             ],
             Told::Tick {
@@ -532,11 +786,12 @@ impl Told {
                 ("swapped", number(*from as u128)),
                 ("findings", Json::list(findings, Placed::json)),
             ],
-            Told::Kept { reason, findings } => vec![
-                ("kept", reason.as_str().into()),
-                ("findings", Json::list(findings, Placed::json)),
-            ],
-            Told::Stops(reason) => vec![("stops", reason.as_str().into())],
+            Told::Kept { reason, findings } => {
+                let mut entries = reason.entries("kept");
+                entries.push(("findings", Json::list(findings, Placed::json)));
+                entries
+            }
+            Told::Stops(reason) => reason.entries("stops"),
         }
     }
 }

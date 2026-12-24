@@ -4,24 +4,20 @@
 //! `(when c k)` is `(if c k (nothing))` (EFFECT-18) and has the role of that `if`: its head stands
 //! for the `(nothing)` that the rewrite puts in the other branch. Its findings are its own.
 //!
-//! The model is not determined at a `send` that is not written as `(send value -> target)`
-//! ([`SIGNATURES`]), at what `show` and `system` take ([`TARGETS`]), at `emit`, and at an effect where none may
-//! stand ([`PURITY`]). The findings of such a program hold: an error in it is still an error. The engine lacks a
-//! declaration as a target and what an `output` shows, whose type its target says ([`OUTPUTS`]).
+//! The model is not determined at a `send` that is not written as `(send value -> target)` and at an
+//! `output` that is not `(output target value)`, with `:fit` behind it or not ([`SIGNATURES`]), at what
+//! `show` and `system` take ([`TARGETS`]), at `emit`, and at an effect where none may stand ([`PURITY`]).
+//! The findings of such a program hold: an error in it is still an error.
 
+use super::device::is_an_output;
 use super::{Context, Given, Role, Step, Walk, declared_name};
 use crate::collection::Operation;
-use crate::effect::{BUILT_IN, Goal, SIGNATURES, head_of};
-use crate::leaf::{self, Kind};
-use crate::part::{self, FAULT};
+use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
+use crate::part::FAULT;
 use crate::read::Tree;
 
-/// The box of the model at what `show` and `system` take as a message.
-const TARGETS: &str = "builtin-targets";
 /// The box of the model at the hint that an `emit` may have.
 const EMIT: &str = "emit-hint";
-/// The reason to stop at an `output`.
-const OUTPUTS: &str = "outputs";
 /// The box of the model at an effect where none may stand.
 const PURITY: &str = "effect-purity";
 
@@ -77,12 +73,13 @@ impl Walk<'_, '_> {
                     counts: false,
                 };
             }
-            ("emit", [_, _]) | ("output", _) => {
-                self.acts(place, head, children, context);
+            ("output", _) => self.output_form(place, children, context),
+            ("emit", [_, _]) => {
+                self.emits(place, children, context);
                 self.out.roles[node] = Role::Act;
             }
             _ => {
-                self.acts(place, head, children, context);
+                self.emits(place, children, context);
                 self.out.roles[node] = Role::Miscalled {
                     args: children[1..].to_vec(),
                     gives: Given::Unit,
@@ -92,28 +89,81 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// `(emit value)` or `(output name …)`: the name of an output is no expression.
-    fn acts(&mut self, place: Place, head: &str, children: &[usize], context: Context) {
+    /// `(emit value)`.
+    fn emits(&mut self, place: Place, children: &[usize], context: Context) {
         self.out.effects.acts.push(place);
-        let read = match head {
-            "output" => {
-                self.unstated(OUTPUTS);
-                2
-            }
-            _ => {
-                self.open(EMIT);
-                1
-            }
-        };
-        self.children(
-            place.node,
-            children.get(read..).unwrap_or_default(),
-            context,
-        );
+        self.open_at(place.node, EMIT);
+        self.children(place.node, &children[1..], context);
     }
 
-    /// `(send value -> target)` (PORT-13): the target is a name, and no name that the program
-    /// binds (PORT-14), or an entry of a device by its name behind a point (PORT-47).
+    /// `(output target value)`, with `:fit` and how a picture lies on its output behind it (DEVICE-62): the target is
+    /// a name or that of a lamp, and no name that the program binds. What stands in one that is not written so,
+    /// the checker does not read.
+    fn output_form(&mut self, place: Place, children: &[usize], context: Context) {
+        let node = place.node;
+        let parts = match *children {
+            [_, target, value] => Some((target, value)),
+            [_, target, value, word, how]
+                if self.leaf(word) == Some(":fit")
+                    && matches!(self.leaf(how), Some(":stretch" | ":contain" | ":cover")) =>
+            {
+                Some((target, value))
+            }
+            _ => None,
+        };
+        let parts = parts.filter(|&(_, value)| self.keyword(value).is_none());
+        let parts = parts.and_then(|(at, value)| Some((at, self.target_name(at)?, value)));
+        let Some((at, target, value)) = parts else {
+            self.open_at(node, SIGNATURES);
+            self.out.roles[node] = Role::Act;
+            return self.out.order.push(node);
+        };
+        self.out.effects.acts.push(place);
+        let goal = match self.out.outside.sink(target) {
+            Some(sink) => Goal::Shown(sink),
+            None => {
+                self.is_no_output(node, (at, target));
+                Goal::None
+            }
+        };
+        self.out.roles[node] = Role::Send { value, goal };
+        self.children(node, &[value], context);
+    }
+
+    /// An `output` or a `:to` names something else than an output for a picture or light (PORT-45, PORT-47,
+    /// PORT-49), unless a module may bring it (MOD-52).
+    pub(super) fn is_no_output(&mut self, node: usize, (at, target): (usize, &str)) {
+        let is_wrong = match target.split_once('.') {
+            Some((device, _)) => self.has_no_entry(device),
+            None => self.is_no_target(node, target),
+        };
+        if is_wrong && !self.may_be_brought(at) {
+            self.found("E-PORT-04", self.line(node));
+        }
+    }
+
+    /// Whether the program has no device of this name, or one whose entries are known (PORT-47).
+    fn has_no_entry(&self, device: &str) -> bool {
+        let outside = &self.out.outside;
+        let is_unfinished = outside
+            .sources
+            .device(device)
+            .is_some_and(|of| of.entries.is_none());
+        !is_unfinished && outside.declared.get(device) != Some(&false)
+    }
+
+    /// Whether no declaration has this name, or one of a kind that the language has. The model does not stop at the
+    /// name of a `Venue`, though it takes nothing.
+    fn is_no_target(&mut self, node: usize, name: &str) -> bool {
+        let is_known = self.out.outside.declared.get(name).copied();
+        if is_known == Some(false) {
+            self.open_at(node, FAULT);
+        }
+        is_known != Some(false)
+    }
+
+    /// `(send value -> target)` (PORT-13): the target is a name or a path that begins with one, and no name that
+    /// the program binds (PORT-14).
     fn send_form(&mut self, place: Place, children: &[usize], context: Context) {
         let node = place.node;
         let &[_, value, arrow, target] = children else {
@@ -122,43 +172,13 @@ impl Walk<'_, '_> {
         if self.leaf(arrow) != Some("->") {
             return self.nobody_knows(node, SIGNATURES);
         }
-        let name = self.name(target);
-        let entry = || {
-            let path = self.leaf(target)?;
-            let is_one = leaf::kind(path) == Kind::FieldPath && super::name_before(path).is_some();
-            is_one.then_some(path)
-        };
-        let Some(name) = name.or_else(entry) else {
+        let Some(name) = self.target_name(target) else {
             return self.broken(node, "E-FORM-03", &[value], context);
         };
         self.out.effects.acts.push(place);
-        let goal = match name.split_once('.') {
-            Some((device, _)) => self.entry_of_a_device(node, target, device),
-            None => self.goal(node, target, name),
-        };
+        let goal = self.goal(node, target, name);
         self.out.roles[node] = Role::Send { value, goal };
         self.children(node, &[value], context);
-    }
-
-    /// An entry of a device as a target: without the device there is none (PORT-47), unless a module may bring it
-    /// (MOD-52).
-    fn entry_of_a_device(&mut self, node: usize, target: usize, device: &str) -> Goal {
-        if self.out.outside.declared.contains(device) {
-            self.unstated(part::DEVICES);
-        } else if !self.may_be_brought(target) {
-            self.found("E-PORT-04", self.line(node));
-            self.unknown_to_an_operator(node, target);
-        }
-        Goal::None
-    }
-
-    /// In the body of an operator nobody but a module brings such a target (EFFECT-20, MOD-52), whatever else is
-    /// wrong with it.
-    fn unknown_to_an_operator(&mut self, node: usize, target: usize) {
-        let is_there = head_of(self.tree, top_of(self.tree, node)) == Some("defop");
-        if is_there && !self.may_be_brought(target) {
-            self.found("E-PORT-04", self.line(node));
-        }
     }
 
     /// What a target means where this `send` stands.
@@ -169,43 +189,46 @@ impl Walk<'_, '_> {
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
         let takes_none = self.takes_no_message(name);
         if BUILT_IN.contains(&name) && !takes_none {
-            self.open(TARGETS);
+            self.open_at(node, TARGETS);
             return Goal::None;
         }
         // The own output, also where a declaration has its name (PORT-36).
         if let Some(output) = island.and_then(|island| self.out.outside.own(island, name)) {
             if BUILT_IN.contains(&name) {
                 // Under the name of an island that is built in the model takes the declaration first.
-                self.unstated(FAULT);
+                self.unstated_at(node, FAULT);
             }
             return Goal::Own(output);
         }
-        if takes_none {
-            self.found("E-PORT-04", self.line(node));
-            return Goal::None;
-        }
-        if self.out.outside.declared.contains(name) {
-            self.unstated(part::DEVICES);
-            return Goal::None;
-        }
-        // What shows a picture takes no message (PORT-48).
-        if name == "main" {
-            self.found("E-PORT-04", self.line(node));
-            self.unknown_to_an_operator(node, target);
-            return Goal::None;
-        }
-        let is_in_a_body = island.is_some() || head_of(self.tree, top) == Some("defop");
-        // In the body of an operator (EFFECT-20) and of an island (PORT-15) such a target does not exist, unless a
-        // module may bring it (MOD-52); and an island takes no message (PORT-33).
-        let is_wrong = match is_in_a_body {
-            true => !self.may_be_brought(target),
-            false => self.out.outside.written.contains(name),
-        };
-        if is_wrong {
+        let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
+        let is_brought = self.may_be_brought(target);
+        let outside = &self.out.outside;
+        let is_an_output = outside.sink(name).is_some();
+        let device = name.split_once('.').map(|(device, _)| device);
+        let is_declared = outside.declared.contains_key(name);
+        // Each rule for itself, so that one target can give two findings. A module may bring what the program lacks
+        // (MOD-52).
+        let is_wrong = [
+            // What shows a picture or light takes no message (PORT-48).
+            is_an_output,
+            // An entry that no device has (PORT-47).
+            !is_an_output && !is_brought && device.is_some_and(|device| self.has_no_entry(device)),
+            // In the body of an operator only a declaration is a target (EFFECT-20), in that of an island also its
+            // outputs (PORT-15), and in `main` everything but an island (PORT-33).
+            !is_declared
+                && match island {
+                    _ if is_in_an_operator => !is_brought,
+                    Some(_) => !is_brought && !is_an_output && device.is_none(),
+                    None => outside.written.contains(name),
+                },
+            // A declaration that takes none (PORT-15, PORT-33, EFFECT-20).
+            is_declared && !is_an_output && self.is_no_target(node, name),
+        ];
+        for _ in is_wrong.into_iter().filter(|&is_wrong| is_wrong) {
             self.found("E-PORT-04", self.line(node));
         }
         match self.out.outside.of_main(name) {
-            Some(output) if !is_in_a_body => Goal::Main(output),
+            Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
             _ => Goal::None,
         }
     }
@@ -251,9 +274,7 @@ impl Walk<'_, '_> {
             found.extend(codes.map(|code| (code, place.node)));
         }
         let mut impure = effects.acts.iter().any(|place| !codes(place).is_empty());
-        let outputs = |node: usize, role: &Role| {
-            matches!(role, Role::Act) && head_of(self.tree, node) == Some("output")
-        };
+        let outputs = |node: usize, role: &Role| is_an_output(self.tree, node, role);
         let reaching = self.out.reaching_by_calls(outputs);
         // Where the outermost body of an `every-when` around a node ends, as the nodes are in reading order.
         let (mut ends, mut end) = (vec![0; self.out.roles.len()], 0);
