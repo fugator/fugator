@@ -105,7 +105,11 @@ one (GPU-53, GPU-59). The engine has each of them when its tick comes, so no dea
 A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
 come into a raster and where a value on the GPU arises, also those in the fields of a record
 (`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
-channel beyond binary16 stops for `non-finite`.
+channel beyond binary16 stops for `non-finite`. A kernel rounds with a step of its own (`Step::Half`): each
+channel of the colour that a texel becomes, of the one that a `sample` in the body mixes, and of the one
+that an aggregate over a pool on the GPU gives, for both are values on the GPU too (GPU-61). An aggregate
+over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
+nobody goes over its texels afterwards.
 
 **Drawing.** `draw` and `draw-strokes` compute on the CPU what a picture shows (`77-draw`): the triangles
 of a mesh, once for each instance, and the tubes around curves, seen by a camera (`76-camera`), each texel
@@ -156,8 +160,7 @@ and only once: for the value of `main`, for what is sent or an event carries, at
 aggregate outside a GPU body, so also for a `readback` of one, and in the body of a `for-each` for each
 element that it computes itself. What nobody reads stays there and is gone with its last reader. Whether a
 number is not finite the kernel says at once, so that stops the program in the same tick as without a device.
-What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements, and so
-does a raster with colours, since the CPU rounds them (RASTER-50).
+What the body of a `for-each` over a pool gives comes back at once, since the CPU keeps the elements.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -182,11 +185,10 @@ needs it:
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
   body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element of a pool
   keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the payload of a case
-  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at a `sample` that
-  mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at two lists with gaps,
-  which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps; in the
-  body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it had
-  elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
+  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
+  gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
+  in the body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it
+  had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
   CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
   also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
   where no texel is read;
