@@ -89,6 +89,16 @@ Ein Feld, ein Payload, ein Ausgang und ein Name als Muster dürfen heißen wie e
 (defenum Laenge (Kurz) (Lang))
 ```
 
+```fuga clean value=7
+(module haupt)
+(use zeit)
+(OscIn uhr :port 9000 :out [(age Alter :init (Alter :tage 7))])
+(let [a (port uhr age)] a.tage)
+;; ---
+(module zeit)
+(defrecord Alter (tage Int))
+```
+
 ```fuga clean value=2
 (module haupt)
 (use zeit)
