@@ -193,7 +193,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             if self.tree.is_a_chain(node) {
                 // The model writes it out here, but not where it asks what the branches cover (DEFOP-31).
-                self.unstated(part::FAULT);
+                self.unstated_at(node, part::FAULT);
             }
             let written = self.tree.call_of(node).and_then(|call| {
                 let (&head, parts) = call.split_first()?;
@@ -217,8 +217,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => {
                     // How many parts a case of the library has, the engine does not know (MATCH-04).
                     match part::of_head(case) {
-                        part @ (part::DEVICES | part::CALENDAR) => self.unstated(part),
-                        _ => self.open(part::LIBRARY),
+                        part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
+                        _ => self.open_at(node, part::LIBRARY),
                     }
                     Role::Hole {
                         args: parts.to_vec(),

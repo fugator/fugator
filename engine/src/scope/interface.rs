@@ -448,11 +448,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             Meant::Hole => {}
             Meant::Derived => self.of_a_type("E-TYP-16", line),
             // What it says of the types that only the library knows, nobody knows (IFACE-07).
-            Meant::Library => self.open(LIBRARY),
+            Meant::Library => self.open_at(top, LIBRARY),
             Meant::Interface(interface) => {
                 // Which one a GPU body takes, no rule says.
                 if let Declared::Raster(Dimensions::Zero, _) = of {
-                    self.open(ON_THE_GPU);
+                    self.open_at(top, ON_THE_GPU);
                 }
                 let of_the_library = self.out.interfaces[interface].common;
                 second = self.out.interfaces[interface].instances.contains_key(&of)
@@ -462,7 +462,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.of_a_type("E-TYP-14", line);
                     // The model takes all that is no type for one.
                     if of == Declared::Untyped {
-                        self.unstated(part::FAULT);
+                        self.unstated_at(top, part::FAULT);
                     }
                 }
             }
@@ -510,7 +510,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             // Where they differ, the model takes the last one.
             if is_unlike {
-                self.unstated(part::FAULT);
+                self.unstated_at(top, part::FAULT);
             }
             if !is_whole || defined.contains(&None) {
                 self.of_a_type("E-TYP-16", line);
@@ -619,7 +619,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.out.find_equalities();
         for (top, common, of) in again {
-            let code = match self.out.has(common, &of) {
+            let has_it = self.out.has(common, &of);
+            if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
+                self.open_at(top, LIBRARY);
+                continue;
+            }
+            let code = match has_it {
                 true => "E-TYP-14",
                 // IFACE-31.
                 false => "E-TYP-12",
@@ -630,6 +635,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for common in Common::ALL {
             let derived = &self.out.interfaces[self.out.common(common)].derived;
             for (of, top) in derived.clone() {
+                let is_open = |held| self.out.has(common, held) && self.out.holds_a_drawing(held);
+                let is_open = common == Common::Eq && self.out.types[of].held().any(is_open);
                 let lacks = |held: &&Declared| !self.out.has(common, held);
                 let held = self.out.types[of].held().filter(lacks);
                 let (rasters, others): (Vec<_>, Vec<_>) = held.partition(|held| {
@@ -644,10 +651,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let is_unsure = others.iter().any(is_small);
                 let (rasters, others) = (rasters.is_empty(), others.is_empty());
                 if is_unsure {
-                    self.unstated(part::FAULT);
+                    self.unstated_at(top, part::FAULT);
+                }
+                if is_open {
+                    self.open_at(top, LIBRARY);
                 }
                 if !rasters {
-                    self.open(RASTERS_IN_FIELDS);
+                    self.open_at(top, RASTERS_IN_FIELDS);
                 }
                 if !others {
                     self.of_a_type("E-TYP-12", self.line(top));
@@ -670,7 +680,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return None;
         }
         let Some(common) = Common::named(name) else {
-            self.open(LIBRARY);
+            self.open_at(interface, LIBRARY);
             return None;
         };
         let number = self.out.common(common);
@@ -687,7 +697,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_an_enum = self.out.types[of].is_an_enum();
         if self.out.types[of].begins_small() && !(is_an_enum && common == Common::Eq) {
             // To the model a type with a small letter first (`E-NAME-04`) is a type variable, which has it.
-            self.unstated(part::FAULT);
+            self.unstated_at(top, part::FAULT);
         }
         if is_an_enum && common == Common::Eq || self.out.has(common, &Declared::Named(of)) {
             return Some(common);
@@ -740,6 +750,8 @@ impl Scoped {
             // An `Option` is an enum that holds it (LIB-44).
             (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             (Common::Eq, Declared::Id) => true,
+            // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
+            (Common::Eq, Declared::Geometry(..)) => true,
             (
                 Common::Eq | Common::Hash,
                 Declared::Bool | Declared::Keyword | Declared::Vector(_),
@@ -761,6 +773,22 @@ impl Scoped {
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
     }
 
+    /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
+    /// library says. A record has its own `derive`, and the question is asked there.
+    fn holds_a_drawing(&self, of: &Declared) -> bool {
+        let (mut todo, mut met) = (vec![of], HashSet::new());
+        while let Some(of) = todo.pop() {
+            match of.innermost() {
+                Declared::Geometry(..) => return true,
+                Declared::Named(of) if self.types[*of].is_an_enum() && met.insert(*of) => {
+                    todo.extend(self.types[*of].held());
+                }
+                _ => {}
+            }
+        }
+        false
+    }
+
     /// Whether a form that is no instance and no `derive` names this interface or this type, and no other
     /// (FIND-15).
     pub(crate) fn is_maybe_given(&self, interface: &str, of: &str) -> bool {
@@ -777,6 +805,7 @@ impl Scoped {
             Declared::Option(of) => format!("(Option {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
+            Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
             Declared::Vector(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
@@ -798,7 +827,8 @@ impl Declared {
             Declared::List(of)
             | Declared::Option(of)
             | Declared::Events(of)
-            | Declared::Raster(_, of) => of.holds(variable),
+            | Declared::Raster(_, of)
+            | Declared::Geometry(_, of) => of.holds(variable),
             Declared::Function(parts) => {
                 let mut parts = parts.0.iter().chain([&parts.1]);
                 parts.any(|part| part.holds(variable))
@@ -825,6 +855,9 @@ impl Declared {
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
             Declared::Raster(raster, texel) => {
                 Declared::Raster(*raster, Rc::new(texel.with(variable, of)))
+            }
+            Declared::Geometry(kind, vertex) => {
+                Declared::Geometry(*kind, Rc::new(vertex.with(variable, of)))
             }
             Declared::Function(parts) => {
                 let params = parts.0.iter().map(|part| part.with(variable, of));

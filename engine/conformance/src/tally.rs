@@ -164,11 +164,9 @@ fn beside(
         return Ok(None);
     }
     match with {
-        Outcome::Stop { reason, findings }
-            if list.contains_key(&reason) && findings == *found(without) =>
-        {
-            Ok(Some(reason))
-        }
+        Outcome::Stop {
+            reason, findings, ..
+        } if list.contains_key(&reason) && findings == *found(without) => Ok(Some(reason)),
         with => Err(format!(
             "with a device the engine says {with:?}, without one {without:?}"
         )),
@@ -211,6 +209,7 @@ mod tests {
         let stop = |reason: &str, line| Outcome::Stop {
             reason: reason.to_string(),
             findings: findings(line),
+            at: None,
         };
         let without = values(1);
         assert_eq!(beside(Some(values(1)), &without, &list), Ok(None));

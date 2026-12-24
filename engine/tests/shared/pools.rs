@@ -46,6 +46,8 @@ const OF_FLOATS: &[&str] = &[
     "(fold x (range 3) (fn [a k] (+ (* 0.5 a) (float k))))",
     "(iterate x 4 (fn [a k] (if (< a 1.0) (+ a 0.75) (* a 0.5))))",
     "(+ x (sum (bounded three 3)))",
+    "(+ (sin (* x 9.0)) (* (exp (- h)) (prev x 0.0)))",
+    "(let [v (+ (* 0.5 (prev v 1.0)) (noise2 (vec2 x h) :seed i))] (pow (abs v) (atan2 x h)))",
     "(fold x (bounded three 3) (fn [a y] (if (< a y) y (- a y))))",
     "(reset-when (= (mod t 3) i) (let [v (+ (prev v 0.0) x)] v))",
     "(< x h)",
@@ -188,6 +190,7 @@ const IN_A_RASTER: &[&str] = &[
 /// What goes over a pool of colours. Its sum on the GPU has other digits than on the CPU (RASTER-50).
 const OF_COLOURS: &[&str] = &[
     "(for-each [c lights] (* 0.3 (+ c (sum lights))))",
+    "(for-each [c lights] (shift-hue (gradient-map c.g c (rgb h 0.2 0.1)) h))",
     "(for-each [x xs] (let [q (mean lights :else (rgb 0.1 0.2 0.3)) s (sum lamps)] (* x q.g s.b)))",
 ];
 
