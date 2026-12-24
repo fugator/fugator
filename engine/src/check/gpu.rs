@@ -54,9 +54,14 @@ impl<'t, 'a> Checker<'t, 'a> {
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
         // The model finds what no GPU body does also where a chain hands it to a form that the checker does not read,
-        // though it stands in that form then (DEFOP-31).
+        // though it stands in that form then (DEFOP-31), and it takes a `module` or a `use` there for a call.
         let mut brackets = scoped.handed_on.iter();
-        if brackets.any(|&node| inside[node] && self.tree.leaf(node).is_none()) {
+        let is_misread =
+            |&node: &usize| inside[node] && scoped.holds_one_like_a_form(self.tree, node);
+        let is_a_module = |node: usize| {
+            inside[node] && !bodies.contains(&node) && scoped.is_a_module_in_a_form(self.tree, node)
+        };
+        if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
             self.unstated.get_or_insert(FAULT);
         }
         // Where a name is bound stands no expression.
@@ -72,7 +77,6 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-04", STRING, &typed);
         self.values_there("E-GPU-17", ID, &typed);
         self.rasters_there();
-        self.places_that_are_none();
         self.lists_as_texels(following);
     }
 

@@ -11,6 +11,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use super::Checker;
+use super::raster::computes_on_the_gpu;
 use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
@@ -514,16 +515,25 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.elements_given(given, (node, way))
             }
             (Role::Other | Role::Apart(_), head) => {
-                // Nobody reads the form at the head of a call or where the parameters of a `fn` should stand, and the
-                // model follows it all the same.
-                let tree = self.tree;
+                // Nobody reads the form at the head of a call, where the parameters of a `fn` should stand or in one
+                // that is written wrong, and the model follows it all the same. In a GPU body it finds more by that
+                // than what arrives.
+                let (tree, scoped) = (self.tree, self.scoped);
+                let is_apart = |form: usize| matches!(scoped.roles[form], Role::Apart(_));
+                // The names and the expressions of a `let` or a `for-each` stand in a vector of it.
+                let within = tree.parent(node).and_then(|of| match tree.call_of(of) {
+                    Some(_) => Some(of),
+                    None => tree.parent(of),
+                });
                 let is_for_the_parameters = |form| {
                     tree.head(form) == Some("fn") && tree.children(form).get(1) == Some(&node)
                 };
                 self.has_a_fault |= matches!(role, Role::Other)
                     && (tree.headed_by(node).is_some()
-                        || tree.parent(node).is_some_and(is_for_the_parameters))
-                    && head.is_some_and(|head| THROUGH.contains(&head));
+                        || tree.parent(node).is_some_and(is_for_the_parameters)
+                        || within.is_some_and(is_apart))
+                    && head.is_some_and(|head| THROUGH.contains(&head))
+                    && (given.iter().any(Shape::may_carry) || computes_on_the_gpu(scoped));
                 Shape::of(Is::UNHEARD)
             }
             // Another delegate gets elements of the collections beside it.

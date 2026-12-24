@@ -118,13 +118,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn gather_definitions(&mut self, unmet: &HashSet<usize>) {
         let tree = self.tree;
         let tops = tree.tops();
-        let is_like_a_definition = |node| {
-            matches!(tree.head(node), Some("defop" | "defrecord"))
-                && tree.is_a_branch(node)
-                && (tree.children(node).get(1)).is_some_and(|&name| tree.leaf(name).is_some())
-        };
-        if (0..tree.size()).any(is_like_a_definition) {
-            // The model takes the branch for the definition of an operator or a record of this name, against MATCH-02.
+        if (0..tree.size()).any(|node| self.is_a_branch_like_a_definition(node)) {
             self.unstated(FAULT);
         }
         let named = (0..tree.size()).filter_map(|node| {
@@ -176,6 +170,36 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.definitions.names_derive = self.has_the_name("derive");
         self.definitions.holes = self.names_like_holes(unmet);
         self.definitions.unmet = self.names_of_the_unmet(unmet);
+    }
+
+    /// Whether the model takes this branch, whose pattern is one of these words, for the definition of the name behind
+    /// it, against MATCH-02. At a `defop` it breaks off; at a `defrecord` it says something else only where the name
+    /// has a prefix, is that of a core form, or can be that of another record or a case.
+    fn is_a_branch_like_a_definition(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let Some(&leaf) = tree
+            .children(node)
+            .get(1)
+            .filter(|_| tree.is_a_branch(node))
+        else {
+            return false;
+        };
+        let Some(name) = tree.name(leaf) else {
+            return false;
+        };
+        let is_of_another = || {
+            let mut leaves = (0..tree.size()).filter(|&other| other != leaf);
+            module::is_built_in(name)
+                || name.starts_with(char::is_uppercase)
+                    && leaves.any(|other| tree.name(other) == Some(name))
+        };
+        match tree.head(node) {
+            Some("defop") => true,
+            Some("defrecord") => {
+                module::is_prefixed(name) || CORE_FORMS.contains(&name) || is_of_another()
+            }
+            _ => false,
+        }
     }
 
     /// Whether a definition gives this name to a value or a call.
@@ -551,11 +575,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Initial::Capital => {}
                 _ => {
                     self.found("E-NAME-04", of.line);
-                    if self
-                        .out
-                        .variables
-                        .iter()
-                        .any(|variable| variable.name == of.text)
+                    let mut variables = self.out.variables.iter();
+                    if variables
+                        .any(|of_one| of_one.name == of.text && of_one.definition != usize::MAX)
                     {
                         // In a signature the model takes a type variable of this name for the type, against TYPE-08.
                         self.unstated(FAULT);

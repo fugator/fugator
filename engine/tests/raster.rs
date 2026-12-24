@@ -523,6 +523,31 @@ fn a_layer_of_a_volume_is_a_texture() {
     }
 }
 
+/// GPU-79: a delegate that has a name of its own first gives the same as one that stands in the call, also where the
+/// type of its place is known only at the call.
+#[test]
+fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
+    for body in BODIES.iter().chain(&[
+        "(- p.uv.x p.uv.y)",
+        "(let [a p.uv] (+ a.x a.y))",
+        "(if (< p.uv.x p.uv.y) p.uv.x 0.0)",
+    ]) {
+        let delegate = format!("(fn [p] {body})");
+        for given in [
+            format!("(generate (rel 1.0) {delegate})"),
+            format!("(sum (generate (rel 1.0) {delegate}))"),
+            format!("(sample (generate (rel 1.0) {delegate}) (vec2 0.3 0.7))"),
+        ] {
+            let of = |text: &str| answer(&format!("{DEFOPS}{text}"), Size::Of(3, 2));
+            let named = given.replace(&delegate, &format!("(let [z {delegate}] z)"));
+            let around = format!("(let [z {delegate}] {})", given.replace(&delegate, "z"));
+            let there = format!("{:?}", of(&given));
+            assert_eq!(format!("{:?}", of(&named)), there, "{named}");
+            assert_eq!(format!("{:?}", of(&around)), there, "{around}");
+        }
+    }
+}
+
 /// GPU-13, INCR-01: what stands outside the delegate has one value in the tick, in every texel the
 /// one it has there.
 #[test]

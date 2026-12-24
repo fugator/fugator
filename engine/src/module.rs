@@ -1318,8 +1318,8 @@ impl<'a> Within<'_, '_, 'a> {
             let entries = self.view.entries(tree.children(form)).into_iter();
             let names = entries.filter_map(|entry| tree.children(entry).first().copied());
             let mut words =
-                names.flat_map(|name| (name..tree.end(name)).filter_map(|k| tree.leaf(k)));
-            if words.any(|word| self.meaning(without_fields(word)) != (word.into(), None)) {
+                names.flat_map(|name| (name..tree.end(name)).filter_map(|k| self.view.path(k)));
+            if words.any(|word| self.meaning(word) != (word.into(), None)) {
                 out.has_a_fault = true;
             }
         }
@@ -1344,9 +1344,11 @@ impl<'a> Within<'_, '_, 'a> {
                 let is_kept_there = !self.is_taken(name, place.bound.as_deref());
                 let stays_there = matches!(name, "module" | "use");
                 let mut kept = self.view.kept(children).into_iter();
+                let is_misread = |of: usize| {
+                    self.is_told(of) && (name.starts_with("def") || !self.is_known_to_none(of))
+                };
                 out.has_a_fault |= !stays
-                    && (is_kept_there && kept.any(|of| self.is_told(of))
-                        || stays_there && self.is_told(node));
+                    && (is_kept_there && kept.any(is_misread) || stays_there && self.is_told(node));
                 head = None;
             }
             let stays = stays || matches!(head, Some("module" | "use"));
@@ -1406,6 +1408,17 @@ impl<'a> Within<'_, '_, 'a> {
         })
     }
 
+    /// Whether this is a word with a prefix whose name no module of the program has. The model finds what it finds
+    /// anywhere (MOD-23).
+    fn is_known_to_none(&self, node: usize) -> bool {
+        let word = self.view.path(node).filter(|word| is_prefixed(word));
+        word.is_some_and(|word| {
+            let mut all = self.program.iter().flat_map(|u| &u.carried);
+            let name = without_a_prefix(word);
+            self.meaning(word).1 == Some(Why::Hidden) && all.all(|of| of.name != name)
+        })
+    }
+
     /// Whether this head of a call means a definition that the module sees, or what a `let` or a parameter
     /// binds, and not the form of that name (DEFOP-08, LET-08).
     fn is_taken(&self, head: &str, mut bound: Option<&Bound<'_>>) -> bool {
@@ -1452,7 +1465,7 @@ impl<'a> Within<'_, '_, 'a> {
             Some(why) => why == Why::Hidden,
             None => self.sight.unsure && !self.is_taken(first, None),
         };
-        out.has_a_fault |= is_sought && self.is_behind_an_island(first);
+        out.has_a_fault |= is_sought && self.many && self.is_behind_an_island(first);
         if let Some(why) = why {
             let mark = Unseen {
                 why,

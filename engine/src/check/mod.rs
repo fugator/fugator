@@ -312,6 +312,8 @@ struct Checker<'t, 'a> {
     places: Places<'t, 'a>,
     /// The names whose uses have still to meet, in the end of a round.
     unmet: Unmet,
+    /// The names of which a GPU body left open what one of their uses is, when they met it (GPU-79).
+    left_open: BTreeSet<usize>,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -396,6 +398,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             holes_there: HashSet::new(),
             places: Places::default(),
             unmet: Unmet::default(),
+            left_open: BTreeSet::new(),
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -1321,6 +1324,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.still_open(id, of, &left);
             }
         }
+        if self.found.is_empty() && self.scoped.findings.is_empty() {
+            self.meet_again();
+        }
         if self.types.is_large() {
             self.unstated.get_or_insert(LARGE_TYPES);
         }
@@ -1476,6 +1482,31 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
+    /// A name whose type was open when its uses met it, and is known now, says what those uses are that a GPU body
+    /// left open (GPU-79); one with a hole in its type says nothing of them (TYPE-06). The model leaves them open, and
+    /// finds nothing at what stands on them ([`FAULT`]).
+    fn meet_again(&mut self) {
+        let mut late = std::mem::take(&mut self.left_open);
+        while !self.types.is_large() {
+            let before = late.len();
+            late.retain(|&name| {
+                let own = self.own[name].expect("its uses have met it");
+                if !self.has_an_open_use(name) || self.types.has_hole(own) {
+                    return true;
+                }
+                self.meet(name);
+                self.run_waiting();
+                false
+            });
+            if late.len() == before {
+                break;
+            }
+        }
+        if !self.found.is_empty() {
+            self.unstated.get_or_insert(FAULT);
+        }
+    }
+
     /// Whether a use of a name that has met it is still open, though the type of the name is known by now: in a GPU
     /// body the two are not one type (GPU-79), and nothing else fixes the use (TYPE-20).
     fn has_an_open_use(&mut self, binding: usize) -> bool {
@@ -1512,6 +1543,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             let may_be_either = is_one_of_many
                 && self.scoped.is_in_a_written_body(node)
                 && self.types.has_open(own);
+            if may_be_either && self.types.has_open(want) {
+                self.left_open.insert(binding);
+            }
             let want = match may_be_either {
                 true => self.on_either_side(want, node),
                 false => want,
