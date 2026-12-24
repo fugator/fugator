@@ -65,7 +65,7 @@ def reach(path, facts, leading=leads):
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [form.path for use in facts.uses if lies_in(use.path, p) for form in leading(use, facts)]
+            todo += [form.path for use in facts.uses + mixes(facts) if lies_in(use.path, p) for form in leading(use, facts)]
     return seen
 
 
