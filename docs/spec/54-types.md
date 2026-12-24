@@ -1506,8 +1506,7 @@ def beside_a_hole(own, written, node, t):
 
     if all(v.number for v in open_vars(written)):
         return no_function(cell(), target, t, 'E-FUNKTION-02')
-    out = t.var(target.line)
-    no_function(written, target, t, 'E-FUNKTION-02')
+    out = no_function(t.var(target.line), target, t, 'E-FUNKTION-02')
 
     def at_end():
         t.becomes(cell(), out, node)

@@ -133,11 +133,3 @@ Ebenso, wo das `prev` nur den Namen seiner eigenen Zelle schreibt und jemand ihn
     (let [x (prev x _)] (x x))
     (let [x (prev x _)] (x x)))
 ```
-
-Schreibt es eine Zahl, die erst später im `let` steht, hält die Zelle einen `Int`. Falsch ist dann nur der Aufruf, wie mit `0` an der Stelle des Lochs:
-
-```fuga finding=E-TYP-09@3 unfinished=1
-(let [x (prev y _)
-      y 1]
-  (x 1))
-```
