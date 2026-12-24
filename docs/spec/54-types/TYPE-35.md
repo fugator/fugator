@@ -284,6 +284,26 @@ Das geht auch weiter: Welchen Typ das `raise` hat, sagt die Summe, und deren Typ
   (+ n 1))
 ```
 
+In einem Ablauf kann ein Loch ein Warteschritt werden, auch hinter `let` oder `if`, und dann haben die Werte aller Schritte dessen Typ ([[STEP-17]]). Die Zahl hinter `:times` ist keiner:
+
+```fuga clean value=_ unfinished=1
+(sequence _
+  (stay (raise "x")))
+```
+
+```fuga clean value=_ unfinished=2
+(sequence
+  (if _
+      (stay (raise "x"))
+      (stay (raise "y"))))
+```
+
+```fuga finding=E-TYP-01@3 unfinished=2
+(sequence
+  (repeat :times _
+    (stay (raise "x") :for 0.05)))
+```
+
 Ruft jemand auf, was die Zelle hält, hat jeder Ausdruck im Loch einen Befund: eine Zahl `E-TYP-09` am Aufruf, eine Funktion `E-FUNKTION-02` ([[FN-27]]). Gemeldet wird der, den ein passender bekäme, und zum Aufruf passt nur eine Funktion:
 
 ```fuga finding=E-FUNKTION-02@1 unfinished=1
