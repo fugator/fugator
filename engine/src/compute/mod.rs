@@ -282,7 +282,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
-        value.data.bring_in(0)?;
+        value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),

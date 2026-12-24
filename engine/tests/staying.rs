@@ -263,3 +263,19 @@ fn what_no_one_can_read_any_more_stops_the_program() {
         }
     }
 }
+
+/// Lists share their elements, so a raster can stand in more places than anyone can go through; each place
+/// is looked at once.
+#[test]
+fn a_raster_in_many_lists_is_brought_once() {
+    let text = whole(
+        "(let [xs (for-each [i (range 5000)] r) ys (for-each [i (range 5000)] xs)] \
+         (for-each [i (range 5000)] ys))",
+    );
+    let program = Program::new(&text);
+    let recording = Recording::ticks(1);
+    let mut device = Keeps::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+    assert_eq!((device.counts.kept.get(), device.counts.read.get()), (1, 1));
+}
