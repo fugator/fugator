@@ -13,9 +13,18 @@ impl Walk<'_, '_> {
     /// (MOD-51), and nowhere else than on the top level (MOD-42).
     pub(super) fn module_form(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
-            return self.broken(node, "E-FORM-04", &[], Context::default());
+            return self.beside_the_top(node);
         }
         self.out.roles[node] = Role::Definition;
+    }
+
+    /// A definition of a name, or a form about a module, that stands beside the top level.
+    pub(super) fn beside_the_top(&mut self, node: usize) {
+        let before = self.out.under_unknown.len();
+        self.broken(node, "E-FORM-04", &[], Context::default());
+        for unseen in &mut self.out.under_unknown[before..] {
+            unseen.is_in_a_definition = true;
+        }
     }
 
     /// Whether the `use` of a module that does not exist may bring the name at this node: then that the
@@ -45,17 +54,39 @@ impl Walk<'_, '_> {
         }
         for binding in 0..self.out.bindings.len() {
             // MOD-24.
-            let name = self.out.bindings[binding].name;
-            if self.leaf(name).is_some_and(module::is_prefixed) {
+            let (name, form) = (
+                self.out.bindings[binding].name,
+                self.out.bindings[binding].form(),
+            );
+            let is_prefixed = self.leaf(name).is_some_and(module::is_prefixed);
+            if is_prefixed && !self.has_an_option_nobody_knows(form) {
                 self.found("E-NAME-04", self.line(name));
             }
         }
         for (code, line) in self.unseen_names() {
             self.found(code, line);
         }
+        if self.names_what_nobody_looks_at() {
+            self.unstated(part::FAULT);
+        }
         for line in self.instances_in_two_modules() {
             self.found("E-TYP-14", line);
         }
+    }
+
+    /// Whether a word where the checker looks has one of the names [`Self::prefixed_where_nobody_looks`].
+    fn names_what_nobody_looks_at(&self) -> bool {
+        let names = self.prefixed_where_nobody_looks();
+        if names.is_empty() {
+            return false;
+        }
+        let hidden = self.hidden(false);
+        (0..hidden.len()).any(|node| {
+            let word = self.leaf(node).map(module::without_fields);
+            word.is_some_and(|word| names.contains(word))
+                && !self.is_the_name_of_a_definition(node)
+                && !hidden[self.tree.headed_by(node).unwrap_or(node)]
+        })
     }
 
     /// The names that a module does not see (MOD-12, MOD-13, MOD-23), each with its code and line, where the
@@ -67,7 +98,7 @@ impl Walk<'_, '_> {
         if unseen.is_empty() {
             return Vec::new();
         }
-        let mut found = Vec::new();
+        let (mut found, mut places) = (Vec::new(), HashSet::new());
         let used: HashSet<usize> = self.out.uses.iter().map(|of| of.node).collect();
         let hidden = self.hidden(false);
         let hidden_in_the_text = self.hidden(true);
@@ -92,11 +123,7 @@ impl Walk<'_, '_> {
                 }
             };
             // Of an operator with such an option the model reads nothing (box `options`).
-            let top = top_of(self.tree, node);
-            let has_the_option = |&part: &usize| self.leaf(part) == Some(":gpu");
-            if self.tree.head(top) == Some("defop")
-                && self.tree.children(top).iter().any(has_the_option)
-            {
+            if self.has_an_option_nobody_knows(top_of(self.tree, node)) {
                 continue;
             }
             // The checker sees the head of a form that it does not know.
@@ -128,8 +155,15 @@ impl Walk<'_, '_> {
             let small = |name: &str| name.starts_with(char::is_lowercase);
             let is_a_fault = match declared {
                 Some(name) => {
+                    // What stands in a definition nobody knows, the model reads for a name of the library.
+                    let holds_a_form = |form| {
+                        let mut parts = self.tree.children(form).iter();
+                        parts.any(|&part| !self.tree.children(part).is_empty())
+                    };
                     let is_a_top = form.is_some_and(|form| {
-                        self.tree.parent(form).is_none() && !self.tree.is_a_chain(form)
+                        self.tree.parent(form).is_none()
+                            && !self.tree.is_a_chain(form)
+                            && !holds_a_form(form)
                     });
                     let around = self
                         .tree
@@ -182,6 +216,11 @@ impl Walk<'_, '_> {
                 }
                 continue;
             }
+            // A start value stands twice in what a `:reset` stands for, and the finding with it (PREV-15). The model
+            // looks for these names before, so it has the finding once.
+            if !places.insert(self.tree.nodes()[node].range().start) {
+                self.unstated(part::FAULT);
+            }
             found.push((code, self.line(node)));
         }
         found
@@ -206,7 +245,7 @@ impl Walk<'_, '_> {
 
     /// For each node, whether it stands in a form where the checker does not look; in the text the value of a
     /// chain stands before the form that the chain hands it to.
-    fn hidden(&self, in_the_text: bool) -> Vec<bool> {
+    pub(super) fn hidden(&self, in_the_text: bool) -> Vec<bool> {
         let ends = &self.out.ends;
         let mut hidden = vec![false; ends.len()];
         for node in 0..ends.len() {
@@ -220,6 +259,17 @@ impl Walk<'_, '_> {
             }
         }
         hidden
+    }
+
+    /// What a chain hands to a form where the checker does not look.
+    pub(super) fn handed_on(&self) -> Vec<usize> {
+        let nodes = self.tree.nodes();
+        if nodes.iter().all(|node| node.chain().is_none()) {
+            return Vec::new();
+        }
+        let (hidden, hidden_in_the_text) = (self.hidden(false), self.hidden(true));
+        let is_handed = |&node: &usize| hidden[node] && !hidden_in_the_text[node];
+        (0..nodes.len()).filter(is_handed).collect()
     }
 
     /// Whether a definition, a `let`, a parameter or a pattern has its name at this node.

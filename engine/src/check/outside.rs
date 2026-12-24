@@ -150,10 +150,13 @@ impl Checker<'_, '_> {
     /// What a reader reads of `main`, `show` or a device, or of what does not exist: any type, or events
     /// of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
-        let known = self
-            .known
-            .and_then(|known| known.outputs[read.output?].as_ref());
-        let value = known.map_or(ANY, |known| self.declared(known));
+        let known = self.known.zip(read.output);
+        let of = known.and_then(|(known, output)| known.outputs[output].as_ref());
+        let start = known.and_then(|(known, output)| {
+            let start = read.init.filter(|_| known.as_the_start.contains(&output))?;
+            Some(self.typ(start))
+        });
+        let value = of.map(|of| self.declared(of)).or(start).unwrap_or(ANY);
         match read.seen {
             true => self.events_of(value),
             false => value,

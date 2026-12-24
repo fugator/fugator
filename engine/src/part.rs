@@ -23,8 +23,6 @@ pub(crate) const MAPS: &str = "maps";
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (box `holes` of `20-expressions`).
 pub(crate) const HOLES: &str = "holes";
-/// `hold-when`, and `prev` with `:reset` (PREV-15, REWRITE-03).
-pub(crate) const REWRITES: &str = "rewrites";
 /// A device or an output for sound, light, messages or a picture, and what a program does with one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
 /// A source from a file, or a file that a program writes (`87-files`).
@@ -65,7 +63,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
         "camera" | "project" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
-        "hold-when" => REWRITES,
         "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
         | "Sunday" => CALENDAR,
         "output" | "ok?" | "ready?" | "age" | "osc" | "NoteOn" | "NoteOff" | "ControlChange"

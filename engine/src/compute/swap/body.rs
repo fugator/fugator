@@ -1,10 +1,11 @@
 //! The body of an island, of an operator or of a `for-each`, and where in it each form stands: the
 //! branches around it (SWAP-09, SWAP-21, SWAP-22) and the binding in whose expression it is (SWAP-08).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Side;
 use crate::module;
+use crate::read::is_of_a_hold;
 use crate::scope::{Binding, Role};
 
 /// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match`
@@ -107,6 +108,8 @@ struct Bound<'v> {
     at: HashMap<Spot<'v>, Vec<usize>>,
     /// How often each name is bound, and the first spot of that.
     by_name: HashMap<&'v str, (usize, Spot<'v>)>,
+    /// The names of the cells of `hold-when` by the outermost binding in whose expression each stands.
+    held: HashMap<Option<&'v str>, BTreeSet<&'v str>>,
 }
 
 /// What a body is walked with.
@@ -187,6 +190,9 @@ impl<'v> Walker<'v, '_> {
             for (names, _) in out.names.iter_mut().zip(holds).filter(|(_, holds)| *holds) {
                 names.at.entry(spot).or_default().push(number);
                 names.by_name.entry(name).or_insert((0, spot)).0 += 1;
+                if is_of_a_hold(name) {
+                    names.held.entry(spot.outer).or_default().insert(name);
+                }
             }
         }
         number
@@ -315,6 +321,15 @@ impl<'v> Body<'v> {
     /// The places of the forms that bind a name at this spot.
     pub(super) fn binders(&self, spot: Spot<'v>, of: Names) -> &[usize] {
         self.names(of).at.get(&spot).map_or(&[], Vec::as_slice)
+    }
+
+    /// The names of the cells of `hold-when` in the binding in which this spot stands and in that of its name:
+    /// each says how many others stand around it (REWRITE-03).
+    pub(super) fn held(&self, spot: Spot<'v>, of: Names) -> BTreeSet<&'v str> {
+        let held = &self.names(of).held;
+        let of = [spot.outer, Some(spot.name)];
+        let of = of.iter().filter_map(|binding| held.get(binding));
+        of.flatten().copied().collect()
     }
 
     /// The expression that the `let` at this node binds to this name.

@@ -33,6 +33,10 @@ const HOLDING: [&str; 9] = [
     "retain",
 ];
 
+/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding: no rule
+/// says which of them then finds its value again.
+const NESTED_HOLDS: &str = "NR-124";
+
 /// The forms with branches: these are also forms of their own where they are the whole value of a
 /// binding.
 const PARTING: [&str; 3] = ["if", "match", "xfade"];
@@ -481,8 +485,12 @@ impl<'v> Found<'v> {
         let [old, new] = &self.bodies;
         let here = old.places[place];
         let spot = here.spot(name);
-        let there = self.spot(spot, of)?;
-        let there = there.map_or(&[][..], |spot| new.binders(spot, of));
+        let found = self.spot(spot, of)?;
+        let there = found.map_or(&[][..], |spot| new.binders(spot, of));
+        let nests_the_same = |found| old.held(spot, of) == new.held(found, of);
+        if !there.is_empty() && !found.is_none_or(nests_the_same) {
+            return Err(NESTED_HOLDS);
+        }
         if let ([_], &[there]) = (old.binders(spot, of), there) {
             return Ok(Some(there));
         }

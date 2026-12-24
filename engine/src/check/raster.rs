@@ -143,15 +143,53 @@ impl Checker<'_, '_> {
     /// it calls it, the model finds no field in the place (RASTER-09), and where the `fn` does not fit, it says that
     /// of each field besides (REC-04).
     fn is_place_misread(&self, function: usize, fits: bool) -> bool {
-        let scoped = self.scoped;
-        let Role::Fn { params, .. } = &scoped.roles[function] else {
-            return false;
-        };
-        let is_a_path = |node: usize| self.tree.leaf(node).is_some_and(|text| text.contains('.'));
-        scoped.uses.iter().any(|of| {
-            params.first() == Some(&scoped.bindings[of.binding].name)
-                && (self.tree.headed_by(of.node).is_some() || !fits && is_a_path(of.node))
+        self.uses_of_the_place(function).any(|node| {
+            self.tree.headed_by(node).is_some() || !fits && self.has_a_field_behind(node)
         })
+    }
+
+    /// Stops where the `fn` in a `prev` that makes a raster says itself what its place is, and it is none. The model
+    /// reads that `fn` before it knows of a size that is wrong, and finds no field in what it takes the place for;
+    /// at a `fn` that no `prev` holds it does not (REC-04).
+    pub(super) fn places_that_are_none(&mut self) {
+        for role in &self.scoped.roles {
+            let &Role::Generate { delegate, .. } = role else {
+                continue;
+            };
+            let Role::Prev {
+                start: Some(start), ..
+            } = self.scoped.roles[delegate]
+            else {
+                continue;
+            };
+            let place = self.uses_of_the_place(start).next();
+            let is_one =
+                place.is_none_or(|k| matches!(self.types.name(self.typ(k)), Some(Name::Place(_))));
+            let has_a_field = |node| self.has_a_field_behind(node);
+            if !is_one
+                && self.uses_of_the_place(start).any(has_a_field)
+                && !self.uses_of_the_place(start).all(has_a_field)
+            {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
+    }
+
+    /// Where a `fn` names its first parameter.
+    fn uses_of_the_place(&self, function: usize) -> impl Iterator<Item = usize> {
+        let scoped = self.scoped;
+        let place = match &scoped.roles[function] {
+            Role::Fn { params, .. } => params.first(),
+            _ => None,
+        };
+        let uses = scoped.uses.iter();
+        let of_the_place = uses.filter(move |of| place == Some(&scoped.bindings[of.binding].name));
+        of_the_place.map(|of| of.node)
+    }
+
+    /// Whether the word at this node is a name with a point behind it.
+    fn has_a_field_behind(&self, node: usize) -> bool {
+        self.tree.leaf(node).is_some_and(|text| text.contains('.'))
     }
 
     /// Whether the delegate gives a texture or a volume that it makes itself: that has its own finding (GPU-29,

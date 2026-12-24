@@ -51,6 +51,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
+        // The model finds what no GPU body does also where a chain hands it to a form that the checker does not read,
+        // though it stands in that form then (DEFOP-31).
+        let mut brackets = scoped.handed_on.iter();
+        if brackets.any(|&node| inside[node] && self.tree.leaf(node).is_none()) {
+            self.unstated.get_or_insert(FAULT);
+        }
         // Where a name is bound stands no expression.
         for binding in &scoped.bindings {
             inside[binding.name] = false;
@@ -63,6 +69,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.values_there("E-GPU-04", STRING, &typed);
         self.values_there("E-GPU-17", ID, &typed);
         self.rasters_there();
+        self.places_that_are_none();
         self.lists_as_texels(following);
     }
 
@@ -354,7 +361,8 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The expressions whose value or whose elements this one gives on, as far as it stands in the same GPU body.
     fn gives_on(&self, id: usize) -> Vec<usize> {
         let scoped = self.scoped;
-        if let Some(of) = scoped.expression_of(self.tree, id) {
+        let bound = scoped.expression_of(self.tree, id);
+        if let Some(of) = bound.or_else(|| scoped.matched_by(self.tree, id)) {
             let holds = |node: usize, k: usize| (node..scoped.ends[node]).contains(&k);
             let mut bodies = self.places.bodies.iter();
             let is_beside = bodies.any(|body| holds(body.node, id) && holds(body.node, of));

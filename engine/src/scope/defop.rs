@@ -408,7 +408,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// has its findings; nothing in either is read.
     pub(super) fn definition(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
-            return self.broken(node, "E-FORM-04", &[], Context::default());
+            return match self.tree.head(node) {
+                Some("instance" | "derive") => {
+                    self.broken(node, "E-FORM-04", &[], Context::default());
+                }
+                _ => self.beside_the_top(node),
+            };
         }
         if let Some(lines) = self.wrong.remove(&node) {
             for line in lines {
@@ -455,6 +460,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         if defaults.iter().any(|&k| !self.is_a_literal(k)) {
             self.open(DEFAULTS);
         }
+    }
+
+    /// Whether it is a `defop` with an option that the model does not know (box `options`): it reads neither the
+    /// names of its parameters nor its body.
+    pub(super) fn has_an_option_nobody_knows(&self, form: usize) -> bool {
+        let is_untyped =
+            matches!(self.out.roles[form], Role::Defop(k) if !self.out.defops[k].is_typed);
+        // Not a method of an instance.
+        is_untyped && self.tree.parent(form).is_none()
     }
 
     fn is_a_literal(&self, node: usize) -> bool {

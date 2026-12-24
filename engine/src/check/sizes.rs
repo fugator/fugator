@@ -208,8 +208,9 @@ impl Checker<'_, '_> {
                         Some(of) => todo.push(of),
                         None => shown.is_unseen = true,
                     },
-                    Kind::FieldPath => shown.is_unseen = true,
-                    _ => shown.is_another |= !matches!(text, ":nearest" | ":reset"),
+                    Kind::Number | Kind::Bool | Kind::String => shown.is_another = true,
+                    Kind::Keyword => shown.is_another |= !matches!(text, ":nearest" | ":reset"),
+                    _ => shown.is_unseen = true,
                 }
                 continue;
             }

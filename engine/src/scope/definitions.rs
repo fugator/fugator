@@ -64,6 +64,17 @@ struct Definition {
     top: usize,
 }
 
+impl Definition {
+    /// Whether the model finds this definition where a value or a call has its name.
+    fn is_named(&self, name: &str) -> bool {
+        match self.sort {
+            Sort::Operator => true,
+            Sort::Record => module::without_a_prefix(name).starts_with(char::is_uppercase),
+            Sort::Enum | Sort::Interface => false,
+        }
+    }
+}
+
 /// A name of a type, a case or an interface, for the findings on it.
 struct TypeName<'a> {
     text: &'a str,
@@ -85,6 +96,12 @@ pub(super) struct Definitions<'a> {
     pub(super) interfaces: HashMap<&'a str, usize>,
     /// Every name that is like a hole.
     pub(super) holes: HashSet<&'a str>,
+    /// The names that a `defop` or a `defrecord` where the checker does not look gives a value or a call, and the
+    /// words that mean one (FIND-12).
+    unmet: HashSet<&'a str>,
+    pub(super) of_the_unmet: Vec<usize>,
+    /// Whether one of these names is `derive`, which then is no form (LET-11).
+    pub(super) names_derive: bool,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
     /// The patterns that are written like a definition. They are none.
@@ -145,7 +162,50 @@ impl<'t, 'a> Walk<'t, 'a> {
                 top: tops[top],
             });
         }
+        self.definitions.names_derive = self.has_the_name("derive");
         self.definitions.holes = self.names_like_holes(unmet);
+        self.definitions.unmet = self.names_of_the_unmet(unmet);
+    }
+
+    /// Whether a definition gives this name to a value or a call.
+    fn has_the_name(&self, name: &str) -> bool {
+        self.definitions.all.iter().any(|of| match of.sort {
+            Sort::Operator | Sort::Record => self.leaf(of.name) == Some(name),
+            Sort::Enum | Sort::Interface => {
+                of.node == of.top && self.is_well_written(of) && self.names_in(of).contains(&name)
+            }
+        })
+    }
+
+    /// The names of which the first `defop`, or where there is none the first `defrecord`, is one of these.
+    fn names_of_the_unmet(&self, unmet: &HashSet<usize>) -> HashSet<&'a str> {
+        let mut seen = HashSet::new();
+        let mut names = HashSet::new();
+        for sort in [Sort::Operator, Sort::Record] {
+            for of in self.definitions.all.iter().filter(|of| of.sort == sort) {
+                let name = self.leaf(of.name).expect("a name");
+                if seen.insert(name) && unmet.contains(&of.node) {
+                    names.insert(name);
+                }
+            }
+        }
+        names
+    }
+
+    /// Whether this name, which nothing in sight binds, is one of a definition where the checker does not look.
+    pub(super) fn is_of_the_unmet(&self, name: &str) -> bool {
+        self.definitions.unmet.contains(name)
+    }
+
+    /// Each use of a name is like a hole that somewhere means a definition where the checker does not look (FIND-12).
+    pub(super) fn holes_of_the_unmet(&mut self) {
+        let words = std::mem::take(&mut self.definitions.of_the_unmet);
+        let name_at = |node: usize| self.leaf(node).map(module::without_fields);
+        let names: HashSet<&str> = words.iter().filter_map(|&word| name_at(word)).collect();
+        let used = self.out.uses.iter().map(|used| used.node);
+        let used = used.filter(|&node| name_at(node).is_some_and(|name| names.contains(name)));
+        let used: Vec<usize> = used.collect();
+        self.out.holes.extend(used.into_iter().chain(words));
     }
 
     /// The names that are like holes: of a definition that is not written as one or does not stand on the
@@ -312,7 +372,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// them for the same reason: which type they name says nothing (FIND-10).
     pub(super) fn unmet_instances(&self) -> HashSet<usize> {
         let all = 0..self.tree.size();
-        all.filter(|&node| self.is_for_an_instance(node) && !self.is_met(node))
+        let is_met = |node: usize| {
+            // The head can be what a `let` binds (LET-11).
+            self.is_met(node) && !matches!(self.out.roles[node], Role::Apply(_))
+        };
+        all.filter(|&node| self.is_for_an_instance(node) && !is_met(node))
             .collect()
     }
 
@@ -330,21 +394,30 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// Whether a definition that does not stand on the top level defines the name of this path; then what it
     /// names is like a hole (FIND-12), and whether the model follows that where a value or a call names it: not
     /// for an enum, an interface or a record with a small letter, nor for a name with a prefix where the checker
-    /// does not look at the definition.
+    /// does not look at the first definition of it.
     pub(super) fn is_defined_beside_the_top(&self, path: &str) -> Option<bool> {
         let name = module::without_fields(path);
         let all = self.definitions.all.iter();
-        let beside = all.filter(|of| of.node != of.top && self.leaf(of.name) == Some(name));
-        let is_followed = |of: &Definition| {
-            let is_named = match of.sort {
-                Sort::Operator => true,
-                Sort::Record => module::without_a_prefix(name).starts_with(char::is_uppercase),
-                Sort::Enum | Sort::Interface => false,
-            };
-            is_named && (!module::is_prefixed(name) || self.is_met(of.node))
+        let mut of_the_name = all.filter(|of| self.leaf(of.name) == Some(name));
+        // One on the top level that stands before it defines the name.
+        of_the_name.clone().next().filter(|of| of.node != of.top)?;
+        let named = of_the_name.find(|of| of.node != of.top && of.is_named(name));
+        Some(named.is_some_and(|of| !module::is_prefixed(name) || self.is_met(of.node)))
+    }
+
+    /// The names with a prefix that a definition has where the checker does not look. The model reports one all the
+    /// same (MOD-24) once something names it, against FIND-02.
+    pub(super) fn prefixed_where_nobody_looks(&self) -> HashSet<&'a str> {
+        let all = self.definitions.all.iter();
+        let unmet = all.filter(|of| of.node != of.top && !self.is_met(of.node));
+        let names = unmet.filter_map(|of| self.leaf(of.name).map(|name| (of.node, name)));
+        let is_first = |node: usize, name: &str| {
+            let mut all = self.definitions.all.iter();
+            let first = all.find(|of| self.leaf(of.name) == Some(name) && of.is_named(name));
+            first.is_some_and(|of| of.node == node)
         };
-        let followed: Vec<bool> = beside.map(is_followed).collect();
-        (!followed.is_empty()).then(|| followed.contains(&true))
+        let named = names.filter(|&(node, name)| module::is_prefixed(name) && is_first(node, name));
+        named.map(|(_, name)| name).collect()
     }
 
     /// Whether the same names are like holes where these definitions are not met.

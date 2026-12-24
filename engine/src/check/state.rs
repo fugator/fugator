@@ -174,9 +174,10 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the
-    /// types are known.
+    /// types are known. What a trigger fires no `prev` stands over: a `fired?` asks only whether it did.
     fn reads_events(&self) -> bool {
-        let reads = &self.scoped.outside.reads;
-        reads.iter().any(|read| read.seen)
+        let is_asked = |node: usize| matches!(self.scoped.roles[node], Role::Fired(_));
+        let mut reads = self.scoped.outside.reads.iter();
+        reads.any(|read| read.seen && !is_asked(read.node))
     }
 }

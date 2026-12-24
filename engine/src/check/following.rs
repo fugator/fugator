@@ -22,6 +22,20 @@ pub(super) const FLOW: &str = "fn-flow";
 /// The reason to stop where following the values takes more than the engine spends on it.
 const FOLLOWED: &str = "a Seq that a function passes on";
 
+/// The forms whose parts say what they give.
+const THROUGH: [&str; 10] = [
+    "do",
+    "every-when",
+    "fn",
+    "for-each",
+    "if",
+    "let",
+    "match",
+    "or-else",
+    "reset-when",
+    "xfade",
+];
+
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
 const FORMS: [&str; 38] = [
@@ -476,7 +490,12 @@ impl<'c, 'a> Following<'c, 'a> {
             (Role::Apart(_), Some(head)) if FORMS.contains(&head) => {
                 self.elements_given(given, (node, way))
             }
-            (Role::Other | Role::Apart(_), _) => Shape::of(Is::UNHEARD),
+            (Role::Other | Role::Apart(_), head) => {
+                // Where nobody reads a form, such as at the head of a call, the model follows it all the same.
+                self.has_a_fault |=
+                    matches!(role, Role::Other) && head.is_some_and(|head| THROUGH.contains(&head));
+                Shape::of(Is::UNHEARD)
+            }
             // Another delegate gets elements of the collections beside it.
             _ => self.elements_given(given, (node, way)),
         }

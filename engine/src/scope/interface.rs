@@ -559,7 +559,11 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether this form is an instance or a `derive`, or would be one.
     pub(super) fn is_for_an_instance(&self, node: usize) -> bool {
-        matches!(self.tree.head(node), Some("instance" | "derive"))
+        match self.tree.head(node) {
+            Some("instance") => true,
+            Some("derive") => !self.definitions.names_derive,
+            _ => false,
+        }
     }
 
     /// A form that would be an instance or a `derive`, but is not written as one or does not stand on the

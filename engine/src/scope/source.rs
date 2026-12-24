@@ -69,6 +69,11 @@ impl<'a> Walk<'_, 'a> {
             _ => {
                 let device = DEVICES.iter().find(|&&(kind, _)| kind == head);
                 let port = device.map_or("", |of| of.1);
+                // Two that open one device (DEVICE-59).
+                let devices = &self.out.outside.sources.devices;
+                if devices.values().any(|&(other, _)| other == port) {
+                    self.unstated(part::DEVICES);
+                }
                 self.out.outside.outputs.push(Output {
                     events: true,
                     ..Output::new(Owner::Device, port)

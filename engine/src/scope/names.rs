@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
+use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
 use crate::part;
 use crate::read::Tree;
@@ -29,6 +29,18 @@ impl Scoped {
     pub(crate) fn expression_of(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
         let text = tree.leaf(node)?;
         self.let_by(node).filter(|_| leaf::kind(text) == Kind::Name)
+    }
+
+    /// The value that a `match` takes apart, where the leaf is a name alone that its pattern binds.
+    pub(crate) fn matched_by(&self, tree: &Tree<'_>, node: usize) -> Option<usize> {
+        let Role::Name(used) = self.roles[node] else {
+            return None;
+        };
+        let binding = &self.bindings[self.uses[used].binding];
+        let is_of_a_match = matches!(self.roles[binding.form], Role::Branch { .. })
+            && tree.parent(binding.form).and_then(|form| tree.head(form)) == Some("match");
+        let is_alone = tree.leaf(node).map(leaf::kind) == Some(Kind::Name);
+        (is_of_a_match && is_alone).then_some(binding.reads)
     }
 
     /// The expression that a `let` binds to the name at this leaf, or to that before the first point of the
@@ -78,6 +90,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
+            if self.is_of_the_unmet(name) {
+                self.definitions.of_the_unmet.push(node);
+            }
             return None;
         };
         let Meant {
@@ -144,7 +159,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => return,
         };
         if let Some(meant) = self.binding_of(name, false) {
-            self.out.under_unknown.push(meant.binding);
+            self.out.under_unknown.push(Unseen {
+                leaf,
+                binding: meant.binding,
+                is_in_a_definition: false,
+            });
         }
     }
 

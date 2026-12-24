@@ -575,6 +575,16 @@ impl Use {
     }
 }
 
+/// A name in a form where the checker does not look.
+#[derive(Debug)]
+pub(crate) struct Unseen {
+    pub(crate) leaf: usize,
+    /// What it means.
+    pub(crate) binding: usize,
+    /// Whether the form defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42).
+    pub(crate) is_in_a_definition: bool,
+}
+
 /// A program of which the engine lacks no part, with its names resolved.
 #[derive(Debug)]
 pub(crate) struct Scoped {
@@ -597,8 +607,8 @@ pub(crate) struct Scoped {
     pub(crate) unstated: Option<&'static str>,
     /// The box or the question the model stops at where the program has no error (FIND-01).
     pub(crate) open: Option<&'static str>,
-    /// The bindings that a name means in a form where the checker does not look (FIND-04, FIND-14).
-    pub(crate) under_unknown: Vec<usize>,
+    /// The names in the forms where the checker does not look (FIND-04, FIND-14).
+    pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -606,6 +616,9 @@ pub(crate) struct Scoped {
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
     /// output, of a port or of a case in a pattern is none.
     holes: HashSet<usize>,
+    /// Each form that stands for another tree: `hold-when`, and `prev` with `:reset`. As long as there is one,
+    /// nothing else here says anything ([`Tree::rewritten`]).
+    pub(crate) rewrites: HashSet<usize>,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -627,6 +640,8 @@ pub(crate) struct Scoped {
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
     pub(crate) unread_signs: Vec<Op>,
+    /// What a chain hands to a form where the checker does not look, in reading order (DEFOP-31).
+    pub(crate) handed_on: Vec<usize>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
     /// What each form names that would be an instance or a `derive` but is none (FIND-15).
@@ -976,6 +991,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 {
                     self.open(part::LIBRARY);
                 }
+                if is_top && head == "derive" {
+                    // The model takes it for no expression of `main`, though the name means what is defined (LET-11).
+                    self.unstated(part::FAULT);
+                }
                 return self.meant(node, meaning, children, context);
             }
             // Such a head is no name, also where an island elsewhere is called that.
@@ -1007,6 +1026,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
+            "hold-when" => self.hold_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
             "reset-when" | "every-when" => self.renewing_form(node, head, children, context),
             "every" => self.every_form(node, children, context),
@@ -1128,6 +1148,10 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
         walk = Walk::new(tree, modules, size, &ends);
         walk.through(&unmet);
     }
+    walk.rewrites_beside_expressions();
+    if !walk.out.rewrites.is_empty() {
+        return walk.out;
+    }
     walk.after()
 }
 
@@ -1153,6 +1177,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 functions: Vec::new(),
                 defined: Vec::new(),
                 holes: HashSet::new(),
+                rewrites: HashSet::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),
@@ -1162,6 +1187,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 variables: Vec::new(),
                 interfaces: Vec::new(),
                 unread_signs: Vec::new(),
+                handed_on: Vec::new(),
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
                 sites: Ok(HashMap::new()),
@@ -1214,6 +1240,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What only the whole program shows.
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
+        self.holes_of_the_unmet();
         self.names_of_definitions();
         self.types_of_texels();
         self.circles();
@@ -1229,6 +1256,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stored();
         self.of_modules();
         self.effects();
+        self.out.handed_on = self.handed_on();
         let mut out = self.out;
         calls::add(tree, &mut out);
         time::add(tree, &mut out);

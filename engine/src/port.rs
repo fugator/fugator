@@ -682,17 +682,20 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        // The place of a texel holds in its delegate alone, and no port carries it.
+        let is_a_place = matches!(start.data, Data::TexelPlace(_));
         let takes = |element: &Declared| {
             let mut lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
-            lanes.all(|lane| {
-                let value = start.value(lane);
-                element.is_type_of(&value, &scoped.types)
-                    && match of.owner {
-                        Owner::Main => element.is_plain(),
-                        Owner::Island(_) => carried::is_carried(&value),
-                        Owner::Show | Owner::Device => true,
-                    }
-            })
+            !is_a_place
+                && lanes.all(|lane| {
+                    let value = start.value(lane);
+                    element.is_type_of(&value, &scoped.types)
+                        && match of.owner {
+                            Owner::Main => element.is_plain(),
+                            Owner::Island(_) => carried::is_carried(&value),
+                            Owner::Show | Owner::Device => true,
+                        }
+                })
         };
         match &self.elements[output] {
             Some(element) if takes(element) => Ok(()),

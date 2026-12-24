@@ -22,10 +22,7 @@ use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
-
-/// How often the checker looks for the types of the outputs of `main`: one of them can have the type
-/// of what `main` reads from another.
-const ROUNDS: usize = 4;
+use crate::source::Control;
 
 /// The question of the model whether a value that a reader reads of a Control has the type of its
 /// `:default` for the checker.
@@ -47,6 +44,8 @@ pub(super) struct Known {
     pub(super) floats: Option<Vec<bool>>,
     /// The type of each output, where there is one.
     pub(super) outputs: Vec<Option<Declared>>,
+    /// The outputs that each reader reads with the type of its own start value.
+    pub(super) as_the_start: HashSet<usize>,
 }
 
 /// A program without the numbers in its Controls, as the checker of the model sees it first.
@@ -82,7 +81,7 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
     let First {
         checked: mut first,
         counts: first_counts,
-        mut outputs,
+        outputs,
     } = first(tree, scoped);
     sources::add_findings(tree, modules, scoped, &mut first);
     let is_determined = |checked: &Checked| {
@@ -93,52 +92,53 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         let mut read = scoped.outside.reads.iter().filter_map(|read| read.output);
         read.any(|k| of(scoped.outside.outputs[k].owner))
     };
+    // A `:default` fixes the type of what a reader of a Control reads, else the start value of the reader.
+    let controls = scoped.outside.sources.controls.iter();
+    let (fixed, free): (Vec<&Control>, Vec<&Control>) =
+        controls.partition(|of| of.default.is_some());
+    let as_the_start: HashSet<usize> = free.iter().map(|control| control.output).collect();
     if is_determined(&first) && read(&|owner| owner == Owner::Show) {
-        // Only a `:default` fixes the type of what a reader of a Control reads.
-        let mut known = Known {
-            outputs: vec![None; outputs.len()],
-            ..Known::default()
+        let known = Known {
+            as_the_start: as_the_start.clone(),
+            ..only(&outputs, fixed.iter().map(|control| control.output))
         };
-        for control in scoped
-            .outside
-            .sources
-            .controls
-            .iter()
-            .filter(|of| of.default.is_some())
-        {
-            known.outputs[control.output] = outputs[control.output].clone();
-        }
-        let mut checker = Checker::typed(tree, scoped, Some(&known));
-        checker.finish();
-        let second = checker.what_counts();
-        // An own sign is meant that no node of the tree names.
-        if !checker.own_calls.is_empty()
-            || second.open.is_some()
-            || second.found != first_counts.found
-            || second.literals != first_counts.literals
-        {
+        if changes_with(tree, scoped, &known, &first_counts) {
             first.open = Some(TYPE_OF_A_CONTROL);
+        }
+    }
+    let is_untyped = |output: usize| {
+        let of = &scoped.outside.outputs[output];
+        of.owner == Owner::Main || of.owner == Owner::Show && of.events
+    };
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    if is_determined(&first) && reads.any(is_untyped) {
+        let known = only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)));
+        if changes_with(tree, scoped, &known, &first_counts) {
+            first.open = Some(TYPE_AT_A_PORT);
         }
     }
     let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
     if !is_determined(&first) || !reads_more {
         return first;
     }
-    let mut known = Known {
-        floats: Some(first_counts.floats),
-        outputs: vec![None; outputs.len()],
-    };
-    for _ in 0..ROUNDS {
-        if known.outputs == outputs {
-            break;
-        }
-        known.outputs = outputs;
-        outputs = Checker::typed(tree, scoped, Some(&known)).types_of_outputs();
+    // An output of `main` has the type that the first view gives it: one of what `main` reads from another has none,
+    // and then nobody knows whether what stands beside a reader of it has the type of what it reads.
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    if reads.any(|k| scoped.outside.outputs[k].owner == Owner::Main && outputs[k].is_none()) {
+        first.open = Some(TYPE_AT_A_PORT);
+        return first;
     }
+    let known = Known {
+        floats: Some(first_counts.floats),
+        outputs,
+        as_the_start,
+    };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     if !checker.found.is_empty() || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
+    // A Control whose first reader starts with what it reads of another has its type only now.
+    let outputs = checker.types_of_outputs();
     let second = checker.checked(&outputs);
     Checked {
         findings: first.findings,
@@ -149,6 +149,30 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         },
         ..second
     }
+}
+
+/// The types of these outputs alone.
+fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known {
+    let mut known = Known {
+        outputs: vec![None; outputs.len()],
+        ..Known::default()
+    };
+    for output in of {
+        known.outputs[output].clone_from(&outputs[output]);
+    }
+    known
+}
+
+/// Whether the checker says something else than these once it knows what the readers of some outputs read.
+fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> bool {
+    let mut checker = Checker::typed(tree, scoped, Some(known));
+    checker.finish();
+    let second = checker.what_counts();
+    // An own sign is meant that no node of the tree names.
+    !checker.own_calls.is_empty()
+        || second.open.is_some()
+        || second.found != first.found
+        || second.literals != first.literals
 }
 
 /// Whether an operator reads or saves a `Stored`.

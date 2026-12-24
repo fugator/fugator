@@ -9,7 +9,7 @@
 //! stand ([`PURITY`]). The findings of such a program hold: an error in it is still an error. The engine lacks a
 //! declaration as a target and what an `output` shows, whose type its target says ([`OUTPUTS`]).
 
-use super::{Context, Given, Role, Step, Walk, declared_name};
+use super::{Context, Given, Role, Step, Walk, declared_name, unknown};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, head_of};
 use crate::leaf::{self, Kind};
@@ -210,21 +210,19 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether each declaration of this name is a Control or a Trigger, which take no message (PORT-33). What the
-    /// engine does not know of one, nobody knows.
+    /// Whether the declaration of this name is a Control, a Trigger or a `Stored`, which take no message (PORT-33),
+    /// whatever stands in it. Of two of one name (MOD-15) the first counts.
     fn takes_no_message(&self, name: &str) -> bool {
-        let controls = &self.out.outside.sources.controls;
-        let is_one = |top: usize, head: &str| match head {
-            "Control" => controls.iter().any(|of| of.node == top && of.known),
-            "Trigger" => self.tree.children(top).len() == 2,
-            _ => false,
-        };
-        let of_the_name = self.tree.tops().iter().filter_map(|&top| {
-            let (head, of) = declared_name(self.tree, top)?;
-            (of == name).then(|| is_one(top, head))
+        let mut tops = self.tree.tops().iter().copied();
+        let first = tops.find(|&top| {
+            let of = declared_name(self.tree, top).map(|(_, of)| of);
+            of == Some(name) && unknown::declares(self.tree, top)
         });
-        let mut of_the_name = of_the_name.peekable();
-        of_the_name.peek().is_some() && of_the_name.all(|is_one| is_one)
+        first.is_some_and(|top| {
+            let behind = self.tree.children(top).get(2..);
+            matches!(self.tree.head(top), Some("Control" | "Trigger" | "Stored"))
+                && behind.is_some_and(|behind| self.tree.pairs(behind).is_some())
+        })
     }
 
     /// What only the whole program shows: an effect or a `when` where no effect may stand (EFFECT-21),

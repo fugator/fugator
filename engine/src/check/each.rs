@@ -241,7 +241,8 @@ impl Checker<'_, '_> {
             }
             // The state hangs on the index of the element (COLL-57).
             let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
-            if key.is_none()
+            if !is_unsure
+                && key.is_none()
                 && fixed.contains(&None)
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))

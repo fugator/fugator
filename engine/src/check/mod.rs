@@ -1156,8 +1156,23 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         // What a name stands for that is used where nothing is checked, or that is a hole there, and what
         // stands where nothing is expected (FIND-04, FIND-13, FIND-14).
-        let unseen = self.scoped.under_unknown.iter().chain(&self.unseen);
+        let under = &self.scoped.under_unknown;
+        let unseen = under.iter().map(|of| &of.binding).chain(&self.unseen);
         let mut free: Vec<Type> = unseen.map(|&k| self.own[k].unwrap_or(ANY)).collect();
+        // The model says at what a chain hands to such a form that nothing fixes its type, and at what stands in a
+        // definition beside the top level (DEFOP-31, FIND-09, FIND-14).
+        for (unseen, &of) in under.iter().zip(&free) {
+            let is_handed_on = || self.scoped.handed_on.binary_search(&unseen.leaf).is_ok();
+            if (unseen.is_in_a_definition || is_handed_on())
+                && self
+                    .types
+                    .open(of)
+                    .into_iter()
+                    .any(|v| self.is_wrong_alone(v))
+            {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
         free.extend(self.unplaced.iter().filter_map(|&k| self.of[k]));
         self.either_number(&free);
         self.give_up(&free);
@@ -1190,6 +1205,16 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.types.is_large() {
             self.unstated.get_or_insert(LARGE_TYPES);
         }
+    }
+
+    /// Whether something is wrong with this variable where nothing else fixes it (TYPE-13, NUM-19).
+    fn is_wrong_alone(&self, variable: u32) -> bool {
+        let of = self.types.now(Type::Var(variable));
+        self.types.is_plain(of)
+            || self.literals.iter().any(|&(id, literal)| {
+                let text = self.tree.leaf(id).expect("a literal is a leaf");
+                self.types.now(literal) == of && text.parse::<i32>().is_err()
+            })
     }
 
     /// The cells whose start value names something from outside.
@@ -1292,7 +1317,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet_all(&mut self) {
         self.unmet = Unmet::default();
         for k in 0..self.names.len() {
-            if self.met[self.names[k]] != Some(true) || self.is_open_at_a_hole(self.names[k]) {
+            if self.met[self.names[k]] != Some(true) || self.has_an_open_use(self.names[k]) {
                 self.unmet.open.insert(k);
                 self.unmet.changed.push(k);
             }
@@ -1320,19 +1345,20 @@ impl<'t, 'a> Checker<'t, 'a> {
             let Some(next) = next.or_else(|| self.unmet.open.pop_first()) else {
                 return;
             };
-            let found = self.found.len();
-            self.meet(self.names[next]);
+            let (found, name) = (self.found.len(), self.names[next]);
+            let has_met = self.met[name].is_some() && !self.has_an_open_use(name);
+            self.meet(name);
             self.run_waiting();
-            if self.met[self.names[next]].is_some() && self.found.len() > found {
+            if has_met && self.found.len() > found {
                 self.unstated.get_or_insert(FAULT);
             }
         }
     }
 
-    /// Whether a use of a name that has met it is still open, though the type of the name is a hole by now: in a
-    /// GPU body the two are not one type, and after a finding nothing else fixes the use (TYPE-20).
-    fn is_open_at_a_hole(&mut self, binding: usize) -> bool {
-        self.own[binding].is_some_and(|own| self.types.is_any(own))
+    /// Whether a use of a name that has met it is still open, though the type of the name is known by now: in a GPU
+    /// body the two are not one type (GPU-79), and nothing else fixes the use (TYPE-20).
+    fn has_an_open_use(&mut self, binding: usize) -> bool {
+        self.own[binding].is_some_and(|own| !self.types.has_open(own))
             && (self.wanted[binding].clone().unwrap_or_default())
                 .into_iter()
                 .any(|(of, _)| self.types.has_open(of))

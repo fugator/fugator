@@ -226,7 +226,8 @@ The program goes through these steps, and the first reason that comes up counts:
    of Unicode 14.0. Every other leaf the engine tells apart by a table of its own, made from the
    newest Unicode (READ-13, READ-15, READ-22).
 5. The walk over the program (`src/scope/`) stops at the first node in the order of the text whose part
-   the engine lacks.
+   the engine lacks. A `hold-when` and a `prev` with `:reset` it writes out as the forms they stand for
+   (REWRITE-02, REWRITE-03, PREV-15), and walks again over what comes of it.
 6. The checker gives the findings. Beside a form that is written wrong it goes on (FIND-02), and what
    comes out of one is a hole, as what nobody knows is one: a bracket without a name at its head, a
    field path with no name before its first point, a `_` where an expression stands, and a name that
@@ -241,7 +242,7 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `draw`, `camera`, `sequence`, `anim`, `device`, `file`, `maps`, `rewrites` and `time of day` say
+`library`, `draw`, `camera`, `sequence`, `anim`, `device`, `file`, `maps` and `time of day` say
 themselves which one it is. The others are:
 
 - `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
@@ -261,8 +262,8 @@ themselves which one it is. The others are:
   whatever the type of the part is;
 - `type at a port` (#388): what a reader reads of a Control and of an output of `main` has no type for the
   checker of the model (NR-137, NR-135). The engine types such a program a second time with the types these
-  values have, and stops where that finds more, and where a value comes to a reader that expects another
-  type;
+  values have, and stops where that finds more, where a value comes to a reader that expects another
+  type, and where `main` reads an output of its own to which it sends what it reads there;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
@@ -321,6 +322,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
 | `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25) |
+| `rewrites that write too much` | what `prev … :reset` and `hold-when` stand for has 1 048 576 nodes more than the text, as a start value stands twice behind `:reset`, and doubles with each one in the start value of another |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
@@ -344,7 +346,8 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
                       a device beside them, and run_each, which gives every tick as soon as it is
                       computed
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
-                      line and place, and the counters of its size and depth (ADR-0053 sentence 5)
+                      line and place, and the counters of its size and depth (ADR-0053 sentence 5);
+                      src/read/rewrite.rs writes out what a rewrite stands for
 src/leaf.rs           what a leaf is, by its text
 src/unicode/          which characters are digits: the table, what makes it, and the licence of
                       Unicode for it
@@ -414,6 +417,7 @@ which matches the head or the role of a node and calls into the file of its part
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |
 | `prev` | `state.rs` | `state.rs` | `state.rs` |
+| `hold-when`, `prev` with `:reset` | `state.rs`, and then `read/rewrite.rs` | | |
 | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | `renew.rs` | `state.rs` | `renew.rs` |
 | `fn` and the calls of its value | `function.rs` | `function.rs` | `function.rs` |
 | `defop`, its calls and those of a method | `defop.rs` | `function.rs` | `defop.rs` |

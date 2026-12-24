@@ -22,6 +22,9 @@ fn ticks(text: &str) -> Vec<Tick> {
 /// island and of an operator of another module. In one of them a source comes in, too.
 const WITH_STATE: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1) n (+ (prev n 0 :reset (= (mod t 4) 0)) t)] n)",
+    "(let [t (+ (prev t 0) 1) a (hold-when (= (mod t 3) 1) t :init 0)]\n\
+     \x20 (+ a (* 100 (hold-when (= (mod t 5) 2) (hold-when (= (mod t 2) 0) t :init 7) :init 9))))",
     "(let [a (+ (prev a 0) 1) b (+ (prev b 5) a)] (* a b))",
     "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
      (let [a (zaehler 1) b (zaehler 10)] (+ a b))",

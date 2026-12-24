@@ -355,6 +355,8 @@ pub(crate) struct Modules {
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
     pub(crate) unstated: Option<&'static str>,
+    /// The names of the cells of its `hold-when` ([`read::names_of_cells`]).
+    pub(crate) names_of_cells: String,
 }
 
 impl Modules {
@@ -499,7 +501,10 @@ pub(crate) fn read(text: &str, tree: &Tree<'_>, values: usize) -> Result<Written
     let mut out = Written {
         tops: Vec::new(),
         words: Words::default(),
-        modules: Modules::default(),
+        modules: Modules {
+            names_of_cells: read::names_of_cells(text),
+            ..Modules::default()
+        },
     };
     // The islands and declarations of the program.
     let unique = program.iter().flat_map(|m| &m.carried);
@@ -1285,11 +1290,13 @@ impl<'a> Within<'_, '_, 'a> {
             own: Rc::default(),
             stays: false,
         }];
-        // To the model a call in the vector of a Control or of a `Stored` is an entry, whose name is its own.
+        // To the model a bracket in the vector of a Control or of a `Stored` is an entry, whose name is its own.
         if is_a_declaration(tree, form) && !self.view.has_entries(form) {
             let entries = self.view.entries(tree.children(form)).into_iter();
-            let mut heads = entries.filter_map(|entry| tree.head(entry));
-            if heads.any(|head| self.meaning(without_fields(head)) != (head.into(), None)) {
+            let names = entries.filter_map(|entry| tree.children(entry).first().copied());
+            let mut words =
+                names.flat_map(|name| (name..tree.end(name)).filter_map(|k| tree.leaf(k)));
+            if words.any(|word| self.meaning(without_fields(word)) != (word.into(), None)) {
                 out.has_a_fault = true;
             }
         }
@@ -1418,8 +1425,12 @@ impl<'a> Within<'_, '_, 'a> {
         if word != first {
             out.written.insert(node, format!("{word}{rest}"));
         }
+        let is_sought = match why {
+            Some(why) => why == Why::Hidden,
+            None => self.sight.unsure && !self.is_taken(first, None),
+        };
+        out.has_a_fault |= is_sought && self.is_behind_an_island(first);
         if let Some(why) = why {
-            out.has_a_fault |= why == Why::Hidden && self.is_behind_an_island(first);
             let mark = Unseen {
                 why,
                 prefixed: is_prefixed(first),
@@ -1430,13 +1441,15 @@ impl<'a> Within<'_, '_, 'a> {
     }
 
     /// Whether the first other module that has the name defines it, and an island of that name before it. The model
-    /// takes the word for the island, and does not find that the module sees no definition (MOD-23).
+    /// takes the word for the island, and does not find that the module sees no definition (MOD-23). Behind a prefix
+    /// that the module does not know, its own name counts like that of another.
     fn is_behind_an_island(&self, word: &str) -> bool {
         let name = without_a_prefix(word);
         let mut others = self.program.iter();
         let first = others.find_map(|u| {
             let of = u.carried.iter().find(|of| of.name == name);
-            Some((u, of.filter(|_| u.index != self.module.index)?))
+            let is_another = u.index != self.module.index || is_prefixed(word);
+            Some((u, of.filter(|_| is_another)?))
         });
         first.is_some_and(|(u, of)| {
             let mut islands = u.carried.iter().filter(|of| of.sort == Sort::Island);
