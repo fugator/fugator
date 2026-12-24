@@ -59,6 +59,7 @@ impl Written {
                 self.variable = true;
             }
             Declared::List(_)
+            | Declared::Option(_)
             | Declared::Raster(..)
             | Declared::Geometry(..)
             | Declared::Events(_)
@@ -150,6 +151,7 @@ impl Checker<'_, '_> {
             }
             Name::List => "List",
             Name::Pool => "Pool",
+            Name::Option => "Option",
             Name::Retained => "Retained",
             Name::Geometry(of) => of.name(),
             Name::Raster(of) => {

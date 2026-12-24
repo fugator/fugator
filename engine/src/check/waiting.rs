@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Type, Types};
+use super::types::{Name, Type, Types};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -136,6 +136,10 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
         on_the_gpu: bool,
+    },
+    /// The same of what an `Option` in the pool holds, once that is known.
+    FixedSizeOfTheHeld {
+        of: Type,
     },
     /// The function of the library in this call mixes the value (RAND-05).
     Mixed {
@@ -285,6 +289,7 @@ impl Later<'_> {
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
+                | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
                 | Later::Shown { .. }
                 | Later::PartOfAnId { .. }
@@ -331,8 +336,8 @@ impl<'a> Checker<'_, 'a> {
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
             | Later::Result { out: of, .. }
-            | Later::Key { of, .. }
             | Later::FixedSize { of, .. }
+            | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
             | Later::Shown { of, .. }
             | Later::PartOfAnId { of, .. }
@@ -345,6 +350,13 @@ impl<'a> Checker<'_, 'a> {
             | Later::Stroke { element: of, .. }
             | Later::Target { got: of, .. }
             | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
+            Later::Key { of, .. } => match self.types.name(*of) {
+                Some(Name::Option) => {
+                    let held = self.types.args(*of)[0];
+                    root(&mut self.types, held)
+                }
+                _ => root(&mut self.types, *of),
+            },
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }
@@ -550,6 +562,7 @@ impl<'a> Checker<'_, 'a> {
                 last,
             } => self.each(first, inner, element, out, node, last),
             Later::Key { of, node } => self.key(of, node),
+            Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
             Later::FixedSize {
                 of,
                 node,

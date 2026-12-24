@@ -13,6 +13,7 @@
 //! - [`defop`]: the signature of a `defop`, its body and its calls (`52-defop`);
 //! - [`each`]: `for-each` (`48-for-each`);
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
+//! - [`generic`]: `Some`, `None`, `or-else` and `flatten` (`73-library`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
 //! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
 //! - [`library`]: the calls of the library with named arguments, `pi` and `tau` (`78-math`);
@@ -54,6 +55,7 @@ mod eager;
 mod effect;
 mod events;
 mod function;
+mod generic;
 mod gpu;
 mod identity;
 mod interface;
@@ -91,7 +93,7 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::{Noise, Vector};
+use crate::library::{Generic, Noise, Vector};
 use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -477,6 +479,8 @@ pub(crate) enum Role {
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
+    /// A call of one of these names of the library, which take values of any type.
+    Generic { of: Generic, args: Vec<usize> },
 }
 
 /// What a call gives that does not fit.
@@ -496,6 +500,8 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
+    /// A list, and nobody knows of what.
+    List,
     /// A camera (CAM-04).
     Camera,
     /// A picture in colour (MATH-49).
@@ -566,6 +572,10 @@ impl Role {
                 | Role::Operation { .. }
                 | Role::Pool { .. }
                 | Role::ForEach { .. }
+                | Role::Generic {
+                    of: Generic::Flatten,
+                    ..
+                }
                 | Role::Geometry { .. }
                 | Role::FitCurve { .. }
                 | Role::Draw(_)
@@ -716,8 +726,10 @@ pub(crate) struct Scoped {
     pub(crate) resizes: HashMap<usize, usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order.
+    /// The records and enums, in reading order, and behind them `Option`.
     pub(crate) types: Vec<Defined>,
+    /// Which of them `Option` is.
+    pub(crate) option: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -1115,6 +1127,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.children(node, &parts, context);
                 self.out.roles[node] = Role::Vector { of, parts };
             }
+            _ if let Some(of) = Generic::of(head) => {
+                self.generic(node, of, &children[1..], context)
+            }
             "send" | "emit" | "nothing" | "when" | "output" => {
                 self.effect(node, head, children, context);
             }
@@ -1191,6 +1206,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         match self.definitions.meanings.get(name) {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
+            // REC-16 for the cases of the library, too.
+            None if Generic::of(name).is_some_and(|of| of.case().is_some()) => {
+                self.out.roles[node] = Role::BareBuilder;
+                self.out.order.push(node);
+            }
             // What a name means that nothing binds, the language or the part of its name says.
             None => self.given_name(node, name),
         }
@@ -1279,6 +1299,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
+                option: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
