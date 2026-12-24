@@ -242,10 +242,15 @@ def faulty(parts, program):
 
 
 def computing_for(places, facts):
-    """These places, the bodies they reach (52-defop) and each instance with a method that is named there, again for those."""
+    """These places, the bodies they reach (52-defop) and each instance of an interface of which a method is named there,
+    also one that is not written as such, again for those."""
     places = reached(places, facts)
     named = {u.name for u in facts.uses if any(lies_in(u.path, p) for p in places)}
-    more = [i.path for i in definitions(facts.top, 'instance') if i.path not in places and any(is_call(m) and m.items[0].text in named for m in i.items[3:])]
+
+    def of_named(form):
+        return any(is_call(m) and m.items[0].text in named for m in form.items[3:])
+    asked = [i.items[1].text for i in definitions(facts.top, 'definterface') if of_named(i)]
+    more = [i.path for i in definitions(facts.top, 'instance') if i.path not in places and (of_named(i) or i.items[1].text in asked)]
     return computing_for(places + more, facts) if more else places
 
 
@@ -514,10 +519,11 @@ def script_line(n, line, words, before):
         port, _, rest = rest.strip().partition(' ')
         head = island_head(tree) if kind == 'island' else None
         inputs = entries(head, ':in') if head is not None else None    # an island not written so has E-FORM-03 (FORM-01)
-        outputs = DEVICES[tree.items[0].text].delivers(tree) if kind == 'device' else {}
+        known = kind == 'device' and read_parts(tree, 1) is not None    # one not written so stops the model at the box library
+        outputs = DEVICES[tree.items[0].text].delivers(tree) if known else {}
         if kind == 'device' and DEVICES[tree.items[0].text].content is not None:
             return content_line(k, n, word, tree, (port + ' ' + rest).strip(), wrong)
-        names = [':gone', ':back', *outputs] if kind == 'device' else None if inputs is None else [e.name.text for e in inputs]
+        names = [':gone', ':back', *outputs] if known else None if inputs is None else [e.name.text for e in inputs]
         if names is not None and port not in names:
             raise ValueError(f'Zeile {n}: {word} hat keinen ' + ('Ausgang ' if kind == 'device' else 'Eingang ') + port)
         if port in (':gone', ':back') or port in outputs and text_of(outputs[port].type) == '(Events Unit)':
