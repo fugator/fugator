@@ -105,16 +105,19 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// The model stops where one of these operators stands at several places, one of them in a branch.
+    /// The model stops where one of these operators stands at several places, one of them in a branch or in a step of
+    /// a `sequence`.
     pub(super) fn stateful_in_branches(&mut self) {
         let calls = self.sites.iter().filter_map(|site| {
             let of = self.out.roles[site.node].stateful()?;
-            Some((of, site.rests))
+            Some((of, site.is_in_a_branch))
         });
         let mut calls: Vec<(Stateful, bool)> = calls.collect();
         calls.sort_unstable_by_key(|&(of, _)| of as usize);
         let mut alike = calls.chunk_by(|a, b| a.0 == b.0);
-        if alike.any(|calls| calls.len() > 1 && calls.iter().any(|&(_, rests)| rests)) {
+        if alike
+            .any(|calls| calls.len() > 1 && calls.iter().any(|&(_, is_in_a_branch)| is_in_a_branch))
+        {
             self.open(INSTANCES);
         }
     }

@@ -692,6 +692,31 @@ fn comments_and_lines_go_with_their_node() {
     holds(DESK, table);
 }
 
+/// The name of a step is none of a node, also where one has the same (STEP-33).
+#[test]
+fn the_name_of_a_step_stays() {
+    let steps = "\
+(let [x 2]
+  (sequence
+    (wait (float x) :step x) ; warten
+    (wait-for (= x 3) :timeout 1.0 :step y)
+    (stay (send x -> p) :until (> x 4) :step x)
+    (stay (send 1 -> p))))
+";
+    let table = vec![case(
+        "a node gets another name",
+        &[
+            ("[x 2]", "[zwei 2]"),
+            ("(float x)", "(float zwei)"),
+            ("(= x 3)", "(= zwei 3)"),
+            ("(send x", "(send zwei"),
+            ("(> x 4)", "(> zwei 4)"),
+        ],
+        vec![named("[«x» 2]", "zwei")],
+    )];
+    holds(steps, table);
+}
+
 /// A program with a chain and with effects.
 const WALL: &str = "\
 (let [bild (|> (noise 3) (blur 2.0) (sharpen 0.5))

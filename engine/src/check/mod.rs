@@ -55,6 +55,7 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod sequence;
 mod signs;
 mod sizes;
 mod sources;
@@ -81,6 +82,7 @@ use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Stat
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
+use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
@@ -121,6 +123,8 @@ pub(crate) struct Checked {
     pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
+    /// The steps of its sequences behind which nothing comes (STEP-20).
+    pub(crate) never_ending: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
 }
@@ -139,6 +143,8 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20).
+    pub(crate) valued: HashSet<usize>,
     /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
     /// the type of the values that it mixes (IFACE-28), as in `fixed`.
     pub(crate) mixed: HashMap<usize, Declared>,
@@ -187,6 +193,8 @@ enum Step {
     End(usize),
     /// The collections of a `for-each` have their types.
     Elements(usize),
+    /// What is to do in a `sequence`.
+    InSequence(InSequence),
     /// The size of a `generate` has its type: this expression.
     Sized(usize, usize),
 }
@@ -281,6 +289,8 @@ struct Checker<'t, 'a> {
     shared: HashMap<usize, (Type, bool)>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
+    /// The sequences around, and what their waiting steps give so far.
+    sequences: Sequences,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -385,6 +395,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             begun: HashMap::new(),
             shared: HashMap::new(),
             cases: HashMap::new(),
+            sequences: Sequences::default(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -446,6 +457,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn at_last(&mut self) {
         self.find_places();
         self.two_types();
+        self.of_sequences();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -553,6 +565,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
+                Step::InSequence(task) => self.in_sequence(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
         }
@@ -609,6 +622,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
+            Role::Sequence(steps) => self.enter_sequence(id, steps),
             Role::Generate { size, delegate } => {
                 self.then(id, &[*delegate]);
                 self.steps.push(Step::Sized(id, *size));
@@ -711,6 +725,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
+            Role::Waits(waiting) => waiting.expressions().collect(),
+            Role::Repeat { .. } | Role::Together(_) => self.args(id).to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
             Role::Geometry { list, .. } => vec![*list],
@@ -826,6 +842,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
+            Role::Sequence(_) => self.leave_sequence(id),
+            role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
+                self.step_elsewhere(&self.parts(id, role))
+            }
             Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
