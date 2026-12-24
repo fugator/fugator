@@ -598,6 +598,7 @@ const OTHER_DEFOPS: &str = "(defenum K (Ka) (Kb) (Kc)) (defrecord P (pos Vec2) (
 (defop len [(v Vec2)] -> Float (+ (* v.x v.x) (* v.y v.y)))
 (defop kind [(e K)] -> Float (match e ((Ka) 0.5) ((Kb) 1.5) ((Kc) -2.0)))
 (defop moved [(p P) (d Float)] -> P (with p :pos (vec2 (+ p.pos.x d) p.pos.y)))
+(defop only [(c Color) (x Float)] -> Color c)
 ";
 
 /// Rasters of numbers and of those types, as in [`RASTERS`].
@@ -723,6 +724,9 @@ const READING_OTHERS: &[&str] = &[
     "(sample (if (< p.px.x 1) c s.c) (vec3 p.uvw.x 0.4 p.uvw.y))",
     "(fold (texel c p.px) (range 3) (fn [a k] (+ (* 0.6 a) (sample s.c (* p.uvw (+ 0.3 (float k)))))))",
     "(if (< p.uvw.x h) (sample c (vec3 0.4)) (* 0.3 (texel s.c p.px)))",
+    // An argument that nobody reads and that is no finite number.
+    "(only (texel c p.px) (/ h (- p.uvw.x p.uvw.x)))",
+    "(only (texel c p.px) (/ h (+ p.uvw.x 0.1)))",
     // Beyond that in the body alone, and in a raster only where a texel has it.
     "(let [x (* 3.0 (texel g p.px))] (/ x.r 7.0))",
     "(* (- 1.7 h) (sample g p.uvw))",

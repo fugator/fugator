@@ -258,7 +258,8 @@ pub(crate) fn half(value: usize) -> String {
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
 ///
 /// To binary16 a number is rounded in its bits. From 2 to the -14 on, 13 of its 23 digits go; below that it is
-/// so many times 2 to the -24. At a tie the last digit that stays becomes even. What is beyond 65504 is no
+/// so many times 2 to the -24, which it is multiplied with, since WGSL lets a division be off by a little.
+/// At a tie the last digit that stays becomes even. What is beyond 65504 is no
 /// finite number.
 ///
 /// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
@@ -287,7 +288,7 @@ fn half(x: f32) -> f32 {
   let digits = (bits & 0x7fffffu) | 0x800000u;
   let gone = 126u - clamp(bits >> 23u, 101u, 112u);
   let parts = (digits + (1u << (gone - 1u)) - 1u + ((digits >> gone) & 1u)) >> gone;
-  let small = bitcast<u32>(f32(parts) / 16777216.0);
+  let small = bitcast<u32>(f32(parts) * 5.9604644775390625e-8);
   let found = select(small, shorter, bits >= 0x38800000u);
   let held = select(found, 0x7f800000u, found > 0x477fe000u);
   return bitcast<f32>((held | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);

@@ -150,7 +150,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .filled(lane)
                     .map(|k| i32::try_from(k).map_err(|_| STEPS));
                 let places = places.collect::<Result<_, _>>()?;
-                self.list_outside(&pools.values, Some(places), lane, of)?
+                let is_on_the_gpu = pools.kinds[lane].on_the_gpu;
+                self.list_outside(&pools.values, Some((places, is_on_the_gpu)), lane, of)?
             }
             Data::Record(record) => {
                 let types = self.types_of_fields(of);
@@ -220,11 +221,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
     }
 
     /// The list of this lane of a column outside the delegate, or what stands in these places of a
-    /// pool.
+    /// pool, which is on the GPU or not.
     fn list_outside(
         &mut self,
         lists: &Lists,
-        places: Option<Vec<i32>>,
+        pool: Option<(Vec<i32>, bool)>,
         lane: usize,
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
@@ -234,17 +235,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let length = i32::try_from(length).map_err(|_| STEPS)?;
         let length = self.outside(Scalar::Int(length))?;
         let length = self.number(&length)?;
-        let places = match places {
+        let pool = match pool {
             None => None,
-            Some(places) if places.is_empty() => Some(self.row(Data::Int(vec![0]))?),
-            Some(places) => Some(self.row(Data::Int(places))?),
+            Some((places, is_on_the_gpu)) => {
+                let places = match places.is_empty() {
+                    true => vec![0],
+                    false => places,
+                };
+                Some((self.row(Data::Int(places))?, is_on_the_gpu))
+            }
         };
-        Ok(loops::list_from_outside(
-            Rc::new(shape),
-            None,
-            places,
-            length,
-        ))
+        Ok(loops::list_from_outside(Rc::new(shape), None, pool, length))
     }
 
     /// The shape of these elements of a list, one in each lane, which are of this type.

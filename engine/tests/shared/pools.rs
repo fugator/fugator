@@ -19,8 +19,8 @@ const DEFINED: &str = "(defrecord Dot (x Float) (n Int) (up Bool))
 const OUTSIDE: &str =
     "t (+ (prev t 0) 1) h (* 0.25 (float t)) three [0.5 h 2.0] some (range (mod t 3))";
 
-/// The pools: of numbers that stay, that come and go, that a full ring replaces, and of records.
-/// `SIDE` is what says where a pool lies.
+/// The pools: of numbers that stay, that come and go, that a full ring replaces, of records and of colours.
+/// `SIDE` is what says where a pool lies; one of colours always lies on the CPU.
 const POOLS: &str = "xs (pool Float :capacity 5 :init (fn [i] (- 1.5 (float i))) SIDE)
   ns (pool Int :capacity 4 :init (fn [i] (* i i)) SIDE)
   born (append (filter (for-each [x (prev born (pool Float :capacity 4 SIDE))] (* 0.5 x))
@@ -28,7 +28,10 @@ const POOLS: &str = "xs (pool Float :capacity 5 :init (fn [i] (- 1.5 (float i)))
                (for-each [i some] (+ h (float i))))
   ring (append (prev ring (pool Int :capacity 3 :overflow :ring SIDE)) (for-each [i some] (+ i t)))
   dots (append (for-each [d (prev dots (pool Dot :capacity 4 SIDE))] (risen d))
-               (for-each [i some] (Dot :x h :n i :up (= i 1))))";
+               (for-each [i some] (Dot :x h :n i :up (= i 1))))
+  lights (append (filter (for-each [c (prev lights (pool Color :capacity 4 SIDE))] (* 0.7 c)) (fn [c] (< 0.2 c.g)))
+                 (for-each [i some] (rgb h 0.7 (* 0.1 (float i)))))
+  lamps (pool Color :capacity 3 :domain :cpu :init (fn [i] (rgb (float i) 0.1 0.7)))";
 
 /// Bodies of a `for-each` over `xs` or `born`, whose element is `x` and whose index is `i`.
 const OF_FLOATS: &[&str] = &[
@@ -138,6 +141,7 @@ const WHOLE: &[&str] = &[
     "(if (< (mod t 4) 2) (for-each [x born] (+ x (prev x 0.0))) born)",
     "(reset-when (= (mod t 3) 2) (for-each [x born] (summed x)))",
     "(every-when (= (mod t 2) 0) (for-each [n ring] (+ n (ticks 5))))",
+    "lights",
 ];
 
 /// What reads a pool for each texel of a raster.
@@ -148,6 +152,24 @@ const IN_A_RASTER: &[&str] = &[
     "(+ (count born) p.px.x)",
     "(count (filter dots (fn [d] (if d.up true (< p.uvw.x 0.5)))))",
     "(min-of (for-each [x (if (< p.px.x 1) xs born) :index i] (+ x (float i))) :else 0.5)",
+    // What an aggregate over a pool of colours on the GPU gives has the digits of a colour there (RASTER-50),
+    // over one on the CPU it has all.
+    "(* 0.3 (sum lights))",
+    "(* 0.3 (sum lamps))",
+    "(let [q (mean lights :else (rgb 0.1 0.2 0.3))] (* q.g q.b))",
+    "(let [q (mean lamps :else (rgb 0.1 0.2 0.3))] (* q.g q.b))",
+    "(let [q (sum (for-each [x xs] (rgb x 0.1 0.7)))] (* q.g q.b))",
+    "(let [q (sum (filter lights (fn [c] (< c.b 0.05))))] q.g)",
+    "(let [q (sum (if (< p.px.x 1) lights (for-each [c lights] (* 0.3 c))))] q.g)",
+    // Beyond that where no texel needs it, and over a pool on the CPU.
+    "(if (< p.px.x 9) h (let [q (sum (for-each [c lights] (+ 65000.0 c)))] q.r))",
+    "(let [q (sum (for-each [c lamps] (+ 65000.0 c)))] (/ q.r 7.0))",
+];
+
+/// What goes over a pool of colours. Its sum on the GPU has other digits than on the CPU (RASTER-50).
+const OF_COLOURS: &[&str] = &[
+    "(for-each [c lights] (* 0.3 (+ c (sum lights))))",
+    "(for-each [x xs] (let [q (mean lights :else (rgb 0.1 0.2 0.3)) s (sum lamps)] (* x q.g s.b)))",
 ];
 
 /// Bodies of a `for-each` over floats that go up from 0.0, each before and after a swap that changes
@@ -301,10 +323,12 @@ pub fn heard(side: &str) -> impl Iterator<Item = String> {
     })
 }
 
-/// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1.
+/// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1, and those of
+/// [`OF_COLOURS`].
 pub fn in_a_raster() -> impl Iterator<Item = String> {
     let all = IN_A_RASTER.iter();
     let all = all.map(|body| format!("(generate (vox 3 1 1) (fn [p] {body}))"));
+    let all = all.chain(OF_COLOURS.iter().map(|text| text.to_string()));
     with_the_pools(":domain :gpu", all)
 }
 
