@@ -304,7 +304,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// The step of the length of the tick at this place, in seconds.
-    fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
+    pub(super) fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
         // The runs of an `every-when` in a body are the ticks there (EVERY-07), and each element has its
         // own: those around the place, from the inside out.
         let (mut inside, mut around) = (Vec::new(), at);
@@ -324,8 +324,8 @@ impl Builder<'_, '_, '_, '_> {
         }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
         let mut lengths = vec![length; lanes.len()];
-        // Where a `reset-when` takes away what has passed, it takes the weights as well, and this counts
-        // for nothing.
+        // Where a `reset-when` takes away what has passed, it takes the weights and what a `smooth` holds
+        // as well, and this counts for nothing.
         for (body, node) in inside {
             let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
             // What has passed since it was last due (`Walk::add_up`).
