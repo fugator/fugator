@@ -969,6 +969,15 @@ Eine Kette `|>` steht im Wert für ihren Aufruf ([[DEFOP-31]]), auch als Argumen
 ;; @ 1 c (doppelt (|> 2.0 (+ 1.0)))
 ```
 
+Auch eine Kette in einer Kette steht dort für ihren Aufruf:
+
+```fuga clean value=0.0,12.0
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(Control c :default 0.0)
+(control c)
+;; @ 1 c (doppelt (|> (|> 2.0 (+ 1.0)) (* 2.0)))
+```
+
 Ebenso steht ein `cond` im Wert für seine Treppe aus `if` ([[COND-01]]), auch in einer Kette:
 
 ```fuga clean value=0.0,8.0
