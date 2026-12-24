@@ -1536,10 +1536,11 @@ def beside_a_hole(own, written, node, t):
 
 
 def meet_in(place, t):
-    """The names bound in the expression at this place meet their uses there."""
+    """The names bound in the expression at this place meet their uses there, once: settle finds none left."""
     for b in list(t.own):
-        if lies_in(b.place, place):
+        if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
+            t.wanted[b] = []
     waiting(t)
 
 

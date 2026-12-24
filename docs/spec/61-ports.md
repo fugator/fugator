@@ -868,11 +868,8 @@ def all_read(pairs):
 
 
 def events_read(node, heads):
-    """Does this read of a port give events? One that is not written so is like a hole (FIND-12)."""
-    parts = read_parts(node, 2)
-    if parts is None:
-        return False
-    (q, n), pairs = parts
+    """Does this read of a port give events?"""
+    (q, n), pairs = read_parts(node, 2)
     entry = output_of(heads, q.text, n.text)
     return entry is not None and (is_events(entry) or all_read(pairs))
 
@@ -938,14 +935,14 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine falsch geschriebene Form sagt es nicht und gibt keinen Befund ([[FIND-12]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
     """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
-    if node.path in facts.notes.get('apart', {}):
-        return False                                     # a form that is not written as one is like a hole (FIND-12)
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     if head == 'port':
         return events_read(node, heads)
     if head == 'if':

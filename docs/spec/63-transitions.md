@@ -231,7 +231,7 @@ def in_branch(node, pair, value, env, run):
 
 ## Typen
 
-Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]).
+Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]); eine für das Raster selbst geht vor ([[FADE-18]]).
 
 ```python
 @typer('xfade')

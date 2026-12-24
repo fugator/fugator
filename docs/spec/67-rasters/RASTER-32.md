@@ -44,30 +44,3 @@ Gibt es nur eine für `Float`, wird geliftet ([[IFACE-36]]):
 (instance Hell Float (hell [x] x))
 (hell (generate (rel 1.0) (fn [p] 1.0)))
 ```
-
-Dasselbe gilt für `Lerp`, auch wo ein `xfade` mischt ([[FADE-18]]): Hat das Programm eine Instanz für `(Texture Float)`, mischt sie die ganzen Raster, und nicht Texel für Texel ([[FADE-52]]). Gemischt ist hier beide Male, was die Instanz sagt, das Gewicht mal `p.uv.x`:
-
-```fuga clean value=2x1[0.125;0.375] size=2x1
-(instance Lerp (Texture Float) (lerp [a b w] (generate (rel 1.0) (fn [p] (* w p.uv.x)))))
-(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
-  (lerp a a 0.5))
-```
-
-```fuga clean value=2x1[5.0;5.0],2x1[0.0625;0.1875],2x1[0.125;0.375] ticks=3 size=2x1
-(defenum Look (Hell) (Dunkel))
-(instance Lerp (Texture Float) (lerp [a b w] (generate (rel 1.0) (fn [p] (* w p.uv.x)))))
-(let [t (+ (prev t 0) 1)]
-  (xfade (if (< t 2) (Hell) (Dunkel)) :time 0.06666667
-    ((Hell) (fill (rel 1.0) 5.0))
-    ((Dunkel) (fill (rel 1.0) 7.0))))
-```
-
-Verschieden große Raster gibt dann der Aufruf der Instanz ab, und `E-GROESSE-01` gibt es nicht ([[RASTER-22]]):
-
-```fuga clean value=1x1[5.0]
-(defenum Look (Hell) (Dunkel))
-(instance Lerp (Texture Float) (lerp [a b w] a))
-(xfade (Hell)
-  ((Hell) (fill (pixels 1 1) 5.0))
-  ((Dunkel) (fill (pixels 2 1) 7.0)))
-```

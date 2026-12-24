@@ -237,9 +237,9 @@ def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
     a case that only the second of two enums of one name has."""
     places = {}
-    named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
-    for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
-        places.setdefault(name, set()).add(node.path[0])
+    named = [(b.name, node.path[0]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n.path[0]) for n, *_ in type_names_of(facts)]
+    for name, place in named + [(m.items[0].text, m.path) for m in methods_of(facts)]:
+        places.setdefault(name, set()).add(place)
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
     facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
                                                        *(names(facts) for names in LIKE_HOLES))
@@ -286,7 +286,7 @@ def declare_interfaces(t):
             sig = Signature(m.items[0].text, [type_from(p.items[1], t, rigid) for p in params], {}, type_from(result, t, rigid),
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
-            sigs[sig.name] = sig
+            sigs[sig.name] = None if sig.name in sigs else sig     # which of two holds shows only the repair (TYPE-33)
             t.schemes[b] = lambda use, sig=sig: as_value(sig, use, t)
             t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
@@ -584,6 +584,9 @@ def define_instances(t):
         fresh = {param: type_from(typ_node, t)}
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
+            if sig is None and m.items[0].text in sigs:
+                body_type(body, t)                       # what its parameters are says neither of the two
+                continue
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
                 t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
                 continue
