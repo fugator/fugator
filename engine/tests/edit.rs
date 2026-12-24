@@ -976,6 +976,18 @@ fn nothing_is_lost_at_the_edges() {
             &to_the_first,
             "(let [b 2 ; zwei\n      d (+ b 1)\n      c (max d 1)] ; drei\n  (+ c b))",
         ),
+        // A comment that stands by itself between them stays.
+        (
+            "(let [c (max _ 1)\n      b 2\n      ; frei\n\n      «d» (+ b 1)]\n  (+ c b))",
+            &to_the_first,
+            "(let [b 2\n      d (+ b 1)\n      c (max d 1)\n      ; frei\n      ]\n  (+ c b))",
+        ),
+        (
+            "(let [a «(+ 1 1)»\n      b (* 2 2)\n      ; frei\n\n      c (* 3 3)]\n  a)",
+            &with_two_behind,
+            "(defop davor [] -> Int\n  (let [a (+ 1 1)\n        b (* 2 2)\n        c (* 3 3)]\n    a))\n\n\
+             (let [a (davor)\n      ; frei\n      ]\n  a)",
+        ),
         (
             "(let [a «(+ 1 1)» b (* 2 2) c (* 3 3)] a)",
             &with_two_behind,
@@ -1176,6 +1188,12 @@ fn what_takes_a_pair_apart_goes_along() {
             &group,
             "(defop teil [(k Int) (v Int)] -> Int (+ k v))\n\n\
              (for-each [[k v] (entries {1 2})] (teil k v))",
+        ),
+        // A method of an `instance` takes no pair apart.
+        (
+            "(defop «a» [] -> Int 1)\n(instance Mass P (mass [[a b]] (a)))\n(a)",
+            &name,
+            "(defop neu [] -> Int 1)\n(instance Mass P (mass [[a b]] (neu)))\n(neu)",
         ),
         // In a definition that is dissolved they get other names where theirs are taken.
         (

@@ -370,7 +370,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 1;
                 }
             }
-            "fn" => self.parameters(node, children, 1),
+            "fn" => self.parameters(node, children, 1, true),
             "for-each" => {
                 self.body(children, 2);
                 if let Some(&vector) = children.get(1)
@@ -417,7 +417,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.slots[method] = Slot::Part;
                     if let Some(parts) = tree.call_of(method) {
                         self.slots[parts[0]] = Slot::Word;
-                        self.parameters(method, parts, 1);
+                        self.parameters(method, parts, 1, false);
                     }
                 }
             }
@@ -458,8 +458,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
         (pattern..tree.end(pattern)).filter(is_bound).collect()
     }
 
-    /// The names in the vector at this number, and the body behind it (FN-01).
-    fn parameters(&mut self, form: usize, children: &[usize], at: usize) {
+    /// The names in the vector at this number, and the body behind it (FN-01). Only a `fn` takes a pair apart
+    /// there (DATA-04).
+    fn parameters(&mut self, form: usize, children: &[usize], at: usize, is_a_fn: bool) {
         self.body(children, at + 1);
         if let Some(&vector) = children.get(at)
             && let Some(items) = self.tree.square(vector)
@@ -469,14 +470,19 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 Some(&[name, ..]) => name,
                 _ => item,
             });
-            let names: Vec<usize> = names.collect();
+            let mut names: Vec<usize> = names.collect();
             self.unread(&[vector]);
             for &name in &names {
-                self.slots[name] = self.binder_or_pair(name);
+                self.slots[name] = match is_a_fn {
+                    true => self.binder_or_pair(name),
+                    false => self.binder(name),
+                };
             }
             self.slots[vector] = Slot::Part;
             self.binds[form] = Binds::Body;
-            let names = self.innermost_first(&names);
+            if is_a_fn {
+                names = self.innermost_first(&names);
+            }
             self.binders.insert(form, names);
         }
     }

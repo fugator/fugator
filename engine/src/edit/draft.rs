@@ -438,8 +438,7 @@ impl<'t, 'a> Draft<'t, 'a> {
     pub(super) fn take(&mut self, form: usize, numbers: &[usize]) {
         let pairs = self.pairs(form);
         let extents: Vec<_> = pairs.iter().map(|&pair| self.extent(pair)).collect();
-        // Those at the end go with what stands before the first of them, each other one with what
-        // stands behind it.
+        // Those at the end go with the space before each of them, the others with that behind it.
         let is_taken = |number: &usize| numbers.contains(number);
         let at_the_end = (0..pairs.len()).rev().take_while(is_taken).count();
         let end = pairs.len() - at_the_end;
@@ -447,23 +446,28 @@ impl<'t, 'a> Draft<'t, 'a> {
             let own = &extents[number];
             self.cut(own.start..self.skipped(own.end), Vec::new());
         }
-        let Some(own) = extents.get(end) else {
-            return;
-        };
-        let last = extents[pairs.len() - 1].end;
-        let mut left = Vec::new();
-        let start = match end.checked_sub(1) {
-            Some(before) => {
-                let start = self.text[..own.start].trim_end().len();
-                // Behind a comment the line ends, and the `let` closes in the next one.
-                if start > self.range(pairs[before].1).end && !self.ends_its_line(last) {
-                    left.push(Piece::Line(self.column(self.range(pairs[before].0).start)));
-                }
-                start
+        let mut is_behind_a_comment = false;
+        for number in end..pairs.len() {
+            let own = extents[number].clone();
+            let mut start = own.start;
+            if let Some(before) = number.checked_sub(1) {
+                // A comment that stands by itself stays.
+                let gone = match number == end {
+                    true => self.range(pairs[before].1).end,
+                    false => extents[before].end,
+                };
+                start = self.text[..own.start].trim_end().len().max(gone);
+                is_behind_a_comment |= start > gone;
             }
-            None => own.start,
-        };
-        self.cut(start..last, left);
+            // Behind a comment the line ends, and the `let` closes in the next one.
+            let is_last = number + 1 == pairs.len();
+            let mut left = Vec::new();
+            if is_last && is_behind_a_comment && !self.ends_its_line(own.end) {
+                let first = pairs[end.saturating_sub(1)].0;
+                left.push(Piece::Line(self.column(self.range(first).start)));
+            }
+            self.cut(start..own.end, left);
+        }
     }
 
     /// Moves these bindings of a `let`, with their comments, before the one of a number.
