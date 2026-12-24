@@ -169,6 +169,54 @@ L L S L  (for-each [i [1 2]] (* i (port a n)))
 L S S S  [1 2]
 ```
 
+Ebenso, was eine Quelle gibt: Bild, Ton, Wert und Dauer einer Datei, ob sie zu Ende ist ([[FILE-14]], [[FILE-15]], [[FILE-41]]) und wie viele Bilder ein Ordner hat ([[FILE-30]]). Hier kommt der Inhalt in Tick 3 an:
+
+```pycon
+>>> klang = '''(Sound a :file "a.wav")
+... [{}]
+... ;; @ 2 a (Sound :duration 1.5)'''
+>>> for form in ('(seconds (duration a))', '(ended? a (seconds 1.0))', '(audio a (seconds 1.0))'):
+...     report(klang.format(form))
+L S L S  [(seconds (duration a))]
+L S L S  [(ended? a (seconds 1.0))]
+L S L S  [(audio a (seconds 1.0))]
+>>> report('''(File a :file "a.json" :type Int :else 0)
+... [(file a)]
+... ;; @ 2 a 5''')
+L S L S  [(file a)]
+>>> report('''(Images a :folder "fotos/" :watch true)
+... (count a)
+... ;; @ 2 a (Images :size 1 1 :names "a.jpg")''')
+L S L S  (count a)
+```
+
+Ein Bild liegt auf der GPU und gilt in jedem Tick als geändert ([[INCR-11]]). Was steht, gibt so nichts anderes als das, was rechnet ([[ZS-30]]):
+
+```pycon
+>>> bild = '''(Image a :file "a.png")
+... (for-each [x [(texture a)]] x)
+... ;; @ 2 a (Image :size 1 1)'''
+>>> report(bild, size=(1, 1))
+L L L L  (for-each [x [(texture a)]] x)
+L L L L  [(texture a)]
+>>> naiv, stehend = both_runs(bild, size=(1, 1))
+>>> naiv == stehend, naiv[1] == naiv[2]
+(True, False)
+```
+
+Und ob ein Trigger feuert ([[SRC-20]]), ob ein Gerät da ist, schon etwas geschickt hat und wie lange das her ist ([[DEVICE-44]], [[DEVICE-46]], [[DEVICE-47]]), und die Uhr ([[TIME-22]]):
+
+```pycon
+>>> for form, line in (('(fired? t)', 't'), ('(ok? mic)', 'mic :gone'), ('(ready? mic)', 'mic level 0.5'), ('(age mic)', 'mic level 0.5')):
+...     report(f'(Trigger t)\n(AudioIn mic)\n[{form}]\n;; @ 2 {line}')
+L S L L  [(fired? t)]
+L S L S  [(ok? mic)]
+L S L S  [(ready? mic)]
+L L S L  [(age mic)]
+>>> report('[wall-clock.time]\n;; @ 0 wall-clock 2026-12-24T18:00:00Z')
+L L L L  [wall-clock.time]
+```
+
 Die Literale sind Eingänge: Ein Swap, der eines ändert, lässt den Ausdruck laufen, sonst steht er (P8):
 
 ```fuga clean value=6,6,7,7
@@ -273,11 +321,13 @@ L L L L  (range n)
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, eine Quelle (`fired?`, `ok?`, `ready?`, `age`, `texture`, `audio`, `file`, `duration`, `ended?` und `count` über einem Ordner), `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `wall-clock`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
-READING = ('port', 'control', 'stored', 'entered?', 'random', 'random2', 'random3', 'new-id')     # what reads what no name of the program holds (RAND-07)
-READ_NAMES = ('now', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
+# What reads what no name of the program holds (RAND-07); count reads how many pictures a folder has (FILE-30).
+READING = ('port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
+           'entered?', 'random', 'random2', 'random3', 'new-id')
+READ_NAMES = ('now', 'wall-clock', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
 
 
 def inputs(report, node, env, run):

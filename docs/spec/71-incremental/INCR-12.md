@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "nf-abschluss.md Abschnitt 5, Punkt 2 (NF Schritt 3, erster Teil, entschieden am 03.12.2026)"
-implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die ein `stored` oder `control` nennt, mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was es aus ihr liest (`Report.read` in [[71-incremental]])"
+implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die eine Form nennt, die liest (`READING` in [[INCR-09]]), mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was es aus ihr liest (`Report.read` in [[71-incremental]])"
 ---
 # INCR-12 Wann sich eine Funktion geändert hat
 
@@ -158,4 +158,15 @@ Er läuft auch, wo der Swap die Deklaration ändert und das, was `(stored a)` gi
 ... (for-each [i [1 2]] (* i (stored a)))''')
 L S L S  (for-each [i [1 2]] (* i (stored a)))
 L S S S  [1 2]
+```
+
+Ebenso die Deklaration einer Datei:
+
+```pycon
+>>> report('''(Sound a :file "a.wav")
+... [(seconds (duration a))]
+... ;; === swap 2
+... (Sound a :file "b.wav")
+... [(seconds (duration a))]''')
+L S L S  [(seconds (duration a))]
 ```

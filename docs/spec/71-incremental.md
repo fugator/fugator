@@ -271,10 +271,10 @@ def watching(report, text, ticks, size):
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
              Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0])
     function, bare, operator, enter, begin, needed = saved[2:8]
-    for head in LOOPS:
-        FORMS[head] = report.form(saved[0][head])
     for head in READING:
         FORMS[head] = report.read(saved[0][head])
+    for head in LOOPS:
+        FORMS[head] = report.form(FORMS[head])            # count runs over a list or reads a folder
     for name in READ_NAMES:
         NAMES[name] = report.read(saved[10][name])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
