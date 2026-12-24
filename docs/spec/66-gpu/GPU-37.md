@@ -62,6 +62,14 @@ Ruft sie nur die einer anderen Instanz auf, ist es keine:
 (generate (rel 1.0) (fn [p] (hell p.uv.x)))
 ```
 
+Ebenso eine Instanz von `Lerp`, die sich selbst aufruft, wenn `mix` sie dort nimmt ([[IFACE-28]]):
+
+```fuga finding=E-GPU-06@3 size=2x1
+(defenum Weg (A) (B (n Int)))
+(instance Lerp Weg (lerp [a b w] (lerp a b w)))
+(generate (rel 1.0) (fn [p] (match (mix (A) (B 1) 0.5) ((A) 0.0) ((B n) 1.0))))
+```
+
 Auf der CPU rechnet derselbe Operator ([[PURE-26]]), und `iterate` geht auch im GPU-Körper:
 
 ```fuga clean value=8.0

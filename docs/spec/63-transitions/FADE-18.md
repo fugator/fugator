@@ -80,17 +80,21 @@ def lerp(a, b, w):
 
 
 MIX[0] = lerp
+MIXING.append('lerp')
 
 
-def mixed(values, compute, node, env, what):
+MIXED = [lambda node, typ, values, run, compute: compute()]     # what a mix as a whole computes with (the report of chapter 71)
+
+
+def mixed(values, compute, node, env, run, what):
     """compute(type, values) at the type this place has in the run (IFACE-28); over a raster for which the program
     writes no instance texel by texel, with the type of a texel (FADE-52)."""
     trees = env.values[PROGRAM]
     typ = type_at(node.path, 't', trees)
     if shape(typ) and ('Lerp', show_type(typ)) in instances_in(trees)[1]:
-        return compute(typ, values)
+        return MIXED[0](node, typ, values, run, lambda: compute(typ, values))
     texel = typ.args[0] if shape(typ) else typ
-    return OVER_TEXELS[0](values, lambda values: compute(texel, values), what)
+    return MIXED[0](node, texel, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what))
 
 
 @scanner('lerp')
@@ -107,5 +111,5 @@ def type_lerp(node, t):
 @form('lerp')
 def eval_lerp(node, env, run):
     values = [evaluate(item, env, run) for item in node.items[1:]]
-    return mixed(values, lambda typ, values: interpolated(typ, *values, node, env, run), node, env, 'lerp')
+    return mixed(values, lambda typ, values: interpolated(typ, *values, node, env, run), node, env, run, 'lerp')
 ```

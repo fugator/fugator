@@ -31,6 +31,22 @@ Der Satz aus E10, wörtlich ([[ADR-0058]], Z1.46). Auf der CPU ist `:max` freiwi
   (iterate 1 n (fn [s i] (* s 2))))
 ```
 
+Ebenso im Körper einer Instanz von `Lerp`, wo `mix` sie auf der CPU aufruft ([[GPU-07]]):
+
+```fuga finding=E-SCHLEIFE-02@2 size=2x1
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] (let [f (iterate (fill (rel 1.0) 1.0) a.n (fn [t i] (* t 0.5)))] b)))
+(let [s (mix (Stufe :n 1) (Stufe :n 2) 0.5)] s.n)
+```
+
+Ein Aufruf, der eine Methode liftet, rechnet ihren Körper in einem GPU-Körper ([[GPU-05]]). Alle Fehler stehen an ihm, wie bei einem `defop`:
+
+```fuga finding=E-GPU-04@3,E-SCHLEIFE-02@3 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (let [f (iterate (fill (rel 1.0) 1.0) (int x) (fn [t i] (* t 0.5)))] x)))
+(hell (generate (rel 1.0) (fn [p] p.uv.x)))
+```
+
 ## Modell
 
 ```python

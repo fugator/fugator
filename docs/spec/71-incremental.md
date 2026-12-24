@@ -191,25 +191,43 @@ class Report:
 
     def operator(self, defop, args, run, call, compute):
         """A call of a defop: in a call that closes a circle of calls nothing stands (INCR-21); a written call that is
-        not small is an expression of its own (INCR-18), with the code of the defop as an input (INCR-12)."""
+        not small is an expression of its own (INCR-18), with the code of the defop as an input (INCR-12). An instance
+        with which the library mixes is part of that mix (mix)."""
         facts = facts_of(self.trees)
-        if any(a.path == defop.path or comes_back(defop, a, facts) for a in self.operators):
+        if self.closes_circle(defop, facts):
             return self.quiet(compute)
         self.operators.append(defop)
         try:
             head = written(call.path) + (0,)
-            if not any(u.path == head for u in uses_leading_to(defop, facts)) or not large(defop, facts):
+            if not any(u.path == head and u.binding is not None for u in uses_leading_to(defop, facts)) or not large(defop, facts):
                 return compute()
             return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, call.path),
                                                                  'args': [value_of(self, a, run) for a in args]})
         finally:
             self.operators.pop()
 
+    def closes_circle(self, defop, facts):
+        """Does a call of it lie in a call that it leads back to?"""
+        return any(a.path == defop.path or comes_back(defop, a, facts) for a in self.operators)
+
     def method(self, form, args, run, call, compute):
         """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
         if self.runs(call):
             return self.quiet(compute)
         return self.operator(form, args, run, call, compute)
+
+
+    def mix(self, node, typ, values, run, compute):
+        """What the library mixes with instances that are not small is one expression too, in a circle of calls as in one of
+        them; what it mixes and how much of each are its inputs."""
+        facts = typing(facts_of(self.trees)).facts
+        taken = instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields'])
+        if any(self.closes_circle(method, facts) for inst in taken for method in inst.items[3:]):
+            return self.quiet(compute)
+        if small_form(self.trees, written(node.path)):
+            return compute()
+        return self.occurrence(node, run, compute, lambda: {'code': code_of(self.trees, node.path),
+                                                            'args': [value_of(self, v, run) for v in values]})
 
 
 def where(report, key):
@@ -230,7 +248,7 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), Bound.__call__)
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), Bound.__call__, MIXED[0])
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
@@ -243,6 +261,7 @@ def watching(report, text, ticks, size):
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
     Operator.__call__ = lambda o, args, run, call: report.operator(o.node, args, run, call, lambda: operator(o, args, run, call))
     Bound.__call__ = lambda b, args, run, call: report.method(b.method, args, run, call, lambda: saved[11](b, args, run, call))
+    MIXED[0] = report.mix
     Turn.enter = lambda t, env, run: report.entered(t, env, run, enter)
     Waiting.__init__ = report.waits(begin)
     Waiting.needed = lambda w: report.binding(w, lambda: needed(w))
@@ -256,7 +275,7 @@ def watching(report, text, ticks, size):
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
         DEFINED[:], RESTARTED[:] = saved[8:10]
-        Bound.__call__ = saved[11]
+        Bound.__call__, MIXED[0] = saved[11:]
 
 
 def report(text, ticks=4, size=None):
