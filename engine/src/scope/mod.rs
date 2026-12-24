@@ -180,6 +180,17 @@ pub(crate) const KERN_FORMS: [&str; 30] = [
     "together",
 ];
 
+/// What is like a hole, as far as something is known of it all the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Hole {
+    Anything,
+    /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
+    Builder,
+    /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
+    /// of it is one of some type.
+    Defop,
+}
+
 /// What a node is for the checker and the tick.
 #[derive(Clone, Debug, Default)]
 pub(crate) enum Role {
@@ -263,12 +274,7 @@ pub(crate) enum Role {
     /// checker looks at these parts of it (FIND-09, FIND-10).
     Apart(Vec<usize>),
     /// A name that is like a hole, or a call of one, or `_`: the checker looks at these arguments.
-    Hole {
-        args: Vec<usize>,
-        /// Whether it is the name of a `defop` that is not written as it must be: nothing says what type it
-        /// has, but each use of it is one of some type.
-        is_a_defop: bool,
-    },
+    Hole { args: Vec<usize>, of: Hole },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
     /// A `send` with its value (PORT-13).
@@ -724,6 +730,12 @@ impl Scoped {
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
         (node..self.ends[node]).any(|k| match self.roles[k] {
             Role::Apart(_) => tree.leaf(k).is_none(),
+            // E-ZUSTAND-02.
+            Role::Prev {
+                start: None,
+                delay: None,
+                ..
+            } => true,
             _ => self.holes.contains(&k),
         })
     }
@@ -1185,6 +1197,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.gather_definitions(unmet);
         self.outside();
         self.define();
+        self.types_of_ports();
         let tree = self.tree;
         let tops = tree.tops().iter().chain(tree.values()).rev();
         self.steps = tops

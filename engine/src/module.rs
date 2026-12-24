@@ -857,16 +857,17 @@ impl<'t, 'a> View<'t, 'a> {
                 !is_prefixed(of.name) && is_prefixed(&in_program(m, of.name, of.sort, many))
             };
             // It leaves the words of a port called `module` or `use` as they are, as if that were the
-            // form (MOD-21).
-            let taken_for_a_form = |&form: &usize| {
-                self.tree.head(form) == Some("defisland")
-                    && self
-                        .entries(self.tree.children(form))
-                        .iter()
-                        .any(|&entry| matches!(self.tree.head(entry), Some("module" | "use")))
+            // form (MOD-21), also a word with a prefix (MOD-23).
+            let taken_for_a_form = |&entry: &usize| {
+                let mut words = entry..self.tree.end(entry);
+                matches!(self.tree.head(entry), Some("module" | "use"))
+                    && (many || words.any(|k| self.tree.leaf(k).is_some_and(is_prefixed)))
             };
+            let islands = m.forms.iter().copied();
+            let islands = islands.filter(|&form| self.tree.head(form) == Some("defisland"));
+            let mut ports = islands.flat_map(|form| self.entries(self.tree.children(form)));
             if m.carried.iter().any(taken_for_a_prefix)
-                || many && m.forms.iter().any(taken_for_a_form)
+                || ports.any(|entry| taken_for_a_form(&entry))
             {
                 unstated = Some(part::FAULT);
             }

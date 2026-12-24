@@ -30,6 +30,16 @@ pub(super) const MOST_ELEMENTS: usize = 1 << 24;
 pub(super) const STEPS: &str = "more steps than the engine counts";
 pub(super) const ELEMENTS: &str = "more elements than the engine counts";
 
+/// Whether a tick may have this data in so many lanes: a short program can name a value of many parts in
+/// very many.
+pub(super) fn has_room(data: &Data, lanes: usize) -> Result<(), &'static str> {
+    let size = data.size();
+    match size > 1 && size.saturating_mul(lanes) > MOST_ELEMENTS {
+        true => Err(ELEMENTS),
+        false => Ok(()),
+    }
+}
+
 /// An operation that calls a function, or a `for-each`, begun and not computed yet.
 pub(super) enum Loop {
     /// A `filter`: whether each element of its lists stays is one lane of the call.

@@ -7,6 +7,7 @@
 
 use std::rc::Rc;
 
+use crate::Value;
 use crate::column::Names;
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30).
@@ -32,6 +33,14 @@ impl Vector {
             _ => return None,
         };
         Some(Vector { of_int, count })
+    }
+
+    /// The type of the vector with these components.
+    pub(crate) fn of_these(components: &[Value]) -> Vector {
+        Vector {
+            of_int: matches!(components[0], Value::Int(_)),
+            count: components.len(),
+        }
     }
 
     /// The type of this name (LIB-30).

@@ -322,6 +322,9 @@ fn no_broken_form_in_a_control_aborts_the_engine() {
         "(for-each)",
         "(+)",
         "(reset-when)",
+        // MOD-23: no module has the prefix.
+        "F/a",
+        "(F/a)",
     ] {
         for words in [
             format!(":slew {form}"),

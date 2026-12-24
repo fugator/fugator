@@ -93,12 +93,9 @@ impl Checker<'_, '_> {
             // What the show sends to it has the type that it names (SRC-08).
             (None, _) => (&entry.declared, entry.events),
             (Some(_), Some(of)) => of,
-            (Some(from), None) => {
-                let is_said = self.known.is_some() || self.tree.leaf(from) == Some("show");
-                if is_said || read.events {
-                    let of = self.of_no_island(read);
-                    self.bind(entry.name, of);
-                }
+            (Some(_), None) => {
+                let of = self.of_no_island(read);
+                self.bind(entry.name, of);
                 return;
             }
         };
