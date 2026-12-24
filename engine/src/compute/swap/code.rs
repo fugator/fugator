@@ -169,7 +169,7 @@ impl<'v> Side<'v> {
 
     /// Whether it is the `n` of an `every`, where its `pulse-every` stands.
     pub(super) fn is_a_beat(&self, node: usize) -> bool {
-        matches!(self.scoped.roles[node], Role::Pulse(_)) && self.tree.leaf(node).is_some()
+        matches!(self.scoped.roles[node], Role::Pulse { .. }) && self.tree.leaf(node).is_some()
     }
 
     /// Whether a number, a text, `true` or `false` stands there.

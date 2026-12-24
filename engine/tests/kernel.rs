@@ -154,7 +154,7 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
 /// swap that brings another one stops the engine or goes on, as it does without a device.
 #[test]
 fn a_start_value_is_known_after_a_kernel() {
-    let mut stops = 0;
+    let mut changes = 0;
     for (port, reader) in [
         (["1", "1"], ["(port i n :init 1)", "(port i n :init 2)"]),
         (["1", "1"], ["(port i n)", "(port i n :init 1)"]),
@@ -181,9 +181,12 @@ fn a_start_value_is_known_after_a_kernel() {
         let with = run_on(&program, &recording, &mut device);
         assert!(!device.kernels.is_empty(), "{text}");
         assert_eq!(shown(&with), shown(&without), "{text}");
-        stops += usize::from(matches!(with, Outcome::Stop { .. }));
+        changes += usize::from(match &with {
+            Outcome::Values { ticks, .. } => ticks[1] != ticks[2],
+            _ => true,
+        });
     }
-    assert!(stops > 0, "some of the start values change");
+    assert!(changes > 0, "some of the start values change");
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU

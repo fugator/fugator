@@ -78,10 +78,6 @@ enum Wrote {
     Every(At, Option<Slower>),
     /// A `pulse-every`.
     Pulse,
-    /// An `(entered?)` somewhere.
-    Entered,
-    /// A function was made, which can read whether something is entered.
-    Function,
     /// A definition that was called: a swap looks for its call, whether or not it holds state.
     Called,
     /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
@@ -105,8 +101,6 @@ pub(super) struct Elements<'w> {
     every: BTreeMap<At, [usize; 2]>,
     /// The marks of the nodes that write something down, and at the first node of a body that of the body.
     marks: BTreeMap<At, usize>,
-    /// The one mark of all `(entered?)`, and that of all functions.
-    asks: [Option<usize>; 2],
     /// Of each `for-each` in a body the mark that each of its elements needs.
     filled: BTreeMap<At, usize>,
     /// Of each `xfade` with a `:time` what the elements keep.
@@ -242,7 +236,6 @@ impl Walk<'_, '_, '_> {
             entering: BTreeMap::new(),
             every: BTreeMap::new(),
             marks: BTreeMap::new(),
-            asks: [None; 2],
             filled: BTreeMap::new(),
             weights: BTreeMap::new(),
         });
@@ -398,12 +391,6 @@ impl Walk<'_, '_, '_> {
             if some.is_none() {
                 continue;
             }
-            // A `fn` has none at all.
-            if let Wrote::Entered | Wrote::Function = what {
-                self.asked = true;
-                self.cells.entered |= matches!(what, Wrote::Entered);
-                continue;
-            }
             let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
             let here = (instance, node);
             match what {
@@ -460,7 +447,7 @@ impl Walk<'_, '_, '_> {
                     let of_the_list = self.cells.instance(here);
                     self.cells.elements_of(of_the_list, now.collect(), &ran);
                 }
-                Wrote::Called | Wrote::Entered | Wrote::Function => {}
+                Wrote::Called => {}
             }
         }
         Ok(value)
@@ -561,21 +548,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         else {
             return Ok(held);
         };
-        // One of a kind is enough where only that something ran counts.
-        let ask = match role {
-            Role::Entered { .. } => Some(0),
-            Role::Fn { .. } | Role::Bare { .. } => Some(1),
-            _ => None,
-        };
-        if let Some(ask) = ask {
-            let mark = match elements.asks[ask] {
-                Some(mark) => mark,
-                None => self.mark()?,
-            };
-            let elements = self.elements.as_mut().expect("it has some");
-            elements.asks[ask] = Some(mark);
-            return self.with(held, [mark]);
-        }
         if self.bodies[body].state.is_none() || matches!(held.what, What::Unknown) {
             return Ok(held);
         }
@@ -587,7 +559,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             keeps || branches.any(|&branch| elements.entering.contains_key(&(body, branch)))
         };
         let writes = match role {
-            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse(_) => true,
+            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse { .. } => true,
             Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
@@ -801,8 +773,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.with(value, condition.step)
     }
 
-    /// The beat of a `pulse-every` that counts to `n` (EVERY-14).
-    pub(super) fn pulse(&mut self, at: At, n: usize) -> Result<Held, &'static str> {
+    /// The beat of a `pulse-every` that counts to `every` (EVERY-14, EVERY-23).
+    pub(super) fn pulse(
+        &mut self,
+        at: At,
+        every: usize,
+        first: usize,
+    ) -> Result<Held, &'static str> {
         let (body, node) = at;
         let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
         let walk = self.walk;
@@ -810,10 +787,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             .instance
             .and_then(|of| walk.cells.counts.get(&(of, node)));
         let beats = self.flag(|lane| {
-            let count = counts.and_then(|counts| counts.get(lane));
-            count.is_none_or(|count| count % n as u64 == 0)
+            let count = counts.and_then(|counts| counts.get(lane)).unwrap_or(&0);
+            count % every as u64 == first as u64
         })?;
-        self.unless_reset(at, beats, true).map(Held::of_step)
+        self.unless_reset(at, beats, first == 0).map(Held::of_step)
     }
 
     /// `(entered?)` in this context, and in the body of this `every-when` in it.
@@ -890,16 +867,6 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let mut notes = Notes::default();
         let elements = self.elements.as_ref().expect("it has some");
         let marks = elements.marks.clone();
-        let asks = elements
-            .asks
-            .into_iter()
-            .zip([Wrote::Entered, Wrote::Function]);
-        let first = (0, self.bodies[0].code.start);
-        for (mark, what) in asks {
-            if let Some(mark) = mark {
-                notes.add(mark, first, None, Vec::new(), what);
-            }
-        }
         let scoped = self.walk.scoped;
         let (mut ran, mut cells) = (Vec::new(), Vec::new());
         // The first node of a body stands before all others in it.
@@ -955,14 +922,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let last = *last.last().expect("a body has an expression");
                     cells.push((mark, at, Some(runs), (body, last)));
                 }
-                Role::If { .. } | Role::Pulse(_) => ran.push((mark, at)),
+                Role::If { .. } | Role::Pulse { .. } => ran.push((mark, at)),
                 role @ (Role::Match { .. } | Role::Fade { .. }) => {
                     ran.push((mark, at));
                     let resets = matches!(role, Role::Fade { resets: true, .. });
-                    // Each branch that runs has asked for its bit.
-                    if resets {
-                        notes.add(mark, at, None, Vec::new(), Wrote::Entered);
-                    }
                     for k in 0..self.bodies[body].taken(node).len() {
                         let branch = self.bodies[body].taken(node)[k].branch;
                         let Role::Branch { pattern, .. } = scoped.roles[branch] else {
@@ -1007,7 +970,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (body, node) = at;
         let scoped = self.walk.scoped;
         let branches: Vec<(usize, Option<usize>)> = match &scoped.roles[node] {
-            Role::Pulse(_) => {
+            Role::Pulse { .. } => {
                 notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
                 return Ok(());
             }

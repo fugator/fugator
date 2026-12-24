@@ -10,3 +10,12 @@ camera #327
 sequence #558
 anim #559
 fault of the model #593
+device #510
+outputs #510
+file #607
+interfaces of the library #610
+maps #611
+names in a vector #611
+rewrites #612
+time of day #613
+script of a module #613
