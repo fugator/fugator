@@ -602,7 +602,8 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
 - What a `Pen` does the engine does not see; it comes in as lines.
-- `run` opens nothing. Which lamps it would have lit stands among the effects of its ticks.
+- `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
+  another island gives one `run` does not say.
 
 #### Changing it while it plays
 
