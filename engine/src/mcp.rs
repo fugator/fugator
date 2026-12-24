@@ -63,7 +63,8 @@ const TOOLS: [Tool; 6] = [
                outside, the lines ;; @ of the program say, such as ;; @ 12 speed 1.5 for tick 12 of \
                the island show, which has 120 in a second. Gives \"findings\", and \"ticks\" with the \
                value and the effects of each tick, and pictures. An entry with \"times\" stands for so many \
-               ticks one after the other that give the same.",
+               ticks one after the other whose entries read the same; where a value is cut short with …, \
+               as that of a large raster is, what is left out can differ.",
         takes: &["program", "file", "others", "size", "ticks", "pictures"],
     },
     Tool {

@@ -310,6 +310,16 @@ fn a_picture_belongs_to_its_tick() {
         let (_, expected) = given(&mut server, "run", Json::object(run));
         assert_eq!(images, expected);
     }
+    // Why there is none it says of a raster, and of no other value.
+    for (program, is_a_raster) in [("(generate (rel 1.0) (fn [p] 1))", true), ("1", false)] {
+        given(&mut server, "stop", Json::object([]));
+        let play = [("program", text(program)), ("size", text("5x3"))];
+        given(&mut server, "play", Json::object(play));
+        let (data, images) = given(&mut server, "look", Json::object([]));
+        assert!(images.is_empty());
+        assert!(data.get("value").is_some());
+        assert_eq!(data.get("no_picture").is_some(), is_a_raster, "{data}");
+    }
 }
 
 /// A program with an error, or one that the engine cannot go on with, plays no more, and says why; then

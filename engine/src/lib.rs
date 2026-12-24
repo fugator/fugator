@@ -65,7 +65,7 @@ use block::Versions;
 use column::Names;
 use port::Post;
 use session::Version;
-use source::Script;
+use source::{Halt, Script};
 
 /// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
 const UNREADABLE: &str = "E-READ-01";
@@ -365,33 +365,35 @@ pub fn run_each(
     let each = &mut |tick| each(as_written(tick));
     let size = program.size;
     let result = match block::versions(program.text) {
-        Err(reason) => Err(stop(reason, Vec::new())),
+        Err((line, reason)) => Err(stop(at_a_line(program.text, line, reason), Vec::new())),
         Ok(None) => {
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
                 let version = &versions[0];
                 let script = script.happens(|value| value_beside(version, size, value));
-                let script = script.map_err(|of| in_a_script(text, recording, of))?;
-                let stops = source::stops(&script, &version.scoped, &version.checked);
-                let ran = session::run(versions, &[], recording, script, device, each);
-                ran.map_err(|reason| match stops.iter().find(|of| of.1 == reason) {
-                    Some(&of) => in_a_script(text, recording, of),
-                    None => reason.into(),
-                })
+                script
+                    .and_then(|script| session::run(versions, &[], recording, script, device, each))
+                    .map_err(|halt| in_a_script(text, recording, halt))
             })
         }
         Ok(Some(Versions { texts, stages })) => {
             let mut inputs = recording.inputs().iter();
             match inputs.any(|input| matches!(input, Input::Script(_))) {
                 // A script stands in no such block (ADR-0091).
-                true => Err(stop(source::NO_LINE, Vec::new())),
+                true => {
+                    let halt = Halt {
+                        reason: source::NO_LINE,
+                        line: Some(0),
+                    };
+                    let halt = in_a_script(program.text, recording, halt);
+                    Err(stop(halt, Vec::new()))
+                }
                 false => {
                     let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
                     of_versions(&texts, size, recording, |versions, _, _| {
                         let script = Vec::new();
-                        Ok(session::run(
-                            versions, &stages, recording, script, device, each,
-                        )?)
+                        let ran = session::run(versions, &stages, recording, script, device, each);
+                        ran.map_err(|halt| halt.reason.into())
                     })
                 }
             }
@@ -467,21 +469,34 @@ fn of_versions(
     }
 }
 
-/// Why this line of the script of a recording is none, counted from 0, with its place, where the script is
-/// that of the text.
-fn in_a_script(text: &str, recording: &Recording, (k, reason): (usize, &'static str)) -> Stopped {
+/// Why the engine stops, and the line of the script that stops it, where one does and the script is that of
+/// the text.
+fn in_a_script(text: &str, recording: &Recording, halt: Halt) -> Stopped {
+    let Halt {
+        reason,
+        line: Some(k),
+    } = halt
+    else {
+        return halt.reason.into();
+    };
     let of_recording = recording.inputs().iter().filter_map(|input| match input {
         Input::Script(line) => Some(line.as_str()),
         Input::Tick => None,
     });
     let line = block::script(text).nth(k);
-    let line = line.filter(|of| of_recording.clone().nth(k) == Some(of.1));
+    match line.filter(|of| of_recording.clone().nth(k) == Some(of.1)) {
+        Some((line, _)) => at_a_line(text, line, reason),
+        None => reason.into(),
+    }
+}
+
+/// Why the engine stops at this line of a text, counted from 1.
+fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
+    let word = text.split('\n').nth(line as usize - 1);
+    let word = word.map(|word| word.trim_matches(read::is_space).to_string());
     Stopped {
         reason,
-        at: line.map(|(line, word)| Place {
-            word: Some(word.trim_matches(read::is_space).to_string()),
-            line,
-        }),
+        at: Some(Place { word, line }),
     }
 }
 
@@ -562,9 +577,11 @@ fn at_its_place(
     let of_a_type = checked.place.filter(|of| of.0 == reason);
     let node = scoped.place(reason).or(of_a_type.map(|of| of.1));
     let at = node.map(|node| Place {
+        // A text in quotes is no word, and it can hold more than one line.
         word: tree
             .leaf(node)
             .or_else(|| tree.head(node))
+            .filter(|word| !word.starts_with('"'))
             .map(|word| module::without_a_number(word).into_owned()),
         line: tree.nodes()[node].line,
     });

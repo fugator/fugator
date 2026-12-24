@@ -479,8 +479,8 @@ fn lines(answer: &Answer, many: bool) -> String {
     let mut out = listed(&answer.findings, many);
     let mut pictures = Pictures::default();
     for (k, of) in answer.ticks.iter().enumerate() {
+        out += &pictures.why_none(k + 1, of).unwrap_or_default();
         if answer.stops.is_none() || of.picture.is_some() {
-            out += &pictures.why_none(k + 1, of).unwrap_or_default();
             out += &tick(k + 1, of);
         }
     }

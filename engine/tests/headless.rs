@@ -511,7 +511,18 @@ fn the_command_names_the_pictures_before_a_stop() {
     let count = std::fs::read_dir(&out).unwrap().count();
     assert!(count > 0, "{lines}");
     assert_eq!(lines.lines().count(), count + 1, "{lines}");
-    assert!(lines.lines().last().unwrap().starts_with("stops "));
+    let stops = lines.lines().last().unwrap();
+    assert!(stops.starts_with("stops ") && stops.ends_with(&format!(", after tick {count}")));
+
+    // Where those ticks have none, it says why.
+    let main = folder.write("b.fuga", &text.replace("p.uv.x", "1"));
+    let out = folder.path("none");
+    let lines = ends_with(1, &["run", &main, "--pictures", &out, "--size", "8x8"]);
+    let [why, stops] = lines.lines().collect::<Vec<_>>()[..] else {
+        panic!("{lines}");
+    };
+    assert!(why.starts_with("picture  none from tick 1 on: "), "{lines}");
+    assert!(stops.starts_with("stops "), "{lines}");
 }
 
 /// A finding names its file in a line of text where the program has several, and in none where it is
@@ -540,14 +551,23 @@ fn a_line_of_text_names_the_file_where_there_are_several() {
     assert_eq!(ends_with(1, &["run", &b]), lines(&one, false));
 }
 
-/// Programs at which the engine stops because of one place, with the word and the line of it: a name, a
-/// type, a name in a later version, and lines of a script that are none, whose value has such a name, or a
-/// value of another type.
+/// Programs at which the engine stops because of one place, with the word and the line of it.
 const PLACES: &[(&str, &str, u32)] = &[
+    // Names, the first of two, one in a later version, and a type.
     ("(+ 1\n   (hel 2))", "hel", 2),
     ("(generate (rel 1.0)\n  (fn [p] (* p.uv.x hel)))", "hel", 2),
-    ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
+    ("(+ (hal 1)\n   (hel 2))", "hal", 1),
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
+    ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
+    // A form that the engine lacks, and a number at a port.
+    ("(+ 1\n   (camera))", "camera", 2),
+    (
+        "(defisland a :tick 60 :out [(n Float :init 0.0)]\n  (send 1 -> n))\n(port a n)",
+        "1",
+        2,
+    ),
+    // Lines of a script: one that is none, a value with an unknown name, and values that a fader, an input,
+    // an input with `:from` and a device do not take, whenever their tick comes.
     (
         "(Control k :default 0.5)\n(control k)\n;; @ 0 k 0.7\n;; @ 4 k",
         ";; @ 4 k",
@@ -563,6 +583,36 @@ const PLACES: &[(&str, &str, u32)] = &[
         ";; @ 4 k true",
         3,
     ),
+    (
+        "(defisland w :tick 60 :in [(x Float :init 0.0)] :out [(y Float :init 0.0)] (send x -> y))\n\
+         (Control k :default 0.5)\n(+ (control k) (port w y))\n;; @ 90000 k true\n;; @ 99999 w x true",
+        ";; @ 99999 w x true",
+        5,
+    ),
+    (
+        "(defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))\n\
+         (defisland b :tick 60 :in [(x Int :from a)] x)\n;; @ 1 b x 5",
+        ";; @ 1 b x 5",
+        3,
+    ),
+    (
+        "(Pen stift)\n1\n;; @ 1 stift pen 3",
+        ";; @ 1 stift pen 3",
+        3,
+    ),
+    // A line that is none between versions, and one of a script beside them.
+    ("1\n;; === swop 2\n2", ";; === swop 2", 2),
+    ("1\n;; @ 0 k 1\n;; === swap 2\n2", ";; @ 0 k 1", 2),
+];
+
+/// Programs that stop, but at none of their lines alone: in a tick, at a value that a line of the script
+/// brings whose tick has not come, and at one of which only the reader knows that it does not take it.
+const NO_PLACES: &[&str] = &[
+    "(sqrt -1.0)",
+    "(Trigger f)\n(Control k :default 0)\n(+ (control k) (count (append (port show f) [])))\n\
+     ;; @ 90000 k true",
+    "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
+     ;; @ 0 k 0.5\n;; @ 1 j true",
 ];
 
 /// Where a stop comes from one place, it says the word and the line there.
@@ -592,10 +642,11 @@ fn a_stop_says_where() {
         assert!(data.contains(&says), "{data}");
         assert!(data.contains(&format!("\"line\": {line}}}")), "{data}");
     }
-    // What stops in a tick has no place, and a script that is not in the text none there.
+    let of_its_own = NO_PLACES.iter().map(|&text| (text, text));
+    // A script that is not in the text has no place there.
     let control = "(Control k :default 0.5)\n;; @ 1 k 0.5";
-    for (text, script) in [("(sqrt -1.0)", ""), (control, ";; @ 0 hel")] {
-        let outcome = run(&program(text), &Recording::of_block(script, 1));
+    for (text, script) in of_its_own.chain([(control, ";; @ 0 hel")]) {
+        let outcome = run(&program(text), &Recording::of_block(script, 4));
         assert!(
             matches!(outcome, Outcome::Stop { at: None, .. }),
             "{outcome:?}"
@@ -603,15 +654,30 @@ fn a_stop_says_where() {
     }
 }
 
+/// A text in quotes is no word of the program.
+#[test]
+fn a_stop_at_a_text_says_its_line() {
+    let text = "(texel (generate (rel 1.0) (fn [p] 1.0)) (ivec2 0 0)\n  :edge \"a{b}\nc\")";
+    let outcome = run(&program(text), &Recording::of_block(text, 1));
+    let Outcome::Stop { at: Some(at), .. } = outcome else {
+        panic!("{outcome:?}");
+    };
+    let line = 2;
+    assert_eq!(at, Place { word: None, line });
+}
+
 /// The place of a stop is one in the file where it stands.
 #[test]
 fn a_stop_names_its_file() {
-    let (wrong, word, line) = PLACES[2];
-    let wrong = format!("(module b){wrong}");
-    let project = Project::new(file("a", "(use b)\n1"), vec![file("b", &wrong)]).unwrap();
+    let wrong = "(module b)\n(defop f [(x Flaot)] -> Float x)";
+    let project = Project::new(file("a", "(use b)\n1"), vec![file("b", wrong)]).unwrap();
     let at = answer(&project, 1).stops.and_then(|of| of.at);
-    let (word, file) = (Some(word.to_string()), "b".to_string());
-    assert_eq!(at, Some(At { word, file, line }));
+    let at_the_type = At {
+        word: Some("Flaot".to_string()),
+        file: "b".to_string(),
+        line: 2,
+    };
+    assert_eq!(at, Some(at_the_type));
 }
 
 /// A person reads the same number, written as short as it can be, with pictures and without them.
@@ -643,12 +709,28 @@ fn a_number_is_written_short() {
     let out = folder.path("out");
     let without = printed(&["run", &main]);
     let with = printed(&["run", &main, "--pictures", &out]);
-    let ticks = |of: &str| -> Vec<String> {
-        let ticks = of.lines().filter(|line| line.starts_with("tick "));
-        ticks.map(str::to_string).collect()
+    let played = printed(&["play", &main, "--ticks", "4"]);
+    let rehearsal = Rehearsal {
+        ticks: 4,
+        size: Size::Unknown,
+        limit: None,
     };
-    assert_eq!(ticks(&without), ticks(&with));
-    assert_eq!(ticks(&with).len(), 4);
+    let read = file("a", &std::fs::read_to_string(&main).unwrap());
+    let project = Project::new(read, Vec::new()).unwrap();
+    let answer = rehearse(&project, rehearsal, None, as_text, None).unwrap();
+    let expected: Vec<String> = (1..)
+        .zip(&answer.ticks)
+        .map(|(k, tick)| {
+            let (value, target) = &tick.effects[0];
+            let own = tick.value.as_ref().unwrap();
+            format!("tick {k}   {own}   {value} -> {target}")
+        })
+        .collect();
+    assert_eq!(expected.len(), 4);
+    for said in [without, with, played] {
+        let ticks = said.lines().filter(|line| line.starts_with("tick "));
+        assert_eq!(ticks.collect::<Vec<_>>(), expected);
+    }
 }
 
 /// The status says whether the program was computed: 1 where it has an error or the engine stops at it.

@@ -41,7 +41,7 @@ pub(crate) fn play<'v>(
     loads: Loads<'_, 'v>,
     takes: Takes<'_>,
 ) -> Result<(), &'static str> {
-    let mut session = Session::begin(&version, 0, 0, Vec::new(), true)?;
+    let mut session = Session::begin(&version, 0, 0, true)?;
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
     while let Some(lines) = host.comes_in(k) {
@@ -134,7 +134,8 @@ impl Session {
     ) -> Result<Vec<Tick>, &'static str> {
         let mut ticks = Vec::new();
         while let Some(now) = self.next_before(end) {
-            self.compute(version, now, &mut ticks, device.as_deref_mut())?;
+            let computed = self.compute(version, now, &mut ticks, device.as_deref_mut());
+            computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
         }
         Ok(ticks)

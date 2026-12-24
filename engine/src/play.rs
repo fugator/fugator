@@ -131,9 +131,11 @@ pub fn play(
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
         let line = Input::Script(script_line(k, line).ok_or(NO_LINE)?);
         let line = Recording { inputs: vec![line] };
-        let script = Script::of(&version.tree, &version.scoped, &line).map_err(|of| of.1)?;
+        let script =
+            Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
         let value = |value: &str| crate::value_beside(version, size, value);
-        let mut happens = script.happens(value).map_err(|of| of.1)?.into_iter();
+        let happens = script.happens(value).map_err(|halt| halt.reason)?;
+        let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
     };
     host.begins(&findings);

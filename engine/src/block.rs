@@ -111,8 +111,9 @@ pub(crate) fn undivided(text: &str) -> String {
     lines.collect::<Vec<_>>().join("\n")
 }
 
-/// The versions of a block (ADR-0076), none where no line divides it; or the reason to stop.
-pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
+/// The versions of a block (ADR-0076), none where no line divides it; or the first line at which the engine
+/// stops, counted from 1, and why.
+pub(crate) fn versions(text: &str) -> Result<Option<Versions>, (u32, &'static str)> {
     let lines: Vec<&str> = text.split('\n').collect();
     let cuts: Vec<usize> = (0..lines.len()).filter(|&n| is_stage(lines[n])).collect();
     let Some(&first) = cuts.first() else {
@@ -133,7 +134,8 @@ pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
     let mut stages: Vec<Stage> = Vec::new();
     for (k, &cut) in cuts.iter().enumerate() {
         let before = stages.last().map_or(0, |stage| stage.after);
-        let (kind, after, confirm) = stage(lines[cut], before)?;
+        let of = stage(lines[cut], before);
+        let (kind, after, confirm) = of.map_err(|reason| (cut as u32 + 1, reason))?;
         let end = cuts.get(k + 1).copied().unwrap_or(lines.len());
         let below = &lines[cut + 1..end];
         let is_empty = below

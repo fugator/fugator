@@ -666,9 +666,11 @@ the names that the model uses over MCP (`model/mcp_server.py`):
   tick 1 on: …`, until a tick has a picture or another reason.
 - `stops` stands only where the engine stopped, with its reason; the ticks before that are those of a shorter
   run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
-  name that nobody knows, a type, the head of a form, or a line of the script. As text that is one line, such
-  as `stops    unknown name: hel, line 2`. A stop that only a tick brings, such as `non-finite`, has no place,
-  unless a line of the script brings it.
+  name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
+  text that is one line, such as `stops    unknown name: hel, line 2`. A stop that only a tick brings, such
+  as `non-finite`, has no place, unless it is a line of the script that stops it, and as text `run` says
+  behind which tick it came: `stops    non-finite, after tick 2`. The lines of those ticks it leaves out
+  then, but for the ones with a picture.
 - A value is written as the model shows it, but for an exponent, `1e20` where the model writes `1e+20`, and a
   raster of more than 64 texels, of which only the size stands there, as in `640x360[…]`. As text a `Float` is
   the shortest number that is the same `Float`, so `0.6` where the data say `0.6000000238418579`.
@@ -828,9 +830,10 @@ output, and call the same things by the same names.
 
 - The data of an answer are those of the command line with `--json`, as text and as `structuredContent`,
   but a value is cut off after 4000 characters, and in the answer of `run` ticks that show the same, one
-  after the other, are one entry whose `times` says how many. A picture stands behind them as an image in
-  PNG, and the data call it `image 1` and so on. `no_picture` stands at the ticks whose picture was asked for,
-  and else at a raster that is none, such as one of `Int`.
+  after the other, are one entry whose `times` says how many; what is left out of a value that is cut short
+  can differ in them. A picture stands behind them as an image in PNG, and the data call it `image 1` and so
+  on. `no_picture` stands at the ticks whose picture was asked for, and else at a raster that is none, such
+  as one of `Int`.
 - `plays` says whether the program goes on. Where it does not, `stops` says what the engine lacks for it,
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
