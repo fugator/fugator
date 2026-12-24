@@ -79,6 +79,7 @@ impl Walk<'_, '_, '_> {
                     false => of.over(&vec![0; active.len()]),
                 };
                 let start = Column { active, ..start };
+                start.data.bring()?;
                 self.turn.begins_with(self.scoped, read, &start)?;
                 start
             }
@@ -142,6 +143,7 @@ impl Builder<'_, '_, '_, '_> {
                     return Ok(start);
                 }
                 let any = self.any_of(&start)?;
+                any.bring()?;
                 let any = Column::new(any, vec![true]);
                 match self.walk.turn.begins_with(self.walk.scoped, of, &any) {
                     Ok(()) => return Ok(start),

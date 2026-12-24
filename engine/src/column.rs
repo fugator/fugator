@@ -15,13 +15,14 @@
 //! `holes` and would bring it.
 
 use std::borrow::Cow;
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
 use crate::collection::PoolKind;
 use crate::identity::Id;
-use crate::kernel::Slice;
+use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
 use crate::scope::{Declared, Defined, Parts};
 use crate::{Texels, Value};
@@ -59,6 +60,55 @@ pub(crate) enum Data {
     Size(Vec<Extent>),
     TexelPlace(Vec<TexelPlace>),
     Raster(Vec<Raster>),
+    /// Texels of a raster that lie on a device; only in a [`Raster`].
+    Away(Rc<Away>),
+}
+
+const IN_A_RASTER: &str = "only a raster holds such texels";
+
+/// The device went while it computed or while its texels were read. Nothing moves to the CPU in its place
+/// (GPU-09).
+pub(crate) const LOST: &str = "lost GPU";
+
+/// Texels on the device that computed them (ADR-0119): a number or a `Bool` each, or the number of a case.
+/// The CPU has them once it needs one of them.
+#[derive(Debug)]
+pub(crate) struct Away {
+    there: Rc<dyn There>,
+    /// The names of the enum, where they are the numbers of its cases.
+    pub(crate) cases: Option<Rc<Names>>,
+    here: OnceCell<Data>,
+}
+
+impl Away {
+    pub(crate) fn new(there: Rc<dyn There>) -> Away {
+        Away {
+            there,
+            cases: None,
+            here: OnceCell::new(),
+        }
+    }
+
+    /// The same as the numbers of the cases of this enum.
+    pub(crate) fn of_an_enum(&self, names: &Rc<Names>) -> Away {
+        Away {
+            cases: Some(Rc::clone(names)),
+            ..Away::new(Rc::clone(&self.there))
+        }
+    }
+
+    /// Brings them to the CPU, where they do not lie there yet.
+    fn bring(&self) -> Result<(), &'static str> {
+        if self.here.get().is_none() {
+            let texels = Data::of_a_kernel(self.there.read().map_err(|_| LOST)?);
+            let texels = match &self.cases {
+                Some(names) => Data::without_payload(names, texels.numbers_of_cases()),
+                None => texels,
+            };
+            self.here.get_or_init(|| texels);
+        }
+        Ok(())
+    }
 }
 
 /// The names that the values of a record or an enum are shown with: its own, and those of its
@@ -316,6 +366,7 @@ impl Data {
             Data::Size(v) => v.len(),
             Data::TexelPlace(v) => v.len(),
             Data::Raster(v) => v.len(),
+            Data::Away(v) => v.there.len(),
         }
     }
 
@@ -442,6 +493,7 @@ impl Data {
             Data::Size(v) => Data::Size(pick(v, lanes)),
             Data::TexelPlace(v) => Data::TexelPlace(pick(v, lanes)),
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
+            Data::Away(_) => self.here().pick(lanes),
         }
     }
 
@@ -480,6 +532,7 @@ impl Data {
             Data::Size(v) => grow(v, lanes),
             Data::TexelPlace(v) => grow(v, lanes),
             Data::Raster(v) => grow(v, lanes),
+            Data::Away(_) => unreachable!("{IN_A_RASTER}"),
         }
     }
 
@@ -515,6 +568,7 @@ impl Data {
             Some(Data::Size(_)) => of!(Size),
             Some(Data::TexelPlace(_)) => of!(TexelPlace),
             Some(Data::Raster(_)) => of!(Raster),
+            Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
             Some(Data::Record(first)) => Data::joined_records(&first.names, pieces),
             Some(Data::Case(first)) => Data::joined_cases(&first.names, pieces),
             Some(Data::List(_)) => {
@@ -691,9 +745,10 @@ impl Data {
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
             Data::Size(v) => Value::Size(v[lane].sides().to_vec()),
             Data::TexelPlace(_) => unreachable!("the checker lets no place out of its delegate"),
+            Data::Away(_) => self.here().value(lane),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
-                texels: match v[lane].texels() {
+                texels: match v[lane].texels().here() {
                     Data::Int(v) => Texels::Int(v.clone()),
                     Data::Float(v) => Texels::Float(v.clone()),
                     Data::Bool(v) => Texels::Bool(v.clone()),
@@ -1016,7 +1071,8 @@ impl Data {
                 | Data::Duration(_)
                 | Data::Id(_)
                 | Data::Record(_)
-                | Data::Case(_),
+                | Data::Case(_)
+                | Data::Away(_),
                 _,
             ) => unreachable!("the checker gives both sides one type"),
         }
@@ -1099,9 +1155,55 @@ fn size(parts: &[Data]) -> usize {
 }
 
 impl Data {
+    /// Brings the texels of the rasters in it to the CPU, for whoever reads them there.
+    pub(crate) fn bring(&self) -> Result<(), &'static str> {
+        match self {
+            Data::Away(of) => of.bring(),
+            Data::Raster(of) => of.iter().try_for_each(|raster| raster.texels().bring()),
+            Data::Record(of) => of.fields.iter().try_for_each(Data::bring),
+            Data::Case(of) => {
+                let mut parts = of.payloads.iter().flat_map(|(_, payload)| payload);
+                parts.try_for_each(Data::bring)
+            }
+            Data::List(of) => of.of.bring(),
+            Data::Pool(of) => of.values.of.bring(),
+            _ => Ok(()),
+        }
+    }
+
+    /// Texels as they lie on the CPU, once they were brought there.
+    pub(crate) fn here(&self) -> &Data {
+        match self {
+            Data::Away(of) => of.here.get().expect("whoever reads them brings them"),
+            of => of,
+        }
+    }
+
+    /// The type of the texels, where they are numbers, `Bool` or the numbers of cases.
+    pub(crate) fn kind(&self) -> Option<Kind> {
+        match self {
+            Data::Int(_) => Some(Kind::Int),
+            Data::Float(_) => Some(Kind::Float),
+            Data::Bool(_) => Some(Kind::Bool),
+            Data::Away(of) => Some(of.there.kind()),
+            _ => None,
+        }
+    }
+
+    /// The numbers of cases, or of keywords, as a kernel gives them.
+    pub(crate) fn numbers_of_cases(&self) -> Vec<usize> {
+        let Data::Int(numbers) = self else {
+            unreachable!("the number of a case or of a keyword is an Int")
+        };
+        let numbers = numbers.iter().map(|&n| usize::try_from(n));
+        numbers
+            .map(|n| n.expect("no case has a number below 0"))
+            .collect()
+    }
+
     /// The texels at these places of a raster.
     pub(crate) fn part(&self, texels: Range<usize>) -> Data {
-        match self {
+        match self.here() {
             Data::Int(of) => Data::Int(of[texels].to_vec()),
             Data::Float(of) => Data::Float(of[texels].to_vec()),
             Data::Bool(of) => Data::Bool(of[texels].to_vec()),
@@ -1109,7 +1211,7 @@ impl Data {
                 let fields = of.fields.iter().map(|field| field.part(texels.clone()));
                 Data::record(&of.names, fields.collect(), texels.len())
             }
-            _ => self.pick(&texels.collect::<Vec<_>>()),
+            of => of.pick(&texels.collect::<Vec<_>>()),
         }
     }
 
@@ -1127,6 +1229,8 @@ impl Data {
             lanes.map(|lane| of(lane).unwrap_or_default()).collect()
         }
         const ONE_TYPE: &str = "the checker gives the rasters one type";
+        let rasters: Vec<&Data> = rasters.iter().map(|of| of.here()).collect();
+        let rasters = &rasters[..];
         match rasters.first() {
             Some(Data::Int(_)) => Data::Int(each(rasters, at, |of| match of {
                 Data::Int(of) => of,
@@ -1171,6 +1275,7 @@ impl Data {
             Data::Int(of) => Slice::Int(of),
             Data::Float(of) => Slice::Float(of),
             Data::Bool(of) => Slice::Bool(of),
+            Data::Away(of) => Slice::There(&of.there),
             _ => unreachable!("a kernel reads numbers and Bool"),
         }
     }
@@ -1314,7 +1419,8 @@ impl Column {
             | Data::Case(_)
             | Data::List(_)
             | Data::Pool(_)
-            | Data::Raster(_) => vec![true; active.len()],
+            | Data::Raster(_)
+            | Data::Away(_) => vec![true; active.len()],
         };
         Column {
             data,

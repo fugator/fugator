@@ -34,7 +34,7 @@ use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Raster};
-use crate::kernel::{Kernel, Note, Read, Scalar, Step};
+use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
 use crate::library::Head;
 use crate::op::Op;
@@ -605,7 +605,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         self.read_by(shape, &mut |builder, raster| {
             // A filter mixes numbers of `Float`; of anything else it takes the texel before the place.
-            let mixes = matches!(builder.raster_of(raster).texels(), Data::Float(_));
+            let mixes = builder.raster_of(raster).texels().kind() == Some(kernel::Kind::Float);
             if how.filter == Filter::Nearest || !mixes {
                 return builder.push(read(raster, texel.clone()));
             }
