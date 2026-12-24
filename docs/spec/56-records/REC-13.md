@@ -29,6 +29,19 @@ Ein Enum, das klein heißt, und einer seiner Fälle:
 (defenum modus (Ruhe) (wild))
 ```
 
+Jeder Gebrauch eines solchen Namens ist wie ein Loch ([[FIND-12]]); was er bedeutet, zeigt erst die Reparatur:
+
+```fuga finding=E-NAME-04@1
+(defrecord punkt (x Float))
+(let [p (punkt :y 1.0)] p.z)
+```
+
+```fuga finding=E-NAME-04@1
+(defenum groesse (Klein) (Gross))
+(derive Ord groesse)
+(Control c :default (if (< (Klein) (Gross)) 1 2) :range [0 5])
+```
+
 Groß geschrieben ist beides gültig; der Wert ist 1.0:
 
 ```fuga clean value=1.0

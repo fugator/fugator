@@ -31,6 +31,13 @@ Zwei Typparameter und keiner:
   (leer [(x Int)] -> Bool))
 ```
 
+Ein großgeschriebener Name ist ein Typ und kein Typparameter ([[TYPE-08]]):
+
+```fuga finding=E-FORM-03@1
+(definterface Viel [Int]
+  (viel [(x Int)] -> Int))
+```
+
 So auch `22-pga` in Zeile 18, mit einem Pfeil in der Klammer. Was es damit will, die Produkte zweier Typen, schreibt ein eigenes Rechenzeichen ([[SIGN-01]]):
 
 ```fuga finding=E-FORM-03@1

@@ -36,7 +36,7 @@ def interface_parts(node):
 def one_parameter(node):
     """Is the definterface written so, with one type parameter (IFACE-34)?"""
     parts = interface_parts(node)
-    return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0])
+    return parts is not None and len(parts[1]) == 1 and is_name(parts[1][0]) and parts[1][0].text[:1].islower()    # TYPE-08
 
 
 def named_low(node):
@@ -235,12 +235,14 @@ LIKE_HOLES = []           # functions(facts) -> names of definitions that no def
 
 def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
-    a case that only the second of two enums of one name has."""
+    a case that only the second of two enums of one name has, and a type whose definition gives it a name that none may
+    have (REC-13, FIND-12)."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
+    second |= {n.text for n, *_ in type_names_of(facts) if not n.text[:1].isupper()}
     facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
                                                        *(names(facts) for names in LIKE_HOLES))
 

@@ -71,7 +71,7 @@ Den Befund meldet `declare_stored` ([[STORE-14]]), wo es den Typ liest; diese Re
 ```python
 def not_stored(typ, t):
     """What a value of this type holds that no Stored holds: events, or what lies on the GPU; None if there is none."""
-    return next((inner for inner in held(typ, t) if inner.name == 'Events' or shape(inner)), None)
+    return next((inner for inner in types_held(typ, t) if inner.name == 'Events' or shape(inner)), None)
 
 
 @rule('STORE-07')

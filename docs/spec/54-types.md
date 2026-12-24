@@ -1714,14 +1714,14 @@ PARTS = []                # functions(type, typing) -> the types of its fields o
 HOLDERS = []              # the same for a type that is no enum and no record, which no pool carries (COLL-73; chapter 85: Pair)
 
 
-def held(typ, t, met=()):
+def types_held(typ, t, met=()):
     """A type and every type a value of it holds: in an element, in a field or in a payload. A type that holds itself in a
     list is met once."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:
         return []
     parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
-    return [typ] + [inner for part in parts for inner in held(part, t, (*met, typ))]
+    return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ))]
 
 
 def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
@@ -1792,14 +1792,14 @@ def pool_on_gpu(node, t):
 def fixed_size(typ, node, on_gpu, t):
     """A pool carries values of a fixed size (COLL-15): on the GPU texel types, where GPU-33 names the code of an Id in
     a record, on the CPU what COLL-73 names. Where on_gpu is None, it may lie on either, and only what neither carries is
-    wrong (FIND-02)."""
+    wrong (FIND-02): a texel of the GPU counts there as the value in it."""
     def unfit(whole, gpu):
         return whole if gpu and whole == ID else no_texel(whole, t, (ID,) if gpu else POOLED_TYPES)
 
     def check():
         whole = seen(typ, t)
         part = unfit(whole, on_gpu)
-        if part is not None and (on_gpu is not None or unfit(texel_view(whole, t), True) is not None):
+        if part is not None and (on_gpu is not None or unfit(texel_view(whole, t), on_gpu) is not None):
             t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
     t.soon(check, lambda: known_within(typ, t))
 ```

@@ -164,7 +164,7 @@ def not_resizes(shown):
 
 def holds_raster(typ, t):
     """Does a raster lie in a value of this type: the value itself, an element or a part of it?"""
-    return any(shape(inner) for inner in held(typ, t))
+    return any(shape(inner) for inner in types_held(typ, t))
 
 
 @rule('RASTER-73')
