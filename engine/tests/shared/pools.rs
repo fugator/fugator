@@ -89,6 +89,8 @@ const OF_DOTS: &[&str] = &[
     "(with d :n (+ d.n t))",
     "(let [y (+ (prev y 0.0) d.x)] (Dot :x y :n t :up (< y 2.0)))",
     "(let [v d.x] (+ (prev v 0.0) v))",
+    // The cell of a name holds all of it, and a `prev` can look back at one field (LET-07, PREV-02).
+    "(if (prev d.up true) (prev d.x h) (float (prev d.n t)))",
 ];
 
 /// What goes over a pool as a whole: `sum`, `count` and their like, and the operations that give a pool.

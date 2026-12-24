@@ -93,7 +93,7 @@ pub(super) struct Elements<'w> {
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
     /// and that.
-    cells: BTreeMap<At, (usize, Held)>,
+    cells: BTreeMap<(At, Vec<&'w str>), (usize, Held)>,
     /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
     entering: BTreeMap<At, usize>,
     /// For each `every-when` the step that says whether its body runs, and the one that says whether it
@@ -681,9 +681,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// What the cell at this place holds of each element, which is like this value: the step that says
     /// whether it holds one, and that.
-    fn cell_of_each(&mut self, at: At, like: &Held) -> Result<(usize, Held), &'static str> {
+    fn cell_of_each(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        like: &Held,
+    ) -> Result<(usize, Held), &'static str> {
+        let fields = used.into_iter().flat_map(|used| self.fields_of(used));
+        let fields: Vec<&str> = fields.collect();
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
-        if let Some(cell) = elements.cells.get(&at) {
+        if let Some(cell) = elements.cells.get(&(at, fields.clone())) {
             return Ok(cell.clone());
         }
         let (body, node) = at;
@@ -704,7 +711,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;
                 let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
-                self.of_each_element(&cell.data.pick(&lanes))?
+                self.of_each_element(&cell.data.behind(fields.iter().copied()).pick(&lanes))?
             }
             None => {
                 let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
@@ -713,16 +720,21 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         self.round = round;
         let elements = self.elements.as_mut().expect("it has some");
-        elements.cells.insert(at, (held, value.clone()));
+        elements.cells.insert((at, fields), (held, value.clone()));
         Ok((held, value))
     }
 
     /// A `prev` that looks back at the cell at this place, with this start value (PREV-06).
-    pub(super) fn looks_back(&mut self, at: At, start: &Held) -> Result<Held, &'static str> {
+    pub(super) fn looks_back(
+        &mut self,
+        at: At,
+        used: Option<usize>,
+        start: &Held,
+    ) -> Result<Held, &'static str> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, start)?;
+        let (held, value) = self.cell_of_each(at, used, start)?;
         self.either(held, &value, start)
     }
 
@@ -740,7 +752,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, value)?;
+        let (held, last) = self.cell_of_each(at, None, value)?;
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);

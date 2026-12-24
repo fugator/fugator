@@ -234,6 +234,8 @@ const WHOLE: &[&str] = &[
     // A cell that holds no number: its start value is computed in the first tick only.
     "(let [k :a t (+ (prev t 0) 1) z (if (< t 2) 1.0 0.0) f (fn [x y] y)] (generate (vox 1 1 1) \
      (fn [p] (f (prev k (reset-when (< (/ p.uvw.x z) 1.0) :c)) 1.0))))",
+    "(defrecord P (a Float) (at Vec2)) (let [t (+ (prev t 0) 1) q (P :a 0.3 :at (vec2 (float t) 1.0))] \
+     (generate (vox 3 1 1) (fn [p] (+ (* (prev q.a 2.0) p.uvw.x) (prev q.at.x 0.5)))))",
     // Fields of a record, a name that a pattern binds, and an operator for any type.
     "(defrecord P (a Float) (b Int)) (let [q (P :a 0.3 :b 3)] (generate (vox 3 1 1) \
      (fn [p] (if (< p.px.x q.b) (* q.a p.uvw.x) q.a))))",
