@@ -13,6 +13,9 @@ use crate::reading::{Edge, Filter};
 /// The box of the model for options that no text names.
 pub(crate) const SIGNATURES: &str = "raster-signatures";
 
+/// The reason to stop where `main` has the size of an output that nobody says.
+pub(crate) const OUTPUT_SIZE: &str = "output-size";
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(rel k)`, `(vox x y z)`, `(pixels x y)`, `(size-of r)`, `(generate size delegate)`, `(fill size value)`,
     /// `(select c a b)`, `(texel r place)` and `(sample r place)`. What an option is that no text names, nobody
@@ -141,20 +144,20 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// RASTER-17, RASTER-64: without a size of reference each `(rel k)` that `main` measures has a finding, but
-    /// none that another island reaches, or that stands in an operator which `main` does not reach.
+    /// none that another island reaches, or that stands in an operator which `main` does not reach. An output
+    /// gives `main` the size of its device (RASTER-16), and where nobody says that one, a run stops at a
+    /// `(rel k)` ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
-        let is_without = match self.out.size {
-            Size::Of(..) => false,
-            Size::Without => true,
-            // An output gives `main` the size of its device (RASTER-16).
-            Size::Unknown => !self.has_an_output(),
-        };
-        if !is_without {
-            return;
-        }
         let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
-        if each.is_empty() {
+        let Some(&first) = each.first() else {
             return;
+        };
+        match self.out.size {
+            Size::Of(..) => return,
+            Size::Unknown if self.has_an_output() => {
+                return self.out.stops_at(first, OUTPUT_SIZE);
+            }
+            Size::Unknown | Size::Without => {}
         }
         let tops = self.tree.tops().iter().copied();
         let is_defined =

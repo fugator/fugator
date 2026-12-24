@@ -16,6 +16,7 @@ use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster, TexelPlace};
 use crate::kernel::{self, Field, Outside, Refusal};
 use crate::library::Vector;
+use crate::scope::OUTPUT_SIZE;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
 pub(super) const LARGE: &str = "larger sizes than the engine counts";
@@ -62,8 +63,10 @@ impl Walk<'_, '_, '_> {
     /// RASTER-18: the size of reference times `k` in each direction, computed in binary32, rounded
     /// down, at least 1.
     fn of_reference(&self, k: f32) -> Result<Extent, &'static str> {
-        let Size::Of(width, height) = self.scoped.size else {
-            unreachable!("without a size of reference it is an error (RASTER-17)")
+        let (width, height) = match self.scoped.size {
+            Size::Of(width, height) => (width, height),
+            Size::Unknown => return Err(OUTPUT_SIZE),
+            Size::Without => unreachable!("without a size of reference it is an error (RASTER-17)"),
         };
         let mut sides = [0; 2];
         for (side, of) in sides.iter_mut().zip([width, height]) {

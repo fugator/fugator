@@ -274,7 +274,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `builtin-targets`, `emit-hint`, `effect-purity` | `62-effects` |
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
-| `island-rasters`, `raster-signatures` | `67-rasters` |
+| `island-rasters`, `raster-signatures`, `output-size` | `67-rasters` |
 | `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-205`, `NR-206` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |

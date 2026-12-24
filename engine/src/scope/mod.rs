@@ -104,7 +104,7 @@ pub(crate) use device::Status;
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
-pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
+pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Equality, KEYWORD_AS_VALUE, Parts};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;

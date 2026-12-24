@@ -1019,3 +1019,4 @@
 ["(OscIn s :port 9000 :out [(x Float :init 0.0)])\n(port s x)\n;; === swap 2\n(defisland s :tick 60 :out [(x Float :init 0.25)] (send 0.5 -> x))\n(port s x)", "an island in the place of a device of the same name (DEVICE-55)"]
 ["(DmxOut d :universe 1 :in [(x Color :at 1 :count 2) (y Int :at 7)])\n(defisland i :tick 40 :out [(z Int :to d.y)] (send 200 -> z))\n(output d.x [(rgb 1.0 0.5 0.0)])", "light from `main` and from an island at another rate (DEVICE-82, PORT-45)"]
 ["(Venue saal (Output wand :display 1))\n(output wand (* 0.5 (generate (pixels 2 1) (fn [p] p.uv.x))))", "a picture for an output that a `Venue` names (DEVICE-72)"]
+["(DmxOut d :universe 1 :in [(x Float :at 1)])\n(defisland i :tick 40 (output d.x 1.0))\n(generate (pixels 2 1) (fn [p] p.uv.x))", "a size in pixels needs no other one (RASTER-65)"]
