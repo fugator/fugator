@@ -92,6 +92,9 @@ pub enum Step {
     Hash(usize, usize),
     /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
     HashFloat(usize),
+    /// `noise2` or `noise3` at the place whose components these steps give, with the seed of the last step
+    /// (MATH-30).
+    Noise(Vec<usize>, usize),
     /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
     /// finite number where it is beyond that.
     Half(usize),
@@ -168,6 +171,7 @@ impl Step {
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
             Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
             Step::Hash(before, value) => all(&[*before, *value]),
+            Step::Noise(at, seed) => all(&[&at[..], &[*seed]].concat()),
             Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
                 (*condition, None),
@@ -204,7 +208,7 @@ impl Step {
             | Step::State(step, _)
             | Step::After(step, _) => of(step),
             Step::If(a, b, c) => [a, b, c].into_iter().for_each(of),
-            Step::With(step, steps) | Step::Next(step, steps) => {
+            Step::With(step, steps) | Step::Next(step, steps) | Step::Noise(steps, step) => {
                 of(step);
                 steps.iter_mut().for_each(of);
             }

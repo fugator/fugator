@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use super::library::noises;
 use super::operators::apply;
 use super::raster::{field_of_a_place, place};
 use super::reading::read_of;
@@ -217,6 +218,10 @@ impl Trace<'_> {
                     hash.int()
                 });
                 Data::Int(mixed.collect())
+            }
+            Step::Noise(at, seed) => {
+                let at: Vec<&Column> = at.iter().map(|&k| self.column(k)).collect();
+                Data::Float(noises(&at, self.column(*seed)))
             }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
             Step::Half(of) => {

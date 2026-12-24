@@ -53,6 +53,7 @@ mod branch;
 mod cells;
 mod collections;
 mod components;
+mod composed;
 mod defop;
 mod draw;
 mod each;
@@ -60,6 +61,7 @@ mod effect;
 mod fade;
 mod fading;
 mod function;
+mod grain;
 mod held;
 mod identity;
 mod instances;
@@ -99,6 +101,7 @@ use crate::check::{NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
+use crate::library::Head;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -548,6 +551,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Operator(_) | Role::Timed(_) | Role::Make(_) => {
                 Task::each(instance, self.arguments(id).iter().copied(), active)
             }
+            Role::Named { args, .. } => Task::each(instance, args.iter().copied(), active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -596,6 +600,14 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Geometry { list, .. } => Task::each(instance, [*list], active),
             Role::FitCurve { list, tolerance } => Task::each(instance, [*list, *tolerance], active),
             Role::Select(args) => Task::each(instance, *args, active),
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => {
+                let args = [*picture, *strength].into_iter().chain(*scale);
+                Task::each(instance, args, active)
+            }
             Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
             Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
             Role::Record { values, .. } => {
@@ -618,7 +630,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// How many parts of values the node compares, once all it needs is computed.
     fn compared(&self, (instance, id): Key) -> usize {
         match self.scoped.roles[id] {
-            Role::Operator(Op::Equal) => {
+            Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => {
                 let first = self.arguments(id)[0];
                 self.computed((instance, first)).data.size()
             }
@@ -636,7 +648,14 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 literal::literal(text, self.typed.floats[id], active)
             }
-            Role::Operator(op) => self.compute_operator(at, *op, active)?,
+            Role::Operator(op) => {
+                self.compute_operator((instance, self.arguments(id)), *op, active)?
+            }
+            Role::Named { op, args } => {
+                let op = op.expect("the checker passes no call that does not fit");
+                self.compute_operator((instance, args), op, active)?
+            }
+            Role::Constant(x) => Column::new(Data::Float(vec![*x; active.len()]), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {
@@ -727,6 +746,11 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Select(args) => self.compute_select(instance, args, active)?,
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => self.compute_grain(instance, (*picture, *strength, *scale), &active)?,
             Role::Texel { raster, place, how } => {
                 self.compute_texel(instance, [*raster, *place], *how, active)?
             }

@@ -1,5 +1,5 @@
 //! Calls of the eight operators (`20-expressions`) and of the names of the library that compute
-//! (`73-library`, `74-time`): what each takes and gives.
+//! (`73-library`, `74-time`, `78-math`): what each takes and gives.
 //!
 //! A call whose arguments must be known first waits for them ([`Checker::computed`]): `(+ a b)` is over
 //! numbers, over a vector and a number, or over two times. What is wrong whatever stands beside it is
@@ -11,7 +11,7 @@
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::library::{Head, Vector};
+use crate::library::{Head, Noise, Vector};
 use crate::op::Op;
 
 /// A call, or one step of it, whose type rests on those of its arguments.
@@ -31,7 +31,8 @@ pub(super) enum What {
     Pair(Op, usize),
     /// `min` or `max` where one of the two is a vector.
     PerComponent(Head),
-    /// `dot`, `length`, `distance` or `normalize`: vectors of one type, none of them a colour.
+    /// `dot`, `length`, `distance`, `normalize`, `limit-length` or `fbm`: vectors of one type, none of them a
+    /// colour.
     Whole(Head),
     /// `-` over one value.
     Negation,
@@ -73,17 +74,99 @@ impl Checker<'_, '_> {
         match op {
             Op::Less | Op::Equal | Op::Not => BOOL,
             Op::Modulo => INT,
-            Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => {
-                BOOL
-            }
-            Op::Library(Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int) => INT,
-            Op::Library(Head::Float | Head::Length | Head::Distance) => FLOAT,
-            Op::Library(Head::Rgb | Head::Rgba | Head::Over) => {
-                self.types.atom(Name::Vector(Vector::COLOR))
-            }
-            Op::Library(Head::Cross) => self.types.atom(Name::Vector(Vector::VEC3)),
+            Op::Library(head) => match head {
+                Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast => BOOL,
+                Head::NotEqual => BOOL,
+                Head::FloorInt | Head::CeilInt | Head::RoundInt | Head::Int => INT,
+                Head::Float | Head::Length | Head::Distance => FLOAT,
+                Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Atan => FLOAT,
+                Head::Atan2 | Head::Exp | Head::Log | Head::Pow | Head::AngleOf => FLOAT,
+                Head::Smoothstep | Head::Step | Head::Noise { .. } | Head::Luma => FLOAT,
+                Head::Rgb | Head::Rgba | Head::Over => self.of_vectors(Vector::COLOR),
+                Head::Fade | Head::ShiftHue | Head::GradientMap => self.of_vectors(Vector::COLOR),
+                Head::Cross => self.of_vectors(Vector::VEC3),
+                Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
+                _ => ANY,
+            },
             _ => ANY,
         }
+    }
+
+    fn of_vectors(&mut self, of: Vector) -> Type {
+        self.types.atom(Name::Vector(of))
+    }
+
+    /// The type of each argument of a name that has the same whatever stands beside it (LIB-05, LIB-41,
+    /// POSE-01, DRAW-05, MATH-09 to MATH-47); none for the other names.
+    fn wanted(&mut self, head: Head, count: usize) -> Option<Vec<Type>> {
+        let [circle, space, colour] =
+            [Vector::VEC2, Vector::VEC3, Vector::COLOR].map(|of| self.of_vectors(of));
+        Some(match head {
+            Head::And | Head::Or => vec![BOOL; count],
+            Head::Rgb | Head::Rgba | Head::UnitCircle | Head::Smoothstep | Head::Step => {
+                vec![FLOAT; count]
+            }
+            Head::Sin | Head::Cos | Head::Tan | Head::Asin | Head::Acos | Head::Atan => vec![FLOAT],
+            Head::Exp | Head::Log => vec![FLOAT],
+            Head::Atan2 | Head::Pow => vec![FLOAT; 2],
+            Head::Cross => vec![space; 2],
+            Head::Over => vec![colour; 2],
+            Head::AngleOf => vec![circle],
+            Head::Rotate => vec![circle, FLOAT],
+            Head::Fade | Head::ShiftHue => vec![colour, FLOAT],
+            Head::Luma => vec![colour],
+            Head::GradientMap => {
+                let mut wanted = vec![colour; count];
+                wanted[0] = FLOAT;
+                wanted
+            }
+            Head::Noise { of, .. } => {
+                let mut wanted = vec![INT; count];
+                wanted[0] = match of {
+                    Noise::Two => circle,
+                    Noise::Three => space,
+                    // [`Checker::named`] looks at it.
+                    Noise::Sum => ANY,
+                };
+                wanted
+            }
+            _ => return None,
+        })
+    }
+
+    /// A call whose arguments have names, in the order in which the name takes them; none where it does not
+    /// fit. What it gives, its name says alone (TYPE-30).
+    pub(super) fn named(&mut self, id: usize, op: Option<Op>, nodes: &[usize]) -> Type {
+        let whole = self.given(nodes);
+        let args = self.seen_as_texels(&whole);
+        let of = match op {
+            None => {
+                self.miscalled(id, nodes);
+                FLOAT
+            }
+            Some(Op::Library(head)) => {
+                let wanted = self.wanted(head, args.len()).unwrap_or_default();
+                let mut each: Vec<(Type, (Type, usize))> =
+                    wanted.into_iter().zip(args.iter().copied()).collect();
+                each.sort_by_key(|&(_, (_, node))| node);
+                for (want, arg) in each.into_iter().filter(|&(want, _)| want != ANY) {
+                    self.each_is(want, &[arg]);
+                }
+                // MATH-38.
+                if matches!(head, Head::Noise { of: Noise::Sum, .. })
+                    && !self.has_a_hole(&args[..1])
+                {
+                    self.computed(Call {
+                        node: id,
+                        what: What::Whole(head),
+                        args: vec![args[0]],
+                    });
+                }
+                self.always(Op::Library(head), &args)
+            }
+            Some(_) => unreachable!("only names of the library have named arguments"),
+        };
+        self.of_the_library_per_texel(of, &whole, id)
     }
 
     /// A call of an operator.
@@ -444,17 +527,16 @@ impl Checker<'_, '_> {
     /// A call of a name of the library that takes so many arguments.
     fn of_the_library(&mut self, id: usize, head: Head, args: Vec<(Type, usize)>) -> Type {
         let op = Op::Library(head);
-        // Of these each argument has one type, whatever stands beside it (LIB-05, LIB-41, POSE-01, DRAW-05).
-        let of_each = match head {
-            Head::And | Head::Or => Some(BOOL),
-            Head::Rgb | Head::Rgba => Some(FLOAT),
-            Head::Cross => Some(self.types.atom(Name::Vector(Vector::VEC3))),
-            Head::Over => Some(self.types.atom(Name::Vector(Vector::COLOR))),
-            _ => None,
-        };
-        if let Some(want) = of_each {
-            self.each_is(want, &args);
-            return self.always(op, &args);
+        if let Some(wanted) = self.wanted(head, args.len()) {
+            let has_a_hole = self.has_a_hole(&args);
+            for (want, &arg) in wanted.into_iter().zip(&args) {
+                self.each_is(want, &[arg]);
+            }
+            return match head {
+                // A number that is wrong here is no hole.
+                Head::Over if !has_a_hole => self.gives(op),
+                _ => self.always(op, &args),
+            };
         }
         let is_whole = matches!(
             head,
@@ -486,6 +568,22 @@ impl Checker<'_, '_> {
                     }
                 }
                 BOOL
+            }
+            // MATH-26.
+            (Head::NotEqual, &[a, b]) => {
+                if let Some(of) = self.alike(a, b) {
+                    self.soon(Later::Equality { of, node: id });
+                }
+                BOOL
+            }
+            // MATH-24.
+            (Head::LimitLength, &[v, most]) => {
+                self.each_is(FLOAT, &[most]);
+                self.computed(Call {
+                    node: id,
+                    what: What::Whole(head),
+                    args: vec![v],
+                })
             }
             (Head::Min | Head::Max, &[a, b]) => self.smaller_or_larger(id, head, a, b),
             // `(min (max x lo) hi)` (LIB-16).
@@ -565,7 +663,8 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39).
+    /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and
+    /// `limit-length` and `fbm` over one (MATH-24, MATH-38).
     fn over_vectors(&mut self, call: &Call, head: Head) -> Type {
         if self.wrong_ones(call) {
             return ANY;
@@ -576,7 +675,7 @@ impl Checker<'_, '_> {
         let of = self.types.now(call.args[0].0);
         match head {
             Head::Dot => component(self.types.vector(of).expect("each is a vector")),
-            Head::Normalize => of,
+            Head::Normalize | Head::LimitLength => of,
             _ => FLOAT,
         }
     }

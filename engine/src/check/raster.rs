@@ -6,7 +6,7 @@ use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
-use crate::part::LIBRARY;
+use crate::part::{FAULT, LIBRARY};
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Role, Scoped, Target};
 
@@ -115,6 +115,21 @@ impl Checker<'_, '_> {
         self.by_raster(ByRaster::New(texel), size, node)
     }
 
+    /// `paper-grain`: a picture in colour, how strong the grain is, and how fine (MATH-49).
+    pub(super) fn grain(&mut self, picture: usize, strength: usize, scale: Option<usize>) -> Type {
+        let of = self.type_of_a_picture();
+        self.expect(of, self.typ(picture), picture, MISFIT);
+        for number in [strength].into_iter().chain(scale) {
+            self.expect(FLOAT, self.typ(number), number, MISFIT);
+        }
+        of
+    }
+
+    pub(super) fn type_of_a_picture(&mut self) -> Type {
+        let colour = self.types.atom(Name::Vector(Vector::COLOR));
+        self.types.raster(Dimensions::Two, colour)
+    }
+
     /// The size says which place the delegate gets, and with the type the delegate gives, which raster comes
     /// out (RASTER-82). A value on the GPU counts there as its texel.
     pub(super) fn generate(&mut self, id: usize, size: usize, delegate: usize) -> Type {
@@ -150,12 +165,23 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        self.types.has_sides(self.typ(value))
+        let makes_one = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
-                    Role::Generate { .. } | Role::Fill { .. }
-                ))
+                    Role::Generate { .. }
+                        | Role::Fill { .. }
+                        | Role::Grain { .. }
+                        | Role::Miscalled {
+                            gives: Given::Picture,
+                            ..
+                        }
+                ));
+        // The model takes a chain for something else than the call that it stands for (DEFOP-31).
+        if makes_one && self.tree.is_a_chain(value) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        makes_one
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).

@@ -15,6 +15,7 @@
 //! - [`collections`]: lists, pools and the operations over collections (`64-collections`);
 //! - [`raster`]: `rel`, `vox`, `size-of`, `generate` and what reads a raster (`67-rasters`);
 //! - [`texel`]: what a raster and a pool hold (`67-rasters`, `64-collections`);
+//! - [`library`]: the calls of the library with named arguments, `pi` and `tau` (`78-math`);
 //! - [`gpu`]: which bodies are written to compute on the GPU (`66-gpu`);
 //! - [`interface`]: interfaces, their instances and `derive` (`59-interfaces`);
 //! - [`record`]: records and enums, what builds a value of one, and `with` (`56-records`);
@@ -53,6 +54,7 @@ mod gpu;
 mod identity;
 mod interface;
 mod island;
+mod library;
 pub(crate) mod matching;
 mod messages;
 mod modules;
@@ -82,7 +84,7 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::Vector;
+use crate::library::{Noise, Vector};
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
@@ -304,6 +306,8 @@ pub(crate) enum Role {
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
+    /// `pi` or `tau`, also at the head of a field path (MATH-07, MATH-08).
+    Constant(f32),
     /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
     Timed(Timed),
     /// A call of a function of `75-identity` over the other children.
@@ -434,6 +438,15 @@ pub(crate) enum Role {
     FitCurve { list: usize, tolerance: usize },
     /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
     Draw(Drawing),
+    /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
+    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)). None where the call does not fit.
+    Named { op: Option<Op>, args: Vec<usize> },
+    /// `paper-grain` over a picture (MATH-49).
+    Grain {
+        picture: usize,
+        strength: usize,
+        scale: Option<usize>,
+    },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
 }
@@ -455,6 +468,8 @@ pub(crate) enum Given {
     },
     /// A camera (CAM-04).
     Camera,
+    /// A picture in colour (MATH-49).
+    Picture,
     /// Nobody knows.
     Hole,
 }
@@ -486,6 +501,7 @@ impl Role {
                 | Role::Select(_)
                 | Role::Texel { .. }
                 | Role::Draw(_)
+                | Role::Grain { .. }
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -1033,6 +1049,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" => {
                 self.drawing_form(node, head, children, context);
             }
+            _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
+            "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);

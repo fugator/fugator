@@ -47,7 +47,8 @@ impl Walk<'_, '_> {
     }
 }
 
-/// Whether this makes a collection, and does not only go over one.
+/// Whether this makes a collection, and does not only go over one, or is a `paper-grain`, which makes a raster
+/// (MATH-04).
 pub(crate) fn makes_a_collection(role: &Role) -> bool {
     match role {
         Role::Operation { of, .. }
@@ -55,8 +56,9 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
             gives: Given::Of(of),
             ..
         } => matches!(of, Operation::Append | Operation::IterateAll),
-        Role::Miscalled { gives, .. } => matches!(gives, Given::Pool { .. }),
-        _ => matches!(role, Role::List(_) | Role::Empty(_) | Role::Pool { .. }),
+        Role::Miscalled { gives, .. } => matches!(gives, Given::Pool { .. } | Given::Picture),
+        Role::List(_) | Role::Empty(_) | Role::Pool { .. } | Role::Grain { .. } => true,
+        _ => false,
     }
 }
 

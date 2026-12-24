@@ -10,7 +10,7 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! names of time, ids, `hash` and `random`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
 //! that get one, with the vectors that are places in one, and of drawing `camera`, `curve`, `mesh`,
 //! `fit-curve`, `draw` and `draw-strokes`.
