@@ -125,3 +125,19 @@ Auch neben einem Loch kommt in eine Zelle keine Funktion ([[FN-29]]):
 ```fuga finding=E-FUNKTION-02@1,W-ZUSTAND-03@1 unfinished=1
 (prev (fn [x] 1) _)
 ```
+
+Ebenso, wo das `prev` nur den Namen seiner eigenen Zelle schreibt und jemand ihn aufruft. Das ist je Zelle ein Fehler, und kein zweiter folgt ihm, auch nicht im zweiten Zweig ([[ZS-23]]):
+
+```fuga finding=E-FUNKTION-02@2,E-FUNKTION-02@3 unfinished=2,3
+(if true
+    (let [x (prev x _)] (x x))
+    (let [x (prev x _)] (x x)))
+```
+
+Schreibt es eine Zahl, die erst später im `let` steht, hält die Zelle einen `Int`. Falsch ist dann nur der Aufruf, wie mit `0` an der Stelle des Lochs:
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [x (prev y _)
+      y 1]
+  (x 1))
+```

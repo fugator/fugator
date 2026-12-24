@@ -1476,6 +1476,7 @@ def type_prev(node, t):
     beside = ANY in parts_of(own) or any(v in holes for v in open_vars(own))
     if not any(u.binding is not None and lies_in(u.path, start.path) and not lies_in(u.binding.place, start.path) for u in t.facts.uses):
         fixed_alone(own, start.path, f'der Startwert {text_of(start)}', t, before)
+    t.here = node.path                                    # the checks that ran meanwhile have places of their own (waiting)
     cell = seen(own, t) if closed(own, t) else t.starts.get(node.path) or t.var(node.line)
     if has_function(cell):
         t.report('E-FUNKTION-02', t.origin(start).line, f'{text_of(start)} gibt eine Funktion')
@@ -1505,7 +1506,8 @@ def beside_a_hole(own, written, node, t):
 
     if all(v.number for v in open_vars(written)):
         return no_function(cell(), target, t, 'E-FUNKTION-02')
-    out = no_function(t.var(target.line), target, t, 'E-FUNKTION-02')
+    out = t.var(target.line)
+    no_function(written, target, t, 'E-FUNKTION-02')
 
     def at_end():
         t.becomes(cell(), out, node)
