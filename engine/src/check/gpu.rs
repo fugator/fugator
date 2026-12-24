@@ -140,7 +140,8 @@ impl<'t, 'a> Checker<'t, 'a> {
                 continue;
             };
             let of = self.typ(delegate);
-            if !self.types.is_function(of) {
+            // One in a line is enough (TYPE-21).
+            if !self.types.is_function(of) || self.found.contains(&(self.line(id), MISFIT)) {
                 continue;
             }
             let gives = *self

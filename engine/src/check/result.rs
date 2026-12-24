@@ -355,6 +355,7 @@ impl Checker<'_, '_> {
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
+                functions: self.functions_of_controls(),
                 outside: self.types_outside(),
             },
             elements: outputs.iter().map(element).collect(),
