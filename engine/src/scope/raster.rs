@@ -3,9 +3,9 @@
 //! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
+use super::device::is_an_output;
 use super::{Given, Role, Walk};
 use crate::Size;
-use crate::effect::head_of;
 use crate::leaf::{self, Kind};
 use crate::reading::{Edge, Filter, Reading};
 
@@ -162,7 +162,6 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn has_an_output(&self) -> bool {
         let mut roles = self.out.roles.iter().enumerate();
-        roles
-            .any(|(id, role)| matches!(role, Role::Act) && head_of(self.tree, id) == Some("output"))
+        roles.any(|(id, role)| is_an_output(self.tree, id, role))
     }
 }

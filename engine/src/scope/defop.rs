@@ -104,6 +104,9 @@ fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
         ("Camera", false) => part::of_head("camera"),
         ("Curve" | "Mesh", _) => part::of_head("draw"),
         ("StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", false) => {
+            part::DEVICES
+        }
         _ => return None,
     })
 }

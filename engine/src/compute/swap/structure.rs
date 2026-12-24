@@ -206,7 +206,7 @@ impl<'v> Origins<'v> {
             out.push(node);
             if tree.leaf(node).is_none() {
                 match self.built_in(node) {
-                    Some("port" | "stored") => return Depends::OnAll,
+                    Some("port" | "stored" | "ok?" | "ready?" | "age") => return Depends::OnAll,
                     _ => todo.extend(tree.children(node)),
                 }
                 continue;

@@ -105,8 +105,11 @@ impl Walk<'_, '_, '_> {
         let (instance, id) = at;
         let from_the_gpu = self.typed.on_the_gpu.get(&value);
         self.turn.carries(goal)?;
-        let size = self.computed((instance, value)).written();
-        self.sent = self.sent.saturating_add(size);
+        let given = self.computed((instance, value));
+        // A picture that stays where it is given is no message, and all who hold it share its texels.
+        if !matches!((goal, &given.data), (Goal::Shown(_), Data::Raster(_))) {
+            self.sent = self.sent.saturating_add(given.written());
+        }
         if self.sent > MOST_IN_LETTERS {
             return Err(MANY_LETTERS);
         }

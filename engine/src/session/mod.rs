@@ -23,6 +23,7 @@ use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::Clock;
 use crate::kernel::Device;
+use crate::light::Lights;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
@@ -97,6 +98,7 @@ struct Session {
     running: Vec<Running>,
     show: Show,
     post: Post,
+    lights: Lights,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
@@ -203,7 +205,8 @@ impl Session {
             number,
             running,
             show: Show::begin(tree, scoped, checked, now)?,
-            post: Post::new(tree, scoped)?,
+            post: Post::new(tree, scoped, now)?,
+            lights: Lights::default(),
             gone: HashSet::new(),
         })
     }
@@ -244,6 +247,7 @@ impl Session {
             running,
             show,
             post,
+            lights,
             ..
         } = self;
         if show.begins() == now {
@@ -251,7 +255,8 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
+                let out = (&mut *post, &mut *lights);
+                let tick = turn(version, *number, island, out, device.as_deref_mut())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -307,7 +312,7 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    post: &mut Post,
+    (post, lights): (&mut Post, &mut Lights),
     device: Option<&mut (dyn Device + 'static)>,
 ) -> Result<Tick, &'static str> {
     let Version {
@@ -334,15 +339,21 @@ fn turn(
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let outside = &scoped.outside;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
+                // PORT-45.
+                if let Some(sink) = outside.outputs[output].to {
+                    lights.give(outside, sink, &effect.value);
+                }
             }
+            Goal::Shown(sink) => lights.give(outside, sink, &effect.value),
             Goal::Stored(stored) => {
-                let stored = &scoped.outside.stored.all[stored];
+                let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }

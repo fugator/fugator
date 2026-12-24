@@ -9,7 +9,8 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
+//! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
+//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the
 //! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
 //! that get one, with the vectors that are places in one.
@@ -26,8 +27,10 @@ pub(crate) const HOLES: &str = "holes";
 /// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
 /// `40-state`).
 pub(crate) const REWRITES: &str = "rewrites";
-/// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
-pub(crate) const SOURCES: &str = "sources";
+/// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
+pub(crate) const DEVICES: &str = "device";
+/// A source from a file, or a file that a program writes (`87-files`).
+pub(crate) const FILES: &str = "file";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -37,6 +40,16 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
+/// The part that a declaration with this head needs and the engine lacks.
+pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
+    Some(match head {
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
+        | "OscOut" | "MidiOut" => DEVICES,
+        "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
+        _ => return None,
+    })
+}
+
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
@@ -44,7 +57,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
         "camera" | "project" => "camera",
         "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
-        "Pen" => SOURCES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"

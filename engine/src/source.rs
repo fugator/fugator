@@ -10,16 +10,15 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
+use crate::device::{Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
-use crate::port::{Post, TYPE_AT_A_PORT, to_input};
+use crate::part::FAULT;
+use crate::port::{Entry, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
-use crate::scope::{Declared, Scoped, declared_name};
+use crate::scope::{Scoped, declared_name};
+use crate::session::Version;
 use crate::{Input, Recording, Value, compute};
-
-/// The kinds of device the engine knows, each with the name of its output, which gives events
-/// (SRC-03).
-pub(crate) const DEVICES: [(&str, &str); 1] = [("Pen", "pen")];
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
@@ -32,8 +31,8 @@ pub(crate) struct Sources {
     pub(crate) controls: Vec<Control>,
     /// Each trigger with its output; of two with one name the first.
     pub(crate) triggers: HashMap<String, usize>,
-    /// Each device with the name of its output and that output.
-    pub(crate) devices: HashMap<String, (&'static str, usize)>,
+    /// The devices in reading order; of two with one name the first is meant.
+    pub(crate) devices: Vec<Declaration>,
     /// The declarations that are written as one, in reading order, and their names.
     pub(crate) declared: Vec<(usize, String)>,
 }
@@ -46,13 +45,9 @@ impl Sources {
             .find(|control| control.output == output)
     }
 
-    pub(crate) fn is_device(&self, name: &str) -> bool {
-        self.devices.contains_key(name)
-    }
-
-    pub(crate) fn device(&self, name: &str, port: &str) -> Option<usize> {
-        let &(of, output) = self.devices.get(name)?;
-        (of == port).then_some(output)
+    /// The device of this name.
+    pub(crate) fn device(&self, name: &str) -> Option<&Declaration> {
+        self.devices.iter().find(|device| device.name == name)
     }
 }
 
@@ -90,10 +85,19 @@ enum Moves {
     Send(usize),
     /// This output fires.
     Fire(usize),
-    /// A device delivers the value: its type the engine does not know (SRC-04).
-    Device,
+    /// This one of [`Sources::devices`] delivers something, goes or comes back.
+    Device(usize, Says),
     /// The show sends to an input with `:from`.
     Elsewhere,
+}
+
+/// What a line says of a device.
+#[derive(Clone, Copy, Debug)]
+enum Says {
+    /// It delivers the value at this output.
+    Delivers(usize),
+    Gone,
+    Back,
 }
 
 /// The lines of a script, in their order.
@@ -194,25 +198,30 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
     let rest = rest.trim_matches(is_space);
     let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
     let rest = rest.trim_matches(is_space);
+    // That it happened is all that such an event says.
+    let is_without_a_value = |entry: &Entry| entry.events && tree.text(entry.of) == "Unit";
     let tops = tree.tops().iter();
     let (top, kind) = tops
         .filter_map(|&top| declared_name(tree, top).map(|(head, name)| (top, head, name)))
         .filter(|&(_, head, _)| {
-            matches!(head, "defisland" | "Control" | "Trigger")
-                || DEVICES.iter().any(|&(kind, _)| kind == head)
+            matches!(head, "defisland" | "Control" | "Trigger") || Kind::of(head).is_some()
         })
         .find_map(|(top, head, name)| (name == word).then_some((top, head)))?;
     let outside = &scoped.outside;
     let sources = &outside.sources;
-    let (moves, value) = match kind {
+    let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
             // One that is not written as a declaration stops the program anyway.
-            (output.map_or(Moves::Elsewhere, Moves::Fire), None)
+            (output.map_or(Moves::Elsewhere, Moves::Fire), None, rest)
         }
         "Control" => {
             let control = sources.controls.iter().position(|c| c.node == top);
-            (control.map_or(Moves::Elsewhere, Moves::Fader), Some(rest))
+            (
+                control.map_or(Moves::Elsewhere, Moves::Fader),
+                Some(rest),
+                rest,
+            )
         }
         "defisland" => {
             let (port, rest) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -220,12 +229,29 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
             let entry = island.inputs.iter().find(|entry| entry.word == port)?;
             let output = outside.output("show", &to_input(word, port));
             let output = output.filter(|_| entry.from.is_none());
-            (output.map_or(Moves::Elsewhere, Moves::Send), Some(rest))
+            (
+                output.map_or(Moves::Elsewhere, Moves::Send),
+                Some(rest),
+                rest,
+            )
         }
         _ => {
             let (port, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-            DEVICES.iter().find(|&&of| of == (kind, port))?;
-            (Moves::Device, Some(rest))
+            let of = sources.devices.iter().position(|of| of.node == top)?;
+            let device = &sources.devices[of];
+            let says = match port {
+                ":gone" => Says::Gone,
+                // One that is not set up does not (DEVICE-58).
+                ":back" if device.is_set_up() => Says::Back,
+                _ => Says::Delivers(device.output(port)?),
+            };
+            let value = match says {
+                Says::Delivers(_) if !device.entry(port).is_some_and(is_without_a_value) => {
+                    Some(rest)
+                }
+                _ => None,
+            };
+            (Moves::Device(of, says), value, rest)
         }
     };
     match value {
@@ -249,9 +275,28 @@ fn word_of(text: &str) -> (&str, &str) {
 pub(crate) struct Show {
     begun: u64,
     faders: Vec<Fader>,
-    /// What the script lets it send in the ticks to come, in the order of its lines: the tick, the
-    /// output, the value.
-    sends: VecDeque<(u64, usize, Value)>,
+    devices: Vec<Delivering>,
+    /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
+    sends: VecDeque<(u64, Sends)>,
+}
+
+/// What `show` does with a line of a script in its tick.
+enum Sends {
+    /// The value goes to this output.
+    To(usize, Value),
+    /// This device is there from the beginning, or not (DEVICE-52).
+    Begins(usize, bool),
+}
+
+/// A device in a run, as what the script says of it needs it.
+#[derive(Clone)]
+struct Delivering {
+    is_there: bool,
+    /// It has delivered something.
+    has_delivered: bool,
+    /// What it delivers last when it goes (DEVICE-43): each output with its start value, or why the engine does
+    /// not know that.
+    last: Result<Vec<(usize, Value)>, &'static str>,
 }
 
 /// A Control in a run.
@@ -288,9 +333,24 @@ impl Show {
         checked: &Checked,
         now: i128,
     ) -> Result<Show, &'static str> {
-        let mut post = Post::new(tree, scoped)?;
+        let mut post = Post::new(tree, scoped, now)?;
         let mut computed =
             |node: usize| compute::alone(tree, scoped, &checked.typed, node, &mut post);
+        let mut devices = Vec::new();
+        for of in &scoped.outside.sources.devices {
+            let last = of.outputs_that_fall().into_iter().map(|output| {
+                let start = scoped.outside.outputs[output].init;
+                Ok((output, computed(start.ok_or(FAULT)?)?))
+            });
+            devices.push(Delivering {
+                is_there: of.is_set_up(),
+                has_delivered: false,
+                last: match of.lets_go(tree) {
+                    true => Err(FAULT),
+                    false => last.collect(),
+                },
+            });
+        }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
             let start = control.default.map(&mut computed).transpose()?;
@@ -318,6 +378,7 @@ impl Show {
         Ok(Show {
             begun: Clock::SHOW.first_from(now),
             faders,
+            devices,
             sends: VecDeque::new(),
         })
     }
@@ -353,19 +414,61 @@ impl Show {
                 let moves = &mut self.faders[control].moves;
                 moves.push_back(Move { k, value, line });
             }
-            Moves::Fire(output) => self.sends.push_back((k, output, value)),
+            Moves::Fire(output) => self.sends.push_back((k, Sends::To(output, value))),
             Moves::Send(output) => {
-                // PORT-17.
-                let element = checked.elements[output].as_ref();
-                let is_of_its_type = |of: &Declared| of.is_type_of(&value, &scoped.types);
-                if !element.is_some_and(is_of_its_type) || !carried::is_carried(&value) {
+                fits(output, &value, scoped, checked)?;
+                if !carried::is_carried(&value) {
                     return Err(SIGNATURES);
                 }
-                self.sends.push_back((k, output, value));
+                self.sends.push_back((k, Sends::To(output, value)));
             }
-            Moves::Device => return Err(SIGNATURES),
+            Moves::Device(of, says) => {
+                if let Says::Delivers(output) = says {
+                    fits(output, &value, scoped, checked)?;
+                }
+                self.hears(k, (of, says), value, scoped)?;
+            }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
         }
+        Ok(())
+    }
+
+    /// What this device says in tick `k`: a value, and with it that it has delivered something; or it goes, and
+    /// what it delivers last comes before that, or it comes back. Before the first tick that only says whether it
+    /// is there when the run begins (DEVICE-52).
+    fn hears(
+        &mut self,
+        k: u64,
+        (of, says): (usize, Says),
+        value: Value,
+        scoped: &Scoped,
+    ) -> Result<(), &'static str> {
+        let (device, outside) = (&mut self.devices[of], &scoped.outside);
+        let declared = &outside.sources.devices[of];
+        let mut send = |sends: Sends| self.sends.push_back((k, sends));
+        let is_back = match says {
+            // What is not there delivers nothing.
+            Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
+            Says::Delivers(output) => {
+                let is_an_event = Value::Bool(outside.outputs[output].events);
+                send(Sends::To(output, value));
+                send(Sends::To(declared.heard, is_an_event));
+                device.has_delivered = true;
+                return Ok(());
+            }
+            Says::Gone => false,
+            Says::Back => true,
+        };
+        if !is_back && device.is_there && device.has_delivered {
+            for (output, start) in device.last.clone()? {
+                send(Sends::To(output, start));
+            }
+        }
+        device.is_there = is_back;
+        send(match k {
+            0 => Sends::Begins(of, is_back),
+            _ => Sends::To(declared.there, Value::Bool(is_back)),
+        });
         Ok(())
     }
 
@@ -393,14 +496,31 @@ impl Show {
     }
 
     /// After a swap a fader that something has moved stands where it stood in the version before (SRC-16,
-    /// ZS-26): the Control of the same name.
+    /// ZS-26): the Control of the same name. A device is there as it was, and where the host must open it again it
+    /// goes and comes back with the next tick (DEVICE-54).
     pub(crate) fn take_over(
         &mut self,
         before: &Show,
-        old: &Scoped,
-        (new, checked): (&Scoped, &Checked),
+        [from, to]: [&Version<'_>; 2],
     ) -> Result<(), &'static str> {
-        let old = &old.outside.sources.controls;
+        let (new, checked) = (&to.scoped, &to.checked);
+        let old = &from.scoped.outside;
+        for (of, last) in new.outside.stay(old).into_iter().enumerate() {
+            let Some(last) = last else {
+                continue;
+            };
+            let device = &mut self.devices[of];
+            device.is_there = before.devices[last].is_there;
+            device.has_delivered = before.devices[last].has_delivered;
+            let declared = &new.outside.sources.devices[of];
+            if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
+                self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;
+                if declared.is_set_up() {
+                    self.hears(self.begun, (of, Says::Back), Value::Unit, new)?;
+                }
+            }
+        }
+        let old = &old.sources.controls;
         for (control, fader) in new.outside.sources.controls.iter().zip(&mut self.faders) {
             let Some(stood) = old.iter().position(|of| of.name == control.name) else {
                 continue;
@@ -438,9 +558,11 @@ impl Show {
             fader.shown = value;
             fader.forget(k);
         }
-        while let Some((of, output, value)) = self.sends.pop_front_if(|send| send.0 <= k) {
-            if of == k {
-                post.send(output, at, at, &value)?;
+        while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
+            match sends {
+                _ if of < k => {}
+                Sends::To(output, value) => post.send(output, at, at, &value)?,
+                Sends::Begins(device, is_there) => post.begins_with(device, is_there),
             }
         }
         Ok(())
@@ -489,6 +611,21 @@ impl Fader {
             return Err(SIGNATURES.into());
         };
         Ok(Some(Value::Float(slewed(before, value, step)?)))
+    }
+}
+
+/// A value has the type of the output it goes to (PORT-17).
+fn fits(
+    output: usize,
+    value: &Value,
+    scoped: &Scoped,
+    checked: &Checked,
+) -> Result<(), &'static str> {
+    let element = checked.elements[output].as_ref();
+    let is_of_its_type = element.is_some_and(|of| of.is_type_of(value, &scoped.types));
+    match is_of_its_type {
+        true => Ok(()),
+        false => Err(SIGNATURES),
     }
 }
 

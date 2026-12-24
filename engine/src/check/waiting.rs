@@ -188,6 +188,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What is given to an output for a picture (DEVICE-67).
+    Shown {
+        of: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -227,6 +232,7 @@ impl Later<'_> {
         matches!(
             self,
             Later::Field { .. }
+                | Later::Shown { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::With { .. }
@@ -263,7 +269,7 @@ impl<'a> Checker<'_, 'a> {
             false => Vec::new(),
         };
         match check {
-            Later::Field { of, .. } => {
+            Later::Field { of, .. } | Later::Shown { of, .. } => {
                 let waits = root(&mut self.types, *of);
                 match self.types.texel_of(*of) {
                     Some(texel) => root(&mut self.types, texel),
@@ -482,6 +488,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node } => self.mixes(of, node),
+            Later::Shown { of, node } => self.is_shown(of, node),
             Later::PartOfAnId { of } => self.part_of_an_id(of),
             Later::ReadBack {
                 got,

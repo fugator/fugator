@@ -51,7 +51,10 @@ impl<'v> Version<'v> {
         let made = |role: &Role| matches!(role, Role::Make(of) if of.reads_its_place());
         scoped.roles.iter().any(made)
             || others.any(|(_, role)| {
-                matches!(role, Role::Read(_) | Role::Content { .. } | Role::Fired(_))
+                matches!(
+                    role,
+                    Role::Read(_) | Role::Content { .. } | Role::Fired(_) | Role::Status { .. }
+                )
             })
             || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
     }
@@ -116,8 +119,8 @@ impl Session {
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;
-        let new = (&to.scoped, &to.checked);
-        session.show.take_over(&self.show, &from.scoped, new)?;
+        session.show.take_over(&self.show, [from, to])?;
+        session.lights = self.lights.clone();
         Ok(Some(session))
     }
 }

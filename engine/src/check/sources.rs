@@ -105,7 +105,7 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
             continue;
         }
         let value = |node: usize| {
-            let mut post = Post::new(tree, scoped)?;
+            let mut post = Post::new(tree, scoped, 0)?;
             compute::alone(tree, scoped, &checked.typed, node, &mut post)
         };
         for node in control.computed() {

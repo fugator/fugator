@@ -24,6 +24,7 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+mod device;
 pub mod dmx;
 mod effect;
 pub mod files;
@@ -35,6 +36,7 @@ pub mod json;
 pub mod kernel;
 pub mod leaf;
 mod library;
+mod light;
 pub mod line;
 pub mod mcp;
 mod module;
@@ -646,7 +648,7 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
     if scoped.binds_values {
         return Err(source::NO_LINE);
     }
-    let mut post = Post::new(&tree, &scoped)?;
+    let mut post = Post::new(&tree, &scoped, 0)?;
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 

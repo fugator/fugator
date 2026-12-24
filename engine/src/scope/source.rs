@@ -1,27 +1,28 @@
-//! Controls, triggers and devices (`72-sources`): how their declarations are written, what
-//! `control` and `fired?` read, and what the checker finds on that without types.
+//! Controls and triggers (`72-sources`): how their declarations are written, what `control` and
+//! `fired?` read, and what the checker finds on that without types.
 //!
 //! The model is not determined at a declaration that is not written as its chapter says or that does not
-//! stand on the top level, and at the words of a Control that another package brings (box `library`); nor at
-//! the words of a device (box `sources`).
+//! stand on the top level, and at the words of a Control that another package brings (box `library`).
 
 use std::collections::HashMap;
 
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
 use crate::port::{How, Output, Owner, Read};
 use crate::read::Tree;
-use crate::source::{Control, DEVICES};
+use crate::source::Control;
 
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
 const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
-/// Whether a declaration with this head brings something that islands read.
+/// Whether a declaration with this head is one of the engine that brings something into the program or takes
+/// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger") || DEVICES.iter().any(|&(kind, _)| kind == head)
+    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -62,14 +63,10 @@ impl<'a> Walk<'_, 'a> {
                 triggers.entry(name.to_string()).or_insert(index);
             }
             _ => {
-                let device = DEVICES.iter().find(|&&(kind, _)| kind == head);
-                let port = device.map_or("", |of| of.1);
-                self.out.outside.outputs.push(Output {
-                    events: true,
-                    ..Output::new(Owner::Device, port)
-                });
-                let devices = &mut self.out.outside.sources.devices;
-                devices.entry(name.to_string()).or_insert((port, index));
+                let pairs = self.tree.pairs(&children[2..]);
+                if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
+                    self.device(node, kind, name, &pairs);
+                }
             }
         }
     }
@@ -105,13 +102,17 @@ impl<'a> Walk<'_, 'a> {
     /// A declaration where the walk meets it: what stands in a Control is read on the top level.
     pub(super) fn source_form(&mut self, node: usize, children: &[usize], context: Context) {
         let tree = self.tree;
+        match tree.head(node) {
+            Some("Control" | "Trigger") => {}
+            Some("Venue") => return self.venue_form(node, children),
+            _ => return self.device_form(node, context),
+        }
         let controls = &self.out.outside.sources.controls;
         let control = controls.iter().position(|c| c.node == node);
         let name = children.get(1).and_then(|&k| self.name(k));
         let is_written = match tree.head(node) {
             Some("Control") => control.is_some(),
-            Some("Trigger") => name.is_some() && children.len() == 2,
-            _ => name.is_some(),
+            _ => name.is_some() && children.len() == 2,
         };
         let Some(name) = name.filter(|_| is_written) else {
             return self.hole(node, part::LIBRARY);
@@ -123,9 +124,6 @@ impl<'a> Walk<'_, 'a> {
             .push((node, name.to_string()));
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
-            if children.len() > 2 {
-                self.open_at(node, part::SOURCES);
-            }
             return self.out.order.push(node);
         };
         self.steps.push(Step::Declared(control, self.opened));
@@ -299,7 +297,7 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// The islands, Controls, triggers and devices whose name another one has.
+    /// The islands and the declarations whose name another one has.
     fn named_twice(&self) -> Vec<(&'static str, usize)> {
         let outside = &self.out.outside;
         let islands = outside

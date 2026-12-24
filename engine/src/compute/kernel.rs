@@ -1087,6 +1087,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.computed_before(&args, &mut |_, args| Ok(time::apply(*timed, args, &[true])))?
             }
             Role::Moment(moment) => self.moment(at, *moment)?,
+            Role::Status { of, status } => {
+                let data = Data::of(&walk.status(*of, *status)?, 1, &walk.scoped.types);
+                self.held_outside(&data, 0, Type::Unknown)?
+            }
             Role::Fn { branch, reader, .. } => {
                 let code = (node, Types::default());
                 What::Function(self.inside(at, code, (*branch, *reader))).into()

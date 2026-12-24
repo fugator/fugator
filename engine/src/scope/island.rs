@@ -83,6 +83,10 @@ impl Walk<'_, '_> {
         if exact && text(tick) == Some(":display") {
             boxes.push(OFFLINE);
         }
+        let entries = |side: &str, words: &[&str]| match of(side) {
+            Some(vector) => self.entries(vector, words),
+            None => Some(Vec::new()),
+        };
         Some(Island {
             node,
             name: name.to_string(),
@@ -92,8 +96,8 @@ impl Walk<'_, '_> {
             boxes,
             resume: of(":resume"),
             size: of(":size"),
-            inputs: self.entries(of(":in"), true)?,
-            outputs: self.entries(of(":out"), false)?,
+            inputs: entries(":in", &[":from", ":init", ":read", ":offset", ":on"])?,
+            outputs: entries(":out", &[":init", ":to"])?,
             body: rest.to_vec(),
         })
     }

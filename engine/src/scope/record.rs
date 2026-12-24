@@ -424,7 +424,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The type of a part of a payload: `(id StrokeId)` names its field, a type alone does not
     /// (ENUM-01, ENUM-03).
-    fn payload_part(&self, node: usize) -> usize {
+    pub(super) fn payload_part(&self, node: usize) -> usize {
         match self.part_of(node) {
             Some(&[name, of]) if self.leaf(name).is_some_and(begins_small) => of,
             _ => node,

@@ -110,7 +110,10 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            _ => self.unknown_name(node, head),
+            _ => match part::of_declaration(head) {
+                Some(part) => self.is_lacking(node, part),
+                None => self.unknown_name(node, head),
+            },
         }
     }
 }
