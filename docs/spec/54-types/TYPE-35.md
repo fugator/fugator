@@ -492,8 +492,9 @@ Im Loch kann ein Name stehen, den nichts sonst braucht. Dann legt vielleicht ers
 
 Der Name, in dessen Wert das Loch selbst steht, zählt dabei nicht. Zwar könnte dort `(prev w 0)` stehen und den Typ von `w` festlegen; dann hätte ein Ausdruck aber in `(let [w …] w)` einen Befund weniger als allein ([[ZS-22]]):
 
-```fuga finding=E-TYP-01@2 unfinished=1
-(let [w (let [x _]
+```fuga finding=E-TYP-01@3 unfinished=2
+(let [v 1
+      w (let [x _]
           (raise "x"))]
   w)
 ```
