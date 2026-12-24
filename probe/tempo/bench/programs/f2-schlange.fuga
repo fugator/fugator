@@ -1,0 +1,15 @@
+; Snake als Regelwerk: Records, Enum, match, Liste
+(defenum Richtung (Hoch) (Runter) (Links) (Rechts))
+(defrecord P (x Int) (y Int))
+(defrecord Spiel (kopf P) (leib (List P)) (punkte Int))
+(defop dazu [(p P) (r Richtung)] -> P
+  (match r ((Hoch) (with p :y (- p.y 1))) ((Runter) (with p :y (+ p.y 1)))
+           ((Links) (with p :x (- p.x 1))) ((Rechts) (with p :x (+ p.x 1)))))
+(defop zug [(s Spiel) (r Richtung) (n Int)] -> Spiel
+  (let [k (dazu s.kopf r)
+        leib (append (filter s.leib (fn [q] (< (abs (- q.x k.x)) 30))) [s.kopf])]
+    (Spiel :kopf k :leib leib :punkte (+ s.punkte (count leib)))))
+(let [t (+ (prev t 0) 1)
+      r (let [q (mod (/ t 20) 4)] (if (= q 0) (Rechts) (if (= q 1) (Hoch) (if (= q 2) (Links) (Runter)))))
+      s (zug (prev s (Spiel :kopf (P :x 5 :y 7) :leib [(P :x 3 :y 7) (P :x 4 :y 7)] :punkte 0)) r t)]
+  s.punkte)

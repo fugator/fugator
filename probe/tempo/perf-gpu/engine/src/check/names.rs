@@ -1,0 +1,186 @@
+//! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
+
+use super::types::{ANY, Left, Name, Shape, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT};
+use crate::leaf;
+use crate::library::Vector;
+
+impl<'a> Checker<'_, 'a> {
+    /// Gives a binding its type.
+    pub(super) fn own(&mut self, binding: usize, of: Type) {
+        if self.own[binding].replace(of).is_none() {
+            self.names.push(binding);
+        }
+    }
+
+    /// The binding whose expression, or whose leaf, is at this node.
+    pub(super) fn bind(&mut self, expression: usize, of: Type) {
+        if let Some(&binding) = self.bound.get(&expression) {
+            self.own(binding, of);
+        }
+    }
+
+    /// Whether the type of a use says nothing: its fault is reported elsewhere (TYPE-23, FIND-12).
+    fn is_like_a_hole(&self, used: usize) -> bool {
+        let used = &self.scoped.uses[used];
+        used.is_too_early() || self.scoped.on_circle[used.binding] || self.twice[used.binding]
+    }
+
+    /// A name, or a field path that begins with one (LET-07): its type, with what is open in it open for
+    /// this use until the uses meet.
+    pub(super) fn name(&mut self, id: usize, used: usize) -> Type {
+        let of = self.used(id, used);
+        self.fields(id, of)
+    }
+
+    /// The type of the name before the fields.
+    fn used(&mut self, id: usize, used: usize) -> Type {
+        let binding = self.scoped.uses[used].binding;
+        if self.is_like_a_hole(used) {
+            self.unseen.push(binding);
+            return ANY;
+        }
+        if let Some(own) = self.own[binding]
+            && self.types.is_any(own)
+        {
+            // It depends on a hole (TYPE-07); the name is used all the same.
+            self.wanted[binding].get_or_insert_default();
+            return self.types.now(own);
+        }
+        let of = match self.own[binding] {
+            Some(own) => self.types.copied(own),
+            None => self.types.var(self.line(id)),
+        };
+        let uses = self.wanted[binding].get_or_insert_default();
+        uses.push((of, id));
+        of
+    }
+
+    /// The type of the field behind the name, one field after the other.
+    pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
+        let text = self.tree.leaf(id).expect("a name is a leaf");
+        let mut of = of;
+        for field in text.split('.').skip(1) {
+            let out = self.types.left(self.line(id), Left::Waits);
+            self.soon(Later::Field {
+                of,
+                field,
+                node: id,
+                out,
+            });
+            of = out;
+        }
+        of
+    }
+
+    /// The type of the value of a field path, once that of the value before the point is known; whether
+    /// that has such a field (TYPE-15, LIB-30, REC-04, FADE-42). Of a raster it is the raster of that field of
+    /// its texels (RASTER-08, RASTER-81).
+    pub(super) fn field(&mut self, of: Type, field: &'a str, node: usize, out: Type) {
+        let (over, of) = match self.types.shape(of) {
+            Shape::Raster(over) => (Some(over), self.types.args(of)[0]),
+            _ => (None, of),
+        };
+        let typ = match self.types.name(of) {
+            _ if self.types.is_any(of) => None,
+            Some(Name::Vector(Vector { of_int, .. }))
+                if self
+                    .types
+                    .vector(of)
+                    .expect("it is one")
+                    .fields()
+                    .contains(&field) =>
+            {
+                Some(if of_int { super::INT } else { super::FLOAT })
+            }
+            Some(Name::Retained) => match field {
+                "value" => Some(self.types.args(of)[0]),
+                "alive" => Some(super::BOOL),
+                "weight" => Some(super::FLOAT),
+                _ => None,
+            },
+            Some(Name::Defined(of)) => self.field_of_a_record(of, field),
+            Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            _ => None,
+        };
+        if let Some(typ) = typ {
+            let typ = match over {
+                Some(over) => self.types.raster(over, typ),
+                None => typ,
+            };
+            self.becomes(typ, out, node);
+            return;
+        }
+        if !self.types.is_any(of) {
+            self.report("E-TYP-11", self.line(node));
+        }
+        self.give_up(&[out]);
+    }
+
+    pub(super) fn let_or_do(&mut self, id: usize, body: &[usize]) -> Type {
+        let of = self.body(body);
+        let head = self
+            .children(id)
+            .first()
+            .and_then(|&head| self.tree.leaf(head));
+        match head {
+            Some("do") => self.no_function(of, id),
+            _ => of,
+        }
+    }
+
+    /// The call of a name bound to a function: each argument has the type of its parameter; another
+    /// number is `E-AUFRUF-01` (DEFOP-34), and what is no function `E-TYP-09` at the name.
+    pub(super) fn apply(&mut self, id: usize, used: usize) -> Type {
+        let children = self.children(id);
+        let (head, args) = (children[0], &children[1..]);
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let of = self.used(head, used);
+        if !self.types.is_function(of) {
+            return self.called(id, of, &given);
+        }
+        let parts = self.types.args(of).to_vec();
+        let (&result, params) = parts.split_last().expect("a function has a result");
+        if params.len() != args.len() {
+            self.miscalled(id, args);
+            self.give_up(&[of]);
+            return result;
+        }
+        for ((&want, got), &arg) in params.iter().zip(given).zip(args) {
+            self.expect(want, got, arg, MISFIT);
+        }
+        result
+    }
+
+    /// What the call gives of something that is not known to be a function: it must be one of these
+    /// arguments.
+    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+        let result = self.types.left(self.line(id), Left::Call);
+        let wanted = self.types.function(given, result);
+        match self.expect(wanted, of, self.children(id)[0], MISFIT) {
+            true => result,
+            false => ANY,
+        }
+    }
+
+    /// The name of a `defop` that is not written as it must be, or a call of it: the use has some type, and
+    /// that nothing says which one shows only once the uses of all names meet.
+    pub(super) fn unread(&mut self, id: usize) -> Type {
+        let Some((&head, args)) = self.children(id).split_first() else {
+            let of = self.types.var(self.line(id));
+            self.unread.push(of);
+            return self.fields(id, of);
+        };
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        let of = self.types.var(self.line(head));
+        self.unread.push(of);
+        self.called(id, of, &given)
+    }
+
+    /// Whether the text begins like the name of a field path.
+    pub(super) fn is_a_path(&self, id: usize) -> bool {
+        let text = self.tree.leaf(id);
+        text.is_some_and(|text| leaf::kind(text) == leaf::Kind::FieldPath)
+    }
+}

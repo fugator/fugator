@@ -1,0 +1,160 @@
+//! The lines of a block that Fuga reads as comments and that say how the block is to be taken:
+//! `;; ---` between modules (ADR-0075 sentence 1), `;; === restart k` and `;; === swap k` between
+//! versions (ADR-0076) and `;; @ k` of a script (ADR-0091).
+
+use std::collections::HashMap;
+
+use crate::part::FAULT;
+use crate::read::is_space;
+
+/// The words of a line, at white space.
+fn words(line: &str) -> impl Iterator<Item = &str> {
+    line.split(is_space).filter(|w| !w.is_empty())
+}
+
+/// The lines of the block, counted from 1, that divide two modules. A line with other white space at
+/// its ends than the rule names counts too.
+pub(crate) fn separators(text: &str) -> Vec<u32> {
+    let lines = (1..).zip(text.split('\n'));
+    let cuts = lines.filter(|(_, line)| line.trim_matches(is_space) == ";; ---");
+    cuts.map(|(number, _)| number).collect()
+}
+
+fn is_of_a_script(line: &str) -> bool {
+    words(line).take(2).eq([";;", "@"])
+}
+
+/// The lines of a script in the block.
+pub(crate) fn script(text: &str) -> impl Iterator<Item = &str> {
+    text.split('\n').filter(|line| is_of_a_script(line))
+}
+
+/// The text with one more `;` before each line of a script, so that it is none.
+pub(crate) fn without_script(text: &str) -> String {
+    let lines = text.split('\n');
+    let lines = lines.map(|line| match is_of_a_script(line) {
+        true => format!(";{}", line.trim_start_matches(is_space)),
+        false => line.to_string(),
+    });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// How the run goes on at a line `;; ===` (ADR-0076 sentences 2 and 3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// The host starts anew, and the program below runs.
+    Restart,
+    /// A swap to the program below.
+    Swap,
+}
+
+/// A line `;; === restart k` or `;; === swap k`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Stage {
+    pub(crate) kind: Kind,
+    /// The tick of `main`, counted through the whole block, after which it happens.
+    pub(crate) after: usize,
+    /// The line confirms every loss (ADR-0076 sentence 4).
+    pub(crate) confirm: bool,
+    /// The program below it: this one of [`Versions::texts`].
+    pub(crate) version: usize,
+}
+
+/// The versions of a block with lines `;; ===`.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Versions {
+    /// The text of each, once where two have the same: the block with every line outside of it
+    /// empty, so that each line keeps its number. The first begins the run.
+    pub(crate) texts: Vec<String>,
+    pub(crate) stages: Vec<Stage>,
+}
+
+/// The reason to stop at a line that begins as one that divides two versions and is not written as
+/// ADR-0076 says.
+const NO_STAGE: &str = "no line between versions";
+
+/// Whether a line is meant to divide two versions. ADR-0076 rejects a line such as `;; ===x`, too,
+/// which the model reads as a comment.
+fn is_stage(line: &str) -> bool {
+    let mut words = words(line);
+    words.next() == Some(";;") && words.next().is_some_and(|w| w.starts_with("==="))
+}
+
+/// The kind, the tick and whether it is confirmed, of a line after one at tick `before`.
+fn stage(line: &str, before: usize) -> Result<(Kind, usize, bool), &'static str> {
+    let words: Vec<&str> = words(line).skip(1).collect();
+    let (kind, tick, confirm) = match words[..] {
+        ["===", kind, tick] => (kind, tick, false),
+        ["===", kind, tick, "confirm"] => (kind, tick, true),
+        ["===", ..] => return Err(NO_STAGE),
+        _ => return Err(FAULT),
+    };
+    let kind = match kind {
+        "restart" => Kind::Restart,
+        "swap" => Kind::Swap,
+        _ => return Err(NO_STAGE),
+    };
+    let digits = tick.bytes().all(|b| b.is_ascii_digit());
+    match tick.parse() {
+        Ok(k) if digits && k > before => Ok((kind, k, confirm)),
+        _ => Err(NO_STAGE),
+    }
+}
+
+/// The text with an empty comment in the place of each line that divides a block, between modules or
+/// between versions.
+pub(crate) fn undivided(text: &str) -> String {
+    let divides = |line: &str| line.trim_matches(is_space) == ";; ---" || is_stage(line);
+    let lines = text.split('\n');
+    let lines = lines.map(|line| if divides(line) { ";;" } else { line });
+    lines.collect::<Vec<_>>().join("\n")
+}
+
+/// The versions of a block (ADR-0076), none where no line divides it; or the reason to stop.
+pub(crate) fn versions(text: &str) -> Result<Option<Versions>, &'static str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let cuts: Vec<usize> = (0..lines.len()).filter(|&n| is_stage(lines[n])).collect();
+    let Some(&first) = cuts.first() else {
+        return Ok(None);
+    };
+    let part = |from: usize, to: usize| -> String {
+        let of = |n: usize| {
+            if (from..to).contains(&n) {
+                lines[n]
+            } else {
+                ""
+            }
+        };
+        (0..lines.len()).map(of).collect::<Vec<_>>().join("\n")
+    };
+    let mut texts = vec![part(0, first)];
+    let mut numbers = HashMap::from([(texts[0].clone(), 0)]);
+    let mut stages: Vec<Stage> = Vec::new();
+    for (k, &cut) in cuts.iter().enumerate() {
+        let before = stages.last().map_or(0, |stage| stage.after);
+        let (kind, after, confirm) = stage(lines[cut], before)?;
+        let end = cuts.get(k + 1).copied().unwrap_or(lines.len());
+        let below = &lines[cut + 1..end];
+        let is_empty = below
+            .iter()
+            .all(|line| line.trim_matches(is_space).is_empty());
+        let version = match kind {
+            // Nothing below it: the same version starts again.
+            Kind::Restart if is_empty => stages.last().map_or(0, |stage| stage.version),
+            _ => {
+                let text = part(cut + 1, end);
+                *numbers.entry(text).or_insert_with_key(|text| {
+                    texts.push(text.clone());
+                    texts.len() - 1
+                })
+            }
+        };
+        stages.push(Stage {
+            kind,
+            after,
+            confirm,
+            version,
+        });
+    }
+    Ok(Some(Versions { texts, stages }))
+}

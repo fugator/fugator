@@ -1,0 +1,1024 @@
+//! The body of a `for-each` over a pool on the GPU (GPU-05) as a kernel, for a device that computes it
+//! in the place of the CPU. The elements are the texels of a raster of one row, in the order of their
+//! places, and what each of them has is a raster from outside.
+//!
+//! So is the state. It lies in the cells, as on the CPU ([`super::cells`]): the kernel gets what each of
+//! them holds, with a `Bool` that says for which elements, and gives beside the value of the body what
+//! the CPU writes down once it is there: what each cell holds from then on, where a `reset-when` has
+//! taken state away, which branches ran, and where an `every-when` was due. An element that is new has
+//! nothing in its cells, and the kernel is the same as for all others. So it stays the same while
+//! elements come and go.
+//!
+//! What the CPU does not compute for an element writes nothing down there: what stands in a branch that
+//! it does not take, or in a binding that nothing reads (INCR-01). The kernel computes all of it, and what
+//! an element needs of that it knows of itself, as only that can stop the engine (IF-02). So each node that
+//! writes something down gets a [`Step::Mark`] beside its value ([`Builder::marked`]), and a [`Note`] of the
+//! kernel says which elements need it, and gives there what is written down.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+use std::rc::Rc;
+
+use super::cells::{Element, ElementKey, Key};
+use super::each::Each;
+use super::held::{Held, What};
+use super::instances::Types;
+use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
+use super::outside::Type;
+use super::{Task, Walk, add, both, raster};
+use crate::column::{Column, Data, Extent};
+use crate::kernel::{Note, Scalar, Step};
+use crate::library::Head;
+use crate::op::Op;
+use crate::scope::{Role, Target};
+
+/// What the body of a `for-each` becomes for the elements in one lane around it.
+enum Built {
+    /// These expressions outside it must be computed before.
+    Needs(Vec<Task>),
+    Kernel(Box<OfElements>),
+}
+
+/// The kernel of a body, and what to do with what it gives for each element.
+struct OfElements {
+    ready: Ready,
+    /// The value of the body, and how many texels the kernel gives for it before its notes.
+    value: Held,
+    texels: usize,
+    /// What its notes say.
+    after: Vec<After>,
+    /// For each body that is written out in it the call that calls it; none for that of the `for-each`.
+    calls: Vec<Option<At>>,
+}
+
+/// What the CPU writes down once the kernel has given it, as if it had computed the node itself. Several
+/// may belong to one note: each takes the texels behind those of the one before it.
+struct After {
+    /// The node, or the name whose cell it is, and the body in which it stands.
+    at: At,
+    /// The note, by its number: it is written down only for the elements that need the mark there.
+    note: usize,
+    /// Whether the note gives first a `Bool` that has to hold for that as well.
+    under: bool,
+    what: Wrote,
+}
+
+enum Wrote {
+    /// The cell holds this value, whose parts so many texels give.
+    Cell(Held, usize),
+    /// A `reset-when`, or a branch under `:inactive :reset`, whose state is taken away.
+    Reset,
+    /// A branch of an `if` or an `xfade`: whether it was taken.
+    Branch,
+    /// An `every-when`: whether it was due. Its context, and the `every-when` around it.
+    Every(At, Option<Slower>),
+    /// A `pulse-every`.
+    Pulse,
+    /// An `(entered?)` somewhere.
+    Entered,
+    /// A function was made, which can read whether something is entered.
+    Function,
+    /// A definition that was called: a swap looks for its call, whether or not it holds state.
+    Called,
+    /// A `for-each` over a list in the body: a swap looks for one that has elements. The note of this
+    /// number says for which elements of the pool it has some.
+    Elements(usize),
+}
+
+/// What a builder knows of the elements whose body it writes down.
+pub(super) struct Elements<'w> {
+    /// For each texel the lane of its element in the instance of the `for-each`.
+    lanes: &'w [usize],
+    /// The lanes there whose element is new in this tick (EACH-14).
+    new: &'w [bool],
+    /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
+    /// and that.
+    cells: BTreeMap<At, (usize, Held)>,
+    /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
+    entering: BTreeMap<At, usize>,
+    /// For each `every-when` the step that says whether its body runs, and the one that says whether it
+    /// was due.
+    every: BTreeMap<At, [usize; 2]>,
+    /// The marks of the nodes that write something down, and at the first node of a body that of the body.
+    marks: BTreeMap<At, usize>,
+    /// The one mark of all `(entered?)`, and that of all functions.
+    asks: [Option<usize>; 2],
+    /// Of each `for-each` in a body the mark that each of its elements needs.
+    filled: BTreeMap<At, usize>,
+}
+
+/// The notes of a kernel, and what comes of them.
+#[derive(Default)]
+struct Notes {
+    /// The number of the note at each mark.
+    at: BTreeMap<usize, usize>,
+    notes: Vec<Note>,
+    after: Vec<After>,
+}
+
+impl Notes {
+    /// One more thing to write down where this mark is needed, and the steps that say it, the first of
+    /// them the condition, if it has one.
+    fn add(&mut self, mark: usize, at: At, under: Option<usize>, says: Vec<usize>, what: Wrote) {
+        let note = self.of(mark);
+        self.notes[note].gives.extend(under.into_iter().chain(says));
+        self.after.push(After {
+            at,
+            note,
+            under: under.is_some(),
+            what,
+        });
+    }
+
+    /// The number of the note at this mark.
+    fn of(&mut self, mark: usize) -> usize {
+        let next = self.notes.len();
+        let note = *self.at.entry(mark).or_insert(next);
+        if note == next {
+            let gives = Vec::new();
+            self.notes.push(Note { mark, gives });
+        }
+        note
+    }
+}
+
+/// The state of a body that is computed for elements.
+#[derive(Clone, Copy)]
+pub(super) struct State {
+    /// The number of its instance, if it has one by now.
+    instance: Option<usize>,
+    /// The call that calls it; none for the body of the `for-each`.
+    call: Option<At>,
+}
+
+/// What a device computes of a `for-each`.
+pub(super) struct OnTheDevice {
+    /// For each lane of the elements, whether its element is new.
+    new: Vec<bool>,
+    /// What the body gives for the elements so far, those of the lanes around one after another.
+    values: Vec<Rc<Data>>,
+    /// How many of these lanes are done.
+    done: usize,
+    /// What the kernel needs from outside, as far as it is not computed yet.
+    pub(super) outside: Vec<Task>,
+}
+
+impl OnTheDevice {
+    pub(super) fn of(new: Vec<bool>) -> OnTheDevice {
+        OnTheDevice {
+            new,
+            values: Vec::new(),
+            done: 0,
+            outside: Vec::new(),
+        }
+    }
+
+    /// The values of all elements in their order.
+    pub(super) fn values(&self) -> Data {
+        let pieces = self.values.iter().map(|of| (&**of, 0, of.len()));
+        Data::joined(&pieces.collect::<Vec<_>>())
+    }
+}
+
+impl Walk<'_, '_, '_> {
+    /// Computes the body for the elements of one lane around after another, up to one that needs
+    /// something from outside.
+    pub(super) fn go_on_the_device(
+        &mut self,
+        at: Key,
+        each: &mut Each,
+    ) -> Result<(), &'static str> {
+        let device = each.device.as_mut().expect("a device computes it");
+        device.outside.clear();
+        while let Some(&length) = each.lengths.get(device.done) {
+            let first = each.lengths[..device.done].iter().sum();
+            let elements: Range<usize> = first..first + length;
+            if length > 0 {
+                let lanes = each.lanes.as_ref().expect("the elements have their lanes");
+                let lanes = &lanes[elements.clone()];
+                let given = &each.given;
+                let built = self.built(|builder| {
+                    let elements = elements.clone();
+                    self.kernel_of_elements(builder, at, device, given, (lanes, elements))
+                })?;
+                let of = match built {
+                    Built::Needs(tasks) => {
+                        device.outside = tasks;
+                        return Ok(());
+                    }
+                    Built::Kernel(of) => of,
+                };
+                self.more_elements(of.ready.kernel.count().saturating_mul(length))?;
+                let row = u32::try_from(length).map_err(|_| raster::LARGE)?;
+                let texels = self.all_of_the_device(&of.ready, Extent::of(&[row, 1]))?;
+                let value = self.write_down(at, of, texels, (lanes, device.new.len()))?;
+                device.values.push(Rc::new(value));
+            }
+            device.done += 1;
+        }
+        Ok(())
+    }
+
+    /// The kernel of the body for these elements of one lane around it, whose binders have these
+    /// values; or what must be computed before.
+    fn kernel_of_elements<'w>(
+        &self,
+        mut builder: Builder<'w, '_, '_, '_>,
+        (instance, id): Key,
+        device: &'w OnTheDevice,
+        given: &[Data],
+        (lanes, elements): (&'w [usize], Range<usize>),
+    ) -> Result<Built, &'static str> {
+        builder.elements = Some(Elements {
+            lanes,
+            new: &device.new,
+            cells: BTreeMap::new(),
+            entering: BTreeMap::new(),
+            every: BTreeMap::new(),
+            marks: BTreeMap::new(),
+            asks: [None; 2],
+            filled: BTreeMap::new(),
+        });
+        let elements: Vec<usize> = elements.collect();
+        let given = given.iter().map(|data| data.pick(&elements));
+        let given = given.map(|data| builder.of_each_element(&data));
+        let given = given.collect::<Result<_, _>>()?;
+        let slower = self.slower(instance, id);
+        let of = Callee {
+            base: id,
+            types: Rc::new(Types::default()),
+            around: Around::Outside(instance, device.done),
+            entered: Entered::Inside,
+            slower: slower.map(|(every, of)| Slower::Outside(every, of[device.done])),
+            call: None,
+        };
+        let body = builder.body(of, given)?;
+        // In a `fn` there is none, and the CPU writes nothing down (FN-02).
+        if !self.frames[&instance].is_stateless() {
+            builder.bodies[body].state = Some(State {
+                instance: self.cells.called_at((instance, id)),
+                call: None,
+            });
+        }
+        let result = builder.result_of(body);
+        let built = builder.walk_through(result);
+        // What it met without them says nothing.
+        if !builder.needs.is_empty() {
+            return Ok(Built::Needs(builder.needs));
+        }
+        built?;
+        let value = builder.given(result);
+        let leaves = builder.leaves_that_count(&value)?;
+        let (gives, mut more) = leaves.ok_or(NO_KERNEL)?;
+        // The binders run with the body.
+        if builder.has_cells(id) {
+            let mark = builder.push(Step::Mark)?;
+            more.push(mark);
+            let elements = builder.elements.as_mut().expect("it has some");
+            elements.marks.insert((body, id), mark);
+        }
+        let gives = builder.with_the_first(gives, more)?;
+        let Notes { notes, after, .. } = builder.what_it_writes()?;
+        let calls = builder.bodies.iter();
+        let calls = calls.map(|body| body.state.and_then(|state| state.call));
+        let calls = calls.collect();
+        Ok(Built::Kernel(Box::new(OfElements {
+            texels: gives.len(),
+            ready: builder.ready(gives, notes)?,
+            value,
+            after,
+            calls,
+        })))
+    }
+
+    /// Writes down what the kernel gave for the elements in these lanes of so many, and gives the values
+    /// of the body.
+    fn write_down(
+        &mut self,
+        at: Key,
+        of: Box<OfElements>,
+        texels: Vec<Rc<Data>>,
+        (lanes, many): (&[usize], usize),
+    ) -> Result<Data, &'static str> {
+        let (_, notes) = of.ready.kernel.gives();
+        let mut texels = texels.into_iter();
+        let mut of_the_value = texels.by_ref().take(of.texels);
+        let value = self.data_of(&of.value, &mut of_the_value, lanes.len());
+        of_the_value.for_each(drop);
+        // Of each note, for which elements it holds and what it gives.
+        let mut notes: Vec<_> = notes
+            .iter()
+            .map(|note| {
+                let needed = texels.next().expect("the kernel gives it");
+                let given: Vec<Rc<Data>> = texels.by_ref().take(note.gives.len()).collect();
+                (needed, given.into_iter())
+            })
+            .collect();
+        // For each lane the element in it.
+        let mut element = vec![None; many];
+        for (k, &lane) in lanes.iter().enumerate() {
+            element[lane] = Some(k);
+        }
+        let in_the_lanes = |given: &Data| -> Vec<bool> {
+            let Data::Bool(given) = given else {
+                unreachable!("a condition is a Bool")
+            };
+            let of = |element: &Option<usize>| element.is_some_and(|k| given[k]);
+            element.iter().map(of).collect()
+        };
+        let filled = notes.iter().map(|(needed, _)| in_the_lanes(needed));
+        let filled: Vec<Vec<bool>> = filled.collect();
+        let mut instances = BTreeMap::new();
+        for After {
+            at: (body, node),
+            note,
+            under,
+            what,
+        } in of.after
+        {
+            let (needed, given) = &mut notes[note];
+            let mut ran = in_the_lanes(needed);
+            let mut next = || given.next().expect("the kernel gives it");
+            if under {
+                ran = both(&ran, &in_the_lanes(&next()));
+            }
+            // Of an element in which it did not run the texels say nothing; there stands what another one
+            // has.
+            let some = ran.iter().position(|&ran| ran);
+            let held = match &what {
+                Wrote::Cell(held, parts) => {
+                    let of = |(lane, &ran): (usize, &bool)| match ran {
+                        true => element[lane],
+                        false => some.and_then(|some| element[some]),
+                    };
+                    let elements: Option<Vec<usize>> = ran.iter().enumerate().map(of).collect();
+                    let elements = elements.unwrap_or_default();
+                    let texels: Vec<Rc<Data>> = (0..*parts).map(|_| next()).collect();
+                    let mut texels = texels.iter().map(|of| Rc::new(of.pick(&elements)));
+                    some.map(|_| self.data_of(held, &mut texels, many))
+                }
+                _ => None,
+            };
+            let holds = match &what {
+                Wrote::Branch | Wrote::Every(..) => in_the_lanes(&next()),
+                _ => Vec::new(),
+            };
+            // Nor has the CPU an instance of what no element calls.
+            if some.is_none() {
+                continue;
+            }
+            // A `fn` has none at all.
+            if let Wrote::Entered | Wrote::Function = what {
+                self.asked = true;
+                self.cells.entered |= matches!(what, Wrote::Entered);
+                continue;
+            }
+            let instance = self.instance_of_a_body(at, body, &of.calls, &mut instances);
+            let here = (instance, node);
+            match what {
+                Wrote::Cell(..) => {
+                    let held = held.expect("some element ran it");
+                    self.written.push((here, Column::new(held, ran)));
+                }
+                Wrote::Reset => {
+                    let ends = &self.scoped.ends;
+                    let range = match &self.scoped.roles[node] {
+                        Role::ResetWhen { body, .. } => body[0]..ends[node],
+                        _ => self.expression_of(node)..ends[self.expression_of(node)],
+                    };
+                    self.cells.begin_anew(instance, range, &ran);
+                }
+                Wrote::Branch => {
+                    self.enter_a_branch(here, &holds, &ran);
+                }
+                Wrote::Every((context, branch), slower) => {
+                    let mut runs = holds.clone();
+                    add(&mut runs, &self.cells.runs_after_a_swap(here, &ran)?);
+                    let context = self.instance_of_a_body(at, context, &of.calls, &mut instances);
+                    let context = Some(((context, branch), None));
+                    self.cells.run(here, context, &runs);
+                    let around = match slower {
+                        None => vec![self.turn.tick_dt(); many],
+                        Some(Slower::Outside(every, lane)) => {
+                            vec![self.lengths[&every][lane]; many]
+                        }
+                        Some(Slower::Inside((body, every))) => {
+                            let around =
+                                self.instance_of_a_body(at, body, &of.calls, &mut instances);
+                            let around = self.lengths.get(&(around, every));
+                            around.cloned().unwrap_or_else(|| vec![0; many])
+                        }
+                    };
+                    self.add_up(here, &around, &ran, &holds);
+                }
+                Wrote::Pulse => {
+                    let counts = self.cells.counts.entry(here);
+                    let counts = counts.or_insert_with(|| vec![0; many]);
+                    for (count, &ran) in counts.iter_mut().zip(&ran) {
+                        *count += u64::from(ran);
+                    }
+                }
+                Wrote::Elements(note) => {
+                    let has_some = |&around: &usize| ran[around] && filled[note][around];
+                    let now = (0..many).filter(has_some).map(|around| Element {
+                        around,
+                        key: ElementKey::Some,
+                        rank: 0,
+                    });
+                    let of_the_list = self.cells.instance(here);
+                    self.cells.elements_of(of_the_list, now.collect(), &ran);
+                }
+                Wrote::Called | Wrote::Entered | Wrote::Function => {}
+            }
+        }
+        Ok(value)
+    }
+
+    /// The number of the instance of this body, a new one for a body that had none; those that are
+    /// known by now.
+    fn instance_of_a_body(
+        &mut self,
+        each: Key,
+        body: usize,
+        calls: &[Option<At>],
+        known: &mut BTreeMap<usize, usize>,
+    ) -> usize {
+        // The calls from this body outward, up to one whose number is known.
+        let (mut inside, mut around) = (Vec::new(), body);
+        let mut instance = loop {
+            if let Some(&instance) = known.get(&around) {
+                break instance;
+            }
+            match calls[around] {
+                Some((caller, call)) => {
+                    inside.push((around, call));
+                    around = caller;
+                }
+                None => {
+                    let instance = self.cells.instance(each);
+                    known.insert(around, instance);
+                    break instance;
+                }
+            }
+        };
+        for (body, call) in inside.into_iter().rev() {
+            instance = self.cells.instance((instance, call));
+            known.insert(body, instance);
+        }
+        instance
+    }
+}
+
+impl<'t> Builder<'_, 't, '_, '_> {
+    /// What each element has in a column with a lane for each of them.
+    fn of_each_element(&mut self, data: &Data) -> Result<Held, &'static str> {
+        let shape = self.shape_of(data, Type::Unknown)?.ok_or(NO_KERNEL)?;
+        self.at_the_place(&shape)
+    }
+
+    /// The step of a `Bool` from outside for each element.
+    fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
+        let elements = self.elements.as_ref().expect("it has some");
+        let flags = elements.lanes.iter().map(|&lane| of_lane(lane)).collect();
+        let raster = self.row(Data::Bool(flags))?;
+        self.push(Step::Texel(raster))
+    }
+
+    /// The state of a body that this call in another one calls.
+    pub(super) fn state_of_a_call(&self, (body, call): At) -> Option<State> {
+        let of = self.bodies[body].state?;
+        let instance = of.instance;
+        Some(State {
+            instance: instance.and_then(|of| self.walk.cells.called_at((of, call))),
+            call: Some((body, call)),
+        })
+    }
+
+    /// The nodes around this one in the body where it stands, from the inside out, each with the one in
+    /// it that leads here; then those around the call of that body, up to the body of the `for-each`.
+    fn around(&self, at: At) -> impl Iterator<Item = (At, usize)> {
+        let mut here = Some(at);
+        std::iter::from_fn(move || {
+            loop {
+                let (body, node) = here?;
+                let around = self.walk.tree.around(node);
+                match around.filter(|&around| around > self.bodies[body].code.start) {
+                    Some(around) => {
+                        here = Some((body, around));
+                        return Some(((body, around), node));
+                    }
+                    None => here = self.bodies[body].state.and_then(|state| state.call),
+                }
+            }
+        })
+    }
+
+    /// Whether a name of these parameters or binders has a cell.
+    fn has_cells(&self, base: usize) -> bool {
+        let params = self.walk.params(base);
+        params
+            .iter()
+            .any(|&k| self.walk.scoped.cell_of(k).is_some())
+    }
+
+    /// What this node gives, with a mark beside it if it writes something down: whoever needs the value
+    /// needs the mark.
+    pub(super) fn marked(&mut self, at: At, held: Held) -> Result<Held, &'static str> {
+        let (body, node) = at;
+        let (Some(elements), Some(role)) = (&self.elements, self.walk.scoped.roles.get(node))
+        else {
+            return Ok(held);
+        };
+        // One of a kind is enough where only that something ran counts.
+        let ask = match role {
+            Role::Entered { .. } => Some(0),
+            Role::Fn { .. } | Role::Bare { .. } => Some(1),
+            _ => None,
+        };
+        if let Some(ask) = ask {
+            let mark = match elements.asks[ask] {
+                Some(mark) => mark,
+                None => self.mark()?,
+            };
+            let elements = self.elements.as_mut().expect("it has some");
+            elements.asks[ask] = Some(mark);
+            return self.with(held, [mark]);
+        }
+        if self.bodies[body].state.is_none() || matches!(held.what, What::Unknown) {
+            return Ok(held);
+        }
+        let scoped = self.walk.scoped;
+        let keeps = self.walk.cells.keeps;
+        // What stands in the branches is there by now.
+        let is_read = |branches: &[usize]| {
+            let mut branches = branches.iter();
+            keeps || branches.any(|&branch| elements.entering.contains_key(&(body, branch)))
+        };
+        let writes = match role {
+            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse(_) => true,
+            Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
+            Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
+            Role::If {
+                then, otherwise, ..
+            } => is_read(&[*then, *otherwise]),
+            Role::Match { branches, .. } | Role::Fade { branches, .. } => {
+                let catches = |&branch: &usize| {
+                    let mut inside = branch..scoped.ends[branch];
+                    inside.any(|leaf| scoped.cell_of(leaf).is_some())
+                };
+                let resets = matches!(role, Role::Fade { resets: true, .. });
+                resets || is_read(branches) || branches.iter().any(catches)
+            }
+            Role::Call { .. } => {
+                let callee = self.bodies[body].called.get(&node);
+                keeps || callee.is_some_and(|&of| self.has_cells(self.bodies[of].code.start))
+            }
+            Role::ForEach { .. } => keeps,
+            _ => false,
+        };
+        if !writes {
+            return Ok(held);
+        }
+        let mark = self.mark()?;
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.marks.insert(at, mark);
+        self.with(held, [mark])
+    }
+
+    /// The mark that each element of this `for-each` in a body needs, where a swap may ask whether it
+    /// has some.
+    pub(super) fn has_elements(&mut self, at: At) -> Result<Option<usize>, &'static str> {
+        let (body, _) = at;
+        if self.bodies[body].state.is_none() || !self.walk.cells.keeps {
+            return Ok(None);
+        }
+        let filled = |of: &Self| {
+            of.elements
+                .as_ref()
+                .and_then(|of| of.filled.get(&at).copied())
+        };
+        if let Some(mark) = filled(self) {
+            return Ok(Some(mark));
+        }
+        let mark = self.mark()?;
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.filled.insert(at, mark);
+        Ok(Some(mark))
+    }
+
+    /// One more mark. It stands before every loop.
+    pub(super) fn mark(&mut self) -> Result<usize, &'static str> {
+        let round = std::mem::take(&mut self.round);
+        let mark = self.push(Step::Mark);
+        self.round = round;
+        mark
+    }
+
+    /// Whether an element that computes a `match` or an `xfade` takes this branch of it: no one before
+    /// it fits, and it does; none where each does.
+    fn takes(&mut self, (body, form): At, branch: usize) -> Result<Option<usize>, &'static str> {
+        let mut all = None;
+        for k in 0..self.bodies[body].taken(form).len() {
+            let of = self.bodies[body].taken(form)[k];
+            let Some(fits) = of.fits else {
+                break;
+            };
+            if of.branch == branch {
+                all = Some(self.both(all, fits)?);
+                break;
+            }
+            let not = self.push(Step::Call(Op::Not, vec![fits]))?;
+            all = Some(self.both(all, not)?);
+        }
+        Ok(all)
+    }
+
+    /// The step that says whether a `reset-when` around this place takes away the state there, or a
+    /// branch under `:inactive :reset` that is entered (FADE-25); none where there is no such one. What
+    /// computes the place computes all that stands around it, and so these conditions.
+    fn resets(&mut self, at: At) -> Result<Option<usize>, &'static str> {
+        let mut resets = Vec::new();
+        let around: Vec<(At, usize)> = self.around(at).collect();
+        for ((body, around), node) in around {
+            match self.walk.scoped.roles[around] {
+                Role::ResetWhen { condition, .. } if node != condition => {
+                    resets.push(self.number(&self.given((body, condition)))?);
+                }
+                Role::Branch { pattern, .. } if node != pattern => {
+                    let form = self.walk.tree.around(around).expect("it is in a match");
+                    if let Role::Fade { resets: true, .. } = self.walk.scoped.roles[form] {
+                        resets.push(self.enters((body, around))?);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut any = None;
+        for step in resets {
+            any = Some(match any {
+                None => step,
+                Some(any) => self.push(Step::Call(Op::Library(Head::Or), vec![any, step]))?,
+            });
+        }
+        Ok(any)
+    }
+
+    /// This, where nothing has taken away the state at the place in this tick, else the other.
+    fn unless_reset(
+        &mut self,
+        at: At,
+        flag: usize,
+        otherwise: bool,
+    ) -> Result<usize, &'static str> {
+        match self.resets(at)? {
+            None => Ok(flag),
+            Some(resets) => {
+                let otherwise = self.push(Step::Literal(Scalar::Bool(otherwise)))?;
+                self.push(Step::If(resets, otherwise, flag))
+            }
+        }
+    }
+
+    /// What the cell at this place holds of each element, which is like this value: the step that says
+    /// whether it holds one, and that.
+    fn cell_of_each(&mut self, at: At, like: &Held) -> Result<(usize, Held), &'static str> {
+        let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
+        if let Some(cell) = elements.cells.get(&at) {
+            return Ok(cell.clone());
+        }
+        let (body, node) = at;
+        // One for each element of a list in the body has no place in the cells of a `for-each`.
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let walk = self.walk;
+        let cell = state
+            .instance
+            .and_then(|of| walk.cells.values.get(&(of, node)));
+        let lanes = elements.lanes;
+        // It is there for every round that reads it later.
+        let round = std::mem::take(&mut self.round);
+        let held =
+            self.flag(|lane| cell.is_some_and(|cell| cell.active.get(lane) == Some(&true)))?;
+        let held = self.unless_reset(at, held, false)?;
+        let value = match cell {
+            Some(cell) => {
+                // Of an element that has none it is any value.
+                let last = cell.active.len() - 1;
+                let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
+                self.of_each_element(&cell.data.pick(&lanes))?
+            }
+            None => {
+                let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
+                self.of_each_element(&any.pick(&vec![0; lanes.len()]))?
+            }
+        };
+        self.round = round;
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.cells.insert(at, (held, value.clone()));
+        Ok((held, value))
+    }
+
+    /// A `prev` that looks back at the cell at this place, with this start value (PREV-06).
+    pub(super) fn looks_back(&mut self, at: At, start: &Held) -> Result<Held, &'static str> {
+        if matches!(start.what, What::Unknown) {
+            return Ok(What::Unknown.into());
+        }
+        let (held, value) = self.cell_of_each(at, start)?;
+        self.either(held, &value, start)
+    }
+
+    /// An `every-when` over this condition, whose body gives this where it runs: where the condition
+    /// holds or no value is held (EVERY-02, EVERY-05), and once after a swap that changed it (EVERY-16).
+    pub(super) fn every_when(
+        &mut self,
+        at: At,
+        condition: &Held,
+        value: &Held,
+    ) -> Result<Held, &'static str> {
+        if [condition, value]
+            .iter()
+            .any(|of| matches!(of.what, What::Unknown))
+        {
+            return Ok(What::Unknown.into());
+        }
+        let (held, last) = self.cell_of_each(at, value)?;
+        let holds = self.number(condition)?;
+        let empty = self.push(Step::Call(Op::Not, vec![held]))?;
+        let or = Op::Library(Head::Or);
+        let due = self.push(Step::Call(or, vec![holds, empty]))?;
+        let mut runs = due;
+        let (_, node) = at;
+        let cells = &self.walk.cells;
+        if let Some(waiting) = cells.waiting(node) {
+            let waits = self.flag(|lane| waiting.get(lane) == Some(&true))?;
+            runs = self.push(Step::Call(or, vec![due, waits]))?;
+        }
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.every.insert(at, [runs, due]);
+        let value = self.either(runs, value, &last)?;
+        self.with(value, condition.step)
+    }
+
+    /// The beat of a `pulse-every` that counts to `n` (EVERY-14).
+    pub(super) fn pulse(&mut self, at: At, n: usize) -> Result<Held, &'static str> {
+        let (body, node) = at;
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let walk = self.walk;
+        let counts = state
+            .instance
+            .and_then(|of| walk.cells.counts.get(&(of, node)));
+        let beats = self.flag(|lane| {
+            let count = counts.and_then(|counts| counts.get(lane));
+            count.is_none_or(|count| count % n as u64 == 0)
+        })?;
+        self.unless_reset(at, beats, true).map(Held::of_step)
+    }
+
+    /// `(entered?)` in this context, and in the body of this `every-when` in it.
+    pub(super) fn entered(
+        &mut self,
+        context: At,
+        reader: Option<At>,
+    ) -> Result<Held, &'static str> {
+        let entering = self.enters(context)?;
+        let Some((body, node)) = reader else {
+            return Ok(Held::of_step(entering));
+        };
+        // Whether the context was entered since the last run (ENTER-08).
+        let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
+        let around = self.bodies[context.0]
+            .state
+            .and_then(|state| state.instance);
+        let cells = &self.walk.cells;
+        let places = around.zip(state.instance);
+        let seen = places.and_then(|(around, of)| {
+            let place = ((around, context.1), (of, node));
+            cells.seen.get(&place)
+        });
+        let entries = around.and_then(|of| cells.branches.get(&(of, context.1)));
+        let since = self.flag(|lane| {
+            let entries = entries.and_then(|bits| bits.get(lane));
+            let entries = entries.map_or(0, |bit| bit.entries);
+            let seen = seen.and_then(|seen| seen.get(lane)).copied().flatten();
+            seen != Some(entries)
+        })?;
+        let since = self.unless_reset(context, since, true)?;
+        let or = Op::Library(Head::Or);
+        self.value(Step::Call(or, vec![entering, since]))
+    }
+
+    /// Whether an element that computes something in this context enters it in this tick: the branch of
+    /// an `if` or an `xfade` that it did not run in the tick before (ENTER-01), or the body of the
+    /// `for-each`, where it is new (EACH-14).
+    fn enters(&mut self, context: At) -> Result<usize, &'static str> {
+        let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
+        if let Some(&entering) = elements.entering.get(&context) {
+            return Ok(entering);
+        }
+        let (body, node) = context;
+        let of = &self.bodies[body];
+        let state = of.state.ok_or(NO_KERNEL)?;
+        let is_the_body = matches!(&self.walk.scoped.roles[of.code.start],
+            Role::ForEach { body, .. } if body[0] == node);
+        let new = elements.new;
+        let walk = self.walk;
+        let round = std::mem::take(&mut self.round);
+        let entering = match is_the_body {
+            true => self.flag(|lane| new[lane])?,
+            false => {
+                let bits = state
+                    .instance
+                    .and_then(|of| walk.cells.branches.get(&(of, node)));
+                let entering = self.flag(|lane| {
+                    let bit = bits.and_then(|bits| bits.get(lane));
+                    bit.is_none_or(|bit| !bit.was)
+                })?;
+                self.unless_reset(context, entering, true)?
+            }
+        };
+        self.round = round;
+        let elements = self.elements.as_mut().expect("it has some");
+        elements.entering.insert(context, entering);
+        Ok(entering)
+    }
+
+    /// All that the bodies write down, in the order in which the CPU does: first where state is taken
+    /// away, then what ran, then the cells.
+    fn what_it_writes(&mut self) -> Result<Notes, &'static str> {
+        let mut notes = Notes::default();
+        let elements = self.elements.as_ref().expect("it has some");
+        let marks = elements.marks.clone();
+        let asks = elements
+            .asks
+            .into_iter()
+            .zip([Wrote::Entered, Wrote::Function]);
+        let first = (0, self.bodies[0].code.start);
+        for (mark, what) in asks {
+            if let Some(mark) = mark {
+                notes.add(mark, first, None, Vec::new(), what);
+            }
+        }
+        let scoped = self.walk.scoped;
+        let (mut ran, mut cells) = (Vec::new(), Vec::new());
+        // The first node of a body stands before all others in it.
+        for (&at, &mark) in &marks {
+            let (body, node) = at;
+            // The cells of parameters, or of binders, run with the body.
+            let with_a_body = |callee: usize| {
+                let params = self.walk.params(self.bodies[callee].code.start).into_iter();
+                params.filter_map(move |k| {
+                    let name = scoped.cell_of(k)?;
+                    Some((mark, (callee, name), None, (callee, k)))
+                })
+            };
+            if node == self.bodies[body].code.start {
+                cells.extend(with_a_body(body));
+                continue;
+            }
+            match &scoped.roles[node] {
+                Role::Call { .. } => {
+                    let callee = self.bodies[body].called[&node];
+                    if self.walk.cells.keeps {
+                        let at = (callee, self.bodies[callee].code.start);
+                        notes.add(mark, at, None, Vec::new(), Wrote::Called);
+                    }
+                    cells.extend(with_a_body(callee));
+                }
+                Role::ForEach { .. } => {
+                    // Without one no loop goes over its elements.
+                    let elements = self.elements.as_ref().expect("it has some");
+                    let filled = *elements.filled.get(&at).ok_or(NO_KERNEL)?;
+                    let filled = notes.of(filled);
+                    notes.add(mark, at, None, Vec::new(), Wrote::Elements(filled));
+                }
+                Role::Body { bound, .. } => {
+                    let bound = bound.iter();
+                    cells.extend(bound.filter_map(|&k| {
+                        let name = scoped.cell_of(k)?;
+                        Some((mark, (body, name), None, (body, k)))
+                    }));
+                }
+                Role::Prev {
+                    target: Target::Expression(of) | Target::Unsaid(of),
+                    ..
+                } => cells.push((mark, at, None, (body, *of))),
+                Role::ResetWhen { condition, .. } => {
+                    let holds = self.number(&self.given((body, *condition)))?;
+                    notes.add(mark, at, Some(holds), Vec::new(), Wrote::Reset);
+                }
+                Role::EveryWhen { body: last, .. } => {
+                    ran.push((mark, at));
+                    let elements = self.elements.as_ref().expect("it has some");
+                    let [runs, _] = elements.every[&at];
+                    let last = *last.last().expect("a body has an expression");
+                    cells.push((mark, at, Some(runs), (body, last)));
+                }
+                Role::If { .. } | Role::Pulse(_) => ran.push((mark, at)),
+                role @ (Role::Match { .. } | Role::Fade { .. }) => {
+                    ran.push((mark, at));
+                    let resets = matches!(role, Role::Fade { resets: true, .. });
+                    // Each branch that runs has asked for its bit.
+                    if resets {
+                        notes.add(mark, at, None, Vec::new(), Wrote::Entered);
+                    }
+                    for k in 0..self.bodies[body].taken(node).len() {
+                        let branch = self.bodies[body].taken(node)[k].branch;
+                        let Role::Branch { pattern, .. } = scoped.roles[branch] else {
+                            unreachable!("a branch")
+                        };
+                        let leaves = pattern..scoped.ends[pattern];
+                        let caught = leaves.filter_map(|leaf| Some((leaf, scoped.cell_of(leaf)?)));
+                        let caught: Vec<(usize, usize)> = caught.collect();
+                        if !resets && caught.is_empty() {
+                            continue;
+                        }
+                        let taken = self.takes(at, branch)?;
+                        for (leaf, name) in caught {
+                            cells.push((mark, (body, name), taken, (body, leaf)));
+                        }
+                        if resets {
+                            let enters = self.enters((body, branch))?;
+                            let enters = self.both(taken, enters)?;
+                            let at = (body, branch);
+                            notes.add(mark, at, Some(enters), Vec::new(), Wrote::Reset);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (mark, at) in ran {
+            self.what_ran(mark, at, &mut notes)?;
+        }
+        for (mark, at, under, of) in cells {
+            let held = self.given(of);
+            // What else counts there counts already: whoever needs the mark needs the value.
+            let (leaves, _) = self.leaves_that_count(&held)?.ok_or(NO_KERNEL)?;
+            let parts = leaves.len();
+            notes.add(mark, at, under, leaves, Wrote::Cell(held, parts));
+        }
+        Ok(notes)
+    }
+
+    /// What this node writes down beside a cell.
+    fn what_ran(&mut self, mark: usize, at: At, notes: &mut Notes) -> Result<(), &'static str> {
+        let (body, node) = at;
+        let scoped = self.walk.scoped;
+        let branches: Vec<(usize, Option<usize>)> = match &scoped.roles[node] {
+            Role::Pulse(_) => {
+                notes.add(mark, at, None, Vec::new(), Wrote::Pulse);
+                return Ok(());
+            }
+            Role::EveryWhen { branch, .. } => {
+                let context = match branch {
+                    Some(branch) => (self.owner_of(body, *branch)?, *branch),
+                    None => match self.bodies[body].entered {
+                        Entered::In(context, _) => context,
+                        _ => return Err(NO_KERNEL),
+                    },
+                };
+                let slower = self.slower(at);
+                let elements = self.elements.as_ref().expect("it has some");
+                let [_, due] = elements.every[&at];
+                notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
+                return Ok(());
+            }
+            Role::If {
+                condition,
+                then,
+                otherwise,
+            } => {
+                let holds = self.number(&self.given((body, *condition)))?;
+                let not = self.push(Step::Call(Op::Not, vec![holds]))?;
+                vec![(*then, Some(holds)), (*otherwise, Some(not))]
+            }
+            Role::Match { .. } | Role::Fade { .. } => {
+                let branches = self.bodies[body].taken(node).iter();
+                let branches: Vec<usize> = branches.map(|of| of.branch).collect();
+                let of = branches.into_iter();
+                let of = of.map(|branch| Ok((branch, self.takes(at, branch)?)));
+                of.collect::<Result<_, &'static str>>()?
+            }
+            _ => return Ok(()),
+        };
+        for (branch, taking) in branches {
+            let elements = self.elements.as_ref().expect("it has some");
+            // Another version of the program may ask what this one does not.
+            if elements.entering.contains_key(&(body, branch)) || self.walk.cells.keeps {
+                let taking = match taking {
+                    Some(taking) => taking,
+                    None => self.push(Step::Literal(Scalar::Bool(true)))?,
+                };
+                notes.add(mark, (body, branch), None, vec![taking], Wrote::Branch);
+            }
+        }
+        Ok(())
+    }
+
+    /// The body in whose code the node stands.
+    fn owner_of(&self, body: usize, node: usize) -> Result<usize, &'static str> {
+        match self.owner(body, node) {
+            Around::Body(owner) => Ok(owner),
+            Around::Outside(..) => Err(NO_KERNEL),
+        }
+    }
+}

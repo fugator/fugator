@@ -1,0 +1,146 @@
+# conformance
+
+The comparison of the engine with the model ([ADR-0054](../../docs/decisions/ADR-0054.md),
+[ADR-0060](../../docs/decisions/ADR-0060.md) sentence 1). It has two halves:
+
+- `model.py` asks the model of a checkout what it says to every program the engine is compared on,
+  and writes one JSON line per program. The programs are those of ADR-0054 sentence 1: every
+  example in Fuga with attributes that `python model/spec.py check` runs, every small program of
+  `model/drivers/small.py` and every file of the corpus as `model/drivers/korpus.py` reads it,
+  with the modules it reaches. Not compared are the examples in Python and the runs of
+  `islands.py`, which are no programs (ADR-0054, "Vorschlag"). Beside them come programs that are
+  broken, below.
+- A program of the corpus is asked as one block of its modules, with no size, as `korpus.py`
+  asks it. Where a finding lies in a module that `uses` reaches, `korpus.py` then counts it to the
+  file it was reached from ([ADR-0075](../../docs/decisions/ADR-0075.md)); that is how the driver
+  reports, not what the model says to the program, so the comparison takes the model's own answer.
+- `src/` is the program `conformance`: it runs the engine on every line and judges each answer.
+  `tests/` runs that program on answers made up there, to see that it fails where it has to.
+
+Nothing here says what a program gives: every value, finding and effect the engine must give
+comes from the model of the commit `../spec-commit` names, through `model.py` (`AGENTS.md` rule 30).
+
+## Broken programs
+
+A text half written is the normal case in live coding, and hardly an example is one. So `damage.py`
+copies every example and every program of the corpus once per kind of damage, with one thing broken:
+a bracket gone or of another kind, a character changed in a literal or in any leaf, a leaf gone or
+written twice, two tokens swapped, a character gone or added. The model is asked what it says to
+each copy, and the engine must say the same, as to any other program. Where the damage falls is
+drawn from the seed and the text of the program alone, so the same commit gives the same copies on
+every machine. In a block of modules or versions only what stands before its first separating line
+is damaged, and a block with a script not at all, because the tool that reads the block could
+reject the copy.
+
+- `kept.jsonl` holds the programs worth keeping, one JSON array per line: the program, as small as
+  it still shows the difference, and why it is kept. They are compared in every run. What they give
+  says the model, not this file (`AGENTS.md` rule 30), and nothing reads the reason. Whoever finds a
+  difference at a damaged copy, or at a program that the comparison does not hold, adds its smallest
+  program here.
+- `crashes.txt` lists how the model fails itself at broken programs, one line per failure in the
+  form of `stops.txt`: the error of Python, the function it came from and the issue that repairs
+  it. At such a program nothing is compared, except that the engine must not panic. A failure
+  that is not in the list fails the comparison, and so does a line at which the model fails
+  nowhere any more; it is struck when `../spec-commit` moves to a model that is repaired. A line
+  names a place, not a cause: a second fault that fails in the same function with the same error
+  hides behind it until the first is repaired. At any other program every failure of the model
+  fails the comparison.
+- No rule bounds how large a size may be, and damage can make one very large. A copy that keeps the
+  model busy for more than ten seconds, or for which it runs out of memory, is left out, and the
+  comparison counts it as `left out`. Today it leaves out none.
+
+To hunt with other copies, and more of them:
+
+```
+python engine/conformance/model.py ../fugator-model kept damaged --seed 7 --rounds 10 > ../hunt.jsonl
+cd engine && cargo run --release --locked -p conformance -- ../../hunt.jsonl
+```
+
+This run says `Result: FAIL` also where a line of `stops.txt` is needed only by the small programs;
+what counts are its deviations.
+
+## How to run it
+
+From the root of the repository, with a checkout at the commit `engine/spec-commit` names:
+
+```
+git worktree add --detach ../fugator-model "$(cat engine/spec-commit)"
+python engine/conformance/model.py ../fugator-model > ../verdicts.jsonl
+cd engine && cargo run --release --locked -p conformance -- ../../verdicts.jsonl
+```
+
+`model.py` takes most of the time: it checks and runs every small program in the model, on all
+cores. `model.py CHECKOUT kept examples korpus damaged` leaves the small programs out, for a quick
+look of less than a minute; the comparison with the model is only the one over all of them.
+`--with WORD` leaves only the programs that hold a word, such as `--with generate` for those that
+[../gpu/](../gpu/README.md) compares.
+`conformance` takes `--stops FILE` and `--crashes FILE` for other lists and `--report`, after which
+it fails at nothing; `.github/workflows/engine.yml` uses `--report` for the run on `main` against
+the newest model.
+
+## What model.py writes
+
+One JSON array per program, `[source, case, program, ticks, size, verdict]`:
+
+| Entry | What it is |
+| --- | --- |
+| source | `kept`, `examples`, `small`, `korpus` or `damaged` |
+| case | the program itself, or for the corpus the name of the file |
+| program | the text the engine reads, every module of it in one block; `null` where it is the case |
+| ticks | how many ticks the program runs: four, or for an example as many as its attributes name; for a damaged copy as many as for its program |
+| size | `[width, height]` where an example names the size; `[]` for an example that names none, where `main` has no size of reference; `null` for a small program and the corpus, where no one names the size (RASTER-17); for a damaged copy as for its program, for a kept program `[]` |
+| verdict | what the model says, below |
+
+| Verdict | The model |
+| --- | --- |
+| `["values", findings, values]` | gives values; the findings are warnings |
+| `["values", findings, values, effects]` | the same where the size is not `null`, with the effects of each tick |
+| `["error", findings]` | reports an error |
+| `["open", question, findings]` | is not determined: it stops at a box or an open question, maybe after findings |
+| `["crash", text]` | failed itself; the text begins with the error and the function it came from, such as `KeyError in id_on_the_gpu: …` |
+| `["left out", why]` | came to no end with a damaged copy, as said above; nothing is compared |
+
+The lines `;; @` of a program (ADR-0091) come into the engine as they do into the model: as the
+script of the block, through the recording of the run (`Recording::of_block`).
+
+A finding is `[code, line]`. A value or an effect is written as the model shows it (`show_value`,
+`show_effect`). The comparison takes two such texts as the same where they are the same apart from
+their numbers, and every number is the same number of the same kind: an `Int` by its digits, a
+`Float` by its bits, read in 64 bits, which hold every value of 32 bits exactly, and with the sign
+of zero. So `1.0000000200408773e+20` and `1.0000000200408773e20` are the same, `1` and `1.0` are
+not, and the engine shows a `Float` by its value in 64 bits, not by the shortest text of 32. The
+small programs and the corpus show no effects (ADR-0057, "Folgen"), so there none are compared
+(ADR-0054, "Entscheidung").
+
+Where `main` has no expression, a tick of the model has no value, and it shows that as `None`
+(TICK-04); the comparison takes a tick of the engine without a value for it.
+
+## How an answer is judged
+
+| The model | The engine | Judged |
+| --- | --- | --- |
+| gives values | the same findings, and in every tick the same value and the same effects | the same |
+| reports an error | an error with the same findings | the same |
+| is not determined | stops, or reports only findings the model gives | allowed (ADR-0054 sentence 4) |
+| gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
+| anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
+| fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
+| came to no end with a damaged copy | is not asked | allowed and counted |
+
+Findings are compared as a list without their order: the same codes in the same lines, each as
+often. The comparison fails at every deviation, at every stop whose reason the list does not name,
+and at every line of the list at which the engine stops nowhere, among all programs (sentence 7).
+It also fails when it compared no program.
+
+## stops.txt
+
+The list of reasons to stop: one line per reason, the reason and then a space, `#` and the number
+of the issue that brings the part the engine lacks, such as
+
+```
+records #323
+```
+
+A reason is what the engine names when it stops; it holds no ` #` and begins and ends with no
+space. The list has no other lines, and no reason stands in it twice. Striking a line is class A, any other change class B
+(ADR-0060 sentences 3 and 4).

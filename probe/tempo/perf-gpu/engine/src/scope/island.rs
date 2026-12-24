@@ -1,0 +1,200 @@
+//! `defisland` (`60-islands`): how an island is written (ISLAND-09 to ISLAND-14) and what the
+//! checker finds on its head.
+//!
+//! The model is not determined at a word of the head that another package brings (ISLAND-12) and at
+//! the display clock with `:replicate :exact`.
+
+use super::{Context, Frame, Role, Step, Walk};
+use crate::island::{Clock, Island, MAX_DT, SECOND};
+
+/// The box of the model at what several machines make of an island.
+const CLUSTER: &str = "cluster";
+/// The box of the model at a run without a clock of its own.
+const OFFLINE: &str = "offline";
+/// The reason to stop at a clock with more ticks in a second than show time has units.
+const FAST: &str = "faster clocks than the engine counts";
+
+/// The words of the head of an island (ISLAND-09, ISLAND-11, ISLAND-12), each with the box of the
+/// model where another package says what it does.
+const WORDS: [(&str, Option<&str>); 15] = [
+    (":tick", None),
+    (":block", None),
+    (":in", None),
+    (":out", None),
+    (":replicate", None),
+    (":resume", None),
+    (":max-dt", Some("time-values")),
+    (":on-overrun", Some("overrun")),
+    (":max-catchup", Some("overrun")),
+    (":nan-guard", Some("non-finite")),
+    (":phase", Some("phase")),
+    (":size", Some("island-rasters")),
+    (":runs-on", Some(CLUSTER)),
+    (":placement", Some(CLUSTER)),
+    (":reanchor", Some(CLUSTER)),
+];
+
+impl Walk<'_, '_> {
+    /// Reads the head of a `defisland` (ISLAND-09 to ISLAND-14, PORT-01); none where it is not
+    /// written so.
+    pub(super) fn head_of_island(&mut self, node: usize, children: &[usize]) -> Option<Island> {
+        let name = self.name(*children.get(1)?)?;
+        let tree = self.tree;
+        let text = |k: usize| tree.leaf(k);
+        let mut rest = &children[2..];
+        let mut pairs: Vec<(&str, usize)> = Vec::new();
+        while let Some(word) = rest.first().and_then(|&k| tree.keyword(k)) {
+            let &value = rest.get(1)?;
+            let known = WORDS.iter().any(|&(known, _)| known == word);
+            if !known || pairs.iter().any(|&(other, _)| other == word) {
+                return None;
+            }
+            pairs.push((word, value));
+            rest = &rest[2..];
+        }
+        if rest.is_empty() {
+            return None;
+        }
+        let of = |word: &str| pairs.iter().find(|p| p.0 == word).map(|p| p.1);
+        let tick = of(":tick")?;
+        let rate = self.positive(tick);
+        let mut clock = match rate {
+            Some(rate) => Clock::raster(rate),
+            None if text(tick) == Some(":display") => Clock::DISPLAY,
+            None => self.block_clock(tick)?,
+        };
+        if let Some(block) = of(":block") {
+            rate?;
+            let block = self.positive(block)?;
+            clock.block = u64::try_from(block).unwrap_or(u64::MAX);
+        }
+        if clock.rate > SECOND || clock.step > SECOND || clock.block == u64::MAX {
+            self.unstated(FAST);
+            clock = Clock::DISPLAY;
+        }
+        let exact = of(":replicate").and_then(text) == Some(":exact");
+        let mut boxes: Vec<&'static str> = Vec::new();
+        for (word, value) in &pairs {
+            boxes.extend(WORDS.iter().find(|w| w.0 == *word).and_then(|w| w.1));
+            if *word == ":replicate" && text(*value) != Some(":exact") {
+                boxes.push(CLUSTER);
+            }
+        }
+        if exact && text(tick) == Some(":display") {
+            boxes.push(OFFLINE);
+        }
+        Some(Island {
+            node,
+            name: name.to_string(),
+            clock,
+            samples: of(":block").is_some(),
+            exact,
+            boxes,
+            resume: of(":resume"),
+            size: of(":size"),
+            inputs: self.entries(of(":in"), true)?,
+            outputs: self.entries(of(":out"), false)?,
+            body: rest.to_vec(),
+        })
+    }
+
+    /// A whole number above 0, written as a literal. One that is larger than a clock counts is as good as the
+    /// largest.
+    fn positive(&self, node: usize) -> Option<i128> {
+        let counted = self.counted(node)?;
+        Some(i128::try_from(counted).unwrap_or(i128::MAX))
+    }
+
+    /// `(block n :of f)` (ISLAND-10).
+    fn block_clock(&self, node: usize) -> Option<Clock> {
+        let &[head, samples, of, rate] = self.tree.call_of(node)? else {
+            return None;
+        };
+        if self.leaf(head) != Some("block") || self.leaf(of) != Some(":of") {
+            return None;
+        }
+        Some(Clock {
+            rate: self.positive(rate)?,
+            step: self.positive(samples)?,
+            block: 1,
+        })
+    }
+
+    /// A `defisland` where the walk meets it: first what stands under `:init` in its head, which
+    /// sees no input, then its inputs and its body.
+    pub(super) fn island_form(&mut self, node: usize, context: Context) {
+        if let Some(name) = self.tree.children(node).get(1).and_then(|&k| self.name(k)) {
+            // ISLAND-15.
+            if matches!(name, "main" | "system") {
+                self.found("E-NAME-05", self.line(node));
+            }
+            self.out.outside.met.push((node, name.to_string()));
+        }
+        if self.tree.tops().binary_search(&node).is_err() {
+            return self.broken(node, "E-FORM-04", &[], context);
+        }
+        let Some(index) = self.out.outside.island_at(node) else {
+            let faults = self
+                .out
+                .outside
+                .faults
+                .iter()
+                .filter(|fault| fault.0 == node);
+            let lines: Vec<u32> = faults.map(|fault| fault.1).collect();
+            if lines.is_empty() {
+                return self.broken(node, "E-FORM-03", &[], context);
+            }
+            for line in lines {
+                self.found("E-FORM-03", line);
+            }
+            return self.apart(node, &[], context);
+        };
+        let island = self.out.outside.islands[index].clone();
+        self.out.roles[node] = Role::Island;
+        for reason in &island.boxes {
+            self.open(reason);
+        }
+        if island.name == "show" {
+            self.open(CLUSTER);
+        }
+        // PORT-02.
+        for side in [&island.inputs, &island.outputs] {
+            for (k, entry) in side.iter().enumerate() {
+                if side[..k].iter().any(|other| other.word == entry.word) {
+                    self.found("E-NAME-02", self.line(entry.node));
+                }
+            }
+        }
+        // ISLAND-31.
+        if !island.exact && SECOND * island.clock.step > MAX_DT * island.clock.rate {
+            self.found("W-HINWEIS-09", self.line(node));
+        }
+        self.output_entries(index);
+        self.steps.push(Step::Inputs(node, index));
+        let entries = island.inputs.iter().chain(&island.outputs).rev();
+        for init in entries.filter_map(|entry| entry.init) {
+            self.steps.push(Step::Enter(init, Context::default()));
+        }
+    }
+
+    /// The inputs of an island, whose names its body sees, and then the body.
+    pub(super) fn body_of_island(&mut self, node: usize, index: usize) {
+        let island = self.out.outside.islands[index].clone();
+        let frame = self.frames.len();
+        let mut names = Vec::new();
+        for (k, entry) in island.inputs.iter().enumerate() {
+            self.input(index, k);
+            self.out.order.push(entry.name);
+            names.push(self.bind(node, entry.name, entry.name, frame));
+        }
+        self.frames.push(Frame {
+            ready: usize::MAX,
+            names,
+        });
+        self.steps.push(Step::Exit(frame));
+        self.steps.push(Step::Leave(node));
+        for &expression in island.body.iter().rev() {
+            self.steps.push(Step::Enter(expression, Context::default()));
+        }
+    }
+}

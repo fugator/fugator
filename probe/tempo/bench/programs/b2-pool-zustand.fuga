@@ -1,0 +1,5 @@
+; 10 000 Elemente mit eigenem Zustand
+(defop glatt [(ziel Float) (k Float)] -> Float (let [v (+ (prev v 0.0) (* k (- ziel (prev v 0.0))))] v))
+(let [t (+ (prev t 0.0) 0.01)
+      xs (pool Float :capacity 10000 :init (fn [i] (fract (* 0.37 (float i)))))]
+  (sum (for-each [x xs] (glatt (fract (+ x t)) 0.1))))

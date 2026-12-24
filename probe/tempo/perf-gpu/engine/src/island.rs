@@ -1,0 +1,120 @@
+//! Islands (`60-islands`): what is written of one, and when its ticks begin. How they run beside
+//! each other, `session/` says.
+
+use crate::port::Entry;
+use crate::read::Tree;
+
+/// The units of show time in a second (ISLAND-01).
+pub(crate) const SECOND: i128 = 254_016_000_000;
+
+/// 100 ms, the longest `tick-dt` outside `:exact` (ISLAND-28).
+pub(crate) const MAX_DT: i128 = SECOND / 10;
+
+/// Where the ticks of an island lie in show time, and when they begin.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Clock {
+    /// Ticks in a second; on the block clock samples in a second (ISLAND-21).
+    pub(crate) rate: i128,
+    /// On the block clock the samples of a tick, else 1.
+    pub(crate) step: i128,
+    /// On the sample clock the ticks of a block, which begin together (ISLAND-22), else 1.
+    pub(crate) block: u64,
+}
+
+impl Clock {
+    /// The clock of a screen, and without one 60 ticks in a second (ISLAND-23).
+    pub(crate) const DISPLAY: Clock = Clock::raster(60);
+    /// The clock of the island `show` (PORT-27).
+    pub(crate) const SHOW: Clock = Clock::raster(120);
+
+    pub(crate) const fn raster(rate: i128) -> Clock {
+        Clock {
+            rate,
+            step: 1,
+            block: 1,
+        }
+    }
+
+    /// How many samples a block has.
+    pub(crate) fn block(&self) -> u64 {
+        self.block
+    }
+
+    /// The show time of tick `k` (ISLAND-01, ISLAND-21).
+    pub(crate) fn time(&self, k: u64) -> i128 {
+        i128::from(k) * self.step * SECOND / self.rate
+    }
+
+    /// When tick `k` begins: with the first tick of its block.
+    pub(crate) fn begins(&self, k: u64) -> i128 {
+        self.time(k - k % self.block)
+    }
+
+    /// The first tick whose time lies after `t`, for a `t` that is not before the show.
+    fn after(&self, t: i128) -> u64 {
+        let k = ((t + 1) * self.rate - 1) / (self.step * SECOND) + 1;
+        u64::try_from(k).unwrap_or(u64::MAX)
+    }
+
+    /// How many ticks have begun at time `t`: all of each block that has.
+    fn begun(&self, t: i128) -> u64 {
+        self.after(t).div_ceil(self.block) * self.block
+    }
+
+    /// The first tick that begins at time `t` or later.
+    pub(crate) fn first_from(&self, t: i128) -> u64 {
+        match t {
+            0 => 0,
+            _ => self.begun(t - 1),
+        }
+    }
+
+    /// The tick that reads a message with this send time that leaves at `leaves`: the first after
+    /// its send time that has not begun by then (ISLAND-03, ISLAND-05, ISLAND-32), and for events
+    /// on the sample clock so many samples later (ISLAND-33).
+    pub(crate) fn arrival(&self, sent: i128, leaves: i128, offset: u64) -> u64 {
+        let sent = sent + i128::from(offset) * SECOND / self.rate;
+        self.after(sent).max(self.begun(leaves))
+    }
+
+    /// `tick-dt` in tick `k`: the time since the tick before, in the first tick the time to the
+    /// second (ISLAND-27, ISLAND-29), outside `:exact` at most 100 ms (ISLAND-28).
+    pub(crate) fn tick_dt(&self, k: u64, exact: bool) -> i128 {
+        let k = k.max(1);
+        let period = self.time(k) - self.time(k - 1);
+        if exact { period } else { period.min(MAX_DT) }
+    }
+}
+
+/// An island as it is written on the top level.
+#[derive(Clone, Debug)]
+pub(crate) struct Island {
+    /// Its `defisland`.
+    pub(crate) node: usize,
+    pub(crate) name: String,
+    pub(crate) clock: Clock,
+    /// It computes on the sample clock (ISLAND-22).
+    pub(crate) samples: bool,
+    /// `:replicate :exact` (ISLAND-13).
+    pub(crate) exact: bool,
+    /// The boxes of the model at the words of its head.
+    pub(crate) boxes: Vec<&'static str>,
+    /// What stands behind its `:resume`.
+    pub(crate) resume: Option<usize>,
+    /// What stands behind its `:size`.
+    pub(crate) size: Option<usize>,
+    pub(crate) inputs: Vec<Entry>,
+    pub(crate) outputs: Vec<Entry>,
+    pub(crate) body: Vec<usize>,
+}
+
+impl Island {
+    /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it
+    /// is exact (STORE-22, STORE-24).
+    pub(crate) fn resumes(&self, tree: &Tree<'_>) -> bool {
+        self.exact
+            || self
+                .resume
+                .is_some_and(|node| tree.leaf(node) == Some("true"))
+    }
+}

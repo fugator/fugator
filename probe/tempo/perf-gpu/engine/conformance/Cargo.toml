@@ -1,0 +1,22 @@
+# The comparison of the engine with the model (ADR-0054, ADR-0055 sentence 3, ADR-0060 sentence 1).
+[package]
+name = "conformance"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+fugator = { path = ".." }
+
+# The comparison as a test, for the mutation run alone (../mutation/README.md).
+[features]
+answers = []
+
+[[test]]
+name = "against_model"
+path = "../mutation/against_model.rs"
+required-features = ["answers"]
+
+[lints]
+workspace = true

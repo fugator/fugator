@@ -1,0 +1,382 @@
+//! A kernel computed on the CPU, step by step: what a device is compared with.
+
+use std::collections::BTreeMap;
+use std::ops::Range;
+
+use super::operators::apply;
+use super::raster::{field_of_a_place, place};
+use super::reading::read_of;
+use crate::Texels;
+use crate::column::{Column, Data, Extent, TexelPlace};
+use crate::identity::Hash;
+use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
+use crate::reading;
+
+/// What the CPU gives in some texels, and what each of them meets on the way there.
+#[derive(Clone, Debug)]
+pub struct Traced {
+    /// The values of these texels and what the kernel says of all of them together, as a
+    /// [`crate::kernel::Device`] gives it.
+    pub given: Given,
+    /// For each of them whether a `Float` that it needs is not finite.
+    pub not_finite: Vec<bool>,
+    /// For each of them whether a `Float` that it needs is a subnormal number.
+    pub subnormal: Vec<bool>,
+}
+
+/// Which lanes have met a number of these kinds.
+#[derive(Clone)]
+struct Met {
+    not_finite: Vec<bool>,
+    subnormal: Vec<bool>,
+}
+
+/// A loop in which some lanes make a round.
+struct Open {
+    of: Loop,
+    /// The values of its states in this round.
+    states: Vec<Column>,
+    /// The lanes that have not left it.
+    running: Vec<bool>,
+    met: Met,
+    /// For each step before the loop that a round reads, the lanes in which one has needed it.
+    outer: BTreeMap<usize, Vec<bool>>,
+}
+
+/// A kernel that is computed in some lanes.
+struct Trace<'k> {
+    kernel: &'k Kernel,
+    lanes: usize,
+    loops: Vec<Loop>,
+    /// For each step its last value.
+    columns: Vec<Option<Column>>,
+    /// The loops around the step that is computed.
+    open: Vec<Open>,
+    /// The others, once they have ended, by the number of their [`Step::Loop`].
+    ended: BTreeMap<usize, Open>,
+}
+
+impl Kernel {
+    /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
+    /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
+    pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
+        let size = Extent::of(sides);
+        let lanes = texels.len();
+        let places = texels.clone().map(|texel| place(size, texel));
+        let places: Vec<TexelPlace> = places.collect();
+        let mut trace = Trace {
+            kernel: self,
+            lanes,
+            loops: self.loops(),
+            columns: vec![None; self.steps().len()],
+            open: Vec::new(),
+            ended: BTreeMap::new(),
+        };
+        let mut at = 0;
+        while let Some(step) = self.steps().get(at) {
+            let next = trace.go(at, step);
+            if let Some(next) = next {
+                at = next;
+                continue;
+            }
+            let value = trace.value(step, outside, &texels, &places);
+            trace.columns[at] = Some(value);
+            at += 1;
+        }
+        let (steps, notes) = self.gives();
+        let (met, marks) = trace.met(0, steps, &vec![true; lanes]);
+        let given = steps.iter().map(|&k| trace.column(k).data.clone());
+        let mut texels: Vec<Texels> = given.map(texels_of).collect();
+        for note in notes {
+            let nowhere = || vec![false; lanes];
+            let needed = marks.get(&note.mark).cloned();
+            let needed = needed.unwrap_or_else(nowhere);
+            let given = note.gives.iter().map(|&k| trace.column(k).data.clone());
+            let given = given.map(|data| only_where(data, &needed));
+            let given: Vec<Texels> = given.map(texels_of).collect();
+            texels.push(Texels::Bool(needed));
+            texels.extend(given);
+        }
+        let needed = |mark| marks.get(mark).is_some_and(|needed| needed.contains(&true));
+        let needed = self.asks().iter().map(needed).collect();
+        Traced {
+            given: Given { texels, needed },
+            not_finite: met.not_finite,
+            subnormal: met.subnormal,
+        }
+    }
+}
+
+impl Trace<'_> {
+    fn column(&self, step: usize) -> &Column {
+        self.columns[step].as_ref().expect("it is computed")
+    }
+
+    /// Goes through a step that gives no value: which one is next; none for any other step.
+    fn go(&mut self, at: usize, step: &Step) -> Option<usize> {
+        match step {
+            Step::Loop(first) => {
+                let mut loops = self.loops.iter();
+                let of = *loops.find(|of| of.begin == at).expect("it ends");
+                let states = first.iter().map(|&k| self.column(k).clone());
+                let states = states.collect();
+                self.open.push(Open {
+                    of,
+                    states,
+                    running: vec![true; self.lanes],
+                    met: Met::nothing(self.lanes),
+                    outer: BTreeMap::new(),
+                });
+                Some(at + 1)
+            }
+            Step::While(_, condition) => {
+                self.met_in_the_loop(&[*condition]);
+                let holds = holds(self.column(*condition)).to_vec();
+                let open = self.open.last_mut().expect("it stands in its loop");
+                for (running, holds) in open.running.iter_mut().zip(holds) {
+                    *running &= holds;
+                }
+                if open.running.contains(&true) {
+                    return Some(at + 1);
+                }
+                let open = self.open.pop().expect("it is there");
+                let next = open.of.next;
+                self.ended.insert(open.of.begin, open);
+                Some(next + 1)
+            }
+            Step::Next(begin, values) => {
+                self.met_in_the_loop(values);
+                let values: Vec<Column> = values.iter().map(|&k| self.column(k).clone()).collect();
+                let on = vec![true; self.lanes];
+                let open = self.open.last_mut().expect("it stands in its loop");
+                for (state, value) in open.states.iter_mut().zip(&values) {
+                    let kinds = [&*state, value].map(|of| std::mem::discriminant(&of.data));
+                    debug_assert_eq!(kinds[0], kinds[1], "a state keeps its type");
+                    *state = Column::select(&open.running, Some(value), Some(state), &on);
+                }
+                Some(begin + 1)
+            }
+            Step::Give(..) => Some(at + 1),
+            _ => None,
+        }
+    }
+
+    /// The value of any other step.
+    fn value(
+        &self,
+        step: &Step,
+        outside: Outside<'_>,
+        texels: &Range<usize>,
+        places: &[TexelPlace],
+    ) -> Column {
+        let lanes = self.lanes;
+        let all = |value: Scalar| match value {
+            Scalar::Int(x) => Data::Int(vec![x; lanes]),
+            Scalar::Float(x) => Data::Float(vec![x; lanes]),
+            Scalar::Bool(x) => Data::Bool(vec![x; lanes]),
+        };
+        let on = vec![true; lanes];
+        let data = match step {
+            Step::Literal(value) => all(*value),
+            // Only a note says something of it.
+            Step::Mark => all(Scalar::Bool(true)),
+            Step::Outside(k) => all(outside.values[*k]),
+            Step::Texel(k) => match outside.rasters[*k].texels {
+                Slice::Int(of) => Data::Int(of[texels.clone()].to_vec()),
+                Slice::Float(of) => Data::Float(of[texels.clone()].to_vec()),
+                Slice::Bool(of) => Data::Bool(of[texels.clone()].to_vec()),
+            },
+            Step::Side(k, direction) => {
+                all(Scalar::Float(outside.rasters[*k].sides[*direction] as f32))
+            }
+            Step::Read(read) => {
+                let raster = outside.rasters[read.raster];
+                let texel = (0..lanes).map(|lane| self.texel(read, raster.sides, lane));
+                let texel: Vec<Option<usize>> = texel.collect();
+                match raster.texels {
+                    Slice::Int(of) => Data::Int(read_of(of, &texel)),
+                    Slice::Float(of) => Data::Float(read_of(of, &texel)),
+                    Slice::Bool(of) => Data::Bool(read_of(of, &texel)),
+                }
+            }
+            Step::Place(field, k) => field_of_a_place(places, *field, *k),
+            Step::Call(op, args) => {
+                let args: Vec<&Column> = args.iter().map(|&k| self.column(k)).collect();
+                return apply(*op, &args, on);
+            }
+            Step::Hash(before, value) => {
+                let before = hashes(self.column(*before));
+                let value = self.column(*value);
+                let mixed = before.enumerate().map(|(lane, mut hash)| {
+                    hash.value(&value.value(lane));
+                    hash.int()
+                });
+                Data::Int(mixed.collect())
+            }
+            Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
+            Step::If(condition, then, otherwise) => {
+                let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
+                return Column::select(holds(self.column(*condition)), then, otherwise, &on);
+            }
+            Step::With(value, _) => return self.column(*value).clone(),
+            Step::State(_, k) => {
+                return self.open.last().expect("it stands in its loop").states[*k].clone();
+            }
+            Step::After(begin, k) => return self.ended[begin].states[*k].clone(),
+            Step::Loop(_) | Step::While(..) | Step::Next(..) | Step::Give(..) => {
+                unreachable!("it gives no value")
+            }
+        };
+        Column::new(data, on)
+    }
+
+    /// The number of the texel that is read in this lane, none for the neutral value.
+    fn texel(&self, read: &Read, sides: &[u32], lane: usize) -> Option<usize> {
+        let index = |&((step, next), &side): &((usize, bool), &u32)| {
+            let index = match &self.column(step).data {
+                Data::Int(of) => i64::from(of[lane]),
+                Data::Float(of) => reading::index(of[lane], side),
+                _ => unreachable!("an index is a number"),
+            };
+            index + i64::from(next)
+        };
+        let at = read.at.iter().copied().zip(sides);
+        reading::texel(at.map(|at| index(&at)), sides, read.edge)
+    }
+
+    /// Adds to the loop around what the lanes that run there meet on the way to these steps, and what
+    /// they need from before it.
+    fn met_in_the_loop(&mut self, steps: &[usize]) {
+        let open = self.open.last().expect("the step stands in its loop");
+        let (met, outer) = self.met(open.of.begin + 1, steps, &open.running);
+        let open = self.open.last_mut().expect("it is there");
+        open.met.add(&met, &vec![true; self.lanes]);
+        for (step, needed) in outer {
+            let lanes = needed.len();
+            let all = open.outer.entry(step).or_insert_with(|| vec![false; lanes]);
+            or(all, needed);
+        }
+    }
+
+    /// What the lanes `on` that need these steps meet on the way to them, from the step `first` on,
+    /// and which steps before that and which marks they need.
+    fn met(&self, first: usize, steps: &[usize], on: &[bool]) -> (Met, BTreeMap<usize, Vec<bool>>) {
+        let mut met = Met::nothing(self.lanes);
+        let mut needed: BTreeMap<usize, Vec<bool>> = BTreeMap::new();
+        let mut outer = BTreeMap::new();
+        for &step in steps {
+            needed.insert(step, on.to_vec());
+        }
+        while let Some((step, lanes)) = needed.pop_last() {
+            if step < first || matches!(self.kernel.steps()[step], Step::Mark) {
+                outer.insert(step, lanes);
+                continue;
+            }
+            let mut need = |of: usize, under: &[bool]| {
+                let all = needed.entry(of).or_insert_with(|| vec![false; lanes.len()]);
+                or(
+                    all,
+                    lanes.iter().zip(under).map(|(&on, &under)| on && under),
+                );
+            };
+            match &self.kernel.steps()[step] {
+                Step::After(begin, _) => need(self.ended[begin].of.next, &lanes),
+                Step::Next(begin, _) => {
+                    let ended = &self.ended[begin];
+                    met.add(&ended.met, &lanes);
+                    for (&of, under) in &ended.outer {
+                        need(of, under);
+                    }
+                    need(*begin, &lanes);
+                }
+                _ => {
+                    for (of, under) in self.kernel.steps()[step].takes() {
+                        match under {
+                            None => need(of, &lanes),
+                            Some((condition, holding)) => {
+                                let condition = holds(self.column(condition)).iter();
+                                let under = condition.map(|&holds| holds == holding);
+                                need(of, &under.collect::<Vec<bool>>());
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(Data::Float(values)) = self.columns[step].as_ref().map(|of| &of.data) {
+                let not_finite = values.iter().map(|x| !x.is_finite()).collect();
+                let subnormal = values.iter().map(|x| x.is_subnormal()).collect();
+                let here = Met {
+                    not_finite,
+                    subnormal,
+                };
+                met.add(&here, &lanes);
+            }
+        }
+        (met, outer)
+    }
+}
+
+impl Met {
+    fn nothing(lanes: usize) -> Met {
+        Met {
+            not_finite: vec![false; lanes],
+            subnormal: vec![false; lanes],
+        }
+    }
+
+    /// Adds what these lanes have met there.
+    fn add(&mut self, other: &Met, on: &[bool]) {
+        let masked =
+            |of: &[bool]| -> Vec<bool> { of.iter().zip(on).map(|(&a, &b)| a && b).collect() };
+        or(&mut self.not_finite, masked(&other.not_finite));
+        or(&mut self.subnormal, masked(&other.subnormal));
+    }
+}
+
+fn or(all: &mut [bool], more: impl IntoIterator<Item = bool>) {
+    for (all, more) in all.iter_mut().zip(more) {
+        *all |= more;
+    }
+}
+
+/// The values of a step as the texels of a raster.
+fn texels_of(data: Data) -> Texels {
+    match data {
+        Data::Int(values) => Texels::Int(values),
+        Data::Float(values) => Texels::Float(values),
+        Data::Bool(values) => Texels::Bool(values),
+        _ => unreachable!("a step gives a number or a Bool"),
+    }
+}
+
+/// The same, with a 0 or a `false` in the other lanes.
+fn only_where(mut data: Data, lanes: &[bool]) -> Data {
+    fn clear<T: Default>(values: &mut [T], lanes: &[bool]) {
+        for (value, _) in values.iter_mut().zip(lanes).filter(|&(_, &on)| !on) {
+            *value = T::default();
+        }
+    }
+    match &mut data {
+        Data::Int(values) => clear(values, lanes),
+        Data::Float(values) => clear(values, lanes),
+        Data::Bool(values) => clear(values, lanes),
+        _ => unreachable!("a step gives a number or a Bool"),
+    }
+    data
+}
+
+/// The values of a condition.
+fn holds(condition: &Column) -> &[bool] {
+    let Data::Bool(holds) = &condition.data else {
+        unreachable!("the checker gives a condition the type Bool")
+    };
+    holds
+}
+
+/// What `hash` has given so far in each lane.
+fn hashes(given: &Column) -> impl Iterator<Item = Hash> {
+    let Data::Int(given) = &given.data else {
+        unreachable!("a hash is an Int")
+    };
+    given.iter().map(|&given| Hash::after(given))
+}

@@ -1,0 +1,111 @@
+//! `reset-when`, `every-when`, `every`, `pulse-every` and `(entered?)` (`42-reset-when`,
+//! `44-every-when`, `46-entered`): RESET-01, EVERY-01, EVERY-14, EVERY-21, ENTER-01, DEFOP-34.
+
+use super::{Context, Given, Role, Step, Walk};
+use crate::part;
+
+impl<'t, 'a> Walk<'t, 'a> {
+    /// `reset-when` and `every-when` have a condition and a body (RESET-01, EVERY-01, FORM-01).
+    pub(super) fn renewing_form(
+        &mut self,
+        node: usize,
+        head: &str,
+        children: &[usize],
+        context: Context,
+    ) {
+        let [_, condition, first, rest @ ..] = children else {
+            return self.broken(node, "E-FORM-03", &children[1..], context);
+        };
+        let condition = *condition;
+        let body: Vec<usize> = [first].into_iter().chain(rest).copied().collect();
+        if head == "every-when" {
+            return self.runs_slower(node, condition, body, context);
+        }
+        self.out.roles[node] = Role::ResetWhen {
+            condition,
+            body: body.clone(),
+        };
+        self.steps.push(Step::Leave(node));
+        for &expression in [condition].iter().chain(&body).rev() {
+            self.steps.push(Step::Enter(expression, context));
+        }
+    }
+
+    fn runs_slower(&mut self, node: usize, condition: usize, body: Vec<usize>, context: Context) {
+        let inside = Context {
+            reader: Some(node),
+            ..context
+        };
+        self.site(node, context);
+        self.steps.push(Step::Leave(node));
+        for &expression in body.iter().rev() {
+            self.steps.push(Step::Enter(expression, inside));
+        }
+        self.steps.push(match self.out.roles[condition] {
+            Role::Pulse(_) => Step::Leave(condition),
+            _ => Step::Enter(condition, context),
+        });
+        self.out.roles[node] = Role::EveryWhen {
+            condition,
+            body,
+            branch: context.branch,
+        };
+    }
+
+    /// `(every n k)` is `(every-when (pulse-every n) k)`, the body at its written places and the
+    /// beat at the place of `n` (REWRITE-01, REWRITE-02).
+    pub(super) fn every_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let items = &children[1..];
+        let &[count, ref body @ ..] = items else {
+            return self.broken(node, "E-FORM-03", items, context);
+        };
+        let Some(n) = self.counted(count).filter(|_| !body.is_empty()) else {
+            return self.broken(node, "E-FORM-03", items, context);
+        };
+        // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
+        self.out.roles[count] = Role::Pulse(n);
+        self.site(count, context);
+        self.runs_slower(node, count, body.to_vec(), context);
+    }
+
+    /// `(pulse-every n)` takes `n`, and `:phase`, which only the library knows (EVERY-14).
+    pub(super) fn pulse_call(&mut self, node: usize, children: &[usize], context: Context) {
+        let args = &children[1..];
+        self.out.roles[node] = match *args {
+            [count] => match self.counted(count) {
+                Some(n) => Role::Pulse(n),
+                None => return self.broken(node, "E-FORM-03", args, context),
+            },
+            [_, phase, _] if self.leaf(phase) == Some(":phase") => {
+                self.open(part::LIBRARY);
+                Role::Pulse(1)
+            }
+            _ => Role::Miscalled {
+                args: args.to_vec(),
+                gives: Given::Bool,
+                counts: true,
+            },
+        };
+        self.site(node, context);
+        self.children(node, args, context);
+    }
+
+    /// `(entered?)` takes no argument (ENTER-01, DEFOP-34).
+    pub(super) fn entered_call(&mut self, node: usize, children: &[usize], context: Context) {
+        let args = &children[1..];
+        if !args.is_empty() {
+            self.out.roles[node] = Role::Miscalled {
+                args: args.to_vec(),
+                gives: Given::Bool,
+                counts: false,
+            };
+            return self.children(node, args, context);
+        }
+        self.out.roles[node] = Role::Entered {
+            branch: context.branch,
+            reader: context.reader,
+        };
+        self.out.order.push(node);
+        self.site(node, context);
+    }
+}

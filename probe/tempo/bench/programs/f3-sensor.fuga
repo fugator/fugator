@@ -1,0 +1,15 @@
+;; Kern: Zustand als Enum, Zaehler fuer Leerlauf, Sensor aus dem Drehbuch
+(defenum Lage (Leer) (Laeuft (seit Int)))
+(defisland raum :tick 60
+  :in [(abstand Float :init 9.0)] :out [(spielt Bool :init false) (bild Int :init 0)]
+  (let [nah  (< abstand 1.0)
+        ohne (if nah 0 (+ (prev ohne 0) 1))
+        lage (match (prev lage (Leer))
+               ((Leer)     (if nah (Laeuft 0) (Leer)))
+               ((Laeuft s) (if (> ohne 3) (Leer) (Laeuft (+ s 1)))))]
+    (match lage
+      ((Leer)     (do (send false -> spielt) (send 0 -> bild)))
+      ((Laeuft s) (do (send true -> spielt) (send s -> bild))))))
+(if (port raum spielt) (port raum bild) -1)
+;; @ 2 raum abstand 0.5
+;; @ 4 raum abstand 3.0

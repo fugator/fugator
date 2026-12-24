@@ -1,0 +1,8 @@
+; 10 000 Teilchen auf der GPU-Seite, die fliegen und an der Wand umkehren
+(defrecord Teil (x Float) (y Float) (vx Float) (vy Float))
+(let [teile (for-each [p (prev teile (pool Teil :capacity 10000 :init (fn [i] (Teil :x (fract (* 0.37 (float i))) :y (fract (* 0.11 (float i))) :vx 0.01 :vy (* 0.0001 (float (mod i 97)))))))]
+        (let [x (+ p.x p.vx) y (+ p.y p.vy)
+              vx (if (or (< x 0.0) (> x 1.0)) (- p.vx) p.vx)
+              vy (if (or (< y 0.0) (> y 1.0)) (- p.vy) p.vy)]
+          (Teil :x x :y y :vx vx :vy vy)))]
+  (sum (for-each [p teile] p.x)))

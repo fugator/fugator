@@ -1,0 +1,29 @@
+; Kleine Installation: Sensor, Mikrofon, Lichter, 750 Teilchen, ein Bild 640x360
+(Control staerke :default 0.8)
+(Control farbe :default 0.3)
+(defrecord Teil (x Float) (y Float) (alter Float))
+(defenum Lage (Leer) (Laeuft (seit Int)))
+(defisland raum :tick 60 :in [(abstand Float :init 9.0)] :out [(spielt Bool :init false)]
+  (let [nah (< abstand 1.0) ohne (if nah 0 (+ (prev ohne 0) 1))
+        lage (match (prev lage (Leer)) ((Leer) (if nah (Laeuft 0) (Leer))) ((Laeuft s) (if (> ohne 30) (Leer) (Laeuft (+ s 1)))))]
+    (match lage ((Leer) (send false -> spielt)) ((Laeuft s) (send true -> spielt)))))
+(defisland ohr :tick 120 :in [(laut Float :init 0.1)] :out [(pegel Float :init 0.0)]
+  (let [h (+ (prev h 0.0) (* 0.2 (- laut (prev h 0.0))))] (send h -> pegel)))
+(defop glatt [(ziel Float) (k Float)] -> Float (let [v (+ (prev v 0.0) (* k (- ziel (prev v 0.0))))] v))
+(let [t (+ (prev t 0) 1)
+      s (* 0.01 (float t))
+      hell (glatt (min 1.0 (* 4.0 (port ohr pegel))) 0.3)
+      lichter (for-each [i (range 24)] (glatt (* hell (fract (+ s (* 0.04 (float i))))) 0.2))
+      teile (append (filter (for-each [p (prev teile (pool Teil :capacity 2000 :domain :cpu))] (with p :y (+ p.y 0.002) :alter (+ p.alter 0.0167)))
+                            (fn [p] (< p.alter 2.5)))
+                    (for-each [i (range 5)] (Teil :x (fract (+ s (* 0.2 (float i)))) :y 0.0 :alter 0.0)))
+      licht (sum lichter) zahl (float (count teile))
+      dunkel (generate (rel 1.0) (fn [p] 0.0))
+      bild (generate (rel 1.0) (fn [p]
+             (let [x (- p.uv.x 0.5) y (- p.uv.y 0.5) r (sqrt (+ (* x x) (* y y)))]
+               (+ (* (control staerke) (+ hell (* 0.0001 (+ licht zahl))) (clamp (- 1.0 (* 20.0 (abs (- r (* 0.4 (fract s)))))) 0.0 1.0))
+                  (* 0.9 (texel (prev bild dunkel) p.px))))))]
+  bild)
+
+;; @ 2 raum abstand 0.5
+;; @ 3 ohr laut 0.3

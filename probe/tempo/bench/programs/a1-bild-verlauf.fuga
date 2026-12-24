@@ -1,0 +1,3 @@
+; Ein Bild ohne Zustand: Verlauf, der wandert
+(let [t (+ (prev t 0.0) 0.01)]
+  (generate (rel 1.0) (fn [p] (fract (+ (* 0.5 (+ p.uv.x p.uv.y)) t)))))

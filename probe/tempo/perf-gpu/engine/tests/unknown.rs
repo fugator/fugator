@@ -1,0 +1,265 @@
+//! Relations between the answers to programs with a part that the model does not know (ADR-0010;
+//! AGENTS.md rule 30): the checker passes over it and says around it what it would say around any
+//! other one. What such a program gives is not stated here; the comparison with the model judges
+//! that. Each relation asks for an error on both sides, so it fails where both stop.
+
+use fugator::{Finding, Outcome, Program, Recording, run};
+
+/// Parts nobody knows, one of each kind, some with an error in them.
+const UNKNOWN: &[&str] = &[
+    "_",
+    "nobody",
+    "nobody.x",
+    ".5",
+    "(1 2)",
+    "()",
+    "((fn [x] x) (+ 1 true))",
+    "{:a 1}",
+    "{:a (+ 1 true)}",
+    "(nobody 1)",
+    "(nobody (+ 1 true) (let [a a] a))",
+    "(nobody (prev 1))",
+];
+
+/// Expressions with an error of their own that no type around them changes.
+const WRONG: &[&str] = &[
+    "(not 1)",
+    "(mod 1.5 2)",
+    "(+ true 1)",
+    "(let [c c] 1)",
+    "1x",
+];
+
+fn outcome(text: &str) -> Outcome {
+    run(&Program::new(text), &Recording::ticks(3))
+}
+
+/// The findings of a program with an error.
+fn findings(text: &str) -> Vec<Finding> {
+    let outcome = outcome(text);
+    let Outcome::Error { findings } = outcome else {
+        panic!("no error for {text}: {outcome:?}");
+    };
+    findings
+}
+
+fn same(left: &str, right: &str) {
+    assert_eq!(findings(left), findings(right), "{left}\n{right}");
+}
+
+/// ADR-0010, TYPE-06: which unknown part stands at a place, and what stands in it, changes no
+/// finding around it.
+#[test]
+fn one_unknown_part_is_as_good_as_another() {
+    for wrong in WRONG {
+        for around in [
+            format!("(let [a ?] {wrong})"),
+            format!("(let [a {wrong}] (if true ? ?))"),
+            format!("(let [a (if ? 1 2)] {wrong})"),
+            format!("(= ? {wrong})"),
+            format!("(let [f (fn [x] ?)] {wrong})"),
+            format!("(defop f [(x Int)] -> Int ?) {wrong}"),
+            format!("(defop f [(x Int)] -> Int x) (let [a (f ?)] {wrong})"),
+            format!("(reset-when ? {wrong})"),
+            format!("(every-when ? {wrong})"),
+            format!("(let [a [? 1]] {wrong})"),
+            format!("(let [a (for-each [x [1 2]] ?)] {wrong})"),
+            format!("(defrecord P (x Float)) (let [a (with ? :x 1.5)] {wrong})"),
+            format!("(do (send ? -> out) {wrong})"),
+        ] {
+            let first = around.replace('?', UNKNOWN[0]);
+            for unknown in UNKNOWN {
+                same(&around.replace('?', unknown), &first);
+            }
+        }
+    }
+}
+
+/// TYPE-06: an unknown part fits a place as an expression of the right type does.
+#[test]
+fn an_unknown_part_fits_every_place() {
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (around, fitting) in [
+                ("(let [a (+ ? 1)] !)", "1"),
+                ("(let [a (not ?)] !)", "true"),
+                ("(let [a (if ? 1 2)] !)", "true"),
+                ("(let [a (if true 1.5 ?)] !)", "2.5"),
+                ("(let [a (mod ? 2)] !)", "3"),
+                ("(defop f [(x Bool)] -> Bool x) (let [a (f ?)] !)", "false"),
+                ("(defop f [(x Bool)] -> Bool ?) !", "false"),
+            ] {
+                let around = around.replace('!', wrong);
+                same(&around.replace('?', unknown), &around.replace('?', fitting));
+            }
+        }
+    }
+}
+
+/// TYPE-06, TYPE-07: the same in lists and over them, in records and cases, and in the library.
+#[test]
+fn an_unknown_part_fits_every_place_of_a_larger_value() {
+    const TYPES: &str = "(defrecord P (x Float)) (defenum E (A (n Int)) (B))";
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (around, fitting) in [
+                ("(let [a [? 1]] !)", "2"),
+                ("(let [a (append [1] ?)] !)", "[2]"),
+                ("(let [a (count ?)] !)", "[1 2]"),
+                ("(let [a (for-each [x ?] 1)] !)", "[1 2]"),
+                ("(let [a (P :x ?)] !)", "1.5"),
+                ("(let [a (with (P :x 1.5) :x ?)] !)", "2.5"),
+                ("(let [a (match ? ((A n) n) ((B) 0))] !)", "(A 1)"),
+                ("(let [a (match (A 1) ((A n) ?) ((B) 0))] !)", "2"),
+                ("(let [a (min ? 1)] !)", "2"),
+                ("(let [a (mix 1.0 ? 0.5)] !)", "2.0"),
+            ] {
+                let around = format!("{TYPES} {}", around.replace('!', wrong));
+                same(&around.replace('?', unknown), &around.replace('?', fitting));
+            }
+        }
+    }
+}
+
+/// TYPE-06: an unknown part fits a parameter too, and what the `fn` does with it, as an argument of
+/// the right type does.
+#[test]
+fn an_unknown_part_fits_every_parameter() {
+    for unknown in UNKNOWN {
+        for wrong in WRONG {
+            for (body, fitting) in [
+                ("(hash k 1)", "2"),
+                ("(hash-float 1 k)", "true"),
+                ("(random k)", "1.5"),
+                ("(cycle now k)", "(seconds 1.5)"),
+                ("(count k)", "[1 2]"),
+                ("(for-each [x [1] :key k] x)", "2"),
+            ] {
+                let around = |of: &str| format!("(let [f (fn [k] {body}) a (f {of})] {wrong})");
+                same(&around(unknown), &around(fitting));
+            }
+        }
+    }
+}
+
+/// FIND-01, FIND-03: where one use of a `fn` is given an unknown part and the other one a name whose
+/// type its body does not take, the finding is that of the known use, in whichever order the two stand.
+#[test]
+fn a_name_beside_an_unknown_part_is_judged_by_what_is_known() {
+    for (body, value) in [
+        ("(count k)", "1.5"),
+        ("(= k l)", "(nothing)"),
+        ("(>= k l)", "(new-id)"),
+        ("(mix k l 0.5)", "true"),
+        ("(hash k)", "(nothing)"),
+        ("(* k 2)", "true"),
+    ] {
+        let around = |calls: &str| format!("(let [f (fn [k l] {body}) r {value}] {calls})");
+        let known = around("[(f r r)]");
+        for calls in ["[(f r r) (f ? ?)]", "[(f ? ?) (f r r)]"] {
+            for unknown in UNKNOWN {
+                same(&around(&calls.replace('?', unknown)), &known);
+            }
+        }
+    }
+}
+
+/// TYPE-06, IFACE-09: a method in an instance may lack a parameter, which is an error; the engine
+/// gives it, and does not abort, whatever stands in the method.
+#[test]
+fn a_method_without_a_parameter_is_an_error() {
+    let interface = "(definterface W [t] (w [(x t) (g (Fn [t] t))] -> t))";
+    for body in ["g", "(g 1)", "_", "(nobody g)"] {
+        let program = format!("{interface} (instance W Int (w [g] {body})) (w 1 (fn [y] y))");
+        assert!(!findings(&program).is_empty(), "{program}");
+    }
+}
+
+/// TICK-05: a declaration on the top level is no expression of `main`, and nothing in it is read.
+#[test]
+fn an_unknown_declaration_changes_no_finding() {
+    for wrong in WRONG {
+        for declaration in ["(Nobody)", "(Nobody 1 2)", "(Nobody (+ 1 true))"] {
+            same(&format!("{declaration} {wrong}"), wrong);
+            same(&format!("{wrong} {declaration}"), wrong);
+        }
+    }
+}
+
+/// TICK-05, DEFOP-31: the head of a chain is `|>`, so a chain on the top level is an expression of
+/// `main`, also where its last stage is a name with a capital letter first.
+#[test]
+fn a_chain_is_no_declaration() {
+    for program in ["1 (|> 1 (?))", "(not 1) (|> 1 (+ 2) (? 1))"] {
+        let [small, capital] = ["nobody", "Nobody"].map(|name| program.replace('?', name));
+        assert_eq!(outcome(&capital), outcome(&small), "{program}");
+    }
+}
+
+/// FIND-12: a `defop` that is written wrong tells nothing of what it takes, and its calls are holes.
+#[test]
+fn a_call_of_a_wrong_defop_says_nothing_more() {
+    let defop = "(defop foo [(x Int)] -> Int)";
+    for calls in [
+        "(|> 1 (foo))",
+        "(foo (+ 1 2))",
+        "(foo foo)",
+        "(let [a (foo 1 2)] a)",
+    ] {
+        same(&format!("{defop} {calls}"), &format!("{defop} 1"));
+    }
+}
+
+/// ADR-0010, GPU-30, GPU-36, RAND-08: what stands in an unknown part is read for no rule, also for none of
+/// GPU bodies and of rasters as conditions.
+#[test]
+fn a_raster_in_an_unknown_part_is_not_read() {
+    let raster = "(generate (vox 2 1 1) (fn [p] 1.0))";
+    for wrong in WRONG {
+        let around = |of: &str| format!("(let [r {raster} a {of}] {wrong})");
+        for unknown in [
+            format!("(nobody (if {raster} 1 2))"),
+            format!("{{:a (if {raster} 1 2)}}"),
+            "(generate (vox 2 1 1) (fn [p] (nobody (random 1))))".to_string(),
+            "(generate (vox 2 1 1) (fn [p] (nobody (send 1 -> out))))".to_string(),
+        ] {
+            same(&around(&unknown), &around("_"));
+        }
+    }
+}
+
+/// PREV-01, PREV-05: a `prev` needs a start value, whatever it looks back at; that it looks back at
+/// a call, and at no name, shows without knowing the call.
+#[test]
+fn a_prev_on_an_unknown_part_needs_a_start_value() {
+    for unknown in UNKNOWN {
+        let first = if unknown.starts_with(['(', '{']) {
+            "(prev (nobody))"
+        } else {
+            "(prev nobody)"
+        };
+        same(&format!("(prev {unknown})"), first);
+    }
+}
+
+/// ADR-0010, TYPE-07: a program with such a part has no value, also where the part is needed for
+/// none.
+#[test]
+fn a_program_with_an_unknown_part_has_no_value() {
+    for unknown in UNKNOWN {
+        for around in [
+            "?",
+            "(+ ? 1)",
+            "(let [a ?] 1)",
+            "(if true 1 ?)",
+            "(prev ? 0)",
+        ] {
+            let program = around.replace('?', unknown);
+            let outcome = outcome(&program);
+            assert!(
+                !matches!(outcome, Outcome::Values { .. }),
+                "{program}: {outcome:?}"
+            );
+        }
+    }
+}

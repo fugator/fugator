@@ -1,0 +1,115 @@
+//! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
+//! model holds this text against the model's.
+
+use crate::{Effect, Texels, Value};
+
+/// What the model shows of a value, for the values the engine computes. A Float is shown as its
+/// value in 64 bits, which holds it exactly, so that `same_shown` compares its bits.
+pub fn shown_value(value: &Value) -> String {
+    shown(value, usize::MAX)
+}
+
+/// The same, but of a raster with more texels than `most` only its size, as in `640x360[…]`.
+pub fn shortened_value(value: &Value, most: usize) -> String {
+    shown(value, most)
+}
+
+fn shown(value: &Value, most: usize) -> String {
+    let shown_value = |value: &Value| shown(value, most);
+    match value {
+        Value::Int(n) => n.to_string(),
+        Value::Float(x) => format!("{:?}", f64::from(*x)),
+        Value::Bool(b) => b.to_string(),
+        Value::String(text) => {
+            let mut out = String::from("\"");
+            for c in text.chars() {
+                match c {
+                    '"' => out.push_str("\\\""),
+                    '\\' => out.push_str("\\\\"),
+                    '\n' => out.push_str("\\n"),
+                    '\r' => out.push_str("\\r"),
+                    '\t' => out.push_str("\\t"),
+                    c => out.push(c),
+                }
+            }
+            out.push('"');
+            out
+        }
+        Value::Keyword(text) => text.clone(),
+        Value::Size(sides) => {
+            let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
+            sides.join("x")
+        }
+        Value::Raster { size, .. }
+            if size.iter().map(|&side| side as usize).product::<usize>() > most =>
+        {
+            format!("{}[…]", shown_value(&Value::Size(size.clone())))
+        }
+        Value::Raster { size, texels } => {
+            let texels: Vec<String> = match texels {
+                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
+                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
+                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
+                Texels::Others(v) => v.iter().map(shown_value).collect(),
+            };
+            // A value on the GPU is a raster of no dimension.
+            if size.is_empty() {
+                return format!("gpu[{}]", texels.concat());
+            }
+            // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
+            let rows: Vec<String> = texels
+                .chunks(size[0] as usize)
+                .map(|row| row.join(";"))
+                .collect();
+            let layers: Vec<String> = rows
+                .chunks(size[1] as usize)
+                .map(|layer| layer.join("|"))
+                .collect();
+            let size = shown_value(&Value::Size(size.clone()));
+            format!("{size}[{}]", layers.join("||"))
+        }
+        Value::List(items) => {
+            let items: Vec<String> = items.iter().map(shown_value).collect();
+            format!("[{}]", items.join("|"))
+        }
+        Value::Pool { places, on_the_gpu } => {
+            let empty = || "_".to_string();
+            let places = places.iter();
+            let places: Vec<String> = places
+                .map(|place| place.as_ref().map_or_else(empty, shown_value))
+                .collect();
+            let of = if *on_the_gpu { "gpu" } else { "" };
+            format!("{of}<{}>", places.join("|"))
+        }
+        Value::Record { name, fields } => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
+            format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Vector(components) => {
+            let components: Vec<String> = components.iter().map(shown_value).collect();
+            format!("({})", components.join(" "))
+        }
+        Value::Case { name, payload } => {
+            let payload = payload
+                .iter()
+                .map(|value| format!(" {}", shown_value(value)));
+            format!("({name}{})", payload.collect::<String>())
+        }
+        Value::Unit => "()".to_string(),
+        Value::ShowTime(units) => format!("(ShowTime {units})"),
+        Value::Duration(units) => format!("(Duration {units})"),
+        // It shows nothing of what it comes from.
+        Value::Id(_) => "Id".to_string(),
+        // Events as the model shows them: its values between bars.
+        Value::Events(values) => {
+            let values: Vec<String> = values.iter().map(shown_value).collect();
+            format!("[{}]", values.join("|"))
+        }
+    }
+}
+
+/// What the model shows of an effect, for the effects the engine computes.
+pub fn shown_effect(effect: &Effect) -> String {
+    format!("{}->{}", shown_value(&effect.value), effect.target)
+}

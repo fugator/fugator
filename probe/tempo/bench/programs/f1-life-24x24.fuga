@@ -1,0 +1,9 @@
+; Game of Life, 24 x 24 Felder als Raster, 120 Schritte im Sekundentakt
+(let [start (generate (vox 24 24 1) (fn [p] (if (= (mod (+ (* 7 p.px.x) (* 3 p.px.y)) 5) 0) 1 0)))
+      feld (generate (vox 24 24 1) (fn [p]
+             (let [alt (prev feld start)
+                   n (+ (texel alt (+ p.px (ivec3 -1 -1 0)) :edge :wrap) (texel alt (+ p.px (ivec3 0 -1 0)) :edge :wrap) (texel alt (+ p.px (ivec3 1 -1 0)) :edge :wrap)
+                        (texel alt (+ p.px (ivec3 -1 0 0)) :edge :wrap) (texel alt (+ p.px (ivec3 1 0 0)) :edge :wrap)
+                        (texel alt (+ p.px (ivec3 -1 1 0)) :edge :wrap) (texel alt (+ p.px (ivec3 0 1 0)) :edge :wrap) (texel alt (+ p.px (ivec3 1 1 0)) :edge :wrap))]
+               (if (= n 3) 1 (if (= n 2) (texel alt p.px) 0)))))]
+  feld)

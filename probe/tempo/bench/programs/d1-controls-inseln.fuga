@@ -1,0 +1,216 @@
+; 40 Controls, 8 Inseln mit eigenem Takt, main liest alles und glaettet es
+(Control c0 :default 0.00)
+(Control c1 :default 0.03)
+(Control c2 :default 0.05)
+(Control c3 :default 0.07)
+(Control c4 :default 0.10)
+(Control c5 :default 0.12)
+(Control c6 :default 0.15)
+(Control c7 :default 0.17)
+(Control c8 :default 0.20)
+(Control c9 :default 0.23)
+(Control c10 :default 0.25)
+(Control c11 :default 0.28)
+(Control c12 :default 0.30)
+(Control c13 :default 0.33)
+(Control c14 :default 0.35)
+(Control c15 :default 0.38)
+(Control c16 :default 0.40)
+(Control c17 :default 0.42)
+(Control c18 :default 0.45)
+(Control c19 :default 0.47)
+(Control c20 :default 0.50)
+(Control c21 :default 0.53)
+(Control c22 :default 0.55)
+(Control c23 :default 0.57)
+(Control c24 :default 0.60)
+(Control c25 :default 0.62)
+(Control c26 :default 0.65)
+(Control c27 :default 0.68)
+(Control c28 :default 0.70)
+(Control c29 :default 0.72)
+(Control c30 :default 0.75)
+(Control c31 :default 0.78)
+(Control c32 :default 0.80)
+(Control c33 :default 0.82)
+(Control c34 :default 0.85)
+(Control c35 :default 0.88)
+(Control c36 :default 0.90)
+(Control c37 :default 0.93)
+(Control c38 :default 0.95)
+(Control c39 :default 0.97)
+(defisland insel0 :tick 60 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel1 :tick 60 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel2 :tick 120 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel3 :tick 120 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel4 :tick 250 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel5 :tick 250 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel6 :tick 500 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defisland insel7 :tick 1000 :in [(ein Float :init 0.5)] :out [(aus Float :init 0.0) (schlag (Events Int))]
+  (let [n (+ (prev n 0) 1) h (+ (prev h 0.0) (* 0.1 (- ein (prev h 0.0))))]
+    (send h -> aus) (when (= (mod n 30) 0) (send n -> schlag))))
+(defop glatt [(ziel Float) (k Float)] -> Float (let [v (+ (prev v 0.0) (* k (- ziel (prev v 0.0))))] v))
+(let [
+  r0 (glatt (control c0) 0.2)
+  r1 (glatt (control c1) 0.2)
+  r2 (glatt (control c2) 0.2)
+  r3 (glatt (control c3) 0.2)
+  r4 (glatt (control c4) 0.2)
+  r5 (glatt (control c5) 0.2)
+  r6 (glatt (control c6) 0.2)
+  r7 (glatt (control c7) 0.2)
+  r8 (glatt (control c8) 0.2)
+  r9 (glatt (control c9) 0.2)
+  r10 (glatt (control c10) 0.2)
+  r11 (glatt (control c11) 0.2)
+  r12 (glatt (control c12) 0.2)
+  r13 (glatt (control c13) 0.2)
+  r14 (glatt (control c14) 0.2)
+  r15 (glatt (control c15) 0.2)
+  r16 (glatt (control c16) 0.2)
+  r17 (glatt (control c17) 0.2)
+  r18 (glatt (control c18) 0.2)
+  r19 (glatt (control c19) 0.2)
+  r20 (glatt (control c20) 0.2)
+  r21 (glatt (control c21) 0.2)
+  r22 (glatt (control c22) 0.2)
+  r23 (glatt (control c23) 0.2)
+  r24 (glatt (control c24) 0.2)
+  r25 (glatt (control c25) 0.2)
+  r26 (glatt (control c26) 0.2)
+  r27 (glatt (control c27) 0.2)
+  r28 (glatt (control c28) 0.2)
+  r29 (glatt (control c29) 0.2)
+  r30 (glatt (control c30) 0.2)
+  r31 (glatt (control c31) 0.2)
+  r32 (glatt (control c32) 0.2)
+  r33 (glatt (control c33) 0.2)
+  r34 (glatt (control c34) 0.2)
+  r35 (glatt (control c35) 0.2)
+  r36 (glatt (control c36) 0.2)
+  r37 (glatt (control c37) 0.2)
+  r38 (glatt (control c38) 0.2)
+  r39 (glatt (control c39) 0.2)
+  p0 (+ (port insel0 aus) (float (count (port insel0 schlag))))
+  p1 (+ (port insel1 aus) (float (count (port insel1 schlag))))
+  p2 (+ (port insel2 aus) (float (count (port insel2 schlag))))
+  p3 (+ (port insel3 aus) (float (count (port insel3 schlag))))
+  p4 (+ (port insel4 aus) (float (count (port insel4 schlag))))
+  p5 (+ (port insel5 aus) (float (count (port insel5 schlag))))
+  p6 (+ (port insel6 aus) (float (count (port insel6 schlag))))
+  p7 (+ (port insel7 aus) (float (count (port insel7 schlag))))
+  ]
+  (+ r0 r1 r2 r3 r4 r5 r6 r7 r8 r9 r10 r11 r12 r13 r14 r15 r16 r17 r18 r19 r20 r21 r22 r23 r24 r25 r26 r27 r28 r29 r30 r31 r32 r33 r34 r35 r36 r37 r38 r39 p0 p1 p2 p3 p4 p5 p6 p7))
+;; @ 1 c1 0.370
+;; @ 2 c2 0.740
+;; @ 3 c3 0.110
+;; @ 4 c4 0.480
+;; @ 5 c5 0.850
+;; @ 6 c6 0.220
+;; @ 7 c7 0.590
+;; @ 8 c8 0.960
+;; @ 9 c9 0.330
+;; @ 10 c10 0.700
+;; @ 11 c11 0.070
+;; @ 12 c12 0.440
+;; @ 13 c13 0.810
+;; @ 14 c14 0.180
+;; @ 15 c15 0.550
+;; @ 16 c16 0.920
+;; @ 17 c17 0.290
+;; @ 18 c18 0.660
+;; @ 19 c19 0.030
+;; @ 20 c20 0.400
+;; @ 21 c21 0.770
+;; @ 22 c22 0.140
+;; @ 23 c23 0.510
+;; @ 24 c24 0.880
+;; @ 25 c25 0.250
+;; @ 26 c26 0.620
+;; @ 27 c27 0.990
+;; @ 28 c28 0.360
+;; @ 29 c29 0.730
+;; @ 30 c30 0.100
+;; @ 31 c31 0.470
+;; @ 32 c32 0.840
+;; @ 33 c33 0.210
+;; @ 34 c34 0.580
+;; @ 35 c35 0.950
+;; @ 36 c36 0.320
+;; @ 37 c37 0.690
+;; @ 38 c38 0.060
+;; @ 39 c39 0.430
+;; @ 40 c0 0.800
+;; @ 41 c1 0.170
+;; @ 42 c2 0.540
+;; @ 43 c3 0.910
+;; @ 44 c4 0.280
+;; @ 45 c5 0.650
+;; @ 46 c6 0.020
+;; @ 47 c7 0.390
+;; @ 48 c8 0.760
+;; @ 49 c9 0.130
+;; @ 50 c10 0.500
+;; @ 51 c11 0.870
+;; @ 52 c12 0.240
+;; @ 53 c13 0.610
+;; @ 54 c14 0.980
+;; @ 55 c15 0.350
+;; @ 56 c16 0.720
+;; @ 57 c17 0.090
+;; @ 58 c18 0.460
+;; @ 59 c19 0.830
+;; @ 60 c20 0.200
+;; @ 61 c21 0.570
+;; @ 62 c22 0.940
+;; @ 63 c23 0.310
+;; @ 64 c24 0.680
+;; @ 65 c25 0.050
+;; @ 66 c26 0.420
+;; @ 67 c27 0.790
+;; @ 68 c28 0.160
+;; @ 69 c29 0.530
+;; @ 70 c30 0.900
+;; @ 71 c31 0.270
+;; @ 72 c32 0.640
+;; @ 73 c33 0.010
+;; @ 74 c34 0.380
+;; @ 75 c35 0.750
+;; @ 76 c36 0.120
+;; @ 77 c37 0.490
+;; @ 78 c38 0.860
+;; @ 79 c39 0.230
+;; @ 80 c0 0.600
+;; @ 81 c1 0.970
+;; @ 82 c2 0.340
+;; @ 83 c3 0.710
+;; @ 84 c4 0.080
+;; @ 85 c5 0.450
+;; @ 86 c6 0.820
+;; @ 87 c7 0.190
+;; @ 88 c8 0.560
+;; @ 89 c9 0.930
+;; @ 90 c10 0.300
+;; @ 91 c11 0.670
+;; @ 92 c12 0.040
+;; @ 93 c13 0.410
+;; @ 94 c14 0.780
+;; @ 95 c15 0.150
+;; @ 96 c16 0.520
+;; @ 97 c17 0.890
+;; @ 98 c18 0.260
+;; @ 99 c19 0.630

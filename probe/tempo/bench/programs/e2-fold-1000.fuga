@@ -1,0 +1,3 @@
+; Eine Schleife mit 1000 Schritten auf der CPU
+(let [t (+ (prev t 0.0) 0.01)]
+  (fold t (range 1000) (fn [a i] (+ (* 0.99 a) (* 0.001 (float i))))))

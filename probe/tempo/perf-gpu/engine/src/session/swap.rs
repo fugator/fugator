@@ -1,0 +1,119 @@
+//! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
+//! were.
+//!
+//! The model keeps what ends with a swap and gives it to a later version in which it comes back:
+//! the messages and the start values of a port, and the number of the first tick of an island. No
+//! rule says that, and so the engine stops there ([`FAULT`]), as it does where an island gets
+//! another clock and reads what was sent before.
+
+use super::{Running, Session, Version};
+use crate::compute::{Carried, Roots, Side, carried, ended};
+use crate::part::FAULT;
+use crate::port::Owner;
+use crate::scope::Role;
+
+impl<'v> Version<'v> {
+    pub(super) fn side(&'v self) -> Side<'v> {
+        Side {
+            tree: &self.tree,
+            modules: self.modules,
+            scoped: &self.scoped,
+            checked: &self.checked,
+        }
+    }
+
+    /// The expressions of an island, without its inputs.
+    fn body(&self, owner: Owner) -> Vec<usize> {
+        match owner {
+            Owner::Island(k) => self.scoped.outside.islands[k].body.clone(),
+            _ => self.scoped.main(&self.tree),
+        }
+    }
+
+    /// The form at whose head an island names what it reads.
+    fn head(&self, owner: Owner) -> Option<usize> {
+        match owner {
+            Owner::Island(k) => Some(self.scoped.outside.islands[k].node),
+            _ => None,
+        }
+    }
+
+    /// Whether an island beside `main` may read what was sent, or anything makes a value of the
+    /// number of its tick.
+    fn counts_ticks(&self) -> bool {
+        let (scoped, main) = (&self.scoped, self.scoped.main(&self.tree));
+        let in_main = |node: usize| {
+            main.iter()
+                .any(|&root| (root..scoped.ends[root]).contains(&node))
+        };
+        let roles = scoped.roles.iter().enumerate();
+        let mut others = roles.filter(|&(node, _)| !in_main(node));
+        let made = |role: &Role| matches!(role, Role::Make(of) if of.reads_its_place());
+        scoped.roles.iter().any(made)
+            || others.any(|(_, role)| {
+                matches!(
+                    role,
+                    Role::Read(_) | Role::Count(_) | Role::Content { .. } | Role::Fired(_)
+                )
+            })
+            || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
+    }
+}
+
+impl<'v> Session<'v> {
+    /// A swap before the next tick of `main`: the new version begins then, with the messages on
+    /// their way, what the `Stored` hold, and in each island what the swap finds a place for
+    /// (SWAP-03, SWAP-13). Where it finds none for a cell, the swap needs a word that confirms it,
+    /// and without that nothing changes (SWAP-01, SWAP-12, SWAP-14).
+    pub(super) fn swapped(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
+        let sides = [self.version.side(), to.side()];
+        self.post.fits(sides)?;
+        let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
+        let (mut lost, mut doubtful) = (false, false);
+        session.gone.clone_from(&self.gone);
+        for before in &self.running {
+            let mut islands = session.running.iter_mut();
+            let Some(island) = islands.find(|island| island.name == before.name) else {
+                let Owner::Island(index) = before.owner else {
+                    unreachable!("every version has main")
+                };
+                let node = self.version.scoped.outside.islands[index].node;
+                let of_island = ended(sides[0], node, &before.cells);
+                lost |= of_island.0;
+                doubtful |= of_island.1;
+                session.gone.insert(before.name.to_string());
+                continue;
+            };
+            // To the model an island that goes on over a restart has computed a tick.
+            let unlike = island.clock != before.clock && to.counts_ticks()
+                || before.resumed && !before.cells.ran();
+            if unlike {
+                return Err(FAULT);
+            }
+            let bodies = [self.version.body(before.owner), to.body(island.owner)];
+            let heads = [self.version.head(before.owner), to.head(island.owner)];
+            let roots = [0, 1].map(|k| Roots {
+                head: heads[k],
+                body: &bodies[k],
+            });
+            let of_island = carried(sides, roots, &before.cells)?;
+            let Carried { cells, .. } = of_island;
+            (island.cells, island.first) = (cells, before.first);
+            lost |= of_island.lost;
+            doubtful |= of_island.doubtful;
+        }
+        let is_back = |island: &Running<'_>| self.gone.contains(island.name);
+        if session.running.iter().any(is_back) {
+            return Err(FAULT);
+        }
+        if !confirm && lost {
+            return Ok(self);
+        }
+        // The model takes for state what is none, and so it may see a loss.
+        if !confirm && doubtful {
+            return Err(FAULT);
+        }
+        session.post.take_over(self.post, sides)?;
+        Ok(session)
+    }
+}

@@ -1,0 +1,753 @@
+//! The two hints on a cue where a body reaches into calls (RESET-05, EVERY-15): to what belongs
+//! to a body belong the operators that it calls or names and the functions whose names it reads or that
+//! it calls, with the names they bind; a parameter reads what the arguments of the calls in the body
+//! read.
+//!
+//! Where the value of a `fn` goes another way to its calls than through names, parameters and
+//! results, the model does not know which body it belongs to: in a program with both forms it
+//! gives neither hint and, without an error, no value (box `fn-flow`).
+//!
+//! Every body is looked at by itself, so the work is that of the bodies times the program; it is
+//! counted, and too much of it stops the engine.
+//!
+//! The same way of a function says where its body computes: outside every GPU body or only in some
+//! ([`Runs`]).
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+use crate::collection::Operation;
+use crate::hints::value_place;
+use crate::read::Tree;
+use crate::scope::{Role, Scoped, Target};
+
+/// How many nodes the two hints visit for one program before the engine stops.
+const MOST_VISITED: usize = 1 << 26;
+
+/// The reason to stop at more.
+pub(crate) const LARGE: &str = "more calls than the hints follow";
+
+/// The box of the model where the value of a `fn` goes another way to its calls (63-transitions).
+const FN_FLOW: &str = "fn-flow";
+
+struct Program<'s, 'a> {
+    tree: &'s Tree<'a>,
+    scoped: &'s Scoped,
+    /// For each leaf that binds a name, and for each expression that a `let` binds to one, the binding.
+    bound: Vec<Option<usize>>,
+    /// For each leaf that is a use, that use.
+    used: Vec<Option<usize>>,
+    /// For each binding the leaves of its uses.
+    uses: Vec<Vec<usize>>,
+    /// For each call of the value of a name, the `fn` it can call.
+    applied: HashMap<usize, Vec<usize>>,
+    /// For each `fn`, the calls that call it.
+    calls: HashMap<usize, Vec<usize>>,
+    /// For each binding of a `let`, the `fn` that stand in its expression.
+    named: Vec<Vec<usize>>,
+    /// For each `defop` of [`Scoped::defops`], the calls of it.
+    called: Vec<Vec<usize>>,
+    /// The same with its bare names.
+    met: Vec<Vec<usize>>,
+    /// The nodes that bring something from elsewhere, once the calls of each `fn` are known.
+    reaches: Vec<usize>,
+    /// For each node the innermost part of a form, itself or one around it, that has an own bit of `entered?`: a branch, or
+    /// the body of a `for-each`.
+    parts: Vec<Option<usize>>,
+    visited: usize,
+}
+
+/// What belongs to a body: whole expressions, none of them in another, each by its node with the end of what
+/// stands in it.
+#[derive(Default)]
+struct Inside {
+    roots: BTreeMap<usize, usize>,
+}
+
+impl Inside {
+    /// The expression that the node lies in.
+    fn top(&self, node: usize) -> Option<usize> {
+        let (&root, &end) = self.roots.range(..=node).next_back()?;
+        (node < end).then_some(root)
+    }
+
+    fn holds(&self, node: usize) -> bool {
+        self.top(node).is_some()
+    }
+
+    /// Adds an expression that does not lie in another one.
+    fn add(&mut self, root: usize, end: usize) {
+        let within: Vec<usize> = self.roots.range(root..end).map(|(&root, _)| root).collect();
+        for root in within {
+            self.roots.remove(&root);
+        }
+        self.roots.insert(root, end);
+    }
+
+    /// Those of these nodes that lie inside.
+    fn those_of<'n>(
+        &self,
+        nodes: &'n [usize],
+    ) -> impl Iterator<Item = (usize, usize)> + use<'_, 'n> {
+        self.roots.iter().flat_map(|(&root, &end)| {
+            let from = nodes.partition_point(|&node| node < root);
+            let nodes = nodes[from..].iter().take_while(move |&&node| node < end);
+            nodes.map(move |&node| (root, node))
+        })
+    }
+}
+
+/// Where the functions of a program compute (GPU-80): what stands in the body of one has the place of each
+/// call of it, and of each place where a value that stands for it goes with no call to see.
+pub(crate) struct Runs<'s, 'a> {
+    program: Program<'s, 'a>,
+    /// Which calls lift an operator over a raster: that computes in a GPU body.
+    lifted: HashSet<usize>,
+    /// For each node whether it lies in a body that is written to compute on the GPU.
+    written: Vec<bool>,
+    /// For each node the innermost function around it.
+    around: Vec<Option<usize>>,
+    /// For the method of an instance, among [`Scoped::defops`], the one that its interface declares.
+    declared: HashMap<usize, usize>,
+    /// The functions that compute on the top level, too.
+    on_top: HashSet<usize>,
+}
+
+impl<'s, 'a> Runs<'s, 'a> {
+    /// Looks at every function of the program, or says why the engine stops.
+    pub(crate) fn new(
+        tree: &'s Tree<'a>,
+        scoped: &'s Scoped,
+        lifted: HashSet<usize>,
+        written: Vec<bool>,
+    ) -> Result<Runs<'s, 'a>, &'static str> {
+        let is_a_function = |node: usize| match scoped.roles[node] {
+            Role::Fn { .. } => true,
+            Role::Defop(defop) => scoped.defops[defop].method.is_none(),
+            _ => false,
+        };
+        let mut around: Vec<Option<usize>> = Vec::with_capacity(scoped.roles.len());
+        for node in 0..scoped.roles.len() {
+            // What is around a node comes before it.
+            let up = tree.parent(node);
+            around.push(up.and_then(|up| match is_a_function(up) {
+                true => Some(up),
+                false => around[up],
+            }));
+        }
+        let mut runs = Runs {
+            program: Program::new(tree, scoped),
+            lifted,
+            written,
+            around,
+            declared: declared(scoped),
+            on_top: HashSet::new(),
+        };
+        let mut todo = Vec::new();
+        let mut inside: HashMap<usize, Vec<usize>> = HashMap::new();
+        for function in (0..scoped.roles.len()).filter(|&node| is_a_function(node)) {
+            for place in runs.places_of(function) {
+                match runs.around[place] {
+                    _ if runs.written[place] => {}
+                    None => todo.push(function),
+                    Some(other) => inside.entry(other).or_default().push(function),
+                }
+            }
+            if runs.program.is_large() {
+                return Err(LARGE);
+            }
+        }
+        while let Some(function) = todo.pop() {
+            if runs.on_top.insert(function) {
+                todo.extend(inside.remove(&function).into_iter().flatten());
+            }
+        }
+        Ok(runs)
+    }
+
+    /// Whether what stands here computes on the top level, outside every GPU body (GPU-07).
+    pub(crate) fn is_on_top(&self, node: usize) -> bool {
+        !self.written[node]
+            && self.around[node].is_none_or(|function| self.on_top.contains(&function))
+    }
+
+    /// Where the function at this node is called, but for the calls that lift it, and where a value that
+    /// stands for it goes with no call to see (FN-05).
+    pub(crate) fn places_of(&mut self, function: usize) -> Vec<usize> {
+        let scoped = self.program.scoped;
+        let Role::Defop(defop) = scoped.roles[function] else {
+            return self.goes_to(function);
+        };
+        // A method is called by the name that its interface declares.
+        if let Some(&method) = self.declared.get(&defop) {
+            return self.program.met[method].clone();
+        }
+        let met = self.program.met[defop].clone().into_iter();
+        let (calls, names): (Vec<usize>, Vec<usize>) =
+            met.partition(|&node| matches!(scoped.roles[node], Role::Call { .. }));
+        let calls = calls.into_iter();
+        let mut places: Vec<usize> = calls.filter(|call| !self.lifted.contains(call)).collect();
+        for name in names {
+            places.extend(self.goes_to(name));
+        }
+        places
+    }
+
+    /// The calls of the function that this value is, and each place where it goes anywhere else.
+    pub(crate) fn goes_to(&mut self, node: usize) -> Vec<usize> {
+        let (mut places, others) = self.program.goes_to(node, &mut Vec::new());
+        places.extend(others);
+        places
+    }
+
+    pub(crate) fn is_large(&self) -> bool {
+        self.program.is_large()
+    }
+}
+
+/// For each method of an instance the one that its interface declares.
+fn declared(scoped: &Scoped) -> HashMap<usize, usize> {
+    let defops = scoped.defops.iter().enumerate();
+    let methods = defops.filter_map(|(k, defop)| Some((defop.method?, k)));
+    let methods: HashMap<(usize, usize), usize> = methods.collect();
+    let mut declared = HashMap::new();
+    for (number, interface) in scoped.interfaces.iter().enumerate() {
+        for of_a_type in interface.instances.values() {
+            for (method, defop) in of_a_type.iter().enumerate() {
+                if let (Some(defop), Some(&of)) = (defop, methods.get(&(number, method))) {
+                    declared.insert(*defop, of);
+                }
+            }
+        }
+    }
+    declared
+}
+
+impl<'s, 'a> Program<'s, 'a> {
+    fn new(tree: &'s Tree<'a>, scoped: &'s Scoped) -> Program<'s, 'a> {
+        let count = scoped.roles.len();
+        let mut program = Program {
+            tree,
+            scoped,
+            bound: vec![None; count],
+            used: vec![None; count],
+            uses: vec![Vec::new(); scoped.bindings.len()],
+            applied: HashMap::new(),
+            calls: HashMap::new(),
+            named: vec![Vec::new(); scoped.bindings.len()],
+            called: vec![Vec::new(); scoped.defops.len()],
+            met: vec![Vec::new(); scoped.defops.len()],
+            reaches: Vec::new(),
+            parts: Vec::new(),
+            visited: 0,
+        };
+        for (node, role) in scoped.roles.iter().enumerate() {
+            match *role {
+                Role::Call { defop, .. } => {
+                    program.called[defop].push(node);
+                    program.met[defop].push(node);
+                }
+                Role::Bare { defop, .. } => program.met[defop].push(node),
+                _ => {}
+            }
+        }
+        for (binding, of) in scoped.bindings.iter().enumerate() {
+            program.bound[of.expression] = Some(binding);
+        }
+        for (used, of) in scoped.uses.iter().enumerate() {
+            program.used[of.node] = Some(used);
+            program.uses[of.binding].push(of.node);
+        }
+        program
+    }
+
+    fn is_large(&self) -> bool {
+        self.visited > MOST_VISITED
+    }
+
+    /// The binding that the value at `node` is given to: the name of a `let`, or the parameter whose argument it is.
+    fn holder(&self, node: usize) -> Option<usize> {
+        if self.bound[node].is_some() {
+            return self.bound[node];
+        }
+        let call = self.tree.parent(node)?;
+        let (params, args) = match &self.scoped.roles[call] {
+            Role::Call { defop, args, .. } => (&self.scoped.defops[*defop].params, &args[..]),
+            Role::Apply(used) => {
+                let binding = &self.scoped.bindings[self.scoped.uses[*used].binding];
+                match &self.scoped.roles[binding.expression] {
+                    Role::Fn { params, .. } => (params, &self.tree.children(call)[1..]),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        let k = args.iter().position(|&arg| arg == node)?;
+        self.bound[*params.get(k)?]
+    }
+
+    /// The calls of the `fn` at `node`: through the names a `let` binds to it, the parameters it is
+    /// given to and the `let`, `do`, `fn` and `defop` whose result it is. None where it goes anywhere
+    /// else, and where `known` lacks the calls of a `fn` it needs, that `fn`.
+    fn follow(
+        &mut self,
+        node: usize,
+        known: &HashMap<usize, Option<Vec<usize>>>,
+    ) -> Result<Option<Vec<usize>>, usize> {
+        let mut found = Vec::new();
+        let mut todo = vec![node];
+        let mut seen = HashSet::from([node]);
+        while let Some(at) = todo.pop() {
+            self.visited += 1;
+            let Some(up) = self.tree.parent(at) else {
+                return Ok(None);
+            };
+            let children = self.tree.children(up);
+            match &self.scoped.roles[up] {
+                Role::Apply(_) | Role::Call { .. } if children[0] == at => {
+                    found.push(up);
+                    continue;
+                }
+                // `retain` calls it with each element (FADE-42).
+                Role::Operation {
+                    of: Operation::Retain,
+                    ..
+                } => {
+                    found.push(up);
+                    continue;
+                }
+                _ => {}
+            }
+            let is_last = children.last() == Some(&at);
+            let further = if let Some(binding) = self.holder(at) {
+                self.uses[binding].clone()
+            } else if value_place(self.tree, at) != at {
+                vec![value_place(self.tree, at)]
+            } else {
+                match &self.scoped.roles[up] {
+                    Role::Fn { .. } if is_last => match known.get(&up) {
+                        Some(Some(calls)) => calls.clone(),
+                        Some(None) => return Ok(None),
+                        None => return Err(up),
+                    },
+                    Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                    _ => return Ok(None),
+                }
+            };
+            todo.extend(further.into_iter().filter(|&next| seen.insert(next)));
+        }
+        Ok(Some(found))
+    }
+
+    /// Where a function that stands here goes: each call of it, through the names a `let` binds to it, the
+    /// parameters it is given to and the `let`, `do`, `fn` and `defop` whose result it is; and each place at
+    /// which it goes anywhere else. These `fn` are around, each the result of the next.
+    fn goes_to(&mut self, node: usize, around: &mut Vec<usize>) -> (Vec<usize>, Vec<usize>) {
+        let (mut calls, mut others) = (Vec::new(), Vec::new());
+        let mut todo = vec![node];
+        let mut seen = HashSet::from([node]);
+        around.push(node);
+        while let Some(at) = todo.pop().filter(|_| !self.is_large()) {
+            self.visited += 1;
+            let Some(up) = self.tree.parent(at) else {
+                others.push(at);
+                continue;
+            };
+            let children = self.tree.children(up);
+            let is_last = children.last() == Some(&at);
+            let further = match &self.scoped.roles[up] {
+                Role::Apply(_) | Role::Call { .. } if children[0] == at => {
+                    calls.push(up);
+                    continue;
+                }
+                Role::Operation {
+                    of: Operation::Retain,
+                    ..
+                } => {
+                    calls.push(up);
+                    continue;
+                }
+                role => {
+                    if let Some(binding) = self.holder(at) {
+                        self.uses[binding].clone()
+                    } else if value_place(self.tree, at) != at {
+                        vec![value_place(self.tree, at)]
+                    } else {
+                        match role {
+                            Role::Fn { .. } if is_last && !around.contains(&up) => {
+                                // So deep in one another no program is that the engine follows.
+                                self.visited += around.len() * self.scoped.roles.len();
+                                let (given, lost) = self.goes_to(up, around);
+                                others.extend(lost);
+                                given
+                            }
+                            Role::Defop(defop) if is_last => self.called[*defop].clone(),
+                            _ => {
+                                others.push(at);
+                                continue;
+                            }
+                        }
+                    }
+                }
+            };
+            todo.extend(further.into_iter().filter(|&next| seen.insert(next)));
+        }
+        around.pop();
+        (calls, others)
+    }
+
+    /// What belongs to the places.
+    fn belonging(&mut self, places: &[usize]) -> Inside {
+        let mut inside = Inside::default();
+        let mut todo = places.to_vec();
+        while let Some(root) = todo.pop() {
+            self.visited += 1;
+            if inside.holds(root) {
+                continue;
+            }
+            let end = self.scoped.ends[root];
+            let from = self.reaches.partition_point(|&node| node < root);
+            let reaches = self.reaches[from..].iter().take_while(|&&node| node < end);
+            for &node in reaches {
+                self.visited += 1;
+                // What is inside already brought what it reaches.
+                if inside.holds(node) {
+                    continue;
+                }
+                match self.scoped.roles[node] {
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                        todo.push(self.scoped.defops[defop].node);
+                    }
+                    _ => todo.extend(self.applied.get(&node).into_iter().flatten()),
+                }
+                if let Some(used) = self.used[node] {
+                    todo.extend(&self.named[self.scoped.uses[used].binding]);
+                }
+            }
+            inside.add(root, end);
+        }
+        inside
+    }
+
+    /// The nodes that bring something from elsewhere into what they belong to, in reading order.
+    fn all_that_reach(&self) -> Vec<usize> {
+        let reaches = |&node: &usize| {
+            let is_named = |used: usize| !self.named[self.scoped.uses[used].binding].is_empty();
+            matches!(
+                self.scoped.roles[node],
+                Role::Call { .. } | Role::Bare { .. }
+            ) || self.applied.contains_key(&node)
+                || self.used[node].is_some_and(is_named)
+        };
+        (0..self.scoped.roles.len()).filter(reaches).collect()
+    }
+
+    /// What an expression at this node reads: the places whose values it reads, itself or through
+    /// names bound inside, and whether it reads a name bound elsewhere. A `prev` reads the cell of its name,
+    /// not its value.
+    fn read_by(&mut self, node: usize, inside: &Inside) -> (Vec<usize>, bool) {
+        let mut seen = HashSet::from([node]);
+        let mut places = vec![node];
+        let mut todo = vec![node];
+        let mut outer = false;
+        while let Some(place) = todo.pop() {
+            for leaf in place..self.scoped.ends[place] {
+                self.visited += 1;
+                let Some(used) = self.used[leaf] else {
+                    continue;
+                };
+                let used = &self.scoped.uses[used];
+                if !inside.holds(self.scoped.bindings[used.binding].form()) {
+                    outer = true;
+                } else if !used.in_prev {
+                    for value in self.values_of(used.binding, inside) {
+                        if seen.insert(value) {
+                            places.push(value);
+                            todo.push(value);
+                        }
+                    }
+                }
+            }
+            if self.visited > MOST_VISITED {
+                break;
+            }
+        }
+        (places, outer)
+    }
+
+    /// Where the value of a name bound inside comes from: its expression, for a name in a pattern
+    /// the value that is matched, or for a parameter the arguments of the calls inside.
+    fn values_of(&mut self, binding: usize, inside: &Inside) -> Vec<usize> {
+        let of = &self.scoped.bindings[binding];
+        let (form, leaf) = (of.form(), of.reads);
+        let (params, calls) = match &self.scoped.roles[form] {
+            Role::Fn { params, .. } => (params, self.calls.get(&form)),
+            Role::Defop(defop) => (&self.scoped.defops[*defop].params, self.called.get(*defop)),
+            Role::ForEach { .. } => return self.scoped.value_of(binding).into_iter().collect(),
+            _ => return vec![leaf],
+        };
+        let Some(k) = params.iter().position(|&p| p == leaf) else {
+            return Vec::new();
+        };
+        let calls = calls.into_iter().flatten().filter(|&&c| inside.holds(c));
+        let args: Vec<usize> = calls
+            .filter_map(|&c| match &self.scoped.roles[c] {
+                Role::Call { args, .. } | Role::Operation { args, .. } => args.get(k).copied(),
+                _ => self.tree.children(c).get(k + 1).copied(),
+            })
+            .collect();
+        self.visited += args.len();
+        args
+    }
+
+    /// Whether `(entered?)` at `node`, or a call that reads it there, reads the bit of a context
+    /// inside (ENTER-06, DEFOP-17).
+    fn bit_inside(&mut self, node: usize, inside: &Inside) -> bool {
+        let mut todo = vec![node];
+        let mut seen = HashSet::new();
+        while let Some(node) = todo.pop() {
+            self.visited += 1;
+            let top = inside.top(node).expect("the node is inside");
+            if self.parts[node].is_some_and(|part| part > top) {
+                return true;
+            }
+            if let Role::Defop(defop) = self.scoped.roles[top]
+                && seen.insert(defop)
+            {
+                todo.extend(self.met[defop].iter().filter(|&&c| inside.holds(c)));
+            }
+            if self.visited > MOST_VISITED {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Whether a condition reads state that lies inside, itself or through a name (RESET-05).
+    fn reads_state(&mut self, places: &[usize], inside: &Inside) -> bool {
+        for &place in places {
+            for node in place..self.scoped.ends[place] {
+                self.visited += 1;
+                if self.visited > MOST_VISITED {
+                    return false;
+                }
+                let (cell, bit) = match self.scoped.roles[node] {
+                    Role::Prev { target, delay, .. } => match target {
+                        Target::Name(used) if delay.is_none() => {
+                            let binding = &self.scoped.bindings[self.scoped.uses[used].binding];
+                            (inside.holds(binding.form()), false)
+                        }
+                        Target::Unsaid(_) => (false, false),
+                        _ => (true, false),
+                    },
+                    Role::EveryWhen { .. } => (true, false),
+                    Role::Entered { .. } => (false, true),
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => {
+                        let of = &self.scoped.defops[defop];
+                        (of.stateful, of.reads)
+                    }
+                    ref role => (role.cells() > 0, false),
+                };
+                if cell || bit && self.bit_inside(node, inside) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// Whether the node is a part of the form around it that has an own bit of `entered?` (ENTER-01, ENTER-06).
+    fn has_an_own_bit(&self, node: usize, form: usize) -> bool {
+        match &self.scoped.roles[form] {
+            Role::If {
+                then, otherwise, ..
+            } => node == *then || node == *otherwise,
+            Role::Branch { expression, .. } => node == *expression,
+            Role::ForEach { body, .. } => body.contains(&node),
+            _ => false,
+        }
+    }
+
+    /// Finds the calls of each `fn`, each after those it needs, and what stands in the expressions of names. No
+    /// where one goes another way to its calls.
+    fn follow_all(&mut self) -> bool {
+        let scoped = self.scoped;
+        let is_a_fn = |&node: &usize| matches!(scoped.roles[node], Role::Fn { .. });
+        let mut known: HashMap<usize, Option<Vec<usize>>> = HashMap::new();
+        for first in (0..scoped.roles.len()).filter(is_a_fn) {
+            let mut waiting = vec![first];
+            let mut open = HashSet::from([first]);
+            while let Some(&node) = waiting.last() {
+                if known.contains_key(&node) {
+                    waiting.pop();
+                    continue;
+                }
+                match self.follow(node, &known) {
+                    Ok(calls) => {
+                        known.insert(node, calls);
+                    }
+                    Err(needed) if open.insert(needed) => waiting.push(needed),
+                    // Each needs the other.
+                    Err(_) => {
+                        known.insert(node, None);
+                    }
+                }
+                if self.visited > MOST_VISITED {
+                    return true;
+                }
+            }
+        }
+        for (function, calls) in known {
+            let Some(calls) = calls else {
+                return false;
+            };
+            for &call in &calls {
+                self.applied.entry(call).or_default().push(function);
+            }
+            self.calls.insert(function, calls);
+        }
+        for &(function, binding) in &scoped.functions {
+            self.named[binding].push(function);
+        }
+        self.reaches = self.all_that_reach();
+        for node in 0..scoped.roles.len() {
+            // A form comes before its parts.
+            let around = self.tree.parent(node);
+            let part = around
+                .filter(|&form| self.has_an_own_bit(node, form))
+                .map(|_| node);
+            let part = part.or_else(|| self.parts[around?]);
+            self.parts.push(part);
+        }
+        true
+    }
+}
+
+/// Adds the two hints to the findings of a program.
+pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
+    let nodes = tree.nodes();
+    let line = |node: usize| nodes[node].line;
+    let resets = scoped.all(|role| matches!(role, Role::ResetWhen { .. }));
+    let everies = scoped.all(|role| matches!(role, Role::EveryWhen { .. }));
+    // What each cue lets begin anew: the body of a `reset-when`, and each branch of an `xfade` that
+    // says `:inactive :reset` (FADE-25).
+    let mut renewed: Vec<(usize, &[usize])> = Vec::new();
+    for (node, role) in scoped.roles.iter().enumerate() {
+        match role {
+            Role::ResetWhen { body, .. } => renewed.push((node, body)),
+            Role::Fade {
+                resets: true,
+                branches,
+                ..
+            } => {
+                for &branch in branches {
+                    if let Role::Branch { expression, .. } = &scoped.roles[branch] {
+                        renewed.push((branch, std::slice::from_ref(expression)));
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    if renewed.is_empty() || everies.is_empty() {
+        return;
+    }
+    let mut program = Program::new(tree, scoped);
+    if !program.follow_all() {
+        return scoped.open(FN_FLOW);
+    }
+    // Each has its hints once in a line (FIND-06).
+    let mut found = HashSet::new();
+    // RESET-05: a beat in what a cue lets begin anew. What belongs to another such body says nothing more:
+    // there is no state that only the inner one holds.
+    let mut met = Inside::default();
+    for (form, body) in renewed {
+        if program.is_large() {
+            break;
+        }
+        if met.holds(form) {
+            continue;
+        }
+        let inside = program.belonging(body);
+        for (_, every) in inside.those_of(&everies) {
+            let Role::EveryWhen { condition, .. } = scoped.roles[every] else {
+                unreachable!("an every-when");
+            };
+            program.visited += 1;
+            let hint = ("W-HINWEIS-13", line(every));
+            if program.is_large() || found.contains(&hint) {
+                continue;
+            }
+            let places = program.read_by(condition, &inside).0;
+            if program.reads_state(&places, &inside) {
+                found.insert(hint);
+            }
+        }
+        for (root, end) in inside.roots {
+            if !met.holds(root) {
+                met.add(root, end);
+            }
+        }
+    }
+    // EVERY-15: a cue in the body of an `every-when`, of those around it in one expression the innermost:
+    // what comes from outside of the others comes from outside of that one.
+    let mut beats: Vec<Option<usize>> = Vec::new();
+    for node in 0..scoped.roles.len() {
+        // A form comes before its parts.
+        let form = tree.parent(node);
+        let is_a_body = form.is_some_and(|form| {
+            matches!(&scoped.roles[form], Role::EveryWhen { body, .. } if body.contains(&node))
+        });
+        beats.push(match is_a_body {
+            true => Some(node),
+            false => form.and_then(|form| beats[form]),
+        });
+    }
+    let mut below: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &reset in &resets {
+        if let Some(beat) = beats[reset] {
+            below.entry(beat).or_default().push(reset);
+        }
+    }
+    for &every in &everies {
+        let Role::EveryWhen { body, .. } = &scoped.roles[every] else {
+            unreachable!("an every-when");
+        };
+        if program.is_large() {
+            break;
+        }
+        let inside = program.belonging(body);
+        let mut cues = Vec::new();
+        for (&root, &end) in &inside.roots {
+            if body.contains(&root) {
+                cues.extend(below.get(&root).into_iter().flatten());
+                continue;
+            }
+            let from = resets.partition_point(|&reset| reset < root);
+            for &reset in resets[from..].iter().take_while(|&&reset| reset < end) {
+                program.visited += 1;
+                if beats[reset].is_none_or(|beat| beat <= root || body.contains(&beat)) {
+                    cues.push(reset);
+                }
+            }
+        }
+        for reset in cues {
+            let Role::ResetWhen { condition, .. } = scoped.roles[reset] else {
+                unreachable!("a reset-when");
+            };
+            program.visited += 1;
+            let hint = ("W-HINWEIS-14", line(reset));
+            if program.is_large() || found.contains(&hint) {
+                continue;
+            }
+            if program.read_by(condition, &inside).1 {
+                found.insert(hint);
+            }
+        }
+    }
+    if program.is_large() {
+        scoped.unstated.get_or_insert(LARGE);
+    }
+    for (code, line) in found {
+        scoped.found(code, line);
+    }
+}

@@ -1,0 +1,144 @@
+//! `module` and `use`, and the names that a module does not see (`70-modules`): MOD-12, MOD-13,
+//! MOD-23, MOD-24, MOD-42, MOD-50. What needs only the forms themselves, `module.rs` finds.
+
+use std::collections::{HashMap, HashSet};
+
+use super::effect::top_of;
+use super::{Context, Role, Walk};
+use crate::module::{self, Why};
+use crate::part;
+
+impl Walk<'_, '_> {
+    /// `(module …)` or `(use …)` where the walk meets it: a definition, which `module.rs` has read
+    /// (MOD-51), and nowhere else than on the top level (MOD-42).
+    pub(super) fn module_form(&mut self, node: usize) {
+        if self.tree.tops().binary_search(&node).is_err() {
+            return self.broken(node, "E-FORM-04", &[], Context::default());
+        }
+        self.out.roles[node] = Role::Definition;
+    }
+
+    /// Whether the `use` of a module that does not exist may bring a name to this node: then that the
+    /// name is unknown is no finding (MOD-52).
+    pub(super) fn may_be_brought(&self, node: usize) -> bool {
+        let top = top_of(self.tree, node);
+        self.modules.is_unsure(self.modules.of(self.tree, top))
+    }
+
+    /// Notes a word that no `let`, parameter or pattern binds.
+    pub(super) fn is_unbound(&mut self, node: usize) {
+        if self.tree.nodes()[node].unseen().is_some() {
+            self.meant.insert(node);
+        }
+    }
+
+    /// What only the whole program shows.
+    pub(super) fn of_modules(&mut self) {
+        let found = self.modules.findings.iter().cloned();
+        self.out.findings.extend(found);
+        if let Some(reason) = self.modules.unstated {
+            self.unstated(reason);
+        }
+        for binding in 0..self.out.bindings.len() {
+            // MOD-24.
+            let name = self.out.bindings[binding].name;
+            if self.leaf(name).is_some_and(module::is_prefixed) {
+                self.found("E-NAME-04", self.line(name));
+            }
+        }
+        for (code, line) in self.unseen_names() {
+            self.found(code, line);
+        }
+        for line in self.instances_in_two_modules() {
+            self.found("E-TYP-14", line);
+        }
+    }
+
+    /// The names that a module does not see (MOD-12, MOD-13, MOD-23), each with its code and line, where the
+    /// checker looks at them (FIND-02, FIND-05).
+    fn unseen_names(&mut self) -> Vec<(&'static str, u32)> {
+        let nodes = self.tree.nodes().iter().enumerate();
+        let unseen = nodes.filter_map(|(node, of)| Some((node, of.unseen()?)));
+        let unseen: Vec<_> = unseen.collect();
+        if unseen.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
+        let used: HashSet<usize> = self.out.uses.iter().map(|of| of.node).collect();
+        let hidden = self.hidden();
+        for (node, unseen) in unseen {
+            let code = match unseen.why {
+                Why::Twice => "E-NAME-06",
+                Why::Hidden => "E-NAME-07",
+                Why::Library => {
+                    self.open(part::LIBRARY);
+                    continue;
+                }
+            };
+            // The checker sees the head of a form that it does not know.
+            let form = self.tree.parent(node).filter(|&form| {
+                let call = self.call_of(form);
+                call.is_some_and(|call| call[0] == node)
+            });
+            // LET-08: a binding is meant, not the name of a module.
+            if used.contains(&node) || hidden[form.unwrap_or(node)] {
+                continue;
+            }
+            if !self.meant.contains(&node) {
+                let word = self.leaf(node).unwrap_or("");
+                // A variable of a type (TYPE-08), a method in an instance, or a word that the
+                // checker does not read.
+                let small = word.starts_with(char::is_lowercase) && !module::is_prefixed(word);
+                if small && !unseen.island || self.is_bound_around(node, word) {
+                    continue;
+                }
+            }
+            found.push((code, self.line(node)));
+        }
+        found
+    }
+
+    /// For each node, whether it stands in a form where the checker does not look.
+    fn hidden(&self) -> Vec<bool> {
+        let ends = &self.out.ends;
+        let mut hidden = vec![false; ends.len()];
+        for node in 0..ends.len() {
+            if let Role::Apart(parts) = &self.out.roles[node] {
+                let around = hidden[node];
+                hidden[node + 1..ends[node]].fill(true);
+                for &part in parts {
+                    hidden[part..ends[part]].fill(around);
+                }
+            }
+        }
+        hidden
+    }
+
+    /// Whether a form around the node binds the name.
+    fn is_bound_around(&self, node: usize, name: &str) -> bool {
+        self.out.bindings.iter().any(|of| {
+            let form = of.form();
+            form <= node && node < self.out.ends[form] && self.leaf(of.name) == Some(name)
+        })
+    }
+
+    /// MOD-50: the lines of the first of two instances of an interface for one type in two modules. A later
+    /// one is reported anyway (IFACE-05).
+    fn instances_in_two_modules(&self) -> Vec<u32> {
+        let mut firsts: HashMap<(String, String), (usize, usize, bool)> = HashMap::new();
+        for &top in self.tree.tops() {
+            let Some(&[head, interface, of, ..]) = self.tree.call_of(top) else {
+                continue;
+            };
+            if !matches!(self.leaf(head), Some("instance" | "derive")) {
+                continue;
+            }
+            let module = self.modules.of(self.tree, top);
+            let key = (self.tree.text(interface), self.tree.text(of));
+            let first = firsts.entry(key).or_insert((top, module, false));
+            first.2 |= first.1 != module;
+        }
+        let firsts = firsts.values().filter(|first| first.2);
+        firsts.map(|first| self.line(first.0)).collect()
+    }
+}

@@ -39,3 +39,15 @@ jobs:
           archive: false
           retention-days: 7
       - run: test ${{ steps.trial.outcome }} = success
+  tempo:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v7
+      - run: cd probe/tempo/bench && rustup toolchain install && cargo build --release --locked --features gpu --bin tempo --config 'profile.release.debug=0'
+      - run: |
+          mkdir ordner && cp probe/tempo/bench/target/release/tempo.exe ordner/ && cd ordner && ls -la
+          time timeout 900 ./tempo.exe --kurz || echo "ended with $?"
+          echo ===== && cat tempo-ergebnis.txt

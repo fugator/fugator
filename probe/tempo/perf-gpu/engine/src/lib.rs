@@ -1,0 +1,531 @@
+//! The engine of Fugator: it reads a program, checks it and computes it tick by tick on the CPU.
+//!
+//! What a program gives is not written here; it comes from the rules in `docs/spec/`, and the
+//! comparison in `conformance/` measures the engine against the model of those rules. Where the
+//! engine cannot go on, it stops and names its reason; the list `conformance/stops.txt` says which
+//! issue brings each reason away.
+//!
+//! So far the engine reads every program and computes those of values, calls of the eight
+//! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
+//! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
+//! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, `lerp`,
+//! `xfade` and `retain`, and islands with their ports, effects, Controls and triggers, `Stored`,
+//! times, ids and `random`, in one or several modules: it checks them and computes `main` for each
+//! tick, beside it every island, also through the restarts and swaps of a block of versions. A
+//! program that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the
+//! first part of it that the engine cannot compute yet (`README.md` says in which order).
+
+mod arithmetic;
+mod block;
+mod calls;
+mod check;
+mod collection;
+mod column;
+pub mod command;
+mod compute;
+mod effect;
+pub mod files;
+mod hints;
+mod identity;
+mod island;
+pub mod json;
+pub mod kernel;
+pub mod leaf;
+mod library;
+pub mod line;
+pub mod mcp;
+mod module;
+mod op;
+mod part;
+pub mod picture;
+pub mod play;
+mod port;
+pub mod project;
+pub mod read;
+pub mod reading;
+mod scope;
+mod session;
+pub mod shown;
+mod sign;
+mod source;
+mod stored;
+mod time;
+mod unicode;
+
+pub use identity::Id;
+pub use library::Head;
+pub use op::Op;
+
+use std::ops::ControlFlow;
+
+use block::Versions;
+use port::Post;
+use session::Version;
+use source::Script;
+
+/// The code of a text that cannot be read (READ-04, READ-05, READ-10, READ-17, READ-19).
+const UNREADABLE: &str = "E-READ-01";
+
+/// The reason to stop at a leaf that begins with a character of which the model does not know
+/// whether it is a digit (box `unicode` of `10-reading`): there it is not determined.
+const UNICODE: &str = "unicode";
+
+/// The reason to stop where the first error of reading touches two lines and no rule says in which
+/// of them `E-READ-01` stands (`read::Failure::Unplaced`): only the model's code says it, so the
+/// engine does not (ADR-0054 sentence 5, `AGENTS.md` rule 26). Issue #330 asks it as a question.
+const UNPLACED: &str = "line of a reading error";
+
+/// The reason to stop at a text with more lines than a line of a finding counts.
+const LINES: &str = "more lines than the engine counts";
+
+/// A program as the tools give it: its text, and what the run says about the size of its picture.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Program<'a> {
+    /// The text of the program, every module of it in one block.
+    pub text: &'a str,
+    /// What the run says about the size of the device `main` writes to (RASTER-16, RASTER-17).
+    pub size: Size,
+}
+
+impl<'a> Program<'a> {
+    /// A program of a run that names no size.
+    pub fn new(text: &'a str) -> Self {
+        Program {
+            text,
+            size: Size::Unknown,
+        }
+    }
+}
+
+/// What a run says about the size of the device `main` writes to. The rules tell three cases apart
+/// (RASTER-16, RASTER-17): a run that names the size, a run that says `main` has none, and a run in
+/// which no one names a size, where `main` has the size of the device it writes to with `output`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    /// The run names the size: width and height.
+    Of(u32, u32),
+    /// The run says `main` has no size of reference.
+    Without,
+    /// No one names a size.
+    Unknown,
+}
+
+impl Size {
+    /// The size that is written as `640x360`; none where that is none, or where a side is 0.
+    pub fn read(text: &str) -> Option<Size> {
+        let side = |text: &str| text.parse().ok().filter(|&side| side > 0);
+        let (width, height) = text.split_once('x')?;
+        Some(Size::Of(side(width)?, side(height)?))
+    }
+}
+
+/// One thing that comes in from outside, in the order it came.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Input {
+    /// The clock of the program has ticked: the engine computes one tick.
+    Tick,
+    /// A line `;; @ k …` of a script (ADR-0091): what happens outside in tick `k` of the island
+    /// `show`. It names its tick itself, so where in a recording it stands says nothing; the
+    /// lines of one stand in the order of their ticks.
+    Script(String),
+}
+
+/// Everything that came in during a run, in its order. Every tick the engine computes comes through
+/// a recording, so a run can be computed again from it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Recording {
+    inputs: Vec<Input>,
+}
+
+impl Recording {
+    /// A recording of this many ticks and nothing else.
+    pub fn ticks(count: usize) -> Self {
+        Recording {
+            inputs: vec![Input::Tick; count],
+        }
+    }
+
+    /// A recording of the script that a block writes in its comments, and of this many ticks.
+    /// Without it the engine reads such a line as Fuga does: as a comment.
+    pub fn of_block(text: &str, count: usize) -> Self {
+        let lines = block::script(text);
+        let mut inputs: Vec<Input> = lines.map(|line| Input::Script(line.to_string())).collect();
+        inputs.resize(inputs.len() + count, Input::Tick);
+        Recording { inputs }
+    }
+
+    /// Records one more input at the end.
+    pub fn push(&mut self, input: Input) {
+        self.inputs.push(input);
+    }
+
+    /// The inputs in the order they came.
+    pub fn inputs(&self) -> &[Input] {
+        &self.inputs
+    }
+}
+
+/// What the checker reports about a place of the program: its code and its line.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Finding {
+    /// The code, such as a code beginning with `E-` for an error or `W-` for a warning.
+    pub code: String,
+    /// The line of the program, counted from 1.
+    pub line: u32,
+}
+
+impl Finding {
+    /// Whether the finding is an error: then the program has no meaning and nothing is computed.
+    pub fn is_error(&self) -> bool {
+        self.code.starts_with("E-")
+    }
+}
+
+/// A value the engine computes. Two `Float` are equal here as IEEE 754 says, so that the values
+/// 0.0 and -0.0 are equal although their bits differ.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Value {
+    /// An `Int` (NUM-01).
+    Int(i32),
+    /// A `Float` (NUM-02).
+    Float(f32),
+    /// A `Bool`.
+    Bool(bool),
+    /// The characters of a string (READ-05, READ-10).
+    String(String),
+    /// A keyword as it is written, with its `:` (READ-03).
+    Keyword(String),
+    /// The elements of a list in their order (COLL-05).
+    List(Vec<Value>),
+    /// A pool.
+    Pool {
+        /// Its places, each with its value or empty (COLL-14).
+        places: Vec<Option<Value>>,
+        /// Whether it lies on the GPU (GPU-03).
+        on_the_gpu: bool,
+    },
+    /// A value of a record of the program (REC-01).
+    Record {
+        /// The name of the record.
+        name: String,
+        /// Each field with its value, in the order of the definition.
+        fields: Vec<(String, Value)>,
+    },
+    /// A vector: its components, in the order of their names (LIB-30, LIB-32).
+    Vector(Vec<Value>),
+    /// A value of an enum of the program.
+    Case {
+        /// The name of the case.
+        name: String,
+        /// The values of its payload (ENUM-05).
+        payload: Vec<Value>,
+    },
+    /// The one value of the type `Unit` (EFFECT-03).
+    Unit,
+    /// A point of show time, in units of 1/254016000000 second (TIME-02, ISLAND-01).
+    ShowTime(i128),
+    /// A span of show time, in the same units (TIME-02).
+    Duration(i64),
+    /// What tells one thing from another (ID-01).
+    Id(Id),
+    /// The events that a tick reads from a port, in their order (PORT-05).
+    Events(Vec<Value>),
+    /// A size: how many texels it has in each direction (RASTER-04).
+    Size(Vec<u32>),
+    /// A raster (RASTER-01).
+    Raster {
+        /// How many texels it has in each direction.
+        size: Vec<u32>,
+        /// Its texels, those of the first row first, and in a volume those of the first layer
+        /// (RASTER-10).
+        texels: Texels,
+    },
+}
+
+/// The texels of a raster, all of one type (RASTER-09).
+#[derive(Clone, Debug, PartialEq)]
+pub enum Texels {
+    /// `Int`.
+    Int(Vec<i32>),
+    /// `Float`.
+    Float(Vec<f32>),
+    /// `Bool`.
+    Bool(Vec<bool>),
+    /// Values of any other type (RASTER-08).
+    Others(Vec<Value>),
+}
+
+/// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Effect {
+    /// The name of the output.
+    pub target: String,
+    /// The value it sends.
+    pub value: Value,
+}
+
+/// What one tick gives: the value of the program and its effects in their order.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tick {
+    /// The value of the program in this tick; none where `main` has no expression (TICK-04).
+    pub value: Option<Value>,
+    /// The effects of this tick, in their order.
+    pub effects: Vec<Effect>,
+}
+
+/// What the engine says to a program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Outcome {
+    /// The checker reports an error; the program is not computed.
+    Error {
+        /// Every finding, the errors among them.
+        findings: Vec<Finding>,
+    },
+    /// The program is computed: one tick for each tick of the recording.
+    Values {
+        /// The findings of the checker; none of them is an error.
+        findings: Vec<Finding>,
+        /// What each tick gives, in order.
+        ticks: Vec<Tick>,
+    },
+    /// The engine cannot go on, for a reason it names.
+    Stop {
+        /// What the engine lacks to go on.
+        reason: String,
+        /// The findings the engine has given before it stopped.
+        findings: Vec<Finding>,
+    },
+}
+
+/// Reads, checks and computes a program for each tick of the recording.
+pub fn run(program: &Program<'_>, recording: &Recording) -> Outcome {
+    run_with(program, recording, None)
+}
+
+/// The same, where the device computes the texels of every raster: of a `generate`, and of what is
+/// lifted; and the body of a `for-each` over a pool on the GPU for its elements. What it cannot
+/// compute stops the program with a reason; nothing goes back to the CPU by itself (GPU-09).
+pub fn run_on(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: &mut (dyn kernel::Device + 'static),
+) -> Outcome {
+    run_with(program, recording, Some(device))
+}
+
+fn run_with(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+) -> Outcome {
+    let mut computed = Vec::new();
+    let mut outcome = run_each(program, recording, device, &mut |tick| {
+        computed.push(tick);
+        ControlFlow::Continue(())
+    });
+    if let Outcome::Values { ticks, .. } = &mut outcome {
+        *ticks = computed;
+    }
+    outcome
+}
+
+/// The same, where `each` gets every tick as soon as it is computed and nothing keeps it, so that a
+/// long run takes no more memory than a short one; the list of ticks in the outcome stays empty. The
+/// run ends early where `each` breaks it off. Where the engine cannot go on in a later tick, `each`
+/// has got those before it.
+pub fn run_each(
+    program: &Program<'_>,
+    recording: &Recording,
+    device: Option<&mut (dyn kernel::Device + 'static)>,
+    each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
+) -> Outcome {
+    let each = &mut |tick| each(as_written(tick));
+    let size = program.size;
+    let result = match block::versions(program.text) {
+        Err(reason) => Err(stop(reason, Vec::new())),
+        Ok(None) => {
+            let text = program.text;
+            of_versions(&[text], size, recording, |versions, script, _| {
+                let script =
+                    script.happens(|value| value_beside(&versions[0], text, size, value))?;
+                session::run(versions, &[], recording, script, device, each)
+            })
+        }
+        Ok(Some(Versions { texts, stages })) => {
+            let mut inputs = recording.inputs().iter();
+            match inputs.any(|input| matches!(input, Input::Script(_))) {
+                // A script stands in no such block (ADR-0091).
+                true => Err(stop(source::NO_LINE, Vec::new())),
+                false => {
+                    let texts: Vec<&str> = texts.iter().map(String::as_str).collect();
+                    of_versions(&texts, size, recording, |versions, _, _| {
+                        session::run(versions, &stages, recording, Vec::new(), device, each)
+                    })
+                }
+            }
+        }
+    };
+    result.unwrap_or_else(|outcome| outcome)
+}
+
+/// A tick with the names as the program writes them.
+fn as_written(mut tick: Tick) -> Tick {
+    let effects = tick.effects.iter_mut().map(|of| &mut of.value);
+    let values = tick.value.iter_mut().chain(effects);
+    values.for_each(module::as_written);
+    tick
+}
+
+/// Reads and checks each version of a program on its own (ADR-0076) and, where none has an error,
+/// computes them in this way, with the script of the recording and the findings. What it cannot
+/// compute comes back as the error.
+fn of_versions(
+    texts: &[&str],
+    size: Size,
+    recording: &Recording,
+    computed: impl FnOnce(&[Version<'_>], &Script<'_>, &[Finding]) -> Result<(), &'static str>,
+) -> Result<Outcome, Outcome> {
+    let nothing = |reason: &'static str| stop(reason, Vec::new());
+    let mut findings = Vec::new();
+    let mut trees = Vec::new();
+    for (k, text) in texts.iter().enumerate() {
+        match read::read(text) {
+            Ok(tree) => trees.push((k, tree)),
+            Err(read::Failure::Error { line }) => findings.push(unreadable(line)),
+            Err(read::Failure::Unplaced) => return Err(nothing(UNPLACED)),
+            Err(read::Failure::Lines) => return Err(nothing(LINES)),
+        }
+    }
+    let programs = trees
+        .iter()
+        .map(|(k, tree)| module::read(texts[*k], tree, 0));
+    let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let mut script = Script::default();
+    let mut versions = Vec::new();
+    // Why the program is not computed.
+    let mut open = None;
+    for ((_, read), program) in trees.iter().zip(&programs) {
+        let tree = program.tree(read);
+        let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+        let (tree, mut scoped) = resolved(tree, &program.modules, size).map_err(nothing)?;
+        scoped.versions = texts.len() > 1;
+        // Values go from one version to the next.
+        scoped.name_as(versions.iter().map(|of: &Version<'_>| &of.scoped));
+        if texts.len() == 1 {
+            script = Script::of(&tree, &scoped, recording).map_err(nothing)?;
+        }
+        let checked = check::check(&tree, &scoped);
+        if let Some(reason) = checked.unstated {
+            return Err(nothing(reason));
+        }
+        if !checked.findings.iter().any(Finding::is_error) {
+            open = open.or(checked.open);
+        }
+        findings.extend(checked.findings.iter().cloned());
+        versions.push(Version {
+            written: program.tree(read),
+            modules: &program.modules,
+            tree,
+            scoped,
+            checked,
+        });
+    }
+    for (pair, places) in versions.windows(2).zip(trees.windows(2)) {
+        // Between them no version is left out that cannot be read.
+        if places[0].0 + 1 == places[1].0 {
+            let versions = [&pair[0], &pair[1]].map(|of| (&of.written, of.modules));
+            findings.extend(stored::renamed(versions).map_err(nothing)?);
+        }
+    }
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    if findings.iter().any(Finding::is_error) {
+        return Ok(Outcome::Error { findings });
+    }
+    if let Some(reason) = open {
+        return Err(stop(reason, findings));
+    }
+    match computed(&versions, &script, &findings) {
+        Ok(()) => Ok(Outcome::Values {
+            findings,
+            ticks: Vec::new(),
+        }),
+        Err(reason) => Err(stop(reason, findings)),
+    }
+}
+
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
+/// which calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), and the type that such a call
+/// gives can tell what the next one means: the tree that comes back names them all.
+fn resolved<'a>(
+    mut tree: read::Tree<'a>,
+    modules: &module::Modules,
+    size: Size,
+) -> Result<(read::Tree<'a>, scope::Scoped), &'static str> {
+    let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+    if leaves.any(|leaf| leaf::kind(leaf) == leaf::Kind::Unsure) {
+        return Err(UNICODE);
+    }
+    loop {
+        let scoped = scope::resolve(&tree, modules, size);
+        if scoped.defops.iter().all(|defop| defop.sign.is_none()) {
+            return Ok((tree, scoped));
+        }
+        let calls = check::own_calls(&tree, &scoped);
+        if calls.is_empty() {
+            return Ok((tree, scoped));
+        }
+        tree = tree.with_signs(&calls);
+    }
+}
+
+/// The value of an expression that a script writes. It is checked and computed with the definitions of
+/// the program, which has this text and no error, as one more expression behind it.
+fn value_beside(
+    version: &Version<'_>,
+    text: &str,
+    size: Size,
+    value: &str,
+) -> Result<Value, &'static str> {
+    // A single literal is the same beside every program, and to read a large one again can take
+    // longer than a tick.
+    let (text, forms) = match leaf::is_value(value) {
+        true => ("", 0),
+        false => (text, version.tree.tops().len()),
+    };
+    let behind = format!("{text}\n{value}\n");
+    let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let program = module::read(&behind, &read, 1)?;
+    let tree = program.tree(&read);
+    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let tree = tree.with_values_behind(forms);
+    let (tree, scoped) = resolved(tree, &program.modules, size)?;
+    let checked = check::check(&tree, &scoped);
+    let node = tree.values()[0];
+    // What has a finding, reads, acts or has state is no value of a script.
+    let first = tree.nodes()[node].line;
+    if checked.findings.iter().any(|of| of.line >= first) {
+        return Err(source::NO_LINE);
+    }
+    if let Some(reason) = checked.unstated.or(checked.open) {
+        return Err(reason);
+    }
+    if scoped.binds_values {
+        return Err(source::NO_LINE);
+    }
+    let mut post = Post::new(&tree, &scoped)?;
+    compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+}
+
+fn unreadable(line: u32) -> Finding {
+    Finding {
+        code: UNREADABLE.to_string(),
+        line,
+    }
+}
+
+fn stop(reason: &str, findings: Vec<Finding>) -> Outcome {
+    Outcome::Stop {
+        reason: reason.to_string(),
+        findings,
+    }
+}

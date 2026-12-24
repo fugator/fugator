@@ -1,0 +1,8 @@
+; Teilchen kommen und gehen: filter, append, for-each, etwa 1500 leben
+(defrecord Teil (x Float) (alter Float))
+(let [t (+ (prev t 0) 1)
+      neu (for-each [i (range 10)] (Teil :x (* 0.1 (float i)) :alter 0.0))
+      teile (append (filter (for-each [p (prev teile (pool Teil :capacity 4000 :domain :cpu))] (with p :x (+ p.x 0.001) :alter (+ p.alter 0.0167)))
+                            (fn [p] (< p.alter 2.5)))
+                    neu)]
+  (count teile))

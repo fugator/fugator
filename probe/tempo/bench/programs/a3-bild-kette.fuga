@@ -1,0 +1,7 @@
+; Fuenf Raster hintereinander: Form, zweimal Weichzeichnen, Nachleuchten, Mischen
+(let [t    (+ (prev t 0.0) 0.01)
+      form (generate (rel 1.0) (fn [p] (if (< (abs (- p.uv.x (fract t))) 0.05) 1.0 0.0)))
+      quer (generate (rel 1.0) (fn [p] (* 0.33 (+ (texel form (- p.px (ivec2 1 0))) (texel form p.px) (texel form (+ p.px (ivec2 1 0)))))))
+      hoch (generate (rel 1.0) (fn [p] (* 0.33 (+ (texel quer (- p.px (ivec2 0 1))) (texel quer p.px) (texel quer (+ p.px (ivec2 0 1)))))))
+      nach (+ hoch (* 0.9 (prev nach hoch)))]
+  (min 1.0 (* 0.5 nach)))

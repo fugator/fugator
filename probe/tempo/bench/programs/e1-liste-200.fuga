@@ -1,0 +1,6 @@
+; 200 Dinge in einer Liste, mit Schluessel und Zustand
+(defrecord Ding (id Int) (x Float))
+(let [t (+ (prev t 0) 1)
+      dinge (fold (list Ding) (range 200) (fn [a i] (append a [(Ding :id i :x (* 0.01 (float i)))])))
+      alle (prev alle dinge)]
+  (sum (for-each [d alle :key d.id] (let [r (min 0.5 (+ (prev r 0.0) 0.01))] (+ d.x r)))))
