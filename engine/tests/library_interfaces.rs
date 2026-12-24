@@ -88,11 +88,8 @@ fn pairs(of: &[&str]) -> Vec<String> {
     all.collect()
 }
 
-/// IFACE-21 to IFACE-24: a record stands before another by the first field in which they are not alike, and an
-/// enum by its case, and within one by what that holds.
-#[test]
-fn the_first_part_that_differs_orders_two_values() {
-    let number = "(defop no [(e E)] -> Int
+/// `defop`s that say of two values of these types which one stands before the other.
+const ORDERED: &str = "(defop no [(e E)] -> Int
   (match e ((Dot) 0) ((Line w) 1) ((Arc n f) 2) ((Box v n) 3)))
 (defop yes [(b Bool2)] -> Int (match b ((No) 0) ((Yes) 1)))
 (defop in-v [(x V) (y V)] -> Bool
@@ -106,11 +103,16 @@ fn the_first_part_that_differs_orders_two_values() {
         ((Box v n) (match y ((Box w m) (or (in-v v w) (and (= v w) (< n m)))) (_ false)))
         (_ false))))
 ";
+
+/// IFACE-21 to IFACE-24: a record stands before another by the first field in which they are not alike, and an
+/// enum by its case, and within one by what that holds.
+#[test]
+fn the_first_part_that_differs_orders_two_values() {
     for (values, written) in [(&V[..], "in-v"), (&W, "in-w"), (&E, "in-e")] {
         for pair in pairs(values) {
             alike(
-                &ticking(number, &format!("(let [{pair}] (< x y))")),
-                &ticking(number, &format!("(let [{pair}] ({written} x y))")),
+                &ticking(ORDERED, &format!("(let [{pair}] (< x y))")),
+                &ticking(ORDERED, &format!("(let [{pair}] ({written} x y))")),
             );
         }
     }
@@ -170,6 +172,44 @@ fn a_hash_hangs_on_the_values_alone() {
         );
         let longer = format!("(let [{pair}] (= [x y] [x]))");
         alike(&ticking("", &longer), &ticking("", "false"));
+    }
+}
+
+/// IFACE-21 to IFACE-26, LIB-11 to LIB-16: a kernel orders and hashes values as the CPU does. `t` is the number of
+/// the texel, or of the element of the pool.
+#[test]
+fn what_orders_and_hashes_does_so_in_a_kernel() {
+    let places = [
+        "(generate (rel 1.0) (fn [p] (let [t p.px.x] BODY)))",
+        "(let [ks (pool Int :capacity 3 :init (fn [k] k))] (for-each [t ks] BODY))",
+    ];
+    for (values, written) in [(&V[..], "in-v"), (&W, "in-w"), (&E, "in-e")] {
+        for place in places {
+            let of = |outside: &str, body: &str| {
+                let place = place.replace("BODY", body);
+                both_ways(&format!("{TYPES}{ORDERED}(let [{outside}] {place})"))
+            };
+            let all = of("", "true");
+            for pair in pairs(values) {
+                let as_written = format!(
+                    "(and (= (< x y) ({written} x y)) (= (> x y) ({written} y x))
+  (= (min x y) (if ({written} y x) y x)) (= (max x y) (if ({written} x y) y x)))"
+                );
+                let as_written = of("", &format!("(let [{pair}] {as_written})"));
+                assert_eq!(as_written, all, "{pair} in {place}");
+            }
+            for value in values {
+                let on_the_cpu = |t: usize| {
+                    format!("h{t} (let [t {t}] (hash {value})) s{t} (let [t {t}] (hash {value} 7))")
+                };
+                let outside: Vec<String> = (0..3).map(on_the_cpu).collect();
+                let outside = outside.join("\n  ");
+                let alike = "(and (= (hash x) (if (= t 0) h0 (if (= t 1) h1 h2)))
+  (= (hash x 7) (if (= t 0) s0 (if (= t 1) s1 s2))))";
+                let alike = of(&outside, &format!("(let [x {value}] {alike})"));
+                assert_eq!(alike, all, "{value} in {place}");
+            }
+        }
     }
 }
 

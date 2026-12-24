@@ -506,8 +506,8 @@ impl Walk<'_, '_, '_> {
         Ok(())
     }
 
-    /// Begins the calls that mix this value with the mean so far. A method captures nothing and has no state
-    /// (IFACE-28, PURE-22).
+    /// Begins the calls that mix this value with the mean so far. A method captures nothing, has no state and reads
+    /// no time (IFACE-28, PURE-22).
     fn call_the_methods(
         &mut self,
         at: Key,
@@ -517,12 +517,6 @@ impl Walk<'_, '_, '_> {
         let (instance, id) = at;
         let lanes = now.lanes();
         let over = mixing.over.as_ref().and_then(|over| over.left.last());
-        let slower = self.slower(instance, id);
-        // Each texel is of the lane that the raster has (RASTER-26).
-        let slower = slower.map(|(every, of)| match over {
-            Some(&(lane, _)) => (every, vec![of[lane]; lanes.len()].into()),
-            None => (every, of),
-        });
         let mut calls = Vec::new();
         mixing
             .way
@@ -536,7 +530,7 @@ impl Walk<'_, '_, '_> {
                 around: None,
                 branch: None,
                 reader: None,
-                slower: slower.clone(),
+                slower: None,
             };
             let callee = self.make(at, callee, lanes.len())?;
             let given = [a, b, &now.share.data].map(|of| Column::new(of.clone(), lanes.to_vec()));

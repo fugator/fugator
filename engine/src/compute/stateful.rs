@@ -111,7 +111,9 @@ impl Walk<'_, '_, '_> {
             }
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
-                (value.clone(), value)
+                // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
+                let value = self.in_its_format(at, Column::new(value, active.clone()))?;
+                (value.data.clone(), value.data)
             }
             Stateful::Debounce => self.compute_debounce(at, before, &ran, &given, &active)?,
             Stateful::History => {
