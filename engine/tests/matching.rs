@@ -613,6 +613,34 @@ fn an_is_has_a_value_and_a_name() {
     }
 }
 
+/// MATCH-02, LET-08: a branch is no call, so what the program or the library names otherwise with the word
+/// that stands first in it changes nothing.
+#[test]
+fn a_branch_is_no_call_of_what_its_name_means() {
+    const DEFINED: &str = "(Stored u :type Int :else 0)
+(Control c :default 1)
+(definterface I [t] (m [(x t)] -> t))
+(defop often [(x Int)] -> Int (sum [x x]))
+";
+    let programs = [
+        "(match 3 (NAME (+ NAME 1)))",
+        "(match 3 (NAME 7))",
+        "(count (for-each [a [1 2] :key a] (match a (NAME (+ NAME 1)))))",
+        "(instance I Int (m [x] (match x (NAME (+ NAME x)))))\n(m 2)",
+        "(instance I Int (m [x] (match x (NAME (+ NAME true)))))\n(m 2)",
+    ];
+    for name in [
+        "count", "sum", "often", "m", "stored", "control", "entered?", "now", "generate",
+    ] {
+        for program in programs {
+            let with = |name: &str| answer(&format!("{DEFINED}{}", program.replace("NAME", name)));
+            let any = with("y");
+            assert!(!matches!(any, Outcome::Stop { .. }), "{program}");
+            assert_eq!(with(name), any, "{name}: {program}");
+        }
+    }
+}
+
 /// ADR-0053 sentence 5: a `match` in a `match`, in its value and in its branches, and patterns in
 /// one another, however deep, end in an answer.
 #[test]

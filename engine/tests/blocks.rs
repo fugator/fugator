@@ -95,6 +95,14 @@ fn a_kernel_is_made_in_time() {
     }
 }
 
+/// RASTER-50: the channels of a colour are rounded the same way.
+#[test]
+fn a_colour_is_rounded_as_ever() {
+    let program = rasters::program(rasters::ROUNDED);
+    let outcome = both_ways(&program, rasters::TICKS_OF_ROUNDED);
+    assert!(matches!(outcome, Outcome::Values { .. }));
+}
+
 /// The same for rasters with more texels than a thread takes at once.
 #[test]
 fn large_rasters_give_the_same() {
@@ -294,5 +302,59 @@ fn each_region_has_what_it_needs() {
         );
         let outcome = both_ways(&Program::new(&text), 3);
         assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+    }
+}
+
+/// TYPE-11: a value from outside whose type holds itself in a list, with and without elements there: the making
+/// of a kernel ends, whether it is one or not.
+#[test]
+fn a_type_can_hold_itself() {
+    let types = "(defenum T (Leaf) (Node (List T))) (defrecord P (a Int) (l (List P)))
+         (defenum U (X P) (Y)) (defenum W (V (List U)) (K))";
+    let trees = [
+        "(Leaf)",
+        "(Node [])",
+        "(iterate (Leaf) 200 (fn [t i] (Node [t])))",
+    ];
+    let read =
+        "(match v ((Leaf) 1) ((Node x) (fold 0 (bounded x 2) (fn [s q] (+ s (match q ((Leaf) 2)
+         ((Node y) (fold 0 (bounded y 2) (fn [s r] (match r ((Leaf) 3) ((Node z) 4)))))))))))";
+    let trees = trees.map(|v| (v, read));
+    let records = [
+        "(P :a 1 :l [])",
+        "(iterate (P :a 1 :l []) 200 (fn [p i] (P :a i :l [p])))",
+    ];
+    let records = records.map(|v| (v, "(fold v.a (bounded v.l 2) (fn [s q] (+ s q.a)))"));
+    let bodies = trees.into_iter().chain(records);
+    let mut texts: Vec<String> = bodies
+        .map(|(value, body)| {
+            format!("(let [v {value}] (generate (vox 3 2 1) (fn [p] (float (+ p.px.x {body})))))")
+        })
+        .collect();
+    // Nobody knows a value of the first case.
+    texts.push(
+        "(match (V (list U)) ((K) (fill (vox 3 2 1) 0.0)) ((V v) (generate (vox 3 2 1) (fn [p]
+           (fold p.uvw.x (bounded v 2) (fn [s q] (match q ((X p) (float p.a)) ((Y) s))))))))"
+            .to_string(),
+    );
+    // Nor what type the parameter of an operator has.
+    for body in [
+        "(match q ((X p) (float p.a)) ((Y) s))",
+        "(let [w (with q :a 2)] (float w.a))",
+        "(xfade q ((X p) (float p.a)) ((Y) s))",
+    ] {
+        let element = if body.starts_with("(let") { "P" } else { "U" };
+        texts.push(format!(
+            "(defop f [(v (List {element}))] -> (Volume Float) (generate (vox 3 2 1) (fn [p]
+               (fold p.uvw.x (bounded v 2) (fn [s q] {body}))))) (f (list {element}))"
+        ));
+    }
+    for text in texts {
+        let text = format!("{types} {text}");
+        let outcome = both_ways(&Program::new(&text), 1);
+        assert!(
+            matches!(outcome, Outcome::Values { .. }),
+            "{text}: {outcome:?}"
+        );
     }
 }

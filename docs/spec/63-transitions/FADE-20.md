@@ -33,6 +33,7 @@ Mit `1.0` und `2.0` gibt es Werte ([[FADE-19]]). Einem Raster genügt die Instan
 ```python
 def lerped(typ, node, t):
     """The type has an instance of Lerp (N19, through :where as IFACE-03 says)."""
+    t.facts.notes.setdefault('instantiated', {})[node.path] = {'t': typ}     # which instance, the run asks here (mixed)
     for need in WHERE:
         need('Lerp', typ, node, t)
 ```

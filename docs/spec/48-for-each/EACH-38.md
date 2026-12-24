@@ -12,10 +12,12 @@ implementation: "noch keine: Das Modell kennt keinen Ausdruck ohne Wert (Kasten 
 
 > Für `(entered?)` zählt ein Tick nicht, in dem ein Zweig oder ein Element nur deshalb nicht lief, weil ein Wert fehlte: Läuft danach dasselbe weiter, gibt es keinen Eintritt (Ergänzung zu E7).
 
-Regel 5 in `ne-abschluss.md` 5.2b, wörtlich ([[ADR-0052]], Z14 und Z15). Für Zweige stand der Satz schon als Kasten `missing-value-entry` in [[46-entered]]; nun ist er eine Regel, für Zweige und Elemente. Z14: Fehlt die Sammlung in Tick 4 und läuft Strich 7 in Tick 5 weiter, ist `(entered?)` für ihn in Tick 5 nicht wahr. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Regel 5 in `ne-abschluss.md` 5.2b, wörtlich ([[ADR-0052]], Z14 und Z15). Für Zweige stand der Satz schon als Kasten `missing-value-entry` in [[46-entered]]; nun ist er eine Regel, für Zweige und Elemente. Z14: Fehlt die Sammlung in Tick 4 und läuft Strich 7 in Tick 5 weiter, ist `(entered?)` für ihn in Tick 5 nicht wahr. Einen Ausdruck ohne Wert kennt das Modell nicht; hier hat die Sammlung in jedem Tick einen, und nur der neue Strich tritt ein:
 
-```fuga clean open=sources
+```fuga clean value=[true],[false|true]
+(OscIn stift :port 9000 :out [(striche (List Int) :init [7])])
 (let [striche (port stift striche)]
   (for-each [s striche :key s]
     (entered?)))
+;; @ 1 stift striche [7 8]
 ```

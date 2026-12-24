@@ -47,5 +47,6 @@ Eine Kamera zeigt sich als Record mit ihren Feldern in dieser Folge ([[ADR-0094]
 CAMERA = Con('Camera')
 CAMERA_FIELDS = {'eye': VEC3, 'target': VEC3, 'up': VEC3, 'fov': FLOAT, 'near': FLOAT, 'far': FLOAT}
 LIBRARY_TYPES['Camera'] = CAMERA
+LIBRARY_NAMES.append('Camera')
 FIELD_TYPES.append(lambda whole, name, node, t: CAMERA_FIELDS.get(name) if whole == CAMERA else None)
 ```

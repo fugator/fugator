@@ -11,7 +11,8 @@ const OUTSIDE: &str = "zero 0.0 on (< zero 1.0) off (< 1.0 zero) three (+ (int z
      bad (/ 1.0 zero) rows (generate (vox 3 2 1) (fn [q] (+ half q.uvw.x))) \
      e (if on (B) (A 1.0)) f (if on (A 0.7) (B)) word (if on :one :two) xs (if on [0.5 2.0] (list Float)) \
      cases (generate (vox 3 2 1) (fn [q] (if (< q.uvw.x (+ 2.0 zero)) (V) (U)))) \
-     s (S :x half :on on :r rows)";
+     s (S :x half :on on :r rows) other (pool Float :capacity 2 :init (fn [i] half) :domain :gpu) \
+     gaps (filter (pool Float :capacity 4 :init (fn [i] (float i)) :domain :gpu) (fn [x] (< half x)))";
 
 /// Bodies of a delegate that read them.
 const BODIES: &[&str] = &[
@@ -44,6 +45,9 @@ const BODIES: &[&str] = &[
     "(if (< (count (bounded xs 2)) 2) bad (max-of (bounded xs 2) :else bad))",
     "(fold 0.0 (for-each [y (range 2) x (bounded xs 2)] (if (< x 0.4) bad (* x (float y)))) (fn [a b] (+ a b)))",
     "(fold 0.0 (for-each [y (range 3) x (bounded xs 2) :wrap true] (if (< x 0.4) bad half)) (fn [a b] (+ a b)))",
+    // The place that an element has in a pool, beside a pool of which no texel reads one.
+    "(float (min-of (for-each [x (if (< 1 1) other gaps) :index i] i) :else 7))",
+    "(float (max-of (for-each [x (if (< p.px.x 9) gaps other) :index i] i) :else 7))",
 ];
 
 /// The programs of these bodies.

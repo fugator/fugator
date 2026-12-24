@@ -9,7 +9,7 @@ use crate::leaf::{self, Kind};
 use crate::read::Item;
 
 /// The box of the model for a binder that takes its element apart.
-pub(super) const DESTRUCTURING: &str = "destructuring";
+const DESTRUCTURING: &str = "destructuring";
 
 /// A `for-each` as it is written.
 struct Parts {

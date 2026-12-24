@@ -6,6 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::Value;
+use crate::library::Vector;
 use crate::scope::Declared;
 
 /// A function of `75-identity`.
@@ -13,6 +14,8 @@ use crate::scope::Declared;
 pub(crate) enum Maker {
     /// `(random s…)` (RAND-01).
     Random,
+    /// `(random2 s…)` and `(random3 s…)`: a vector of so many random numbers (RAND-01).
+    RandomVector(usize),
     /// `(new-id s…)` (ID-03).
     NewId,
     /// `(id-of x…)` (ID-04).
@@ -29,6 +32,8 @@ impl Maker {
     pub(crate) fn of(head: &str) -> Option<Maker> {
         Some(match head {
             "random" => Maker::Random,
+            "random2" => Maker::RandomVector(2),
+            "random3" => Maker::RandomVector(3),
             "new-id" => Maker::NewId,
             "id-of" => Maker::IdOf,
             "event-id" => Maker::EventId,
@@ -42,7 +47,7 @@ impl Maker {
     /// what is made of them alone at least one.
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
-            Maker::Random | Maker::NewId => true,
+            Maker::Random | Maker::RandomVector(_) | Maker::NewId => true,
             Maker::IdOf | Maker::Hash | Maker::HashFloat => count >= 1,
             Maker::EventId => count == 1,
         }
@@ -52,19 +57,31 @@ impl Maker {
     pub(crate) fn declared(self) -> Declared {
         match self {
             Maker::Random | Maker::HashFloat => Declared::Float,
+            Maker::RandomVector(count) => Declared::Vector(Vector {
+                of_int: false,
+                count,
+            }),
             Maker::NewId | Maker::IdOf | Maker::EventId => Declared::Id,
             Maker::Hash => Declared::Int,
         }
     }
 
-    /// Whether it gives a random number.
+    /// Whether it gives a random number, or a vector of them.
     pub(crate) fn is_random(self) -> bool {
-        self == Maker::Random
+        matches!(self, Maker::Random | Maker::RandomVector(_))
     }
 
     /// Whether it depends on the place of its call and on the tick (RAND-07).
     pub(crate) fn reads_its_place(self) -> bool {
-        matches!(self, Maker::Random | Maker::NewId)
+        self.is_random() || self == Maker::NewId
+    }
+
+    /// With which its calls at one place are numbered: all that are random are of one kind (RAND-02).
+    pub(crate) fn numbered_with(self) -> Maker {
+        match self.is_random() {
+            true => Maker::Random,
+            false => self,
+        }
     }
 }
 

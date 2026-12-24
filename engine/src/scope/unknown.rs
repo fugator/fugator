@@ -8,8 +8,7 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::each::DESTRUCTURING;
-use super::{Context, Hole, Role, Step, Walk, raster, rates};
+use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
 use crate::library::{Generic, Head};
 use crate::part;
@@ -20,7 +19,6 @@ impl Walk<'_, '_> {
     /// are read.
     pub(super) fn broken(&mut self, node: usize, code: &str, parts: &[usize], context: Context) {
         self.found(code, self.line(node));
-        self.out.unread.insert(node);
         self.apart(node, parts, context);
     }
 
@@ -57,16 +55,6 @@ impl Walk<'_, '_> {
     /// A form that the model does not know (ADR-0010).
     pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
         self.open(reason);
-        // Where one of these is the reason, the checker knows what form it is, but not this way to write it.
-        let of_a_form = [
-            SIGNATURES,
-            raster::SIGNATURES,
-            part::REWRITES,
-            DESTRUCTURING,
-        ];
-        if of_a_form.contains(&reason) {
-            self.out.unread.insert(node);
-        }
         self.apart(node, &[], Context::default());
     }
 

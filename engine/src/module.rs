@@ -287,7 +287,7 @@ impl Sight<'_> {
 }
 
 /// A module of the program.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 struct Known {
     /// Its number in the block, which the names in the program carry.
     number: usize,
@@ -315,6 +315,16 @@ impl Modules {
     pub(crate) fn of(&self, tree: &Tree<'_>, top: usize) -> usize {
         let place = tree.tops().binary_search(&top).ok();
         place.and_then(|k| self.of.get(k).copied()).unwrap_or(0)
+    }
+
+    /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
+    pub(crate) fn only(&self, tree: &Tree<'_>, kept: &HashSet<usize>) -> Modules {
+        let tops = tree.tops().iter().filter(|top| kept.contains(top));
+        Modules {
+            of: tops.map(|&top| self.of(tree, top)).collect(),
+            modules: self.modules.clone(),
+            ..Modules::default()
+        }
     }
 
     pub(crate) fn name(&self, module: usize) -> &str {

@@ -40,6 +40,9 @@ const WITH_STATE: &[&str] = &[
     "(Pen stift)\n(let [n (+ (prev n 0) 1)] (+ n (count (port stift pen))))",
     "(use teile)\n(let [a (zaehler 1) b (zaehler 10)] (+ a b))\n;; ---\n(module teile)\n\
      (defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))",
+    "(defrecord Meter (wert Int))\n\
+     (defop + [(a Meter) (b Meter)] -> Meter (Meter :wert (+ a.wert b.wert)))\n\
+     (let [n (+ (prev n (Meter :wert 0)) (Meter :wert 1))] n.wert)",
 ];
 
 /// The program with a comment and other white space; a line between modules stays as it is.
@@ -524,6 +527,24 @@ fn every_version_is_checked() {
                 let is_wrong = |text| matches!(answer(text), Outcome::Error { .. });
                 assert_eq!(is_wrong(&block), is_wrong(a) || is_wrong(b), "{block}");
             }
+        }
+    }
+}
+
+/// SWAP-11: a cell whose type is deeper than what the engine compares stops the swap for that, and one that is not
+/// goes on.
+#[test]
+fn a_type_that_is_too_deep_stops_the_swap() {
+    for deep in [1, 4, 16, 17, 40] {
+        let list = format!("{}1{}", "[".repeat(deep), "]".repeat(deep));
+        let version = |more: &str| format!("(let [a (prev a {list})] (+ {more} (count a)))");
+        let (old, new) = (version("0"), version("1"));
+        match answer(&format!("{old}\n;; === swap 2\n{new}")) {
+            Outcome::Values { .. } => assert!(deep <= 16, "{deep}"),
+            Outcome::Stop { reason, .. } => {
+                assert!(deep > 16 && reason == "larger types than the engine counts");
+            }
+            other => panic!("{deep}: {other:?}"),
         }
     }
 }

@@ -25,9 +25,9 @@ Aus [[EFFECT-03]]: Im Zweig, der nicht läuft, geht keine Nachricht ab:
   (if an (send 1 -> p) (nothing)))
 ```
 
-Eine Deklaration ist kein Ausgang von `main`; an `(OscOut qlab …)` hält das Modell an, bis es Deklarationen kennt (NK), und an einem `send` an sie (Kasten `sources`). Ist das Ziel vertippt, wird es ein Ausgang `qlb` von `main`, den niemand liest:
+Eine Deklaration ist kein Ausgang von `main`; an `(OscOut qlab …)` geht die Nachricht hinaus ([[DEVICE-90]]). Ist das Ziel vertippt, wird es ein Ausgang `qlb` von `main`, den niemand liest:
 
-```fuga clean open=library
+```fuga clean value=() effects=1.0->qlb
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (send 1.0 -> qlb)
 ```

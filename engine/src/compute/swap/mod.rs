@@ -15,6 +15,7 @@
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
+//! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`IS_AS_A_MATCH`]: it matters whether an `is` is the `match` that it stands for to a swap as well.
 //! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
 //!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
@@ -38,7 +39,7 @@ use super::cells::{Cells, ElementKey, Fading, Key};
 use super::instances::TOP;
 use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
-use crate::check::{Checked, Written};
+use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
@@ -304,6 +305,9 @@ pub(crate) fn same_type(
     let (Some(old), Some(new)) = (held(OLD), held(NEW)) else {
         return Err(FAULT);
     };
+    if old.is_cut || new.is_cut {
+        return Err(LARGE_TYPES);
+    }
     let are_same = |old: &Written, new: &Written| {
         old.text == new.text
             && sides[OLD].definitions(&old.named) == sides[NEW].definitions(&new.named)

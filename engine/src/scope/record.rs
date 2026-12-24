@@ -42,6 +42,8 @@ pub(crate) struct Defined {
     pub(crate) parts: Parts,
     /// What `derive` says of its `=` (IFACE-01, IFACE-14).
     pub(super) derived: Derived,
+    /// A `derive` of several interfaces names it: whether it has `=`, the library says.
+    pub(super) is_in_a_long_derive: bool,
 }
 
 /// Whether the program gives a record `=`.
@@ -52,8 +54,6 @@ pub(super) enum Derived {
     At(usize),
     /// A form that is no `derive` may be one for it (FIND-15).
     Maybe,
-    /// A `derive` of several interfaces names it: what it gives, the library says.
-    ByTheLibrary,
 }
 
 /// Whether a type has `=`.
@@ -103,11 +103,14 @@ impl Scoped {
         let mut found = Vec::new();
         for (of, defined) in self.types.iter().enumerate() {
             match &defined.parts {
-                Parts::Record(_) => match defined.derived {
-                    Derived::Not => found.push((of, Equality::Lacks)),
-                    Derived::ByTheLibrary => found.push((of, Equality::OfTheLibrary)),
-                    Derived::At(_) | Derived::Maybe => {}
-                },
+                Parts::Record(_) if defined.is_in_a_long_derive => {
+                    found.push((of, Equality::OfTheLibrary));
+                }
+                Parts::Record(_) => {
+                    if defined.derived == Derived::Not {
+                        found.push((of, Equality::Lacks));
+                    }
+                }
                 Parts::Enum(cases) => {
                     for held in cases.iter().flatten() {
                         match held.behind_options() {
@@ -383,6 +386,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }),
                 parts,
                 derived: Derived::Not,
+                is_in_a_long_derive: false,
             });
         }
         self.out.option = self.out.types.len();
@@ -391,6 +395,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             names: Rc::new(library::names_of_an_option()),
             parts: Parts::Enum(vec![vec![Declared::Untyped], Vec::new()]),
             derived: Derived::Not,
+            is_in_a_long_derive: false,
         });
         self.depth_of_types();
     }
