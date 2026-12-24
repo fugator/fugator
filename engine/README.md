@@ -21,7 +21,6 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `parse-int` and `parse-float`, poses, `became?` of the operators with state, and a name that stands where a
   value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611); `hold-when`, and `prev` with
   `:reset` (#612);
-- sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
@@ -315,8 +314,8 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `sequence`, `anim`, `file`, `maps`, `rewrites` and `time of day` say
-themselves which one it is. The others are:
+`library`, `anim`, `file`, `maps`, `rewrites` and `time of day` say themselves which one it is. The
+others are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -558,6 +557,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `readback` | `state.rs` | `raster.rs` | `readback.rs` |
 | what computes on the GPU | `gpu.rs` | `places.rs`, `gpu.rs` | `kernel.rs` and the files below |
 | `send`, `emit`, `output`, `(nothing)`, `when` | `effect.rs` | `outside.rs` | `effect.rs` |
+| `sequence` and its steps | `sequence.rs` | `sequence.rs` | `sequence.rs` |
 | `defisland` and the words of its head | `island.rs` | `outside.rs` | |
 | `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
@@ -576,8 +576,9 @@ Beside them:
   INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
-- `compute/instances.rs` holds the instances of the calls, `compute/cells.rs` the state between two ticks, and
-  `compute/swap/` what another version takes over of it.
+- `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
+  the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
+  sequence goes on there.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
