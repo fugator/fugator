@@ -235,8 +235,10 @@ def faulty(parts, program):
     the :default of a Control."""
     alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
-    lines = {n.line for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))}
-    return any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
+    there = [n for place in computing_for([node.path for node in nodes], facts) for n in inside(node_at(facts, place))]
+    holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
+    holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
+    return any(text_of(n) in holes for n in there) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
 def computing_for(places, facts):
