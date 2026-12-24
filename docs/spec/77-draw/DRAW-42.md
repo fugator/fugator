@@ -39,9 +39,9 @@ def one_probe(kind):
 def paint(canvas, view, parts):
     """One shape: a triangle, or the strokes with one id (DRAW-58). Each probe that one of its parts covers mixes once,
     the value of the last part that covers it, which it computes once for the texel; with :depth only where the shape
-    lies nearer (DRAW-47). The 16 probes serve the fields with many, the middle the fields with one (DRAW-44)."""
+    lies nearer (DRAW-47). The 16 probes serve the fields with many and the depth (DRAW-49), the middle the fields with one (DRAW-44)."""
     B, H = canvas.size
-    wanted = [n for n in range(MIDDLE + 1) if any(one_probe(kind) == (n == MIDDLE) for kind in canvas.kinds.values())]
+    wanted = [n for n in range(MIDDLE + 1) if canvas.depths is not None and n != MIDDLE or any(one_probe(kind) == (n == MIDDLE) for kind in canvas.kinds.values())]
     for row in range(H):
         for col in range(B):
             k, values, points = row * B + col, {}, probe_points(col, row, canvas.size)

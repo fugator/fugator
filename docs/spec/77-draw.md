@@ -33,6 +33,7 @@ class Mesh:
 
 
 CURVE, MESH = 'Curve', 'Mesh'
+LIBRARY_NAMES.extend([CURVE, MESH, 'StrokePoint'])
 library_calls('curve', 'over', 'mesh', 'draw', 'draw-strokes', 'fit-curve')
 
 
