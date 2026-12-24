@@ -39,7 +39,7 @@ Der Name steht für Events, wenn ein Zweig eines `if` oder eines `match` sie gib
 ```fuga finding=E-TAKT-01@4
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
 (defenum Phase (A) (B))
-(let [es (match (A) ((A) (merge (port takt e) (port takt e))) ((B) (port takt e)))]
+(let [es (match (A) ((A) (port takt e)) ((B) (merge (port takt e) (port takt e))))]
   (every-when true (count es)))
 ```
 
