@@ -11,7 +11,9 @@ impl Checker<'_, '_> {
     pub(super) fn stateful(&mut self, id: usize, of: Stateful, args: &[usize]) -> Type {
         let given = self.given(args);
         match of {
-            Stateful::Rising | Stateful::Falling => self.per_texel_of(BOOL, BOOL, &given, id),
+            Stateful::Rising | Stateful::Falling | Stateful::Became => {
+                self.per_texel_of(BOOL, BOOL, &given, id)
+            }
             Stateful::PulseRate => self.per_texel_of(FLOAT, BOOL, &given, id),
             // Over a raster it is lifted, which STATE-07 reports.
             Stateful::TimeTrue => match self.types.shape(given[0].0) {
@@ -54,6 +56,7 @@ impl Checker<'_, '_> {
             Stateful::Rising
             | Stateful::Falling
             | Stateful::Changed
+            | Stateful::Became
             | Stateful::First
             | Stateful::PulseRate => BOOL,
             Stateful::TimeTrue | Stateful::SinceEnter => DURATION,
