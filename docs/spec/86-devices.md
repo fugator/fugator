@@ -72,7 +72,7 @@ def image_size(tree):
     size = option(read_parts(tree, 1)[1], ':size')
     if size is None:
         return 1920, 1080
-    numbers = [n.text for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
+    numbers = [text_of(n) for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
     return tuple(int(n) for n in numbers) if all(n.isdecimal() and int(n) > 0 for n in numbers) else None
 
 
