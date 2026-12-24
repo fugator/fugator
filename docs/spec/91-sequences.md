@@ -161,9 +161,11 @@ def ways(node, facts):
 
 
 def torn(node, facts):
-    """The parts of an if, a when or a repeat that is not written as it must be: which of them is which, the repair says,
-    but a step among them stands right (STEP-03)."""
+    """The parts of an if, a when, a repeat or a cond that is not written as it must be: which of them is which, the
+    repair says, but a step among them stands right (STEP-03)."""
     broken = node.path in facts.notes.get('apart', {}) or miscounted_when(node, facts)
+    if broken and head_of(node) == 'cond':
+        return expressions_in_cond(node)
     return node.items[1:] if broken and head_of(node) in ('if', 'when', 'repeat') else ()
 
 
