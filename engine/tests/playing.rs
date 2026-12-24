@@ -90,7 +90,8 @@ const TEXTS: &[&str] = &[
     "(not 1)\n(not 2)",
     "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
     "(",
-    "(camera)",
+    "(Pen)",
+    "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
     "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
 ];
 
@@ -560,7 +561,7 @@ fn a_performance_tells_why_there_is_nothing_to_perform() {
         panic!("{findings:?}");
     };
     assert!(finding.error && finding.file == "show");
-    let stop = told("(camera)");
+    let stop = told("(Pen)");
     assert!(matches!(
         stop.as_slice(),
         [Told::Findings(_), Told::Stops(_)]
@@ -648,7 +649,7 @@ fn the_command_tells_a_performance_as_data() {
     }
     assert_eq!(out.lines().count(), 8, "{out}");
     // What has an error or stops before its first tick leaves no recording.
-    for (program, told) in [("(", 1), ("(camera)", 2)] {
+    for (program, told) in [("(", 1), ("(Pen)", 2)] {
         std::fs::write(show, program).unwrap();
         let record = folder.join("recording.fuga");
         let args = ["play", show, "--json", "--record", record.to_str().unwrap()];

@@ -30,6 +30,7 @@ pub mod command;
 mod compute;
 mod device;
 pub mod dmx;
+mod draw;
 pub mod edit;
 mod effect;
 mod exact;
@@ -261,6 +262,12 @@ pub enum Value {
         /// (RASTER-10).
         texels: Texels,
     },
+    /// What `draw` gives with more than one raster: each field with its raster, in their order (DRAW-38).
+    Layers(Vec<(String, Value)>),
+    /// A curve: its vertices in their order (DRAW-03).
+    Curve(Vec<Value>),
+    /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
+    Mesh(Vec<Value>),
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

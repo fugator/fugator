@@ -183,6 +183,18 @@ fn shown(value: &Option<Value>) -> String {
             let components: Vec<String> = components.iter().map(one).collect();
             format!("({})", components.join(" "))
         }
+        Some(Value::Layers(fields)) => {
+            let fields = fields
+                .iter()
+                .map(|(field, v)| format!(":{field} {}", one(v)));
+            format!("({})", fields.collect::<Vec<_>>().join(" "))
+        }
+        Some(Value::Curve(vertices)) => {
+            String::from("curve") + &in_a_row(vertices.iter().map(one).collect())
+        }
+        Some(Value::Mesh(vertices)) => {
+            String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
+        }
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
@@ -229,6 +241,15 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
             wrong.push(whole(&with(&texts, k, &other)));
         }
     }
+    wrong
+}
+
+/// What a curve or a mesh is not: one with other vertices, the other of the two, and a list.
+fn with_other_vertices(vertices: &[Value], of: &str, other: &str) -> Vec<String> {
+    let row = in_a_row(vertices.iter().map(one).collect());
+    let list = others(&Some(Value::List(vertices.to_vec())));
+    let mut wrong: Vec<String> = list.iter().map(|list| format!("{of}{list}")).collect();
+    wrong.extend([format!("{other}{row}"), row]);
     wrong
 }
 
@@ -379,6 +400,26 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(texts.join(" "));
             others
         }
+        Some(Value::Layers(fields)) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts).map(|(f, v)| format!(":{f} {v}"));
+                format!("({})", fields.collect::<Vec<_>>().join(" "))
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(&names, texts));
+            others.push(whole(&names[1..], &texts[1..]));
+            // The fields stand in the order of the target.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(&turned(&names), &turned(&texts)));
+            others.push(whole(&turned(&names), &texts));
+            // As a record with a name, and without its brackets.
+            others.push(format!("(Layers {}", &whole(&names, &texts)[1..]));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
+        Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
         Some(Value::Case { name, payload }) => {
             let whole = |name: &str, texts: &[String]| {
                 let payload: String = texts.iter().map(|v| format!(" {v}")).collect();

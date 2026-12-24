@@ -47,6 +47,7 @@ mod collections;
 mod definitions;
 mod defop;
 mod device;
+mod draw;
 mod each;
 mod eager;
 mod effect;
@@ -107,6 +108,7 @@ use purity::Site;
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use device::Status;
+pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
@@ -452,6 +454,14 @@ pub(crate) enum Role {
         edge: Option<Edge>,
         filter: Option<Filter>,
     },
+    /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
+    Camera(Vec<(usize, usize)>),
+    /// `(curve xs)` or `(mesh xs)`: what the vertices of a list make (DRAW-03, DRAW-19).
+    Geometry { of: Geometry, list: usize },
+    /// `(fit-curve xs :tolerance e)`: the curve along the vertices of a list (DRAW-73).
+    FitCurve { list: usize, tolerance: usize },
+    /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
+    Draw(Drawing),
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
 }
@@ -473,6 +483,8 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
+    /// A camera (CAM-04).
+    Camera,
     /// Nobody knows.
     Hole,
 }
@@ -503,6 +515,7 @@ impl Role {
                 | Role::Fill { .. }
                 | Role::Select(_)
                 | Role::Texel { .. }
+                | Role::Draw(_)
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -537,6 +550,9 @@ impl Role {
                 | Role::Operation { .. }
                 | Role::Pool { .. }
                 | Role::ForEach { .. }
+                | Role::Geometry { .. }
+                | Role::FitCurve { .. }
+                | Role::Draw(_)
         )
     }
 }
@@ -652,6 +668,8 @@ pub(crate) struct Scoped {
     defaults: HashSet<usize>,
     /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
     pub(crate) texels: Vec<(Declared, usize)>,
+    /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
+    pub(crate) vertices: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -1071,6 +1089,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             "do" => self.do_form(node, children, context),
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
+            "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" => {
+                self.drawing_form(node, head, children, context);
+            }
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
                 self.children(node, &parts, context);
@@ -1210,6 +1231,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 findings: Vec::new(),
                 of_types: Vec::new(),
                 texels: Vec::new(),
+                vertices: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,

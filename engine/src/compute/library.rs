@@ -72,7 +72,8 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
         | Head::Distance
         | Head::Normalize
         | Head::Rgb
-        | Head::Rgba => unreachable!("they go over all the components (`compute/components.rs`)"),
+        | Head::Rgba
+        | Head::Over => unreachable!("they go over all the components (`compute/components.rs`)"),
     }
 }
 

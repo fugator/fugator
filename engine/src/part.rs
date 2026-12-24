@@ -13,7 +13,8 @@
 //! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
 //! ids, `hash` and `random`, the operators with state but for `became?`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, own signs, and the functions over text, `format` among them.
+//! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
+//! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -64,11 +65,9 @@ pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
-        "camera" | "project" => "camera",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
         | "WriteImage" => FILES,
-        "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
         "hold-when" => REWRITES,
         "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
         | "Sunday" => CALENDAR,
@@ -78,15 +77,14 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
         | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
-        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
-        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair" | "get" | "entries"
-        | "keys" | "values" | "put" | "remove" | "from-entries" | "group-by" | "sort-by"
-        | "sort" | "reverse" | "drop" | "set-at" | "contains?" | "distinct" | "points"
-        | "length-of" | "is-none" | "at" | "at!" | "parse-int" | "parse-float" | "became?" => {
-            LIBRARY
-        }
+        | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
+        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
+        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
+        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
+        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
+        | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "parse-int"
+        | "parse-float" | "became?" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,

@@ -31,6 +31,7 @@ impl Walk<'_, '_> {
         }
         let is_there = |role: &Role| match role {
             Role::Generate { .. } => true,
+            Role::Draw(drawing) => drawing.bodies().next().is_some(),
             Role::Pool { kind, .. } => kind.on_the_gpu,
             Role::Miscalled {
                 gives: Given::Pool { on_the_gpu, .. },
@@ -63,12 +64,14 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
 
 impl Scoped {
     /// The bodies on the GPU as the text writes them (GPU-05): what stands as the delegate of a `generate`, and
-    /// what the body of a `for-each` over a pool there computes. Of each collection these are the kinds.
+    /// what the body of a `for-each` over a pool there computes, and what stands in the slots of a drawing that
+    /// compute for each vertex and each pixel (DRAW-31, DRAW-32, DRAW-59). Of each collection these are the kinds.
     pub(crate) fn written_bodies(&self, kinds: &[Kinds]) -> Vec<usize> {
         let mut written = Vec::new();
         for role in &self.roles {
             match role {
                 Role::Generate { delegate, .. } => written.push(*delegate),
+                Role::Draw(drawing) => written.extend(drawing.bodies()),
                 Role::ForEach { pairs, body, .. }
                     if kinds[pairs[0].1].only() == Some(Kinds::GPU_POOL) =>
                 {

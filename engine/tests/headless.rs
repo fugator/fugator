@@ -28,7 +28,8 @@ const TEXTS: &[&str] = &[
     "(not 1)\n(not 2)",
     "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
     "(",
-    "(camera)",
+    "(Pen)",
+    "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
     "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
     "(let [n (+ (prev n 0) 1)] (/ 1.0 (- 3.0 (float n))))",
 ];
@@ -560,7 +561,7 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
     // A form that the engine lacks, and a number at a port.
-    ("(+ 1\n   (camera))", "camera", 2),
+    ("(+ 1\n   (sequence))", "sequence", 2),
     (
         "(defisland a :tick 60 :out [(n Float :init 0.0)]\n  (send 1 -> n))\n(port a n)",
         "1",

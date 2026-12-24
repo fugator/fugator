@@ -211,6 +211,37 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
+    /// The vertex of a curve or a mesh, also of one that a call builds.
+    Vertex {
+        of: Type,
+        node: usize,
+        is_built: bool,
+    },
+    /// What the slots of a `draw` get of these `:instances`.
+    Instance {
+        got: Type,
+        item: usize,
+        node: usize,
+        out: Type,
+    },
+    /// The fields of an element that `draw-strokes` reads: the types of its vertices and of its id.
+    Stroke {
+        element: Type,
+        node: usize,
+        wants: [Type; 2],
+    },
+    /// A target from `:into`, and a new one for such a value.
+    Target {
+        got: Type,
+        item: usize,
+        node: usize,
+        out: Type,
+    },
+    Drawn {
+        value: Type,
+        node: usize,
+        out: Type,
+    },
     /// A value at a port has the type of the port.
     AtAPort {
         want: Type,
@@ -261,6 +292,11 @@ impl Later<'_> {
                 | Later::ByRaster { .. }
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
+                | Later::Vertex { .. }
+                | Later::Instance { .. }
+                | Later::Stroke { .. }
+                | Later::Target { .. }
+                | Later::Drawn { .. }
         )
     }
 }
@@ -303,7 +339,12 @@ impl<'a> Checker<'_, 'a> {
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
-            | Later::TexelOf { got: of, .. } => root(&mut self.types, *of),
+            | Later::TexelOf { got: of, .. }
+            | Later::Vertex { of, .. }
+            | Later::Instance { got: of, .. }
+            | Later::Stroke { element: of, .. }
+            | Later::Target { got: of, .. }
+            | Later::Drawn { value: of, .. } => root(&mut self.types, *of),
             Later::Element { collection: of, .. } | Later::Same { collection: of, .. } => {
                 self.open_kind(*of)
             }
@@ -560,6 +601,25 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 out,
             } => self.is_aggregated(of, collection, over, node, out),
+            Later::Vertex { of, node, is_built } => self.vertex(of, node, is_built),
+            Later::Instance {
+                got,
+                item,
+                node,
+                out,
+            } => self.instance(got, item, node, out),
+            Later::Stroke {
+                element,
+                node,
+                wants,
+            } => self.stroke(element, node, wants),
+            Later::Target {
+                got,
+                item,
+                node,
+                out,
+            } => self.target(got, item, node, out),
+            Later::Drawn { value, node, out } => self.new_target(value, node, out),
             Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
             Later::Cell {
                 cell,

@@ -119,7 +119,7 @@ impl<'t> Checker<'t, '_> {
         };
         let Some((number, fields)) = defined else {
             let (line, _) = self.blamed(*record, MISFIT);
-            self.report(MISFIT, line);
+            self.unfit(of, MISFIT, line);
             self.give_up(&[of]);
             return;
         };

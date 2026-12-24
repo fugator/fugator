@@ -102,6 +102,19 @@ fn shown(value: &Value, way: Way) -> String {
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
             format!("({name}{})", fields.collect::<String>())
         }
+        Value::Layers(fields) => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(":{field} {}", shown_value(value)));
+            format!("({})", fields.collect::<Vec<_>>().join(" "))
+        }
+        Value::Curve(vertices) | Value::Mesh(vertices) => {
+            let of = match value {
+                Value::Curve(_) => "curve",
+                _ => "mesh",
+            };
+            let vertices: Vec<String> = vertices.iter().map(shown_value).collect();
+            format!("{of}[{}]", vertices.join("|"))
+        }
         Value::Vector(components) => {
             let components: Vec<String> = components.iter().map(shown_value).collect();
             format!("({})", components.join(" "))
