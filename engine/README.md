@@ -19,10 +19,9 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 
 - of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
   and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
-  `parse-int` and `parse-float`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`,
-  `shift-hue` and the like, poses, `became?` of the operators with state, and `not=` (#326); lists and
-  records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with
-  `:reset` (#612);
+  `parse-int` and `parse-float`, poses, `became?` of the operators with state, and a name that stands where a
+  value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and `lerp`
+  (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
@@ -41,6 +40,14 @@ not give yet, and the model does not show them either.
 so what computes over them per component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and
 a colour holds its channels multiplied with its opacity (RASTER-53). `lerp` and `mix`, which is the same
 (LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40).
+
+**Mathematics.** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log` and `pow` give their
+exact result, rounded once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it,
+and where that leaves two `Float` open, whole numbers say which one is nearer. What `78-math` says by other
+names, such as `rotate`, `smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the
+columns and for the steps of a kernel. The noise is one step for both (`src/noise.rs`). A `prev` of `pi` or
+`tau` stops for `fault of the model` (#593): nothing binds them, so no rule says which form holds the cell,
+and the checker of the model says it otherwise than its run.
 
 **State.** An `if` computes its condition and each branch that a lane takes; in the other a cell keeps
 what it holds (IF-02, PREV-03), and so it is in a `match`. A cell is found by its place in the program:
@@ -441,6 +448,8 @@ src/library.rs        the names of the library over numbers, Bool, vectors and c
                       arguments each takes
 src/text.rs           the functions over text, the pattern of a format, and the text of a number
 src/check/            the checker of types, and all findings together
+src/exact.rs          sin, exp, pow and their like, rounded exactly
+src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
@@ -499,7 +508,7 @@ which matches the head or the role of a node and calls into the file of its part
 | --- | --- | --- | --- |
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
-| the names of the library over numbers, `Bool`, vectors and colours | `mod.rs` | `operators.rs` | `library.rs`, `components.rs` |
+| the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |

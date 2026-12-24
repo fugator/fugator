@@ -11,7 +11,7 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
 //! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
-//! ids, `hash` and `random`, the operators with state but for `became?`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! ids, `hash` and `random`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
 //! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
 //! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
 //! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
@@ -64,7 +64,7 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
-        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
+        "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
         | "WriteImage" => FILES,
@@ -76,7 +76,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
-        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
         | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
         | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
         | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"

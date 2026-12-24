@@ -48,6 +48,8 @@ const VALUES: &[&str] = &[
     "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
     "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
     "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
+    "(generate (vox 3 2 1) (fn [p] (vec3 p.uvw.x 0.1 -7.0)))",
+    "(let [n (+ (prev n 0) 1)] (sum (generate (vox 3 2 1) (fn [p] (ivec2 p.px.x n)))))",
     "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
     "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
     "(vec3 0.1 (prev 0.5 -0.0) 7.0)",
@@ -260,6 +262,15 @@ fn each(texels: &Texels) -> Vec<String> {
         Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
         Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
         Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+        Texels::Vector(components) => {
+            let components: Vec<Vec<String>> = components.iter().map(each).collect();
+            let texel =
+                |k: usize| -> Vec<&str> { components.iter().map(|of| &of[k][..]).collect() };
+            let texels = 0..components[0].len();
+            texels
+                .map(|k| format!("({})", texel(k).join(" ")))
+                .collect()
+        }
         Texels::Others(texels) => texels.iter().map(|value| of(value.clone())).collect(),
     }
 }
@@ -356,13 +367,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(raster(size, &turned));
             // Each texel counts, the last as the first.
             for k in [0, given.len() - 1] {
-                let one = match texels {
-                    Texels::Int(texels) => Value::Int(texels[k]),
-                    Texels::Float(texels) => Value::Float(texels[k]),
-                    Texels::Bool(texels) => Value::Bool(texels[k]),
-                    Texels::Others(texels) => texels[k].clone(),
-                };
-                for other in self::others(&Some(one)) {
+                for other in self::others(&Some(texels.value(k))) {
                     let mut given = given.clone();
                     given[k] = other;
                     others.push(raster(size, &given));

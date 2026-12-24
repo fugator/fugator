@@ -352,9 +352,11 @@ fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kin
         Step::Outside(k) => of_scalar(outside.values[*k]),
         Step::Texel(raster) => of_texels(*raster),
         Step::Read(read) => of_texels(read.raster),
-        Step::Side(..) | Step::HashFloat(_) | Step::Half(_) | Step::Place(Field::Uv, _) => {
-            Kind::Float
-        }
+        Step::Side(..)
+        | Step::HashFloat(_)
+        | Step::Noise(..)
+        | Step::Half(_)
+        | Step::Place(Field::Uv, _) => Kind::Float,
         Step::Place(..) | Step::Hash(..) => Kind::Int,
         Step::Same(..) => Kind::Bool,
         Step::Call(op, args) => match op {
@@ -393,6 +395,7 @@ fn is_the_same(step: &Step, same: &[bool]) -> bool {
         | Step::Hash(..)
         | Step::Same(..)
         | Step::HashFloat(_)
+        | Step::Noise(..)
         | Step::Half(_) => step.takes().iter().all(|&(of, _)| same[of]),
         _ => false,
     }
@@ -413,8 +416,21 @@ fn can_leave(step: &Step) -> bool {
     match step {
         Step::Call(Op::Subtract, args) => args.len() > 1,
         Step::Call(Op::Add | Op::Multiply | Op::Divide, _) => true,
-        // The root of a negative number is none, and `binary16` has fewer numbers.
-        Step::Call(Op::Library(Head::Sqrt | Head::Fract), _) | Step::Half(_) => true,
+        // The root of a negative number is none, and neither is its logarithm; `binary16` has fewer numbers.
+        Step::Call(
+            Op::Library(
+                Head::Sqrt
+                | Head::Fract
+                | Head::Tan
+                | Head::Asin
+                | Head::Acos
+                | Head::Exp
+                | Head::Log
+                | Head::Pow,
+            ),
+            _,
+        )
+        | Step::Half(_) => true,
         _ => false,
     }
 }

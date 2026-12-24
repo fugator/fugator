@@ -185,7 +185,7 @@ pub(crate) fn as_written(value: &mut Value) {
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
-                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) => {}
+                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) | Texels::Vector(_) => {}
             },
             Value::Int(_)
             | Value::Float(_)

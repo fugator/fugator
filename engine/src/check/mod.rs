@@ -652,6 +652,16 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
                 args.clone()
             }
+            Role::Named { args, .. } => {
+                let mut args = args.clone();
+                args.sort_unstable();
+                args
+            }
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
             Role::Operation { args, options, .. } => {
                 let mut parts = args.clone();
@@ -716,6 +726,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Literal => self.literal(id),
             Role::Name(used) => self.name(id, *used),
             Role::Operator(op) => self.operator(id, *op),
+            Role::Named { op, args } => self.named(id, *op, args),
             Role::Apply(used) => self.apply(id, *used),
             Role::Body { body, .. } => self.let_or_do(id, body),
             Role::If {
@@ -813,6 +824,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
             Role::Moment(moment) => self.moment(id, *moment),
+            Role::Constant(_) => self.fields(id, FLOAT),
             Role::Timed(timed) => self.timed(id, *timed),
             Role::Make(maker) => self.make(id, *maker),
             Role::Text(of) => self.text(id, *of),
@@ -823,6 +835,11 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Generate { size, delegate } => self.generate(id, *size, *delegate),
             Role::Fill { size, value } => self.fill(id, *size, *value),
             Role::Select(args) => self.select(id, *args),
+            Role::Grain {
+                picture,
+                strength,
+                scale,
+            } => self.grain(*picture, *strength, *scale),
             Role::Camera(fields) => self.camera(fields),
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
             Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
@@ -957,6 +974,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
+            Given::Picture => self.type_of_a_picture(),
             Given::Hole => ANY,
             Given::Of(operation) => self.of_a_wrong_call(*operation),
             Given::State(of) => self.of_a_wrong_stateful(*of),
