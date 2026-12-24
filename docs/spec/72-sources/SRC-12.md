@@ -206,6 +206,15 @@ Für einen Wert auf der GPU gibt es die Instanz vielleicht nur für sein `GpuVal
 (Control zahl :default (count (list (generate (rel 1.0) (fn [p] (hell p.uv.x))))) :range [5 6])
 ```
 
+Gibt es beide, nimmt die CPU die für `Float`, und an der anderen hält er nur für sich an:
+
+```fuga finding=E-QUELLE-01@4 open=NR-153
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] x))
+(instance Hell (GpuValue Float) (hell [x] (* 10.0 x)))
+(Control zahl :default (hell 6.0) :range [0 1])
+```
+
 Ist ein `derive` nicht als solches geschrieben, weiß niemand, ob das Enum `<` hat, auch in einem anderen Enum:
 
 ```fuga finding=E-FORM-03@2
@@ -220,6 +229,21 @@ Ist ein `derive` nicht als solches geschrieben, weiß niemand, ob das Enum `<` h
 (derive Ord Stufe 1)
 (derive Ord Wert)
 (Control c :default (if (< (Von (Leise)) (Von (Laut))) 2 1) :range [0 1])
+```
+
+Ebenso `=` an einem Enum oder einer Liste, in denen ein solcher Record steht:
+
+```fuga finding=E-FORM-03@3
+(defrecord Punkt (x Int))
+(defenum Wert (Von Punkt))
+(derive Eq Punkt 1)
+(Control c :default (if (= (Von (Punkt :x 1)) (Von (Punkt :x 1))) 2 1) :range [0 1])
+```
+
+```fuga finding=E-FORM-03@2
+(defrecord Punkt (x Int))
+(derive Eq Punkt 1)
+(Control c :default (if (= [(Punkt :x 1)] [(Punkt :x 1)]) 2 1) :range [0 1])
 ```
 
 Ist das `derive` falsch, das es gibt, rechnet der Prüfer auch nicht:
