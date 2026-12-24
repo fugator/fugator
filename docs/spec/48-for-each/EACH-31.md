@@ -11,29 +11,34 @@ implementation: "`prev_over_the_events` in [[61-ports]]"
 
 > Ein `prev` im Körper eines `for-each` über Events ist `E-ZUSTAND-01`, auch in einem Operator, den der Körper aufruft, wie `smooth` in F08, und auch mit `:key`.
 
-Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand ist ein Fehler“. Ein `:key` ändert nichts daran, und ein Operator mit `prev` im Körper ebenso wenig. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Der erste Satz von Z5 ([[ADR-0052]]), zur Karte Z5, Antwort A: „jeder Zustand ist ein Fehler“. Ein `:key` ändert nichts daran, und ein Operator mit `prev` im Körper ebenso wenig. Ohne `:key` warnt der Prüfer dazu mit `W-ZUSTAND-02` ([[COLL-57]]):
 
-```fuga clean open=sources
+```fuga finding=E-ZUSTAND-01@4,W-ZUSTAND-02@4
+(Pen stift)
 (defop zaehle [] -> Int (let [n (+ (prev n 0) 1)] n))
 (let [pen (port stift pen)]
   (for-each [e pen] (zaehle)))
 ```
 
-```fuga clean open=sources
+Mit `:key` steht nur der Fehler da; an `event-id` hält das Modell an (Kasten `event-ids` in [[75-identity]]):
+
+```fuga finding=E-ZUSTAND-01@3 open=event-ids
+(Pen stift)
 (let [pen (port stift pen)]
   (for-each [e pen :key (event-id e)] (prev e 0)))
 ```
 
 F08 in `korpus/fehler` erwartet `E-ZUSTAND-01` an `(sum (for-each [n noten :key n.note] (smooth n.vel 0.1)))`.
 
-Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `for-each` über Events; auch hier ist `stift` ein Gerät, und das Modell hält an:
+Das Beispiel kam mit [[ADR-0080]] von [[EACH-30]]. Ein `prev` im Körper eines `for-each` über die Events eines Geräts:
 
-```fuga clean open=sources
+```fuga finding=E-ZUSTAND-01@3,W-ZUSTAND-02@3
+(Pen stift)
 (let [pen (port stift pen)]
   (for-each [e pen] (prev e 0)))
 ```
 
-Kommen die Events von einer Island des Programms, meldet der Prüfer das `prev`:
+Kommen die Events von einer Island des Programms, ist es dasselbe:
 
 ```fuga finding=E-ZUSTAND-01@3
 (defisland takt :tick 60 :out [(e (Events Int))] (send 1 -> e))

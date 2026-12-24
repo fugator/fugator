@@ -156,7 +156,11 @@ fn a_name_beside_an_unknown_part_is_judged_by_what_is_known() {
     ] {
         let around = |calls: &str| format!("(let [f (fn [k l] {body}) r {value}] {calls})");
         let known = around("[(f r r)]");
-        for calls in ["[(f r r) (f ? ?)]", "[(f ? ?) (f r r)]"] {
+        for calls in [
+            "[(f r r) (f ? ?)]",
+            "[(f ? ?) (f r r)]",
+            "[(f r ?) (f ? r)]",
+        ] {
             for unknown in UNKNOWN {
                 same(&around(&calls.replace('?', unknown)), &known);
             }
@@ -224,6 +228,32 @@ fn a_call_of_a_wrong_defop_says_nothing_more() {
         "(let [a (foo 1 2)] a)",
     ] {
         same(&format!("{defop} {calls}"), &format!("{defop} 1"));
+    }
+}
+
+/// DEFOP-06, FIND-12: a `defop` that stands where a type has its fields, cases or methods defines nothing, so
+/// the call of its name is as unknown as any other.
+#[test]
+fn a_defop_in_a_type_defines_nothing() {
+    for (around, wrong) in [
+        ("(defrecord P (a Int) ?)", "(defop f [(x Int)] -> Int x)"),
+        ("(defenum E (A) ?)", "(defop f [(x Int)] -> Int (sum [x]))"),
+        ("(definterface I [t] ?)", "(defop f [(x t)] -> t x)"),
+    ] {
+        for main in [
+            "(f 1)",
+            "(+ (f 1) true)",
+            "(count [(f true)])",
+            "(let [g f] (g 1 2))",
+        ] {
+            let of = |name: &str| {
+                let main = main
+                    .replace("(f", &format!("({name}"))
+                    .replace(" f]", &format!(" {name}]"));
+                format!("{}\n{main}", around.replace('?', wrong))
+            };
+            same(&of("f"), &of("nobody"));
+        }
     }
 }
 

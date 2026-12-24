@@ -46,6 +46,20 @@ def resumed_first(before, after, names):
 
 
 RESUMED.append(resumed_first)
+
+
+def counted_on(s, new):
+    """A swap begins no run: an island counts its ticks on, also at another rate; one that is gone does not come back,
+    and a later one of its name begins at 0 (RAND-03, SWAP-03)."""
+    starts = new.islands.starts = s.islands.starts
+    for name, first in list(starts):
+        if name in new.done:
+            starts[(name, first)] += new.done[name] - s.done[name]
+        else:
+            del starts[(name, first)]
+
+
+SWAPPED.append(counted_on)
 ```
 
 Die Aufrufstelle und die Nummer eines Falls ([[RAND-05]]) brauchen das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
@@ -199,9 +213,7 @@ def hint_for_sites(facts):
     there = {call for way in elsewhere for call, *_ in hints_at_calls(facts, *way)}     # where a hint stands already (FN-17, FN-19)
     for fn, owner in fns:
         what = site_where_it_stands(fn, facts, pure)
-        if owner is None or what is None:
-            continue
-        for call, head in facts.notes.get('calls', []):
-            if head.binding is owner and call.path not in there:
+        for call in calls_through(fn.path, facts) if what is not None else ():
+            if call.path not in there:
                 yield hint(call, fn, what)
 ```

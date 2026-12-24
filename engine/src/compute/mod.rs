@@ -105,7 +105,8 @@ use crate::library::Head;
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Dimensions, Role, Scoped};
+use crate::reading::Reading;
+use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
 use crate::{Effect, Value};
 use cells::Key;
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -751,8 +752,14 @@ impl<'t> Walk<'t, '_, '_> {
                 strength,
                 scale,
             } => self.compute_grain(instance, (*picture, *strength, *scale), &active)?,
-            Role::Texel { raster, place, how } => {
-                self.compute_texel(instance, [*raster, *place], *how, active)?
+            Role::Texel {
+                raster,
+                place,
+                edge,
+                filter,
+            } => {
+                let how = Reading::of(*edge, *filter).ok_or(RASTER_SIGNATURES)?;
+                self.compute_texel(instance, [*raster, *place], how, active)?
             }
             Role::Vector { of, parts } => self.compute_vector(instance, *of, parts, active)?,
             _ => unreachable!("the checker passes no other expression"),

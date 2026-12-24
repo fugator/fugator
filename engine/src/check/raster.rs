@@ -193,11 +193,21 @@ impl Checker<'_, '_> {
     }
 
     /// `(texel r place)` and `(sample r place)` give a texel as a value on the GPU (RASTER-83).
-    pub(super) fn texel(&mut self, id: usize, raster: usize, place: usize, filter: Filter) -> Type {
+    pub(super) fn texel(
+        &mut self,
+        id: usize,
+        raster: usize,
+        place: usize,
+        filter: Option<Filter>,
+    ) -> Type {
         let texel = self.types.left(self.line(id), Left::Waits);
-        let of_int = filter == Filter::None;
+        let of_int = filter == Some(Filter::None);
         let wanted = self.by_raster(ByRaster::ReadAt { of_int }, raster, id);
         self.expect(wanted, self.typ(place), place, MISFIT);
+        let rest = self.args(id).iter();
+        let rest = rest.filter(|&&arg| arg != raster && arg != place);
+        let rest: Vec<Type> = rest.map(|&arg| self.typ(arg)).collect();
+        self.give_up(&rest);
         let got = self.typ(raster);
         self.soon(Later::TexelOf {
             got,

@@ -2,7 +2,7 @@
 ;; Zweck: zwei Islands mit verschiedenen Takten, Events und Werte dazwischen.
 ;; Trifft: Takt aus Blockgroesse, Events, when mit Effekt, prev und fold ueber Events, Arrays fester Groesse.
 ;; Form:   nach Gruppe 1.
-;; Heutige Fassung von korpus/04-audio.fuga (16.12.2026): ein eigener Modulname; :init am Port bands (PORT-07).
+;; Heutige Fassung von korpus/04-audio.fuga (16.12.2026): ein eigener Modulname; :init am Port bands (PORT-07); seit ADR-0124 heisst das Signal des Mikrofons audio.
 (module neu.audio)
 (use core input)
 
@@ -11,12 +11,12 @@
 (defrecord Beat (strength Float))
 
 (defisland ohr :tick (block 512 :of 48000)
-  :in  [(mic (Block Float 512) :from line-in)]
+  :in  [(audio (Block Float 512) :from line-in)]
   :out [(beat (Events Beat)) (level Float) (bands (Array Float 8) :init (array-of 8 0.0))]
 
-  (let [spec  (fft mic :size 1024)
+  (let [spec  (fft audio :size 1024)
         onset (onset-detect spec :threshold 1.5)]
-    (send (rms mic) -> level)
+    (send (rms audio) -> level)
     (send (band-energies spec 8) -> bands)
     (when onset.hit
       (send (Beat :strength onset.strength) -> beat))))
