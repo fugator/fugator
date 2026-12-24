@@ -77,6 +77,8 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
+    // A time that a loop replaces.
+    "(if (= (iterate (seconds 1.0) 2 (fn [y i] (seconds 2.0))) (seconds 2.0)) x h)",
     // The weights of an `xfade` with a `:time`: of each element its own, also in an `every-when`, whose
     // runs are the ticks there, and gone after a `reset-when`.
     "(xfade (if (< x h) (Calm) (Up x)) :time 0.06
