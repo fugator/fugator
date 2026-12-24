@@ -109,6 +109,14 @@ Auch wo den Typ des Namens erst das festlegt, was außen steht, gilt er an jedem
   (generate (rel 1.0) (fn [q] (let [s (fn [u v] (+ (sample u v.uv) (texel u v.px)))] (s t 1.0)))))
 ```
 
+Ebenso fragen dann die Regeln für den GPU-Körper nach dem Typ; ein `String` lebt dort nicht ([[GPU-41]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Q (s String))
+(let [i (Q :s "a")]
+  (generate (rel 1.0) (fn [p] (let [z (fn [w] (if (= w.s w.s) 1.0 0.0))] (z i)))))
+```
+
 ```fuga clean value=1x1x1[1.0]
 (generate (vox 1 1 1) (let [z (fn [q] (let [g (fn [x] (+ x q.uvw.x))] (g q.uvw.x)))] z))
 ```
