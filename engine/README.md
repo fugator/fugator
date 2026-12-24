@@ -702,20 +702,30 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   So `--record` writes it down, and `run` gives the same evening again without the files (ZS-10).
 - What cannot be read changes nothing for the program but `ok?` (FILE-43, FILE-44), and the command says which file
   it is, in which line and why. In the beginning the last content holds that could be read (FILE-47): for that the
-  engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program. Who deletes it
-  loses only that.
+  engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program, of a file that never
+  rests every other second. Who deletes it loses only that.
+- A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
+  another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
+  three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
 - The source of a program that a swap brings along is read before the swap; what stands there comes in with its
   first tick, so the second one is the first to see it (FILE-65).
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
-  write, `ok?` is false, and it holds the last 10 000 lines and tries again once a second (FILE-86). The column
-  `time` is the clock of the computer in its own time zone.
+  write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
+  again once a second (FILE-86); the command says how many went before them. Lines that wait are written also where a
+  swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
+  zone, or in the one that the variable `TZ` names.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
   command says which file it could not write and why. The program does not hear of that yet, as the engine lacks
-  the `Result` that `results` delivers (#326). A picture has greys alone (#327).
-- When the run ends, the engine waits up to three seconds until all is written, and says what is not.
-- On Windows and macOS, too, a path is only right with its capital and small letters (FILE-75).
-- A table of 10 000 rows takes the run about 50 ms when it is read, which makes a tick late; one of 1000 does not.
+  the `Result` that `results` delivers (#326). A picture has greys alone (#327). What waits to be written can be as
+  large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
+- When the run ends, the engine waits up to three seconds until all is written, and says what is not. Ctrl-C ends it at
+  once: then the lines of the last quarter of a second and the files that still wait are lost, and a half-written one
+  can stay behind as `.name.number.part`. The line `;; end` on standard input ends it as a whole.
+- On Windows and macOS, too, a path is only right with its capital and small letters (FILE-75): what is called the same
+  but for them is not there, and nothing is written over it.
+- The run reads files between two ticks. A table of 10 000 rows takes about 20 ms, which makes a tick late; one of 1000
+  does not. Each version of the program that comes looks once at every file it names.
 - `run` reads and writes none of these files; what stands in them its lines `;; @` say. Both commands give the hint
   `W-HINWEIS-24` where a file is missing or cannot be opened (FILE-72).
 

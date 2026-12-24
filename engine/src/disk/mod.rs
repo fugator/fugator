@@ -16,28 +16,39 @@ use crate::compute::string_of;
 use crate::content::log::Log;
 use crate::device::{PATHS, plain};
 use crate::play::{Contents, Incoming, Peripheral, Sent, Unreadable};
+use crate::project::Project;
 use watch::{Look, Place, Seen, Watch};
 use writer::{Content, Files, Lines};
 
 /// Where the last content is kept that could be read, from the folder of the project on.
 const KEPT: &str = ".fugator/last-read";
-/// How long the end of a run waits for each device until all is written.
+/// How often at most that is written down of a file that never rests.
+const KEEPS: Duration = Duration::from_secs(2);
+/// How long the end of a run waits at most until all is written.
 const ENDS: Duration = Duration::from_secs(3);
 
 /// The files of a program that plays.
 pub(crate) struct Disk {
     /// The folder of the project; without one no file is read or written.
     folder: Option<PathBuf>,
-    /// Whether anything is written, and read what a link in the folder says of another one.
+    /// Whether only that is read or written that lies in the folder itself, and nothing to which a link leads.
+    is_confined: bool,
+    /// Whether anything is written.
     writes: bool,
     sources: Vec<Source>,
     /// What was read for the version that is to come.
     coming: Vec<Loaded>,
     logs: Vec<Written<Lines>>,
-    folders: Vec<Written<(PathBuf, Files)>>,
+    folders: Vec<Written<Folder>>,
+    /// Those that the program no longer has, as long as something of what it sent them is still to be written.
+    past_logs: Vec<Written<Lines>>,
+    past_folders: Vec<Written<Folder>>,
     /// Writes down what was read last.
     keeper: Option<Files>,
 }
+
+/// Where the files of a `Folder` lie, and what writes them.
+type Folder = (Place, Files);
 
 /// A `File` of the program.
 struct Source {
@@ -48,8 +59,11 @@ struct Source {
     watch: Option<Watch>,
     /// What stood in the file when it could be read last, as long as nothing else stands there.
     holds: Option<Vec<u8>>,
-    /// What is kept of it.
+    /// What is kept of it, and since when, if this run has written it down.
     kept: Option<Vec<u8>>,
+    kept_at: Option<Instant>,
+    /// What was read last while it never rested, and is not kept yet.
+    to_keep: Option<Vec<u8>>,
     /// Whether it was told that the file is there and can be read; none as long as nothing was told.
     is_open: Option<bool>,
 }
@@ -82,14 +96,17 @@ fn is_now(name: &str, state: State) -> Told {
 }
 
 impl Disk {
-    pub(crate) fn of(folder: Option<&Path>, writes: bool) -> Disk {
+    pub(crate) fn of(project: &Project, writes: bool) -> Disk {
         Disk {
-            folder: folder.map(Path::to_path_buf),
+            folder: project.folder().map(Path::to_path_buf),
+            is_confined: project.is_confined(),
             writes,
             sources: Vec::new(),
             coming: Vec::new(),
             logs: Vec::new(),
             folders: Vec::new(),
+            past_logs: Vec::new(),
+            past_folders: Vec::new(),
             keeper: None,
         }
     }
@@ -103,10 +120,15 @@ impl Disk {
             folder: folder.clone(),
             path: plain(&path),
         };
-        match self.writes || place.lies_there() {
+        match self.reaches(&place) {
             true => Ok(place),
             false => Err(format!("{path} leads out of the folder of the program")),
         }
+    }
+
+    /// Whether the program may read and write what lies there.
+    fn reaches(&self, place: &Place) -> bool {
+        !self.is_confined || place.lies_there()
     }
 
     /// Whether what a source reads is there and can be read (FILE-72), also where the program names no file.
@@ -121,18 +143,32 @@ impl Disk {
     }
 
     /// Where a file of the program lies in which it writes.
-    fn place_to_write(&self, of: &Peripheral) -> Result<PathBuf, String> {
+    fn place_to_write(&self, of: &Peripheral) -> Result<Place, String> {
         match self.writes {
-            true => Ok(self.place(of)?.whole()),
+            true => self.place(of),
             false => Err("no program writes a file here".to_string()),
         }
     }
 
-    /// Where the last content of a file is kept, which has a name of its own there.
-    fn kept(&self, of: &Peripheral) -> Option<(PathBuf, String)> {
-        let path = plain(&path_of(of)?);
-        let name = path.replace('%', "%25").replace('/', "%2F");
-        Some((self.folder.as_ref()?.join(KEPT), name))
+    /// Where the last content of a file is kept.
+    fn kept(&self, of: &Peripheral) -> Option<Place> {
+        let place = Place {
+            folder: self.folder.clone()?,
+            path: format!("{KEPT}/{}", name_kept(of)?),
+        };
+        self.reaches(&place).then_some(place)
+    }
+
+    /// The last content of a file that could be read.
+    fn last_read(&self, of: &Peripheral) -> Option<Vec<u8>> {
+        // What this run has read is on its way there.
+        let name = name_kept(of);
+        let mut sources = self.sources.iter();
+        let source = sources.find(|source| name_kept(&source.of) == name);
+        let known = source.and_then(|source| source.to_keep.as_ref().or(source.kept.as_ref()));
+        known
+            .cloned()
+            .or_else(|| std::fs::read(self.kept(of)?.whole()).ok())
     }
 
     /// Reads the files of these sources for the version that is to come, or the first one.
@@ -145,9 +181,10 @@ impl Disk {
             let read = place
                 .filter(|_| look.is_some())
                 .and_then(|place| place.read());
-            let kept = self.kept(of);
-            let kept = kept.and_then(|(folder, name)| std::fs::read(folder.join(name)).ok());
+            let kept = self.last_read(of);
             let bytes = read.as_ref().and_then(|read| read.as_ref().ok()).cloned();
+            // One of which only the capital letters differ is another file.
+            let look = look.filter(|_| read.is_some());
             incoming.extend(read.map(|bytes| {
                 let contents = Contents {
                     bytes,
@@ -207,6 +244,9 @@ impl Disk {
                 self.sources.push(last);
                 continue;
             }
+            if let Some(mut last) = last {
+                self.keeps_what_waits(&mut last);
+            }
             let (look, bytes, kept) = match loaded {
                 Some(of) => (of.look, of.bytes, of.kept),
                 None => (None, None, None),
@@ -223,71 +263,81 @@ impl Disk {
                 watch: watch.map(|place| Watch::begins(place, look, bytes)),
                 holds: None,
                 kept,
+                kept_at: None,
+                to_keep: None,
                 is_open: problem.is_some().then_some(false),
             });
             told.extend(problem.map(|problem| is_now(&of.name, State::Gone(problem))));
         }
-        let closed = before.iter().filter(|source| {
-            let mut devices = devices.iter();
-            devices.all(|of| of.name != source.of.name)
-        });
-        told.extend(closed.map(|source| is_now(&source.of.name, State::Closed)));
+        for mut last in before {
+            self.keeps_what_waits(&mut last);
+            if devices.iter().all(|of| of.name != last.of.name) {
+                told.push(is_now(&last.of.name, State::Closed));
+            }
+        }
     }
 
     fn opens_logs(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
         let mut before = std::mem::take(&mut self.logs);
+        told.extend(closed(&before, devices));
         for &of in devices {
             if let Some(same) = before.iter().position(|last| last.of == *of) {
                 self.logs.push(before.swap_remove(same));
                 continue;
             }
-            // Lines of another table go on in the same file only behind those of the one before.
-            let path = path_of(of).map(|path| plain(&path));
-            let is_its_file = |last: &Written<Lines>| {
-                last.by.is_ok() && path_of(&last.of).map(|path| plain(&path)) == path
-            };
-            let last = before.iter().position(is_its_file);
-            let last = last.and_then(|last| before.swap_remove(last).by.ok());
+            // For the program it stays the same device where only the fields of its lines are others, and so it hears
+            // of it only what changes.
+            let is_same =
+                |last: &&Written<Lines>| last.of.name == of.name && last.of.options == of.options;
+            let is_open = before.iter().find(is_same).and_then(|last| last.is_open);
             let log = Log::of(of);
             let head = log.head(&of.fields);
-            let by = self.place_to_write(of).map(|place| match last {
-                Some(lines) => {
-                    lines.goes_on_as(log, head);
-                    lines
+            let by = self.place_to_write(of).map(|place| {
+                // Lines of another table go on in the same file only behind those of the one before.
+                let last = [&mut before, &mut self.past_logs];
+                let last = last.into_iter().find_map(|all| that_writes(all, of));
+                match last.filter(|lines| lines.goes_on_as(log, head.clone())) {
+                    Some(lines) => lines,
+                    None => Lines::into(place, log, head),
                 }
-                None => Lines::into(place, log, head),
             });
             self.logs.push(Written {
+                of: of.clone(),
+                by,
+                is_open,
+            });
+        }
+        before.retain(|last| last.by.is_ok());
+        let past = before.iter().flat_map(|last| &last.by);
+        past.for_each(|lines| lines.ends(false));
+        self.past_logs.extend(before);
+    }
+
+    fn opens_folders(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
+        let mut before = std::mem::take(&mut self.folders);
+        told.extend(closed(&before, devices));
+        for &of in devices {
+            if let Some(same) = before.iter().position(|last| last.of == *of) {
+                self.folders.push(before.swap_remove(same));
+                continue;
+            }
+            let by = self.place_to_write(of).map(|place| {
+                // A file of a name that is already on its way there is written before this one's.
+                let last = [&mut before, &mut self.past_folders];
+                let last = last.into_iter().find_map(|all| that_writes(all, of));
+                let last = last.filter(|(_, files)| files.goes_on());
+                last.unwrap_or_else(|| (place, Files::new()))
+            });
+            self.folders.push(Written {
                 of: of.clone(),
                 by,
                 is_open: None,
             });
         }
-        told.extend(closed(&before, devices));
-        before
-            .iter()
-            .flat_map(|last| &last.by)
-            .for_each(Lines::ends);
-    }
-
-    fn opens_folders(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
-        let mut before = std::mem::take(&mut self.folders);
-        for &of in devices {
-            let same = before.iter().position(|last| last.of == *of);
-            self.folders.push(match same {
-                Some(same) => before.swap_remove(same),
-                None => Written {
-                    of: of.clone(),
-                    by: self.place_to_write(of).map(|place| (place, Files::new())),
-                    is_open: None,
-                },
-            });
-        }
-        told.extend(closed(&before, devices));
-        before
-            .iter()
-            .flat_map(|last| &last.by)
-            .for_each(|(_, files)| files.ends());
+        before.retain(|last| last.by.is_ok());
+        let past = before.iter().flat_map(|last| &last.by);
+        past.for_each(|(_, files)| files.ends());
+        self.past_folders.extend(before);
     }
 
     /// What has happened to the files since the last tick, and what there is to tell of it.
@@ -301,7 +351,7 @@ impl Disk {
                     Seen::Holds(Ok(bytes), is_whole) if source.holds.as_ref() == Some(&bytes) => {
                         // The program has it already; now it has rested, too.
                         if is_whole {
-                            to_keep.push((source.of.clone(), bytes));
+                            to_keep.push((name.clone(), bytes));
                         }
                     }
                     Seen::Holds(bytes, is_whole) => {
@@ -324,7 +374,7 @@ impl Disk {
         }
         to_keep
             .into_iter()
-            .for_each(|(of, bytes)| self.keeps(&of, bytes));
+            .for_each(|(name, bytes)| self.keeps(&name, bytes, true));
         for log in &mut self.logs {
             let state = match &log.by {
                 Ok(lines) => lines.state(),
@@ -335,14 +385,20 @@ impl Disk {
         for folder in &mut self.folders {
             let state = folder.by.as_ref().map(|_| ()).map_err(String::clone);
             folder.tells(Some(state), &mut incoming, &mut told);
-            let written = folder.by.iter().flat_map(|(_, files)| files.written());
-            let failed = written.filter_map(|(name, result)| Some((name, result.err()?)));
-            told.extend(failed.map(|(name, reason)| Told::Missed {
-                device: folder.of.name.clone(),
-                message: name,
-                reason,
-            }));
         }
+        for log in self.logs.iter().chain(&self.past_logs) {
+            told.extend(log.lost());
+        }
+        for folder in self.folders.iter().chain(&self.past_folders) {
+            told.extend(folder.not_written());
+        }
+        let is_left = |log: &Written<Lines>| log.by.iter().any(|lines| !lines.is_done());
+        self.past_logs.retain(is_left);
+        self.past_folders.retain(|folder| {
+            let is_left = folder.by.iter().any(|(_, files)| !files.is_done());
+            told.extend(folder.not_written());
+            is_left
+        });
         (incoming, told)
     }
 
@@ -360,10 +416,9 @@ impl Disk {
             Ok(()) => {
                 let bytes = contents.bytes.clone().ok();
                 source.holds.clone_from(&bytes);
-                let of = source.of.clone();
                 let state = State::Open(source.path.clone());
-                if let Some(bytes) = bytes.filter(|_| contents.is_whole) {
-                    self.keeps(&of, bytes);
+                if let Some(bytes) = bytes {
+                    self.keeps(name, bytes, contents.is_whole);
                 }
                 (!was_open).then_some(state)?
             }
@@ -377,20 +432,34 @@ impl Disk {
         Some(is_now(name, state))
     }
 
-    /// Keeps what was read last of a file, unless it is kept already.
-    fn keeps(&mut self, of: &Peripheral, bytes: Vec<u8>) {
-        let Some((folder, name)) = self.kept(of).filter(|_| self.writes) else {
+    /// Keeps what was read last of a file. Of one that never rests this is not written down each time.
+    fn keeps(&mut self, name: &str, bytes: Vec<u8>, is_whole: bool) {
+        let mut sources = std::mem::take(&mut self.sources);
+        if let Some(source) = sources.iter_mut().find(|source| source.of.name == name) {
+            let is_soon = source.kept_at.is_some_and(|at| at.elapsed() < KEEPS);
+            source.to_keep = Some(bytes);
+            if is_whole || !is_soon {
+                self.keeps_what_waits(source);
+            }
+        }
+        self.sources = sources;
+    }
+
+    /// Writes down what was read last of a file and is not kept yet.
+    fn keeps_what_waits(&mut self, source: &mut Source) {
+        let bytes = source.to_keep.take();
+        let Some(bytes) = bytes.filter(|bytes| source.kept.as_ref() != Some(bytes)) else {
             return;
         };
-        let source = self.sources.iter_mut();
-        let source = source.into_iter().find(|source| source.of.name == of.name);
-        let Some(source) = source.filter(|source| source.kept.as_ref() != Some(&bytes)) else {
+        let place = self.kept(&source.of).filter(|_| self.writes);
+        let Some((folder, name)) = place.as_ref().and_then(Place::parted) else {
             return;
         };
         source.kept = Some(bytes.clone());
+        source.kept_at = Some(Instant::now());
         let keeper = self.keeper.get_or_insert_with(Files::new);
         // Where it cannot be kept, the next start does without it.
-        let _ = keeper.takes(&folder, &name, Content::Bytes(bytes));
+        let _ = keeper.takes(&folder, name, Content::Bytes(bytes));
     }
 
     /// Writes what the program has sent in the run that has begun then.
@@ -426,43 +495,56 @@ impl Disk {
 
     /// The run is over: waits until all is written, and tells what is not.
     pub(crate) fn ends(&mut self) -> Vec<Told> {
-        let logs = std::mem::take(&mut self.logs);
-        let folders = std::mem::take(&mut self.folders);
+        for mut source in std::mem::take(&mut self.sources) {
+            self.keeps_what_waits(&mut source);
+        }
+        let mut logs = std::mem::take(&mut self.logs);
+        logs.append(&mut self.past_logs);
+        let mut folders = std::mem::take(&mut self.folders);
+        folders.append(&mut self.past_folders);
         let keeper = self.keeper.take();
-        logs.iter().flat_map(|log| &log.by).for_each(Lines::ends);
+        let lines = logs.iter().flat_map(|log| &log.by);
+        lines.for_each(|lines| lines.ends(true));
         let files = folders.iter().flat_map(|folder| &folder.by);
         files.for_each(|(_, files)| files.ends());
         keeper.iter().for_each(Files::ends);
         let mut told = Vec::new();
         let until = Instant::now() + ENDS;
         let left = || until.saturating_duration_since(Instant::now());
-        let missed = |of: &Peripheral, message: String, reason: String| Told::Missed {
-            device: of.name.clone(),
-            message,
-            reason,
-        };
-        for Written { of, by, .. } in &logs {
-            if let Some(count) = by.iter().find_map(|lines| lines.left(left())) {
-                let reason = "the file could not be written".to_string();
-                told.push(missed(of, format!("{count} lines"), reason));
+        for log in &logs {
+            let count = log.by.as_ref().map_or(0, |lines| lines.left(left()));
+            if count > 0 {
+                told.push(log.misses(format!("{count} lines"), "the file could not be written"));
             }
         }
-        for Written { of, by, .. } in &folders {
-            let Ok((_, files)) = by else { continue };
-            let is_whole = files.are_written(left());
-            let failed = files.written();
-            let failed = failed.filter_map(|(file, result)| Some((file, result.err()?)));
-            told.extend(failed.map(|(file, reason)| missed(of, file, reason)));
-            if !is_whole {
-                let reason = "they are not written yet".to_string();
-                told.push(missed(of, "the last files".to_string(), reason));
+        for folder in &folders {
+            let Ok((_, files)) = &folder.by else { continue };
+            let count = files.left(left());
+            told.extend(folder.not_written());
+            if count > 0 {
+                told.push(folder.misses(format!("{count} files"), "they are not written yet"));
             }
         }
         if let Some(keeper) = keeper {
-            keeper.are_written(left());
+            keeper.left(left());
         }
         told
     }
+}
+
+/// The name under which the last content of a file is kept.
+fn name_kept(of: &Peripheral) -> Option<String> {
+    let path = plain(&path_of(of)?);
+    Some(path.replace('%', "%25").replace('/', "%2F"))
+}
+
+/// Takes away what writes where this device is to write.
+fn that_writes<W>(all: &mut Vec<Written<W>>, of: &Peripheral) -> Option<W> {
+    let path = |of: &Peripheral| path_of(of).map(|path| plain(&path));
+    let place = path(of);
+    let is_it = |last: &Written<W>| last.by.is_ok() && path(&last.of) == place;
+    let last = all.iter().position(is_it)?;
+    all.swap_remove(last).by.ok()
 }
 
 /// Says that these devices are closed, but for those with a name that the program still has.
@@ -472,7 +554,33 @@ fn closed<W>(before: &[Written<W>], devices: &[&Peripheral]) -> impl Iterator<It
     closed.map(|last| is_now(&last.of.name, State::Closed))
 }
 
+impl Written<Lines> {
+    /// Tells how many lines were lost since the last time.
+    fn lost(&self) -> Option<Told> {
+        let lost = self.by.as_ref().map_or(0, Lines::lost);
+        let reason = "more waited than are held while the file cannot be written";
+        (lost > 0).then(|| self.misses(format!("{lost} lines"), reason))
+    }
+}
+
+impl Written<Folder> {
+    /// Tells which files could not be written, of those that were tried since the last time.
+    fn not_written(&self) -> impl Iterator<Item = Told> {
+        let tried = self.by.iter().flat_map(|(_, files)| files.written());
+        tried.filter_map(|(name, result)| Some(self.misses(name, &result.err()?)))
+    }
+}
+
 impl<W> Written<W> {
+    /// Nothing comes of what the program has sent, for this reason.
+    fn misses(&self, message: String, reason: &str) -> Told {
+        Told::Missed {
+            device: self.of.name.clone(),
+            message,
+            reason: reason.to_string(),
+        }
+    }
+
     /// Tells that it can write, or why it cannot, if that is new: the program hears of it as of every device.
     fn tells(
         &mut self,

@@ -242,7 +242,7 @@ fn shown(
 /// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
 fn missing_files(project: &Project, size: Size) -> Vec<Finding> {
     let sources = play::sources(project.text(), size);
-    let disk = Disk::of(project.folder(), true);
+    let disk = Disk::of(project, false);
     let missing = sources.iter().filter(|(_, of)| !disk.has(of));
     let hint = |&(line, _): &(u32, Peripheral)| Finding {
         code: "W-HINWEIS-24".to_string(),
@@ -283,8 +283,7 @@ pub struct Performance<'r> {
     /// The lines that come in, and what comes in and is no text, as far as it can be shown. When no
     /// one sends any more, the run goes on without them.
     pub lines: &'r Receiver<Result<String, String>>,
-    /// Whether the program writes files into its folder. If not, it also reads only what lies there itself, and
-    /// nothing to which a link leads elsewhere.
+    /// Whether the program writes files into its folder.
     pub writes: bool,
     /// Other versions of the program, each of which is to take the place of the one that plays. Of those
     /// that came in one after the other only the last counts.
@@ -396,7 +395,7 @@ pub fn perform(
         coming: None,
         losing: None,
         network: Network::default(),
-        disk: Disk::of(project.folder(), performance.writes),
+        disk: Disk::of(project, performance.writes),
         screen: Screen::default(),
         failed: None,
     };

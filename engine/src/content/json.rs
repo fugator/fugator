@@ -2,8 +2,8 @@
 
 use super::{Lines, Part, What, Wrong};
 
-/// How deep the values may stand in one another that are read.
-const DEEPEST: usize = 100;
+/// How deep the values may stand in one another that are read: as deep as those of a program that are kept.
+const DEEPEST: usize = 1 << 9;
 
 /// The one value that a text writes.
 pub(super) fn value(text: &str) -> Result<Part, Wrong> {

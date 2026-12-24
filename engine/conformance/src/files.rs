@@ -62,6 +62,13 @@ pub fn answer(program: &Program<'_>, content: &str) -> Outcome {
     let Outcome::Values { findings, .. } = outcome else {
         return outcome;
     };
+    if let Some(reason) = host.refused {
+        return Outcome::Stop {
+            reason: reason.to_string(),
+            findings,
+            at: None,
+        };
+    }
     if let Some(Unreadable { line, .. }) = host.unreadable {
         let code = UNREADABLE.to_string();
         let line = line.unwrap_or(0);
@@ -69,15 +76,8 @@ pub fn answer(program: &Program<'_>, content: &str) -> Outcome {
             findings: vec![Finding { code, line }],
         };
     }
-    match host.refused {
-        Some(reason) => Outcome::Stop {
-            reason: reason.to_string(),
-            findings,
-            at: None,
-        },
-        None => Outcome::Values {
-            findings,
-            ticks: host.ticks,
-        },
+    Outcome::Values {
+        findings,
+        ticks: host.ticks,
     }
 }

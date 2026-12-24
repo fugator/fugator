@@ -336,7 +336,8 @@ impl Server {
         // A link in a folder can lead out of it.
         let record = self.performing.as_ref().and_then(Performing::record);
         let others = inside(files_of(&inside(others.collect())?, record)?)?;
-        gathered(root, &others, record, self.folder.as_deref())
+        let project = gathered(root, &others, record, self.folder.as_deref())?;
+        Ok(project.confined())
     }
 
     /// The path of what lies in the folder under this name.

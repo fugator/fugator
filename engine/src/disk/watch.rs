@@ -1,7 +1,7 @@
 //! A file that is read anew when it changes (FILE-63, FILE-64, FILE-66). No system says by itself that a file has
 //! changed, on none in the same way, so it is looked at again and again.
 
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -14,6 +14,8 @@ const LOOK: Duration = Duration::from_millis(20);
 const PAUSE: Duration = Duration::from_millis(500);
 /// How long a file changes without such a pause until each change is read (FILE-64).
 const LONG: Duration = Duration::from_secs(2);
+/// After how long a file that could not be read is tried again: whether someone may read it, no look tells.
+const AGAIN: Duration = Duration::from_secs(1);
 /// After how long a file is read once more: some disks tell only every other second when it was written.
 const COARSE: Duration = Duration::from_millis(2500);
 
@@ -33,6 +35,16 @@ impl Place {
         self.folder.join(&self.path)
     }
 
+    /// The folder in which it lies, and its name there.
+    pub(super) fn parted(&self) -> Option<(Place, &str)> {
+        let (path, name) = self.path.rsplit_once('/')?;
+        let folder = Place {
+            folder: self.folder.clone(),
+            path: path.to_string(),
+        };
+        Some((folder, name))
+    }
+
     pub(super) fn look(&self) -> Look {
         let of = self.whole().metadata().ok().filter(|of| of.is_file())?;
         Some((of.len(), of.modified().ok()))
@@ -40,13 +52,23 @@ impl Place {
 
     /// What is in the file, or why it cannot be read; none where it is not there.
     pub(super) fn read(&self) -> Option<Result<Vec<u8>, String>> {
-        if cfg!(any(windows, target_vendor = "apple")) && !self.is_written_so() {
+        if self.is_no_other().is_err() {
             return None;
         }
         match std::fs::read(self.whole()) {
             Ok(bytes) => Some(Ok(bytes)),
             Err(problem) if problem.kind() == ErrorKind::NotFound => None,
             Err(problem) => Some(Err(problem.to_string())),
+        }
+    }
+
+    /// Whether a system for which capital and small letters are alike would take another file for this one (FILE-75).
+    pub(super) fn is_no_other(&self) -> io::Result<()> {
+        match cfg!(any(windows, target_vendor = "apple")) && !self.is_written_so() {
+            true => Err(io::Error::other(
+                "its name stands there with other capital letters",
+            )),
+            false => Ok(()),
         }
     }
 
@@ -123,6 +145,7 @@ fn looks_at(
     is_over: &AtomicBool,
 ) {
     let begun = Instant::now();
+    let mut was_there = looked.is_some();
     let mut rests = Rests::default();
     let mut again = Some(COARSE);
     loop {
@@ -146,10 +169,14 @@ fn looks_at(
         if place.look() != looked {
             continue;
         }
+        if matches!(holds, Some(Err(_))) {
+            again = Some(now + AGAIN);
+        }
         let bytes = holds.as_ref().and_then(|of| of.as_ref().ok());
-        if is_again && bytes == held.as_ref() {
+        if is_again && bytes == held.as_ref() || holds.is_none() && !was_there {
             continue;
         }
+        was_there = holds.is_some() || !is_whole;
         held = bytes.cloned();
         let seen = match holds {
             Some(holds) => Seen::Holds(holds, is_whole),

@@ -133,8 +133,12 @@ impl Reader<'_> {
             },
             Declared::List(of) => match &part.what {
                 What::List(parts) => {
-                    let values = parts.iter().map(|part| self.value(part, of));
-                    Ok(Value::List(values.collect::<Result<_, _>>()?))
+                    // A loop needs less of the stack than an iterator, and lists can stand deep in one another.
+                    let mut values = Vec::with_capacity(parts.len());
+                    for part in parts {
+                        values.push(self.value(part, of)?);
+                    }
+                    Ok(Value::List(values))
                 }
                 _ => Err(none("list")),
             },

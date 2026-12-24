@@ -326,51 +326,49 @@ fn stands(
         value_in_file(&path, &text, &of.declared, (tree, scoped), &mut computes)
     };
     let mut lines = Vec::new();
-    let mut take = |value: Option<Value>| {
-        let line = match &value {
-            Some(value) => message::written_as(value, &of.declared, scoped),
-            None => Ok(":unreadable".to_string()),
-        };
+    let mut take = |value: Result<Option<Value>, &'static str>| {
+        let line = value.and_then(|value| {
+            let says = match &value {
+                Some(value) => message::written_as(value, &of.declared, scoped)?,
+                None => ":unreadable".to_string(),
+            };
+            Ok((says, value))
+        });
         let (says, judged) = match line {
-            Ok(says) => {
+            Ok((says, value)) => {
                 let happens = Happens::stands(k, number, content, value);
                 (says, show.take(happens, scoped, &version.checked))
             }
             Err(reason) => ("what stands in its file".to_string(), Err(reason)),
         };
         lines.push((format!("{name} {says}"), judged));
+        judged
     };
-    let fails = match &contents.bytes {
-        Ok(bytes) => match value(bytes) {
-            Ok(value) => {
-                take(Some(value));
-                return Some(match lines[0].1 {
-                    Ok(()) => Judged::File(lines, Ok(())),
-                    Err(_) => Judged::Lines(lines),
-                });
-            }
-            Err(Fails::Refused(reason)) => {
-                let line = format!("{name} what stands in its file");
-                return Some(Judged::Lines(vec![(line, Err(reason))]));
-            }
-            Err(Fails::Wrong(wrong)) => Unreadable {
-                line: Some(wrong.line),
-                reason: wrong.why,
-            },
-        },
-        Err(reason) => Unreadable {
-            line: None,
-            reason: reason.clone(),
-        },
+    // What the engine does not take of a file, such as a table that is too long, it cannot read.
+    let refused = |reason: &str| Unreadable {
+        line: None,
+        reason: reason.to_string(),
+    };
+    let fails = match contents.bytes.as_ref().map(|bytes| value(bytes)) {
+        Ok(Ok(value)) => take(Ok(Some(value))).err().map(refused),
+        Ok(Err(Fails::Refused(reason))) => take(Err(reason)).err().map(refused),
+        Ok(Err(Fails::Wrong(wrong))) => Some(Unreadable {
+            line: Some(wrong.line),
+            reason: wrong.why,
+        }),
+        Err(reason) => Some(refused(reason)),
+    };
+    let Some(fails) = fails else {
+        return Some(Judged::File(lines, Ok(())));
     };
     if !contents.is_whole {
         return Some(Judged::Lines(lines));
     }
     let before = contents.before.as_ref();
     if let Some(value) = before.and_then(|bytes| value(bytes).ok()) {
-        take(Some(value));
+        let _ = take(Ok(Some(value)));
     }
-    take(None);
+    let _ = take(Ok(None));
     Some(Judged::File(lines, Err(fails)))
 }
 

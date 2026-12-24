@@ -107,7 +107,9 @@ pub(crate) fn play<'v>(
         if let Some(new) = waiting.take_if(|_| is_with_main) {
             // What still came of the file that a source of this name read before is none of its content.
             let is_read_anew = |of: &Incoming| match of {
-                Incoming::File(name, _) => new.sources.iter().any(|source| source.name == *name),
+                Incoming::File(name, _) | Incoming::Gone(name) => {
+                    new.sources.iter().any(|source| source.name == *name)
+                }
                 _ => false,
             };
             let come = incoming.iter().filter(|of| !is_read_anew(of)).cloned();

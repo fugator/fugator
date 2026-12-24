@@ -5,10 +5,12 @@ use std::collections::VecDeque;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, ErrorKind, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
+use super::watch::Place;
 use crate::Value;
 use crate::content::log::{Before, Log};
 use crate::content::text_of;
@@ -22,21 +24,38 @@ const LINES: usize = 10_000;
 const GATHERS: Duration = Duration::from_millis(250);
 /// How long it is until the next attempt to write.
 const AGAIN: Duration = Duration::from_secs(1);
-/// How many files wait to be written into a folder at most.
-const FILES: usize = 100;
+/// How long a disk may take to write before it counts as one that cannot be written.
+const HANGS: Duration = Duration::from_secs(2);
+/// How large all that waits to be written into a folder may be, in bytes: some fifteen pictures of 1920 to 1080 texels,
+/// each as the engine has it, or very many texts.
+const WAITS: usize = 1 << 29;
 
 /// What is still to do, for a thread that does it.
 #[derive(Debug)]
 struct Todo<T> {
     held: Mutex<Held<T>>,
-    is_there_more: Condvar,
+    has_changed: Condvar,
 }
 
 #[derive(Debug)]
 struct Held<T> {
     items: VecDeque<T>,
-    /// Nothing comes any more.
+    /// What the thread is at: since when, and how many of what it is to do.
+    at_work: Option<(Instant, usize)>,
+    /// Nothing comes any more: the thread ends once all is done.
     is_over: bool,
+    /// It ends also where something cannot be done, once it has tried it again.
+    is_last: bool,
+    /// The thread has ended.
+    is_done: bool,
+}
+
+impl<T> Held<T> {
+    /// Whether the thread is at something for so long that the disk does not seem to answer.
+    fn hangs(&self) -> bool {
+        self.at_work
+            .is_some_and(|(since, _)| since.elapsed() > HANGS)
+    }
 }
 
 impl<T> Todo<T> {
@@ -44,9 +63,12 @@ impl<T> Todo<T> {
         Arc::new(Todo {
             held: Mutex::new(Held {
                 items: VecDeque::new(),
+                at_work: None,
                 is_over: false,
+                is_last: false,
+                is_done: false,
             }),
-            is_there_more: Condvar::new(),
+            has_changed: Condvar::new(),
         })
     }
 
@@ -56,24 +78,61 @@ impl<T> Todo<T> {
 
     fn change<R>(&self, change: impl FnOnce(&mut Held<T>) -> R) -> R {
         let result = change(&mut self.held());
-        self.is_there_more.notify_all();
+        self.has_changed.notify_all();
         result
     }
 
-    /// Waits until there is something, or nothing comes any more.
-    fn waits(&self) -> MutexGuard<'_, Held<T>> {
-        let is_idle = |held: &mut Held<T>| held.items.is_empty() && !held.is_over;
-        let held = self.is_there_more.wait_while(self.held(), is_idle);
-        held.unwrap_or_else(PoisonError::into_inner)
+    /// Something more is to do, unless the thread has ended.
+    fn adds(&self, item: T) -> bool {
+        self.change(|held| {
+            if !held.is_done {
+                held.is_over = false;
+                held.items.push_back(item);
+            }
+            !held.is_done
+        })
     }
 
-    /// Waits so long, but no longer than until nothing comes any more.
-    fn rests(&self, long: Duration) {
-        let goes_on = |held: &mut Held<T>| !held.is_over;
+    /// Takes what is to be done next, once there is something, and says how many that are; none where nothing comes any
+    /// more, and with that the thread ends.
+    fn next<R>(&self, takes: impl FnOnce(&mut VecDeque<T>) -> (R, usize)) -> Option<R> {
+        let is_idle = |held: &mut Held<T>| held.items.is_empty() && !held.is_over;
+        let held = self.has_changed.wait_while(self.held(), is_idle);
+        let mut held = held.unwrap_or_else(PoisonError::into_inner);
+        if held.items.is_empty() {
+            held.is_done = true;
+            drop(held);
+            self.has_changed.notify_all();
+            return None;
+        }
+        let (next, many) = takes(&mut held.items);
+        held.at_work = Some((Instant::now(), many));
+        Some(next)
+    }
+
+    /// Waits so long, or until this holds.
+    fn waits(&self, long: Duration, until: impl Fn(&Held<T>) -> bool) -> MutexGuard<'_, Held<T>> {
+        let goes_on = |held: &mut Held<T>| !until(held);
         let held = self
-            .is_there_more
+            .has_changed
             .wait_timeout_while(self.held(), long, goes_on);
-        drop(held);
+        held.unwrap_or_else(PoisonError::into_inner).0
+    }
+
+    /// More may come than was said, unless the thread has ended.
+    fn goes_on(&self) -> bool {
+        self.change(|held| {
+            held.is_over &= held.is_done;
+            !held.is_done
+        })
+    }
+
+    /// Nothing comes any more. What cannot be done is tried again and again, or for the last time.
+    fn ends(&self, is_last: bool) {
+        self.change(|held| {
+            held.is_over = true;
+            held.is_last |= is_last;
+        });
     }
 }
 
@@ -90,133 +149,167 @@ enum Step {
 #[derive(Debug)]
 pub(super) struct Lines {
     todo: Arc<Todo<Step>>,
-    /// That the host can write, or why it cannot: once in the beginning, and whenever that is no longer as before.
-    states: Receiver<Result<(), String>>,
-    /// How many lines are left at the end that could not be written.
-    ended: Receiver<usize>,
+    file: Arc<Mutex<Health>>,
+}
+
+/// How it is with the file of a log.
+#[derive(Debug, Default)]
+struct Health {
+    /// What came of the last attempt to write, or why there was nothing to write into.
+    last: Option<Result<(), String>>,
+    /// How many lines are lost as more waited than are held.
+    lost: usize,
+}
+
+impl Health {
+    fn of(of: &Mutex<Health>) -> MutexGuard<'_, Health> {
+        of.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl Lines {
-    pub(super) fn into(path: PathBuf, log: Log, head: String) -> Lines {
-        let todo = Todo::new();
-        let (tells, states) = channel();
-        let (ends, ended) = channel();
-        let of = Arc::clone(&todo);
-        std::thread::spawn(move || {
-            let left = writes_lines(&path, &of, &tells);
-            let _ = ends.send(left);
-        });
+    pub(super) fn into(place: Place, log: Log, head: String) -> Lines {
         let lines = Lines {
-            todo,
-            states,
-            ended,
+            todo: Todo::new(),
+            file: Arc::default(),
         };
         lines.goes_on_as(log, head);
+        let (todo, file) = (Arc::clone(&lines.todo), Arc::clone(&lines.file));
+        std::thread::spawn(move || writes_lines(&place, &todo, &file));
         lines
     }
 
-    /// The lines to come are those of this log.
-    pub(super) fn goes_on_as(&self, log: Log, head: String) {
-        self.todo
-            .change(|held| held.items.push_back(Step::Begins(log, head)));
+    /// The lines to come are those of this log, unless all is written and nothing was to come any more.
+    pub(super) fn goes_on_as(&self, log: Log, head: String) -> bool {
+        self.todo.adds(Step::Begins(log, head))
     }
 
     /// This was sent at this time.
     pub(super) fn takes(&self, at: SystemTime, message: Value) {
-        self.todo.change(|held| {
+        let cannot_write = matches!(Health::of(&self.file).last, Some(Err(_)));
+        let lost = self.todo.change(|held| {
             held.items.push_back(Step::Line(at, message));
-            keeps_the_last(&mut held.items);
+            // Twice as many, so that it does not count them all at each line.
+            let are_many = held.items.len() >= 2 * LINES;
+            match are_many && (cannot_write || held.hangs()) {
+                true => keeps_the_last(&mut held.items),
+                false => 0,
+            }
         });
+        Health::of(&self.file).lost += lost;
     }
 
-    /// How it is with the file, if that has changed.
+    /// That the host can write, or why it cannot; none before it has tried.
     pub(super) fn state(&self) -> Option<Result<(), String>> {
-        self.states.try_iter().last()
-    }
-
-    /// No line comes any more.
-    pub(super) fn ends(&self) {
-        self.todo.change(|held| held.is_over = true);
-    }
-
-    /// How many lines could not be written, once all are, or as far as anyone knows after this time; none where all
-    /// stand in the file.
-    pub(super) fn left(&self, within: Duration) -> Option<usize> {
-        let left = self.ended.recv_timeout(within);
-        let left = left.unwrap_or_else(|_| lines_in(&self.todo.held().items));
-        (left > 0).then_some(left)
-    }
-}
-
-fn lines_in(steps: &VecDeque<Step>) -> usize {
-    let is_a_line = |step: &&Step| matches!(step, Step::Line(..));
-    steps.iter().filter(is_a_line).count()
-}
-
-/// Of more lines than are held the oldest go (FILE-86).
-fn keeps_the_last(steps: &mut VecDeque<Step>) {
-    // As many steps are no lines only after as many swaps.
-    if steps.len() <= LINES {
-        return;
-    }
-    while lines_in(steps) > LINES {
-        let oldest = steps.iter().position(|step| matches!(step, Step::Line(..)));
-        steps.remove(oldest.expect("there are some"));
-    }
-}
-
-/// Writes what there is to do until nothing comes any more, and gives how many lines it could not write.
-fn writes_lines(path: &Path, todo: &Todo<Step>, tells: &Sender<Result<(), String>>) -> usize {
-    let mut writing: Option<Writing<'_>> = None;
-    let mut could_write = None;
-    let mut zone = Zone::of_the_computer();
-    loop {
-        let (steps, is_over) = {
-            let mut held = todo.waits();
-            // What belongs to another head is for later.
-            let begins = |step: &Step| matches!(step, Step::Begins(..));
-            let end = held.items.iter().skip(1).position(begins);
-            let end = end.map_or(held.items.len(), |end| end + 1);
-            let steps: Vec<Step> = held.items.drain(..end).collect();
-            (steps, held.is_over && held.items.is_empty())
-        };
-        if let Some(Step::Begins(log, head)) = steps.first() {
-            writing = Some(Writing::of(path, *log, head, writing.is_none()));
-            could_write = None;
+        match self.todo.held().hangs() {
+            true => Some(Err("the disk does not answer".to_string())),
+            false => Health::of(&self.file).last.clone(),
         }
-        // It begins with one, and nothing is left where nothing comes any more.
-        let Some(writing) = writing.as_mut().filter(|_| !steps.is_empty()) else {
-            return 0;
-        };
+    }
+
+    /// How many lines were lost since the last time as more waited than are held.
+    pub(super) fn lost(&self) -> usize {
+        std::mem::take(&mut Health::of(&self.file).lost)
+    }
+
+    /// No line comes any more. Those that still wait are written as soon as the host can, or it tries that only once
+    /// more, where the run is over.
+    pub(super) fn ends(&self, is_last: bool) {
+        self.todo.ends(is_last);
+    }
+
+    /// Whether nothing comes any more and all lines are written.
+    pub(super) fn is_done(&self) -> bool {
+        self.todo.held().is_done
+    }
+
+    /// How many lines do not stand in the file, once nothing more is written into it, or as far as anyone knows after
+    /// this time.
+    pub(super) fn left(&self, within: Duration) -> usize {
+        let mut held = self.todo.waits(within, |held| held.is_done);
+        let lost = keeps_the_last(&mut held.items);
+        let at_work = held.at_work.map_or(0, |(_, many)| many);
+        self.lost() + lost + at_work + lines_in(&held.items)
+    }
+}
+
+impl Drop for Lines {
+    fn drop(&mut self) {
+        self.todo.ends(true);
+    }
+}
+
+fn lines_in<'s>(steps: impl IntoIterator<Item = &'s Step>) -> usize {
+    let is_a_line = |step: &&Step| matches!(step, Step::Line(..));
+    steps.into_iter().filter(is_a_line).count()
+}
+
+/// Of more lines than are held the oldest go (FILE-86); gives how many that are.
+fn keeps_the_last(steps: &mut VecDeque<Step>) -> usize {
+    let lost = lines_in(&*steps).saturating_sub(LINES);
+    let mut left = lost;
+    steps.retain(|step| {
+        let goes = left > 0 && matches!(step, Step::Line(..));
+        left -= usize::from(goes);
+        !goes
+    });
+    lost
+}
+
+/// Writes what there is to do until nothing comes any more.
+fn writes_lines(place: &Place, todo: &Todo<Step>, file: &Mutex<Health>) {
+    let mut writing: Option<Writing<'_>> = None;
+    let mut zone = Zone::of_the_computer();
+    let mut can_write = true;
+    while let Some((steps, lost)) = todo.next(|items| {
+        let lost = if can_write { 0 } else { keeps_the_last(items) };
+        // What belongs to another head is for later.
+        let begins = |step: &Step| matches!(step, Step::Begins(..));
+        let end = items.iter().skip(1).position(begins);
+        let end = end.map_or(items.len(), |end| end + 1);
+        let steps: Vec<Step> = items.drain(..end).collect();
+        let lines = lines_in(&steps);
+        ((steps, lost), lines)
+    }) {
+        Health::of(file).lost += lost;
+        if let Some(Step::Begins(log, head)) = steps.first() {
+            writing = Some(Writing::of(place, *log, head, writing.is_none()));
+        }
+        let writing = writing.as_mut().expect("it begins with one");
         let log = writing.log;
         let lines = steps.iter().filter_map(|step| match step {
             Step::Line(at, message) => log.line(log.has_time.then(|| zone.text(*at)), message),
             Step::Begins(..) => None,
         });
         let result = writing.writes(&lines.collect::<String>());
-        let can_write = result.is_ok();
-        if could_write.replace(can_write) != Some(can_write) {
-            let _ = tells.send(result.map_err(|problem| problem.to_string()));
-        }
-        if !can_write {
-            let left = todo.change(|held| {
-                let is_line = |step: &Step| matches!(step, Step::Line(..));
-                let lines = steps.into_iter().filter(is_line);
-                lines.rev().for_each(|line| held.items.push_front(line));
-                keeps_the_last(&mut held.items);
-                lines_in(&held.items)
-            });
-            if is_over {
-                return left;
+        can_write = result.is_ok();
+        Health::of(file).last = Some(result.map_err(|problem| problem.to_string()));
+        let (is_over, lost) = todo.change(|held| {
+            held.at_work = None;
+            if can_write {
+                return (false, 0);
             }
+            let is_line = |step: &Step| matches!(step, Step::Line(..));
+            let lines = steps.into_iter().filter(is_line);
+            lines.rev().for_each(|line| held.items.push_front(line));
+            (held.is_last, keeps_the_last(&mut held.items))
+        });
+        Health::of(file).lost += lost;
+        if is_over {
+            todo.change(|held| held.is_done = true);
+            return;
         }
-        todo.rests(if can_write { GATHERS } else { AGAIN });
+        drop(match can_write {
+            true => todo.waits(GATHERS, |held| held.is_over),
+            false => todo.waits(AGAIN, |held| held.is_last),
+        });
     }
 }
 
 /// A file in which a log goes on.
 struct Writing<'p> {
-    path: &'p Path,
+    place: &'p Place,
+    path: PathBuf,
     log: Log,
     head: String,
     /// How long the file was when this host wrote into it last; none before.
@@ -227,9 +320,10 @@ struct Writing<'p> {
 }
 
 impl<'p> Writing<'p> {
-    fn of(path: &'p Path, log: Log, head: &str, makes_its_folder: bool) -> Writing<'p> {
+    fn of(place: &'p Place, log: Log, head: &str, makes_its_folder: bool) -> Writing<'p> {
         Writing {
-            path,
+            place,
+            path: place.whole(),
             log,
             head: head.to_string(),
             length: None,
@@ -253,7 +347,7 @@ impl<'p> Writing<'p> {
         let mut file = OpenOptions::new()
             .append(true)
             .create(true)
-            .open(self.path)?;
+            .open(&self.path)?;
         let before = file.metadata()?.len();
         let written = file
             .write_all(text.as_bytes())
@@ -270,7 +364,8 @@ impl<'p> Writing<'p> {
 
     /// What is to stand before the first line. A file of another table goes out of the way.
     fn begins(&mut self) -> io::Result<String> {
-        let there = match fs::read(self.path) {
+        self.place.is_no_other()?;
+        let there = match fs::read(&self.path) {
             Ok(bytes) => text_of(&bytes),
             Err(problem) if problem.kind() == ErrorKind::NotFound => {
                 if let Some(folder) = self.path.parent().filter(|_| self.makes_its_folder) {
@@ -285,7 +380,7 @@ impl<'p> Writing<'p> {
             Before::Lines { is_ended: false } => "\n".to_string(),
             Before::Nothing => self.head.clone(),
             Before::Another => {
-                fs::rename(self.path, free_name(self.path))?;
+                fs::rename(&self.path, free_name(&self.path))?;
                 self.head.clone()
             }
         })
@@ -308,7 +403,7 @@ fn free_name(path: &Path) -> PathBuf {
 
 /// A file that is written as a whole: where, and what.
 struct Whole {
-    path: PathBuf,
+    place: Place,
     /// What the program calls it.
     name: String,
     content: Content,
@@ -325,31 +420,27 @@ pub(super) enum Content {
 /// a program reads.
 pub(super) struct Files {
     todo: Arc<Todo<Whole>>,
+    /// How large what waits is.
+    load: Arc<AtomicUsize>,
     /// What became of each, by its name.
     written: Receiver<(String, Result<(), String>)>,
-    ended: Receiver<()>,
 }
 
 impl Files {
     pub(super) fn new() -> Files {
-        let todo = Todo::new();
+        let (todo, load) = (Todo::new(), Arc::default());
         let (tells, written) = channel();
-        let (ends, ended) = channel();
-        let of = Arc::clone(&todo);
-        std::thread::spawn(move || {
-            writes_files(&of, &tells);
-            let _ = ends.send(());
-        });
+        let (does, less) = (Arc::clone(&todo), Arc::clone(&load));
+        std::thread::spawn(move || writes_files(&does, &less, &tells));
         Files {
             todo,
+            load,
             written,
-            ended,
         }
     }
 
     /// Writes this into a file of this folder, or says at once why it does not (FILE-91, FILE-94).
-    pub(super) fn takes(&self, folder: &Path, name: &str, of: Content) -> Result<(), String> {
-        let plain = plain(name);
+    pub(super) fn takes(&self, folder: &Place, name: &str, of: Content) -> Result<(), String> {
         let last = name.rsplit(['/', '\\']).next();
         if leaves_the_project(name) {
             return Err("the name leads out of the folder".to_string());
@@ -362,18 +453,22 @@ impl Files {
         {
             return Err("the name of a picture ends with .png".to_string());
         }
-        let whole = Whole {
-            path: folder.join(plain),
+        let size = of.size();
+        let before = self.load.fetch_add(size, Ordering::Relaxed);
+        if before > 0 && before + size > WAITS {
+            self.load.fetch_sub(size, Ordering::Relaxed);
+            return Err("too much before it is not written yet".to_string());
+        }
+        let place = Place {
+            folder: folder.folder.clone(),
+            path: format!("{}/{}", folder.path, plain(name)),
+        };
+        self.todo.adds(Whole {
+            place,
             name: name.to_string(),
             content: of,
-        };
-        self.todo.change(|held| match held.items.len() < FILES {
-            true => {
-                held.items.push_back(whole);
-                Ok(())
-            }
-            false => Err("too many files before it are not written yet".to_string()),
-        })
+        });
+        Ok(())
     }
 
     /// What has become of the files since the last time.
@@ -381,31 +476,73 @@ impl Files {
         self.written.try_iter()
     }
 
-    pub(super) fn ends(&self) {
-        self.todo.change(|held| held.is_over = true);
+    /// More files may come than was said, unless all are written.
+    pub(super) fn goes_on(&self) -> bool {
+        self.todo.goes_on()
     }
 
-    /// Whether all files are written, once they are or after this time.
-    pub(super) fn are_written(&self, within: Duration) -> bool {
-        self.ended.recv_timeout(within).is_ok()
+    /// Whether nothing comes any more and all files are written, as far as they can be.
+    pub(super) fn is_done(&self) -> bool {
+        self.todo.held().is_done
+    }
+
+    /// No file comes any more; those that wait are written.
+    pub(super) fn ends(&self) {
+        self.todo.ends(false);
+    }
+
+    /// How many files are not written yet, once all are or after this time.
+    pub(super) fn left(&self, within: Duration) -> usize {
+        let held = self.todo.waits(within, |held| held.is_done);
+        held.items.len() + held.at_work.map_or(0, |(_, many)| many)
     }
 }
 
-fn writes_files(todo: &Todo<Whole>, tells: &Sender<(String, Result<(), String>)>) {
-    loop {
-        let Some(whole) = todo.waits().items.pop_front() else {
-            return;
-        };
-        let result = whole.content.bytes().and_then(|bytes| {
-            let written = writes_whole(&whole.path, &bytes);
+impl Drop for Files {
+    fn drop(&mut self) {
+        self.todo.ends(true);
+    }
+}
+
+fn writes_files(
+    todo: &Todo<Whole>,
+    load: &AtomicUsize,
+    tells: &Sender<(String, Result<(), String>)>,
+) {
+    let next = |items: &mut VecDeque<Whole>| (items.pop_front().expect("there is one"), 1);
+    while let Some(Whole {
+        place,
+        name,
+        content,
+    }) = todo.next(next)
+    {
+        let size = content.size();
+        let result = content.bytes().and_then(|bytes| {
+            let written = writes_whole(&place, &bytes);
             written.map_err(|problem| problem.to_string())
         });
+        load.fetch_sub(size, Ordering::Relaxed);
         // Also where no one asks any more, all of them are written.
-        let _ = tells.send((whole.name, result));
+        let _ = tells.send((name, result));
+        todo.change(|held| held.at_work = None);
     }
 }
 
 impl Content {
+    /// About how much memory it needs.
+    fn size(&self) -> usize {
+        match self {
+            Content::Bytes(bytes) => bytes.len(),
+            Content::Value(Value::String(text)) => text.len(),
+            // Four numbers for each texel.
+            Content::Value(Value::Raster { size, .. }) => {
+                let sides = size.iter().map(|&side| side as usize);
+                sides.fold(16, usize::saturating_mul)
+            }
+            Content::Value(_) => 0,
+        }
+    }
+
     fn bytes(self) -> Result<Vec<u8>, String> {
         match self {
             Content::Bytes(bytes) => Ok(bytes),
@@ -417,7 +554,9 @@ impl Content {
 
 /// Puts a file with this in it in the place of the one that is there, which stays until the new one is all there
 /// (FILE-90).
-fn writes_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
+fn writes_whole(place: &Place, bytes: &[u8]) -> io::Result<()> {
+    place.is_no_other()?;
+    let path = &place.whole();
     if let Some(folder) = path.parent() {
         fs::create_dir_all(folder)?;
     }
@@ -436,27 +575,109 @@ fn writes_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    const LOG: Log = Log {
+        separator: ',',
+        has_time: false,
+    };
+
+    /// A new place for one test.
+    fn place(name: &str) -> Place {
+        let name = format!("fugator-{}-writes-{name}", std::process::id());
+        Place {
+            folder: std::env::temp_dir().join(name),
+            path: "log/p.csv".to_string(),
+        }
+    }
+
+    /// Sends so many numbers, one after the other.
+    fn sends(lines: &Lines, numbers: std::ops::Range<usize>) {
+        for k in numbers {
+            let fields = vec![("n".to_string(), Value::Int(k as i32))];
+            let name = "Zahl".to_string();
+            lines.takes(SystemTime::now(), Value::Record { name, fields });
+        }
+    }
+
+    /// The file with these numbers in it.
+    fn holds(numbers: std::ops::Range<usize>) -> String {
+        "n\n".to_string() + &numbers.map(|k| format!("{k}\n")).collect::<String>()
+    }
+
+    const LONG: Duration = Duration::from_secs(60);
+
+    /// FILE-83: where the host can write no line is lost, however many come at once.
+    #[test]
+    fn all_lines_are_written() {
+        let place = place("all");
+        let lines = Lines::into(place.clone(), LOG, "n\n".to_string());
+        sends(&lines, 0..5 * LINES);
+        lines.ends(true);
+        assert_eq!(lines.left(LONG), 0);
+        assert_eq!(lines.state(), Some(Ok(())));
+        assert!(fs::read_to_string(place.whole()).unwrap() == holds(0..5 * LINES));
+        fs::remove_dir_all(place.folder).unwrap();
+    }
+
+    /// FILE-86: while it cannot write, the host holds the last lines, also behind another head; those before them are
+    /// counted.
+    #[test]
+    fn the_last_lines_are_written_once_it_can() {
+        let place = place("last");
+        let in_the_way = place.whole();
+        fs::create_dir_all(&in_the_way).unwrap();
+        let lines = Lines::into(place.clone(), LOG, "m\n".to_string());
+        let begun = Instant::now();
+        while !matches!(lines.state(), Some(Err(_))) {
+            assert!(begun.elapsed() < LONG);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        sends(&lines, 0..LINES);
+        assert!(lines.goes_on_as(LOG, "n\n".to_string()));
+        sends(&lines, LINES..3 * LINES + 5);
+        lines.ends(false);
+        assert!(!lines.is_done());
+        fs::remove_dir(&in_the_way).unwrap();
+        assert_eq!(lines.left(LONG), 2 * LINES + 5);
+        let written = fs::read_to_string(&in_the_way).unwrap();
+        assert!(written == holds(2 * LINES + 5..3 * LINES + 5));
+        // The run was not over, but nothing was to come any more.
+        assert!(lines.is_done() && !lines.goes_on_as(LOG, "n\n".to_string()));
+        fs::remove_dir_all(place.folder).unwrap();
+    }
+
+    /// FILE-86: at the end of the run it is tried once more, and then the lines are counted that no file has.
+    #[test]
+    fn the_end_waits_for_no_disk() {
+        let place = place("end");
+        fs::create_dir_all(place.whole()).unwrap();
+        let lines = Lines::into(place.clone(), LOG, "n\n".to_string());
+        sends(&lines, 0..7);
+        lines.goes_on_as(LOG, "m\n".to_string());
+        sends(&lines, 7..9);
+        lines.ends(true);
+        assert_eq!(lines.left(LONG), 9);
+        assert!(lines.is_done());
+        fs::remove_dir_all(place.folder).unwrap();
+    }
+
     /// FILE-86: of more lines than are held the oldest go, whatever stands between them.
     #[test]
     fn the_last_lines_are_held() {
-        let log = Log {
-            separator: ',',
-            has_time: false,
-        };
         let line = |k: usize| match k % 1000 {
-            0 => Step::Begins(log, k.to_string()),
+            0 => Step::Begins(LOG, k.to_string()),
             _ => Step::Line(SystemTime::now(), Value::Int(k as i32)),
         };
         let mut steps: VecDeque<Step> = (0..LINES + 5000).map(line).collect();
         let heads = |steps: &VecDeque<Step>| steps.len() - lines_in(steps);
         let before = heads(&steps);
-        keeps_the_last(&mut steps);
+        let lines = lines_in(&steps);
+        assert_eq!(keeps_the_last(&mut steps), lines - LINES);
         assert_eq!((lines_in(&steps), heads(&steps)), (LINES, before));
         let last = LINES as i32 + 4999;
         assert!(matches!(steps.back(), Some(Step::Line(_, Value::Int(k))) if *k == last));
         steps.truncate(LINES);
         let held = steps.len();
-        keeps_the_last(&mut steps);
+        assert_eq!(keeps_the_last(&mut steps), 0);
         assert_eq!(steps.len(), held);
     }
 

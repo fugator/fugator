@@ -19,8 +19,11 @@ impl Zone {
     const HOLDS: Duration = Duration::from_secs(60);
 
     pub(crate) fn of_the_computer() -> Zone {
-        let file = file_of(std::env::var("TZ").ok().as_deref());
-        let rules = file.and_then(|path| Rules::read(&std::fs::read(path).ok()?));
+        let variable = std::env::var("TZ").ok();
+        let rules = match file_of(variable.as_deref()) {
+            Some(path) => std::fs::read(path).ok().and_then(|of| Rules::read(&of)),
+            None => variable.and_then(|rule| Rules::of_each_year(&rule)),
+        };
         Zone { rules, now: None }
     }
 
@@ -50,7 +53,7 @@ impl Zone {
 }
 
 /// The file with the rules of the zone: that of the computer, or one that the variable `TZ` names. None where the
-/// variable says UTC, or a system has no such files.
+/// variable says the rule itself or nothing, or a system has no such files.
 fn file_of(variable: Option<&str>) -> Option<PathBuf> {
     match variable.map(|name| name.strip_prefix(':').unwrap_or(name)) {
         None => Some(PathBuf::from("/etc/localtime")),
@@ -127,6 +130,16 @@ struct Rules {
 }
 
 impl Rules {
+    /// The rule that the variable `TZ` says itself, such as `CET-1CEST,M3.5.0,M10.5.0/3`.
+    fn of_each_year(rule: &str) -> Option<Rules> {
+        let then = Yearly::read(rule)?;
+        Some(Rules {
+            changes: Vec::new(),
+            first: then.standard,
+            then: Some(then),
+        })
+    }
+
     fn read(file: &[u8]) -> Option<Rules> {
         /// What a file begins with.
         const HEAD: usize = 44;
@@ -356,6 +369,9 @@ mod tests {
             [begins - 1, begins, ends - 1, ends].map(hours),
             [1, 2, 2, 1]
         );
+        // The variable `TZ` can say it.
+        let rules = Rules::of_each_year(berlin).unwrap();
+        assert_eq!([begins - 1, begins].map(|of| rules.ahead(of)), [3600, 7200]);
         // The day of the year without the leap day and with it, a name in brackets, minutes, and no summer.
         assert_eq!(ahead("<+0530>-5:30", 0), 19_800);
         let days = ["A0B,J60/0,J61/0", "A0B,59/0,60/0"];
