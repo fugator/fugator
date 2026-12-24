@@ -9,7 +9,7 @@ implementation: "`expect`, `misplaced` und `mismatch` in [[54-types]]"
 ---
 # TYPE-38 Sammlung statt Element, nur am Ausdruck selbst
 
-> `E-TYP-06` und `E-TYP-07` gibt es nur, wo der Ausdruck selbst eine Sammlung statt eines Elements ist oder umgekehrt; zwei Sammlungen, deren Elemente nicht passen, und eine Sammlung, wo eine Funktion hingehört, sind `E-TYP-09`.
+> `E-TYP-06` und `E-TYP-07` gibt es nur, wo der Ausdruck selbst eine Sammlung statt eines Elements ist oder umgekehrt; zwei Sammlungen, deren Elemente nicht passen, und eine Sammlung, wo eine Funktion hingehört, sind `E-TYP-09`, außer die Stelle hat einen eigenen Code.
 
 Satz K15 ([[ADR-0150]]), zu Issue #465 (Punkte 3 und 6). [[COLL-03]] und [[COLL-18]] geben die beiden Codes mit einem Vorschlag: `for-each` drumherum oder eine Liste daraus machen. Der Vorschlag hilft nur dem, der den Ausdruck selbst verwechselt hat. `[[1]]` ist an `append` eine Liste wie erwartet, nur eine von Listen:
 
@@ -27,6 +27,12 @@ Satz K15 ([[ADR-0150]]), zu Issue #465 (Punkte 3 und 6). [[COLL-03]] und [[COLL-
 
 ```fuga finding=E-TYP-09@1
 (if true [1] [[1]])
+```
+
+Einen eigenen Code hat etwa die Zelle eines `prev` ([[TYPE-24]]):
+
+```fuga finding=E-TYP-05@1
+(let [w [1]] (prev w [[1]]))
 ```
 
 Es kommt nicht darauf an, wann der Prüfer den Typ der Elemente erfährt:

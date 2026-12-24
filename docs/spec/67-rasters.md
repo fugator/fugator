@@ -79,6 +79,7 @@ def delegate_fn(node, facts):
 
 SIZES = {'Texture': Con('Größe einer Textur'), 'Volume': Con('Größe eines Volumens')}          # the types of a size and of p,
 PLACES = {'Texture': Con('Stelle einer Textur'), 'Volume': Con('Stelle eines Volumens')}       # by the raster (RASTER-82, RASTER-86)
+UNWRITTEN += [*SIZES.values(), *PLACES.values()]
 
 
 def raster_typer(*heads):

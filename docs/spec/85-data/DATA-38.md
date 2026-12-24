@@ -64,7 +64,7 @@ def compared_on_the_gpu(facts):
 
     def holds(typ):
         typ = resolved(typ)
-        return holds(typ.args[-1]) if getattr(typ, 'name', '') in ('List', 'Map') else with_collection(typ, t)
+        return with_collection(typ.args[-1] if getattr(typ, 'name', '') in ('List', 'Map') else typ, t)
     asked = [lines for interface, _, lines in asked_there(holds, facts) if interface == 'Eq']
     for line in sorted(set().union(*asked)):
         yield Finding('E-GPU-03', line, 'in den Werten, die hier verglichen werden, steckt eine Liste oder eine Map; vor dem Körper vergleichen')

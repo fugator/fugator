@@ -38,7 +38,15 @@ Der Ausgang hat dann den Typ `(GpuValue Float)` ([[PORT-34]]), und eine Zahl der
     (send 1.0 -> p)))
 ```
 
-Den Fehler bekommt, wer den Wert auf der CPU braucht ([[GPU-82]]), etwa ein Gerät, das eine `Float` nimmt. Mit `readback` ist es eine, einen Tick später:
+Den Fehler bekommt, wer den Wert auf der CPU braucht ([[GPU-82]]), etwa eine Island, deren Eingang eine `Float` nennt ([[PORT-42]]):
+
+```fuga finding=E-TYP-09@1
+(defisland i :tick 60 :in [(x Float :from main :init 0.0)] :out [(n Float :init 0.0)]
+  (send x -> n))
+(send (mean (generate (vox 2 1 1) (fn [p] 1.0)) :else 0.0) -> x)
+```
+
+Oder ein Gerät, das eine `Float` nimmt. Mit `readback` ist es eine, einen Tick später:
 
 ```fuga finding=E-TYP-09@3
 (MidiOut synth :device "Synth")

@@ -74,6 +74,14 @@ Auch in einem Record, einem Paar oder hinter `Some` ist es eine Zeit:
     (let [s (prev s (Some now))] p)))
 ```
 
+Die Zelle, die ein `prev` liest, gehört zu seinem Namen. Ist der außerhalb gebunden, hält der Körper nichts; er liest einen Wert, der für jedes Teilchen derselbe ist:
+
+```fuga clean value=gpu<0.01666666753590107|0.01666666753590107>
+(let [n  tick-dt
+      ps (pool Float :capacity 2 :init (fn [i] 0.5))]
+  (for-each [p ps] (seconds (prev n tick-dt))))
+```
+
 Steht die Zelle in einem Operator, den der Körper aufruft, steht der Fehler am Aufruf, wie jeder in einem GPU-Körper ([[GPU-24]]):
 
 ```fuga finding=E-TYP-09@4
@@ -87,24 +95,24 @@ Steht die Zelle in einem Operator, den der Körper aufruft, steht der Fehler am 
 
 ```python
 def held_there(facts):
-    """What a cell holds, as (the node with its type, how it reads): the start of a prev, the body of an every-when, and
-    what an operator of this chapter compares with the next tick."""
-    starts = [(p.start, p.head) for p in facts.notes.get('prevs', []) if p.start is not None]
-    bodies = [(w, 'every-when') for w in facts.notes.get('every-whens', [])]
-    calls = [(node.items[1], node.items[0].text) for node, what in facts.notes.get('state-calls', []) if len(node.items) > 1]
+    """What a cell holds, as (the node with its type, how it reads, the place whose state it is): the start of a prev, whose
+    cell is that of the name it reads, the body of an every-when, and what an operator of this chapter compares with the next tick."""
+    starts = [(p.start, p.head, p.target.binding.place if p.target and p.target.binding else p.place) for p in facts.notes.get('prevs', []) if p.start is not None]
+    bodies = [(w, 'every-when', w.path) for w in facts.notes.get('every-whens', [])]
+    calls = [(node.items[1], node.items[0].text, node.path) for node, what in facts.notes.get('state-calls', []) if len(node.items) > 1]
     return starts + bodies + calls
 
 
 @rule('STATE-40')
 def timed_on_the_gpu(facts):
     t, lines = typing(facts), {}
-    found = [(node, node.items[0].text) for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED]
-    for node, head in held_there(facts):
+    found = [(node, node.items[0].text, node.path) for node, what in facts.notes.get('state-calls', []) if node.items[0].text in TIMED]
+    for node, head, place in held_there(facts):
         typ = final_type(node, t)
         if any(typ == time or carries(typ, time, t) for time in (DURATION, SHOW_TIME)):
-            found.append((node, head))
-    for node, head in found:
-        for line in reported(node, gpu_bodies(facts)):
+            found.append((node, head, place))
+    for node, head, place in found:
+        for line in reported(node, [body for body in gpu_bodies(facts) if lies_in(place, body[0])]):
             lines.setdefault(line, f'{head} hält eine Zeit in einem GPU-Körper; dort zählt ein Float mit (seconds tick-dt)')
     for line, text in sorted(lines.items()):
         if ('E-TYP-09', line) not in t.found:

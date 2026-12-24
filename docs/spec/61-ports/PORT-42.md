@@ -206,7 +206,8 @@ def type_of_source(source, e, t):
 
     def names(typ):
         named = port_type(e, t)
-        fit = unify(typ, named, t.trail)
+        met = t.trail.met
+        fit = unify(typ, named, t.trail) and t.trail.met is met       # a T and a (GpuValue T) are two types here (GPU-79)
         if not fit:
             t.report('E-TYP-09', e.node.line, f'der Typ des Eingangs {e.name.text}: erwartet {show_type(typ)}, ist {show_type(named)}')
         return fit

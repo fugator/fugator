@@ -346,6 +346,7 @@ def enum_equality(whole, node, t):
 
 
 NAMED.append(lambda name, t: name in defined_in(t.facts).records or name in defined_in(t.facts).enums)
+OWN_TYPES.append(lambda t: [*defined_in(t.facts).records, *defined_in(t.facts).enums])
 DECLARE.append(declare_types)
 DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
@@ -449,7 +450,7 @@ def type_with(node, t):
 
     def check():
         whole = t.one_texel(got, args[0], 'with')
-        if whole == ANY:
+        if whole in (ANY, NEW):
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return got

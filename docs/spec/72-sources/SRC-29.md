@@ -139,11 +139,22 @@ Liest niemand das Control, hat es keinen Typ, und jeder Wert darf dort stehen:
 
 ## Modell
 
-Ein Leser ohne `:init` ist hier `E-PORT-02` ([[PORT-30]]), und dass dann nichts den Typ festlegt, ist kein zweiter Befund:
+Ein Leser ohne `:init` ist hier `E-PORT-02` ([[PORT-30]], [[PORT-07]]), und dass dann nichts den Typ festlegt, ist kein zweiter Befund ([[TYPE-36]]):
 
 ```fuga finding=E-PORT-02@2
 (Control c)
 (+ (control c) 0.5)
+```
+
+```fuga finding=E-PORT-02@2
+(Control c)
+(let [a (control c)]
+  (pair a a))
+```
+
+```fuga finding=E-PORT-02@2
+(Control c)
+(pair 1 (port show c))
 ```
 
 Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht ([[PORT-17]]), auch wo nur ein Leser das sagt:
@@ -163,6 +174,17 @@ def function_at_control(t):
 
 
 AT_LAST.append(function_at_control)
+
+
+def no_second_finding(t):
+    """Where a reader begins with nothing, what hangs on the type of the Control has no finding of its own (TYPE-36)."""
+    names, declared = {name for name, line in unstarted_controls(t.facts)}, [entry.node.path for entry, line, reads in unstarted(t.facts)]
+    for node in t.facts.notes.get('controls', []):
+        if option(read_parts(node, 1)[1], ':default') is None and (node.items[1].text in names or node.path in declared):
+            t.at_end.append(lambda typ=declared_type(node, t): t.give_up(typ))
+
+
+DEFINE.append(no_second_finding)
 
 
 @functools.lru_cache(maxsize=32)

@@ -50,7 +50,14 @@ Auch in einem Fall, in einem Paar und über ein `:where`, das `Eq` verlangt:
   (generate (rel 1.0) (fn [p] (if (gleich a b) 1.0 0.0))))
 ```
 
-Eine Liste selbst, deren Länge der Text zeigt, vergleicht der Körper ([[COLL-66]]), ebenso einen Record ohne Liste:
+Auch eine Liste, in der Listen stehen:
+
+```fuga finding=E-GPU-03@2 size=2x1
+(let [xs [[1]]]
+  (generate (rel 1.0) (fn [p] (if (= xs xs) 1.0 0.0))))
+```
+
+In einer Liste von Zahlen steckt keine. Zeigt der Text ihre Länge, vergleicht der Körper sie ([[COLL-66]]), ebenso einen Record ohne Liste:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
 (let [xs [0.5 0.25] ys [0.5 0.25]]

@@ -10,7 +10,7 @@ implementation: "folgt aus `expect` in [[54-types]]: `(Events T)` und `(List T)`
 ---
 # COLL-76 Sonst sind Events keine Liste
 
-> Wo sonst eine Liste oder ein Pool erwartet wird, sind Events `E-TYP-09`, und ebenso eine Liste oder ein Pool, wo Events erwartet werden.
+> Wo sonst eine Liste oder ein Pool erwartet wird, sind Events `E-TYP-09`, und ebenso eine Liste oder ein Pool, wo Events erwartet werden, außer die Stelle hat einen eigenen Code.
 
 Satz N9 ([[ADR-0150]]), Karte 1: „Dein eigener Operator für Listen nicht, der nennt in seiner Signatur Events.“
 
@@ -26,7 +26,15 @@ Satz N9 ([[ADR-0150]]), Karte 1: „Dein eigener Operator für Listen nicht, der
 (laut (port a e))
 ```
 
-Eine Liste nimmt er dann nicht mehr:
+Einen eigenen Code hat die Zelle eines `prev` ([[TYPE-24]]):
+
+```fuga finding=E-TYP-05@3
+(defisland a :tick 60 :out [(e (Events Int))] (send 5 -> e))
+(let [xs [1]]
+  (prev xs (port a e)))
+```
+
+Eine Liste nimmt der Operator dann nicht mehr:
 
 ```fuga finding=E-TYP-09@2
 (defop laut [(xs (Events Float))] -> Float (max-of xs :else 0.0))
