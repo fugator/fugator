@@ -14,15 +14,17 @@ implementation: "`state_over_the_events` in [[61-ports]]; nativen Zustand kennt 
 
 Der Wortlaut steht so in [[ADR-0080]] (Karte 6) und sagt als ganzer Satz, was hier vorher stand: „Ebenso jeder andere Zustand: `every-when`, ein `for-each` mit Zustand, `(entered?)` in einem eigenen Zweig, nativer Zustand.“, aus [[ADR-0052]]. Wo die Erläuterung von Quelle oder Wortlaut spricht, meint sie diesen alten Wortlaut.
 
-Der zweite Satz von Z5 ([[ADR-0052]]). Was Zustand hat, sagt ADR-0042 Z1. Das Modell hält am Port an, denn `stift` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Der zweite Satz von Z5 ([[ADR-0052]]). Was Zustand hat, sagt ADR-0042 Z1. Ohne `:key` warnt der Prüfer dazu mit `W-ZUSTAND-02` ([[COLL-57]]):
 
-```fuga clean open=sources
+```fuga finding=W-ZUSTAND-02@3,E-ZUSTAND-01@4
+(OscIn midi :port 9000 :out [(noten (Events Int))])
 (let [noten (port midi noten)]
   (for-each [n noten]
     (if (< 0 n) (entered?) false)))
 ```
 
-```fuga clean open=sources
+```fuga finding=E-ZUSTAND-01@3,W-ZUSTAND-02@3
+(Pen stift)
 (let [pen (port stift pen)]
   (for-each [e pen] (every-when true 1)))
 ```

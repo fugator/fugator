@@ -11,20 +11,20 @@ decisions:
 
 > Erreicht ein Aufruf im Körper eines `every-when` ein `output`, auch über weitere Aufrufe, steht der Hinweis am Aufruf und nennt den Weg.
 
-Der Satz N14 aus [[ADR-0071]]; er beantwortet [[NR-67]] mit Antwort 2 (Karte 7). Der Hinweis ist der aus [[EFFECT-11]], `W-HINWEIS-10`. Was ein `output` ausgibt, kennt das Modell nicht, und dort hält es an (Kasten `outputs` in [[62-effects]]). Hier steht der Hinweis in Zeile 4, am Aufruf von `zeige`:
+Der Satz N14 aus [[ADR-0071]]; er beantwortet [[NR-67]] mit Antwort 2 (Karte 7). Der Hinweis ist der aus [[EFFECT-11]], `W-HINWEIS-10`. Hier steht der Hinweis in Zeile 4, am Aufruf von `zeige`:
 
-```fuga finding=W-HINWEIS-10@4 open=outputs
+```fuga finding=W-HINWEIS-10@4 value=() effects=2x1[1.0;1.0]->main size=2x1
 (defop zeige [] -> Unit
-  (output main 1))
+  (output main (generate (rel 1.0) (fn [p] 1.0))))
 (every-when true
   (zeige))
 ```
 
 Über einen weiteren Operator steht er ebenso am Aufruf im Körper, hier in Zeile 6, und nennt `weiter` und `zeige`:
 
-```fuga finding=W-HINWEIS-10@6 open=outputs
+```fuga finding=W-HINWEIS-10@6 value=() effects=2x1[1.0;1.0]->main size=2x1
 (defop zeige [] -> Unit
-  (output main 1))
+  (output main (generate (rel 1.0) (fn [p] 1.0))))
 (defop weiter [] -> Unit
   (zeige))
 (every-when true
@@ -33,9 +33,9 @@ Der Satz N14 aus [[ADR-0071]]; er beantwortet [[NR-67]] mit Antwort 2 (Karte 7).
 
 Ruft nur die oberste Ebene den Operator auf, gibt es keinen Hinweis:
 
-```fuga clean open=outputs
+```fuga clean value=() effects=2x1[1.0;1.0]->main size=2x1
 (defop zeige [] -> Unit
-  (output main 1))
+  (output main (generate (rel 1.0) (fn [p] 1.0))))
 (zeige)
 ```
 

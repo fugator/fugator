@@ -5,7 +5,7 @@ title: "merge führt Events jeder Herkunft zusammen"
 status: decided
 decisions:
   - "[[ADR-0052]]"
-implementation: "`eval_merge` in [[73-library]], über die Position jedes Werts in der Tick-Ordnung, die `read_port` ([[PORT-04]]) und `result_of` ([[EACH-03]]) mitgeben; von einem Gerät hält das Modell an der Quelle an (Kasten `sources` in [[61-ports]])"
+implementation: "`eval_merge` in [[73-library]], über die Position jedes Werts in der Tick-Ordnung, die `read_port` ([[PORT-04]]) und `result_of` ([[EACH-03]]) mitgeben"
 ---
 # EACH-33 `merge` führt Events jeder Herkunft zusammen
 
@@ -61,11 +61,13 @@ Von welchem Typ die Events sind, die ein Leser von `main` liest, sagt dem Prüfe
 (merge)
 ```
 
-Von einem Gerät hält das Modell an der Quelle an, denn `stift` ist keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Ebenso Events eines Geräts:
 
-```fuga clean open=sources
-(let [pen (port stift pen)]
-  (merge (for-each [e pen] 1) (for-each [e pen] 2)))
+```fuga clean value=[],[1|2]
+(OscIn stift :port 9000 :out [(punkte (Events Int))])
+(let [es (port stift punkte)]
+  (merge (for-each [e es] 1) (for-each [e es] 2)))
+;; @ 1 stift punkte 5
 ```
 
 Den Code trägt [[73-library]], denn der Prüfer der Typen steht erst in [[54-types]].

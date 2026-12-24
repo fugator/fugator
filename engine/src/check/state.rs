@@ -5,7 +5,6 @@
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
-use crate::port::Read;
 use crate::scope::{Role, Target};
 
 impl Checker<'_, '_> {
@@ -170,6 +169,6 @@ impl Checker<'_, '_> {
     /// types are known.
     fn reads_events(&self) -> bool {
         let reads = &self.scoped.outside.reads;
-        reads.iter().any(Read::is_of_events)
+        reads.iter().any(|read| read.seen)
     }
 }

@@ -1,8 +1,8 @@
 ;; Infotafel: Uhrzeit, naechster Termin aus einer Datei, Text auf dem Schirm.
 (use core text net)
 (Font schrift :file "assets/Inter.ttf")
-(File termine :file "termine.json" :type (List Termin) :watch true)
-(defrecord Termin (um String) (was String))
-(let [uhr  (wall-clock)
-      text (str (format-time uhr "HH:mm") "  " (match (first termine) ((Some t) t.was) ((None) "heute nichts mehr")))]
+(defrecord Termin (um TimeOfDay) (was String))
+(File termine :file "termine.json" :type (List Termin) :else (list Termin) :watch true)
+(let [naechster (first (filter (file termine) (fn [t] (> t.um wall-clock.time))))
+      text (str (format-time wall-clock "HH:mm") "  " (match naechster ((Some t) t.was) ((None) "heute nichts mehr")))]
   (output main (draw-text (layout text :font schrift :size 0.1 :width 0.8) :at (vec2 0.0 0.0))))

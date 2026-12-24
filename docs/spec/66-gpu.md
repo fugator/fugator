@@ -187,6 +187,30 @@ def reported(node, bodies):
     return sorted({node.line if line is None else line for place, line in bodies if lies_in(node.path, place)})
 
 
+def carries(typ, wanted, t, met=()):
+    """Does a value of this type carry one of the wanted type: in a field, in a payload, in a list or behind Some? A
+    function carries none of what it takes and gives."""
+    typ = resolved(typ)
+    if not isinstance(typ, Con) or typ.name == 'Fn' or typ in met:
+        return False
+    parts = [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)
+    return any(resolved(part) == wanted or carries(part, wanted, t, (*met, typ)) for part in parts)
+
+
+def met_on_the_gpu(wanted, facts):
+    """The lines at which a GPU body has a value of the wanted type: as the value of an expression, or inside what it
+    compares, orders or hashes, which reads every field (IFACE-07; an instance of Lerp says itself what it reads). That
+    finding stands where the comparison begins (FIND-07)."""
+    t = typing(facts)
+
+    def stands(node):
+        return final_type(node, t) == wanted
+    nodes = [node for node in (node_at(facts, path) for path in t.types) if stands(node)]
+    nodes += [node for interface, whole, node in facts.notes.get('has', []) if interface != 'Lerp'
+              if carries(whole, wanted, t) or resolved(whole) == wanted and not any(stands(a) for a in getattr(node, 'items', ()))]
+    return sorted({line for node in nodes for line in reported(node, gpu_bodies(facts))})
+
+
 def on_top(node, facts):
     """Does what stands at this node compute on the top level, outside every GPU body (GPU-07)? In the body of a
     function each place it runs from says it (GPU-80)."""

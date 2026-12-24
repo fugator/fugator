@@ -5,7 +5,7 @@ title: "Stellen am umgeschriebenen Baum"
 status: decided
 decisions:
   - "[[ADR-0070]]"
-implementation: "`rewritten_every` in [[44-every-when]]: der Körper steht an seinen Stellen im Text, die Bedingung `(pulse-every n)` an der Stelle von `n`; `xfade` rechnet jeden Zweig an der Stelle des Zweigs ([[63-transitions]]). Für `|>`, `when` und `derive` baut das Modell keinen umgeschriebenen Baum; was sie einsetzen, sagt [[REWRITE-01]]"
+implementation: "`rewritten_every` in [[44-every-when]]: der Körper steht an seinen Stellen im Text, die Bedingung `(pulse-every n)` an der Stelle von `n`; `xfade` rechnet jeden Zweig an der Stelle des Zweigs ([[63-transitions]]); `hold-when` und `(prev x start :reset c)` schreibt der Leser aus, bevor er die Stellen vergibt (`written_out` in [[70-modules]]). Für `|>`, `when` und `derive` baut das Modell keinen umgeschriebenen Baum; was sie einsetzen, sagt [[REWRITE-01]]"
 ---
 # REWRITE-02 Stellen am umgeschriebenen Baum
 

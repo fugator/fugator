@@ -77,6 +77,7 @@ use std::rc::Rc;
 use crate::calls;
 use crate::check::NON_FINITE;
 use crate::collection::{Operation, PoolKind};
+use crate::column::Names;
 use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
@@ -705,14 +706,16 @@ impl Scoped {
     }
 
     /// Takes over the names of the types that the programs before it define alike, so that a value of
-    /// one is a value of the other.
-    pub(crate) fn name_as<'s>(&mut self, before: impl IntoIterator<Item = &'s Scoped> + Clone) {
+    /// one is a value of the other, and adds those that none of them has.
+    pub(crate) fn name_as(&mut self, before: &mut Vec<Rc<Names>>) {
+        let mut own = Vec::new();
         for of in &mut self.types {
-            let mut before = before.clone().into_iter().flat_map(|of| &of.types);
-            if let Some(before) = before.find(|before| before.names == of.names) {
-                of.names = Rc::clone(&before.names);
+            match before.iter().find(|&names| *names == of.names) {
+                Some(names) => of.names = Rc::clone(names),
+                None => own.push(Rc::clone(&of.names)),
             }
         }
+        before.append(&mut own);
     }
 
     /// The expressions of `main`: the forms on the top level that are no definition (TICK-03) and
@@ -729,16 +732,21 @@ impl Scoped {
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
     /// missing in it.
     pub(crate) fn is_incomplete(&self, tree: &Tree<'_>, node: usize) -> bool {
-        (node..self.ends[node]).any(|k| match self.roles[k] {
-            Role::Apart(_) => tree.leaf(k).is_none(),
+        (node..self.ends[node]).any(|k| self.is_like_a_hole(tree, k))
+    }
+
+    /// Whether the node itself is like one.
+    pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Apart(_) => tree.leaf(node).is_none(),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
                 delay: None,
                 ..
             } => true,
-            _ => self.holes.contains(&k),
-        })
+            _ => self.holes.contains(&node),
+        }
     }
 
     /// Whether the node stands under `:init` in the head of an island.
@@ -945,7 +953,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
-            let Role::Defop(defop) = self.out.roles[tree.tops()[top]] else {
+            let Role::Defop(defop) = self.out.roles[top] else {
                 unreachable!("only a sign that is read has calls")
             };
             return self.call(node, defop, children, context, false);

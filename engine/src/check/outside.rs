@@ -7,6 +7,7 @@ use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::effect::Goal;
+use crate::part::FAULT;
 use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
@@ -136,7 +137,7 @@ impl Checker<'_, '_> {
             .known
             .and_then(|known| known.outputs[read.output?].as_ref());
         let value = known.map_or(ANY, |known| self.declared(known));
-        match read.is_of_events() {
+        match read.seen {
             true => self.events_of(value),
             false => value,
         }
@@ -222,6 +223,15 @@ impl Checker<'_, '_> {
             _ => {}
         }
         UNIT
+    }
+
+    /// A function type stands at no port (FN-27). At an output of `main` the model lets it by, and sends the
+    /// function ([`FAULT`]).
+    pub(super) fn no_function_is_sent(&mut self) {
+        let sent: Vec<Type> = self.sent.values().copied().collect();
+        if sent.into_iter().any(|of| self.types.has_function(of)) {
+            self.leave_open(FAULT);
+        }
     }
 
     /// `(Save x value)` is a `Unit` (STORE-15), and its value has the type of the `Stored`.

@@ -7,14 +7,14 @@
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
-use std::sync::mpsc::{Receiver, channel, sync_channel};
-use std::time::Duration;
+use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
+use std::time::{Duration, Instant};
 
 use crate::command::{
-    Answer, Keep, Opens, Performance, Placed, Rehearsal, Shown, Told, computes, in_short, perform,
-    rehearse,
+    Answer, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Rehearsal, Shown, Told,
+    computes, in_short, perform, rehearse,
 };
-use crate::files::{Record, Root, gathered, told};
+use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::picture::Picture;
@@ -25,12 +25,13 @@ use crate::{Size, Value};
 const USAGE: &str = "\
 usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
-                    [--record FILE]
+                    [--record FILE] [--confirm]
        fugator mcp [FOLDER]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
-                     line each: a Control with its value, as in speed 1.5, or a trigger
+                     line each: a Control with its value, as in speed 1.5, or a trigger; when
+                     one of its files is saved, it goes on as the new program, with what it holds
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
   PROGRAM            a file, or - for standard input, which only run can read
@@ -39,7 +40,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --size WxH         how large the picture of the program is, as in 640x360
   --pictures FOLDER  writes the picture of each tick there, as 000001.png and so on
   --json             answers with data instead of lines of text; play with one line for each event
-  --record FILE      writes the program and what came in to a new file, which run computes again";
+  --record FILE      writes the program and what came in to a new file, which run computes again
+  --confirm          lets go what a new program has no place for; without it such a program waits
+                     until the line ;; confirm comes in";
 
 /// How long a call over MCP may take: a rehearsal begins no further tick after two thirds of it.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -148,13 +151,14 @@ struct Call {
     pictures: Option<PathBuf>,
     json: bool,
     record: Option<PathBuf>,
+    confirm: bool,
 }
 
 impl Call {
     /// Reads the arguments, or says what is wrong with one of them, or nothing where only the usage helps.
     fn of(args: &[String]) -> Result<Call, Option<String>> {
         let (mut ticks, mut size) = (None, Size::Unknown);
-        let (mut pictures, mut json, mut record) = (None, false, None);
+        let (mut pictures, mut json, mut record, mut confirm) = (None, false, None, false);
         let mut named = Vec::new();
         let mut args = args.iter();
         while let Some(arg) = args.next() {
@@ -176,12 +180,15 @@ impl Call {
                 "--pictures" => pictures = Some(PathBuf::from(args.next().ok_or(None)?)),
                 "--json" => json = true,
                 "--record" => record = Some(PathBuf::from(args.next().ok_or(None)?)),
+                "--confirm" => confirm = true,
                 option if option.starts_with("--") => return Err(None),
                 name => named.push(name),
             }
         }
         let (plays, program, others) = match named.as_slice() {
-            ["run", program, others @ ..] if record.is_none() => (false, program, others),
+            ["run", program, others @ ..] if record.is_none() && !confirm => {
+                (false, program, others)
+            }
             // What comes in stands on standard input.
             ["play", program, others @ ..] if *program != "-" => (true, program, others),
             _ => return Err(None),
@@ -195,12 +202,20 @@ impl Call {
             pictures,
             json,
             record,
+            confirm,
         })
     }
 
     /// Does what the command asks for, and prints its answer.
     fn answered(&self, device: Option<Opens>) -> Result<(), String> {
-        let project = self.project()?;
+        let (project, watched) = match self.plays {
+            true => {
+                let program = Path::new(&self.program);
+                let read = Watched::gathered(program, &self.others, self.record.as_deref())?;
+                (read.0, Some(read.1))
+            }
+            false => (self.project()?, None),
+        };
         let mut device = device.map(|opens| opens()).transpose()?;
         let show = match self.json || self.pictures.is_some() {
             true => in_short,
@@ -220,9 +235,9 @@ impl Call {
             None => None,
         };
         let device = computes(&mut device);
-        match self.plays {
-            true => self.play(&project, device, show, keep),
-            false => self.run(&project, device, show, keep),
+        match watched {
+            Some(watched) => self.play(&project, watched, device, show, keep),
+            None => self.run(&project, device, show, keep),
         }
     }
 
@@ -246,16 +261,18 @@ impl Call {
         Ok(())
     }
 
-    /// As text, the ticks go to standard output, and what is told of the lines that come in and of late
-    /// ticks to standard error, where it is not lost among them.
+    /// As text, the ticks go to standard output, and what is told of the lines and the versions that
+    /// come in and of late ticks to standard error, where it is not lost among them.
     fn play(
         &self,
         project: &Project,
+        watched: Watched,
         device: Option<&mut (dyn Device + 'static)>,
         show: fn(&Value) -> String,
         keep: Option<Keep<'_>>,
     ) -> Result<(), String> {
-        let many = project.files().count() > 1;
+        // A version to come can have other files than this one.
+        let many = project.files().count() > 1 || !self.others.is_empty();
         let record = self.record.as_deref();
         let mut record = record.map(|to| Record::of(project, to)).transpose()?;
         let mut out = io::stdout().lock();
@@ -266,10 +283,7 @@ impl Call {
             }
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
-                (Told::Findings(findings), _) => {
-                    let lines = findings.iter().map(|of| finding(of, many));
-                    write!(out, "{}", lines.collect::<String>())
-                }
+                (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
                 (Told::Took { .. }, _) => Ok(()),
                 (Told::Refused { line, reason }, _) => {
                     eprintln!("refused  {line}: {reason}");
@@ -288,16 +302,54 @@ impl Call {
                     }
                     write!(out, "{}", tick(*number, shown))
                 }
+                (Told::Swapped { from, findings, .. }, _) => {
+                    eprint!("swapped  from tick {from} on\n{}", listed(findings, many));
+                    Ok(())
+                }
+                (Told::Kept { reason, findings }, _) => {
+                    let way = match reason == LOSS {
+                        true => format!("; the line {CONFIRM} takes it all the same"),
+                        false => String::new(),
+                    };
+                    eprint!("kept     {reason}{way}\n{}", listed(findings, many));
+                    Ok(())
+                }
                 (Told::Stops(reason), _) => writeln!(out, "stops    {reason}"),
             };
             printed.map_err(|e| format!("standard output: {e}"))
         };
+        let (send, changes) = channel();
         let performance = Performance {
             size: self.size,
             ticks: self.ticks,
-            lines: &incoming(),
+            lines: &incoming(send.clone()),
+            changes: Some(&changes),
         };
+        self.look_at(watched, send);
         perform(project, &performance, device, show, keep, &mut hear)
+    }
+
+    /// Sends the program again whenever one of its files has changed.
+    fn look_at(&self, mut files: Watched, changes: Sender<Changed>) {
+        let (confirm, is_recorded) = (self.confirm, self.record.is_some());
+        if !files.can_change() {
+            return;
+        }
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Watched::PAUSE);
+                let Some(mut project) = files.look() else {
+                    continue;
+                };
+                if is_recorded {
+                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
+                }
+                let changed = Changed::Version { project, confirm };
+                if changes.send(changed).is_err() {
+                    return;
+                }
+            }
+        });
     }
 
     /// The program with the files that hold its modules.
@@ -314,12 +366,13 @@ impl Call {
         } else {
             Root::Path(PathBuf::from(&self.program))
         };
-        gathered(root, &self.others, Path::new(""))
+        gathered(root, &self.others, None, Path::new(""))
     }
 }
 
-/// The lines on standard input, as they come; of one that is no text what can be shown of it.
-fn incoming() -> Receiver<Result<String, String>> {
+/// The lines on standard input, as they come; of one that is no text what can be shown of it. One that
+/// confirms a loss goes to the changes.
+fn incoming(changes: Sender<Changed>) -> Receiver<Result<String, String>> {
     // Whoever sends more than the run takes in has to wait.
     let (send, lines) = sync_channel(10_000);
     std::thread::spawn(move || {
@@ -329,8 +382,13 @@ fn incoming() -> Receiver<Result<String, String>> {
             line.pop_if(|end| *end == b'\r');
             let line = String::from_utf8(line);
             let line = line.map_err(|e| String::from_utf8_lossy(e.as_bytes()).into_owned());
-            let is_empty = line.as_ref().is_ok_and(|line| line.trim().is_empty());
-            if !is_empty && send.send(line).is_err() {
+            let is = |other: &str| line.as_ref().is_ok_and(|line| line.trim() == other);
+            let goes_on = if is(CONFIRM) {
+                changes.send(Changed::Confirm(Instant::now())).is_ok()
+            } else {
+                is("") || send.send(line).is_ok()
+            };
+            if !goes_on {
                 break;
             }
         }
@@ -368,7 +426,7 @@ fn a_late_tick_is_told_once_in_a_second() {
 /// tick or one for the stop. A finding names its file where the program has several. A tick with a
 /// picture shows where that is and not its texels, also before a stop, as the picture is there.
 fn lines(answer: &Answer, many: bool) -> String {
-    let mut out: String = answer.findings.iter().map(|of| finding(of, many)).collect();
+    let mut out = listed(&answer.findings, many);
     for (k, of) in answer.ticks.iter().enumerate() {
         if answer.stops.is_none() || of.picture.is_some() {
             out += &tick(k + 1, of);
@@ -378,6 +436,10 @@ fn lines(answer: &Answer, many: bool) -> String {
         out += &format!("stops    {reason}\n");
     }
     out
+}
+
+fn listed(findings: &[Placed], many: bool) -> String {
+    findings.iter().map(|of| finding(of, many)).collect()
 }
 
 fn finding(of: &Placed, many: bool) -> String {

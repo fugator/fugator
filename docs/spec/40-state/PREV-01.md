@@ -88,8 +88,9 @@ def scan_prev(node, scope, owner, facts):
     if len(items) < 2:
         facts.malformed.append((node.line, 'prev ohne Ausdruck'))
         return apart(node, (), scope, owner, facts)
-    if len(items) > 3:
-        return unread(node, scope, facts, 'rewrites', f'prev mit Optionen in Zeile {node.line}')
+    wrong = len(items) != 3 and reset_reader(node) is None                            # a :reset written right the reader writes out (PREV-15)
+    if wrong and len(items) > 3:
+        facts.malformed.append((node.line, 'hinter dem Startwert eines prev steht nur :reset mit einer Bedingung oder :resize'))      # PREV-16
     target, unclear = None, False
     if is_name(items[1]) or begins_with_name(items[1]):  # as a bare name or a field path (LET-03, LET-07)
         target = resolve(items[1], scope, owner, True)
@@ -97,10 +98,10 @@ def scan_prev(node, scope, owner, facts):
     else:
         scan(items[1], scope, owner, facts)
         unclear = is_blank(items[1]) or is_field_path(items[1])
-    facts.note('prevs', PrevNote(node.line, node.path, items[1], target, items[2] if len(items) == 3 else None, unclear))
-    if len(items) == 3:
-        scan(items[2], scope, owner, facts)
-    else:                                                # E-ZUSTAND-02 (PREV-01); it is like a hole (FIND-12), but what stands in it is read
+    facts.note('prevs', PrevNote(node.line, node.path, items[1], target, items[2] if len(items) > 2 else None, unclear))
+    for item in items[2:]:
+        scan(item, scope, owner, facts)
+    if wrong:                                            # E-ZUSTAND-02 (PREV-01) or PREV-16; it is like a hole (FIND-12), but what stands in it is read
         facts.notes.setdefault('apart', {})[node.path] = items[1:]
 
 

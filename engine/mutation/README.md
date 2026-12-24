@@ -6,25 +6,27 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in twelve parts, and keeps one issue of
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in sixteen parts, and keeps one issue of
 what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## What counts as noticed
 
-A fault is noticed if, with it, a test of the workspace fails, the tests take more than five times as long as
-without it (at least 20 seconds) or use more than 1.5 GB, or the report of the comparison is not the same, line for
-line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is counted, not
-listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
+A fault is noticed if, with it, a test of the workspace fails, the tests of a stage (below) take more than five times
+as long as without it, and more than 60 seconds, or use more than 1.5 GB, or the report of the comparison is not the
+same, line for line, as without it. How many only the time gave away is printed apart. A fault that cannot be built is
+counted, not listed. The last is more than the comparison of a pull request asks for: that one lets the engine stop at
 more programs or at fewer, as long as the reason stands in `../conformance/stops.txt`, or in
 `../conformance/device.txt` for a stop with a device only.
 
-Each fault goes through two stages. The first runs the tests and the comparison on the examples and the corpus, which
-takes a few seconds; exactly what it leaves goes through the comparison on every program.
+There are three stages, and each takes exactly the faults the one before it left. The first runs only the comparison, on
+the examples, the corpus and the damaged programs: a few seconds, and it notices most faults. The second runs every
+test of the workspace, the third the comparison on every program.
 
 The run must be able to say both. So it starts at the crate `probe/`, where every fault in one function is noticed and
 none in the other; the comparison must fail at a changed report; and a copy of the engine without a fault, outside the
-repository like the copies with one, must build and pass before each stage and once more at the end. If one of these
-fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about the engine.
+repository like the copies with one, must build and pass before each stage and all stages once more at the end. If one
+of these fails, or no fault at all can be built, the run says so, prints no `Result: complete` and says nothing about
+the engine.
 
 ## How to run it
 
@@ -36,7 +38,7 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 ```
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
-function. Without it the run takes every fault: minutes for a small engine, a whole day on 4 cores for 6000 faults;
+function. Without it the run takes every fault: minutes for a small engine, more than a day on 4 cores for 10000 faults;
 `--part 1/4` takes a quarter of them. The list of a night names what is new since the run before by the file and by what
 the fault does, not by its line; where a file has several alike, the place it names as new can be that of an older one.
 

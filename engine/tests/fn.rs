@@ -134,9 +134,15 @@ fn a_function_lies_where_it_stands() {
 }
 
 /// CYCLE-01: functions that call each other without a `prev` between them are a circle wherever a call of one
-/// stands, and the engine finds it instead of going round it, also where each calls the next more than once.
+/// stands, and the engine finds it instead of going round it, also where each calls the next more than once: the
+/// findings of the circle alone, each once.
 #[test]
 fn a_circle_of_functions_is_found_wherever_it_is_called() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::ticks(2)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let alone = found("(let [u0 (fn [q] (u0 1))] 1)");
     let of_many = |count: usize| {
         let of = |k: usize| {
             let next = (k + 1) % count;
@@ -154,12 +160,11 @@ fn a_circle_of_functions_is_found_wherever_it_is_called() {
             "(generate (vox 2 1 1) (fn [p] (u0 p.px.x)))",
         ] {
             let text = format!("(let [{functions}] {call})");
-            let findings = match run(&Program::new(&text), &Recording::ticks(2)) {
-                Outcome::Error { findings } => findings,
-                other => panic!("{text}: {other:?}"),
-            };
-            let circles = findings.iter().filter(|of| of.code == "E-KAUSAL-01");
-            assert_eq!(circles.count(), 1, "{text}");
+            let findings = found(&text);
+            for circle in &alone {
+                let same = findings.iter().filter(|of| *of == circle);
+                assert_eq!(same.count(), 1, "{text}");
+            }
         }
     }
 }
