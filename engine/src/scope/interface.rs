@@ -621,7 +621,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (top, common, of) in again {
             let has_it = self.out.has(common, &of);
             if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
-                self.open(LIBRARY);
+                self.open_at(top, LIBRARY);
                 continue;
             }
             let code = match has_it {
@@ -654,7 +654,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.unstated_at(top, part::FAULT);
                 }
                 if is_open {
-                    self.open(LIBRARY);
+                    self.open_at(top, LIBRARY);
                 }
                 if !rasters {
                     self.open_at(top, RASTERS_IN_FIELDS);
