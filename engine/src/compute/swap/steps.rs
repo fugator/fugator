@@ -91,14 +91,15 @@ fn marked<'v>(
     let wanted: HashSet<usize> = steps.iter().map(|&(node, _)| node).collect();
     let (mut before, mut deep) = (HashMap::new(), HashMap::new());
     let mut all = 0;
-    for node in sequence..version.side.scoped.ends[sequence] {
+    let within = sequence..version.side.scoped.ends[sequence];
+    for (node, &word) in within.clone().zip(&code[within]) {
         if wanted.contains(&node) {
             before.insert(node, all);
         }
         let around = tree.parent(node).and_then(|of| deep.get(&of));
         let depth = around.map_or(0, |of| of + 1);
         deep.insert(node, depth);
-        let word = tree.leaf(node).map(|_| code[node]);
+        let word = tree.leaf(node).map(|_| word);
         let value = tree.value_of_a_stage(node).map_or(0, |value| value - node);
         let next = numbers.len() + 1;
         let one = (all, depth, value, word, tree.bracket(node));
