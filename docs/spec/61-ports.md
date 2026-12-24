@@ -741,10 +741,11 @@ def declaration_of(name, facts):
 
 
 def of_known_kind(name, facts):
-    """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
-    library)."""
+    """Does a declaration of a kind the model knows have this name, written as one or, for a Venue, with its Outputs? At
+    any other it stops already (box library)."""
     found = declaration_of(name, facts)
-    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and read_parts(found, 1) is not None
+    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', []))
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
 
 
 def named_targets(facts):
