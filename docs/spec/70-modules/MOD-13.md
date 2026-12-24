@@ -87,6 +87,35 @@ Bindet das Modul den Namen selbst, meint er die Bindung ([[LET-08]]):
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Auch in einem Zweig, der wie das Lesen eines `Stored` aussieht, und hinter einem Wort, das eine Bindung verdeckt: Hier ist `control` eine Zahl, und nichts liest ein Control ([[LET-11]]):
+
+```fuga clean value=1
+(use m :as x)
+(let [h 1] (match 1 (stored h)))
+;; ---
+(module m)
+(defop h [] -> Int 2)
+```
+
+```fuga finding=E-KAUSAL-01@2,E-TYP-09@2
+(use m :as x)
+(let [control 1] (let [h (control h)] h))
+;; ---
+(module m)
+(defop h [] -> Int 2)
+```
+
+Eine Deklaration ohne Namen macht nichts zu einem; die `1` hinter `Save` hat nur den Befund von [[STORE-13]]:
+
+```fuga finding=E-SPEICHER-02@6 open=library
+(use m)
+(P 1)
+(+ 1 1)
+;; ---
+(module m)
+(defop a [(x Int)] -> Unit (Save 1 x))
+```
+
 Ebenso eine Island hinter `:from` ([[MOD-14]]):
 
 ```fuga finding=E-NAME-07@3

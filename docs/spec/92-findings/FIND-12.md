@@ -176,3 +176,23 @@ Auch eine Definition, die richtig geschrieben ist, gilt so, wenn sie steht, wo d
 (foo (defop f [x] -> Int 1))
 (f 1)
 ```
+
+Das gilt in ihrem Modul. `F` meint im ersten Modul die Definition an falscher Stelle, nicht das `F` in `fx`, und `glow` in `fx` bleibt, was es ist ([[MOD-16]]):
+
+```fuga finding=E-FORM-04@2
+(use fx)
+(let [z 1] (defenum F (A)))
+(defop f [(x F)] -> Int 1)
+;; ---
+(module fx)
+(defrecord F (n Int))
+```
+
+```fuga finding=E-FORM-04@2,E-TYP-09@6
+(use fx)
+(let [z 1] (defop glow [] -> Int 1))
+;; ---
+(module fx)
+(defop glow [] -> Int 2)
+(defop hell [] -> Bool (glow))
+```

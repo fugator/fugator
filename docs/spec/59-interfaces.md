@@ -71,10 +71,10 @@ def scan_interface(node, scope, owner, facts):
         facts.note('interface-names', node)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if interface_parts(node) is None:
         facts.malformed.append((node.line, 'definterface ist nicht als (definterface Name [t] (methode [(p Typ) …] -> Typ) …) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if not one_parameter(node):
         facts.malformed.append((node.line, f'das Interface {node.items[1].text} hat nicht genau einen Typparameter; für jeden anderen Typ schreibe einen Operator mit Namen'))
         return

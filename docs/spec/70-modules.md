@@ -179,8 +179,9 @@ class Sight:
 
 
 def sight(m, program, many):
+    taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED) if len(d.path) > 1]
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in own if kind not in UNIQUE}, {}, {},
+    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
               {n for n, kind, owner in own if kind in UNIQUE})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
@@ -248,20 +249,33 @@ def meaning(word, s, m, program, many):
             return in_program(u, name, public(u)[name], many), None
         if u is not None and name in public(u, True):
             return in_program(u, name, 'defop', True), None        # an island or a declaration, which no value is, also not a local name
-        return elsewhere(name, ([u] if u is not None else []) + program, many, word), None if s.outside else 'E-NAME-07'
+        return word, None if s.outside else 'E-NAME-07'
     if word in s.brought:
         return s.brought[word][0], 'E-NAME-06' if len(s.brought[word]) > 1 else None
     if given(word):
         return word, None
-    new = elsewhere(word, [u for u in program if u is not m], many, None, s.unique)
+    new = elsewhere(word, [u for u in program if u is not m], many, s.unique)
     return (word, None) if new is None else (new, None if s.outside else 'E-NAME-07')
 
 
-def elsewhere(name, modules, many, otherwise, seen=()):
+def elsewhere(name, modules, many, seen):
     """The name in the program of the first of these modules that carries the name, but not of an island or a
-    declaration among seen; otherwise where none does."""
+    declaration among seen; None where none does."""
     found = (in_program(u, n, kind, many) for u in modules for n, kind, owner in carried(u) if n == name)
-    return next((n for n in found if n not in seen), otherwise)
+    return next((n for n in found if n not in seen), None)
+
+
+def no_calls(node, taken=()):
+    """The places under a form, counted from the form, of what stands in brackets there and is no call, whatever its first
+    word is: a branch, a field, a case, a payload, an entry. A method is none either; its name is a definition the module sees."""
+    if not is_call(node) or node.items[0].text in taken:
+        return set()
+    head, items = node.items[0].text, node.items
+    if head in ('match', 'xfade'):
+        return {(i,) for i in range(2, len(items)) if head == 'match' or not is_keyword(items[i - 1])}
+    if head in ('defrecord', 'defenum'):
+        return {p for i, c in enumerate(items) for p in [(i,), *((i, j) for j in range(len(getattr(c, 'items', ()))))]}
+    return {(i, j) for i, j, e in island_entries(node)}
 
 
 def kept(node, taken):
@@ -324,18 +338,19 @@ def names_bound(node):
     return {text_of(x.items[0] if is_call(x) else x) for x in vector[::2 if is_form(node, 'let') else 1]}
 
 
-def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()):
+def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset(), plain=frozenset()):
     """The node with each word as rename gives it, but not at the places skip names, counted from the node; a word
-    at a place refs names, and a target, as keep gives it."""
+    at a place refs names, and a target, as keep gives it. plain: the places of no calls (no_calls)."""
     if () in skip:
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
-    if is_form(node, 'module') or is_form(node, 'use'):
+    if () not in plain and (is_form(node, 'module') or is_form(node, 'use')):
         return node
-    taken = taken | names_bound(node)
+    taken = taken | names_bound(node) | ({text_of(node.items[0])} if () in plain and node.items else set())
     own = kept(node, taken)
     skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, taken), own & targets(node)
+    plain = plain | no_calls(node, taken)
     counts = is_form(node, 'count') and 'count' not in taken        # maybe the pictures of a folder (FILE-30)
 
     def read(i, item):
@@ -344,7 +359,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
             return keep(item, here, True)
         if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
             return keep(item, here)
-        return renamed(item, here, rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)}, {p[1:] for p in refs if p[:1] == (i,)})
+        return renamed(item, here, rename, keep, taken, *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 
@@ -355,15 +370,17 @@ def from_show(node):
     return {(i, j, 0) for i, j, k in sources if text_of(node.items[i].items[j].items[k]) == 'show'}
 
 
-def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
+def unique_words(node, place, taken, refs=frozenset(), own=frozenset(), plain=frozenset()):
     """(place, word) for each name of an island or a declaration that a form reads, saves or gives something to (MOD-13,
     MOD-14), a lamp as the name of its device; not where a send names an output of its own island, own (PORT-36)."""
     if isinstance(node, Atom):
         return [(place, node.text.partition('.')[0])] if () in refs else []
-    taken = taken | names_bound(node)
+    taken = taken | names_bound(node) | ({text_of(node.items[0])} if () in plain and node.items else set())
     own = {text_of(e.items[0]) for i, j, e in island_entries(node)} if is_form(node, 'defisland') else own
     refs = refs | unique_refs(node, taken) | from_show(node) | {p for p in targets(node) if text_of(node.items[p[0]]) not in own}
-    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
+    plain = plain | no_calls(node, taken)
+    return [w for i, item in enumerate(node.items)
+            for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own, {p[1:] for p in plain if p[:1] == (i,)})]
 
 
 def definition(tree, trees, brought=()):
@@ -626,11 +643,14 @@ def meant_here(place, word, facts):
 
 
 def names_unique(place, facts):
-    """Does the word at this place name an island or a declaration, also a folder of pictures after count (FILE-30)?"""
+    """Does the word at this place name an island or a declaration, also a folder of pictures after count (FILE-30)? Under
+    a head that something binds there it does not (LET-08), nor in brackets that are no call (no_calls)."""
     if any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])):
         return True
     above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
-    return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above)
+    bound = {u.path[:-1] for u in facts.uses if u.binding is not None and u.path[-1:] == (0,)}
+    no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d)
+    return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above if node.path not in bound and not no_call(node.path))
 
 
 def looked_at(place, facts):

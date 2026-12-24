@@ -48,6 +48,22 @@ Ebenso in den Grenzen eines Controls:
 (defop null [] -> Float 0.0)
 ```
 
+Dabei bleibt es, wenn ein Modul eine Island `y` trägt oder das eigene einen `defop` `f`, auch wo eine Bindung ihn verdeckt: Der Name mit Vorsatz meint nichts davon.
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use b)
+(l/y 1)
+;; ---
+(module b)
+(defisland y :tick 60 :out [(o Int :init 0)] (send 1 -> o))
+```
+
+```fuga finding=E-NAME-07@2
+(defop f [(x Int)] -> Int x)
+(let [f (fn [x] 2)] (x/f true))
+```
+
 `helfer` ist privat in `fx` ([[MOD-26]]):
 
 ```fuga finding=E-NAME-07@3

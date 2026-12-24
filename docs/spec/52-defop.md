@@ -147,21 +147,21 @@ def scan_defop(node, scope, owner, facts):
         facts.note('defop-names', (node, binding))
     if len(node.path) > 1:
         facts.note('nested-defops', node)
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     parts = defop_parts(node)
     if parts is None:
         facts.malformed.append((node.line, 'defop ist nicht als (defop name [(p Typ) …] -> Typ körper) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     name, params, result, body = parts
     if options_fault(body) is not None:
         line, text = options_fault(body)
         facts.malformed.append((line, f'defop {name.text}: {text}'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if param_parts(params) is None:
         facts.malformed.append((node.line, f'die Parameter von {name.text} sind nicht als (p Typ) oder :p (p Typ :default wert) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if any(fault(node, facts) for fault in DEFOP_FAULTS):
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     facts.note('defops', (node, binding or Binding(name.text, name.line, node.path, None)))    # a defop named _ too, whose binding no use finds (DEFOP-37)
     if split_options(body) is None:
         return unread(node, scope, facts, 'options', f'defop {name.text} in Zeile {node.line} hat Angaben, die das Modell nicht kennt')

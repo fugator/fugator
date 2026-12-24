@@ -116,11 +116,11 @@ def definitions(trees, *heads):
         yield from definitions(getattr(tree, 'items', ()), *heads)
 
 
-def nameless(node, facts):
+def nameless(node, scope, facts):
     """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
     if len(node.items) > 1 and is_name(node.items[1]):
         facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
-    apart(node, (), (), None, facts)
+    apart(node, (), scope, None, facts)
 
 
 def atoms(node):

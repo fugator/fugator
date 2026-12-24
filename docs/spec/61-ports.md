@@ -418,7 +418,7 @@ def declaring(trees):
 
 def declared_names(trees):
     """The names the declarations among these trees declare."""
-    return {text_of(t.items[1]) for t in declaring(trees)}
+    return {t.items[1].text for t in declaring(trees) if is_name(t.items[1])}
 
 
 def with_main(trees, heads):
