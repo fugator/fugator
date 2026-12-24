@@ -190,18 +190,28 @@ L S L S  [(file a)]
 L S L S  (count a)
 ```
 
-Ein Bild liegt auf der GPU und gilt in jedem Tick als geändert ([[INCR-11]]). Was steht, gibt so nichts anderes als das, was rechnet ([[ZS-30]]):
+Ein Bild aus einer Datei ist auf der GPU klein und rechnet mit seinem Verbraucher; dessen Eingänge sind dann, was für das Bild gelesen wird ([[INCR-33]]): was die Datei zuletzt geliefert hat und welches Bild daraus verlangt ist, bei einem Film also die Zeit. Ein Foto steht, solange kein neues kommt, auch unter einem Namen; ein Film läuft in jedem Tick, ein Standbild daraus steht:
 
 ```pycon
->>> bild = '''(Image a :file "a.png")
-... (for-each [x [(texture a)]] x)
-... ;; @ 2 a (Image :size 1 1)'''
->>> report(bild, size=(1, 1))
-L L L L  (for-each [x [(texture a)]] x)
+>>> for form in ('[(texture a)]', '(let [b (texture a)] [b])'):
+...     report(f'''(Image a :file "a.png")
+... {form}
+... ;; @ 2 a (Image :size 1 1)''', size=(1, 1))
+L S L S  [(texture a)]
+L S L S  [b]
+>>> for form in ('[(texture a)]', '[(texture a (seconds 0.5))]'):
+...     report(f'''(Video a :file "a.mov")
+... {form}
+... ;; @ 0 a (Video :size 1 1 :duration 2.0 :fps 25)''', size=(1, 1))
 L L L L  [(texture a)]
->>> naiv, stehend = both_runs(bild, size=(1, 1))
->>> naiv == stehend, naiv[1] == naiv[2]
-(True, False)
+L S S S  [(texture a (seconds 0.5))]
+```
+
+Ebenso jedes andere Raster, das ein Name hält: Es zählt mit dem, was sein Ausdruck liest:
+
+```pycon
+>>> report('(let [b (generate (rel 1.0) (fn [p] (seconds now)))] [b])', size=(1, 1))
+L L L L  [b]
 ```
 
 Und ob ein Trigger feuert ([[SRC-20]]), ob ein Gerät da ist, schon etwas geschickt hat und wie lange das her ist ([[DEVICE-44]], [[DEVICE-46]], [[DEVICE-47]]), und die Uhr ([[TIME-22]]):
@@ -215,6 +225,15 @@ L S L S  [(ready? mic)]
 L L S L  [(age mic)]
 >>> report('[wall-clock.time]\n;; @ 0 wall-clock 2026-12-24T18:00:00Z')
 L L L L  [wall-clock.time]
+```
+
+Eine Uhrzeit ohne Zeitzone gilt in der des Rechners ([[TIME-33]]); die ist auch gelesen. In Tick 3 stellt ihn jemand auf eine andere:
+
+```pycon
+>>> report('''[(wall-time 2026-12-24 18:00)]
+... ;; @ 0 wall-clock 2026-12-24T18:00:00Z
+... ;; @ 4 wall-clock 2026-12-24T18:00:00+02:00''')
+L S L S  [(wall-time 2026-12-24 18:00)]
 ```
 
 Die Literale sind Eingänge: Ein Swap, der eines ändert, lässt den Ausdruck laufen, sonst steht er (P8):
@@ -321,7 +340,7 @@ L L L L  (range n)
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, eine Quelle (`fired?`, `ok?`, `ready?`, `age`, `texture`, `audio`, `file`, `duration`, `ended?` und `count` über einem Ordner), `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `wall-clock`, `tick-dt` und `tick-rate` sind, je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, eine Quelle (`fired?`, `ok?`, `ready?`, `age`, `texture`, `audio`, `file`, `duration`, `ended?` und `count` über einem Ordner), `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `wall-clock`, `tick-dt` und `tick-rate` sind; gibt `texture` ein Bild, zählt statt des Rasters, was dafür gelesen wird, und wo die Zeitzone des Rechners gilt, auch sie (`READ` in [[20-expressions]]); alles je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
 # What reads what no name of the program holds (RAND-07); count reads how many pictures a folder has (FILE-30).
@@ -357,7 +376,7 @@ def code_of(trees, path):
         node = node_at(trees, written(p))
         return (text_of(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
                 [text_of(declared[text_of(n.items[1])]) for n in nodes_in(node)
-                 if is_call(n) and n.items[0].text in READING and len(n.items) > 1 and text_of(n.items[1]) in declared])
+                 if built_in(n, facts) in READING and len(n.items) > 1 and text_of(n.items[1]) in declared and not bound_here(n.items[1], facts)])
 
     def calls(p):
         return ([(use.path, place_beside(p, use.path) + (AT,) + defop.path) for use, defop in calls_and_names(facts) if lies_in(use.path, written(p))]

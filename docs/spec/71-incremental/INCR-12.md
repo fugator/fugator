@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0085]]"
 source: "nf-abschluss.md Abschnitt 5, Punkt 2 (NF Schritt 3, erster Teil, entschieden am 03.12.2026)"
-implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die eine Form nennt, die liest (`READING` in [[INCR-09]]), mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was es aus ihr liest (`Report.read` in [[71-incremental]])"
+implementation: "`value_of` in [[INCR-10]], `inputs` in [[INCR-09]]; eine Deklaration, die eine Form nennt, die liest (`READING` in [[INCR-09]]), mit ihrem Text (`code_of` in [[INCR-09]]) und mit dem, was die Form aus ihr liest (`Report.read` in [[71-incremental]])"
 ---
 # INCR-12 Wann sich eine Funktion geändert hat
 
@@ -169,4 +169,16 @@ Ebenso die Deklaration einer Datei:
 ... (Sound a :file "b.wav")
 ... [(seconds (duration a))]''')
 L S L S  [(seconds (duration a))]
+```
+
+Heißt eine Liste wie die Deklaration, zählt `count` die Liste ([[COLL-18]]), und was der Swap an der Deklaration ändert, geht den Ausdruck nichts an:
+
+```pycon
+>>> report('''(Images a :folder "a/")
+... (let [a [1 2]] (count a))
+... ;; === swap 2
+... (Images a :folder "b/")
+... (let [a [1 2]] (count a))''')
+L S S S  [1 2]
+L S S S  (count a)
 ```

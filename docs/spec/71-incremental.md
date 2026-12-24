@@ -21,7 +21,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators, einer Methode und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, an `now`, `wall-clock`, `tick-dt` und `tick-rate` und an das, was `READ` in [[20-expressions]] weitergibt ([[INCR-09]]), an jeden Aufruf eines Operators, einer Methode und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -150,18 +150,20 @@ class Report:
 
     def read(self, evaluate):
         """A form that reads what no name of the program holds: a port, a control, a Stored, the bit of a context; or a
-        name the island gives: what it gives is read by each expression it computes in (INCR-09)."""
-        def watched(node, *rest):
-            value, run = evaluate(node, *rest), rest[-1]
-            for reads in self.reads:
-                reads.append(value_of(self, value, run))
+        name the island gives: what it gives is read by each expression it computes in (INCR-09). A picture of a file counts
+        by what was read for it (READ), as whatever is small on the GPU does (INCR-33)."""
+        def watched(*args):
+            value = evaluate(*args)
+            for reads in self.reads if not isinstance(value, Raster) else ():
+                reads.append(value_of(self, value, self.run))
             return value
         return watched
 
     def waits(self, begin):
-        """A binding that waits keeps where its let stands: the calls and expressions around it."""
+        """A binding that waits keeps where its let stands: the calls and expressions around it; and what it reads."""
         def init(w, *args):
             begin(w, *args)
+            w.read = []
             w.around = tuple(list(a) for a in (self.contexts, self.frames, self.operators, self.reads, self.lacks))
         return init
 
@@ -169,6 +171,7 @@ class Report:
         """A binding that waits computes where its let stands, not where someone first needs it (LET-05, INCR-19)."""
         saved = self.contexts, self.frames, self.operators, self.reads, self.lacks
         self.contexts, self.frames, self.operators, self.reads, self.lacks = (list(a) for a in w.around)
+        self.reads.append(w.read)
         try:
             return compute()
         finally:
@@ -269,7 +272,7 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0])
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), list(LACKING), Bound.__call__, MIXED[0], READ[0])
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in READING:
         FORMS[head] = report.read(saved[0][head])
@@ -277,6 +280,7 @@ def watching(report, text, ticks, size):
         FORMS[head] = report.form(FORMS[head])            # count runs over a list or reads a folder
     for name in READ_NAMES:
         NAMES[name] = report.read(saved[10][name])
+    READ[0] = report.read(READ[0])
     BRACKETS['['] = (saved[1][0], report.form(saved[1][1]))
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
@@ -297,7 +301,7 @@ def watching(report, text, ticks, size):
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
         DEFINED[:], RESTARTED[:], LACKING[:] = saved[8], saved[9], saved[11]
-        Bound.__call__, MIXED[0] = saved[12:]
+        Bound.__call__, MIXED[0], READ[0] = saved[12:]
 
 
 def report(text, ticks=4, size=None):

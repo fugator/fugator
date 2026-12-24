@@ -511,6 +511,7 @@ def eval_texture(node, env, run):
     given = {word: evaluate(options[word], env, run) if word == ':else' else asked()
              for word in (options if ':on' in options else ['', *options])}                  # in the order of the text (FAIL-19)
     otherwise, which = given.pop(':else', None), *given.values()
+    READ[0]((last_arrived(run.island, args[0].text, CONTENT), which), run)
     if content is None or kind == 'Images' and picture_in(content, which) is None:
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
     size, fit = content.size if says(tree, ':size', ':original') else reference_size(node, run), option(read_parts(tree, 1)[1], ':fit')    # FILE-26, FILE-27
