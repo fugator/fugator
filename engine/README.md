@@ -104,7 +104,7 @@ gets the places and the `:overflow` that the new version writes (SWAP-28 to SWAP
 a loss, but for what a form without state and without `(entered?)` remembers (SWAP-34), and without the word
 `confirm` in the line the old version then runs on (SWAP-12, SWAP-14).
 
-**Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), 1024 at a
+**Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), some at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
 numbers or a `defop` that gets a raster is lifted: it gives a raster of the same size and computes on the
 texels at the same place, with a value of the CPU for every texel (RASTER-29 to RASTER-31). Two rasters
@@ -471,8 +471,8 @@ Beside them:
   `compute/swap/` what another version takes over of it.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`; `compute/held.rs` says what a node gives there, and `compute/trace.rs` computes a
-  kernel on the CPU.
+  in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
+  the CPU, and `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
