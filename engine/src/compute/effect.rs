@@ -111,6 +111,7 @@ impl Walk<'_, '_, '_> {
             return Err(MANY_LETTERS);
         }
         let value = self.computed((instance, value));
+        value.data.bring_in(&active)?;
         let sent = |lane: usize| match from_the_gpu {
             Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
             None => value.value(lane),

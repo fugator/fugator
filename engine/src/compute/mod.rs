@@ -283,6 +283,7 @@ pub(crate) fn tick(
         // Lists that share their elements are written out apart. The texels of a raster are counted
         // as such.
         let value = walk.computed((TOP, last));
+        value.data.bring_in(&[true])?;
         let size = match value.data {
             Data::Raster(_) => 1,
             _ => value.size(0),
@@ -678,7 +679,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
-            Role::ForEach { .. } => self.compute_each(at, active),
+            Role::ForEach { .. } => self.compute_each(at, active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),
