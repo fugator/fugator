@@ -166,10 +166,10 @@ def parted(node):
 def texts_of(xs, ys, p):
     """The text of each form as the swap compares it, as a number, the same for the same text: a literal of structure
     counts, of one of a value only the type (SWAP-27). Literals at the same place of forms that are alike but for literals
-    count all or none; where that is not clear, since some are of structure and others are not, their types differ or the
-    model cannot tell, there is a text for each way to count them. Beside the texts, whether NR-203 is all that is not
-    clear."""
-    parts, places, group, ways, asked = {}, {}, {}, {}, True
+    count all or none: all if they are of structure in one version (SWAP-35). Where that is not clear, since some of one
+    version are and others are not, their types differ or the model cannot tell, there is a text for each way to count
+    them."""
+    parts, places, group, ways = {}, {}, {}, {}
     for version, (zs, side) in enumerate(((xs, p.a), (ys, p.b))):
         for z in zs:
             form, literals = parted(z[1].node)
@@ -184,18 +184,18 @@ def texts_of(xs, ys, p):
         group.update(dict.fromkeys(one, one))
     for one in group.values():
         texts, types, sure = {x.text for x in one}, {x.type for x in one}, {x.sure for x in one}
-        if len(texts) == 1:
-            ways[one] = [0]                              # the same, whatever it is
-        elif len(types) == 1 and sure in ({0}, {2}):
-            ways[one] = [2]
+        if len(texts) == 1 or any({x.sure for x in one if x.version == v} == {2} for v in (0, 1)):
+            ways[one] = [0]                              # the same, whatever it is, or of structure in one version
+        elif len(types) == 1 and sure == {0}:
+            ways[one] = [1]
         else:
-            ways[one], asked = [0] + [s + 1 for s in sure], asked and len(types) == 1 and 1 not in sure
+            ways[one] = [0] + [s + 1 for s in sure]
     texts = set()
     for least in (dict(zip(ways, way)) for way in itertools.product(*ways.values())):
         found = [(form, tuple(x in group and (x.text if x.sure >= least[group[x]] else x.type) for x in literals))
                  for form, literals in parts.values()]
         texts.add(tuple(found.index(text) for text in found))
-    return [dict(zip(parts, text)) for text in sorted(texts)], asked
+    return [dict(zip(parts, text)) for text in sorted(texts)]
 
 
 def assigned(xs, ys, steps):
@@ -228,11 +228,9 @@ def by_text(around, text):
 def mated(p, xs, ys, around, more=()):
     """The pairs by text, then by the steps in `more`; where there are several ways to compare the texts, all must give
     the same pairs."""
-    texts, asked = texts_of(xs, ys, p)
+    texts = texts_of(xs, ys, p)
     pairs = assigned(xs, ys, by_text(around, texts[0].get) + list(more))
     if any(pairs != assigned(xs, ys, by_text(around, text.get) + list(more)) for text in texts[1:]):
-        if asked:
-            open_question('NR-203', 'ob ein Literal zählt, das nur in einer der beiden Fassungen Struktur ist')
         not_modelled('structure', 'ob ein Literal Struktur ist, von dem die Zuordnung abhängt')
     return pairs
 ```

@@ -220,7 +220,7 @@ Lesen zwei `prev` die Zelle und beginnen beide mit demselben Pool, finden sie da
   (= (fold 0.0 ps summe) (fold 0.0 qs summe)))
 ```
 
-Nennen der Pool in der Zelle und die `prev`, die sie lesen, verschiedene `:init`, sagt der Satz nicht, welches gilt ([[NR-207]]).
+Nennen die `prev`, die eine Zelle lesen, verschiedene `:init`, nimmt jedes seines ([[SWAP-36]]).
 
 Kommt ein zweiter Swap, bevor ein `prev` den neuen Platz liest, ändert das nichts, solange `:init` dasselbe bleibt. Hier rechnet der Zweig im dritten Tick nicht; aus einem Platz werden erst zwei und dann drei:
 
