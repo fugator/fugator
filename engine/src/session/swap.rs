@@ -7,7 +7,7 @@
 //! another clock and reads what was sent before.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, Roots, Side, carried, ended};
+use crate::compute::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::Owner;
 use crate::scope::Role;
@@ -66,7 +66,7 @@ impl<'v> Session<'v> {
         let sides = [self.version.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
-        let (mut lost, mut doubtful) = (false, false);
+        let (mut lost, mut doubtful, mut lost_as_a_match) = (false, false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -77,6 +77,7 @@ impl<'v> Session<'v> {
                 let node = self.version.scoped.outside.islands[index].node;
                 let of_island = ended(sides[0], node, &before.cells);
                 lost |= of_island.0;
+                lost_as_a_match |= of_island.0;
                 doubtful |= of_island.1;
                 session.gone.insert(before.name.to_string());
                 continue;
@@ -98,10 +99,14 @@ impl<'v> Session<'v> {
             (island.cells, island.first) = (cells, before.first);
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
+            lost_as_a_match |= of_island.lost_as_a_match;
         }
         let is_back = |island: &Running<'_>| self.gone.contains(island.name);
         if session.running.iter().any(is_back) {
             return Err(FAULT);
+        }
+        if !confirm && lost != lost_as_a_match {
+            return Err(IS_AS_A_MATCH);
         }
         if !confirm && lost {
             return Ok(self);

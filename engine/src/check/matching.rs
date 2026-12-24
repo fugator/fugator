@@ -2,7 +2,7 @@
 //! (MATCH-04, MATCH-05), the branches get their type together (TYPE-04), and a value that no branch
 //! fits is a hole (MATCH-06, FADE-12), at which the program stops.
 
-use super::types::{ANY, FLOAT, Name, Type};
+use super::types::{ANY, BOOL, FLOAT, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::part::FAULT;
@@ -108,6 +108,22 @@ impl Checker<'_, '_> {
             };
             todo.extend(parts.iter().copied().zip(payload).rev());
         }
+    }
+
+    /// An `is`: its case belongs to the type of the value, as in the pattern of a `match` (LIB-56, MATCH-04).
+    pub(super) fn is_of_a_case(
+        &mut self,
+        id: usize,
+        value: usize,
+        case: Option<(usize, usize)>,
+    ) -> Type {
+        // A value on the GPU has the type of its texel (GPU-79).
+        let of = self.types.texel_view(self.typ(value));
+        if let Some((number, case)) = case {
+            let (whole, _) = self.payload(number, case, self.line(id));
+            self.expect(of, whole, id, "E-MUSTER-02");
+        }
+        BOOL
     }
 
     /// A single word in a pattern over a value of this type: that of a case is `E-MUSTER-03`, for as a

@@ -41,8 +41,9 @@ port, with `or-else` (LIB-45). Beside the operations of `64-collections` it has 
 lists of LIB-46 to LIB-55: `first`, `last`, `remove-where`, `update-where`, `flatten`, `take`,
 `take-last`, `drop-last`, `find` and `find-last`; those that take a function call it for all
 elements at once. None of them has a kernel: without a device a GPU body that uses one is computed
-node by node, with a device the engine stops there (below). Of the library it lacks `is` (LIB-56),
-what colours bring, and of the vectors (LIB-30 to LIB-32) all but what a raster needs: the names
+node by node, with a device the engine stops there (below). `is` it computes as the `match` that it
+stands for (LIB-56), also in a kernel. Of the library it lacks what colours bring, and of the vectors
+(LIB-30 to LIB-32) all but what a raster needs: the names
 above over a value of these (LIB-33), and a vector as a field of a record or an enum or as a
 parameter of a `defop`. `sin`, `exp`, `pow` and their like wait for the decision on their bits
 (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18
@@ -530,7 +531,9 @@ Versions, `Stored` and transitions add `journal`, where an exact island saves; `
 cell or a `Stored` goes on under another type; `gpu-state`, where a swap leaves a cell without a place
 that holds a value on the GPU; `hints` at `Keep` and `Moved`; `show-engine` at an
 effect in a branch of an `xfade` while another one runs; the questions NR-40, NR-42 and NR-60 of
-which place a cell has for a swap; NR-91 at a name that is the whole pattern of a branch of an
+which place a cell has for a swap; `is over a swap` where it matters whether an `is` loses the bit of
+a branch as its `match` does, such as one with a counter in its value that asks for another case
+(#635); NR-91 at a name that is the whole pattern of a branch of an
 `xfade`; NR-97 where the time and the weight of a missing element of a `retain` do not end in one
 tick; and NR-99 at a Control with `:slew` after a swap. Where the model says something else than the
 rules of a swap or a restart, the engine stops for `fault of the model` (#471), such as at an input

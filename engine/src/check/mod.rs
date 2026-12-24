@@ -637,7 +637,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Rel(of) | Role::SizeOf(of) => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) | Role::Is { value: of, .. } => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
@@ -672,6 +672,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
             Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Is { value, case } => self.is_of_a_case(id, *value, *case),
             Role::Fade { value, .. } => self.leave_fade(id, *value),
             Role::Prev {
                 target,

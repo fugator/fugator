@@ -29,6 +29,38 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
+    /// `(is value F)` stands for a `match` over the value whose first branch has the pattern of the case `F`
+    /// (LIB-56).
+    pub(super) fn is_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let written = match *children {
+            [_, value, case] => self.name(case).map(|name| (value, name)),
+            _ => None,
+        };
+        let Some((value, name)) = written else {
+            // What stands first is the value, but for a name that may be the case.
+            let first = children.get(1).filter(|&&first| {
+                let name = self.name(first);
+                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+            });
+            let parts: Vec<usize> = first.copied().into_iter().collect();
+            return self.broken(node, "E-FORM-03", &parts, context);
+        };
+        let case = self.case_named(name);
+        if case.is_none() {
+            self.open(part::LIBRARY);
+        }
+        self.out.roles[node] = Role::Is { value, case };
+        self.steps.push(Step::Leave(node));
+        self.steps.push(Step::Enter(value, context));
+    }
+
+    /// The enum that has a case of this name, and the number of the case.
+    fn case_named(&self, name: &str) -> Option<(usize, usize)> {
+        let of_the_library = || Some((self.out.option, Generic::of(name)?.case()?));
+        let known = self.definitions.cases.get(name).copied();
+        known.or_else(of_the_library)
+    }
+
     /// Whether these are branches, each a pattern and an expression, and at least one.
     fn are_branches(&self, branches: &[usize]) -> bool {
         let is_a_pair = |&k: &usize| self.part_of(k).is_some_and(|pair| pair.len() == 2);
@@ -135,9 +167,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.found("E-MUSTER-01", self.line(node));
                 continue;
             };
-            let of_the_library = || Some((self.out.option, Generic::of(case)?.case()?));
-            let known = self.definitions.cases.get(case).copied();
-            self.out.roles[node] = match known.or_else(of_the_library) {
+            self.out.roles[node] = match self.case_named(case) {
                 Some((of, case)) => Role::Pattern {
                     of,
                     case,

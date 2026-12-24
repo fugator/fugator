@@ -127,6 +127,136 @@ fn a_pattern_without_names_is_its_branch() {
     }
 }
 
+/// Values whose case may be another from tick to tick, where `<c>` is a condition, and cases with the number of
+/// parts in their payload, some of them of another type.
+const OF_CASES: &[(&str, &[(&str, usize)])] = &[
+    (
+        "(if <c> (A) (C 1 2))",
+        &[("A", 0), ("B", 0), ("C", 2), ("G", 0)],
+    ),
+    ("(D (if <c> (A) (B)))", &[("D", 1), ("G", 0), ("Some", 1)]),
+    (
+        "(if <c> (Some (X)) (None))",
+        &[("Some", 1), ("None", 0), ("X", 0)],
+    ),
+    (
+        "(let [q (if <c> (Y) (prev q (X)))] q)",
+        &[("X", 0), ("Y", 0), ("None", 0)],
+    ),
+];
+
+/// Uses of `<is>`, a condition over `o`, which is `<o>`.
+const OF_IS: &[&str] = &[
+    "(let [o <o>] <is>)",
+    "(let [o <o>] (if <is> (let [n (+ (prev n 0) 1)] n) (let [m (+ (prev m 5) 2)] m)))",
+    "(let [o <o>] (reset-when <is> (let [n (+ (prev n 0) 1)] n)))",
+    "(let [o <o> f (fn [o] <is>)] [(f o) (f (prev o <o>))])",
+    "(for-each [x [0 1 2] :key x] (if (= x 1) true (let [o <o>] <is>)))",
+    "(let [o <o>] (generate (rel 1.0) (fn [p] (if <is> p.px.x 9))))",
+    "(let [r (generate (rel 1.0) (fn [p] <o>))]
+       (generate (rel 1.0) (fn [p] (let [o (texel r p.px)] <is>))))",
+    "(let [o (generate (rel 1.0) (fn [p] <o>))] <is>)",
+    "(let [o [<o>]] <is>)",
+];
+
+/// LIB-56, MATCH-04, GPU-30: `is` is the `match` that it stands for, wherever it stands, also where the program
+/// has a mistake.
+#[test]
+fn is_is_a_match() {
+    let (mut with_values, mut with_a_mistake) = (0, 0);
+    for used in OF_IS {
+        for (value, cases) in OF_CASES {
+            for condition in CONDITIONS {
+                for (case, parts) in *cases {
+                    let with = |is: &str| {
+                        let text = used.replace("<is>", is).replace("<o>", value);
+                        format!("{TYPES}{}", text.replace("<c>", condition))
+                    };
+                    let short = with(&format!("(is o {case})"));
+                    let payload = " _".repeat(*parts);
+                    let long = with(&format!("(match o (({case}{payload}) true) (_ false))"));
+                    let is = answer(&short);
+                    match is {
+                        Outcome::Values { .. } => with_values += 1,
+                        Outcome::Error { .. } => with_a_mistake += 1,
+                        _ => {}
+                    }
+                    assert_eq!(is, answer(&long), "{short}\n{long}");
+                }
+            }
+        }
+    }
+    assert!(with_values > 0 && with_a_mistake > 0);
+}
+
+/// A program with this condition over `e` or over a value with a counter in it, which counts in its branches.
+fn over_a_swap(condition: &str, line: &str, other: &str) -> Outcome {
+    let program = |is: &str| {
+        let counted = "(let [c (+ (prev c 0) 1)] (if (= (mod c 2) 0) (A) (C c c)))";
+        format!(
+            "{TYPES}(let [k (let [n (+ (prev n 0) 1)] n) e (if (= (mod k 3) 0) (A) (C k k))]
+               [(if {} (let [a (+ (prev a 0) 1)] a) (let [b (+ (prev b 5) 1)] b)) k])",
+            is.replace("<counted>", counted)
+        )
+    };
+    answer(&format!(
+        "{}\n{line}\n{}",
+        program(condition),
+        program(other)
+    ))
+}
+
+/// LIB-56, SWAP-14: over a swap that is confirmed and asks for another case, the state is what it is over that
+/// of the `match`.
+#[test]
+fn is_is_a_match_over_a_swap() {
+    for of in ["e", "<counted>", "(prev e (B))"] {
+        let is = |case: &str| format!("(is {of} {case})");
+        let written = |case: &str| format!("(match {of} (({case}) true) (_ false))");
+        let line = ";; === swap 4 confirm";
+        let first = over_a_swap(&is("A"), line, &is("C"));
+        assert!(matches!(first, Outcome::Values { .. }), "{of}: {first:?}");
+        assert_eq!(first, over_a_swap(&written("A"), line, &written("C _ _")));
+    }
+}
+
+/// LIB-56, REWRITE-02, SWAP-12: whether an `is` loses the bit of a branch as its `match` does, no rule says. The
+/// engine stops where that decides whether a swap holds: where state stands in the `is`.
+#[test]
+fn a_swap_with_another_case_may_be_open() {
+    let line = ";; === swap 4";
+    for (of, is_open) in [("e", false), ("(prev e (B))", false), ("<counted>", true)] {
+        let is = |case: &str| format!("(is {of} {case})");
+        let swapped = over_a_swap(&is("A"), line, &is("C"));
+        assert_eq!(matches!(swapped, Outcome::Stop { .. }), is_open, "{of}");
+        // The same case needs no word that confirms it.
+        let stays = over_a_swap(&is("A"), line, &is("A"));
+        let confirmed = over_a_swap(&is("A"), &format!("{line} confirm"), &is("A"));
+        assert!(matches!(stays, Outcome::Values { .. }), "{of}: {stays:?}");
+        assert_eq!(stays, confirmed, "{of}");
+    }
+}
+
+/// LIB-57: with more or fewer parts, or with something else than a name as the case, it is a mistake whatever
+/// the value is.
+#[test]
+fn an_is_has_a_value_and_a_name() {
+    for form in [
+        "(is)",
+        "(is (A))",
+        "(is A)",
+        "(is (A) (A))",
+        "(is (A) 1)",
+        "(is (A) A B)",
+        "(is (A) A 1)",
+        "(|> (A) is)",
+    ] {
+        let first = answer(&format!("{TYPES}{form}"));
+        assert!(matches!(first, Outcome::Error { .. }), "{form}: {first:?}");
+        assert_eq!(first, answer(&format!("{TYPES}(is (B) (B))")), "{form}");
+    }
+}
+
 /// ADR-0053 sentence 5: a `match` in a `match`, in its value and in its branches, and patterns in
 /// one another, however deep, end in an answer.
 #[test]

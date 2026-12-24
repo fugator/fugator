@@ -901,7 +901,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                     false => here(&lists),
                 }
             }
-            Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
+            Role::SizeOf(of) | Role::Rel(of) | Role::Is { value: of, .. } => here(&[*of]),
             Role::Sides(sides) => here(sides),
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
@@ -1113,6 +1113,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         None => return Err(NO_KERNEL),
                     },
                 }
+            }
+            Role::Is { value, case } => {
+                let value = self.given((body, *value));
+                let (_, case) = case.expect("the engine stops at a case that nobody knows");
+                self.is_of(&value, case)?
             }
             Role::With { record, values, .. } => {
                 let held = self.given((body, *record));
@@ -1362,6 +1367,21 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             _ => return Err(NO_KERNEL),
         };
         self.with(held, option.step.into_iter().chain(otherwise.step))
+    }
+
+    /// Whether a value is of this case (LIB-56).
+    fn is_of(&mut self, value: &Held, case: usize) -> Result<Held, &'static str> {
+        let of = match &value.what {
+            What::Unknown => return Ok(What::Unknown.into()),
+            What::Case(of) => of,
+            _ => return Err(NO_KERNEL),
+        };
+        let is_one = match of.payload(case) {
+            None => self.push(Step::Literal(Scalar::Bool(false)))?,
+            Some(_) if of.payloads.len() == 1 => self.push(Step::Literal(Scalar::Bool(true)))?,
+            Some(_) => self.is_the_case(of.case, case)?,
+        };
+        self.with(Held::of_step(is_one), value.step)
     }
 
     /// One of two values by a condition, both computed (RASTER-36).

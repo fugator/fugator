@@ -15,6 +15,7 @@
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
+//! - [`IS_AS_A_MATCH`]: it matters whether an `is` is the `match` that it stands for to a swap as well.
 //! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
 //!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
 //!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; and to it the
@@ -54,6 +55,10 @@ use structure::Origins;
 /// The reason to stop at state on the GPU, wherever it would go.
 const GPU_STATE: &str = "gpu-state";
 
+/// The reason to stop where a swap does something else if it reads an `is` as the `match` that it stands for
+/// (LIB-56), with its branches and their bits. No rule says whether it does (REWRITE-02, #635).
+pub(crate) const IS_AS_A_MATCH: &str = "is over a swap";
+
 /// One version of a swap.
 #[derive(Clone, Copy)]
 pub(crate) struct Side<'v> {
@@ -70,6 +75,8 @@ pub(crate) struct Carried {
     pub(crate) lost: bool,
     /// Only what the model takes for state may find none.
     pub(crate) doubtful: bool,
+    /// Whether state finds no place in it if an `is` is a `match` to a swap as well.
+    pub(crate) lost_as_a_match: bool,
 }
 
 /// An island in both versions.
@@ -98,6 +105,15 @@ struct Pair {
     varied: bool,
 }
 
+/// How a swap reads the two versions.
+#[derive(Clone, Copy, Default)]
+struct Reading {
+    /// Modules are told apart by their names, not by their numbers in the block.
+    by_module: bool,
+    /// An `is` is the `match` that it stands for.
+    is_as_a_match: bool,
+}
+
 struct Swap<'v, 'c> {
     codes: Codes,
     versions: [Version<'v>; 2],
@@ -111,8 +127,7 @@ struct Swap<'v, 'c> {
     doubtful: bool,
     /// Where each part of the state goes.
     moves: Vec<[Key; 2]>,
-    /// Modules are told apart by their names, not by their numbers in the block.
-    by_module: bool,
+    reading: Reading,
     branches: Branches,
     bodies: HashMap<(usize, usize), Rc<Body<'v>>>,
     found: HashMap<[usize; 2], Result<Rc<Found<'v>>, &'static str>>,
@@ -197,6 +212,18 @@ impl<'v> Side<'v> {
         }
     }
 
+    fn has_an_is(&self) -> bool {
+        let mut roles = self.scoped.roles.iter();
+        roles.any(|role| matches!(role, Role::Is { .. }))
+    }
+
+    /// Whether this node stands for a branch of the `match` that an `is` stands for: every one in it but the
+    /// value.
+    fn is_branch_of_an_is(&self, node: usize) -> bool {
+        let around = self.tree.parent(node).map(|of| &self.scoped.roles[of]);
+        matches!(around, Some(Role::Is { value, .. }) if *value != node)
+    }
+
     /// The words that mean what a `let`, a parameter, a binder or a pattern binds.
     fn locals(&self) -> HashSet<usize> {
         let bound = self.scoped.bindings.iter().map(|of| of.name);
@@ -219,12 +246,12 @@ impl<'v> Side<'v> {
 }
 
 impl<'v> Version<'v> {
-    fn new(side: Side<'v>, codes: &mut Codes, by_module: bool) -> Version<'v> {
+    fn new(side: Side<'v>, codes: &mut Codes, reading: Reading) -> Version<'v> {
         let mut forms: HashMap<usize, Vec<usize>> = HashMap::new();
         for (k, binding) in side.scoped.bindings.iter().enumerate() {
             forms.entry(binding.form()).or_default().push(k);
         }
-        let code = match by_module {
+        let code = match reading.by_module {
             false => codes.of(side, |_, word| word.into()),
             true => {
                 let locals = side.locals();
@@ -243,6 +270,7 @@ impl<'v> Version<'v> {
             run: Slower::of(side.scoped),
             origins: Origins::of(side),
             sure: OnceCell::new(),
+            is_as_a_match: reading.is_as_a_match,
         }
     }
 }
@@ -292,20 +320,41 @@ pub(crate) fn carried(
     if from.holds_a_readback() || holds_on_the_gpu(sides[OLD], from) {
         return Err(GPU_STATE);
     }
-    let swap = Swap::of(sides, roots, from, exact, false)?;
+    let read = |reading: Reading| Swap::of(sides, roots, from, exact, reading);
+    let swap = read(Reading::default())?;
     // The model tells the modules apart by their numbers in the block, and so another one before
     // them, or one in their place, changes to it what a name means.
     if sides.iter().any(|side| side.modules.are_many()) {
-        let by_rule = Swap::of(sides, roots, from, exact, true).map_err(|_| FAULT)?;
+        let by_rule = read(Reading {
+            by_module: true,
+            ..Reading::default()
+        });
+        let by_rule = by_rule.map_err(|_| FAULT)?;
         let result = |of: &Swap<'_, '_>| (of.lost, of.doubtful);
         if by_rule.moves != swap.moves || result(&by_rule) != result(&swap) {
             return Err(FAULT);
         }
     }
+    let mut lost_as_a_match = swap.lost;
+    if sides.iter().any(|side| side.has_an_is()) {
+        let as_a_match = read(Reading {
+            is_as_a_match: true,
+            ..Reading::default()
+        });
+        let as_a_match = as_a_match.map_err(|_| IS_AS_A_MATCH)?;
+        // Nothing can ask for the bit of a branch of an `is`: that is `true` or `false`.
+        let moves = as_a_match.moves.iter();
+        let mut moves = moves.filter(|[_, (_, to)]| !sides[NEW].is_branch_of_an_is(*to));
+        if !moves.by_ref().eq(&swap.moves) {
+            return Err(IS_AS_A_MATCH);
+        }
+        lost_as_a_match = as_a_match.lost;
+    }
     Ok(Carried {
         cells: swap.to,
         lost: swap.lost,
         doubtful: swap.doubtful,
+        lost_as_a_match,
     })
 }
 
@@ -395,10 +444,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         roots: [Roots<'v>; 2],
         from: &'c Cells,
         exact: bool,
-        by_module: bool,
+        reading: Reading,
     ) -> Result<Self, &'static str> {
         let mut codes = Codes::default();
-        let versions = sides.map(|side| Version::new(side, &mut codes, by_module));
+        let versions = sides.map(|side| Version::new(side, &mut codes, reading));
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
             codes,
@@ -411,7 +460,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             lost: false,
             doubtful: false,
             moves: Vec::new(),
-            by_module,
+            reading,
             branches: Branches::default(),
             bodies: HashMap::new(),
             found: HashMap::new(),
@@ -440,6 +489,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
             swap.bits(&pair, &found)?;
+            if reading.is_as_a_match && from.ran {
+                swap.bits_of_an_is(&found)?;
+            }
             swap.calls(&pair, &found, &mut todo)?;
             // Before the first tick no bit is there to lose.
             if from.ran {
@@ -496,7 +548,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             side: version.side,
             forms: &version.forms,
             cells: &version.cells,
-            by_module: self.by_module,
+            by_module: self.reading.by_module,
+            is_as_a_match: self.reading.is_as_a_match,
             branches: &mut self.branches,
         };
         let body = Rc::new(walker.walk(head, roots));
@@ -511,7 +564,8 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         let bodies = [OLD, NEW].map(|side| self.body(side, codes[side]));
         let versions = self.versions.each_ref();
-        let found = Found::new(&mut self.codes, versions, bodies, self.by_module).map(Rc::new);
+        let by_module = self.reading.by_module;
+        let found = Found::new(&mut self.codes, versions, bodies, by_module).map(Rc::new);
         self.found.insert(codes, found.clone());
         found
     }
@@ -560,7 +614,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 continue;
             }
             let binding = &old.side.scoped.bindings[k];
-            let name = old.side.local(leaf, self.by_module);
+            let by_module = self.reading.by_module;
+            let name = old.side.local(leaf, by_module);
             let [here, there] = &found.bodies;
             let place = here.place_of(binding.form()).ok_or(FAULT)?;
             let place = found.binder(self.versions.each_ref(), place, name, Names::Kept)?;
@@ -568,7 +623,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.lost = true;
                 continue;
             };
-            let other = new.binding(there.places[place].node, name, self.by_module);
+            let other = new.binding(there.places[place].node, name, by_module);
             let other = other.expect("it binds the name");
             let (first, other) = ([old.reads(k), new.reads(other)], other);
             let other = &new.side.scoped.bindings[other];
@@ -724,6 +779,24 @@ impl<'v, 'c> Swap<'v, 'c> {
                     self.to.branches.insert(at, bits.clone());
                 }
                 None => self.lost = true,
+            }
+        }
+        Ok(())
+    }
+
+    /// The bits of the branches of each `is` in this pair, as those of a `match`: one that finds no place is a
+    /// loss where state or an `(entered?)` stands in the `is` (SWAP-34 in the rules after the commit of the
+    /// model). Whether the old version has computed the `is`, the engine does not know.
+    fn bits_of_an_is(&mut self, found: &Found<'v>) -> Result<(), &'static str> {
+        let old = &self.versions[OLD];
+        let body = &found.bodies[OLD];
+        for (k, place) in body.inside() {
+            let around = place.around.map(|around| body.places[around].node);
+            if old.side.is_branch_of_an_is(place.node)
+                && around.is_some_and(|is| old.holds_state(is))
+                && found.form(k, Kind::Branch)?.is_none()
+            {
+                self.lost = true;
             }
         }
         Ok(())
