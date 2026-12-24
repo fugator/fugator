@@ -9,10 +9,10 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, and own signs.
+//! `send`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls and triggers,
+//! `Stored` and `Save`, the names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
+//! operators and `defop`s that get one, vectors, and own signs.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

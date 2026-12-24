@@ -482,14 +482,16 @@ impl Scoped {
     pub(super) fn sequences(&self, tree: &Tree<'_>) -> Sequences {
         let mut out = Sequences::default();
         let (mut what, mut ends) = (HashMap::new(), HashMap::new());
+        let mut known = 0;
         for (node, role) in self.roles.iter().enumerate() {
             let Role::Sequence(items) = role else {
                 continue;
             };
             out.numbers.insert(node, out.all.len());
             // What stands in a form comes after it, and what a step is rests on what stands in it.
-            for at in (node + 1..self.ends[node]).rev() {
-                if !what.contains_key(&at) {
+            if node >= known {
+                known = self.ends[node];
+                for at in (node + 1..known).rev() {
                     let of = self.what_is(tree, at, &what, &mut ends);
                     what.insert(at, of);
                 }
