@@ -56,12 +56,15 @@ Eine Kette, die eine Deklaration ausschreibt, ist eine ([[DEFOP-31]]); jede ande
 (|> hell (Control :default (|> 0.25 (+ 0.5))))
 ```
 
-```fuga finding=E-MODUL-03@5
+Der Befund steht an der Kette in der Zeile ihres letzten Glieds ([[DEFOP-41]]), an einer falsch geschriebenen an ihrem Anfang:
+
+```fuga finding=E-MODUL-03@6
 (use pult)
 1
 ;; ---
 (module pult)
-(|> 1 (+ 2))
+(|> 1
+    (+ 2))
 ```
 
 ```fuga finding=E-MODUL-03@5
@@ -69,7 +72,19 @@ Eine Kette, die eine Deklaration ausschreibt, ist eine ([[DEFOP-31]]); jede ande
 1
 ;; ---
 (module pult)
-(|> 1 (when true) (Foo))
+(|> 1 (when true)
+    (Foo))
+```
+
+Heißt ein `defop` des Moduls wie eine Umschreibung, ist das Glied sein Aufruf; die Kette schreibt `(Foo (when 1 2))` aus und ist eine Deklaration, die das Modell nicht kennt (Kasten `library` in [[20-expressions]]):
+
+```fuga clean open=library
+(use pult)
+1
+;; ---
+(module pult)
+(defop when [(x Int) (y Int)] -> Int (+ x y))
+(|> 1 (when 2) (Foo))
 ```
 
 ## Modell

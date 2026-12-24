@@ -366,10 +366,7 @@ def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
 
 
 def definition(tree):
-    """module, use, a definition or a declaration, also one that a chain of |> writes out (DEFOP-31): what may stand on
-    the top level of a module that is not the root."""
-    if is_form(tree, '|>'):
-        return is_declaration(piped(tree, lambda e: e.items[0].text in KERN_FORMS))
+    """module, use, a definition or a declaration: what may stand on the top level of a module that is not the root."""
     return is_call(tree) and tree.items[0].text in DEFINITIONS or is_declaration(tree)
 
 
@@ -406,6 +403,20 @@ def in_names(s, m, program, forced):
 NAMELESS = []             # functions(defop, owned) -> True for a defop whose name is no name, so that no rule of this chapter holds for it (84-own-signs); owned(word) says whether a word for a type means a record or an enum of the program
 
 
+def modules_read(text, trees):
+    """The trees of the program a text writes, with the calls in the place of the chains of |>: what a word names hangs on
+    its place in its call (DEFOP-31), and what is a chain hangs on the names; so chains are looked for until there is none."""
+    while '|>' in text and (chains := chains_in(in_one(text, trees, True))):
+        trees = tuple(placed(without_chains(tree, tree.path, chains), tree.path) for tree in trees)
+    return in_one(text, trees)
+
+
+def chains_in(program):
+    """The places, as the text has them, of the chains of |> in a program of all trees of its modules."""
+    at = {place: tree.path for m in program.modules.program for place, tree in zip(m.places, m.forms)}
+    return {at[node.path[:1]] + node.path[1:] for node, whole in gather(program).notes.get('chains', [])}
+
+
 def without_chains(node, path, chains):
     """The tree as the module writes it, with its call in the place of each chain at one of these places."""
     if isinstance(node, Atom):
@@ -414,13 +425,12 @@ def without_chains(node, path, chains):
     return piped(node, lambda e: e.items[0].text == 'for-each') if path in chains else node
 
 
-def modules_read(text, trees):
-    """The trees of the program a text writes: the root module and what use reaches from it, with the names of the
-    program; and what the reader found about the modules. Again with the calls in the place of the chains of |>, while
-    there are any: what a word names hangs on its place in its call (DEFOP-31)."""
+def in_one(text, trees, every=False):
+    """The root module and what use reaches from it as the trees of one program, with the names of the program; and what
+    the reader found about the modules. every: also the expressions that do not belong to it (MOD-25)."""
     block = pieces(text, trees)
     program = reached(block)
-    many, flat, forced, outside, written = len(program) > 1, [], [], [], []
+    many, flat, forced, outside = len(program) > 1, [], [], []
     unique = {n: u for u in program for n, kind, owner in carried(u) if kind in UNIQUE}
     for m in program:
         def owned(word, m=m):
@@ -432,11 +442,10 @@ def modules_read(text, trees):
         if s.outside:
             outside.append(m)
         for tree in m.forms:
-            if m.index and not definition(tree):
+            if m.index and not every and not definition(tree):
                 m.dropped.append(tree)
                 continue
             k = len(flat)
-            written.append(tree.path[0])
             m.places.append((k,))
             names = in_names(s, m, program, forced)
             flat.append(placed(renamed(tree, (k,), *names, names_itself(tree)), (k,)))       # the name of a declaration stays (MOD-15)
@@ -444,8 +453,7 @@ def modules_read(text, trees):
                        if w in unique and w not in s.unique and not s.outside]
     out = Program(flat)
     out.modules = Modules(block, program, forced, outside)
-    chains = {(written[node.path[0]],) + node.path[1:] for node, whole in gather(out).notes.get('chains', [])} if '|>' in text else ()
-    return modules_read(text, tuple(placed(without_chains(tree, tree.path, chains), tree.path) for tree in trees)) if chains else out
+    return out
 
 
 PROGRAMS.append(modules_read)
