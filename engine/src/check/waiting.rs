@@ -35,6 +35,11 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// What an operator keeps for a later tick is no function (STATE-06, STATE-28, STATE-29).
+    Kept {
+        of: Type,
+        node: usize,
+    },
     /// A type needs an instance of an interface (IFACE-03).
     Needs {
         interface: usize,
@@ -231,6 +236,7 @@ impl Later<'_> {
             Later::Field { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
+                | Later::Kept { .. }
                 | Later::With { .. }
                 | Later::Covered { .. }
                 | Later::Word { .. }
@@ -272,6 +278,7 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
             | Later::Word { of, .. }
@@ -455,6 +462,7 @@ impl<'a> Checker<'_, 'a> {
                     self.report("E-FUNKTION-03", self.line(node));
                 }
             }
+            Later::Kept { of, node } => self.kept(of, node),
             Later::Needs {
                 interface,
                 of,

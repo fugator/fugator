@@ -123,6 +123,11 @@ pub(crate) fn is_value(text: &str) -> bool {
     )
 }
 
+/// Whether a leaf is a number above 0, one with a point after rounding (NUM-10).
+pub(crate) fn is_above_zero(text: &str) -> bool {
+    kind(text) == Kind::Number && text.parse::<f32>().is_ok_and(|number| number > 0.0)
+}
+
 /// Whether the text is a row of the digits 0 to 9, at least one long (READ-12).
 fn of_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())

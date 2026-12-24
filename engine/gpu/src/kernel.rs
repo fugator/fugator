@@ -117,6 +117,12 @@ impl Kernel {
                 kernel::Step::HashFloat(hash) => {
                     of.push(What::Computed(wgsl::hash_float(*hash)), Kind::Float);
                 }
+                kernel::Step::Same(a, b) => {
+                    of.push(
+                        What::Computed(wgsl::same(*a, *b, of.steps[*a].1)),
+                        Kind::Bool,
+                    );
+                }
                 kernel::Step::If(condition, then, otherwise) => {
                     let [condition, a, b] = [condition, then, otherwise].map(|&k| wgsl::name(k));
                     let text = format!("select({b}, {a}, {condition})");

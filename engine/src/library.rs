@@ -1,6 +1,6 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with single numbers and
-//! `Bool`, and how many arguments each takes. Their types are in `check/operators.rs`, what they
-//! give in `compute/library.rs`. `vec2`, `vec3`, `ivec2` and `ivec3` build a vector (LIB-31); its
+//! `Bool`, the curves of `83-state-operators` among them, and how many arguments each takes. Their
+//! types are in `check/operators.rs`, what they give in `compute/library.rs`. `vec2`, `vec3`, `ivec2` and `ivec3` build a vector (LIB-31); its
 //! components are fields (LIB-32), and most of the names compute over it per component (LIB-33). What
 //! they give over a colour, and what else the library has, is still among the reasons to stop.
 
@@ -118,6 +118,12 @@ pub enum Head {
     /// `mix`
     Mix,
     Lerp,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
 }
 
 impl Head {
@@ -145,12 +151,15 @@ impl Head {
             "float" => Head::Float,
             "mix" => Head::Mix,
             "lerp" => Head::Lerp,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-29). Another number is `E-AUFRUF-01`
+    /// many as their rules write (LIB-11 to LIB-29, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
     /// (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
@@ -167,7 +176,10 @@ impl Head {
             | Head::CeilInt
             | Head::RoundInt
             | Head::Int
-            | Head::Float => count == 1,
+            | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut => count == 1,
         }
     }
 }

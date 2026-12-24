@@ -158,6 +158,24 @@ impl Pools {
         self.places(lane).iter().any(|place| place.awaits)
     }
 
+    /// Of each place in the lane how often it was filled, and how many filled ones were filled before it; none in an
+    /// empty one.
+    fn order(&self, lane: usize) -> Vec<(u32, Option<usize>)> {
+        let places = self.places(lane);
+        let mut filled: Vec<u64> = places
+            .iter()
+            .filter(|place| place.filled)
+            .map(|place| place.since)
+            .collect();
+        filled.sort_unstable();
+        let rank = |place: &Place| {
+            let before = filled.partition_point(|&since| since < place.since);
+            place.filled.then_some(before)
+        };
+        let places = places.iter().map(|place| (place.generation, rank(place)));
+        places.collect()
+    }
+
     /// Some lanes of some pools, one after the other.
     fn joined(pieces: &[(&Pools, usize, usize)]) -> Pools {
         let lanes = pieces.iter().flat_map(|&(pools, begin, length)| {
@@ -1028,6 +1046,88 @@ impl Data {
                 _,
             ) => unreachable!("the checker gives both sides one type"),
         }
+    }
+
+    /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
+    /// (INCR-10, STATE-06): the two zeros of a `Float` are two values, and two pools are the same where their
+    /// places are, with how often and in which order they were filled. Every kind of value has a line here.
+    pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
+        fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
+            lanes.iter().map(|&[k, l]| a[k] == b[l]).collect()
+        }
+        /// Where these parts of the values are the same, in the entries that are still on.
+        fn all(same: &mut [bool], a: &[Data], b: &[Data], lanes: &[[usize; 2]]) {
+            let on: Vec<usize> = (0..same.len()).filter(|&k| same[k]).collect();
+            let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
+            for (a, b) in a.iter().zip(b) {
+                for (&k, one) in on.iter().zip(a.same(b, &there)) {
+                    same[k] &= one;
+                }
+            }
+        }
+        fn in_lists(same: &mut [bool], a: &Lists, b: &Lists, lanes: &[[usize; 2]]) {
+            let (mut elements, mut of) = (Vec::new(), Vec::new());
+            for (k, &[i, j]) in lanes.iter().enumerate() {
+                let ((first, length), (other, others)) = (a.spans[i], b.spans[j]);
+                same[k] &= length == others;
+                if same[k] {
+                    elements.extend((0..length).map(|n| [first + n, other + n]));
+                    of.extend(vec![k; length]);
+                }
+            }
+            // Where there is no element, its kind of data says nothing.
+            if !elements.is_empty() {
+                for (k, one) in of.into_iter().zip(a.of.same(&b.of, &elements)) {
+                    same[k] &= one;
+                }
+            }
+        }
+        let mut same = vec![true; lanes.len()];
+        match (self, other) {
+            (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
+            (Data::Float(a), Data::Float(b)) => {
+                let bits = |of: &[f32]| of.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                return each(&bits(a), &bits(b), lanes);
+            }
+            (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
+            (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
+                return each(a, b, lanes);
+            }
+            (Data::Unit(_), Data::Unit(_)) => {}
+            (Data::Id(a), Data::Id(b)) => return each(a, b, lanes),
+            (Data::ShowTime(a), Data::ShowTime(b)) => return each(a, b, lanes),
+            (Data::Duration(a), Data::Duration(b)) => return each(a, b, lanes),
+            (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
+            (Data::Record(a), Data::Record(b)) => all(&mut same, &a.fields, &b.fields, lanes),
+            (Data::Case(a), Data::Case(b)) => {
+                same = each(&a.case, &b.case, lanes);
+                for (case, x) in &a.payloads {
+                    let on = (0..lanes.len()).filter(|&k| same[k] && a.case[lanes[k][0]] == *case);
+                    let on: Vec<usize> = on.collect();
+                    let Some(y) = b.payload(*case).filter(|_| !on.is_empty()) else {
+                        continue;
+                    };
+                    let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
+                    let mut of_it = vec![true; on.len()];
+                    all(&mut of_it, x, y, &there);
+                    for (k, one) in on.into_iter().zip(of_it) {
+                        same[k] = one;
+                    }
+                }
+            }
+            (Data::List(a), Data::List(b)) => in_lists(&mut same, a, b, lanes),
+            (Data::Pool(a), Data::Pool(b)) => {
+                for (k, &[i, j]) in lanes.iter().enumerate() {
+                    same[k] = a.kinds[i] == b.kinds[j] && a.order(i) == b.order(j);
+                }
+                in_lists(&mut same, &a.values, &b.values, lanes);
+            }
+            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
+                unreachable!("no cell holds a function or events, and none here a value on the GPU")
+            }
+            _ => unreachable!("the checker gives both one type"),
+        }
+        same
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`. A lane

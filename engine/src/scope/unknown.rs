@@ -13,6 +13,7 @@ use crate::effect::SIGNATURES;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
+use crate::stateful::Stateful;
 
 impl Walk<'_, '_> {
     /// A form that is not written as its chapter says: a finding in its line (FIND-07), and these parts of it
@@ -82,6 +83,8 @@ impl Walk<'_, '_> {
             return self.is_lacking(node, part);
         }
         match self.leaf(node) {
+            // What a function of the library is as a value, no rule says.
+            Some(_) if Stateful::of(name).is_some() => self.hole(node, part::LIBRARY),
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }

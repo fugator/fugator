@@ -215,7 +215,10 @@ impl<'x, 'a> Program<'x, 'a> {
         if items[0] == place {
             return Some((holder, true));
         }
-        let is_another = matches!(roles[holder], Role::Generate { .. } | Role::ForEach { .. });
+        let is_another = match &roles[holder] {
+            Role::Generate { .. } | Role::ForEach { .. } => true,
+            role => role.stateful().is_some_and(|of| !of.compares_lists()),
+        };
         (self.small.is_a_loop(holder) && !is_another).then_some((holder, false))
     }
 
@@ -504,7 +507,10 @@ impl<'x, 'a> Program<'x, 'a> {
             let given: &[&[usize]] = match tree.head(call) {
                 _ if is_at_the_head => &[],
                 Some("fold") => &[&[0, 1, 2], &[1]],
-                Some("filter" | "find" | "find-last" | "remove-where" | "update-where") => &[&[0]],
+                Some(
+                    "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
+                    | "removed",
+                ) => &[&[0]],
                 _ => &[],
             };
             let has_a_keyword = || arguments.iter().any(|&arg| tree.keyword(arg).is_some());

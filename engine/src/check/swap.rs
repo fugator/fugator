@@ -113,7 +113,16 @@ impl Checker<'_, '_> {
         let sent = outputs.filter_map(|output| output.first);
         let others = unnamed.map(|(node, _)| node).chain(faded).chain(sent);
         let others = others.map(|node| (node, self.typ(node)));
-        let types: Vec<(usize, Type)> = names.chain(others).collect();
+        let too = self.scoped.roles.iter().filter_map(Role::holds_too);
+        let too = too.map(|node| {
+            let of = self.typ(node);
+            // Of the function of an `added` the type of its keys: the one of its elements the list shows.
+            match self.types.is_function(of) {
+                true => (node, *self.types.args(of).last().expect("what it gives")),
+                false => (node, of),
+            }
+        });
+        let types: Vec<(usize, Type)> = names.chain(others).chain(too).collect();
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
         for (node, of) in types {
             if self.holds_a_raster(of) {

@@ -8,10 +8,11 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::held::Held;
+use super::held::{Agree, Held};
 use super::kernel::Builder;
+use super::operators::{self, zip};
 use super::raster::AT_ONCE;
-use super::{Walk, operators, reading};
+use super::{Walk, reading};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::identity::Maker;
@@ -34,10 +35,12 @@ pub(super) enum Texel {
     /// The mean of two values and more, each with what `lerp` gives to it against the mean of those before
     /// it; the first one has no share.
     Mean(Vec<f32>),
+    /// What a `smooth` gives for its value before, the new one and how far it goes there.
+    Smoothed,
 }
 
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
-const LERP: Op = Op::Library(Head::Lerp);
+pub(super) const LERP: Op = Op::Library(Head::Lerp);
 
 impl Walk<'_, '_, '_> {
     /// A `select` over these arguments: over rasters one of its own (RASTER-35), over values on the GPU
@@ -121,6 +124,7 @@ impl Walk<'_, '_, '_> {
                 }
                 mean
             }
+            Texel::Smoothed => smoothed(args, active),
         })
     }
 
@@ -169,8 +173,35 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 Ok(mean)
             }
+            Texel::Smoothed => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                let lerped = self.operator(LERP, args)?;
+                self.either(is_there, &args[1], &lerped)
+            }
         }
     }
+}
+
+/// `lerp` over these three, and the second one where that is the first bit for bit (STATE-27).
+pub(super) fn smoothed(args: &[&Column], active: Vec<bool>) -> Column {
+    let is_there = same_lanes(&args[0].data, &args[1].data, &active);
+    let lerped = operators::apply(LERP, args, active);
+    Column {
+        data: Data::select(&is_there, &args[1].data, &lerped.data),
+        finite: zip(&is_there, &lerped.finite, |there, finite| there || finite),
+        ..lerped
+    }
+}
+
+/// In which of these lanes the two have the same value bit for bit.
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
+    let on: Vec<usize> = (0..lanes.len()).filter(|&lane| lanes[lane]).collect();
+    let pairs: Vec<[usize; 2]> = on.iter().map(|&lane| [lane, lane]).collect();
+    let mut same = vec![false; lanes.len()];
+    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs)) {
+        same[lane] = is_same;
+    }
+    same
 }
 
 /// One of two values by a condition, in each lane (RASTER-35).

@@ -34,13 +34,15 @@ const ACTS: [&str; 3] = ["send", "emit", "Save"];
 /// A place where a form has state, reads the bit of a context or names a `defop`, which may do both.
 #[derive(Clone, Copy)]
 pub(super) struct Site {
-    node: usize,
+    pub(super) node: usize,
     /// The innermost branch or body of a `for-each` around, also around a `fn`.
     through: Option<usize>,
     starts: Reach,
     fns: Reach,
     /// Whether a `fn` is around.
     is_in_a_fn: bool,
+    /// Whether a branch is around, which may rest.
+    pub(super) rests: bool,
 }
 
 /// How many of the start values, or of the `fn` and the `:key`, around a place hold what arises there.
@@ -99,6 +101,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 bit: fns,
             },
             is_in_a_fn: self.fns.len() > self.keys,
+            rests: context.rests,
         });
     }
 

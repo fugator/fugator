@@ -496,6 +496,17 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
     }
 
+    /// The same for a cell without a name, which may hold more than its form gives.
+    fn same_types(&mut self, nodes: [usize; 2], varied: bool) -> Result<(), &'static str> {
+        self.same_type(nodes, varied)?;
+        let sides = self.versions.each_ref().map(|of| of.side);
+        let [old, new] = [OLD, NEW].map(|side| sides[side].scoped.roles[nodes[side]].holds_too());
+        match (old, new) {
+            (Some(old), Some(new)) => self.same_type([old, new], varied),
+            _ => Ok(()),
+        }
+    }
+
     /// The body of this code.
     fn body(&mut self, side: usize, code: usize) -> Rc<Body<'v>> {
         if let Some(body) = self.bodies.get(&(side, code)) {
@@ -616,6 +627,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             let is_an_every = match here.roles[node] {
                 Role::Prev { .. } => false,
                 Role::EveryWhen { .. } => true,
+                Role::Stateful { .. } => false,
+                // A name.
                 _ => continue,
             };
             if !column.active.contains(&true) {
@@ -624,7 +637,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             let Some(other) = self.form(found, node)? else {
                 continue;
             };
-            self.same_type([node, other], pair.varied)?;
+            self.same_types([node, other], pair.varied)?;
             let at = self.moved((from, node), (to, other));
             let anew = match is_an_every {
                 true => self.changed([(from, node), at], &column.active)?,
@@ -634,6 +647,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 Role::Prev {
                     start: Some(start), ..
                 } => Cell::Start(start),
+                Role::Stateful { .. } => Cell::Within,
                 _ => Cell::Unread,
             };
             let column = self.refitted(pair, [node, other], cell, column, anew.as_deref())?;
@@ -660,7 +674,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         }
         for (&(_, node), held) in cells.retained.range(range.clone()) {
             if let Some(other) = self.form(found, node)? {
-                self.same_type([node, other], pair.varied)?;
+                self.same_types([node, other], pair.varied)?;
                 self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
                 let mut held = held.clone();
                 held.values =

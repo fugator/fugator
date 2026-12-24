@@ -77,6 +77,16 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
+    "(rising (< x h))",
+    "(if (< (mod t 4) 3) (if (falling (< h (+ x 1.0))) (ticks 9) 0) 7)",
+    "(changed? (Dot :x (if (< x h) x h) :n i :up (= (mod t 3) i)))",
+    "(if (changed? (if (< x h) (Up x) (Turn i (Dot :x x :n t :up true)))) t i)",
+    "(reset-when (= (mod t 3) i) (if (first?) x h))",
+    "(smooth (* x h) 0.05)",
+    "(let [d (smooth (vec2 (* -0.0 x) (if (< t 3) x h)) (seconds (+ tick-dt tick-dt)))] (+ d.x d.y))",
+    "(if (< x h) (smooth x (- h 0.5)) 0.5)",
+    "(ease-in (- 1.5 x))",
+    "(+ (ease-out x) (ease-in-out (* 0.5 x)))",
 ];
 
 /// Bodies of a `for-each` over `dots`, whose element is `d`.

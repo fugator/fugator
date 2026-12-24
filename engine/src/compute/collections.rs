@@ -51,7 +51,7 @@ pub(super) enum Loop {
         /// How many elements there are, each a lane of the call.
         calls: usize,
     },
-    /// A `retain`: the key of each element is one lane of the call.
+    /// A `retain`, an `added` or a `removed`: the key of each element is one lane of the call.
     Retain {
         active: Vec<bool>,
         lists: Lists,
