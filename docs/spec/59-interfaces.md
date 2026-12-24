@@ -240,6 +240,8 @@ AFTER.append(named_twice)
 
 ![[IFACE-13]]
 
+![[IFACE-39]]
+
 ## Eigene Interfaces und Instanzen
 
 Der Prüfer nimmt die Signatur jeder Methode aus ihrem Interface: Ihr Typparameter ist eine Typvariable, und jede Methode verlangt für ihn eine Instanz ihres Interface, wie ein `:where` es verlangt ([[IFACE-11]]). Die Parameter einer Methode in einer Instanz haben die Typen, die das Interface für den Typ der Instanz sagt ([[IFACE-09]]). Welche Interfaces der Bibliothek ein Typ hat, sagt der Abschnitt „Die Interfaces der Bibliothek“ unten; `derive` schreibt sie ([[IFACE-07]], [[IFACE-35]]). Ein Argument, das nicht zum Parameter einer Methode passt, hat seinen Befund an seiner Stelle, wie bei einem `defop`:
@@ -377,10 +379,17 @@ def declare_instances(t):
         if shape(typ) == 'GpuValue':
             t.report('E-TYP-16', node.line, f'eine Instanz für {show_type(typ)}: es gilt die für {show_type(typ.args[0])}')    # IFACE-38
         key = (iface.text, show_type(typ))
-        if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
+        t.facts.note('instances-typed', (node, typ))
+        if says_all(typ) and (key in table or iface.text in HAS and has(iface.text, typ, node, t)):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
+
+
+def says_all(typ):
+    """Is every part of this written type a type? Of one that is not so, nothing says that it is the same as another
+    (IFACE-40)."""
+    return typ != ANY and all(says_all(a) for a in typ.args)
 
 
 def declare_derives(t):
@@ -400,7 +409,7 @@ def declare_derives(t):
                 t.report('E-TYP-16', node.line, 'derive mit einem Interface des Programms; was es dafür schriebe, sagt nichts')
             else:
                 leave_open(t.facts, 'library', f'derive {interface} in Zeile {node.line}')
-        elif (interface, show_type(typ)) in table:
+        elif says_all(typ) and (interface, show_type(typ)) in table:
             second = max(node, table[(interface, show_type(typ))], key=lambda n: n.path)
             t.report('E-TYP-14', second.line, f'({interface} {show_type(typ)}) hat schon eine Instanz')
         elif typ != ANY and (typ.name in derived[interface] or not is_record(typ, t) and (not is_enum(typ, t) or interface == 'Eq')
@@ -547,22 +556,24 @@ def where_holds(interface, typ, node, t):
 
 def define_instances(t):
     """The body of each method of an instance, its parameters typed as the interface says for the type of the
-    instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09)."""
-    for key, node in t.facts.notes['instance-of'].items():
-        param, sigs = interfaces_of(t)[key[0]]
+    instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09).
+    What the interface says nothing of is a hole, and the body is checked all the same (IFACE-41)."""
+    for node, typ in t.facts.notes.get('instances-typed', []):
         iface, typ_node, methods = instance_parts(node)
+        param, sigs = interfaces_of(t)[iface.text]
         names = [m.items[0].text for m, params, body in methods]
         if sorted(names) != sorted(sigs):
-            t.report('E-TYP-16', node.line, f'die Instanz ({" ".join(key)}) hat nicht jede Methode genau einmal')
-        fresh = {param: type_from(typ_node, t)}
+            t.report('E-TYP-16', node.line, f'die Instanz ({iface.text} {show_type(typ)}) hat nicht jede Methode genau einmal')
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
                 t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
-                continue
+            given = sig.positional if sig else []
             for i, p in enumerate(params):
-                t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
-            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
+                t.own[t.binding(m.path, i)] = substituted(given[i], {param: typ}) if i < len(given) else t.hole(p)
+            got = body_type(body, t)
+            if sig:
+                t.expect(substituted(sig.result, {param: typ}), got, body[-1], f'das Ergebnis von {sig.name}')
     for node in t.facts.notes.get('instances-of-a-hole', []):
         for m, params, body in instance_parts(node)[2]:
             body_type(body, t)                           # no interface says what the parameters are (FIND-12)
@@ -591,7 +602,11 @@ WHERE.append(where_holds)
 
 ![[IFACE-05]]
 
+![[IFACE-40]]
+
 ![[IFACE-09]]
+
+![[IFACE-41]]
 
 ![[IFACE-18]]
 

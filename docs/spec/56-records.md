@@ -174,7 +174,7 @@ def type_names_of(facts):
         out.append((node.items[1], 'type', None, node.line))
         if node.items[0].text == 'defenum' and node.path not in facts.notes.get('apart', {}):
             out += [(c.items[0], 'case', node.items[1].text, c.line) for c in node.items[2:]]
-    return out + [entry for more in TYPE_NAMES for entry in more(facts)]
+    return sorted(out + [entry for more in TYPE_NAMES for entry in more(facts)], key=lambda entry: entry[0].path)
 ```
 
 ![[REC-12]]
