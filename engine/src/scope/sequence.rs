@@ -280,7 +280,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         // DEFOP-31: a chain is the call that it writes. The model looks for a sequence and for state in the last stage alone,
         // and goes the way to an `(entered?)` there in the chain as it is written.
-        let mut is_a_fault = false;
+        let mut at_fault = None;
         let holding = out.holding_sequences(tree);
         let waits = out.surely_waiting(tree);
         for sequence in &out.sequences.all {
@@ -322,7 +322,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 if holding[node] {
                     // STEP-29 and STEP-54.
                     found.push(("E-ABLAUF-01", node));
-                    is_a_fault |= !self.holds_in_its_stage(node, &holding);
+                    if !self.holds_in_its_stage(node, &holding) {
+                        at_fault.get_or_insert(node);
+                    }
                 } else if what == What::Acts || is_held {
                     // The names that the `let` binds there or later.
                     let is_bound = |(form, name): (usize, &'a str)| {
@@ -335,13 +337,16 @@ impl<'t, 'a> Walk<'t, 'a> {
                         found.push(("W-HINWEIS-26", node));
                     }
                     let mut sites = self.sites_in(node).iter();
-                    is_a_fault |= has_state != in_its_stage
-                        || tree.is_a_chain(node) && sites.any(|site| self.asks_for_entries(site));
+                    if has_state != in_its_stage
+                        || tree.is_a_chain(node) && sites.any(|site| self.asks_for_entries(site))
+                    {
+                        at_fault.get_or_insert(node);
+                    }
                 }
             }
         }
-        if is_a_fault {
-            self.unstated(FAULT);
+        if let Some(node) = at_fault {
+            self.unstated_at(node, FAULT);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
