@@ -1,0 +1,543 @@
+//! The files of a program that plays (`87-files`), as they lie on the disk: what it reads, also when that changes,
+//! and what it writes. What a program gives is not stated here (AGENTS.md rule 30): it is held against a rehearsal of
+//! the recording (ZS-10), against the same content as a line of a script, or against what the program sends.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Sender, channel};
+use std::time::{Duration, Instant};
+
+use fugator::Size;
+use fugator::command::{
+    Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
+};
+use fugator::play::script_line;
+use fugator::project::{File, Project};
+
+/// A new folder for one test, which goes with it.
+struct Folder(PathBuf);
+
+impl Folder {
+    fn new(name: &str) -> Folder {
+        let name = format!("fugator-{}-disk-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(name);
+        fs::create_dir(&folder).unwrap();
+        Folder(folder)
+    }
+
+    fn write(&self, name: &str, text: &str) {
+        fs::write(self.0.join(name), text).unwrap();
+    }
+
+    fn read(&self, name: &str) -> String {
+        fs::read_to_string(self.0.join(name)).unwrap()
+    }
+
+    /// The names of what lies in a folder of it, but for what is hidden.
+    fn names(&self, of: &str) -> Vec<String> {
+        let entries = fs::read_dir(self.0.join(of)).unwrap();
+        let names = entries.map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        let mut names: Vec<String> = names.filter(|name| !name.starts_with('.')).collect();
+        names.sort();
+        names
+    }
+
+    fn project(&self, text: &str) -> Project {
+        project(text).in_folder(&self.0)
+    }
+
+    /// Performs a program that lies here for so many ticks.
+    fn performed(&self, text: &str, ticks: usize) -> Vec<Told> {
+        performed(&self.project(text), ticks, true, |_, _, _| {})
+    }
+}
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
+
+/// Performs a program for at most so many ticks, and gives what was told. With all of it `hears` can end the run
+/// and change the program.
+fn performed(
+    project: &Project,
+    ticks: usize,
+    writes: bool,
+    mut hears: impl FnMut(&[Told], &Sender<Result<String, String>>, &Sender<Changed>),
+) -> Vec<Told> {
+    let (send, lines) = channel();
+    let (change, changes) = channel();
+    let performance = Performance {
+        size: Size::Of(4, 2),
+        ticks: Some(ticks),
+        lines: &lines,
+        writes,
+        changes: Some(&changes),
+    };
+    let mut told = Vec::new();
+    let mut hear = |of: Told| {
+        told.push(of);
+        hears(&told, &send, &change);
+        Ok(())
+    };
+    perform(project, &performance, None, in_short, None, &mut hear).unwrap();
+    told
+}
+
+/// How it was with a device, one state after the other.
+fn states<'t>(told: &'t [Told], device: &str) -> Vec<&'t State> {
+    let states = told.iter().filter_map(|of| match of {
+        Told::Device { name, state } if name == device => Some(state),
+        _ => None,
+    });
+    states.collect()
+}
+
+fn is_gone(state: &&State) -> bool {
+    matches!(state, State::Gone(_))
+}
+
+/// The values of the ticks, one after the other, each once where it stays.
+fn values(told: &[Told]) -> Vec<&str> {
+    let mut values: Vec<&str> = told.iter().filter_map(value).collect();
+    values.dedup();
+    values
+}
+
+fn value(of: &Told) -> Option<&str> {
+    match of {
+        Told::Tick { shown, .. } => shown.value.as_deref(),
+        _ => None,
+    }
+}
+
+fn missed(told: &[Told]) -> Vec<&str> {
+    let missed = told.iter().filter_map(|of| match of {
+        Told::Missed { message, .. } => Some(message.as_str()),
+        _ => None,
+    });
+    missed.collect()
+}
+
+/// What a program gives in a rehearsal without a file.
+fn rehearsed(text: &str, ticks: usize) -> Vec<String> {
+    let rehearsal = Rehearsal {
+        ticks,
+        size: Size::Of(4, 2),
+        limit: None,
+    };
+    let answer = rehearse(&project(text), rehearsal, None, in_short, None).unwrap();
+    let values = answer.ticks.into_iter().map(|tick| tick.value.unwrap());
+    values.collect()
+}
+
+/// ZS-10: what came in, as the lines of a script behind the program, gives the same ticks.
+fn is_as_recorded(text: &str, told: &[Told]) {
+    let mut recording = text.to_string();
+    for of in told {
+        if let Told::Heard { at, line, .. } = of {
+            recording += "\n";
+            recording += &script_line(*at, line).unwrap();
+        }
+    }
+    let played: Vec<&str> = told.iter().filter_map(value).collect();
+    assert_eq!(rehearsed(&recording, played.len()), played);
+}
+
+/// A program that reads a file and says whether it can.
+fn reads(file: &str, of_type: &str, other: &str) -> String {
+    format!(
+        "(defrecord Zeile (name String) (zahl Float))\n(defrecord Liest (was {of_type}) (gut Bool))\n\
+         (File x :file \"{file}\" :type {of_type} :else {other} :watch true)\n\
+         (let [] (Liest :was (file x) :gut (ok? x)))"
+    )
+}
+
+/// FILE-41, FILE-49, FILE-50: what stands in a file is there in the first tick, as if a line of a script said it.
+#[test]
+fn a_file_is_read_before_the_first_tick() {
+    let folder = Folder::new("first");
+    folder.write("a.csv", "\u{feff}name;zahl\r\nSüd;1,5\r\n\"a;b\";2\r\n");
+    folder.write("a.json", "[1.5,\n 2]");
+    folder.write("a.txt", "a \"b\"\nc");
+    let table = reads("a.csv", "(List Zeile)", "(list Zeile)");
+    let numbers = reads("a.json", "(List Float)", "(list Float)");
+    let text = reads("a.txt", "String", "\"\"");
+    for (text, line) in [
+        (
+            table,
+            "[(Zeile :name \"Süd\" :zahl 1.5) (Zeile :name \"a;b\" :zahl 2.0)]",
+        ),
+        (numbers, "[1.5 2.0]"),
+        (text, "\"a \\\"b\\\"\\nc\""),
+    ] {
+        let told = folder.performed(&text, 2);
+        let script = format!("{text}\n;; @ 0 x {line}");
+        let played: Vec<&str> = told.iter().filter_map(value).collect();
+        assert_eq!(played, rehearsed(&script, 2));
+        assert_ne!(played, rehearsed(&text, 2));
+        assert!(matches!(states(&told, "x")[..], [State::Open(_)]));
+        is_as_recorded(&text, &told);
+    }
+}
+
+/// FILE-43, FILE-44, FILE-63, FILE-67, FILE-69: a file that changes is read again; what cannot be read changes
+/// nothing but `ok?`, and neither does one that goes.
+#[test]
+fn a_file_is_read_again_when_it_changes() {
+    let folder = Folder::new("again");
+    folder.write("a.json", "1");
+    let text = reads("a.json", "Int", "0");
+    let steps = [Some("2"), Some("[3"), Some("4"), None, Some("5")];
+    let mut steps = steps.into_iter();
+    let mut seen = 0;
+    let hears = |told: &[Told], send: &Sender<Result<String, String>>, _: &Sender<Changed>| {
+        // The next one, once the program has said something new of the last.
+        let is_new = matches!(told.last(), Some(Told::Tick { .. })) && values(told).len() > seen;
+        if !is_new {
+            return;
+        }
+        seen += 1;
+        match steps.next() {
+            Some(Some(content)) => folder.write("a.json", content),
+            Some(None) => fs::remove_file(folder.0.join("a.json")).unwrap(),
+            None => send.send(Ok(END.to_string())).unwrap(),
+        }
+    };
+    let told = performed(&folder.project(&text), 60 * 60, true, hears);
+    let line = |k: usize, says: &str| format!("\n;; @ {k} x {says}");
+    let says = ["1", "2", ":unreadable", "4", ":gone", "5"];
+    let script: String = (0..).zip(says).map(|(k, says)| line(4 * k, says)).collect();
+    let mut as_scripted = rehearsed(&format!("{text}{script}"), 12);
+    as_scripted.dedup();
+    assert_eq!(values(&told), as_scripted);
+    let states = states(&told, "x");
+    let gone: Vec<bool> = states.iter().map(is_gone).collect();
+    assert_eq!(gone, [false, true, false, true, false]);
+    // Which file, which line (FILE-45).
+    assert!(matches!(states[1], State::Gone(why) if why.starts_with("a.json, line 1: ")));
+    is_as_recorded(&text, &told);
+}
+
+/// FILE-66: with `:watch false` it is read once.
+#[test]
+fn a_file_that_is_not_watched_is_read_once() {
+    let folder = Folder::new("once");
+    folder.write("a.json", "1");
+    let text = reads("a.json", "Int", "0").replace(":watch true", ":watch false");
+    let told = performed(&folder.project(&text), 60, true, |told, _, _| {
+        if told.len() == 5 {
+            folder.write("a.json", "2");
+        }
+    });
+    assert_eq!(values(&told).len(), 1);
+}
+
+/// FILE-47: where a file cannot be read in the beginning, its last content that could be read holds; where it is
+/// gone, that does not count.
+#[test]
+fn the_last_content_holds_where_a_file_is_broken_in_the_beginning() {
+    let folder = Folder::new("last");
+    let text = reads("a.json", "Int", "0").replace(" :gut (ok? x)", " :gut true");
+    folder.write("a.json", "7");
+    let good = folder.performed(&text, 2);
+    folder.write("a.json", "7 8");
+    let broken = folder.performed(&text, 2);
+    assert_eq!(values(&broken), values(&good));
+    assert!(matches!(states(&broken, "x")[..], [State::Gone(_)]));
+    is_as_recorded(&text, &broken);
+    fs::remove_file(folder.0.join("a.json")).unwrap();
+    let missing = folder.performed(&text, 2);
+    assert_eq!(values(&missing), rehearsed(&text, 1));
+    assert_ne!(values(&missing), values(&good));
+}
+
+/// A program that sends these records to a `CsvLog` in its first tick.
+fn logs(fields: &str, records: &str, options: &str) -> String {
+    format!(
+        "(defrecord Zeile {fields})\n(CsvLog p :file \"log/p.csv\" :type Zeile {options})\n\
+         (when (entered?) (for-each [z [{records}]] (send z -> p)))\n(ok? p)"
+    )
+}
+
+const FIELDS: &str = "(name String) (zahl Float)";
+const RECORDS: &str = "(Zeile :name \"a, \\\"b\\\"\\nc\" :zahl 0.1) (Zeile :name \"\" :zahl -2.5)";
+
+/// FILE-77, FILE-81, FILE-84, FILE-85: what a program writes it reads as the same, and it goes on behind what is
+/// there.
+#[test]
+fn a_log_is_read_as_it_was_sent() {
+    let folder = Folder::new("log");
+    for options in [":time false", ":time false :separator \";\""] {
+        let sends = logs(FIELDS, RECORDS, options);
+        assert_eq!(missed(&folder.performed(&sends, 2)), [""; 0]);
+        folder.performed(&sends, 2);
+        let read = reads("log/p.csv", "(List Zeile)", "(list Zeile)");
+        let script = format!("{read}\n;; @ 0 x [{RECORDS} {RECORDS}]");
+        assert_eq!(values(&folder.performed(&read, 2)), rehearsed(&script, 1));
+        fs::remove_file(folder.0.join("log/p.csv")).unwrap();
+    }
+}
+
+/// FILE-78, FILE-82, FILE-97: the first column says when; a file with other columns, or that is no table, goes out of
+/// the way.
+#[test]
+fn another_table_goes_out_of_the_way() {
+    let folder = Folder::new("other");
+    let sends = logs(FIELDS, RECORDS, "");
+    folder.performed(&sends, 2);
+    let first = folder.read("log/p.csv");
+    let lines: Vec<&str> = first.lines().collect();
+    assert_eq!(lines[0], "time,name,zahl");
+    let time = lines[1].split(',').next().unwrap();
+    let digits = |of: &str| {
+        of.split(['-', ' ', ':'])
+            .map(|n| n.parse::<u32>().is_ok())
+            .collect::<Vec<bool>>()
+    };
+    assert_eq!(digits(time), [true; 6]);
+    folder.performed(&logs("(anders Int)", "(Zeile :anders 1)", ""), 2);
+    assert_eq!(folder.names("log"), ["p-1.csv", "p.csv"]);
+    assert_eq!(folder.read("log/p-1.csv"), first);
+    folder.write("log/p.csv", "time,name,zahl\n\"");
+    folder.performed(&sends, 2);
+    assert_eq!(folder.names("log"), ["p-1.csv", "p-2.csv", "p.csv"]);
+    assert_eq!(
+        folder.read("log/p.csv").lines().count(),
+        first.lines().count()
+    );
+}
+
+/// FILE-86: while a file cannot be written the program knows it, and no line is lost.
+#[test]
+fn a_log_waits_until_it_can_write() {
+    let folder = Folder::new("waits");
+    let in_the_way = folder.0.join("log/p.csv");
+    fs::create_dir_all(&in_the_way).unwrap();
+    let sends = logs(FIELDS, RECORDS, ":time false");
+    let never = folder.performed(&sends, 4);
+    assert!(states(&never, "p").iter().all(is_gone));
+    assert_eq!(missed(&never), ["2 lines"]);
+    let told = performed(&folder.project(&sends), 60 * 60, true, |told, send, _| {
+        if let Some(Told::Device { state, .. }) = told.last() {
+            match state {
+                State::Gone(_) => fs::remove_dir(&in_the_way).unwrap(),
+                _ => send.send(Ok(END.to_string())).unwrap(),
+            }
+        }
+    });
+    let gone: Vec<bool> = states(&told, "p").iter().map(is_gone).collect();
+    assert_eq!(gone, [true, false]);
+    is_as_recorded(&sends, &told);
+    let there = Folder::new("there");
+    there.performed(&sends, 2);
+    assert_eq!(folder.read("log/p.csv"), there.read("log/p.csv"));
+}
+
+/// FILE-88 to FILE-91, FILE-94: a folder takes texts and pictures under names that do not lead out of it.
+#[test]
+fn a_folder_takes_texts_and_pictures() {
+    let folder = Folder::new("folder");
+    let picture = "(generate (rel 1.0) (fn [p] p.uv.x))";
+    let written = [
+        "(WriteText \"b/a.txt\" \"Süd\\n\")",
+        "(WriteText \"alt.txt\" \"neu\")",
+        "(WriteText \"../a.txt\" \"x\")",
+        "(WriteText \"/a.txt\" \"x\")",
+    ];
+    let texts = format!("(for-each [t [{}]] (send t -> f))", written.join(" "));
+    let pictures =
+        ["a.png", "a.jpg"].map(|name| format!("(send (WriteImage \"{name}\" {picture}) -> f)"));
+    let sends = [vec![texts], pictures.to_vec()].concat();
+    let sends = sends.iter().map(|of| format!("\n(when (entered?) {of})"));
+    let text = format!("(Folder f :folder \"f/\"){}", sends.collect::<String>());
+    fs::create_dir(folder.0.join("f")).unwrap();
+    folder.write("f/alt.txt", "alt");
+    let told = folder.performed(&text, 3);
+    let mut missed = missed(&told);
+    missed.sort_unstable();
+    assert_eq!(missed, ["../a.txt", "/a.txt", "a.jpg"]);
+    assert_eq!(folder.names(""), ["f"]);
+    assert_eq!(folder.names("f"), ["a.png", "alt.txt", "b"]);
+    assert_eq!(folder.read("f/b/a.txt"), "Süd\n");
+    assert_eq!(folder.read("f/alt.txt"), "neu");
+    let png = fs::read(folder.0.join("f/a.png")).unwrap();
+    assert!(png.starts_with(b"\x89PNG"));
+    assert_eq!(png[16..24], [0, 0, 0, 4, 0, 0, 0, 2]);
+}
+
+/// Where a program is not to write, it writes nothing, not even what it has read, and hears that it cannot; and it
+/// reads nothing to which a link leads out of its folder.
+#[test]
+fn a_program_that_is_not_to_write_writes_nothing() {
+    let (folder, other) = (Folder::new("reads"), Folder::new("elsewhere"));
+    other.write("a.json", "1");
+    folder.write("b.json", "1");
+    let sends = logs(FIELDS, RECORDS, "").replace("\n(ok? p)", "");
+    let sources = "(File b :file \"b.json\" :type Int :else 0 :watch true)\n\
+                   (File a :file \"link/a.json\" :type Int :else 0 :watch true)";
+    let text = format!("{sources}\n{sends}\n[(ok? a) (ok? b) (ok? p)]");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other.0, folder.0.join("link")).unwrap();
+    let before = folder.names("");
+    let told = performed(&folder.project(&text), 4, false, |_, _, _| {});
+    assert!(states(&told, "p").iter().all(is_gone));
+    assert!(states(&told, "a").iter().all(is_gone));
+    assert!(matches!(states(&told, "b")[..], [State::Open(_)]));
+    assert_eq!(folder.names(""), before);
+    assert!(!folder.0.join(".fugator").exists());
+    is_as_recorded(&text, &told);
+    #[cfg(unix)]
+    {
+        let told = folder.performed(&text, 2);
+        assert!(matches!(states(&told, "a")[..], [State::Open(_)]));
+    }
+}
+
+/// FILE-72: a hint at each source whose file is missing; what a program writes does not have to be there.
+#[test]
+fn a_file_that_is_missing_is_a_hint() {
+    let folder = Folder::new("missing");
+    folder.write("a.json", "1");
+    let source = |name: &str, path: &str| {
+        format!("(File {name} :file \"{path}\" :type Int :else 0 :watch true)\n")
+    };
+    let text = [
+        source("a", "a.json"),
+        source("b", "b.json"),
+        "(Images c :folder \"c\" :watch true)\n(Video d :file \"d.mp4\")\n(Sound e)\n".to_string(),
+        "(Folder f :folder \"f\")\n(file a)".to_string(),
+    ];
+    let project = folder.project(&text.concat());
+    let hints = |findings: &[fugator::command::Placed]| {
+        let hints = findings.iter().filter(|of| of.code == "W-HINWEIS-24");
+        hints.map(|of| of.line).collect::<Vec<u32>>()
+    };
+    let rehearsal = Rehearsal {
+        ticks: 1,
+        size: Size::Unknown,
+        limit: None,
+    };
+    let rehearsed = || rehearse(&project, rehearsal, None, in_short, None).unwrap();
+    assert_eq!(hints(&rehearsed().findings), [2, 3, 4]);
+    let told = performed(&project, 1, true, |_, _, _| {});
+    let [Told::Findings(findings), ..] = &told[..] else {
+        panic!("{told:?}");
+    };
+    assert_eq!(hints(findings), [2, 3, 4]);
+    fs::create_dir(folder.0.join("c")).unwrap();
+    folder.write("b.json", "?");
+    assert_eq!(hints(&rehearsed().findings), [4]);
+}
+
+/// DEVICE-53, FILE-65: a source that a swap brings is read before its first tick, one that stays is not read again,
+/// and a log goes on in its file.
+#[test]
+fn a_swap_opens_what_is_new() {
+    let folder = Folder::new("swap");
+    folder.write("a.json", "1");
+    folder.write("b.json", "2");
+    let source =
+        |name: &str| format!("(File {name} :file \"{name}.json\" :type Int :else 0 :watch true)\n");
+    let log = |field: &str| {
+        format!(
+            "(defrecord Zeile ({field} Int))\n(CsvLog p :file \"p.csv\" :type Zeile :time false)\n\
+             (send (Zeile :{field} (file a)) -> p)\n"
+        )
+    };
+    let before = format!("{}{}[(file a)]", source("a"), log("eins"));
+    let after = format!(
+        "{}{}{}[(file a) (file b)]",
+        source("a"),
+        source("b"),
+        log("zwei")
+    );
+    let mut coming = Some(Changed::Version {
+        project: Ok(folder.project(&after)),
+        confirm: true,
+    });
+    let mut left = 10;
+    let told = performed(&folder.project(&before), 600, true, |told, send, change| {
+        if !matches!(told.last(), Some(Told::Tick { .. })) {
+            return;
+        }
+        if told.len() > 20
+            && let Some(version) = coming.take()
+        {
+            change.send(version).unwrap();
+        }
+        if told.iter().any(|of| matches!(of, Told::Swapped { .. })) {
+            left -= 1;
+            if left == 0 {
+                send.send(Ok(END.to_string())).unwrap();
+            }
+        }
+    });
+    // What comes with a tick is there in the next one (FILE-65).
+    let script = |text: &str, lines: &str| rehearsed(&format!("{text}{lines}"), 2);
+    let first = script(&before, "\n;; @ 0 a 1");
+    let second = script(&after, "\n;; @ 0 a 1\n;; @ 1 b 2");
+    let mut as_scripted = [first, second].concat();
+    as_scripted.dedup();
+    assert_eq!(values(&told), as_scripted);
+    assert_eq!(states(&told, "a").len(), 1);
+    assert_eq!(folder.names(""), ["a.json", "b.json", "p-1.csv", "p.csv"]);
+    for (name, field) in [("p-1.csv", "eins"), ("p.csv", "zwei")] {
+        let text = folder.read(name);
+        let mut lines = text.lines();
+        assert_eq!(lines.next(), Some(field));
+        assert!(lines.next().is_some());
+    }
+}
+
+/// FILE-64: a file that is written all the time is read all the same, and what cannot be read of it is no fault.
+#[test]
+fn a_file_that_changes_all_the_time_is_read() {
+    let folder = Folder::new("often");
+    folder.write("a.json", "0");
+    let text = reads("a.json", "Int", "0");
+    let mut n = 0;
+    let mut last = Instant::now();
+    let told = performed(&folder.project(&text), 60 * 60, true, |told, send, _| {
+        if last.elapsed() < Duration::from_millis(100) {
+            return;
+        }
+        last = Instant::now();
+        n += 1;
+        // Half of the time someone has not written it to its end.
+        folder.write("a.json", if n % 2 == 0 { "[" } else { "" });
+        folder.write(
+            "a.json",
+            &if n % 2 == 0 {
+                "[".to_string()
+            } else {
+                n.to_string()
+            },
+        );
+        if values(told).len() > 4 || n > 100 {
+            send.send(Ok(END.to_string())).unwrap();
+        }
+    });
+    assert!(n < 100, "{:?}", values(&told));
+    assert!(matches!(states(&told, "x")[..], [State::Open(_)]));
+    is_as_recorded(&text, &told);
+}
+
+/// A program without a folder has no files.
+#[test]
+fn a_program_without_a_folder_has_no_files() {
+    assert!(!Path::new("log").exists());
+    let sends = logs(FIELDS, RECORDS, "");
+    let told = performed(&project(&sends), 2, true, |_, _, _| {});
+    assert!(states(&told, "p").iter().all(is_gone));
+    assert!(!Path::new("log").exists());
+}

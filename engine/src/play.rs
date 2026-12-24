@@ -23,10 +23,10 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use crate::content::reading::{Fails, value_in_file};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
 use crate::kernel::{By, Device};
-use crate::content::reading::{Fails, value_in_file};
 use crate::message::Heard;
 use crate::osc::Message;
 use crate::session::{Judged, Version};
@@ -298,9 +298,10 @@ pub(crate) fn sources(text: &str, size: Size) -> Vec<(u32, Peripheral)> {
         return Vec::new();
     };
     let program = module::read(text, &read, 0);
-    let version = program.as_ref().ok().and_then(|program| {
-        crate::version(text, &read, program, size, None).ok()
-    });
+    let version = program
+        .as_ref()
+        .ok()
+        .and_then(|program| crate::version(text, &read, program, size, None).ok());
     version.map_or_else(Vec::new, |version| version.sources_and_lines())
 }
 

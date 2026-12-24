@@ -26,7 +26,10 @@ pub(crate) enum Judged {
     /// It says these lines, and each was taken or not, for this reason.
     Lines(Vec<(String, Result<(), &'static str>)>),
     /// The same for what stands in the file of a source, and why it cannot be read, if it cannot.
-    File(Vec<(String, Result<(), &'static str>)>, Result<(), Unreadable>),
+    File(
+        Vec<(String, Result<(), &'static str>)>,
+        Result<(), Unreadable>,
+    ),
     /// A message that no entry of its device takes.
     PassesBy,
 }
@@ -211,7 +214,9 @@ impl Version<'_> {
     fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
         let stay = before.map(|before| device::stay([before.side(), self.side()]));
         let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
-        let sources = self.devices().filter(|&(number, of)| of.is_a_source() && !goes_on(number));
+        let sources = self
+            .devices()
+            .filter(|&(number, of)| of.is_a_source() && !goes_on(number));
         sources.map(|(_, of)| self.peripheral(of)).collect()
     }
 
@@ -219,7 +224,9 @@ impl Version<'_> {
     pub(crate) fn sources_and_lines(&self) -> Vec<(u32, Peripheral)> {
         let sources = self.devices().filter(|(_, of)| of.is_a_source());
         let line = |of: &Declaration| self.tree.nodes()[of.node].line;
-        sources.map(|(_, of)| (line(of), self.peripheral(of))).collect()
+        sources
+            .map(|(_, of)| (line(of), self.peripheral(of)))
+            .collect()
     }
 
     /// What was sent to devices that take messages, each with the name of its device.

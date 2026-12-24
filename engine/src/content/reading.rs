@@ -288,7 +288,10 @@ fn float_in(part: &Part, has_commas: bool) -> Option<f32> {
         }
         _ => return None,
     };
-    number.parse().ok().filter(|number: &f32| number.is_finite())
+    number
+        .parse()
+        .ok()
+        .filter(|number: &f32| number.is_finite())
 }
 
 /// The whole number that a number of JSON is, as in `7`, `7.0` and `0.7e1`, where an `Int` holds it.
@@ -306,12 +309,21 @@ fn whole(number: &str) -> Option<i32> {
         return Some(0);
     }
     // A power that no `i64` holds lies far beyond every `Int`, or so does the number behind the point.
-    let far = if power.starts_with('-') { i64::MIN } else { i64::MAX };
+    let far = if power.starts_with('-') {
+        i64::MIN
+    } else {
+        i64::MAX
+    };
     let zeros = (digits.len() - significant.len()) as i64 - fraction.len() as i64;
     let zeros = zeros.saturating_add(power.parse().unwrap_or(far));
     // The largest `Int` has ten digits.
     let zeros = u32::try_from(zeros).ok().filter(|&zeros| zeros < 10)?;
-    let n: i64 = significant.get(..11).is_none().then_some(significant)?.parse().ok()?;
+    let n: i64 = significant
+        .get(..11)
+        .is_none()
+        .then_some(significant)?
+        .parse()
+        .ok()?;
     i32::try_from(sign * n * 10_i64.pow(zeros)).ok()
 }
 
@@ -342,7 +354,16 @@ mod tests {
     /// A number is whole as often as it is one, however it is written.
     #[test]
     fn a_number_is_whole_however_it_is_written() {
-        for n in [0, 7, -7, 10, 120, 2_147_483_647, -2_147_483_648, 1_000_000_000] {
+        for n in [
+            0,
+            7,
+            -7,
+            10,
+            120,
+            2_147_483_647,
+            -2_147_483_648,
+            1_000_000_000,
+        ] {
             let forms = [
                 format!("{n}"),
                 format!("{n}.0"),

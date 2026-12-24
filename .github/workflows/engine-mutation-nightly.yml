@@ -94,7 +94,7 @@ jobs:
           commit=$(tr -d '[:space:]' < engine/spec-commit)
           # The sum is that of engine.yml, so that each finds what the other has asked; not every one of the files is
           # there yet (PR 412 brings two of them).
-          sum=$(for f in model.py damage.py kept.jsonl; do [ ! -e "engine/conformance/$f" ] || cat "engine/conformance/$f"; done | sha256sum | cut -c1-16)
+          sum=$(for f in model.py damage.py kept.jsonl files.jsonl; do [ ! -e "engine/conformance/$f" ] || cat "engine/conformance/$f"; done | sha256sum | cut -c1-16)
           key="model-$(git rev-parse "$commit:docs")-$(git rev-parse "$commit:model")-$sum"
           echo "commit=$commit" >> "$GITHUB_OUTPUT"
           echo "key=$key" >> "$GITHUB_OUTPUT"

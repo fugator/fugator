@@ -327,7 +327,11 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    (post, lights, told): (&mut Post, &mut Lights, &mut Option<Vec<(usize, i128, Value)>>),
+    (post, lights, told): (
+        &mut Post,
+        &mut Lights,
+        &mut Option<Vec<(usize, i128, Value)>>,
+    ),
     by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {

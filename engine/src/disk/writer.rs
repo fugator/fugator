@@ -70,7 +70,9 @@ impl<T> Todo<T> {
     /// Waits so long, but no longer than until nothing comes any more.
     fn rests(&self, long: Duration) {
         let goes_on = |held: &mut Held<T>| !held.is_over;
-        let held = self.is_there_more.wait_timeout_while(self.held(), long, goes_on);
+        let held = self
+            .is_there_more
+            .wait_timeout_while(self.held(), long, goes_on);
         drop(held);
     }
 }
@@ -188,9 +190,7 @@ fn writes_lines(path: &Path, todo: &Todo<Step>, tells: &Sender<Result<(), String
         };
         let log = writing.log;
         let lines = steps.iter().filter_map(|step| match step {
-            Step::Line(at, message) => {
-                log.line(log.has_time.then(|| zone.text(*at)), message)
-            }
+            Step::Line(at, message) => log.line(log.has_time.then(|| zone.text(*at)), message),
             Step::Begins(..) => None,
         });
         let result = writing.writes(&lines.collect::<String>());
@@ -301,7 +301,9 @@ fn free_name(path: &Path) -> PathBuf {
     };
     let mut names = (1..).map(|k| path.with_file_name(format!("{stem}-{k}{ending}")));
     let is_free = |path: &PathBuf| fs::symlink_metadata(path).is_err();
-    names.find(is_free).expect("there are more names than files")
+    names
+        .find(is_free)
+        .expect("there are more names than files")
 }
 
 /// A file that is written as a whole: where, and what.
@@ -428,4 +430,49 @@ fn writes_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
         let _ = fs::remove_file(&part);
     }
     written
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// FILE-86: of more lines than are held the oldest go, whatever stands between them.
+    #[test]
+    fn the_last_lines_are_held() {
+        let log = Log {
+            separator: ',',
+            has_time: false,
+        };
+        let line = |k: usize| match k % 1000 {
+            0 => Step::Begins(log, k.to_string()),
+            _ => Step::Line(SystemTime::now(), Value::Int(k as i32)),
+        };
+        let mut steps: VecDeque<Step> = (0..LINES + 5000).map(line).collect();
+        let heads = |steps: &VecDeque<Step>| steps.len() - lines_in(steps);
+        let before = heads(&steps);
+        keeps_the_last(&mut steps);
+        assert_eq!((lines_in(&steps), heads(&steps)), (LINES, before));
+        let last = LINES as i32 + 4999;
+        assert!(matches!(steps.back(), Some(Step::Line(_, Value::Int(k))) if *k == last));
+        steps.truncate(LINES);
+        let held = steps.len();
+        keeps_the_last(&mut steps);
+        assert_eq!(steps.len(), held);
+    }
+
+    #[test]
+    fn a_free_name_keeps_the_ending() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-names", std::process::id()));
+        fs::create_dir(&folder).unwrap();
+        for (name, free) in [
+            ("a.b.csv", "a.b-1.csv"),
+            ("a.b.csv", "a.b-2.csv"),
+            ("log", "log-1"),
+        ] {
+            let path = free_name(&folder.join(name));
+            assert_eq!(path, folder.join(free));
+            fs::write(path, "").unwrap();
+        }
+        fs::remove_dir_all(folder).unwrap();
+    }
 }

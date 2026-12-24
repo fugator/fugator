@@ -71,7 +71,8 @@ const TOOLS: [Tool; 6] = [
         name: "play",
         reads_only: false,
         says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
-               outside comes in with send. One program plays at a time.",
+               outside comes in with send. It reads its files, from the folder in which the program lies, \
+               and writes none. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
     },
     Tool {

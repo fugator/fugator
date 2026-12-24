@@ -208,7 +208,13 @@ mod tests {
     #[test]
     fn a_file_is_read_when_it_rests_or_changes_for_long() {
         let at = |of: u64| Duration::from_millis(of);
-        for (every, until) in [(10, 5000), (100, 1900), (100, 2300), (499, 4000), (500, 3000)] {
+        for (every, until) in [
+            (10, 5000),
+            (100, 1900),
+            (100, 2300),
+            (499, 4000),
+            (501, 3000),
+        ] {
             let changes: Vec<u64> = (0..=until).step_by(every).collect();
             let last = *changes.last().unwrap();
             let reads = read_at(&changes);
@@ -221,5 +227,36 @@ mod tests {
             let late = changes.iter().filter(|&&of| at(of) >= LONG && !has_pauses);
             assert!(others.iter().map(|of| of.0).eq(late.copied()));
         }
+    }
+
+    /// FILE-75, and whatever links there are.
+    #[test]
+    fn a_place_is_written_as_it_is_called() {
+        let folder = std::env::temp_dir().join(format!("fugator-{}-place", std::process::id()));
+        std::fs::create_dir_all(folder.join("Fotos")).unwrap();
+        std::fs::write(folder.join("Fotos/a.csv"), "").unwrap();
+        let place = |path: &str| Place {
+            folder: folder.clone(),
+            path: path.to_string(),
+        };
+        for (path, is) in [
+            ("Fotos/a.csv", true),
+            ("Fotos/A.csv", false),
+            ("fotos/a.csv", false),
+            ("Fotos/b.csv", true),
+        ] {
+            assert_eq!(place(path).is_written_so(), is, "{path}");
+            assert!(place(path).lies_there());
+        }
+        #[cfg(unix)]
+        for (link, to) in [
+            ("out", ".."),
+            ("nowhere", "../nothing/there"),
+            ("in", "Fotos"),
+        ] {
+            std::os::unix::fs::symlink(to, folder.join(link)).unwrap();
+            assert_eq!(place(&format!("{link}/b.csv")).lies_there(), link == "in");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
     }
 }

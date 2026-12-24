@@ -58,7 +58,9 @@ fn file_of(variable: Option<&str>) -> Option<PathBuf> {
         Some(name) if name.starts_with('/') => Some(PathBuf::from(name)),
         Some(name) => {
             let folders = ["/usr/share/zoneinfo", "/var/db/timezone/zoneinfo"];
-            let mut paths = folders.iter().map(|folder| PathBuf::from(folder).join(name));
+            let mut paths = folders
+                .iter()
+                .map(|folder| PathBuf::from(folder).join(name));
             paths.find(|path| path.is_file())
         }
     }
@@ -160,7 +162,9 @@ impl Rules {
         let changes = moments.chunks_exact(size).map(moment).zip(kinds);
         let changes = changes.map(|(from, &kind)| Some((from, *ahead.get(usize::from(kind))?)));
         let then = rest.get(letters + leaps * (size + 4) + standard + utc..);
-        let then = then.and_then(|then| str::from_utf8(then).ok()).map(str::trim);
+        let then = then
+            .and_then(|then| str::from_utf8(then).ok())
+            .map(str::trim);
         Some(Rules {
             changes: changes.collect::<Option<_>>()?,
             first: *ahead.first()?,
@@ -359,9 +363,19 @@ mod tests {
         for year in [2026, 2028] {
             let march = day_of(year, 3) * DAY;
             let is_leap = year == 2028;
-            assert_eq!(days.map(|of| ahead(of, march)), [3600, if is_leap { 0 } else { 3600 }]);
+            assert_eq!(
+                days.map(|of| ahead(of, march)),
+                [3600, if is_leap { 0 } else { 3600 }]
+            );
         }
-        for wrong in ["", "1", "CET", "CET-1CEST", "CET-1CEST,M3.5.0", "CET-1CEST,M13.5.0,M10.5.0"] {
+        for wrong in [
+            "",
+            "1",
+            "CET",
+            "CET-1CEST",
+            "CET-1CEST,M3.5.0",
+            "CET-1CEST,M13.5.0,M10.5.0",
+        ] {
             assert_eq!(Yearly::read(wrong), None, "{wrong}");
         }
     }

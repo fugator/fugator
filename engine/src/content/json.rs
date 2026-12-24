@@ -271,9 +271,18 @@ mod tests {
             "[1]]",
             "\u{a0}1",
         ] {
-            assert_eq!(value(text).ok().as_ref().map(plain), Json::read(text), "{text}");
+            assert_eq!(
+                value(text).ok().as_ref().map(plain),
+                Json::read(text),
+                "{text}"
+            );
         }
-        for half in [r#""\ud83d""#, r#""\ude00""#, r#""\ud83dx""#, r#""\ud83d\u0041""#] {
+        for half in [
+            r#""\ud83d""#,
+            r#""\ude00""#,
+            r#""\ud83dx""#,
+            r#""\ud83d\u0041""#,
+        ] {
             assert!(value(half).is_err(), "{half}");
         }
     }

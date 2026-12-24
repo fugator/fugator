@@ -264,7 +264,10 @@ impl Disk {
             });
         }
         told.extend(closed(&before, devices));
-        before.iter().flat_map(|last| &last.by).for_each(Lines::ends);
+        before
+            .iter()
+            .flat_map(|last| &last.by)
+            .for_each(Lines::ends);
     }
 
     fn opens_folders(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
@@ -281,7 +284,10 @@ impl Disk {
             });
         }
         told.extend(closed(&before, devices));
-        before.iter().flat_map(|last| &last.by).for_each(|(_, files)| files.ends());
+        before
+            .iter()
+            .flat_map(|last| &last.by)
+            .for_each(|(_, files)| files.ends());
     }
 
     /// What has happened to the files since the last tick, and what there is to tell of it.
@@ -316,7 +322,9 @@ impl Disk {
                 }
             }
         }
-        to_keep.into_iter().for_each(|(of, bytes)| self.keeps(&of, bytes));
+        to_keep
+            .into_iter()
+            .for_each(|(of, bytes)| self.keeps(&of, bytes));
         for log in &mut self.logs {
             let state = match &log.by {
                 Ok(lines) => lines.state(),
@@ -398,7 +406,9 @@ impl Disk {
                 // The clock on the wall can be set while the show time goes on.
                 let ago = begun.elapsed().saturating_sub(at);
                 let moment = SystemTime::now() - ago;
-                log.by.iter().for_each(|lines| lines.takes(moment, message.clone()));
+                log.by
+                    .iter()
+                    .for_each(|lines| lines.takes(moment, message.clone()));
             } else if let Some(folder) = self.folders.iter().find(|of| of.of.name == device)
                 && let Ok((folder, files)) = &folder.by
                 && let Value::ToWrite { name, content } = message

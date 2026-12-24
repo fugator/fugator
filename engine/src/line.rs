@@ -31,8 +31,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn and DmxOut of the program on the network; when one of its
-                     files is saved, it goes on as the new program, with what it holds;
+                     the devices OscIn and DmxOut of the program on the network, and reads and
+                     writes its files (File, CsvLog, Folder), which lie beside it; when the program
+                     or a module is saved, it goes on as the new one, with what it holds;
                      the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
