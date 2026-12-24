@@ -65,6 +65,15 @@ Was ein früherer Gebrauch festlegt, bleibt, auch wenn einer dazwischen einen Fe
   1)
 ```
 
+`(sin k)` nimmt ein `Float` oder ein Raster davon ([[LIB-59]]). Dass `append` in Zeile 3 eine Liste will, ändert auch daran nichts, und `true` in Zeile 4 ist keins von beiden:
+
+```fuga finding=E-TYP-07@3,E-TYP-09@4
+(let [f (fn [k]
+          (pair (sin k)
+                (append k [1])))]
+  (f true))
+```
+
 Ebenso bleibt, was ein Gebrauch festlegt, wenn der Fehler an der Stelle eines anderen steht. `(= k 0.5)` macht aus `k` ein `Float`; falsch ist daran das Zeichen in Zeile 4 ([[SIGN-05]]), und `at` in Zeile 6 will ein `Int`:
 
 ```fuga finding=E-TYP-09@4,E-TYP-10@6
@@ -75,6 +84,15 @@ Ebenso bleibt, was ein Gebrauch festlegt, wenn der Fehler an der Stelle eines an
       a (= k 0.5)
       c (at [1 2] k)]
   b)
+```
+
+Oder an einem Aufruf, der im Text davor steht: `(contains? k [])` macht aus `k` eine Liste von Listen. Falsch ist daran `(sum k)`, und die `1` in Zeile 4 ist keine Liste:
+
+```fuga finding=E-TYP-06@2,E-TYP-07@4
+(let [f (fn [k]
+          (pair (sum k)
+                (contains? k [])))]
+  (f 1))
 ```
 
 Oder am `defop`, dem ein `:where` fehlt ([[IFACE-03]]). An `(h x)` ist nichts falsch, und `(h 1)` passt nicht dazu:
