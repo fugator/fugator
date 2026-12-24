@@ -24,7 +24,6 @@ use crate::effect::Goal;
 use crate::island::Clock;
 use crate::kernel::Device;
 use crate::module::Modules;
-use crate::part::FAULT;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
@@ -288,11 +287,6 @@ impl Session {
                 _ => false,
             };
             if resumes {
-                // The model lets no `every-when` run after a restart that a swap has changed, though
-                // this one goes on as if it had not stopped.
-                if before.cells.waits() {
-                    return Err(FAULT);
-                }
                 *island = before;
                 island.resumed = true;
             } else if island.begins() != now {

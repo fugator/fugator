@@ -260,7 +260,7 @@ fn a_version_that_is_not_taken_changes_nothing() {
     }
 }
 
-/// SRC-16, ZS-26: a fader stays where it was moved to over a swap that keeps its Control, and one that the
+/// SRC-16, SRC-24, ZS-26: a fader stays where it was moved to over a swap that keeps its Control, and one that the
 /// new version brings, or that no one has touched, stands on what that version says.
 #[test]
 fn a_fader_stays_where_it_was_moved_to() {
@@ -270,6 +270,14 @@ fn a_fader_stays_where_it_was_moved_to() {
     let same = format!("; again\n{text}");
     let (stage, _) = played(text, &[(2, &same, false), (5, text, false)], &lines, 12);
     assert_eq!(stage.ticks, plain);
+
+    // One with `:slew` goes on from what `show` sent last (SRC-24).
+    let slow = text.replace("0.5)", "0.5 :slew 0.05)");
+    let ticks = played(&slow, &[], &lines, 12).0.ticks;
+    assert_ne!(ticks, plain);
+    let same = format!("; again\n{slow}");
+    let (stage, _) = played(&slow, &[(2, &same, false), (5, &slow, false)], &lines, 12);
+    assert_eq!(stage.ticks, ticks);
 
     // The default of a fader that was moved plays no part, and that of another one does.
     let other = text.replace("0.5", "0.75");
@@ -376,27 +384,30 @@ fn a_version_reads_no_message_that_was_dropped() {
     }
 }
 
-/// What a reader read before anything was sent stays what it was at first (SWAP-03), also where a version
-/// without the reader came between.
+/// Before anything was sent a reader reads the start value of the version that plays (PORT-40), also where a
+/// version without the reader came between.
 #[test]
-fn a_start_value_comes_back_with_its_reader() {
+fn a_start_value_is_that_of_the_version_that_plays() {
     let of = |init: u32, body: &str| {
         format!("(defisland a :tick 60 :out [(n Int :init {init})] 0)\n{body}")
     };
     let read = "(+ (port a n) 1)";
     let [first, other] = [3, 5].map(|init| of(init, read));
     let without = of(3, "7");
-    let plain = played(&first, &[], &[], 12).0;
-    let (stays, _) = played(&first, &[(2, &without, false), (4, &first, false)], &[], 12);
-    let came = stays.came.iter().map(|(came, _)| came);
-    assert!(came.eq(&[Came::Swapped(2), Came::Swapped(4)]));
-    assert_eq!(stays.ticks[4..], plain.ticks[4..]);
+    let [one, another] = [&first, &other].map(|text| played(text, &[], &[], 12).0.ticks);
+    assert_ne!(one, another);
 
-    // Where it is another one now, the version is as little taken as without the one between.
     let (goes, _) = played(&first, &[(4, &other, false)], &[], 12);
-    let (back, _) = played(&first, &[(2, &without, false), (4, &other, false)], &[], 12);
-    assert!(matches!(goes.came[0].0, Came::Kept(_)), "{:?}", goes.came);
-    assert_eq!(goes.came[0], back.came[1]);
+    assert_eq!(goes.came[0].0, Came::Swapped(4));
+    assert_eq!(goes.ticks[..4], one[..4]);
+    assert_eq!(goes.ticks[4..], another[4..]);
+
+    for (text, alone) in [(&first, &one), (&other, &another)] {
+        let (back, _) = played(&first, &[(2, &without, false), (4, text, false)], &[], 12);
+        let came = back.came.iter().map(|(came, _)| came);
+        assert!(came.eq(&[Came::Swapped(2), Came::Swapped(4)]));
+        assert_eq!(back.ticks[4..], alone[4..]);
+    }
 }
 
 /// STORE-19: what is found only between two versions stands beside the new one.

@@ -4,6 +4,7 @@
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
 use super::cells::Key;
+use super::collections::has_room;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
@@ -23,31 +24,34 @@ impl Walk<'_, '_, '_> {
         (instance, id): Key,
         used: usize,
         active: Vec<bool>,
-    ) -> Column {
+    ) -> Result<Column, &'static str> {
         let Item::Leaf(text) = self.tree.nodes()[id].item else {
             unreachable!("a name is a leaf")
         };
-        if leaf::kind(text) != Kind::FieldPath {
-            return Column {
-                active,
-                ..self.read(instance, used)
-            };
-        }
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
         let of = &self.computed((owner, expression)).data;
+        if leaf::kind(text) != Kind::FieldPath {
+            if lanes.is_some() {
+                has_room(of, active.len())?;
+            }
+            return Ok(Column {
+                active,
+                ..self.read(instance, used)
+            });
+        }
         let of_these = |data: &Data| match &lanes {
-            None => data.clone(),
-            Some(lanes) => data.pick(lanes),
+            None => Ok(data.clone()),
+            Some(lanes) => has_room(data, lanes.len()).map(|()| data.pick(lanes)),
         };
         let data = match (of, text.split_once('.')) {
             (Data::TexelPlace(places), Some((_, path))) => of_these(&match Field::of(path) {
                 (field, Some(direction)) => field_of_a_place(places, field, direction),
                 (field, None) => vector_of_a_place(places, field),
             }),
-            _ => of_these(text.split('.').skip(1).fold(of, |of, name| of.field(name))),
-        };
-        Column::new(data, active)
+            _ => of_these(&of.behind(text.split('.').skip(1))),
+        }?;
+        Ok(Column::new(data, active))
     }
 
     /// What the name has in each lane of this instance, also where it is bound in one around its

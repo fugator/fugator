@@ -211,7 +211,7 @@ fn what_the_gpu_cannot_compute_stops() {
         for (size, body) in [
             (
                 "(vox 2 1 1)",
-                "(sum (generate (vox (+ p.px.x 1) 1 1) (fn [q] 1)))",
+                "(count (iterate (range 2) 2 (fn [x i] (range 3))))",
             ),
             ("(vox 8388609 1 1)", "1"),
         ] {

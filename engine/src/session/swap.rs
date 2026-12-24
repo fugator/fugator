@@ -7,7 +7,7 @@
 //! another clock and reads what was sent before.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, Side, carried, ended};
+use crate::compute::{Carried, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -30,9 +30,12 @@ impl<'v> Version<'v> {
         }
     }
 
-    /// Whether it is an island whose head names what it reads.
-    fn has_inputs(&self, owner: Owner) -> bool {
-        matches!(owner, Owner::Island(k) if !self.scoped.outside.islands[k].inputs.is_empty())
+    /// The form at whose head an island names what it reads.
+    fn head(&self, owner: Owner) -> Option<usize> {
+        match owner {
+            Owner::Island(k) => Some(self.scoped.outside.islands[k].node),
+            _ => None,
+        }
     }
 
     /// Whether an island beside `main` may read what was sent, or anything makes a value of the
@@ -48,10 +51,7 @@ impl<'v> Version<'v> {
         let made = |role: &Role| matches!(role, Role::Make(of) if of.reads_its_place());
         scoped.roles.iter().any(made)
             || others.any(|(_, role)| {
-                matches!(
-                    role,
-                    Role::Read(_) | Role::Count(_) | Role::Content { .. } | Role::Fired(_)
-                )
+                matches!(role, Role::Read(_) | Role::Content { .. } | Role::Fired(_))
             })
             || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
     }
@@ -70,7 +70,7 @@ impl Session {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), Vec::new(), true)?;
-        let (mut lost, mut doubtful, mut unseen) = (false, false, false);
+        let (mut lost, mut doubtful) = (false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -82,7 +82,6 @@ impl Session {
                 let of_island = ended(sides[0], node, &before.cells);
                 lost |= of_island.0;
                 doubtful |= of_island.1;
-                doubtful |= before.cells.ran() && from.has_inputs(before.owner);
                 session.gone.insert(before.name.clone());
                 continue;
             };
@@ -92,17 +91,17 @@ impl Session {
             if unlike {
                 return Err(FAULT);
             }
-            let roots = [from.body(before.owner), to.body(island.owner)];
-            let of_island = carried(sides, [&roots[0], &roots[1]], &before.cells)?;
+            let bodies = [from.body(before.owner), to.body(island.owner)];
+            let heads = [from.head(before.owner), to.head(island.owner)];
+            let roots = [0, 1].map(|k| Roots {
+                head: heads[k],
+                body: &bodies[k],
+            });
+            let of_island = carried(sides, roots, &before.cells, before.exact)?;
             let Carried { cells, .. } = of_island;
             (island.cells, island.first) = (cells, before.first);
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
-            unseen |= of_island.unseen;
-            // To the model an input is a cell, which has no place in the body.
-            if before.cells.ran() && from.has_inputs(before.owner) {
-                return Err(FAULT);
-            }
         }
         let is_back = |island: &Running| self.gone.contains(&island.name);
         if session.running.iter().any(is_back) {
@@ -111,9 +110,8 @@ impl Session {
         if !confirm && lost {
             return Ok(None);
         }
-        // The model takes for state what is none, and so it may see a loss, or finds no place for what
-        // has one.
-        if unseen || !confirm && doubtful {
+        // The model takes for state what is none, and so it may see a loss.
+        if !confirm && doubtful {
             return Err(FAULT);
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
