@@ -379,7 +379,13 @@ def over_texels(args, compute, what):
     return raster(size, (compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
 
 
-OVER_TEXELS[0] = over_texels
+def called_over_texels(args, compute, what, call, run):
+    """The same for a call: with a hole in what it computes per texel it has no value (GPU-20)."""
+    whole_kernel(call, run)
+    return over_texels(args, compute, what)
+
+
+OVER_TEXELS[0] = called_over_texels
 
 
 def texel_of(value, k):
@@ -695,6 +701,17 @@ Im `:default` eines Control zählt die Instanz auch, wenn ihn niemand liest, und
 1
 ```
 
+Lässt ein Loch offen, welche Instanz es ist ([[HOLE-03]]), erreicht die Island keine davon:
+
+```fuga clean value=0.0 size=2x1 unfinished=5
+(defrecord Stufe (n Float))
+(definterface Wahl [t] (nimm [(a t)] -> t))
+(instance Wahl Stufe (nimm [a] (let [f (fill (rel 1.0) a.n)] a)))
+(instance Wahl Float (nimm [a] a))
+(defisland i :tick 60 :out [(n Float :init 0.0)] (send (nimm _) -> n))
+(port i n)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
@@ -819,9 +836,9 @@ Ein Texel-Operator rechnet mit den Typen, die er über einzelnen Werten hat ([[R
 (< (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-Auch ein Muster sieht den Typ des Texels:
+Auch ein Muster sieht den Typ des Texels, und ein `match` über einen `Float` braucht einen Zweig für jeden anderen Wert ([[MATCH-06]]):
 
-```fuga finding=E-MUSTER-02@3 open=holes size=2x1
+```fuga finding=E-MUSTER-02@3 unfinished=3 size=2x1
 (defenum Stufe (Hoch) (Tief))
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))

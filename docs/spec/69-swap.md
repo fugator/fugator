@@ -316,8 +316,9 @@ def partner(s, name, p):
 
 
 def nested(names, key):
-    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
-    return {k[2] for k in names if k[1] in key[1:] and HELD in k[2]}
+    """The names of the hold-when and the try with :hold in the same binding or in this one: each says how many others stand around it
+    (REWRITE-03, FAIL-23)."""
+    return {k[2] for k in names if k[1] in key[1:] and any(word in k[2] for word in HELD)}
 
 
 CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
@@ -325,7 +326,8 @@ CELL_TYPES = {}           # name of a cell that no program can bind -> function(
 
 def cell_type(cell, side):
     """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
-    what the xfade looks at, else that of the name; None for a bit."""
+    what the xfade looks at, else that of a prev on the name, whose start value alone says it (PREV-07), or of the name
+    where none reads it whole; None for a bit."""
     place, name = site(cell), cell[1]
     if name in CELL_TYPES:
         return CELL_TYPES[name](side.nodes[place], side)
@@ -334,7 +336,9 @@ def cell_type(cell, side):
     if name is None or name == head_of(side.nodes.get(place)) == 'retain':
         return side.types[place]
     own = typing(side.facts).own
-    return next((show_type(own[b]) for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
+    b = next((b for b in side.facts.bindings if (cell_place(b, side.facts), b.name) == (place, name)), None)
+    read = [p.place for p in side.facts.notes.get('prevs', []) if p.target and p.target.binding is b and is_name(side.nodes[p.place].items[1])]
+    return None if b is None else side.types[read[0]] if read else show_type(own[b])
 
 
 def named_prevs(facts):
@@ -453,12 +457,20 @@ def pure_body(node, side):
     return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
 
 
+def main_reads(trees):
+    """The type of the :init of a reader of each output of main that has one."""
+    types = types_of(trees)
+    return {(q, n): next(types[b.path] for a, b in zip(form.items, form.items[1:]) if text_of(a) == ':init')
+            for form, line, q, n in sources_named(gather(trees)) if q == 'main'}
+
+
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
     input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
-    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    (PORT-34, SRC-25), or where a hole leaves it open as its reader has it (TYPE-34); ? for a Control without a :default (NR-134)."""
     types = types_of(trees)
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    out.update({k: typ for k, typ in main_reads(trees).items() if out.get(k) == ANY.name})
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
@@ -469,10 +481,10 @@ def port_types(trees):
 
 def sent_typed(s, trees):
     """A message keeps the type of its port: where the swap changes that type, or the definition of a record or an
-    enum it names (STORE-14), E17 decides (box shapes)."""
-    before, after = port_types(s.islands.trees), port_types(trees)
+    enum it names (STORE-14), E17 decides (box shapes). A type of main that a hole leaves open does no harm where nobody reads."""
+    before, after, read = port_types(s.islands.trees), port_types(trees), main_reads(trees)
     changes = {k for k in after if k in before and (
-        before[k] != after[k] or named_definitions(s.islands.trees, after[k]) != named_definitions(trees, after[k]))}
+        before[k] != after[k] and (k in read or k[0] != 'main' or ANY.name not in (before[k], after[k])) or named_definitions(s.islands.trees, after[k]) != named_definitions(trees, after[k]))}
     for (sender, port), letters in s.islands.letters.items():
         if letters and (sender, port) in changes:
             raise Unspecified('shapes', f'eine Nachricht an {port} hat den Typ {before[(sender, port)]}, '
@@ -696,7 +708,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt, und eine Zelle, deren Typ ein Loch offen lässt; `ne-abschluss.md` 6.1a F4 friert sie ein ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]). Was ein bestätigter Swap verworfen hat, bringt kein späterer zurück, auch keiner zu einem früheren Text: weder eine Zelle noch den Platz eines Pools ([[SWAP-32]]).

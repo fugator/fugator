@@ -99,8 +99,8 @@ def unseen_type(port, start, events, t):
 
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
-    program again with these types: a finding more or less, a stop more, or a number literal of another type, and the
-    model stops."""
+    program again with these types: a finding more or less, a stop more, a number literal of another type or another
+    case a match lacks, and the model stops."""
     first, heads = typing(facts), island_heads(facts.top)
     reads = first.facts.notes.get('unseen-reads', set())
     sent = first.facts.notes.get('main-port-types', {})
@@ -117,7 +117,13 @@ def differs(first, second):
     kinds = {n.path: resolved(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-            + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+            + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+
+
+def cases_apart(first, second):
+    """The missing cases of a match that only one of the two typings names (HOLE-02)."""
+    lacks, before = [{(node.line, *rows) for node, rows in t.facts.notes.get('missing-cases', {}).values()} for t in (second, first)]
+    return [f'ein fehlender Fall in Zeile {line}' for line, *cases in lacks ^ before]
 
 
 AFTER.append(typed_readers)
@@ -951,6 +957,8 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
+    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+        return False                                     # a hole does not say it, and that is no fault (TYPE-07)
     return None if b is None else bound_events(b, facts, heads, seen)
 
 
@@ -1259,9 +1267,9 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = read_entry(self, e, env, run)
+            env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
-            run.fresh[(place, e.name.text)] = env.values[e.name.text]
+            kept_in((place, e.name.text), env.values[e.name.text], run)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))

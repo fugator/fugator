@@ -40,6 +40,6 @@ Auch wo die Fälle nur senden. Wer dort nichts tun will, schreibt `:else (nothin
 
 Wer den letzten Fall offen lassen will, schreibt ein Loch, wie in `(if true 1 _)`:
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=1
 (cond (true 1) :else _)
 ```

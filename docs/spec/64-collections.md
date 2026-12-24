@@ -287,7 +287,10 @@ def aggregate_type(result, collection, node, t):
     def check():
         whole = seen(collection, t)
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
-        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+        if whole == ANY:                                 # a hole may be on the GPU: its use may say so
+            t.at_end.append(lambda: t.give_up(out))
+        else:
+            t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
     t.soon(check, lambda: shape(collection) is not None)
     return out
 
@@ -296,8 +299,8 @@ def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    for a, item in zip(args, items):
-        if t.expect(e, a, item, 'ein Element der Liste'):
+    for a, whole, item in zip(args, as_one(args), items):
+        if t.expect(e, whole, item, 'ein Element der Liste'):
             no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 
@@ -313,13 +316,16 @@ def type_append(args, node, t):
     return same_collection(xs, node, t)
 
 
+IN_TEXT['pool'] = {1: 'ein Typ'}
+
+
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
     got, e = take(node, t, (':capacity',)), ANY
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None:
+    elif got is not None and not is_blank(node.items[1]):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
@@ -902,7 +908,7 @@ Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankom
 @dataclass(frozen=True)
 class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
-    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives, or a hole
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the number of the names around it (Following.fn)
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
@@ -912,7 +918,7 @@ class Shape:
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
-UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
+UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
@@ -997,7 +1003,7 @@ class Following:
 
     def shape(self, node, names, way):
         if not isinstance(node, Seq):
-            return self.name(node, names) if node.path in self.meant else PLAIN
+            return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
             return Shape(inside=one_of(self.each(node.items, names, way)))
         head, args = node.items[0], node.items[1:]

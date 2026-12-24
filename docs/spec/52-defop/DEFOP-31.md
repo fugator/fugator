@@ -315,7 +315,9 @@ def piped(node, is_form):
         return None
     value = node.items[1]
     for e in node.items[2:]:
-        if not (is_call(e) and is_name(e.items[0])):
+        if is_blank(e):                                  # a step that is not written yet is a call without its operator (HOLE-03)
+            e = Seq('(', (e,), e.line, e.path)
+        if not (is_call(e) and (is_name(e.items[0]) or is_blank(e.items[0]))):
             return None
         if e.items[0].text == 'for-each' and is_form(e) and len(e.items) > 1 and free_binder(e.items[1], value) is not None:
             value = Seq('(', (e.items[0], free_binder(e.items[1], value)) + e.items[2:], e.line, e.path)
