@@ -212,6 +212,14 @@ impl Checker<'_, '_> {
                 self.found_there("E-GPU-10", line);
             }
             let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
+            // What only its type shows to be a list, or an `if` between a list and a `Seq`, the model does not
+            // find beside a pool, against COLL-21.
+            let is_unseen = |(&(_, k), &of): (&(usize, usize), &Option<Kinds>)| {
+                matches!(of, Some(Kinds::LIST | Kinds::SEQ)) || self.kinds[k] == Kinds::LIST_OR_SEQ
+            };
+            if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
+                self.unstated.get_or_insert(FAULT);
+            }
             // Events stand alone (COLL-21), and beside a pool stands no list.
             let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
             if pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0 {

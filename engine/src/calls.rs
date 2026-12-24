@@ -583,6 +583,10 @@ impl<'s, 'a> Program<'s, 'a> {
             Role::ForEach { body, .. } => body.contains(&node),
             // Each thing it comes to is a context of its own (STEP-37).
             Role::Sequence(_) => true,
+            // What stands behind the condition of an `if` with too few or too many branches (FIND-09).
+            Role::Apart(parts) => {
+                self.tree.head(form) == Some("if") && parts.iter().skip(1).any(|&part| part == node)
+            }
             _ => false,
         }
     }

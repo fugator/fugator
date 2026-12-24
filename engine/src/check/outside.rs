@@ -33,6 +33,10 @@ impl Checker<'_, '_> {
         }
         for stored in &outside.stored.all {
             let of = self.declared(&stored.of);
+            // A raster does not lie on the CPU, but the model finds nothing at its type, against STORE-07.
+            if self.holds_a_raster(of) {
+                self.unstated.get_or_insert(FAULT);
+            }
             self.stored.push(of);
             if let Some(start) = stored.start {
                 self.walk_these([start]);
@@ -45,12 +49,12 @@ impl Checker<'_, '_> {
     }
 
     /// The bounds of a `:range` have the type of the `:default` (SRC-10), and `:slew` is a `Float`
-    /// (SRC-14).
+    /// (SRC-14). Without a `:default` nothing says what type the bounds have (box `library`).
     pub(super) fn control(&mut self, control: &Control) {
-        self.walk_these(control.default);
-        for bound in control.bounds.into_iter().flatten() {
-            self.walk_these([bound]);
-            if let Some(default) = control.default {
+        if let Some(default) = control.default {
+            self.walk_these([default]);
+            for bound in control.bounds.into_iter().flatten() {
+                self.walk_these([bound]);
                 self.expect(self.typ(default), self.typ(bound), bound, MISFIT);
             }
         }
@@ -80,8 +84,8 @@ impl Checker<'_, '_> {
 
     /// The name of an input has the type of what it reads, and its `:init` that of the port (PORT-20).
     fn input(&mut self, entry: &Entry) {
-        self.walk_these(entry.init);
         let Role::Read(read) = self.scoped.roles[entry.name] else {
+            self.walk_these(entry.init);
             return;
         };
         let read = &self.scoped.outside.reads[read];
@@ -95,6 +99,7 @@ impl Checker<'_, '_> {
             (None, _) => (&entry.declared, entry.events, entry.is_unread),
             (Some(_), Some(of)) => of,
             (Some(_), None) => {
+                self.walk_these(entry.init);
                 let of = self.of_no_island(read);
                 self.bind(entry.name, of);
                 return;
@@ -106,6 +111,7 @@ impl Checker<'_, '_> {
             self.leave_open(ANOTHER_TYPE);
             return;
         }
+        self.walk_these(entry.init);
         if let Some(init) = entry.init.filter(|_| !events) {
             self.at_the_end(of, init);
         }

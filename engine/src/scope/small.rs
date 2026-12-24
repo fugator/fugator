@@ -29,6 +29,8 @@ pub(crate) struct Small<'x, 'a> {
     /// Where each `fn` and `defop` is named (INCR-20): the leaves of its name, or the `fn` itself where it has
     /// none.
     named: HashMap<usize, Vec<usize>>,
+    /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
+    defops: HashSet<&'a str>,
     /// Of each function that was looked at, whether something in its body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
 }
@@ -89,6 +91,14 @@ fn names(tree: &Tree<'_>, out: &Scoped) -> HashMap<usize, Vec<usize>> {
         named.entry(out.defops[defop].node).or_default().push(name);
     }
     named
+}
+
+fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
+    let nodes = 0..out.roles.len();
+    nodes
+        .filter(|&node| tree.head(node) == Some("defop") && !matches!(out.roles[node], Role::Other))
+        .filter_map(|defop| tree.leaf(*tree.children(defop).get(1)?))
+        .collect()
 }
 
 /// The functions that one walk looks into.
@@ -178,6 +188,7 @@ impl<'x, 'a> Small<'x, 'a> {
             bodies,
             is_on_the_gpu,
             named: names(tree, out),
+            defops: defops(tree, out),
             functions: RefCell::default(),
         }
     }
@@ -322,7 +333,7 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
                 Size::OfTheBody(function, self.body_of(&self.out.defops[*defop])?)
             }
-            Role::Hole { .. } if !self.comes_back(function) => Size::Small,
+            Role::Hole { .. } => self.size_of_an_unread(function)?,
             _ => Size::NotSmall,
         })
     }
@@ -337,13 +348,17 @@ impl<'x, 'a> Small<'x, 'a> {
                 ..
             }
         );
-        let head = self.tree.children(id).first().copied();
-        is_one && !self.out.is_like_a_hole(self.tree, head.unwrap_or(id))
+        let name = self.tree.children(id).first().copied().unwrap_or(id);
+        let is_known = |name: &str| self.defops.contains(name);
+        is_one
+            && self.tree.leaf(name).is_some_and(is_known)
+            && !self.out.is_like_a_hole(self.tree, name)
     }
 
-    /// Whether the `defop` whose name stands here, one with such an option, comes back to itself (INCR-18), by the
-    /// names in the text of it and of those that it names.
-    fn comes_back(&self, id: usize) -> bool {
+    /// What the `defop` whose name stands here, one with such an option, computes: it is not small where it comes
+    /// back to itself (INCR-18), by the names in the text of it and of those that it names. Whether what it calls
+    /// is small, nobody knows.
+    fn size_of_an_unread(&self, id: usize) -> Result<Size<'x>, &'static str> {
         let tree = self.tree;
         let defops = tree.tops().iter().copied();
         let defops = defops.filter(|&top| tree.head(top) == Some("defop"));
@@ -360,9 +375,39 @@ impl<'x, 'a> Small<'x, 'a> {
             for id in tree.children(defop)[1] + 1..self.out.ends[defop] {
                 let next = tree.leaf(id).and_then(|word| defops.get(&Some(word)));
                 if next.is_some() && next == first {
-                    return true;
+                    return Ok(Size::NotSmall);
                 }
                 todo.extend(next.filter(|&next| seen.insert(next)));
+            }
+        }
+        let is_a_call = |&&node: &&usize| self.calls_by_a_name(node);
+        let body = first.map(|&defop| tree.children(defop).get(5..).unwrap_or_default());
+        match body.unwrap_or_default().iter().find(is_a_call) {
+            Some(_) => Err(part::LIBRARY),
+            None => Ok(Size::Small),
+        }
+    }
+
+    /// Whether something computes in this text that is a call but none of a form or an operator of Fuga: outside of
+    /// each `fn` and of the patterns of a `match` or an `xfade`.
+    fn calls_by_a_name(&self, node: usize) -> bool {
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            let children = self.tree.children(node);
+            let head = self.tree.head(node);
+            if head == Some("fn") {
+                continue;
+            }
+            if head.is_some_and(|head| !is_of_an_expression(head)) {
+                return true;
+            }
+            let has_patterns = matches!(head, Some("match" | "xfade"));
+            for &child in children {
+                let branch = self.tree.call_of(child).filter(|_| has_patterns);
+                match branch.filter(|_| Some(&child) != children.get(1)) {
+                    Some(branch) => todo.extend(branch.iter().skip(1)),
+                    None => todo.push(child),
+                }
             }
         }
         false
