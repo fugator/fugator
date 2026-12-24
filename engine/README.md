@@ -7,7 +7,9 @@ values or reports an error, the engine says the same, to the bit, or stops for a
 list names with the number of an issue; where the model is not determined, the engine gives no
 value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/README.md) computes
 on the GPU what this part already computes on the CPU
-([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
+([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool. And
+[media/](media/README.md) reads the pictures, films and sounds of a program that plays, and plays its sound
+([ADR-0160](../docs/decisions/ADR-0160.md)).
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -27,7 +29,6 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
-- pictures, films and sound in files (`87-files`; #668): what stands in one comes in with the recording alone;
 - the time of day, days and the wall clock (`74-time`, from TIME-21 on; #613).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
@@ -96,7 +97,7 @@ an effect of the tick. Only `fugator play` opens a device, below.
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
 (FILE-65, ZS-10), and stays when what comes later cannot be read (FILE-43). Of a picture, a film and a sound a
 script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
-the number k; whoever plays gives the pictures themselves (`Frames` in `src/medium.rs`). `texture` lays a picture
+the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
 its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
@@ -439,6 +440,10 @@ src/json.rs           data as JSON
 src/files.rs          what the commands read from files, also when they change, and write into them
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
+src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
+src/speakers.rs       the outputs for sound of a program that plays
 src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -450,9 +455,11 @@ tests/                relations every answer keeps, whatever the program (AGENTS
                       tests/shared/ programs that the tests of gpu/ use too
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
-gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
-                      crates from outside (ADR-0117)
-deny.toml             the licences those crates may carry (ADR-0083)
+gpu/                  the part that computes on the GPU, a workspace of its own and the only one with wgpu
+                      (ADR-0117)
+media/                the part that reads pictures, films and sounds and plays sound, a workspace of its own and
+                      the only one with the crates for that (ADR-0160)
+deny.toml             the licences the crates of these two may carry (ADR-0083)
 ```
 
 A program goes through `scope`, then `check`, then `compute` for each tick. Each of the three is a
@@ -730,6 +737,24 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - `run` writes none of these files, and what a source delivers there its lines `;; @` say, not the file. Both commands
   give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
   `run` says before the show that a table has a fault.
+
+#### Pictures, films and sound
+
+`fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
+plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+
+- `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
+  as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
+  such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10): so `run` gives the same
+  values again without the files, with the numbers of the pictures but not their texels.
+- A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
+  FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order;
+  no rule says that yet.
+- A picture on the CPU is slow where the program computes over its texels: one of 1920 to 1080 of them takes longer
+  than a tick.
+- `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
+  each output for sound, at which device it plays and how.
 
 #### Changing it while it plays
 

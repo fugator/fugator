@@ -3,7 +3,7 @@
 //! lies on a raster of another size.
 //!
 //! A line of a script says only that much of a file; there the picture of number `n` is one grey, `n`.
-//! Whoever plays a program gives the pictures themselves ([`Frames`]).
+//! Whoever plays a program gives the pictures themselves ([`Inside`]).
 
 use std::any::Any;
 use std::collections::VecDeque;

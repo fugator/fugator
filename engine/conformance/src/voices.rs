@@ -38,7 +38,7 @@ impl Host for Hears<'_> {
     fn gives(&mut self, _: Tick) -> ControlFlow<()> {
         // Where a tick gives nothing to the output, nothing is heard of it.
         self.heard.push(Tick {
-            value: Some(Value::String(String::new().into())),
+            value: Some(Value::String(String::new())),
             effects: Vec::new(),
         });
         ControlFlow::Continue(())
@@ -65,7 +65,7 @@ impl Host for Hears<'_> {
         });
         let said: Vec<String> = ended.chain(voices).collect();
         let last = self.heard.last_mut().expect("a tick of `main` gives it");
-        last.value = Some(Value::String(said.join(", ").into()));
+        last.value = Some(Value::String(said.join(", ")));
         self.before = now;
     }
 
