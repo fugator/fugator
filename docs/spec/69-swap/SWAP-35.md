@@ -27,6 +27,55 @@ Ohne ihn verlöre der Swap die Zelle; er wird abgelehnt, und die alte Fassung l�
 (let [takt (+ (prev takt 0) 10)] takt)
 ```
 
+In SZ-02 („Klang treibt Bild“) heißt die Hüllkurve mitten im Anstieg statt `env` jetzt `pegel`. Sie steigt weiter, von 0.75 auf 1.0:
+
+```fuga clean value=0.0,0.0,0.25,0.5,0.75,1.0,1.0,1.0,0.875
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t    (+ (prev t 0) 1)
+      gate (if (< t 3) false (< t 9))
+      env  (huelle gate 0.25 0.125)]
+  env)
+;; === swap 5
+(Moved [main env] [main pegel])
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t     (+ (prev t 0) 1)
+      gate  (if (< t 3) false (< t 9))
+      pegel (huelle gate 0.25 0.125)]
+  pegel)
+```
+
+Ohne ihn beginnt sie von vorn, wenn man den Verlust bestätigt:
+
+```fuga clean value=0.0,0.0,0.25,0.5,0.75,0.25,0.5,0.75,0.625
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t    (+ (prev t 0) 1)
+      gate (if (< t 3) false (< t 9))
+      env  (huelle gate 0.25 0.125)]
+  env)
+;; === swap 5 confirm
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t     (+ (prev t 0) 1)
+      gate  (if (< t 3) false (< t 9))
+      pegel (huelle gate 0.25 0.125)]
+  pegel)
+```
+
 In der ersten Fassung eines Programms gibt es nichts zuzuordnen, und ein `Moved` sagt dort nichts:
 
 ```fuga clean value=1,2

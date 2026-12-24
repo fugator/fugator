@@ -28,6 +28,33 @@ Satz 3 ([[ADR-0144]]). Ein zweiter Draht aus einem Aufruf ohne Namen: Der Editor
   (+ licht rand))
 ```
 
+Ebenso die Hüllkurve aus SZ-02, deren Zelle in `huelle` niemand nennt:
+
+```fuga clean value=0.0,0.0,0.125,0.25,0.375,1.5,1.5,1.5,1.3125
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t    (+ (prev t 0) 1)
+      gate (if (< t 3) false (< t 9))
+      ton  (* 0.5 (huelle gate 0.25 0.125))]
+  ton)
+;; === swap 5
+(Moved [main ton huelle] [main huelle1])
+(defop huelle [(gate Bool) (an Float) (ab Float)] -> Float
+  (let [lvl (if gate
+              (let [x (+ (prev lvl 0.0) an)] (if (< 1.0 x) 1.0 x))
+              (let [x (- (prev lvl 0.0) ab)] (if (< x 0.0) 0.0 x)))]
+    lvl))
+(let [t       (+ (prev t 0) 1)
+      gate    (if (< t 3) false (< t 9))
+      huelle1 (huelle gate 0.25 0.125)
+      ton     (* 0.5 huelle1)
+      hell    huelle1]
+  (+ ton hell))
+```
+
 Gruppieren: `licht` wandert in einen Operator, und seine Zelle mit ihm. Ebenso zurück, wenn der Editor die Definition auflöst:
 
 ```fuga clean value=1,3,33,73,78,84

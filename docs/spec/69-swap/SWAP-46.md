@@ -24,6 +24,38 @@ Satz 16 ([[ADR-0144]]). Der Swap vergleicht den Text eines `every-when`-Körpers
   (+ 100 h))
 ```
 
+In SZ-02 („Ein Klick, kürzer als ein Bild“) fällt der Klick in Tick 4, und `merker` hebt ihn bis zum Bild in Tick 6 auf. Heißt `merker` nach Tick 4 `blitz`, kommt er trotzdem erst mit dem Bild:
+
+```fuga clean value=false,false,false,false,false,true,true,true,false
+(let [t      (+ (prev t 0) 1)
+      klick  (= t 4)
+      bild   (= (mod t 3) 0)
+      merker (if klick true (if (prev bild false) false (prev merker false)))]
+  (every-when bild merker))
+;; === swap 4
+(Moved [main merker] [main blitz])
+(let [t      (+ (prev t 0) 1)
+      klick  (= t 4)
+      bild   (= (mod t 3) 0)
+      blitz  (if klick true (if (prev bild false) false (prev blitz false)))]
+  (every-when bild blitz))
+```
+
+Ebenso bleibt ein Balken stehen, der auf jeden vierten Tick die Höhe übernimmt:
+
+```fuga clean value=10,10,10,10,50,50,50,50,90
+(let [t     (+ (prev t 0) 1)
+      kick  (= (mod t 4) 1)
+      hoehe (* 10 t)]
+  (every-when kick hoehe))
+;; === swap 2
+(Moved [main hoehe] [main pegel])
+(let [t     (+ (prev t 0) 1)
+      kick  (= (mod t 4) 1)
+      pegel (* 10 t)]
+  (every-when kick pegel))
+```
+
 Ändert sich sonst etwas am Körper, läuft er im nächsten Tick:
 
 ```fuga clean value=10,10,60,60
