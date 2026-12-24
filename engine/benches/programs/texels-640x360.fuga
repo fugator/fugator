@@ -1,0 +1,2 @@
+;; A raster of 640 by 360 texels, and the sum over it.
+(sum (generate (pixels 640 360) (fn [p] (* p.uv.x p.uv.y))))
