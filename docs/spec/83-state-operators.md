@@ -144,6 +144,8 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 
 ![[STATE-03]]
 
+![[STATE-40]]
+
 ![[NR-125]]
 
 `smooth` und was in `Duration` zählt lesen `tick-dt`, ohne dass der Text es zeigt; der Prüfer nennt es unter den Eingängen des Ticks ([[ISLAND-35]]):
