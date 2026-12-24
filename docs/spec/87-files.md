@@ -52,8 +52,8 @@ Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt 
 | `;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)` | ein Film; sein Bild Nummer n ist ein Grau vom Wert n |
 | `;; @ 0 gong (Sound :duration 1.5)` | ein Ton |
 | `;; @ 0 bilder (Images :size 2 1 :names "b.jpg" "a.jpg")` | ein Ordner mit diesen Dateien; das Bild in der k-ten, von 0 an, ist ein Grau vom Wert k. Hinter `:unreadable` stehen die Namen derer, die der Host nicht lesen kann |
-| `;; @ 4 film :late 26 :shows 25` | wer in Tick 4 von `show` Bild 26 des Films liest, sieht noch Bild 25; ohne `:shows` ist keines da ([[MEDIA-05]]) |
-| `;; @ 4 bilder :late "a.jpg"` | wer in Tick 4 von `show` dieses Bild des Ordners liest, findet es noch nicht geladen |
+| `;; @ 4 film :late 26 :shows 25` | wer in einem Tick, der in Tick 4 von `show` beginnt, Bild 26 des Films liest, sieht noch Bild 25; ohne `:shows` ist keines da ([[MEDIA-05]], [[MEDIA-06]]) |
+| `;; @ 4 bilder :late "a.jpg"` | wer dann dieses Bild des Ordners liest, findet es noch nicht geladen; ein `:shows` gibt es hier nicht, denn dann gilt [[FILE-24]] |
 
 So sieht man am Ergebnis, welches Bild es ist. `pictures` rechnet ein Programm und gibt je Tick das Grau jedes Texels von `main`, `None` für einen durchsichtigen, und wo alle gleich sind, eines für alle.
 
@@ -554,6 +554,8 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ![[FILE-24]]
 
 ![[MEDIA-05]]
+
+![[MEDIA-06]]
 
 ![[NR-237]]
 

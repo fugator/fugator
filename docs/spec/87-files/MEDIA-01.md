@@ -8,9 +8,9 @@ decisions:
 ---
 # MEDIA-01 Ein Ton über einen Swap
 
-> Im ersten Tick nach einem Swap führt im Ton eines Ausgangs das n-te Vorkommen einer Quelle das n-te weiter, das dieselbe Quelle dort im Tick davor hatte.
+> Ändert ein Swap das Programm, führt im ersten Tick danach im Ton eines Ausgangs das n-te Vorkommen einer Quelle das n-te weiter, das dieselbe Quelle dort im Tick davor hatte.
 
-Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik nicht. Ob es dieselbe Quelle ist, sagt [[DEVICE-53]]; die Stelle im Programm zählt nicht, denn sie ist in der neuen Fassung eine andere. Hier wird die Musik nach drei Ticks halb so laut, und das gleitet, wie von jedem Tick zum nächsten ([[FILE-23]]):
+Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik nicht. Ob es dieselbe Quelle ist, sagt [[DEVICE-53]]; die Stelle im Programm zählt nicht, denn sie ist in der neuen Fassung oft eine andere. Hier wird die Musik nach drei Ticks halb so laut. Ihre Stimme spielt weiter, und der Faktor gleitet in diesem einen Tick von 1.0 auf 0.5, wie von jedem Tick zum nächsten ([[FILE-23]]):
 
 ```pycon
 >>> musik = '''(Sound musik :file "musik.wav")
@@ -23,9 +23,11 @@ Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik 
 True
 >>> voices_played(musik, 'boxen', 6)
 [['musik wartet'], ['musik spielt'], ['musik spielt'], ['musik spielt'], ['musik spielt'], ['musik spielt']]
+>>> [gliding(1.0, 0.5, k, 800) for k in (0, 400)]
+[1.0, 0.75]
 ```
 
-Liest die neue Fassung unter demselben Namen eine andere Datei, ist es eine andere Quelle: Die alte Stimme endet, und eine neue beginnt.
+Liest die neue Fassung unter demselben Namen eine andere Datei oder dieselbe unter einem anderen, ist es eine andere Quelle: Die alte Stimme endet, und eine neue beginnt. Auch ein Ausgang mit einem anderen Namen ist ein anderer; öffnet der Host ihn nur neu ([[DEVICE-54]]), spielt die Stimme dort weiter, wo sie dann wäre.
 
 ```pycon
 >>> musik = '''(Sound musik :file "musik.wav")
@@ -35,6 +37,10 @@ Liest die neue Fassung unter demselben Namen eine andere Datei, ist es eine ande
 ... ;; @ 0 musik (Sound :duration 9.0)'''
 >>> voices_played(musik, 'boxen', 5, [(3, musik.replace('musik.wav', 'walzer.wav'))])
 [['musik wartet'], ['musik spielt'], ['musik spielt'], ['musik endet', 'musik wartet'], ['musik spielt']]
+>>> voices_played(musik, 'boxen', 5, [(3, musik.replace('musik', 'lied').replace('lied.wav', 'musik.wav'))])
+[['musik wartet'], ['musik spielt'], ['musik spielt'], ['musik endet', 'lied wartet'], ['lied spielt']]
+>>> voices_played(musik, 'boxen', 5, [(3, musik.replace('(AudioOut boxen)', '(AudioOut boxen :channels 1)'))])
+[['musik wartet'], ['musik spielt'], ['musik spielt'], ['musik spielt'], ['musik spielt']]
 ```
 
 Gibt die alte Fassung eine Quelle zweimal und die neue einmal, geht das erste Vorkommen weiter, wie in [[FILE-96]], und springt, wenn es weiter als 40 ms weg ist ([[FILE-09]]); das zweite endet:
@@ -54,9 +60,29 @@ Gibt die alte Fassung eine Quelle zweimal und die neue einmal, geht das erste Vo
 [['musik wartet'], ['musik spielt'], ['musik spielt', 'musik wartet'], ['musik spielt', 'musik spielt']]
 ```
 
+Ist die neue Fassung dieselbe oder nur anders geschrieben, ändert der Swap nichts ([[ZS-26]]), und jede Stimme geht weiter wie von jedem Tick zum nächsten ([[FILE-96]]). Hier beginnt die zweite Stelle im ersten Tick nach dem Swap, während die erste endet; sie führt sie nicht weiter:
+
+```pycon
+>>> wechsel = '''(Sound musik :file "musik.wav")
+... (AudioOut boxen)
+... (let [t (+ (prev t (seconds 0.0)) tick-dt)]
+...   (output boxen (if (< t (seconds 0.058)) (audio musik t) (audio musik (+ t (seconds 1.0))))))
+... ;; @ 0 musik (Sound :duration 9.0)'''
+>>> anders_geschrieben = wechsel.replace('(+ t (seconds 1.0))', '(|> t (+ (seconds 1.0)))')
+>>> voices_played(wechsel, 'boxen', 4) == voices_played(wechsel, 'boxen', 4, [(3, anders_geschrieben)])
+True
+>>> voices_played(wechsel, 'boxen', 4)[3], voices_played(wechsel, 'boxen', 4, [(3, wechsel.replace('1.0', '1.5'))])[3]
+(['musik endet', 'musik wartet'], ['musik springt'])
+```
+
 ## Modell
 
 ```python
+def same_program(before, after):
+    """Did nothing happen between two ticks, or a swap to a version that says the same (ZS-26)?"""
+    return [text_of(t) for t in before.islands.trees] == [text_of(t) for t in after.islands.trees]
+
+
 def over_a_swap(runs, voices, kept):
     """The voices of the tick before a swap by the places of the first tick behind it: the n-th that a source gives goes
     on with the n-th that it gave before, and those that are left end. kept: the sources that are the same."""

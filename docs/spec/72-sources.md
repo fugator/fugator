@@ -544,7 +544,8 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k g :gone`, `;; @ k g :back` | das Gerät `g` verschwindet oder kommt wieder ([[ADR-0124]]) |
 | `;; @ k q v` | in der Datei oder dem Ordner der Quelle `q` steht ab jetzt `v`; mit `@ 0` steht es beim Start darin und gilt in Tick 0 ([[87-files]], [[ADR-0133]]) |
 | `;; @ k q :gone`, `;; @ k q :unreadable` | sie ist weg, oder ihr neuer Inhalt lässt sich nicht lesen |
-| `;; @ k q :late n`, `;; @ k q :late n :shows m` | ein Bild des Films oder Ordners `q` ist in Tick `k` noch nicht da ([[87-files]], [[ADR-0165]]) |
+| `;; @ k q :late n`, `;; @ k q :late n :shows m` | Bild `n` des Films `q` ist in Tick `k` noch nicht da; es steht keines oder Bild `m` ([[87-files]], [[ADR-0165]]) |
+| `;; @ k q :late "a.jpg"` | dieses Bild des Ordners `q` ist in Tick `k` noch nicht da |
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |

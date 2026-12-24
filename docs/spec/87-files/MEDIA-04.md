@@ -5,13 +5,17 @@ title: "Kein letzter Inhalt von Bildern, Filmen und Ton"
 status: proposed
 decisions:
   - "[[ADR-0165]]"
-implementation: "`new_content` in [[72-sources]]"
 ---
 # MEDIA-04 Kein letzter Inhalt von Bildern, Filmen und Ton
 
-> Von einem `Image`, `Images`, `Video` oder `Sound` hebt der Host nichts für den nächsten Start auf; lässt sich die Datei dann nicht lesen, ist die Quelle nicht da.
+> Von einem `Image`, `Images`, `Video` oder `Sound` hebt der Host nichts für den nächsten Start auf; was sich dann nicht lesen lässt, ist nicht da.
 
-Satz 4 von [[ADR-0165]]. Anders als bei einer `File` ([[FILE-47]]) gilt nach dem Neustart also, was für ein fehlendes Bild gilt ([[FILE-24]]): Es ist durchsichtig oder zeigt `:else`, und `(ok? finale)` ist falsch. Eine Tabelle, die jemand jeden Tag anfasst, ist oft halb fertig; ein Film wird selten getauscht, und eine Kopie wäre so groß wie er.
+Satz 4 von [[ADR-0165]]. Anders als bei einer `File` ([[FILE-47]]) gilt nach dem Neustart also, was für ein fehlendes Bild gilt ([[FILE-24]]): Es ist durchsichtig oder zeigt `:else`, `(ok? finale)` ist falsch, und der Host nennt die Datei ([[FILE-72]]). Eine Tabelle, die jemand jeden Tag anfasst, ist oft halb fertig; ein Film wird selten getauscht, und eine Kopie wäre so groß wie er. Abends stand überall `alt`, und am Morgen ist jede Datei kaputt:
+
+```pycon
+>>> [at_start(True, None, kept_for_the_next_start(kind, 'alt'), 'nichts') for kind in ('File', 'Image', 'Images', 'Video', 'Sound')]
+['alt', 'nichts', 'nichts', 'nichts', 'nichts']
+```
 
 ```pycon
 >>> pictures('''(Video finale :file "finale.mp4" :watch true)
@@ -21,11 +25,20 @@ Satz 4 von [[ADR-0165]]. Anders als bei einer `File` ([[FILE-47]]) gilt nach dem
 [None, None, None, 25.0]
 ```
 
-```fuga clean value=false,false,false,true
-(Sound musik :file "musik.wav" :watch true)
-(ok? musik)
-;; @ 0 musik :unreadable
-;; @ 4 musik (Sound :duration 9.0)
+In einem Ordner ist das einzelne Bild nicht da, das sich nicht lesen lässt, und die übrigen stehen da ([[FILE-32]]):
+
+```fuga clean value=1
+(Images bilder :folder "fotos/" :watch true)
+(count bilder)
+;; @ 0 bilder (Images :size 1 1 :names "a.jpg" "b.jpg" :unreadable "b.jpg")
 ```
 
 Solange das Programm läuft, bleibt der alte Inhalt stehen, wenn sich ein neuer nicht lesen lässt ([[FILE-24]]).
+
+## Modell
+
+```python
+def kept_for_the_next_start(kind, content):
+    """What the host keeps of the content of a source for the next start; None for nothing."""
+    return content if kind == 'File' else None
+```

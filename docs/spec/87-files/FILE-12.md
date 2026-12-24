@@ -60,7 +60,7 @@ def voices_played(text, target, ticks, swaps=()):
             next_instant(s.islands, s.cells, s.done)
         now = dict(s.islands.given.get(target, [])).get(DISPLAY.time(k), Audio()).voices
         voices = {(v.call, [w.call for w in now[:n]].count(v.call)): v for n, v in enumerate(now)}           # FILE-96
-        runs = runs if s is before else over_a_swap(runs, voices, sources_kept(before.islands, s.islands))
+        runs = runs if same_program(before, s) else over_a_swap(runs, voices, sources_kept(before.islands, s.islands))
         ends = [f'{runs[call][0]} endet' for call in runs if call not in voices]
         runs = {call: (v.name, runs.get(call, ('', []))[1] + [(DISPLAY.time(k), v.t)]) for call, v in voices.items()}
         out.append(ends + [f'{name} {followed(ticks_, SECOND // 25)[-1][0]}' for name, ticks_ in runs.values()])

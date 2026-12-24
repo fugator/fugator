@@ -19,7 +19,7 @@ Satz N38 zu P11 ([[ADR-0133]]). Ein Foto, unverändert ausgegeben, sieht damit a
 (0.0030352699104696512, 0.0033465358428657055)
 ```
 
-Nennt eine Datei einen anderen Farbraum, rechnet der Host mit dessen Kurve und Farben; das Modell kennt nur sRGB.
+Nennt eine Datei einen anderen Farbraum, rechnet der Host mit dessen Kurve und Farben, bei einem Film in BT.709 oder BT.601 aber mit der Kurve von sRGB ([[MEDIA-03]]); das Modell kennt nur sRGB.
 
 ## Modell
 
