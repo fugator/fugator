@@ -31,7 +31,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn source(&mut self, node: usize, head: &str, children: &[usize]) {
         // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it here.
         if self.definitions.meanings.contains_key(head) {
-            return self.unstated(part::FAULT);
+            return self.unstated_at(node, part::FAULT);
         }
         let Some(name) = children.get(1).and_then(|&k| self.name(k)) else {
             return;

@@ -418,7 +418,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             if self.types.is_function(of_main) {
                 self.report("E-FUNKTION-02", self.line(last)); // FN-32
             } else if !is_wrong && self.types.has_function(of_main) {
-                self.leave_open(FUNCTION_INSIDE);
+                self.leave_open_at(last, FUNCTION_INSIDE);
             }
         }
     }
@@ -1154,13 +1154,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             let text = self.tree.leaf(id).expect("a literal is a leaf");
             match self.types.now(of) {
                 FLOAT if !text.parse::<f32>().is_ok_and(f32::is_finite) => {
-                    self.leave_open(NON_FINITE); // NUM-10
+                    self.leave_open_at(id, NON_FINITE); // NUM-10
                 }
                 INT if text.parse::<i32>().is_err() => {
                     self.report("E-TYP-09", self.line(id)); // NUM-19
                 }
                 // Among the sides of a `vox` the model does not look.
-                ANY if text.parse::<i32>().is_err() => self.leave_open(FAULT),
+                ANY if text.parse::<i32>().is_err() => self.leave_open_at(id, FAULT),
                 _ => {}
             }
         }

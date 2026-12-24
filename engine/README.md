@@ -485,9 +485,9 @@ the names that the model uses over MCP (`model/mcp_server.py`):
   run. `where` names the word and the line that gives the reason, if it is one place that the engine knows: a
   name that nobody knows, a type, the head of a form, a line of the script or one between two versions. As
   text that is one line, such as `stops    unknown name: hel, line 2`. A stop that only a tick brings, such
-  as `non-finite`, has no place, unless it is a line of the script that stops it, and as text `run` says
-  behind which tick it came: `stops    non-finite, after tick 2`. The lines of those ticks it leaves out
-  then, but for the ones with a picture.
+  as `non-finite`, has no place, unless it is a line of the script that stops it or an edge rule or a filter
+  that no text names, and as text `run` says behind which tick it came: `stops    non-finite, after tick 2`.
+  The lines of those ticks it leaves out then, but for the ones with a picture.
 - A value is written as the model shows it, but for an exponent, `1e20` where the model writes `1e+20`, and a
   raster of more than 64 texels, of which only the size stands there, as in `640x360[…]`. As text a `Float` is
   the shortest number that is the same `Float`, so `0.6` where the data say `0.6000000238418579`.

@@ -346,7 +346,7 @@ impl<'a> Walk<'_, 'a> {
             .output
             .and_then(|output| self.out.outside.sources.control(output));
         if entry.events && control.is_some() {
-            self.open(part::FAULT);
+            self.open_at(entry.node, part::FAULT);
         }
     }
 

@@ -128,7 +128,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             if self.tree.is_a_chain(node) {
                 // The model writes it out here, but not where it asks what the branches cover (DEFOP-31).
-                self.unstated(part::FAULT);
+                self.unstated_at(node, part::FAULT);
             }
             let written = self.tree.call_of(node).and_then(|call| {
                 let (&head, parts) = call.split_first()?;
