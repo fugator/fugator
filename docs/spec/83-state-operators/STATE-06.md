@@ -86,11 +86,9 @@ def with_gpu(value):
 
 
 def compared(x, node):
-    """What changed? and debounce compare lies on the CPU (STATE-07); elsewhere the text is silent (NR-121)."""
-    if isinstance(x, Raster):
-        not_modelled('raster-signatures', f'ein Raster in Zeile {node.line}, das der Text nicht zeigt')
+    """What changed? and debounce compare lies on the CPU (STATE-07, STATE-41)."""
     if with_gpu(x):
-        open_question('NR-121', f'{node.items[0].text} in Zeile {node.line} über einem Wert, in dem einer der GPU steckt')
+        not_modelled('raster-signatures', f'{node.items[0].text} in Zeile {node.line} über einem Wert der GPU, den der Text nicht zeigt')
     return kept(x, node)
 
 
