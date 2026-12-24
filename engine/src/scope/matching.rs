@@ -98,11 +98,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let case = self.case_named(name);
         if case.is_none() {
-            self.open(part::LIBRARY);
+            self.unknown_case(children[2], name);
         }
         self.out.roles[node] = Role::Is { value, case };
         self.steps.push(Step::Leave(node));
         self.steps.push(Step::Enter(value, context));
+    }
+
+    /// Nobody knows the case that stands here: how many parts one of the library has, the engine does not know
+    /// (MATCH-04).
+    fn unknown_case(&mut self, node: usize, case: &str) {
+        match part::of_head(case) {
+            part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
+            _ => self.open_at(node, part::LIBRARY),
+        }
     }
 
     /// The enum that has a case of this name, and the number of the case.
@@ -215,11 +224,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 },
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
-                    // How many parts a case of the library has, the engine does not know (MATCH-04).
-                    match part::of_head(case) {
-                        part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
-                        _ => self.open_at(node, part::LIBRARY),
-                    }
+                    self.unknown_case(node, case);
                     Role::Hole {
                         args: parts.to_vec(),
                         of: Hole::Anything,
