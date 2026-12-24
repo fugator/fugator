@@ -205,6 +205,9 @@ def show_type(t):
     return t.name
 
 
+NOWHERE = (-1,)           # a path in which nothing lies
+
+
 @dataclass
 class Typing:
     """What the checker learns about the types of one program."""
@@ -235,6 +238,8 @@ class Typing:
     sides: list = field(default_factory=list)               # (node, text, code) for each place where a (GpuValue T) met a T (expect); what is wrong with it, chapter 66 says
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
+    here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
+    places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
 
     def binding(self, place, index):
         if not self.bound:
@@ -247,8 +252,9 @@ class Typing:
             self.vars.append(v)
         return v
 
-    def report(self, code, line, text):
+    def report(self, code, line, text, node=None):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
+        self.places.setdefault((code, line), node.path[:-1] if node else self.here)
 
     def unfit(self, typ, code, line, text):
         """The finding that a value of this type does not fit its place; whether a record of rasters that draw gives is a
@@ -302,7 +308,7 @@ class Typing:
         elif perhaps_records(want, got, self) or perhaps_records(got, want, self):
             leave_open(self.facts, 'NR-152', f'{text} (Zeile {node.line})')
         else:
-            self.report(mismatch(want, got, code), node.line, text)
+            self.report(mismatch(want, got, code), node.line, text, node)
 
     def origin(self, node):
         """The expression that is wrong where this one does not fit its place (blamed)."""
@@ -362,7 +368,7 @@ class Typing:
         if ready():
             check()
         else:
-            self.later.append((ready, check))
+            self.later.append((ready, check, self.here))
 
     def known(self, typ, check):
         """A check that needs this type: once it is no open variable (soon)."""
@@ -488,8 +494,9 @@ def type_of(node, t):
     """The type of one expression; it notes what it learns on the way."""
     if node.path in t.given:
         return t.given[node.path]
-    parts = t.facts.notes.get('apart', {}).get(node.path)
+    parts, outside, t.here = t.facts.notes.get('apart', {}).get(node.path), t.here, node.path
     got = t.types[node.path] = typed(node, t) if parts is None else each_alone(parts, t)
+    t.here = outside
     return got
 
 
@@ -957,15 +964,16 @@ def either_number(types, t):
         wrong.append(findings_now(t))
         undo(t.trail, start)
     if numbers:
-        t.found.update({at: f for at, f in wrong[0].items() if at in wrong[1]})
+        t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
 
 
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
-    start, later, found, sides, stops = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined)
-    t.later, t.found, t.sides = list(later), {}, list(sides)
+    start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
-    wrong, t.later, t.found, t.sides = t.found, later, found, sides
+    wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
+    t.places = places
     undo(t.trail, start)
     del t.facts.undetermined[stops:]
     return wrong
@@ -982,10 +990,10 @@ def waiting(t):
     """Run the checks that wait for a type until none of them gets further."""
     while True:
         done = []
-        for ready, check in t.later:
+        for ready, check, t.here in t.later:
             if ready():
                 check()
-                done.append((ready, check))
+                done.append((ready, check, t.here))
         if not done:
             return
         t.later = [waits for waits in t.later if waits not in done]
@@ -995,19 +1003,26 @@ def meet(b, t):
     """The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits the name's own type
     alone but not together with an earlier one is E-TYP-10 and names both lines (TYPE-03, TYPE-22, FN-10); one that does
     not fit because the type of the name has become another is a finding of the place that fixed it (against). A use that
-    makes something in the expression wrong fixes nothing after that finding (TYPE-20). A use at a hole or at what only
-    the library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
+    makes something wrong at its own place or in the name's own expression fixes nothing after that finding (TYPE-20); one
+    that makes something wrong elsewhere, such as at a later use, holds (TYPE-22). A use at a hole or at what only the
+    library knows fixes nothing (TYPE-06); it only leaves open what no other use fixes."""
     own, held, dropped, spoiled, start = t.own[b], [], [], [], len(t.trail)
     uses = sorted(t.wanted.get(b, []), key=lambda use: use[1].path)
     before = findings_now(t) if len(uses) > 1 else {}     # what is wrong without this name is no fault of a use
     hint = ', Vorschlag: defop' if b in t.fns else ''
+    value = b.place if b.index is None else (*b.place, 1, 2 * b.index + 1)      # where its own expression stands
     for want, node in uses:
+        t.here = node.path
         if len(uses) > 1 and open_vars(own) and any(inside(node, t.facts) for inside in IN_GPU_BODY):
             want = on_either_side(want, node, t)
         mark, met, joins = len(t.trail), t.trail.met, unify(own, want, t.trail, holes=False)
-        wrong = {at: f for at, f in findings_now(t).items() if at not in before} if joins and len(uses) > 1 else {}
-        if wrong:
-            t.found = wrong | t.found
+        now = findings_now(t) if joins and len(uses) > 1 else before
+        more = [at for at in now if at not in before]
+        if not any(lies_in(node.path, now[at][1]) or lies_in(now[at][1], value) for at in more):
+            before = now
+        else:
+            t.found = {at: now[at][0] for at in more} | t.found
+            t.places = {at: now[at][1] for at in more} | t.places
             undo(t.trail, mark)
             dropped.append(want)
             t.give_up(want)
@@ -1078,7 +1093,7 @@ Den Vorschlag `defop` nennt der Befund, wo der Name an einen `fn` gebunden ist (
 ["'f' wird in Zeile 2 und in Zeile 2 mit zwei Typen gebraucht, Vorschlag: defop"]
 ```
 
-Jeder weitere Gebrauch trifft auf den Typ der früheren, die passten; was der Gebrauch brachte, der nicht passte, gilt nicht. Ebenso gilt nicht, was ein Gebrauch brächte, mit dem etwas, das auf einen Typ wartet, falsch wird; dessen Befund bleibt (`findings_now`, [[TYPE-20]]). Hier hat `f` den Typ, den `(f 1)` ihm gibt, und `(f true)` wie `(f false)` bekommen einen Befund:
+Jeder weitere Gebrauch trifft auf den Typ der früheren, die passten; was der Gebrauch brachte, der nicht passte, gilt nicht. Ebenso gilt nicht, was ein Gebrauch brächte, mit dem etwas, das auf einen Typ wartet, an seiner Stelle oder im Ausdruck des Namens falsch wird; dessen Befund bleibt (`findings_now`, [[TYPE-20]]). Wird es an einer anderen Stelle falsch, gilt der Gebrauch ([[TYPE-22]]). Hier hat `f` den Typ, den `(f 1)` ihm gibt, und `(f true)` wie `(f false)` bekommen einen Befund:
 
 ```fuga finding=E-TYP-10@3,E-TYP-10@4
 (let [f (fn [x] x)

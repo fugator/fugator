@@ -65,6 +65,29 @@ Was ein früherer Gebrauch festlegt, bleibt, auch wenn einer dazwischen einen Fe
   1)
 ```
 
+Ebenso bleibt, was ein Gebrauch festlegt, wenn der Fehler an der Stelle eines anderen steht. `(= k 0.5)` macht aus `k` ein `Float`; falsch ist daran das Zeichen in Zeile 4 ([[SIGN-05]]), und `at` in Zeile 6 will ein `Int`:
+
+```fuga finding=E-TYP-09@4,E-TYP-10@6
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      b (/ k (Bruch :z 1 :n 2))
+      a (= k 0.5)
+      c (at [1 2] k)]
+  b)
+```
+
+Oder am `defop`, dem ein `:where` fehlt ([[IFACE-03]]). An `(h x)` ist nichts falsch, und `(h 1)` passt nicht dazu:
+
+```fuga finding=E-TYP-13@1,E-TYP-10@4
+(defop g [(x t) (y t)] -> t
+  (let [h (fn [a] (mix a a 0.5))
+        p (h x)
+        q (h 1)]
+    p))
+(g 1.0 2.0)
+```
+
 Welchen Typ ein Aufruf gibt, steht fest, bevor sich die Gebräuche des Parameters treffen; die zwei Raster hier sind zwei Typen eines Namens:
 
 ```fuga finding=E-TYP-10@4 size=2x1

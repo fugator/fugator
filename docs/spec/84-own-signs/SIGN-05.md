@@ -124,6 +124,26 @@ Ist der Typ eines Arguments noch offen, wartet der Prüfer, bis ihn etwas festle
 (+ (Meter :wert 1.0) [])
 ```
 
+Auch bei einem Namen mit mehreren Gebräuchen wartet er, und das Zeichen legt den Typ des Namens nicht fest: `(= k 0.5)` macht aus `k` ein `Float`, ob es davor oder danach steht. Falsch ist dann das Zeichen, nicht der Vergleich:
+
+```fuga finding=E-TYP-09@5
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      a (= k 0.5)
+      b (/ k (Bruch :z 1 :n 2))]
+  b)
+```
+
+```fuga finding=E-TYP-09@4
+(defrecord Bruch (z Int) (n Int))
+(defop / [(k Int) (b Bruch)] -> Float 100.0)
+(let [k 2
+      b (/ k (Bruch :z 1 :n 2))
+      a (= k 0.5)]
+  b)
+```
+
 Legt erst der Aufruf den Typ des Parameters fest, ist das Argument dort falsch und nicht das `x` im Körper ([[TYPE-32]]):
 
 ```fuga finding=E-TYP-09@5
