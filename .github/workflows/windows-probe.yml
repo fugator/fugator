@@ -1,0 +1,32 @@
+# Scratch, never to be merged: the window of #649 and the folder of #652 tried on Windows.
+name: windows-probe
+on:
+  push:
+    branches: ['claude/project-thread-wlt3xd']
+concurrency:
+  group: windows-probe
+  cancel-in-progress: true
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  window:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: '-C target-feature=+crt-static'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          ref: engine/649-window
+          path: branch
+      - run: cd branch/engine && rustup toolchain install && git rev-parse HEAD
+      - run: cd branch/engine/window && cargo build --release --locked
+      - run: |
+          cp branch/engine/target/window/release/fugator-window.exe .
+          ls -la fugator-window.exe
+          python probe/first.py fugator-window.exe branch/engine/window/tests/rings.fuga
