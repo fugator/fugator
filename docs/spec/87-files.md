@@ -562,6 +562,8 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 
 ![[FILE-38]]
 
+![[NR-235]]
+
 ![[FILE-39]]
 
 ### Ein Ordner voller Bilder
@@ -622,6 +624,8 @@ def eval_audio(node, env, run):
 ![[FILE-12]]
 
 ![[FILE-96]]
+
+![[NR-234]]
 
 ![[FILE-13]]
 
@@ -941,7 +945,11 @@ Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', va
 
 ![[FILE-47]]
 
+![[NR-236]]
+
 ![[FILE-65]]
+
+![[NR-232]]
 
 ![[FILE-66]]
 
