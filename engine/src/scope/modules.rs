@@ -71,7 +71,7 @@ impl Walk<'_, '_> {
                 Why::Twice => "E-NAME-06",
                 Why::Hidden => "E-NAME-07",
                 Why::Library => {
-                    self.open(part::LIBRARY);
+                    self.open_at(node, part::LIBRARY);
                     continue;
                 }
             };

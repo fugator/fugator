@@ -249,12 +249,12 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// The boxes of the model at the words of a reader or an entry.
-    fn open_options(&mut self, options: &Options) {
+    fn open_options(&mut self, node: usize, options: &Options) {
         if options.unknown || options.offset.is_some_and(|k| self.number(k).is_none()) {
-            self.open(SIGNATURES);
+            self.open_at(node, SIGNATURES);
         }
         if let How::Else(reason) = options.how {
-            self.open(reason);
+            self.open_at(node, reason);
         }
     }
 
@@ -275,12 +275,12 @@ impl<'a> Walk<'_, 'a> {
             return self.nobody_knows(node, SIGNATURES);
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
-        self.open_options(&options);
+        self.open_options(node, &options);
         if self.out.outside.sources.triggers.contains_key(source) {
             // SRC-23: it is an output of `show`.
             self.found("E-PORT-03", self.line(node));
         } else if !self.out.outside.knows(source) {
-            self.open(part::SOURCES);
+            self.open_at(node, part::SOURCES);
         }
         self.reader(node, node, (source, port), &options, false);
         self.steps.push(Step::Leave(node));
@@ -291,7 +291,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn input(&mut self, island: usize, k: usize) {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
-        self.open_options(&entry.options);
+        self.open_options(entry.node, &entry.options);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
@@ -305,7 +305,7 @@ impl<'a> Walk<'_, 'a> {
             Some(source) => (source, entry.word.as_str()),
         };
         if entry.elsewhere || !is_known {
-            self.open(part::SOURCES);
+            self.open_at(entry.node, part::SOURCES);
         }
         self.reader(entry.name, entry.node, read, &entry.options, true);
         let read = self
@@ -321,9 +321,9 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn output_entries(&mut self, island: usize) {
         for k in 0..self.out.outside.islands[island].outputs.len() {
             let entry = self.out.outside.islands[island].outputs[k].clone();
-            self.open_options(&entry.options);
+            self.open_options(entry.node, &entry.options);
             if entry.elsewhere {
-                self.open(part::SOURCES);
+                self.open_at(entry.node, part::SOURCES);
             }
         }
     }
@@ -364,7 +364,7 @@ impl<'a> Walk<'_, 'a> {
             }
             // A Control read as an output of `show` (PORT-41).
             if reads_all && is_a_control {
-                self.open(SIGNATURES);
+                self.open_at(node, SIGNATURES);
             }
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());

@@ -196,7 +196,7 @@ fn a_device_that_goes_leaves_the_ticks_before() {
         for after in 0..device.kernels.len() {
             let mut goes = Goes::after(after);
             let answer = rehearsed(text, Some(&mut goes));
-            assert_eq!(answer.stops.as_deref(), Some("lost GPU"), "{text}");
+            assert_eq!(answer.stops, Some("lost GPU".into()), "{text}");
             let done = answer.ticks.len();
             assert!(done < all.ticks.len(), "{text}");
             assert_eq!(answer.ticks, all.ticks[..done], "{text}");
@@ -204,7 +204,7 @@ fn a_device_that_goes_leaves_the_ticks_before() {
             // One that plays says the same, and that at the end.
             let mut told = performed(text, None);
             told.truncate(told.len() - (all.ticks.len() - done));
-            told.push(Told::Stops("lost GPU".to_string()));
+            told.push(Told::Stops("lost GPU".into()));
             assert_eq!(performed(text, Some(&mut Goes::after(after))), told);
         }
         let mut goes = Goes::after(device.kernels.len() - 1);

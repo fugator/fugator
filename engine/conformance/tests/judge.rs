@@ -93,7 +93,9 @@ fn a_stop() -> (&'static str, String) {
         .iter()
         .find_map(
             |text| match run(&Program::new(text), &Recording::ticks(4)) {
-                Outcome::Stop { reason, findings } if findings.is_empty() => Some((*text, reason)),
+                Outcome::Stop {
+                    reason, findings, ..
+                } if findings.is_empty() => Some((*text, reason)),
                 _ => None,
             },
         )

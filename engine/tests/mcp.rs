@@ -61,6 +61,25 @@ fn problem(server: &mut Server, tool: &str, arguments: Json) -> String {
     data.text().expect("a problem is a text").to_string()
 }
 
+/// The ticks of an answer, each for itself: one entry stands for all that show the same one after the
+/// other, and says how many they are.
+fn each_tick(answer: &Json) -> Vec<Json> {
+    let entries = answer.get("ticks").and_then(Json::items).unwrap();
+    let mut ticks: Vec<Json> = Vec::new();
+    for entry in entries {
+        let Json::Object(of) = entry else {
+            panic!("{answer}");
+        };
+        let of = of.iter().filter(|(name, _)| name != "times");
+        let tick = Json::Object(of.cloned().collect());
+        assert_ne!(ticks.last(), Some(&tick), "{answer}");
+        let times = entry.get("times").map(|of| of.int().unwrap());
+        assert!(times.is_none_or(|n| n > 1), "{answer}");
+        ticks.resize(ticks.len() + times.unwrap_or(1) as usize, tick);
+    }
+    ticks
+}
+
 fn text(text: &str) -> Json {
     Json::from(text)
 }
@@ -97,7 +116,16 @@ const COUNTS: &str = "(Trigger flash)\n(let [n (+ (prev n 0) (count (port show f
 fn run_answers_as_the_command_does() {
     let mut server = Server::default();
     let long = format!("{COUNTS}\n;; @ 2 flash");
-    for program in [PICTURES, &long, "(", "(camera)", "(not 1)", "(send 1 -> a)"] {
+    let of_whole_numbers = "(generate (rel 1.0) (fn [p] 1))";
+    for program in [
+        PICTURES,
+        of_whole_numbers,
+        &long,
+        "(",
+        "(camera)",
+        "(not 1)",
+        "(send 1 -> a)",
+    ] {
         let file = File {
             name: "program".to_string(),
             text: program.to_string(),
@@ -126,17 +154,38 @@ fn run_answers_as_the_command_does() {
                 ("size", text("5x3")),
                 ("ticks", Json::Int(5)),
             ];
-            let wanted = wanted.as_ref().map(|of| Json::list(of, |&n| Json::Int(n)));
-            arguments.extend(wanted.map(|of| ("pictures", of)));
+            let numbers = wanted.as_ref().map(|of| Json::list(of, |&n| Json::Int(n)));
+            arguments.extend(numbers.map(|of| ("pictures", of)));
             let (data, images) = given(&mut server, "run", Json::object(arguments));
-            assert_eq!(data, answer.json(), "{program}");
+            let whole = answer.json();
+            for name in ["findings", "stops", "where"] {
+                assert_eq!(data.get(name), whole.get(name), "{program}");
+            }
+            let ticks = each_tick(&data);
+            let of_the_command = whole.get("ticks").and_then(Json::items).unwrap();
+            assert_eq!(ticks.len(), of_the_command.len(), "{program}");
+            for (number, (tick, whole)) in (1..).zip(ticks.iter().zip(of_the_command)) {
+                for name in ["value", "effects", "picture"] {
+                    assert_eq!(tick.get(name), whole.get(name), "{program}");
+                }
+                // Why there is no picture stands where one is wanted, and else at a raster that is none.
+                let is_said = match &wanted {
+                    Some(wanted) => wanted.contains(&number),
+                    None => whole
+                        .get("value")
+                        .and_then(Json::text)
+                        .is_some_and(|of| of.contains('x')),
+                };
+                let why = whole.get("no_picture").filter(|_| is_said);
+                assert_eq!(tick.get("no_picture"), why, "{program}");
+            }
             let images: Vec<Vec<u8>> = images.iter().map(|image| bytes(image)).collect();
             assert_eq!(images, pictures, "{program}");
             assert!(program != PICTURES || images.iter().all(|png| png.starts_with(b"\x89PNG")));
         }
     }
     let four = given(&mut server, "run", Json::object([("program", text("1"))])).0;
-    assert_eq!(four.get("ticks").and_then(Json::items).unwrap().len(), 4);
+    assert_eq!(each_tick(&four).len(), 4);
 }
 
 /// A program plays beside the server: lines go in, what it gives now can be asked for, and it ends.
@@ -167,6 +216,12 @@ fn a_program_plays_beside_the_server() {
     };
     assert_eq!(under("took"), [Some("flash"), None, Some("flash")]);
     assert_eq!(under("refused"), [None, Some("flush"), None]);
+    // `show` has two ticks for each of the program, and the first of them comes before it.
+    let taken = [&lines[0], &lines[2]].map(|of| {
+        let count = |name: &str| of.get(name).and_then(Json::int).unwrap();
+        (count("at"), count("after"))
+    });
+    assert!(taken.iter().all(|(at, after)| (at + 1) / 2 == *after));
     let number = |data: &Json| data.get("tick").and_then(Json::int).unwrap();
     // Time goes on without anyone asking.
     let first = given(&mut server, "look", none()).0;
@@ -232,7 +287,7 @@ fn a_program_changes_while_it_plays() {
 
     let run = [("file", text("evening.fuga")), ("ticks", Json::Int(until))];
     let (data, _) = given(&mut server, "run", Json::object(run));
-    let ticks = data.get("ticks").and_then(Json::items).unwrap();
+    let ticks = each_tick(&data);
     assert_eq!(ticks[number as usize - 1].get("value"), last.get("value"));
     std::fs::remove_dir_all(folder).unwrap();
 }
@@ -314,7 +369,7 @@ fn files_lie_in_the_folder_of_the_server() {
                 .is_empty(),
             "{data}"
         );
-        assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 4);
+        assert_eq!(each_tick(&data).len(), 4);
     }
     let secret = folder.join("secret.fuga");
     let mut lies_outside = |name: &str| {
@@ -481,7 +536,7 @@ fn a_tool_says_what_is_wrong_with_its_arguments() {
         ("size", text("2048x2048")),
     ]);
     let (data, _) = given(&mut server, "run", most);
-    assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 600);
+    assert_eq!(each_tick(&data).len(), 600);
 }
 
 /// What a tool says it takes, it takes: a value of the type that its schema names, and no other.
@@ -525,11 +580,12 @@ fn a_schema_says_what_a_tool_takes() {
                 Json::Bool(true),
                 Json::Null,
             ];
-            let refused = format!("\"{name}\" is not");
+            let refused = format!("\"{name}\" is ");
             for other in others {
                 let given = Json::object([(name.as_str(), other.clone())]);
                 let (_, data, _) = called(&mut server, tool_name, given);
                 let is_refused = data.text().is_some_and(|of| of.starts_with(&refused));
+                assert!(data.text().is_none_or(|of| !of.contains('{')), "{data}");
                 assert_eq!(is_refused, other != value, "{tool_name}: {name} {other}");
             }
             // Each thing is described once, and as itself.
@@ -564,7 +620,7 @@ fn an_answer_stays_small() {
         limit: None,
     };
     let whole = rehearse(&whole.unwrap(), rehearsal, None, in_short, None).unwrap();
-    let ticks = data.get("ticks").and_then(Json::items).unwrap();
+    let ticks = each_tick(&data);
     assert_eq!(ticks.len(), whole.ticks.len());
     for (tick, whole) in ticks.iter().zip(&whole.ticks) {
         let effects = tick.get("effects").and_then(Json::items).unwrap();
@@ -600,7 +656,7 @@ fn an_answer_stays_small() {
 
     let mut hurried = Server::default().limited(Duration::ZERO);
     let (data, _) = given(&mut hurried, "run", Json::object([("program", text("1"))]));
-    assert_eq!(data.get("ticks").and_then(Json::items).unwrap().len(), 1);
+    assert_eq!(each_tick(&data).len(), 1);
     assert!(data.get("stops").is_some());
 }
 

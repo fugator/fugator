@@ -117,10 +117,10 @@ pub(super) struct Reading<'a> {
     variables: Option<Vec<&'a str>>,
     /// Where no type stands (TYPE-09, TYPE-14, FN-30).
     wrong: Vec<usize>,
-    /// A name of a type that nobody knows.
-    is_open: bool,
-    /// Why the engine cannot read a type that the model knows.
-    lacks: Option<&'static str>,
+    /// Where a name of a type stands that nobody knows.
+    unknown: Option<usize>,
+    /// Where a type stands that the model knows and the engine cannot read, and why.
+    lacks: Option<(usize, &'static str)>,
     /// What each raster is written to be one of, with the node of its type.
     texels: Vec<(Declared, usize)>,
 }
@@ -443,8 +443,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for &default in defaults.iter().rev() {
             self.steps.push(Step::Enter(default, Context::default()));
         }
-        if defaults.iter().any(|&k| !self.is_a_literal(k)) {
-            self.open(DEFAULTS);
+        if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
+            self.open_at(default, DEFAULTS);
         }
     }
 
@@ -483,7 +483,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (types, self.declared(children[4], 0, &mut reading))
             }
             false => {
-                self.open(OPTIONS);
+                self.open_at(top, OPTIONS);
                 (vec![Declared::Untyped; parameters.len()], Declared::Untyped)
             }
         };
@@ -539,11 +539,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
         }
-        if reading.is_open {
-            self.open(part::LIBRARY);
+        if let Some(node) = reading.unknown {
+            self.open_at(node, part::LIBRARY);
         }
-        if let Some(part) = reading.lacks {
-            self.unstated(part);
+        if let Some((node, part)) = reading.lacks {
+            self.unstated_at(node, part);
         }
     }
 
@@ -557,11 +557,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     ) -> Declared {
         // The model does not write out a `|>` that stands for a type (DEFOP-31).
         if self.tree.nodes()[node].chain().is_some() {
-            reading.lacks.get_or_insert(part::FAULT);
+            reading.lacks.get_or_insert((node, part::FAULT));
             return Declared::Untyped;
         }
         if depth > DEEPEST_TYPE {
-            reading.lacks.get_or_insert(LARGE_TYPES);
+            reading.lacks.get_or_insert((node, LARGE_TYPES));
             return Declared::Untyped;
         }
         if let Some(name) = self.name(node) {
@@ -593,7 +593,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let result = self.declared(result, depth + 1, reading);
                 Declared::Function(Rc::new((arguments, result)))
             }
-            Some((head, args)) if self.may_be_a_type(head, args.len(), reading) => {
+            Some((head, args)) if self.may_be_a_type(node, head, args.len(), reading) => {
                 Declared::Untyped
             }
             _ => {
@@ -614,7 +614,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let initial = leaf::initial(name);
         if initial == Initial::Unsaid {
-            reading.lacks.get_or_insert(LETTERS);
+            reading.lacks.get_or_insert((node, LETTERS));
             return Declared::Untyped;
         }
         // TYPE-08: in a signature a small name is a variable of a type.
@@ -635,9 +635,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             return of;
         }
         if let Some(part) = lacking_type(name, false) {
-            reading.lacks.get_or_insert(part);
+            reading.lacks.get_or_insert((node, part));
         } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
-            reading.is_open = true;
+            reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
         }
@@ -646,7 +646,13 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a call with this head at the place of a type is one that the library may know; otherwise no
     /// type stands there (TYPE-09, TYPE-14).
-    fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
+    fn may_be_a_type(
+        &self,
+        node: usize,
+        head: &str,
+        args: usize,
+        reading: &mut Reading<'a>,
+    ) -> bool {
         let is_defined = self.definitions.types.contains_key(head);
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
@@ -656,12 +662,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(part) = lacking_type(head, true)
             && (args == 1 || of_one)
         {
-            reading.lacks.get_or_insert(part);
+            reading.lacks.get_or_insert((node, part));
             return true;
         }
         match leaf::initial(head) {
-            Initial::Capital => reading.is_open = true,
-            Initial::Unsaid => _ = reading.lacks.get_or_insert(LETTERS),
+            Initial::Capital => _ = reading.unknown.get_or_insert(node),
+            Initial::Unsaid => _ = reading.lacks.get_or_insert((node, LETTERS)),
             Initial::Small | Initial::Neither => return false,
         }
         true

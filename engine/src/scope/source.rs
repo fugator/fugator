@@ -124,14 +124,14 @@ impl<'a> Walk<'_, 'a> {
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
             if children.len() > 2 {
-                self.open(part::SOURCES);
+                self.open_at(node, part::SOURCES);
             }
             return self.out.order.push(node);
         };
         self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
         if !of.known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut read: Vec<usize> = Vec::new();
         let mut words = Vec::new();
@@ -165,13 +165,13 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":init", ":read"]);
         if options.unknown {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         match options.how {
             How::Latest => {}
             // PORT-41.
-            How::All => self.open(SIGNATURES),
-            How::Else(reason) => self.open(reason),
+            How::All => self.open_at(node, SIGNATURES),
+            How::Else(reason) => self.open_at(node, reason),
         }
         self.beside_a_show(name);
         let line = self.line(node);

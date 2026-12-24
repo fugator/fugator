@@ -97,6 +97,8 @@ pub(crate) struct Checked {
     pub(crate) unstated: Option<&'static str>,
     /// Why the program cannot be computed although it has no error.
     pub(crate) open: Option<&'static str>,
+    /// The first node that is why the engine stops for a reason, where one is.
+    pub(crate) place: Option<(&'static str, usize)>,
     pub(crate) typed: Typed,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: Vec<Option<Declared>>,
@@ -273,6 +275,7 @@ struct Checker<'t, 'a> {
     unmet: Unmet,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
+    place: Option<(&'static str, usize)>,
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -353,6 +356,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unmet: Unmet::default(),
             unstated: scoped.unstated,
             open: scoped.open,
+            place: None,
         }
     }
 
@@ -845,6 +849,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The program is not determined where it has no error.
     fn leave_open(&mut self, reason: &'static str) {
         self.open.get_or_insert(reason);
+    }
+
+    /// The same, because of this node.
+    fn leave_open_at(&mut self, node: usize, reason: &'static str) {
+        self.place.get_or_insert((reason, node));
+        self.leave_open(reason);
     }
 
     /// A call whose arguments do not fit the parameters (DEFOP-34): which of them is one too many, or

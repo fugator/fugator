@@ -19,7 +19,7 @@ impl Checker<'_, '_> {
             Some(Name::Rigid(variable)) => self.wants_where(variable, "Ord"),
             Some(Name::Int | Name::Float | Name::ShowTime | Name::Duration) | None => {}
             _ if self.types.is_any(of) => {}
-            _ => self.leave_open(LIBRARY),
+            _ => self.leave_open_at(node, LIBRARY),
         }
     }
 
@@ -50,7 +50,7 @@ impl Checker<'_, '_> {
         };
         match has {
             Equality::Has | Equality::Unknown => {}
-            Equality::OfTheLibrary => self.leave_open(LIBRARY),
+            Equality::OfTheLibrary => self.leave_open_at(node, LIBRARY),
             Equality::Lacks => self.report("E-TYP-12", line),
         }
     }

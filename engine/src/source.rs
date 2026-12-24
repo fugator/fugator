@@ -112,37 +112,40 @@ struct Line<'r> {
 }
 
 impl<'r> Script<'r> {
-    /// The script in a recording, as ADR-0091 says it is written; the reason to stop at a line that
-    /// is none.
+    /// The script in a recording, as ADR-0091 says it is written; or the first line that is none, by its
+    /// number among them, counted from 0, and the reason to stop there.
     pub(crate) fn of(
         tree: &Tree<'_>,
         scoped: &Scoped,
         recording: &'r Recording,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, (usize, &'static str)> {
         let mut lines: Vec<Line<'r>> = Vec::new();
         for input in recording.inputs() {
             let Input::Script(line) = input else {
                 continue;
             };
-            let line = line_of(tree, scoped, line).ok_or(NO_LINE)?;
+            let is_none = (lines.len(), NO_LINE);
+            let line = line_of(tree, scoped, line).ok_or(is_none)?;
             if lines.last().is_some_and(|before| before.k > line.k) {
-                return Err(NO_LINE);
+                return Err(is_none);
             }
             lines.push(line);
         }
         Ok(Script { lines })
     }
 
-    /// What the lines let happen, in their order, with the value of what each writes.
+    /// What the lines let happen, in their order, with the value of what each writes; or the first of them
+    /// whose value is none, and why.
     pub(crate) fn happens(
         &self,
         mut value: impl FnMut(&str) -> Result<Value, &'static str>,
-    ) -> Result<Vec<Happens>, &'static str> {
-        let happens = self.lines.iter().map(|line| {
+    ) -> Result<Vec<Happens>, (usize, &'static str)> {
+        let happens = self.lines.iter().enumerate().map(|(k, line)| {
+            let value = line.value.map_or(Ok(Value::Unit), &mut value);
             Ok(Happens {
                 k: line.k,
                 moves: line.moves,
-                value: line.value.map_or(Ok(Value::Unit), &mut value)?,
+                value: value.map_err(|reason| (k, reason))?,
             })
         });
         happens.collect()
@@ -157,6 +160,34 @@ pub(crate) struct Happens {
     moves: Moves,
     /// A trigger has `Unit`.
     value: Value,
+}
+
+/// The lines of a script that can stop a run, each by its number among them, counted from 0, and with the
+/// reason: what they write is not of the type that it goes to.
+pub(crate) fn stops(
+    script: &[Happens],
+    scoped: &Scoped,
+    checked: &Checked,
+) -> Vec<(usize, &'static str)> {
+    let is_another = |output: usize, value: &Value| {
+        let element = checked.elements[output].as_ref();
+        element.is_some_and(|of| !of.is_type_of(value, &scoped.types))
+    };
+    let controls = &scoped.outside.sources.controls;
+    let of_one = |(k, of): (usize, &Happens)| {
+        let reasons: &[&'static str] = match of.moves {
+            // The fader itself, or whoever reads it.
+            Moves::Fader(control) if is_another(controls[control].output, &of.value) => {
+                &[SIGNATURES, TYPE_AT_A_PORT]
+            }
+            Moves::Send(output) if is_another(output, &of.value) => &[SIGNATURES],
+            Moves::Device => &[SIGNATURES],
+            Moves::Elsewhere => &[SHOW_ENGINE],
+            _ => &[],
+        };
+        reasons.iter().map(move |&reason| (k, reason))
+    };
+    script.iter().enumerate().flat_map(of_one).collect()
 }
 
 /// One line `;; @ k word…`: what it says about the program.

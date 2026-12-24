@@ -37,8 +37,10 @@ const CHARACTERS: usize = 4000;
 
 const ABOUT: &str = "The engine of Fugator, which computes programs in the language Fuga. Do not \
 guess what a program gives: run it and look at the picture. \"stops\" is no error of the program: \
-there the engine lacks a part of the language, or the time was over. A picture is a raster of Float with two axes, in greys. \
-What a finding means, the server of the specification says (model/mcp_server.py).";
+there the engine lacks a part of the language, or the time was over. \"where\" says at which word and \
+line, if it is one place; a word that the language does not have is most likely misspelled. A picture is \
+a raster of Float with two axes, in greys. What a finding means, the server of the specification says \
+(model/mcp_server.py).";
 
 /// What a server with a device says beside it.
 const ON_THE_GPU: &str = " This server computes rasters and pools on the GPU, and never on the CPU in \
@@ -60,7 +62,8 @@ const TOOLS: [Tool; 6] = [
         says: "Checks a program and, if it has no error, computes it as fast as it goes. What happens \
                outside, the lines ;; @ of the program say, such as ;; @ 12 speed 1.5 for tick 12 of \
                the island show, which has 120 in a second. Gives \"findings\", and \"ticks\" with the \
-               value and the effects of each tick, and pictures.",
+               value and the effects of each tick, and pictures. An entry with \"times\" stands for so many \
+               ticks one after the other that give the same.",
         takes: &["program", "file", "others", "size", "ticks", "pictures"],
     },
     Tool {
@@ -83,8 +86,9 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. Gives which it took, with the tick of show, and which it refused, \
-               with the reason.",
+               1.5, or a trigger. Gives which it took, with the tick \"at\" of show, 120 in a second, \
+               and \"after\", the number of the tick before it as look counts them, 60 in a second; and \
+               which it refused, with the reason.",
         takes: &["lines"],
     },
     Tool {
@@ -290,12 +294,19 @@ impl Server {
         let mut device = self.device.map(|opens| opens()).transpose()?;
         let device = computes(&mut device);
         let mut answer = rehearse(&project, rehearsal, device, in_brief, Some(&mut keep))?;
+        for (number, tick) in (1..).zip(&mut answer.ticks) {
+            match &wanted {
+                Some(wanted) if wanted.contains(&number) => {}
+                Some(_) => tick.no_picture = None,
+                None => tick.hide_no_raster(),
+            }
+        }
         let mut pictures = Vec::new();
         for (number, picture) in &kept {
             answer.ticks[number - 1].picture = Some(named(&mut pictures, picture));
         }
         Ok(Given {
-            data: answer.json(),
+            data: answer.in_brief(),
             pictures,
         })
     }
@@ -406,7 +417,15 @@ impl Tool {
                 _ => value.text().is_some(),
             };
             if !is_right {
-                return Err(format!("\"{name}\" is not {}", schema(name)));
+                let wanted = match name.as_str() {
+                    "ticks" => &format!("a number from 1 to {TICKS}, as one call computes no more"),
+                    "pictures" => &format!("a list of at most {PICTURES} numbers of ticks"),
+                    "others" => "a list of names",
+                    "lines" => "a list of lines",
+                    "confirm" => "true or false",
+                    _ => "a text",
+                };
+                return Err(format!("\"{name}\" is {wanted}"));
             }
         }
         match self.takes.contains(&"lines") && given.get("lines").is_none() {

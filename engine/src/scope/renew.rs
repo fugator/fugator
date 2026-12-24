@@ -77,7 +77,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.broken(node, "E-FORM-03", args, context),
             },
             [_, phase, _] if self.leaf(phase) == Some(":phase") => {
-                self.open(part::LIBRARY);
+                self.open_at(node, part::LIBRARY);
                 Role::Pulse(1)
             }
             _ => Role::Miscalled {

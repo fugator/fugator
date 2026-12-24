@@ -31,6 +31,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let checker = Checker {
             alone: Some(node..scoped.ends[node]),
             open: None,
+            place: None,
             ..checker
         };
         checker.rounds()
@@ -58,7 +59,7 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
     }
     let mut computed = HashMap::new();
     let mut found = Vec::new();
-    let mut stopped: Option<&'static str> = None;
+    let mut stopped: Option<(&'static str, usize)> = None;
     for control in &sources.controls {
         let line = tree.nodes()[control.node].line;
         // SRC-17.
@@ -82,7 +83,7 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
             continue;
         }
         let mut stop = |reason: &'static str| {
-            stopped.get_or_insert(reason);
+            stopped.get_or_insert((reason, control.node));
         };
         if let Some(reason) = checker.unstated.or(checker.open) {
             stop(reason);
@@ -132,7 +133,8 @@ pub(super) fn add_findings(tree: &Tree<'_>, scoped: &Scoped, checked: &mut Check
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
-    if let Some(reason) = stopped {
+    if let Some((reason, node)) = stopped {
+        checked.place.get_or_insert((reason, node));
         // Beside an error it may hide another one.
         match checked.findings.iter().any(Finding::is_error) {
             true => checked.unstated = Some(reason),

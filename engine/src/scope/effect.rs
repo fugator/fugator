@@ -98,7 +98,7 @@ impl Walk<'_, '_> {
             "output" => (2, OUTPUTS),
             _ => (1, EMIT),
         };
-        self.open(reason);
+        self.open_at(place.node, reason);
         self.children(
             place.node,
             children.get(read..).unwrap_or_default(),
@@ -132,7 +132,7 @@ impl Walk<'_, '_> {
         let is_in_a_head = self.out.is_in_a_head(node);
         let island = self.out.outside.island_at(top).filter(|_| !is_in_a_head);
         if BUILT_IN.contains(&name) {
-            self.open(TARGETS);
+            self.open_at(node, TARGETS);
             return Goal::None;
         }
         // The own output, also where a declaration has its name (PORT-36).
@@ -140,7 +140,7 @@ impl Walk<'_, '_> {
             return Goal::Own(output);
         }
         if self.out.outside.declared.contains(name) {
-            self.open(part::SOURCES);
+            self.open_at(node, part::SOURCES);
             return Goal::None;
         }
         let is_in_a_body = island.is_some() || head_of(self.tree, top) == Some("defop");

@@ -180,7 +180,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let Some(used) = self.resolve(target, name, context, true) else {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
-                self.open(TIME_VALUES);
+                self.open_at(target, TIME_VALUES);
             }
             return Target::Unsaid(target);
         };
@@ -208,12 +208,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => false,
             };
             if !fits {
-                self.open(RASTER_SIGNATURES);
+                self.open_at(node, RASTER_SIGNATURES);
                 return 1;
             }
         }
         if latest && delay.is_some() {
-            self.open(RASTER_SIGNATURES);
+            self.open_at(node, RASTER_SIGNATURES);
             return 1;
         }
         if let Some(scale) = scale {

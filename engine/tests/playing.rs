@@ -462,8 +462,11 @@ fn many_lines_are_all_taken() {
     let (told, _) = performed(text, 4, &lines, |_| Ok(()));
     let mut took = Vec::new();
     let mut before = 0;
+    let mut ticks = 0;
     for (of, _) in &told {
-        if let Told::Took { at, line } = of {
+        ticks += usize::from(matches!(of, Told::Tick { .. }));
+        if let Told::Took { at, after, line } = of {
+            assert_eq!(*after, ticks);
             assert!(before <= *at);
             before = *at;
             took.push(line.as_str());
@@ -649,10 +652,29 @@ fn the_command_tells_a_performance_as_data() {
         let record = folder.join("recording.fuga");
         let args = ["play", show, "--json", "--record", record.to_str().unwrap()];
         let played = fugator(&args, "");
-        assert!(played.status.success(), "{played:?}");
+        assert_eq!(played.status.code(), Some(1), "{played:?}");
         assert_eq!(text(&played.stdout).lines().count(), told, "{played:?}");
         assert!(!record.exists());
     }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Why there is no picture is told once, and beside the ticks.
+#[test]
+fn the_command_says_why_there_is_no_picture() {
+    let folder = folder("pictures");
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, "(generate (rel 1.0) (fn [p] 1))").unwrap();
+    let out = folder.join("out");
+    let paths = [&show, &out].map(|path| path.to_str().unwrap());
+    let args = ["play", paths[0], "--pictures", paths[1], "--size", "5x3"];
+    let played = fugator(&[&args[..], &["--ticks", "3"]].concat(), "");
+    assert!(played.status.success(), "{played:?}");
+    let said = text(&played.stderr);
+    let why = said.lines().filter(|line| line.starts_with("picture "));
+    assert_eq!(why.count(), 1, "{said}");
+    assert!(said.contains("picture  none from tick 1 on: "), "{said}");
+    assert_eq!(text(&played.stdout).lines().count(), 3);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

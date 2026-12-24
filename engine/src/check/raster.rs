@@ -267,7 +267,7 @@ impl Checker<'_, '_> {
             self.report(MISFIT, self.line(node)); // RASTER-80
         }
         match self.types.shape(got) {
-            Shape::Raster(Dimensions::Two) => self.leave_open(LIBRARY),
+            Shape::Raster(Dimensions::Two) => self.leave_open_at(node, LIBRARY),
             Shape::Raster(Dimensions::Three) => {}
             _ if self.types.name(got) == Some(Name::Pool) && self.is_on_the_gpu(read) => {
                 let element = self.types.args(got)[0];

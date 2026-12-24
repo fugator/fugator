@@ -53,19 +53,19 @@ impl Walk<'_, '_> {
 
     /// A form that the model does not know (ADR-0010).
     pub(super) fn nobody_knows(&mut self, node: usize, reason: &'static str) {
-        self.open(reason);
+        self.open_at(node, reason);
         self.apart(node, &[], Context::default());
     }
 
     /// A form of the language that the engine lacks.
     pub(super) fn is_lacking(&mut self, node: usize, part: &'static str) {
-        self.unstated(part);
+        self.unstated_at(node, part);
         self.apart(node, &[], Context::default());
     }
 
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
-        self.open(reason);
+        self.open_at(node, reason);
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
             of: Hole::Anything,
@@ -105,7 +105,7 @@ impl Walk<'_, '_> {
                     .clone()
                     .any(|k| rates::has_its_own_rate(self.tree.head(k)))
                 {
-                    self.unstated(part::LIBRARY);
+                    self.unstated_at(node, part::LIBRARY);
                 }
                 self.hole(node, part::LIBRARY);
             }

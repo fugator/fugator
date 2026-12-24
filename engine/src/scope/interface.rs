@@ -378,7 +378,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Meant::Interface(interface) => {
                 // Which one a GPU body takes, no rule says.
                 if let Declared::Raster(Dimensions::Zero, _) = of {
-                    self.open(ON_THE_GPU);
+                    self.open_at(top, ON_THE_GPU);
                 }
                 second = self.out.interfaces[interface].instances.contains_key(&of);
                 if second {
@@ -391,7 +391,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             // What it says of the types that only the library knows, nobody knows (IFACE-07).
             Meant::Library => {
-                self.open(LIBRARY);
+                self.open_at(top, LIBRARY);
                 if name == LERP {
                     let lerp = self.out.lerp;
                     let instances = &mut self.out.interfaces[lerp].instances;
@@ -489,7 +489,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.out.roles[top] = Role::Definition;
         let &[interface, _] = &names[..] else {
-            self.open(LIBRARY);
+            self.open_at(top, LIBRARY);
             let last = names[names.len() - 1];
             if let Some(record) = self.record_of(last) {
                 self.out.types[record].derived = Derived::ByTheLibrary;
@@ -501,7 +501,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             return;
         }
         if interface != "Eq" {
-            return self.open(LIBRARY);
+            return self.open_at(top, LIBRARY);
         }
         // The model takes one that the program defines for that of the library.
         if self.definitions.interfaces.contains_key(interface) {
@@ -561,7 +561,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             match self.out.has_equality(&of) {
                 Equality::Has | Equality::Unknown => self.of_a_type("E-TYP-14", self.line(top)),
                 _ if is_a_record => self.of_a_type("E-TYP-14", self.line(top)),
-                Equality::Lacks | Equality::OfTheLibrary => self.open(LIBRARY),
+                Equality::Lacks | Equality::OfTheLibrary => self.open_at(top, LIBRARY),
             }
         }
         for of in 0..self.out.types.len() {
@@ -574,7 +574,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.of_a_type("E-TYP-12", self.line(top));
             }
             if held.contains(&Equality::OfTheLibrary) {
-                self.open(LIBRARY);
+                self.open_at(top, LIBRARY);
             }
         }
     }

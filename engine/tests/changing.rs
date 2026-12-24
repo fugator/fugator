@@ -71,7 +71,7 @@ impl Host for Stage {
             Change::Swapped { after } => Came::Swapped(after),
             Change::Loses => Came::Loses,
             Change::Wrong => Came::Wrong,
-            Change::Kept { reason } => Came::Kept(reason.to_string()),
+            Change::Kept { reason, .. } => Came::Kept(reason.to_string()),
         };
         self.came.push((came, findings.to_vec()));
     }
@@ -523,7 +523,7 @@ fn a_performance_tells_of_a_version() {
 #[test]
 fn a_loss_can_be_confirmed_later() {
     let before = Instant::now();
-    let is_loss = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason == LOSS);
+    let is_loss = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason.says == LOSS);
     let is_refused = |of: &Told| matches!(of, Told::Refused { line, .. } if line == CONFIRM);
     let is_swapped =
         |of: &Told, with: bool| matches!(of, Told::Swapped { confirm, .. } if *confirm == with);
@@ -762,6 +762,10 @@ fn the_command_says_what_becomes_of_a_version() {
     std::fs::write(show, "(+ 1 true)").unwrap();
     playing.until("kept     it has an error");
     playing.until("finding  ");
+    // Where the engine stops at it, the word and the line stand there.
+    std::fs::write(show, "(+ 1\n   (hel 1))").unwrap();
+    let told = playing.until("kept     ");
+    assert!(told.last().unwrap().ends_with(": hel, line 2"), "{told:?}");
     std::fs::write(show, "7").unwrap();
     let told = playing.until("kept     ");
     let kept = told.last().unwrap();

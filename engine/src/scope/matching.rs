@@ -143,8 +143,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 // What stands in a case that nobody knows is a pattern all the same.
                 None => {
                     match case {
-                        "Some" | "None" => self.unstated(part::LIBRARY),
-                        _ => self.open(part::LIBRARY),
+                        "Some" | "None" => self.unstated_at(node, part::LIBRARY),
+                        _ => self.open_at(node, part::LIBRARY),
                     }
                     Role::Hole {
                         args: parts.to_vec(),

@@ -317,6 +317,7 @@ impl Checker<'_, '_> {
             findings: self.findings(),
             unstated: self.unstated,
             open: self.open,
+            place: self.place,
             typed: Typed {
                 floats: self.floats(),
                 vectors: self.vectors(),

@@ -80,7 +80,7 @@ pub(crate) fn play<'v>(
                     (session, version, ticks) = (after, new.version, Some(computed));
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
-                Err(reason) => host.changed(Change::Kept { reason }, &new.findings),
+                Err(reason) => host.changed(Change::Kept { reason, at: None }, &new.findings),
             }
         }
         let ticks = match ticks {
@@ -106,9 +106,13 @@ pub(crate) fn play<'v>(
                         confirm: new.confirm,
                     });
                 }
-                Err(Outcome::Stop { reason, findings }) => {
-                    let reason = &reason;
-                    host.changed(Change::Kept { reason }, &findings);
+                Err(Outcome::Stop {
+                    reason,
+                    findings,
+                    at,
+                }) => {
+                    let (reason, at) = (&reason, at.as_ref());
+                    host.changed(Change::Kept { reason, at }, &findings);
                 }
                 Err(Outcome::Error { findings } | Outcome::Values { findings, .. }) => {
                     host.changed(Change::Wrong, &findings);

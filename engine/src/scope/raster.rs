@@ -85,7 +85,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             };
             if !is_known {
-                self.open(SIGNATURES);
+                self.open_at(value, SIGNATURES);
             }
         }
         how

@@ -24,9 +24,10 @@ fn is_of_a_script(line: &str) -> bool {
     words(line).take(2).eq([";;", "@"])
 }
 
-/// The lines of a script in the block.
-pub(crate) fn script(text: &str) -> impl Iterator<Item = &str> {
-    text.split('\n').filter(|line| is_of_a_script(line))
+/// The lines of a script in the block, each with its number, counted from 1.
+pub(crate) fn script(text: &str) -> impl Iterator<Item = (u32, &str)> {
+    let lines = (1..).zip(text.split('\n'));
+    lines.filter(|(_, line)| is_of_a_script(line))
 }
 
 /// The text with one more `;` before each line of a script, so that it is none.

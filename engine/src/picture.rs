@@ -18,20 +18,37 @@ pub struct Picture {
     greys: Vec<u8>,
 }
 
+/// Why a value is no picture that is no raster, which the value shows by itself.
+pub(crate) const NO_RASTER: &str = "the value is no raster";
+
 impl Picture {
-    /// The picture that a value is; none where it is no raster of `Float` with two axes and a texel.
-    pub fn of(value: &Value) -> Option<Picture> {
-        let Value::Raster { size, texels } = value else {
-            return None;
+    /// The picture that a value is: a raster of `Float` with two axes and a texel. The error says what
+    /// another value lacks.
+    pub fn of(value: &Value) -> Result<Picture, String> {
+        let (size, texels) = match value {
+            Value::Raster { size, texels } if !size.is_empty() => (size.as_slice(), texels),
+            _ => return Err(NO_RASTER.to_string()),
         };
-        let (&[width, height], Texels::Float(texels)) = (size.as_slice(), texels) else {
-            return None;
+        let &[width, height] = size else {
+            let axes = size.len();
+            return Err(format!("the raster has {axes} axes, and a picture has two"));
         };
-        (width > 0 && height > 0).then(|| Picture {
-            width,
-            height,
-            greys: texels.iter().map(|&light| grey(light)).collect(),
-        })
+        let of = match texels {
+            _ if width == 0 || height == 0 => return Err("the raster has no texel".to_string()),
+            Texels::Float(texels) => {
+                return Ok(Picture {
+                    width,
+                    height,
+                    greys: texels.iter().map(|&light| grey(light)).collect(),
+                });
+            }
+            Texels::Int(_) => "Int",
+            Texels::Bool(_) => "Bool",
+            Texels::Others(_) => "of another type",
+        };
+        Err(format!(
+            "the texels are {of}, and those of a picture are Float"
+        ))
     }
 
     /// How wide and how high it is.
@@ -191,17 +208,18 @@ mod tests {
     #[test]
     fn only_a_raster_of_floats_with_two_axes_is_a_picture() {
         let floats = |count| Texels::Float(vec![0.5; count]);
-        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_some());
-        for value in [
-            Value::Float(0.5),
-            raster(&[], floats(1)),
-            raster(&[3, 2, 1], floats(6)),
-            raster(&[0, 2], floats(0)),
-            raster(&[2, 0], floats(0)),
-            raster(&[3, 2], Texels::Int(vec![1; 6])),
-            raster(&[3, 2], Texels::Bool(vec![true; 6])),
+        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_ok());
+        for (value, why) in [
+            (Value::Float(0.5), "no raster"),
+            (raster(&[], floats(1)), "no raster"),
+            (raster(&[3, 2, 1], floats(6)), "3 axes"),
+            (raster(&[0, 2], floats(0)), "no texel"),
+            (raster(&[2, 0], floats(0)), "no texel"),
+            (raster(&[3, 2], Texels::Int(vec![1; 6])), "Int"),
+            (raster(&[3, 2], Texels::Bool(vec![true; 6])), "Bool"),
         ] {
-            assert_eq!(Picture::of(&value), None, "{value:?}");
+            let said = Picture::of(&value).unwrap_err();
+            assert!(said.contains(why), "{value:?}: {said}");
         }
     }
 
