@@ -103,7 +103,8 @@ impl Checker<'_, '_> {
     fn has_inside(&mut self, interface: Common, of: Type) -> bool {
         // One that nothing has fixed is an `Int` or a `Float`.
         let is_a_number = self.types.is_number(of) && interface != Common::Lerp;
-        if is_a_number || self.types.is_any(of) {
+        self.types.visited += 1;
+        if is_a_number || self.types.is_any(of) || self.types.is_large() {
             return true;
         }
         let name = self.types.name(of);
@@ -123,10 +124,14 @@ impl Checker<'_, '_> {
             {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
-                let parts = match name {
+                let mut parts = match name {
                     Name::Map => self.types.args(of)[1..].to_vec(),
                     _ => self.types.args(of).to_vec(),
                 };
+                // One that nothing has fixed yet counts as having it ([`Checker::parts_of_a_mix`]).
+                if name == Name::Pair {
+                    parts.retain(|&part| !self.types.is_open(part));
+                }
                 self.scoped.is_maybe_given(interface.name(), &named)
                     || self.each_has(interface, &parts)
             }
@@ -154,6 +159,33 @@ impl Checker<'_, '_> {
                 true
             }
             _ => false,
+        }
+    }
+
+    /// What a part of a pair is that was not known when `hash`, `random` or an `Id` asked whether the pair has
+    /// `Hash` (DATA-07). The model asks only once and takes such a part for one that has it; it has a fault where
+    /// that is not so.
+    pub(super) fn parts_of_a_mix(&mut self, of: Type) {
+        let hash = self.scoped.common(Common::Hash);
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            self.types.visited += 1;
+            if self.types.is_large() {
+                return;
+            }
+            let has_it = match self.types.name(of) {
+                Some(Name::Pair) => {
+                    todo.extend(self.types.args(of));
+                    continue;
+                }
+                Some(Name::Rigid(variable)) => {
+                    self.scoped.variables[variable].needs.contains(&hash)
+                }
+                _ => self.has_inside(Common::Hash, of),
+            };
+            if !has_it {
+                self.unstated.get_or_insert(FAULT);
+            }
         }
     }
 

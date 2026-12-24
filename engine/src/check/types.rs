@@ -669,6 +669,13 @@ impl Types {
         open
     }
 
+    /// Those of them that may be something else than a number.
+    pub(super) fn open_but_numbers(&mut self, t: Type) -> Vec<u32> {
+        let mut open = self.open(t);
+        open.retain(|&v| self.is_plain(Type::Var(v)));
+        open
+    }
+
     /// Those of them that may be a raster.
     pub(super) fn open_rasters(&mut self, t: Type) -> Vec<u32> {
         let mut open = self.open(t);

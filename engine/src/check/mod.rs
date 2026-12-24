@@ -1468,6 +1468,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         while !self.types.is_large() {
             for k in std::mem::take(&mut self.unmet.changed) {
                 let own = self.own[self.names[k]].expect("it has a type of its own");
+                self.types.shorten(own);
                 match self.types.first_open(own) {
                     _ if !self.unmet.open.contains(&k) => {}
                     Some(v) => self.unmet.by.entry(v).or_default().push(k),

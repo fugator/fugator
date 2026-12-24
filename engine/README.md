@@ -17,8 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); `hold-when`, and `prev` with `:reset` (#612);
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, the functions of
+  `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
+  `(let [f sin] (f 1.0))` (#326); `hold-when`, and `prev` with `:reset` (#612);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
@@ -87,9 +88,11 @@ they ask for the parts of an enum (`Declared::Option`). The functions over lists
 **Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
 list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
 over the maps of all lanes at once and compares their keys by a number for each (`src/compute/maps.rs`). None of these
-functions has a kernel but `pair`. A vector that takes a pair apart becomes a name behind the reader (DATA-04,
-`src/read/apart.rs`), so nothing after it knows such a vector. What has its place under that name, a call site and
-a cell that a swap looks for, stops for `NR-120`.
+functions has a kernel but `pair`. A vector that takes a pair apart is written out behind the reader (DATA-04,
+`src/read/apart.rs`): the pair has a name, which no program can write, and the names in the vector stand for its
+fields. So what checks and computes knows only names. By that name an error stands where the vector does, and what
+has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. What changes the text of
+a program does not know such a vector yet (#714).
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the

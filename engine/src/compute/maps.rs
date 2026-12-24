@@ -36,7 +36,7 @@ impl Walk<'_, '_, '_> {
         let sides = [of_a_side(0), of_a_side(1)];
         let length = |&on: &bool| if on { items.len() / 2 } else { 0 };
         let lengths = active.iter().map(length).collect();
-        Ok(maps_of(lengths, sides, active))
+        self.maps_of(lengths, sides, active)
     }
 
     /// What a call gives that has its arguments, none of which is an event.
@@ -149,7 +149,7 @@ impl Walk<'_, '_, '_> {
         self.more_elements(count)?;
         let pieces = maps.iter().map(|&(begin, length)| (held, begin, length));
         let pieces = pieces.chain(lanes_of(active).map(|lane| (keys, lane, 1)));
-        let equal = Data::joined(&pieces.collect::<Vec<_>>()).first_equals();
+        let equal = self.first_equals(&Data::joined(&pieces.collect::<Vec<_>>()))?;
         let mut equal = equal.into_iter();
         let mut met = HashMap::new();
         for (number, &(begin, length)) in maps.iter().enumerate() {
@@ -180,7 +180,7 @@ impl Walk<'_, '_, '_> {
             Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
         };
         let sides = [of_a_side(0), of_a_side(1)];
-        Ok(maps_of(lengths, sides, active))
+        self.maps_of(lengths, sides, active)
     }
 
     /// `(group-by xs f)`, once `f` has given each element its key (DATA-15): the groups stand in the order in which
@@ -202,7 +202,7 @@ impl Walk<'_, '_, '_> {
             return Ok(Column::new(as_maps(none), active));
         }
         self.more_elements(calls)?;
-        let mut equal = keys.first_equals().into_iter().enumerate();
+        let mut equal = self.first_equals(&keys)?.into_iter().enumerate();
         let (mut firsts, mut groups) = (Vec::new(), Vec::<Vec<usize>>::new());
         let mut lengths = vec![0; active.len()];
         for lane in lanes_of(&active) {
@@ -224,6 +224,49 @@ impl Walk<'_, '_, '_> {
         let entries = Lists::of_lengths(lengths, Data::pair(sides, firsts.len()));
         Ok(Column::new(as_maps(entries), active))
     }
+
+    /// The maps with so many of these keys and values in each lane: the last value of a key stands where the key comes
+    /// first (DATA-11, DATA-44).
+    fn maps_of(
+        &mut self,
+        mut lengths: Vec<usize>,
+        [keys, values]: [Data; 2],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let count: usize = lengths.iter().sum();
+        if count == 0 {
+            let none = Lists::of_lengths(lengths, Data::joined(&[]));
+            return Ok(Column::new(as_maps(none), active));
+        }
+        let mut equal = self.first_equals(&keys)?.into_iter().enumerate();
+        let (mut firsts, mut lasts) = (Vec::new(), Vec::new());
+        for length in &mut lengths {
+            let mut met = HashMap::new();
+            for (entry, key) in equal.by_ref().take(*length) {
+                match met.entry(key) {
+                    Entry::Vacant(new) => {
+                        new.insert(lasts.len());
+                        firsts.push(entry);
+                        lasts.push(entry);
+                    }
+                    Entry::Occupied(place) => lasts[*place.get()] = entry,
+                }
+            }
+            *length = met.len();
+        }
+        let sides = match firsts.len() == count {
+            true => [keys, values],
+            false => [keys.pick(&firsts), values.pick(&lasts)],
+        };
+        let entries = Lists::of_lengths(lengths, Data::pair(sides, firsts.len()));
+        Ok(Column::new(as_maps(entries), active))
+    }
+
+    /// For each of these keys the first one that equals it.
+    fn first_equals(&mut self, keys: &Data) -> Result<Vec<usize>, &'static str> {
+        self.more_steps(keys.text())?;
+        Ok(keys.first_equals())
+    }
 }
 
 /// The lanes that compute.
@@ -241,38 +284,6 @@ fn sides_of(pairs: &Lists) -> Option<[&Data; 2]> {
 fn as_maps(entries: Lists) -> Data {
     let lanes = entries.spans.len();
     Data::map(Data::List(entries), lanes)
-}
-
-/// The maps with so many of these keys and values in each lane: the last value of a key stands where the key comes
-/// first (DATA-11, DATA-44).
-fn maps_of(mut lengths: Vec<usize>, [keys, values]: [Data; 2], active: Vec<bool>) -> Column {
-    let count: usize = lengths.iter().sum();
-    if count == 0 {
-        let none = Lists::of_lengths(lengths, Data::joined(&[]));
-        return Column::new(as_maps(none), active);
-    }
-    let mut equal = keys.first_equals().into_iter().enumerate();
-    let (mut firsts, mut lasts) = (Vec::new(), Vec::new());
-    for length in &mut lengths {
-        let mut met = HashMap::new();
-        for (entry, key) in equal.by_ref().take(*length) {
-            match met.entry(key) {
-                Entry::Vacant(new) => {
-                    new.insert(lasts.len());
-                    firsts.push(entry);
-                    lasts.push(entry);
-                }
-                Entry::Occupied(place) => lasts[*place.get()] = entry,
-            }
-        }
-        *length = met.len();
-    }
-    let sides = match firsts.len() == count {
-        true => [keys, values],
-        false => [keys.pick(&firsts), values.pick(&lasts)],
-    };
-    let entries = Lists::of_lengths(lengths, Data::pair(sides, firsts.len()));
-    Column::new(as_maps(entries), active)
 }
 
 /// The entries with this one in each lane, at the place where its key stands, else at the end (DATA-41).

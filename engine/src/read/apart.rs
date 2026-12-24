@@ -2,10 +2,10 @@
 //!
 //! It is written out here, behind the reader and before any name has a meaning: the vector becomes one name for
 //! the whole pair, and its two names bind the fields of it. `(let [[k v] e] …)` is `(let [p e k p.first v p.second]
-//! …)`, and the body of a `fn` or a `for-each` stands in a `let` of the two fields. So everything behind it knows
-//! only names.
+//! …)`, and the body of a `fn` or a `for-each` stands in a `let` of the two fields. So what checks and computes knows
+//! only names; [`is_a_pair`] says which of them stand for such a vector.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::Chunks;
 
 use super::{Bracket, Item, Tree};
@@ -88,8 +88,8 @@ impl Tree<'_> {
     }
 
     /// Whether this is a `for-each` in a chain that puts its value before other binders that take a pair apart, or
-    /// before the expression of `:key` where one does. The model takes the pairs apart before it writes the chain
-    /// out, and so misses them there; by DEFOP-31 the chain says the same as the call.
+    /// before an expression of `:key` with one of the names of such a pair. The model takes the pairs apart before it
+    /// writes the chain out, and so misses them there; by DEFOP-31 the chain says the same as the call.
     fn is_misread(&self, form: usize) -> bool {
         let is_a_stage = self.head(form) == Some("for-each")
             && self.bound_in(form).is_some()
@@ -102,10 +102,30 @@ impl Tree<'_> {
             return false;
         };
         let (before, behind) = self.children(vector).split_at(free + 1);
-        let is_apart = |&binder: &usize| self.takes_apart(binder);
-        behind.iter().any(is_apart)
-            || before.iter().step_by(2).any(is_apart)
-                && behind.iter().any(|&word| self.leaf(word) == Some(":key"))
+        if behind.iter().any(|&binder| self.takes_apart(binder)) {
+            return true;
+        }
+        let vectors = before.iter().step_by(2);
+        let vectors = vectors.filter(|&&binder| self.takes_apart(binder));
+        let names: HashSet<&str> = vectors
+            .flat_map(|&vector| self.children(vector))
+            .filter_map(|&name| self.name(name))
+            .collect();
+        let mut words = behind.iter();
+        if words.all(|&word| self.leaf(word) != Some(":key")) {
+            return false;
+        }
+        let mut todo: Vec<usize> = words.copied().collect();
+        while let Some(node) = todo.pop() {
+            match &self.nodes[node].item {
+                Item::Leaf(text) if names.contains(text.split('.').next().unwrap_or(text)) => {
+                    return true;
+                }
+                Item::Leaf(_) => {}
+                Item::Seq { children, .. } => todo.extend(children),
+            }
+        }
+        false
     }
 
     /// The names that each of these binders gives with the body that begins here: itself, or those in the vector
@@ -205,7 +225,8 @@ impl<'a> Tree<'a> {
     }
 
     /// A form with one name for each pair that it takes apart, and the names in the vectors as names for the fields:
-    /// in a `let` behind the pair, else in a `let` around the body and around the expression of `:key`.
+    /// in a `let` behind the pair, else in a `let` around the body and around the expression of `:key`. A second `:key`
+    /// is written wrong (`E-FORM-03`), so it stays as it is.
     fn written_apart<'b>(&self, form: usize, bound: Chunks<'_, usize>, names: &'b Names) -> Part<'b>
     where
         'a: 'b,
@@ -241,11 +262,15 @@ impl<'a> Tree<'a> {
         let (head, vector, body) = (parts[0], parts[1], &parts[2..]);
         let is_a_let = self.leaf(head) == Some("let");
         let mut within = Vec::new();
+        let mut has_a_key = is_a_let;
         for of in bound {
             within.push(name(of[0]));
             let behind = olds(&of[1..]);
             match self.leaf(of[0]) {
-                Some(":key") if !is_a_let => within.extend(under_let(behind)),
+                Some(":key") if !has_a_key => {
+                    has_a_key = true;
+                    within.extend(under_let(behind));
+                }
                 _ if is_a_let && !behind.is_empty() => {
                     within.extend(behind);
                     within.extend(fields(of[0]));

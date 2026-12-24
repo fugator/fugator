@@ -17,6 +17,7 @@ use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
+use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 use crate::{Effect, Value};
 
@@ -34,17 +35,23 @@ pub(super) struct Act {
     effect: Effect,
 }
 
-/// Whether this is a value on the GPU without sides, or a pool there, or has one in it.
-fn lies_on_the_gpu(value: &Value) -> bool {
+/// The reason to stop where this is a value on the GPU without sides, or a pool there, or has one in it.
+fn lies_on_the_gpu(value: &Value) -> Option<&'static str> {
     match value {
-        Value::Raster { size, .. } => size.is_empty(),
-        Value::Pool { on_the_gpu, .. } => *on_the_gpu,
+        Value::Raster { size, .. } => size.is_empty().then_some(FROM_THE_GPU),
+        Value::Pool { on_the_gpu, .. } => on_the_gpu.then_some(FROM_THE_GPU),
         Value::List(values)
         | Value::Case {
             payload: values, ..
-        } => values.iter().any(lies_on_the_gpu),
-        Value::Record { fields, .. } => fields.iter().any(|(_, value)| lies_on_the_gpu(value)),
-        _ => false,
+        } => values.iter().find_map(lies_on_the_gpu),
+        Value::Record { fields, .. } => fields.iter().find_map(|(_, value)| lies_on_the_gpu(value)),
+        // The model does not look into these two.
+        Value::Pair(parts) => parts.iter().find_map(lies_on_the_gpu).and(Some(FAULT)),
+        Value::Map(entries) => {
+            let mut values = entries.iter().map(|(_, value)| value);
+            values.find_map(lies_on_the_gpu).and(Some(FAULT))
+        }
+        _ => None,
     }
 }
 
@@ -165,8 +172,9 @@ impl Walk<'_, '_, '_> {
                 },
             })
             .collect();
-        if acts.iter().any(|act| lies_on_the_gpu(&act.effect.value)) {
-            return Err(FROM_THE_GPU);
+        let mut values = acts.iter().map(|act| &act.effect.value);
+        if let Some(reason) = values.find_map(lies_on_the_gpu) {
+            return Err(reason);
         }
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))

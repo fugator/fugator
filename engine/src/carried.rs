@@ -121,7 +121,7 @@ pub(crate) fn is_carried(value: &Value) -> bool {
     }
 }
 
-/// How much a value holds: each number, each list and each record counts, and each character of a text.
+/// How much a value holds: each number, list, record, pair and map counts, and each character of a text.
 pub(crate) fn size(value: &Value) -> usize {
     match value {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
@@ -131,6 +131,10 @@ pub(crate) fn size(value: &Value) -> usize {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
+        Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
+        Value::Map(entries) => {
+            1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
+        }
         _ => 1,
     }
 }

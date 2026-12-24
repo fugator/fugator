@@ -196,7 +196,10 @@ fn many_vectors_end() {
         .map(|k| format!("[a{k} b{k}] (pair {k} 1) "))
         .collect();
     let long = format!("(let [{pairs}] (+ a7 b9))");
-    for text in [nested, wide, long] {
+    let each: String = (0..500).map(|k| format!("[a{k} b{k}] x ")).collect();
+    let each = |keys: &str| format!("(let [x [(pair 1 2)]] (for-each [{each}{keys}] a7))");
+    let keys = each(&":key a7 ".repeat(deep));
+    for text in [nested, wide, long, each(""), each(":key a7"), keys] {
         let _ = answer(&text);
     }
 }
