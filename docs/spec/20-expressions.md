@@ -167,6 +167,8 @@ def scan(node, scope, owner, facts):
     elif is_call(node) and (is_name(node.items[0]) or is_field_path(node.items[0])):
         text = node.items[0].text
         head = resolve(node.items[0], scope, owner)           # the head of a call is a name like any other
+        if len(node.path) == 1 and is_declaration(node) and (head.binding is not None or any(text in names for names in LIBRARY_VALUES)):
+            return unread(node, scope, facts)            # a declaration the model does not know: REC-15 says so, of the name of a defop DEFOP-12
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return unread(node, scope, facts)            # a rule or a box says why
         if text in CORE_FORMS and text not in SCANNERS:
@@ -195,6 +197,7 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
+LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54) and records (chapter 56)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
 
 

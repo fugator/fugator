@@ -233,7 +233,7 @@ def computed_options(declaration, program):
 def by_itself(node, facts):
     """The declaration beside the definitions alone and on lines of its own: what else is wrong in the program or stops
     the checker there does not matter, not even in the same line (FIND-02)."""
-    trees = [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS] + [mirrored(node)]
+    trees = [t for t in facts.top if is_definition(t, facts.top)] + [mirrored(node)]
     trees = tuple(placed(t, (k,)) for k, t in enumerate(trees))
     return trees[-1], gather(trees)
 

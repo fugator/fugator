@@ -45,6 +45,26 @@ Jeder Gebrauch, der nicht zum ersten passt, bekommt seinen Befund, hier an `e` i
   1)
 ```
 
+Ebenso, wo ein `for-each` die leere Liste weitergibt:
+
+```fuga finding=E-TYP-10@3,E-TYP-10@4
+(let [e (for-each [x []] x)
+      b (append e [1])
+      c (append e ["x"])
+      d (append e [true])]
+  1)
+```
+
+Was ein früherer Gebrauch festlegt, bleibt, auch wenn einer dazwischen einen Fehler hat. `(f 1 2)` in Zeile 2 macht aus `y` eine Zahl, und das `not` in Zeile 3 ändert daran nichts:
+
+```fuga finding=E-TYP-09@3,E-TYP-10@4
+(let [f (fn [x y] (+ x 1))
+      a (f 1 2)
+      b (not (f 1 2))
+      c (f 1 true)]
+  1)
+```
+
 Welchen Typ ein Aufruf gibt, steht fest, bevor sich die Gebräuche des Parameters treffen; die zwei Raster hier sind zwei Typen eines Namens:
 
 ```fuga finding=E-TYP-10@4 size=2x1

@@ -51,3 +51,16 @@ Ohne die Zeile `g` ist `n` ein `Int`, und `h` ist 1:
       h (/ n 2)]
   h)
 ```
+
+Auch was ein `for-each` über eine leere Liste gibt, sagt erst der Gebrauch:
+
+```fuga clean value=[true]
+(let [ys (for-each [x []] x)]
+  (append ys [true]))
+```
+
+```fuga clean value=[1]
+(let [xs []
+      ys (for-each [x xs] x)]
+  (append ys [1]))
+```
