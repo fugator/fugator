@@ -481,7 +481,7 @@ Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-w
 def written_out(text, trees):
     """The program with the tree in the place of each rewriting of REWRITES and, beside it, of each chain of |> (10-reading
     writes it anew)."""
-    if not any(word in text for word in ('|>', ':reset', 'hold-when')):
+    if not any(word in text for word in ('|>', ':reset', 'hold-when', 'try')):
         return trees
     facts = scanned(trees)
     chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
@@ -491,7 +491,8 @@ def written_out(text, trees):
             return node
         node = chains.get(node.path, node)
         head = built_in(node, facts)
-        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        holds = head == 'hold-when' or head == 'try' and ':hold' in map(text_of, node.items)
+        whole = Seq(node.open, tuple(over(item, around + 'v' * holds) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
     return written_anew(trees, [over(tree, 'v') for tree in trees])
 

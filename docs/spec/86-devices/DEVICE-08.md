@@ -133,7 +133,7 @@ def entry_types(facts, kind):
 
 
 def wrong_types(facts, kind):
-    return [(d, e) for d, e in entry_types(facts, kind) if ENTRY_TYPES[kind](e, defined_in(facts)) is False]
+    return [(d, e) for d, e in entry_types(facts, kind) if ENTRY_TYPES[kind](e, defined_in(facts)) is False and not with_hole(e.type)]
 
 
 @rule('DEVICE-08')

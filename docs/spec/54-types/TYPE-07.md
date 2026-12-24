@@ -13,7 +13,7 @@ implementation: "`typed` im Prüfer der Typen ([[54-types]]): Was an einem Loch 
 
 Bestätigt als Z9 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F3: "wo keiner erwartet wird, ist der Typ unbekannt, und was davon abhängt, wird nicht weiter geprüft und meldet keine Folgefehler". "Das Modell" meint in diesem Satz den Prüfer, also was Fugator beim Übersetzen prüft, wie F3 es sagt; das ausführbare Modell sagt, was dabei herauskommen muss. Hier erwartet nichts einen Typ für `p`. Ob `p` ein Feld `farbe` hat, wird deshalb nicht geprüft, und das Programm ist gültig, ohne Wert:
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=1
 (let [p _]
   p.farbe)
 ```
@@ -23,4 +23,55 @@ Ist `p` ein `Int`, hat es kein Feld `farbe`, und das ist ein Fehler ([[REC-04]])
 ```fuga finding=E-TYP-11@2
 (let [p 1]
   p.farbe)
+```
+
+Ebenso ein Aggregat über einem Loch und was seinen Wert liest:
+
+```fuga clean value=[] unfinished=1
+(let [m (mean _ :else 0.0)]
+  (for-each [x (list Float)] (= m x)))
+```
+
+```fuga clean value=false unfinished=1
+(let [ps _]
+  (changed? (readback (count ps) 0)))
+```
+
+Eine Zahl ist es auf der CPU wie auf der GPU, und kein Text passt dazu:
+
+```fuga finding=E-TYP-09@2 unfinished=1
+(let [ps _]
+  (+ "a" (count ps)))
+```
+
+Über einem Loch sagt auch ein `for-each` nicht, ob es eine Liste oder Events gibt. Es passt an beide Stellen:
+
+```fuga clean value=1 unfinished=1
+(defop f [(es (Events Int))] -> (Events Int) (for-each [e _] (+ e 1)))
+1
+```
+
+```fuga clean value=1 unfinished=1
+(defop f [(xs (List Int))] -> (List Int) (for-each [x _] (+ x 1)))
+1
+```
+
+Ist der Körper eines `for-each` ein Loch, kann es auch eine Wirkung werden, und das `for-each` ist dann `Unit` ([[EFFECT-05]]). Vor dem letzten Ausdruck eines Körpers ist es deshalb kein Fehler:
+
+```fuga clean value=[1|2] unfinished=1
+(let [xs [1 2]] (for-each [x xs] _) xs)
+```
+
+Steht im Körper kein Loch, wird aus ihm keine Wirkung mehr, auch wenn der Prüfer seinen Typ nicht kennt:
+
+```fuga finding=E-PORT-03@1,E-TYP-08@1
+(let [xs [1 2]] (for-each [x xs] (control c)) xs)
+```
+
+Der Prüfer sieht einen Operator auch dort, wo ein `fn` ihn nur mit einem Loch ruft; der andere Aufruf bringt eine Textur:
+
+```fuga clean value=_ size=3x1 unfinished=2
+(let [f (fn [t k] (texel t k))
+      g (fn [b] (let [m (f b (ivec2 0 0))] (generate (rel 1.0) (fn [p] (f _ p.px)))))]
+  (g (generate (rel 1.0) (fn [p] p.uv.x))))
 ```

@@ -24,7 +24,9 @@ Fenced blocks in chapters and in the notes a chapter embeds:
                 file compiled under its own name and with its own line numbers
     ```pycon    a Python session, run as a doctest
     ```fuga     a Fuga program; the info string says what is expected:
-                clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick),
+                clean (no finding), finding=CODE[@LINE][,CODE…], value=V[,V] (one per tick,
+                _ for a tick without a value, ADR-0126), unfinished=LINE[,LINE…] (each hole and
+                each missing case of the program; without it the program must have none, ADR-0126),
                 open=ID (the model must answer "not determined" with this question; beside an error
                 under finding= the checker must stop there too, for such a program does not run, ADR-0110),
                 ticks=N (how long to run when value does not say it),
@@ -96,6 +98,16 @@ import types          # noqa: E402
 from concurrent.futures import ProcessPoolExecutor    # noqa: E402
 from dataclasses import dataclass, field    # noqa: E402
 from pathlib import Path                    # noqa: E402
+try:
+    import resource                         # noqa: E402
+except ImportError:                         # Windows has none
+    resource = None
+
+ROOM = 256 * 2**20                          # bytes of stack for 1000 calls of a program inside each other (PURE-59; with_room)
+if resource:                                # PyPy gives no thread more than the limit of the process, as it is when the next line runs
+    most = resource.getrlimit(resource.RLIMIT_STACK)[1]
+    resource.setrlimit(resource.RLIMIT_STACK, (ROOM if most == resource.RLIM_INFINITY else min(ROOM, most), most))
+sys.setrecursionlimit(50_000)               # the model needs a dozen calls of Python and more for one of a program
 
 LEFT_OUT = ('brainstorming', 'research', '_templates', '.obsidian', '.trash')
 KINDS = {'rule': 'rules', 'interpretation': 'interpretations', 'guarantee': 'guarantees', 'assumption': 'assumptions',
@@ -122,7 +134,7 @@ ERRATUM = re.compile(r'^(\d{4}-\d\d-\d\d), (.+?): statt „(.+?)“ lies „(.*)
 ALLOWED_IMPORTS = {'dataclasses', 'typing', 'math', 'struct', 'itertools', 'functools'}
 REFERENCES = {'open_question': ('open', 0), 'not_modelled': ('missing', 0), 'leave_open': (None, 1),
               'rule': ('rule', 0), 'guarantee': ('guarantee', 0)}
-ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size'}
+ATTRIBUTES = {'clean', 'finding', 'value', 'effects', 'open', 'ticks', 'size', 'unfinished'}
 SIZE = re.compile(r'([1-9][0-9]*)x([1-9][0-9]*)')      # size=BxH: the size of the device main writes to (ADR-0062)
 COMMANDS = ('check', 'queue', 'register', 'sources', 'seal', 'run', 'gaps', 'risk', 'verdicts', 'vendor', 'unchanged')
 
@@ -564,6 +576,10 @@ class Spec:
             got = sorted(f'{f.code}@{f.line}' if any(x.startswith(f.code + '@') for x in expected) else f.code for f in findings)
             if got != expected:
                 wrong.append(f"expected {','.join(expected)}, got {','.join(got) or 'no finding'}")
+        if 'unfinished_text' in self.ns:                 # the lines of its holes, one for each, as finding= names findings (ADR-0126)
+            holes = ','.join(str(line) for line, what in self.ns['unfinished_text'](text))
+            if holes != want.get('unfinished', ''):
+                wrong.append(f"expected unfinished={want.get('unfinished', '')}, got unfinished={holes}")
         questions = [q.split(':')[0] for q in open_]
         errors = [f.code for f in findings if self.ns['is_error'](f)]
         if 'open' in want and 'finding' not in want and errors:
@@ -1518,6 +1534,10 @@ def cmd_run(args):
     for kind, what in answers(spec.ns, text, args['ticks']):
         if kind == 'finding':
             print(f'finding  {what.code} line {what.line}: {what.text}')
+        elif kind == 'unfinished':
+            print('unfinished  line {}: {}'.format(*what))
+        elif kind == 'can fail':
+            print('can fail  line {}: {}'.format(*what))
         elif kind == 'not determined':
             print(f'not determined  {what}')
         elif kind == 'values':
@@ -1528,11 +1548,14 @@ def cmd_run(args):
 
 
 def answers(ns, text, ticks=None):
-    """What checker and model say to one program, piece by piece, for `run` and for mcp_server.py: each finding, each
-    question it stops at, then the value and the effects of each tick as the vault shows them. Without ticks only the checker."""
+    """What checker and model say to one program, piece by piece, for `run` and for mcp_server.py: each finding, what is
+    unfinished, which operators can fail, each question it stops at, then the value and the effects of each tick as the
+    vault shows them. Without ticks only the checker."""
     text = as_block(ns, text)
     findings, undetermined = ns['check_text'](text)
     yield from (('finding', f) for f in findings)
+    yield from (('unfinished', entry) for entry in ns['unfinished_text'](text))
+    yield from (('can fail', entry) for entry in ns['can_fail_text'](text))
     yield from (('not determined', question) for question in undetermined)
     if ticks is None or undetermined or any(ns['is_error'](f) for f in findings):
         return
@@ -2021,6 +2044,27 @@ def cmd_unchanged(args):
     return 1 if changed else 0
 
 
+def with_room(fn, *args):
+    """What fn(*args) gives, computed in a thread with ROOM bytes of stack: the main thread of Windows has too little for
+    1000 calls inside each other."""
+    out = []
+
+    def work():
+        try:
+            out.append((fn(*args), None))
+        except BaseException as e:                       # noqa: BLE001 (raised again below)
+            out.append((None, e))
+
+    before = threading.stack_size(ROOM)
+    thread = threading.Thread(target=work, daemon=True)
+    thread.start()
+    threading.stack_size(before)
+    thread.join()
+    if out[0][1] is not None:
+        raise out[0][1]
+    return out[0][0]
+
+
 def main(argv):
     cmd = argv[1] if len(argv) > 1 and not argv[1].startswith('-') else 'check'
     valued = ('--vault', '--drivers', '--sources', '--with', '--ticks', '--base', '--examples-of', '--share')    # each takes the word after it
@@ -2045,7 +2089,7 @@ def main(argv):
     if cmd not in commands:
         print(__doc__)
         return 2
-    return commands[cmd](args)
+    return cmd_verdicts(args) if cmd == 'verdicts' else with_room(commands[cmd], args)    # in_time interrupts the main thread only
 
 
 if __name__ == '__main__':

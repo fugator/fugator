@@ -18,10 +18,14 @@ Der dritte Satz von Z13 ([[ADR-0052]]). Hier zählt ein Zähler in `:else` in je
         :else (let [n (+ (prev n 0) 1)] n)))
 ```
 
-Hat `:else` keinen Wert, hat das Aggregat keinen, auch über `[1 2]`. Scheitern kennt das Modell nicht, und `raise` gehört nicht zu seinen Formen (Kasten `failure` in [[50-fn]]):
+Hat `:else` keinen Wert, hat das Aggregat keinen, auch über `[1 2]`. Einen Fehler in der Sammlung fängt es nicht ([[COLL-46]]):
 
-```fuga clean open=library
-(mean [1 2] :else (raise 0))
+```fuga clean value=_
+(mean [1 2] :else (raise "leer"))
+```
+
+```fuga clean value=_
+(mean (if true (raise "leer") [1 2]) :else 0)
 ```
 
 ## Modell

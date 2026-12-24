@@ -32,6 +32,8 @@ import re
 SIZE = 6            # nodes per program
 NUMBERED = SIZE     # nodes per program at most where a pattern of a block with a number stands; the self-test names fewer
 TICKS = 4
+CALLS = 5           # so many calls of an operator that calls itself compute inside each other here, in place of the 1000 of the
+                    # specification (PURE-59): small programs reach the limit by calling without end, and 1000 calls take seconds
 
 
 def compositions(total, parts):
@@ -191,6 +193,20 @@ def judging(api, definition, known=()):
     return functools.cache(lambda expression: judged(api, joined(definition, expression), known.get(expression)))
 
 
+def shallow(part):
+    """A function that works on a share of the programs, under the limit CALLS."""
+    @functools.wraps(part)
+    def work(api, programs):
+        depth = getattr(api, 'DEPTH', [CALLS])           # the copies of the self-test have no operators
+        before, depth[0] = depth[0], CALLS
+        try:
+            return part(api, programs)
+        finally:
+            depth[0] = before
+    return work
+
+
+@shallow
 def judge(api, programs):
     """Each of these programs, given as (definition, expression), with its verdict."""
     out = []
@@ -211,6 +227,7 @@ def verdicts(api):
         yield from (pair for pair in row if pair is not None)
 
 
+@shallow
 def examine(api, programs):
     """What run reports of these programs, each given as (its place among all programs, definition, expression): how
     many have an error and how many are determined, at which question the others stop, and what was found, with the

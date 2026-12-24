@@ -50,11 +50,17 @@ Ein Aufruf, der eine Methode liftet, rechnet ihren Körper in einem GPU-Körper 
 ## Modell
 
 ```python
-@rule('GPU-46')
 def raster_loops(facts):
-    for node in facts.notes.get('operations', []):
-        args = call_parts(node)[0]
-        if (node.items[0].text in ('iterate', 'iterate-all', 'iterate-until') and args and on_top(node, facts)
-                and shows_raster(args[0], facts) and not fixed_bound(node)):
+    return [node for node in facts.notes.get('operations', []) if node.items[0].text in ('iterate', 'iterate-all', 'iterate-until')
+            and call_parts(node)[0] and on_top(node, facts) and shows_raster(call_parts(node)[0][0], facts)]
+
+
+@rule('GPU-46')
+def raster_loops_bounded(facts):
+    for node in raster_loops(facts):
+        if not fixed_bound(node):
             yield Finding('E-SCHLEIFE-02', node.line, 'eine Schleife über Raster braucht eine Zahl im Text als Schrittzahl oder :max')
+
+
+TYPED.append(lambda trees: dict.fromkeys((UNWRITTEN, node.path) for node in raster_loops(facts_of(trees)) if any(is_blank(n) for n in loop_bounds(node))))
 ```
