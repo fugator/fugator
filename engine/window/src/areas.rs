@@ -173,9 +173,9 @@ fn said(tiles: &Tiles<Area>, tile: TileId, in_front: &[Area]) -> String {
 /// How deep tiles can lie in each other in a text; no window needs as many.
 const DEPTH: usize = 16;
 
-/// The least part of a width or height that a text gives a tile. The mouse makes none as small, and egui stops where the
-/// parts are so far apart that it reckons with NaN.
-const LEAST: f32 = 1e-3;
+/// The most that a text gives a tile as its part of a width or height, and what it gives at least is as far below 1. The
+/// mouse comes to neither, and egui stops where the parts are so far apart that it reckons with NaN.
+const MOST: f32 = 1e3;
 
 /// Reads the tile that begins with this word.
 fn read<'a>(
@@ -224,7 +224,7 @@ fn read<'a>(
     }
     let mut of = Linear::new(dir, parts.iter().map(|(tile, _)| *tile).collect());
     for (tile, part) in parts {
-        of.shares.set_share(tile, part.clamp(LEAST, 1.0 / LEAST));
+        of.shares.set_share(tile, part.clamp(1.0 / MOST, MOST));
     }
     Some(tiles.insert_container(of))
 }
