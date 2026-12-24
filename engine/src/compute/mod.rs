@@ -83,6 +83,7 @@ mod renew;
 mod retain;
 mod same;
 mod state;
+mod stateful;
 mod stored;
 mod swap;
 mod text;
@@ -457,6 +458,7 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Apply(_)
             | Role::Prev { .. }
             | Role::Entered { .. }
+            | Role::Stateful { .. }
             | Role::Fn { .. }
             | Role::Bare { .. }
             | Role::Moment(_)
@@ -520,6 +522,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_loop(at, *of, args, options, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
+            Role::Stateful { of, args, .. } if of.compares_lists() => {
+                self.begin_compared(at, args, active)?
+            }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
@@ -583,6 +588,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { capacity, init, .. } => {
                 let parts = init.iter().chain([capacity]).copied();
                 self.needs_of_operation(at, parts, active)
+            }
+            Role::Stateful { args, .. } => {
+                self.needs_of_operation(at, args.iter().copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
@@ -675,6 +683,12 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Entered { branch, reader } => {
                 self.compute_entered(at.0, *branch, *reader, active)
             }
+            Role::Stateful {
+                of,
+                args,
+                branch,
+                reader,
+            } => self.compute_stateful(at, *of, args, (*branch, *reader), active)?,
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
             }

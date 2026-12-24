@@ -13,6 +13,7 @@ use crate::effect::SIGNATURES;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
+use crate::stateful::Stateful;
 use crate::text::Text;
 
 impl Walk<'_, '_> {
@@ -84,7 +85,9 @@ impl Walk<'_, '_> {
         }
         match self.leaf(node) {
             // What a function of the library is as a value, no rule says.
-            Some(_) if Text::of(name).is_some() || name == "format" => {
+            Some(_)
+                if Text::of(name).is_some() || name == "format" || Stateful::of(name).is_some() =>
+            {
                 self.hole(node, part::LIBRARY);
             }
             Some(_) => self.hole(node, part),

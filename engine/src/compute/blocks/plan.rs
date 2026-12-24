@@ -356,6 +356,7 @@ fn kind(step: &Step, steps: &[Step], kinds: &[Kind], outside: Around<'_>) -> Kin
             Kind::Float
         }
         Step::Place(..) | Step::Hash(..) => Kind::Int,
+        Step::Same(..) => Kind::Bool,
         Step::Call(op, args) => match op {
             Op::Less | Op::Equal | Op::Not => Kind::Bool,
             Op::Library(Head::And | Head::Or | Head::Greater | Head::AtMost | Head::AtLeast) => {
@@ -387,9 +388,12 @@ fn is_the_same(step: &Step, same: &[bool]) -> bool {
         | Step::Mark
         | Step::Place(Field::Size, _) => true,
         Step::With(value, _) => same[*value],
-        Step::Call(..) | Step::If(..) | Step::Hash(..) | Step::HashFloat(_) | Step::Half(_) => {
-            step.takes().iter().all(|&(of, _)| same[of])
-        }
+        Step::Call(..)
+        | Step::If(..)
+        | Step::Hash(..)
+        | Step::Same(..)
+        | Step::HashFloat(_)
+        | Step::Half(_) => step.takes().iter().all(|&(of, _)| same[of]),
         _ => false,
     }
 }

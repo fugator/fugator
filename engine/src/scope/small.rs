@@ -12,6 +12,7 @@ use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
+use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
 use crate::{module, part};
 
@@ -154,7 +155,10 @@ impl Within {
 
 /// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
-    head == "generate" || is_of_collections(head) || goes_over_a_text(head)
+    head == "generate"
+        || is_of_collections(head)
+        || goes_over_a_text(head)
+        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
 }
 
 /// What is still to be looked at.
@@ -456,6 +460,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 role,
                 Role::Generate { .. } | Role::Text(_) | Role::Format(_)
             )
+            || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
     }
@@ -614,6 +619,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 });
                 let is_given_to_one = holder.is_some_and(|holder| match self.out.roles[holder] {
                     Role::Operation { .. } | Role::Pool { .. } => true,
+                    _ if let Some(of) = self.out.roles[holder].stateful() => of.compares_lists(),
                     Role::Miscalled { .. } => self.tree.head(holder).is_some_and(is_of_collections),
                     _ => false,
                 });

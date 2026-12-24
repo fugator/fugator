@@ -95,6 +95,8 @@ pub enum Step {
     Hash(usize, usize),
     /// What `hash-float` makes of the `Int` that `hash` gives (RAND-06).
     HashFloat(usize),
+    /// Whether two values of one type are the same bit for bit, so that 0.0 and -0.0 are two.
+    Same(usize, usize),
     /// The `Float` of the step rounded to binary16, as a raster holds a channel of a colour (RASTER-50); no
     /// finite number where it is beyond that.
     Half(usize),
@@ -170,7 +172,7 @@ impl Step {
             | Step::Mark => Vec::new(),
             Step::Read(read) => read.at.iter().map(|&(of, _)| (of, None)).collect(),
             Step::Call(_, of) | Step::Loop(of) | Step::Next(_, of) | Step::Give(of, ..) => all(of),
-            Step::Hash(before, value) => all(&[*before, *value]),
+            Step::Hash(a, b) | Step::Same(a, b) => all(&[*a, *b]),
             Step::HashFloat(of) | Step::Half(of) | Step::While(_, of) => all(&[*of]),
             Step::If(condition, then, otherwise) => vec![
                 (*condition, None),
@@ -201,7 +203,9 @@ impl Step {
                     note.gives.iter_mut().for_each(of);
                 }
             }
-            Step::Hash(a, b) | Step::While(a, b) => [a, b].into_iter().for_each(of),
+            Step::Hash(a, b) | Step::Same(a, b) | Step::While(a, b) => {
+                [a, b].into_iter().for_each(of)
+            }
             Step::HashFloat(step)
             | Step::Half(step)
             | Step::State(step, _)
