@@ -5,12 +5,26 @@
 
 use super::cells::Key;
 use super::collections::has_room;
+use super::kernel::fields_of;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::kernel::Field;
 use crate::leaf::{self, Kind};
 use crate::read::Item;
+use std::borrow::Cow;
+
+/// What the fields on this path give, one of the other, of the value of the name before them: also of the
+/// place of a texel (RASTER-10, RASTER-11). An empty path gives the value itself.
+pub(super) fn of_a_path<'d>(of: &'d Data, path: &str) -> Cow<'d, Data> {
+    match of {
+        Data::TexelPlace(places) if !path.is_empty() => Cow::Owned(match Field::of(path) {
+            (field, Some(direction)) => field_of_a_place(places, field, direction),
+            (field, None) => vector_of_a_place(places, field),
+        }),
+        _ => of.behind(fields_of(path)),
+    }
+}
 
 impl Walk<'_, '_, '_> {
     /// The expression that a use of a name reads.
@@ -44,14 +58,8 @@ impl Walk<'_, '_, '_> {
             None => Ok(data.clone()),
             Some(lanes) => has_room(data, lanes.len()).map(|()| data.pick(lanes)),
         };
-        let data = match (of, text.split_once('.')) {
-            (Data::TexelPlace(places), Some((_, path))) => of_these(&match Field::of(path) {
-                (field, Some(direction)) => field_of_a_place(places, field, direction),
-                (field, None) => vector_of_a_place(places, field),
-            }),
-            _ => of_these(&of.behind(text.split('.').skip(1))),
-        }?;
-        Ok(Column::new(data, active))
+        let path = text.split_once('.').map_or("", |(_, path)| path);
+        Ok(Column::new(of_these(&of_a_path(of, path))?, active))
     }
 
     /// What the name has in each lane of this instance, also where it is bound in one around its

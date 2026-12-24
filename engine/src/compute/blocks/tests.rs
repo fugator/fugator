@@ -4,12 +4,15 @@ use fugator::kernel::Blocks;
 use fugator::{Recording, run_in_blocks};
 
 use super::registers::floor;
-use super::{MOST_STEPS, Refused, middle, texels};
+use super::{How, MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
+use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
 #[path = "../../../tests/shared/late.rs"]
 mod late;
+#[path = "../../../tests/shared/long.rs"]
+mod long;
 #[path = "../../../tests/shared/rasters.rs"]
 mod rasters;
 
@@ -22,6 +25,16 @@ struct Compared {
 }
 
 impl Compared {
+    /// Whoever asks briefly learns of something that a texel needs, if one needs any, and of nothing else.
+    fn compare_briefly(&self, whole: (bool, &[bool]), briefly: &Traced, kernel: &Kernel) {
+        let (is_finite, surely) = whole;
+        let some = &briefly.given.needed;
+        let is_fine = !briefly.not_finite.contains(&true) && !some.contains(&true);
+        assert_eq!(is_fine, is_finite && !surely.contains(&true), "{kernel:?}");
+        let mut marks = some.iter().zip(surely);
+        assert!(marks.all(|(some, surely)| *surely || !some), "{kernel:?}");
+    }
+
     /// With one step less than it makes it gives nothing, and leaves none for others.
     fn with_too_few_steps(
         &self,
@@ -31,16 +44,48 @@ impl Compared {
         (threads, made): (usize, u64),
     ) {
         let mut left = made;
-        let as_many = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+        let as_many = texels(kernel, sides, outside, how(threads), &mut left);
         assert!(as_many.is_ok() && left == 0, "{kernel:?}");
         if made > 0 {
             left = made - 1;
-            let fewer = texels(kernel, sides, outside, (threads, 1 << 40), &mut left);
+            let fewer = texels(kernel, sides, outside, how(threads), &mut left);
             assert!(
                 matches!(fewer, Err(Refused::Never)) && left == 0,
                 "{kernel:?}"
             );
         }
+    }
+}
+
+/// How many kernels it computes, how many need something, and how many it refuses, over these programs with
+/// everything in blocks that can be.
+fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
+    compared_for(3, programs)
+}
+
+/// The same for so many ticks.
+fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 3] {
+    COMPARED.set(Some(Compared::default()));
+    let blocks = Blocks {
+        from: 1,
+        threads: 1,
+        for_a_part: 0,
+        rounds: 0,
+    };
+    for text in programs {
+        let recording = Recording::of_block(&text, ticks);
+        run_in_blocks(&rasters::program(&text), &recording, blocks);
+    }
+    let of = COMPARED.take().expect("it is there");
+    [of.computed, of.needed, of.refused]
+}
+
+/// So that every thread has work.
+fn how(threads: usize) -> How {
+    How {
+        threads,
+        made: 1 << 40,
+        traces_all: true,
     }
 }
 
@@ -70,9 +115,15 @@ impl Compared {
         let needed = &traced.given.needed;
         let is_there = !traced.not_finite.contains(&true) && !needed.contains(&true);
         // What stands for a value that is not there yet is a guess.
-        let surely = kernel.trace_with(kernel.asks(), sides, outside, 0..all);
+        let [surely, briefly] = [false, true].map(|briefly| {
+            let marks = kernel.asks();
+            let guesses = Guesses { marks, briefly };
+            let traced = kernel.trace_with(guesses, sides, outside, 0..all, |_| true);
+            traced.expect("nothing ends it before")
+        });
         let is_finite = !surely.not_finite.contains(&true);
         let surely = &surely.given.needed;
+        self.compare_briefly((is_finite, surely), &briefly, kernel);
         assert_eq!(is_there, is_finite && !surely.contains(&true), "{kernel:?}");
         assert!(
             surely
@@ -85,7 +136,7 @@ impl Compared {
         let mut says = Vec::new();
         for threads in [1, 4] {
             let mut left = MOST_STEPS;
-            match texels(kernel, sides, outside, (threads, 1 << 40), &mut left) {
+            match texels(kernel, sides, outside, how(threads), &mut left) {
                 Ok(given) => {
                     self.with_too_few_steps(kernel, sides, outside, (threads, MOST_STEPS - left));
                     assert!(is_there, "a texel needs what is not there: {kernel:?}");
@@ -120,28 +171,11 @@ impl Compared {
     }
 }
 
-/// How many kernels it computes, how many need something, and how many it refuses, over these programs with
-/// every raster in blocks, for so many ticks.
-fn compared_for(ticks: usize, programs: impl Iterator<Item = String>) -> [usize; 3] {
-    COMPARED.set(Some(Compared::default()));
-    let blocks = Blocks {
-        from: 1,
-        threads: 1,
-        for_a_part: 0,
-    };
-    for text in programs {
-        let recording = Recording::of_block(&text, ticks);
-        run_in_blocks(&rasters::program(&text), &recording, blocks);
-    }
-    let of = COMPARED.take().expect("it is there");
-    [of.computed, of.needed, of.refused]
-}
-
 /// The blocks compute every kernel whose texels have all they need, with the bits that each step alone
 /// gives, and no other one (IF-02).
 #[test]
 fn blocks_give_what_the_steps_give() {
-    let of = compared_for(3, rasters::all_programs().chain(late::programs()));
+    let of = compared(rasters::all_programs().chain(late::programs()));
     assert!(!of.contains(&0), "{of:?}");
 }
 
@@ -151,6 +185,17 @@ fn blocks_round_a_colour_as_the_steps_do() {
     let program = String::from(rasters::ROUNDED);
     let of = compared_for(rasters::TICKS_OF_ROUNDED, std::iter::once(program));
     assert!(of[0] >= rasters::TICKS_OF_ROUNDED, "{of:?}");
+}
+
+/// The same for the loops outside a GPU body: a kernel gives the value of each of them that it can compute.
+#[test]
+fn a_loop_is_a_kernel_of_one_value() {
+    for text in long::programs() {
+        let [computed, needed, refused] = compared([text.clone()].into_iter());
+        assert!(computed + needed + refused > 0, "{text}");
+    }
+    let of = compared(long::programs().chain(long::others()));
+    assert!(!of.contains(&0), "{of:?}");
 }
 
 /// LIB-21: `floor` in steps is the one of the library, bit for bit, at every exponent and around the whole

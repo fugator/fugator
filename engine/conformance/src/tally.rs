@@ -11,11 +11,13 @@ use crate::device;
 use crate::lists::Lists;
 
 /// The CPU computes the texels of a raster in one of two ways, by its size. Here it computes each program
-/// in both of them: without blocks, and every raster in blocks, however small it is.
+/// in both of them: without blocks, and every raster in blocks, however small it is, and every loop as a
+/// kernel that can be one, however short it is.
 const IN_BLOCKS: Blocks = Blocks {
     from: 1,
     threads: 2,
     for_a_part: 0,
+    rounds: 0,
 };
 
 /// What the comparison counted.
