@@ -1159,7 +1159,7 @@ def on_either_side(want, node, t):
             return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
         t.soon(lambda: images() and t.expect(either, want, node, text_of(node)),
                lambda: images() or None not in (shape(want), shape(either)))
-        t.at_end.append(lambda: open_vars(want) and shape(either) is not None and t.expect(either, want, node, text_of(node)))    # the name is no image, and nothing else says what the use wants
+        t.at_end.append(lambda: open_vars(want) and shape(either) is not None and t.expect(either, want, node, text_of(node)))    # no other use says it
         return either
     if want.args and shape(want) == '':
         return Con(want.name, tuple(on_either_side(a, node, t) for a in want.args))
