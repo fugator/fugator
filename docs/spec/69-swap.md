@@ -511,12 +511,8 @@ def begins(node, side):
 
 
 def written_hints(trees):
-    """Each Moved of a version that is written as one (SWAP-35)."""
-    return [t for t in trees if is_call(t) and t.items[0].text == 'Moved' and well_written(t)]
-
-
-def well_written(node):
-    return len(node.path) == 1 and len(node.items) == 3 and None not in [segments(n) for n in node.items[1:]]
+    """Each Moved of a version (SWAP-35)."""
+    return [t for t in trees if is_call(t) and t.items[0].text == 'Moved']
 
 
 def hints_of(a, b):
