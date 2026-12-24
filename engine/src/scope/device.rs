@@ -158,6 +158,7 @@ impl<'a> Walk<'_, 'a> {
                 Ports::Lamps => {}
                 Ports::Events(_) | Ports::Outputs => add(Output {
                     events: entry.events,
+                    is_unread: entry.is_unread,
                     init: entry.init,
                     ..Output::new(owner, &entry.word)
                 }),
@@ -457,7 +458,7 @@ impl<'a> Walk<'_, 'a> {
             if !self.fits_an_entry(entry) {
                 found.push(("E-GERAET-02", entry.node));
             }
-            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
+            if self.has_a_list_before_a_field(self.carried(entry), &mut Vec::new()) {
                 found.push(("E-GERAET-02", entry.node));
             }
             // DEVICE-17.
@@ -472,10 +473,11 @@ impl<'a> Walk<'_, 'a> {
 
     /// Whether a message may have the type of an entry of an `OscIn` (DEVICE-08); so also where nobody knows it.
     pub(super) fn fits_an_entry(&self, entry: &Entry) -> bool {
+        let of = self.carried(entry);
         if !entry.events {
-            return self.fits_a_message(entry.of, true, &mut Vec::new());
+            return self.fits_a_message(of, true, &mut Vec::new());
         }
-        match self.leaf(entry.of) {
+        match self.leaf(of) {
             Some("Unit") => true,
             Some(name) if self.payloads(name).is_some() => {
                 let payloads = self.payloads(name).unwrap_or_default();
@@ -486,20 +488,36 @@ impl<'a> Walk<'_, 'a> {
             Some(name) if !self.definitions.types.contains_key(name) && ENUMS.contains(&name) => {
                 true
             }
-            _ => self.fits_a_message(entry.of, true, &mut Vec::new()),
+            _ => self.fits_a_message(of, true, &mut Vec::new()),
         }
+    }
+
+    /// The type of one value of an entry, as it is written: of more than one in `(Events …)` the first.
+    fn carried(&self, entry: &Entry) -> usize {
+        let written = self.tree.children(entry.of).get(1);
+        written
+            .copied()
+            .filter(|_| entry.is_unread)
+            .unwrap_or(entry.of)
+    }
+
+    /// What stands in a type that is made of others, such as `(List Float)`. A bracket that begins with no word is
+    /// none of a kind that anyone knows.
+    fn made_of(&self, of: usize) -> Option<&[usize]> {
+        let call = self.tree.call_of(of)?;
+        self.leaf(call[0]).map(|_| call)
     }
 
     /// Whether a message fills this type: one value, a vector, a colour, a record of such fields or a list of
     /// one of these, where a list may stand.
     fn fits_a_message(&self, of: usize, lists: bool, inside: &mut Vec<&'a str>) -> bool {
-        if let Some(&[head, one]) = self.tree.call_of(of)
+        if let Some(&[head, one]) = self.made_of(of)
             && self.leaf(head) == Some("List")
         {
             return lists && self.fits_a_message(one, false, inside);
         }
         let Some(name) = self.leaf(of) else {
-            return self.tree.call_of(of).is_none();
+            return self.made_of(of).is_none();
         };
         if let Some(fields) = self.fields_of(name) {
             if inside.contains(&name) {
@@ -521,7 +539,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// Whether a list stands before another field in the record that this type is or holds (DEVICE-10).
     fn has_a_list_before_a_field(&self, of: usize, inside: &mut Vec<&'a str>) -> bool {
-        if let Some(call) = self.tree.call_of(of) {
+        if let Some(call) = self.made_of(of) {
             return self.has_a_list_before_a_field(call[call.len() - 1], inside);
         }
         let Some((name, fields)) = self.fields_beside(of, inside) else {
@@ -546,7 +564,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// Whether a list stands last in this type.
     fn ends_in_a_list(&self, of: usize, inside: &mut Vec<&'a str>) -> bool {
-        if self.tree.call_of(of).is_some() {
+        if self.made_of(of).is_some() {
             return true;
         }
         let Some((name, fields)) = self.fields_beside(of, inside) else {
@@ -617,8 +635,12 @@ impl<'a> Walk<'_, 'a> {
         let mut devices = std::mem::take(&mut self.out.outside.sources.devices);
         for (index, of) in devices.iter_mut().enumerate() {
             let outputs = of.outputs.clone();
+            let mut named = HashSet::new();
             for (k, entry) in of.entries.iter_mut().flatten().enumerate() {
-                let output = outputs.iter().find(|output| output.0 == entry.word);
+                // Of two of one name the first has it (E-NAME-02).
+                let is_first = named.insert(entry.word.clone());
+                let mut outputs = outputs.iter().filter(|_| is_first);
+                let output = outputs.find(|output| output.0 == entry.word);
                 let is_read = output.is_some_and(|output| read.contains(&output.1));
                 let has_a_start = entry.init.is_some() && self.fits_an_entry(entry);
                 if has_a_start {

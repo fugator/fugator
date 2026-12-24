@@ -301,6 +301,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
+        self.of_a_source(node, (source, port), false);
         self.reader(node, node, (source, port), &options, false);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
@@ -322,13 +323,8 @@ impl<'a> Walk<'_, 'a> {
             Some(trigger) if is_a_trigger(trigger) => ("show", trigger),
             Some(source) => (source, entry.word.as_str()),
         };
-        // PORT-19, where an island has the name of a trigger too (E-NAME-02).
-        let has_none = |island: &str| {
-            outside.has_outputs(island) && outside.output(island, &entry.word).is_none()
-        };
-        let lacks_it = source.is_some_and(|source| is_a_trigger(source) && has_none(source));
-        if lacks_it {
-            self.found("E-PORT-03", self.line(entry.node));
+        if let Some(source) = source {
+            self.of_a_source(entry.node, (source, &entry.word), true);
         }
         if entry.on {
             self.open_at(entry.node, SIGNATURES);
@@ -382,9 +378,6 @@ impl<'a> Walk<'_, 'a> {
     ) {
         let line = self.line(at);
         let output = self.out.outside.output(source, port);
-        if output.is_none() {
-            self.no_output(at, source);
-        }
         if source == "show" {
             self.beside_a_show(port);
         }
@@ -420,30 +413,46 @@ impl<'a> Walk<'_, 'a> {
         });
     }
 
-    /// What the checker says where nothing that it knows is read.
-    fn no_output(&mut self, at: usize, source: &str) {
+    /// What the checker finds at the name of what is read and at the output it is read from: each rule for itself, so
+    /// that a name which two things have can give two findings.
+    fn of_a_source(&mut self, at: usize, (source, port): (&str, &str), is_input: bool) {
         let outside = &self.out.outside;
-        let is_named = outside.sources.device(source).is_some()
-            || outside.written.contains(source)
-            || matches!(source, "main" | "show");
+        let mut devices = outside.sources.devices.iter();
+        let is_a_device = outside.sources.device(source).is_some();
         let declared = outside.declared.get(source).copied();
-        let is_wrong = match declared {
-            // What a use may bring to `show`, that one may have (MOD-52).
-            _ if source == "show" => !self.may_be_brought(at),
-            // PORT-18, PORT-19, SRC-02.
-            _ if outside.has_outputs(source) => true,
-            // SRC-23, PORT-51.
-            _ if outside.sources.triggers.contains_key(source) => true,
-            Some(true) if outside.sources.device(source).is_none() => true,
-            // Without its entries nobody knows what a device brings, and an island with a fault is like a hole.
-            _ if is_named => false,
-            _ if BUILT_IN.contains(&source) => return self.open_at(at, TARGETS),
-            // The model stops at a declaration that it does not know, but not at the name of a `Venue`.
-            Some(_) => return self.open_at(at, FAULT),
+        let has_none = outside.output(source, port).is_none();
+        let is_an_island = outside.is_an_island(source);
+        let is_a_trigger = outside.sources.triggers.contains_key(source);
+        let is_built_in = source == "main" || BUILT_IN.contains(&source);
+        let is_known = is_built_in || outside.written.contains(source) || declared.is_some();
+        // What a use may bring, that a program may have (MOD-52).
+        let may_be_brought = self.may_be_brought(at);
+        let is_wrong = [
+            // SRC-02. Without its entries nobody knows what a device brings.
+            has_none
+                && !is_an_island
+                && devices.any(|of| of.name == source && of.entries.is_some()),
+            // SRC-23.
+            is_a_trigger && !is_input,
+            // PORT-18, PORT-19. An island with a fault is like a hole.
+            has_none
+                && match source {
+                    "main" => true,
+                    "show" => !may_be_brought,
+                    _ => is_an_island,
+                },
+            // PORT-51.
+            declared == Some(true) && !is_an_island && !is_a_trigger && !is_a_device,
             // PORT-44.
-            None => !self.may_be_brought(at),
-        };
-        if is_wrong {
+            !is_known && !may_be_brought,
+        ];
+        if source == "system" {
+            self.open_at(at, TARGETS);
+        } else if declared == Some(false) {
+            // The model stops at a declaration that it does not know, but not at the name of a `Venue`.
+            self.open_at(at, FAULT);
+        }
+        for _ in is_wrong.into_iter().filter(|&is_wrong| is_wrong) {
             self.found("E-PORT-03", self.line(at));
         }
     }

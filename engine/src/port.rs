@@ -204,7 +204,8 @@ impl Outside {
         let key = (source.to_string(), port.to_string());
         let device = || self.sources.device(source)?.output(port);
         let output = self.names.get(&key).copied();
-        output.or_else(|| device().filter(|_| !self.is_island(source)))
+        let is_taken = source == "main" || self.is_an_island(source);
+        output.or_else(|| device().filter(|_| !is_taken))
     }
 
     pub(crate) fn add(&mut self, source: &str, output: Output) {
@@ -227,17 +228,9 @@ impl Outside {
         self.sinks.iter().position(|sink| sink.name == name)
     }
 
-    /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02). A device that does not say what it
-    /// delivers, or not as it must, has none that is known.
-    pub(crate) fn has_outputs(&self, source: &str) -> bool {
-        let device = self.sources.device(source);
-        self.is_island(source) || device.is_some_and(|of| of.entries.is_some())
-    }
-
-    /// Whether it is an island that is written as one, `main` or `show`.
-    pub(crate) fn is_island(&self, source: &str) -> bool {
-        let is_one = || self.islands.iter().any(|i| i.name == source);
-        matches!(source, "main" | "show") || !self.hidden.contains(source) && is_one()
+    /// Whether the program writes an island of this name as one.
+    pub(crate) fn is_an_island(&self, source: &str) -> bool {
+        !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
