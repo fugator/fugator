@@ -47,7 +47,7 @@ use crate::scope::{Declared, Role, Target};
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
 /// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
 /// as in the elements of a list from outside, or as a time that a texel or a round computes; a list
-/// with gaps beside another one.
+/// with gaps beside another one; a colour that a `sample` mixes.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
@@ -472,6 +472,13 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let (Op::Equal, [a, b]) = (op, args) {
             return self.equal(a, b);
         }
+        let ways = args.iter().filter_map(|arg| arg.step);
+        if let Op::Library(head) = op
+            && !head.is_per_component()
+        {
+            let held = self.over_all(head, args)?;
+            return self.with(held, ways);
+        }
         let vector = args.iter().find_map(|arg| match &arg.what {
             What::Record(of) => Some(Rc::clone(&of.names)),
             _ => None,
@@ -486,7 +493,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.operator(op, &args.collect::<Vec<_>>())
             });
             let components = components.collect::<Result<_, _>>()?;
-            return self.record(names, components);
+            let held = self.record(names, components)?;
+            return self.with(held, ways);
         }
         let args: Result<Vec<usize>, _> = args.iter().map(|arg| self.number(arg)).collect();
         let args = args?;
@@ -576,6 +584,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 builder.push(read(raster, texel.clone()))
             });
         }
+        // What is mixed of colours has fewer digits (RASTER-50), and no step rounds to them yet.
+        if how.filter == Filter::Linear && shape.has_a_colour() {
+            return Err(NO_KERNEL);
+        }
         // All of its rasters have one size.
         let first = shape.first().ok_or(NO_KERNEL)?;
         let floor = Op::Library(Head::Floor);
@@ -634,13 +646,21 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     ) -> Result<Held, &'static str> {
         let value = self.over_a_raster(raster, &mut |builder, image| {
             let raster = &builder.images[image].raster;
-            match builder.walk.aggregate_of_texels(node, of, raster) {
-                Ok(value) if !matches!(&value, Data::Float(of) if !of[0].is_finite()) => {
-                    builder.held_outside(&value, 0, Type::Unknown)
+            let value = builder.walk.aggregate_of_texels(node, of, raster);
+            match value.map(|value| Column::new(value, vec![true])) {
+                Ok(value) if value.is_finite() => {
+                    builder.held_outside(&value.data, 0, Type::Unknown)
                 }
                 Err(reason) if reason != NON_FINITE => Err(reason),
                 // It stops the engine only where a texel needs it.
-                _ => builder.not_finite(),
+                _ => match builder.walk.typed.vectors.get(&node) {
+                    Some(of) => {
+                        let components = (0..of.count).map(|_| builder.not_finite());
+                        let components = components.collect::<Result<_, _>>()?;
+                        builder.record(of.names(), components)
+                    }
+                    None => builder.not_finite(),
+                },
             }
         })?;
         self.with(value, raster.step)

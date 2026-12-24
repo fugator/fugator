@@ -15,8 +15,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 So far the engine reads every program and computes those of values (`Int`, `Float`, `Bool`,
 strings, keywords), calls of the eight operators `+ - * / mod < = not` (`20-expressions`) and of
-the names of the library that compute with single numbers and `Bool` (`73-library`: `and or > >= <=
-min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix`), `let`,
+the names of the library that compute with numbers, `Bool`, vectors and colours (`73-library`: `and or
+> >= <= min max clamp abs sqrt floor ceil round fract floor-int ceil-int round-int int float mix lerp
+dot length distance normalize rgb rgba`, and `cross` of `79-poses`), `let`,
 `do` and the names they bind (`30-names`), `if` (`35-if`), `prev`, `reset-when`, `every-when`,
 `every`, `pulse-every` and `(entered?)` (`40-state`, `42-reset-when`, `44-every-when`,
 `46-entered`), `defop` with its calls as far as said below (`52-defop`, `53-purity`), lists, pools
@@ -24,7 +25,8 @@ and the operations over them (`64-collections`), `for-each` (`48-for-each`),
 `defrecord`, `defenum`, `with`, `match`, `definterface`, `instance` and `derive` (`56-records`,
 `58-match`, `59-interfaces`), islands and their ports (`60-islands`, `61-ports`), effects
 (`62-effects`), of rasters what is said below (`67-rasters`), Controls, triggers and the script of a
-block (`72-sources`), time (`74-time`), ids, `hash` and `random` (`75-identity`), transitions
+block (`72-sources`), time (`74-time`), ids, `hash`, `random`, `random2` and `random3`
+(`75-identity`), transitions
 (`63-transitions`), stored state (`65-stored`), several modules (`70-modules`) and several versions
 with the restarts and swaps between them (`69-swap`). It checks them, gives the findings, and
 computes `main` for each tick (`20-expressions`, "Der Tick"); where `main` has no expression, a tick
@@ -35,13 +37,16 @@ the body of a `for-each` has a lane for each element, what computes a raster one
 warnings at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet,
 and the model does not show them either.
 
-What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). Of the
-library it lacks what colours, `Option` and lists bring, and of the vectors (LIB-30 to LIB-32) all
-but what a raster needs: the names above over a value of these (LIB-33), and a vector as a field of
-a record or an enum or as a parameter of a `defop`. `sin`, `exp`, `pow` and their like wait for the
-decision on their bits (NR-77). `lerp`, and `mix`, which is the same (LIB-29), it has for `Float`, step
-by step as FADE-18 writes it, and for the types with an `instance` of an interface `Lerp` that the
-program defines itself; an `instance` of the one of the library stops for `library`.
+What the library says by `<` and `=`, `> >= <= min max clamp`, takes times as well (TIME-06). A vector
+and a colour are records of their components (LIB-30, LIB-32, LIB-42), so what computes over them per
+component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and a colour holds its
+channels multiplied with its opacity (RASTER-53). What of the library it lacks stands in
+`part::of_head` (`src/part.rs`): what `Option` and lists bring, what `79-poses` has beside `cross`, and
+names such as `not=`, `step`, `smoothstep`, `pi`, `angle-of`, `limit-length`, `rotate`, `shift-hue` and
+`noise2`; `sin`, `exp`, `pow` and their like wait for the decision on their bits (NR-77). `lerp`, and
+`mix`, which is the same (LIB-29), it has for `Float`, step by step as FADE-18 writes it, for `Vec2`,
+`Vec3` and `Color` per component (LIB-40), and for the types with an `instance` of an interface `Lerp`
+that the program defines itself; an `instance` of the one of the library stops for `library`.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or
@@ -91,12 +96,14 @@ does what the body does, element by element (EFFECT-05, EFFECT-16). A binder tha
 apart stops it for `destructuring`.
 
 It computes the records and enums that a program defines: their constructors, a field path, `with`,
-and `=` as IFACE-01 and IFACE-14 say; a cell holds such a value whole, and so does a Control.
-Through the port of another island none goes yet (box `signatures`). The options of a record and
-of a field (REC-06) it reads and uses for nothing. A `match` computes its value and then the branch
-that a lane takes (MATCH-03); in the others a cell keeps what it holds, as in an `if`. It stops for
-`holes` at a `match` that has no branch for some value of its type (MATCH-06), and for
-`match-entry` where `(entered?)` reads the bit of a branch of a `match` (box of `46-entered`).
+and `=` as IFACE-01 and IFACE-14 say; a cell holds such a value whole, and so do a Control and the port
+of another island (PORT-17). A vector or a colour goes through such a port too, but where the model asks
+for the type of what comes, it stops for `type at a port` (box `signatures`).
+The options of a record and of a field (REC-06) it reads and uses for nothing. A `match` computes its
+value and then the branch that a lane takes (MATCH-03); in the others a cell keeps what it holds, as
+in an `if`. It stops for `holes` at a `match` that has no branch for some value of its type
+(MATCH-06), and for `match-entry` where `(entered?)` reads the bit of a branch of a `match` (box of
+`46-entered`).
 
 An `xfade` computes each branch whose case has a weight above 0 (FADE-10, FADE-13) and gives the
 weighted mean of what they give (FADE-17); with a `:time` the weights are state of the `xfade`
@@ -167,8 +174,7 @@ it; what stands around the `|>` does not see its size in the text.
 number of a texel, `sample` between 0 and 1, where it mixes the nearest texels or takes the one under
 the place. Outside the raster one of four rules says what is read. Such a place is a vector:
 `p.px`, `p.uv`, `p.uvw` and `p.size` as a whole, or what `vec2`, `vec3`, `ivec2` and `ivec3` build
-(LIB-30 to LIB-32); the engine knows vectors only as places, as values that a name or an effect holds,
-and at `=`, and no operator over them. An aggregate, such as `sum` or `max-of`, goes over the texels of a
+(LIB-30 to LIB-32), and a texel, or a value on the GPU, may be a vector or a colour as well. An aggregate, such as `sum` or `max-of`, goes over the texels of a
 raster row by row as over a list, with the same `:else` (RASTER-54 to RASTER-56). What these give is a
 value on the GPU, a raster of no dimension (RASTER-33): the model writes it `gpu[…]` where `main` gives
 it, and in the checker it is no value of the CPU, so it is no condition of a form there, nor what a
@@ -176,6 +182,11 @@ it, and in the checker it is no value of the CPU, so it is no condition of a for
 values like any other, so `(prev img img)` is the raster of the tick before and a feedback computes a
 new one from it. A loop that goes over rasters on the CPU, such as an `iterate` that blurs one again and
 again, needs one of the two as well (GPU-46).
+
+A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
+come into a raster and where a value on the GPU arises, also those in the fields of a record
+(`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
+channel beyond binary16 stops for `non-finite`.
 
 `readback` brings a value on the GPU back to the CPU (GPU-51): it gives what the value was a tick ago,
 or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until there is one (GPU-53,
@@ -187,7 +198,7 @@ With `fugator::run_on` a device computes the texels in the place of the CPU, and
 that a delegate, a lifted operator, a `select`, the body of a lifted `defop` and that of such a
 `for-each` become a kernel each (`src/kernel.rs`): a flat list of steps, the same for every
 texel, with the calls written out and both branches of each `if` written down. A step gives a number
-or a `Bool`: a record, a value of an enum or a vector is the steps of its parts, a `match` an `if`
+or a `Bool`: a record, a value of an enum, a vector or a colour is the steps of its parts, a `match` an `if`
 for each branch, and so an `xfade`, which has no `:time` there (FADE-17), a keyword a number, and what
 a `sample` mixes one step for each texel and each operation, so that the comparison with the CPU sees
 every number on the way. A loop is a loop of the kernel, and no list in the body lies in memory: each
@@ -225,7 +236,9 @@ without one it computes:
 - for `GPU body without a kernel` (#517) at a raster that arises in a GPU body, as in
   `(texel (generate …) p.px)` or `(sum (+ r 1.0))` in a delegate, where the CPU computes one for each
   texel; at a list, a raster or a function as the value so far of a loop, and at a time there that the
-  loop replaces; at a list from
+  loop replaces; at an aggregate over a
+  list of vectors or colours, while a `fold` over them has one; at a `sample` that mixes colours, whose
+  result a value on the GPU holds in binary16 (RASTER-50); at a list from
   outside whose elements hold more than numbers, `Bool` and keywords, such as rasters, lists, times or
   records with a text; at a time that a texel or a round computes; at a list with gaps, which a
   `filter` leaves, beside another one; at an `xfade` with a `:time` in the body of a `for-each` over a
@@ -424,7 +437,7 @@ Every other program it stops at. In this order:
      says either whether one of them and a value of the CPU have one type, as at the cell of
      `(prev s 0.0)` or in a `fold` from `0` over what `texel` gives, nor what the parameter of a `fn`
      is that only its call shows to be a raster, as in `(iterate g 2 (fn [t i] (* t t)))`;
-   - `library`: a name of the library that meets a raster, where the model is not determined either
+   - `library`: a name of the library that the engine lacks and that meets a raster or a value on the GPU
      (`73-library`, #326);
    - `findings on GPU bodies` (#449): state in a delegate that a name stands for, and the bit of a
      branch in a delegate that a `defop` reads there, for which the model gives one finding fewer
@@ -559,9 +572,10 @@ src/hints.rs          the hints of reset-when and every-when (RESET-05, EVERY-15
 src/calls.rs          the two hints of reset-when and every-when where a body reaches into calls
 src/op.rs             the eight operators and how many arguments each takes
 src/collection.rs     the operations over collections and what each takes
-src/library.rs        the names of the library over single numbers and Bool, and how many arguments
+src/library.rs        the names of the library over numbers, vectors and colours, and how many arguments
                       each takes
 src/check/            the checker of types, and all findings together
+src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
@@ -606,6 +620,7 @@ same name in all three:
 | `literal.rs` | leaves that are values | | x | x |
 | `operators.rs` | the eight operators | | x | x |
 | `library.rs` | the names of the library over single numbers and `Bool` | | x | x |
+| `components.rs` | `dot`, `cross`, `length`, `distance`, `normalize`, `rgb`, `rgba` | | | x |
 | `names.rs` | names, field paths, `let`, `do` | x | x | x |
 | `branch.rs` | `if` | x | x | x |
 | `state.rs` | `prev` | x | x | x |
@@ -626,7 +641,7 @@ same name in all three:
 | `stored.rs` | `Stored`, `(stored x)`, `Save` | x | x | x |
 | `source.rs` | `Control`, `Trigger`, `Pen`, `control`, `fired?` | x | x | |
 | `time.rs` | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | x | x | x |
-| `identity.rs` | `random`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
+| `identity.rs` | `random`, `random2`, `random3`, `new-id`, `id-of`, `hash`, `hash-float` | x | x | x |
 
 Beside them, `scope/unknown.rs` passes over what nobody knows and `check/unknown.rs` holds its type
 and what meets it; `scope/purity.rs` finds where state arises over the calls and `scope/eager.rs`

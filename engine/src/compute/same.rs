@@ -196,6 +196,14 @@ impl Builder<'_, '_, '_, '_> {
         match &value.what {
             // An enum without a payload is the number of its case.
             What::Case(of) => self.push(Step::Hash(hash, of.case)),
+            // A vector is its components, one after the other.
+            What::Record(of) => {
+                let mut hash = hash;
+                for component in &of.fields {
+                    hash = self.mixed(hash, component)?;
+                }
+                Ok(hash)
+            }
             // Of the two that a texel chooses between, each.
             What::Either(condition, two) => {
                 self.more_parts(1)?;

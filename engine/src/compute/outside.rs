@@ -76,6 +76,16 @@ impl Shape {
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
         }
     }
+
+    /// Whether a texel is a colour or holds one.
+    pub(super) fn has_a_colour(&self) -> bool {
+        match self {
+            Shape::Value(_) | Shape::Keyword(_) | Shape::Case(..) => false,
+            Shape::Record(names, fields) => {
+                *names == Vector::COLOR.names() || fields.iter().any(Shape::has_a_colour)
+            }
+        }
+    }
 }
 
 /// A raster from outside, and of which others it is made for a kernel, that has only numbers and `Bool`: of

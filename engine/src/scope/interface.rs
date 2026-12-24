@@ -230,7 +230,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let own = self.definitions.interfaces.get(LERP).copied();
         self.out.lerp = own.unwrap_or(self.out.interfaces.len());
         if own.is_none() {
-            let vectors = ["Vec2", "Vec3"].into_iter().filter_map(Vector::named);
+            let vectors = ["Vec2", "Vec3", "Color"]
+                .into_iter()
+                .filter_map(Vector::named);
             let of = std::iter::once(Declared::Float).chain(vectors.map(Declared::Vector));
             self.out.interfaces.push(Interface {
                 name: LERP.to_string(),
