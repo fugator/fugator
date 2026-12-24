@@ -91,14 +91,17 @@ impl Running {
     }
 }
 
+/// What was sent to a device that takes messages: which of [`Outside::sinks`](crate::port::Outside) it is, when the tick
+/// began that sent it, and the message.
+type Told = (usize, i128, Value);
+
 /// What the ticks give beside what goes on within the run.
 #[derive(Default)]
 struct Given {
     /// What `main` does in each of its ticks.
     ticks: Vec<Tick>,
-    /// What was sent to devices that take messages: this one of [`Outside::sinks`](crate::port::Outside), when the
-    /// tick began that sent it, and the message. None where no one writes it down.
-    told: Option<Vec<(usize, i128, Value)>>,
+    /// What was sent to devices, in its order; none where no one writes it down.
+    told: Option<Vec<Told>>,
 }
 
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
@@ -327,11 +330,7 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    (post, lights, told): (
-        &mut Post,
-        &mut Lights,
-        &mut Option<Vec<(usize, i128, Value)>>,
-    ),
+    (post, lights, told): (&mut Post, &mut Lights, &mut Option<Vec<Told>>),
     by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {

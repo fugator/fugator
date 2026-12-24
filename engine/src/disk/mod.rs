@@ -139,12 +139,12 @@ impl Disk {
     pub(crate) fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
         self.coming.clear();
         let mut incoming = Vec::new();
-        for of in sources {
-            let Some(place) = self.place(of).ok().filter(|_| of.kind == "File") else {
-                continue;
-            };
-            let look = place.look();
-            let read = look.and_then(|_| place.read());
+        for of in sources.iter().filter(|of| of.kind == "File") {
+            let place = self.place(of).ok();
+            let look = place.as_ref().and_then(Place::look);
+            let read = place
+                .filter(|_| look.is_some())
+                .and_then(|place| place.read());
             let kept = self.kept(of);
             let kept = kept.and_then(|(folder, name)| std::fs::read(folder.join(name)).ok());
             let bytes = read.as_ref().and_then(|read| read.as_ref().ok()).cloned();

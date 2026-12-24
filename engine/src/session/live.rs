@@ -3,7 +3,7 @@
 
 use std::ops::ControlFlow;
 
-use super::{Given, Running, Session, Version};
+use super::{Given, Running, Session, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
@@ -11,7 +11,7 @@ use crate::kernel::By;
 use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
 use crate::scope::Declared;
 use crate::source::Show;
-use crate::{Finding, Outcome, Stopped, Value};
+use crate::{Finding, Outcome, Stopped};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it.
@@ -230,7 +230,7 @@ impl Version<'_> {
     }
 
     /// What was sent to devices that take messages, each with the name of its device.
-    fn sent(&self, told: Vec<(usize, i128, Value)>) -> Vec<Sent> {
+    fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
         let outside = &self.scoped.outside;
         let sent = told.into_iter().filter_map(|(sink, at, message)| {
             let Shows::Messages(device) = outside.sinks[sink].shows else {

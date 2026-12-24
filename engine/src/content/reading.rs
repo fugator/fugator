@@ -125,7 +125,7 @@ impl Reader<'_> {
                 .map(Value::Bool)
                 .ok_or_else(|| none("truth value")),
             Declared::Vector(vector) => match &part.what {
-                What::List(parts) if parts.len() == vector.count as usize => {
+                What::List(parts) if parts.len() == vector.count => {
                     let numbers = parts.iter().map(|part| self.value(part, &Declared::Float));
                     Ok(Value::Vector(numbers.collect::<Result<_, _>>()?))
                 }

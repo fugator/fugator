@@ -379,6 +379,7 @@ fn performed(
         size: SIZE,
         ticks: Some(ticks),
         lines: &receive,
+        writes: false,
         changes: None,
     };
     let mut told = Vec::new();

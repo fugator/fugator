@@ -132,11 +132,9 @@ impl Rules {
         const HEAD: usize = 44;
         let counts = |head: &[u8]| -> Option<[usize; 6]> {
             let head = head.get(..HEAD).filter(|head| head.starts_with(b"TZif"))?;
-            let mut counts = head[20..].chunks_exact(4);
-            Some(std::array::from_fn(|_| {
-                let count = counts.next().expect("there are six");
-                u32::from_be_bytes(count.try_into().expect("four bytes")) as usize
-            }))
+            let (counts, _) = head[20..].as_chunks::<4>();
+            let counts: &[[u8; 4]; 6] = counts.try_into().ok()?;
+            Some(counts.map(|count| u32::from_be_bytes(count) as usize))
         };
         // The first half holds the times that 32 bits can say; the second one, where there is one, all of them.
         let [utc, standard, leaps, times, types, letters] = counts(file)?;
@@ -151,10 +149,11 @@ impl Rules {
         let (moments, rest) = file[HEAD..].split_at_checked(times * size)?;
         let (kinds, rest) = rest.split_at_checked(times)?;
         let (ahead, rest) = rest.split_at_checked(6 * types)?;
-        let ahead: Vec<i64> = ahead
-            .chunks_exact(6)
-            .map(|of| i32::from_be_bytes([of[0], of[1], of[2], of[3]]).into())
-            .collect();
+        let (ahead, _) = ahead.as_chunks::<6>();
+        let ahead = ahead
+            .iter()
+            .map(|&[a, b, c, d, ..]| i32::from_be_bytes([a, b, c, d]).into());
+        let ahead: Vec<i64> = ahead.collect();
         let moment = |bytes: &[u8]| match *bytes {
             [a, b, c, d] => i32::from_be_bytes([a, b, c, d]).into(),
             _ => i64::from_be_bytes(bytes.try_into().expect("eight bytes")),
