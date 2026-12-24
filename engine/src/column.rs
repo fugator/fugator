@@ -21,6 +21,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use crate::collection::PoolKind;
+use crate::half::in_format;
 use crate::identity::Id;
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
@@ -117,7 +118,7 @@ impl Away {
 pub(crate) struct Names {
     pub(crate) name: String,
     pub(crate) parts: Vec<String>,
-    /// Whether it is a vector, a record of its components (LIB-32).
+    /// Whether it is a vector or a colour, a record of its components (LIB-32, LIB-42).
     pub(crate) of_a_vector: bool,
 }
 
@@ -146,6 +147,10 @@ pub(crate) struct Cases {
 impl Record {
     pub(crate) fn names(&self) -> &Rc<Names> {
         &self.names
+    }
+
+    pub(crate) fn fields(&self) -> &[Data] {
+        &self.fields
     }
 
     fn number(&self, name: &str) -> usize {
@@ -1395,6 +1400,12 @@ impl Raster {
         }
     }
 
+    /// The same with each texel in its format (RASTER-50); None where a channel of a colour is beyond it.
+    pub(crate) fn held(size: Extent, texels: Data) -> Option<Raster> {
+        let texels = in_format(texels, &vec![true; size.texels() as usize])?;
+        Some(Raster::new(size, Rc::new(texels)))
+    }
+
     /// The raster of the field of this number of each texel.
     pub(crate) fn part(&self, field: usize) -> Raster {
         let mut part = self.clone();
@@ -1456,6 +1467,18 @@ impl Column {
     pub(crate) fn new(data: Data, active: Vec<bool>) -> Column {
         let finite = match &data {
             Data::Float(values) => values.iter().map(|x| x.is_finite()).collect(),
+            // Its components are computed with it (LIB-39).
+            Data::Record(of) if of.names.of_a_vector => {
+                let mut finite = vec![true; active.len()];
+                for component in &of.fields {
+                    if let Data::Float(values) = component {
+                        for (finite, x) in finite.iter_mut().zip(values) {
+                            *finite &= x.is_finite();
+                        }
+                    }
+                }
+                finite
+            }
             Data::Int(_)
             | Data::Bool(_)
             | Data::String(_)

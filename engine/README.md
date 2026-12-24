@@ -17,9 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these four, at which it stops:
 
-- of the library (`73-library`) colours, `Option` and what gives one, such as `first` and `find`, the
-  names over lists, such as `take` and `flatten`, `sin`, `exp`, `pow` and their like, `length`, `dot` and
-  the others over vectors alone, `step`, noise, `random2` and `random3`, poses, and `not=` (#326);
+- of the library (`73-library`) `Option` and what gives one, such as `first` and `find`, the names over
+  lists, such as `take` and `flatten`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`,
+  `rotate`, `shift-hue` and the like, poses, and `not=` (#326); `src/part.rs` has the list;
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559).
@@ -31,6 +31,11 @@ columns with masks (ADR-0053 sentence 5): the top level is a column of length 1,
 `for-each` has a lane for each element, and what computes a raster has one for each texel. The warnings
 at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet, and the
 model does not show them either.
+
+**Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
+so what computes over them per component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and
+a colour holds its channels multiplied with its opacity (RASTER-53). `lerp` and `mix`, which is the same
+(LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40).
 
 **State.** An `if` computes its condition and each branch that a lane takes; in the other a cell keeps
 what it holds (IF-02, PREV-03), and so it is in a `match`. A cell is found by its place in the program:
@@ -98,6 +103,10 @@ over the texels row by row as over a list (RASTER-54 to RASTER-56). Lists, recor
 like any other value, so `(prev img img)` is the raster of the tick before. `readback` gives what a value on
 the GPU was a tick ago, or `k` ticks ago with `:delay k` (GPU-55, GPU-57), and its start value until there is
 one (GPU-53, GPU-59). The engine has each of them when its tick comes, so no deadline is missed (GPU-50).
+A raster holds each channel of a `Color` in binary16 (RASTER-50), so the engine rounds colours where they
+come into a raster and where a value on the GPU arises, also those in the fields of a record
+(`src/half.rs`); the body of a delegate computes with what it reads in `Float` (RASTER-51). A colour with a
+channel beyond binary16 stops for `non-finite`.
 
 ## On the GPU
 
@@ -106,7 +115,7 @@ With `fugator::run_on` a device computes the texels in the place of the CPU, and
 that a delegate, a lifted operator, a `select`, the body of a lifted `defop` and that of such a
 `for-each` become a kernel each (`src/kernel.rs`): a flat list of steps, the same for every
 texel, with the calls written out and both branches of each `if` written down. A step gives a number
-or a `Bool`: a record, a value of an enum or a vector is the steps of its parts, a `match` an `if`
+or a `Bool`: a record, a value of an enum, a vector or a colour is the steps of its parts, a `match` an `if`
 for each branch, and so an `xfade`, which has no `:time` there (FADE-17), a keyword a number, and what
 a `sample` mixes one step for each texel and each operation, so that the comparison with the CPU sees
 every number on the way. A loop is a loop of the kernel, and no list in the body lies in memory: each
@@ -154,16 +163,17 @@ without one it computes. Such a reason stands in `conformance/device.txt` once a
 needs it:
 
 - for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
-  `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in
-  the body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element
-  of a pool keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the
-  payload of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a
-  loop; at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap`
-  where a later list has gaps; in the body of a `for-each` over a pool at a swap that asks more of a
-  second `for-each` than whether it had elements: where its body has an `if`, to which branches they
-  came, and where the pool goes over to the CPU, which ones they were; at a reader of a port or a Control
-  of which nobody knows the type (NR-137), also where no texel needs it; and at a reading with an `:edge`
-  or a `:filter` that no text names, also where no texel is read;
+  `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
+  body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element of a pool
+  keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the payload of a case
+  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at a `sample` that
+  mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at two lists with gaps,
+  which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps; in the
+  body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it had
+  elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
+  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
+  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
+  where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
@@ -332,9 +342,10 @@ src/calls.rs          the two hints of reset-when and every-when where a body re
 src/sign.rs           own signs: which `defop` a call of `+`, `-`, `*` or `/` means
 src/op.rs             the eight operators and how many arguments each takes
 src/collection.rs     the operations over collections and what each takes
-src/library.rs        the names of the library over numbers, Bool and vectors, and how many arguments
-                      each takes
+src/library.rs        the names of the library over numbers, Bool, vectors and colours, and how many
+                      arguments each takes
 src/check/            the checker of types, and all findings together
+src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
@@ -381,7 +392,7 @@ which matches the head or the role of a node and calls into the file of its part
 | --- | --- | --- | --- |
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
-| the names of the library over numbers, `Bool` and vectors | `mod.rs` | `operators.rs` | `library.rs` |
+| the names of the library over numbers, `Bool`, vectors and colours | `mod.rs` | `operators.rs` | `library.rs`, `components.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |
@@ -404,7 +415,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
 | Controls, triggers, devices, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
 | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | `time.rs` | `time.rs` | `time.rs` |
-| `random`, `new-id`, `id-of`, `hash`, `hash-float` | `identity.rs` | `time.rs` | `identity.rs` |
+| `random`, `random2`, `random3`, `new-id`, `id-of`, `hash`, `hash-float` | `identity.rs` | `time.rs` | `identity.rs` |
 | `module` and `use` | `modules.rs` | | |
 
 Beside them:
