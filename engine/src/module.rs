@@ -41,6 +41,12 @@ const ASKING: [&str; 14] = [
     "audio", "file", "ended?", "duration",
 ];
 
+/// Whether the first word of a form with this head names an island or a declaration; the head may have the prefix of
+/// a module of the library.
+pub(crate) fn is_asking(head: &str) -> bool {
+    ASKING.contains(&without_a_prefix(head))
+}
+
 /// The other forms in which a word names no definition of a module.
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
 
@@ -206,6 +212,9 @@ pub(crate) enum Why {
     Twice,
     /// It is another module's (MOD-13, MOD-23).
     Hidden,
+    /// It is the name of an island or of a declaration behind a prefix, which is no value (MOD-23). The word
+    /// stays as it is.
+    Declared,
     /// It has the prefix of a module of the library, and only the library says whether that module
     /// holds it (box `library`).
     Library,
@@ -607,6 +616,9 @@ impl<'t, 'a> View<'t, 'a> {
             return Err(UNREACHED);
         }
         let uses = of("use").map(|node| self.used(node)).collect();
+        let mut carried: Vec<_> = forms.iter().flat_map(|&form| self.carried(form)).collect();
+        // Of a definition and a declaration of one name (MOD-15) a word means the definition.
+        carried.sort_by_key(|of| of.sort == Sort::Declaration);
         let children = head.and_then(|head| self.tree.call_of(head)).unwrap_or(&[]);
         let private = self.options(children, 2).into_iter().flatten();
         let private = private
@@ -619,7 +631,7 @@ impl<'t, 'a> View<'t, 'a> {
             name: children.get(1).map(|&name| self.text(name)),
             head,
             uses,
-            carried: forms.iter().flat_map(|&form| self.carried(form)).collect(),
+            carried,
             private,
             forms,
         })
@@ -886,6 +898,12 @@ impl<'t, 'a> View<'t, 'a> {
             .collect()
     }
 
+    /// The first name of a word that is a name or a field path (LET-07).
+    fn path(&self, node: usize) -> Option<&'a str> {
+        let first = without_fields(self.tree.leaf(node)?);
+        (!first.is_empty() && leaf::kind(first) == Kind::Name).then_some(first)
+    }
+
     /// The entries `(name Typ :from i …)` in the vectors of the head of an island.
     fn entries(&self, children: &[usize]) -> Vec<usize> {
         let vectors = children.iter().filter_map(|&k| self.tree.square(k));
@@ -904,7 +922,7 @@ impl<'t, 'a> View<'t, 'a> {
     /// MOD-21).
     fn unique(&self, children: &[usize]) -> Vec<usize> {
         let head = self.tree.leaf(children[0]).unwrap_or("");
-        if ASKING.contains(&without_a_prefix(head)) {
+        if is_asking(head) {
             let of_the_show = head == "port"
                 && (children.get(1)).is_some_and(|&of| self.tree.leaf(of) == Some("show"));
             let named = children.get(if of_the_show { 2 } else { 1 });
@@ -1230,6 +1248,9 @@ impl<'a> Within<'_, '_, 'a> {
                     own = Rc::new(names.map(|&name| self.view.text(name)).collect());
                 }
                 let goals = self.view.goals(children);
+                if head == "|>" && !stays {
+                    kept.extend(self.chained(children, bound.as_deref(), unique, out));
+                }
                 let mut names = Vec::new();
                 if !self.is_taken(head, bound.as_deref()) {
                     kept.extend(self.view.kept(children));
@@ -1263,6 +1284,85 @@ impl<'a> Within<'_, '_, 'a> {
         }
     }
 
+    /// By DEFOP-31 `(|> h (control))` is `(control h)`, and `(|> 1 (Save h))` is `(Save 1 h)`. The model reads the
+    /// words before it writes a chain out: `h` as that of a value in the first, as the name of a declaration in the
+    /// second. Where that is not the same, it stands against the rule. Gives back the word that the chain hands to
+    /// a form as the name of an island or of a declaration, if it stays as it is.
+    fn chained(
+        &self,
+        children: &[usize],
+        bound: Option<&Bound<'_>>,
+        unique: &HashSet<&str>,
+        out: &mut Written,
+    ) -> Option<usize> {
+        let tree = self.view.tree;
+        let &[_, value, ref stages @ ..] = children else {
+            return None;
+        };
+        let is_hidden =
+            |name| unique.contains(name) && !self.sight.unique.contains(name) && !self.sight.unsure;
+        let mut named = None;
+        for (k, &stage) in stages.iter().enumerate() {
+            let Some(head) = tree.head(stage).filter(|head| !self.is_taken(head, bound)) else {
+                continue;
+            };
+            let asks =
+                |first: usize| is_asking(head) || head == "count" && self.seen(first).is_some();
+            if k == 0 && asks(value) {
+                let is_the_same = match self.view.path(value) {
+                    // Written out, no word in it is looked at.
+                    None => !self.has_unseen(value),
+                    Some(name) if is_prefixed(name) => {
+                        let (word, why) = self.meaning(name);
+                        let stays = why.is_none() && (word == name || !self.sight.unsure);
+                        self.seen(value).is_none() && stays
+                    }
+                    Some(name) if self.sight.unique.contains(name) => self.meaning(name).0 == name,
+                    // The model finds a definition hidden only where it begins with a capital letter.
+                    Some(name) => {
+                        !is_hidden(name)
+                            && (name.starts_with(char::is_lowercase)
+                                || self.meaning(name).1.is_none())
+                    }
+                };
+                if !is_the_same {
+                    out.modules.unstated = Some(part::FAULT);
+                }
+                named = Some(value).filter(|&of| self.prefixed(of).is_none());
+            }
+            if let Some(&second) = tree.children(stage).get(1)
+                && asks(second)
+            {
+                let is_the_same = match self.view.path(second) {
+                    None => !self.has_unseen(second),
+                    // The name of an output.
+                    Some(name) if head == "port" => !is_prefixed(name) && !is_hidden(name),
+                    Some(name) => {
+                        let (word, why) = self.meaning(name);
+                        word == name && why.is_some() == is_prefixed(name) && !is_hidden(name)
+                    }
+                };
+                if !is_the_same {
+                    out.modules.unstated = Some(part::FAULT);
+                }
+            }
+        }
+        named
+    }
+
+    /// Whether a word in what stands at this node means a name that the module does not see.
+    fn has_unseen(&self, node: usize) -> bool {
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            let word = self.view.path(node);
+            if word.is_some_and(|word| self.meaning(word).1.is_some()) {
+                return true;
+            }
+            todo.extend(self.view.tree.children(node));
+        }
+        false
+    }
+
     /// Whether this head of a call means a definition that the module sees, or what a `let` or a parameter
     /// binds, and not the form of that name (DEFOP-08, LET-08).
     fn is_taken(&self, head: &str, mut bound: Option<&Bound<'_>>) -> bool {
@@ -1291,14 +1391,17 @@ impl<'a> Within<'_, '_, 'a> {
 
     /// A word that is a name or a field path (LET-07).
     fn word(&self, node: usize, text: &'a str, out: &mut Written) {
-        let (first, rest) = match text.split_once('.') {
-            Some((first, _)) => (first, &text[first.len()..]),
-            None => (text, ""),
-        };
-        if first.is_empty() || leaf::kind(first) != Kind::Name {
+        let Some(first) = self.view.path(node) else {
             return;
-        }
+        };
+        let rest = &text[first.len()..];
         let (word, why) = self.meaning(first);
+        // A type that has the name of a function of the library hides it (MOD-30), but the model does not know every
+        // such name.
+        let is_a_type = !self.many && word != first && first.starts_with(char::is_lowercase);
+        if is_a_type && self.view.tree.headed_by(node).is_some() {
+            out.modules.unstated = Some(part::FAULT);
+        }
         if word != first {
             out.words.insert(node, format!("{word}{rest}"));
         }
@@ -1344,8 +1447,13 @@ impl<'a> Within<'_, '_, 'a> {
                 return (in_program(u, name, Sort::Defop, true).into(), None);
             }
             let all = module.into_iter().chain(self.program);
-            let elsewhere = self.elsewhere(name, all, &HashSet::new());
-            return (elsewhere.map_or(word.into(), Cow::Owned), hidden);
+            return match self.elsewhere(name, all, &HashSet::new()) {
+                Some((_, sort)) if sort.is_unique() && hidden.is_some() => {
+                    (word.into(), Some(Why::Declared))
+                }
+                Some((name, _)) => (name.into(), hidden),
+                None => (word.into(), hidden),
+            };
         }
         if let Some(brought) = sight.brought.get(word) {
             // MOD-12.
@@ -1357,26 +1465,26 @@ impl<'a> Within<'_, '_, 'a> {
         }
         let others = self.program.iter().filter(|u| u.index != self.module.index);
         match self.elsewhere(word, others, &sight.unique) {
-            Some(name) => (name.into(), hidden),
+            Some((name, _)) => (name.into(), hidden),
             None => (word.into(), None),
         }
     }
 
-    /// The name in the program of the first of these modules that carries the name, but not of an island or a
-    /// declaration among these.
+    /// The name in the program of the first of these modules that carries the name, and what it names there, but
+    /// not of an island or a declaration among these.
     fn elsewhere<'m>(
         &self,
         name: &str,
         modules: impl IntoIterator<Item = &'m &'m Module<'a>>,
         but: &HashSet<&str>,
-    ) -> Option<String>
+    ) -> Option<(String, Sort)>
     where
         'a: 'm,
     {
         modules.into_iter().find_map(|u| {
             let mut carried = u.carried.iter().filter(|of| of.name == name);
             let of = carried.find(|of| !(of.sort.is_unique() && but.contains(name)))?;
-            Some(in_program(u, name, of.sort, self.many))
+            Some((in_program(u, name, of.sort, self.many), of.sort))
         })
     }
 
@@ -1428,6 +1536,10 @@ impl<'a> Within<'_, '_, 'a> {
         let word = self.view.tree.leaf(node).unwrap_or("");
         let name = without_fields(word);
         if unique.contains(name) && !self.sight.unique.contains(name) && !self.sight.unsure {
+            // To the model `(P 1)` declares `1`, which is no name.
+            if self.view.path(node).is_none() {
+                out.modules.unstated = Some(part::FAULT);
+            }
             let mark = Unseen {
                 why: Why::Hidden,
                 prefixed: false,
@@ -1439,12 +1551,12 @@ impl<'a> Within<'_, '_, 'a> {
 }
 
 /// A word up to its first point.
-fn without_fields(word: &str) -> &str {
+pub(crate) fn without_fields(word: &str) -> &str {
     word.split('.').next().unwrap_or(word)
 }
 
 /// A word without the prefix of a module.
-fn without_a_prefix(word: &str) -> &str {
+pub(crate) fn without_a_prefix(word: &str) -> &str {
     word.rsplit('/').next().unwrap_or(word)
 }
 

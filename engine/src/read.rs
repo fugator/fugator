@@ -309,6 +309,12 @@ impl<'a> Tree<'a> {
             .filter(|text| leaf::kind(text) == Kind::Name)
     }
 
+    /// The call that has this node as its head.
+    pub(crate) fn headed_by(&self, node: usize) -> Option<usize> {
+        let form = self.parent(node)?;
+        (self.call_of(form)?.first() == Some(&node)).then_some(form)
+    }
+
     /// The text of a leaf that is a keyword.
     pub(crate) fn keyword(&self, node: usize) -> Option<&'a str> {
         self.leaf(node)

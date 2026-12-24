@@ -256,6 +256,58 @@ fn a_defop_in_a_type_defines_nothing() {
     }
 }
 
+/// DEFOP-06, FIND-12, MOD-23: what a definition that does not stand on the top level defines, nobody knows. Its name
+/// is none that a module does not see, and what uses it adds nothing.
+#[test]
+fn a_definition_beside_the_top_level_says_nothing_of_its_uses() {
+    let module = ";; ---\n(module fx)\n(defop f [] -> Int 1)\n(defrecord F (n Int))";
+    let operator = "(defop ? [] -> Int 2)";
+    let record = "(defrecord ? (n Int))";
+    for (definition, names, uses) in [
+        (
+            operator,
+            ["f", "g", "x/g"],
+            ["(?)", "(not (?))", "(let [by ?] 1)"],
+        ),
+        (
+            record,
+            ["F", "G", "x/G"],
+            ["(? :n 1)", "(not (? 1))", "(? :n true)"],
+        ),
+    ] {
+        for around in ["(let [z 1] ?)", "(let [z] ?)", "(let z ?)", "(+ 1 ?)"] {
+            for name in names {
+                // Where the checker does not look, the model finds the prefix only once something uses the name.
+                if name.contains('/') && around.starts_with("(let") && !around.contains("z 1") {
+                    continue;
+                }
+                let definition = around.replace('?', &definition.replace('?', name));
+                let of = |used: &str| format!("(use fx :as x)\n{definition}\n{used}\n{module}");
+                for used in uses {
+                    same(&of(&used.replace('?', name)), &of("1"));
+                }
+            }
+        }
+    }
+}
+
+/// ADR-0010, FIND-09, FIND-15: an instance or a `derive` in an unknown part, or in a form that is not written as
+/// it must be, is not looked at. It gives no type an interface and is no second one.
+#[test]
+fn an_instance_in_an_unknown_part_gives_nothing() {
+    let z = "(definterface Z [t] (z [(a t)] -> Int))\n";
+    for (instance, with_it) in [
+        ("(derive Ord Bool)", "(< true false)"),
+        ("(derive Ord Bool)", "(derive Ord Bool)"),
+        ("(instance Z Int (z [a] 1))", "(z 1)"),
+    ] {
+        for around in ["(nobody ?)", "(+ 1 (nobody ?))", "(let ? 1)"] {
+            let of = |part: &str| format!("{z}{with_it}\n{}", around.replace('?', part));
+            same(&of(instance), &of("1"));
+        }
+    }
+}
+
 /// ADR-0010, GPU-30, GPU-36, RAND-08: what stands in an unknown part is read for no rule, also for none of
 /// GPU bodies and of rasters as conditions.
 #[test]

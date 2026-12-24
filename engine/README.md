@@ -15,14 +15,20 @@ to 30, and its work comes as issues of the kind `engine`.
 
 ## What it computes
 
-The engine has the parts of Fuga that the model has, but for these four, at which it stops:
+The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`) `Option` and what gives one, such as `first` and `find`, the names over
-  lists, such as `take` and `flatten`, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`,
-  `rotate`, `shift-hue` and the like, poses, and `not=` (#326); `src/part.rs` has the list;
+- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
+  and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`, those
+  over texts, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`, `shift-hue` and the
+  like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326); lists and records
+  under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset`
+  (#612); `src/part.rs` has the list;
 - drawing and the camera (`77-draw`, `76-camera`; #327);
 - sequences (`91-sequences`; #558);
-- animations (`81-animation`; #559).
+- animations (`81-animation`; #559);
+- the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
+- files, films and what a program writes (`87-files`; #607);
+- the time of day, days and the wall clock (`74-time`, from TIME-21 on; #613).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -44,7 +50,8 @@ change at the end of the tick (TICK-02). A `reset-when` whose condition holds ta
 body, at any depth, before the body is computed (RESET-02, RESET-03). An `every-when` computes its body
 in the first tick in which it is computed, where its condition holds, and in the tick in which a
 `reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03);
-`(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02).
+`(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
+beat of a `pulse-every` (EVERY-23).
 
 **Functions.** A call of a `defop` computes the body with cells of its own (DEFOP-02, DEFOP-03): a cell
 is found by the way of calls that leads to it and then by its place in the program; a `for-each` with
@@ -94,8 +101,9 @@ an island with `:resume true` goes on (STORE-23). A swap takes over the state of
 bodies of the calls and of the `for-each` of the two versions from outside in (SWAP-03 to SWAP-07), where
 a literal that changes how much state there is counts for the text and any other does not (SWAP-24 to
 SWAP-27), and finds for each cell the place its name has in the new version (SWAP-08 to SWAP-10); a pool
-gets the places that the new version writes (SWAP-28 to SWAP-31). What finds no place is a loss, and
-without the word `confirm` in the line the old version then runs on (SWAP-12, SWAP-14).
+gets the places and the `:overflow` that the new version writes (SWAP-28 to SWAP-33). What finds no place is
+a loss, but for what a form without state and without `(entered?)` remembers (SWAP-34), and without the word
+`confirm` in the line the old version then runs on (SWAP-12, SWAP-14).
 
 **Rasters.** The engine computes the texels each from its place `p` (RASTER-09 to RASTER-11), 1024 at a
 time, so that a large raster takes no more memory than its texels. An operator, a name of the library over
@@ -211,11 +219,11 @@ The program goes through these steps, and the first reason that comes up counts:
 5. The walk over the program (`src/scope/`) stops at the first node in the order of the text whose part
    the engine lacks.
 6. The checker gives the findings. Beside a form that is written wrong it goes on (FIND-02), and what
-   comes out of one is a hole, as what nobody knows is one: a map, a bracket without a name at its head, a
+   comes out of one is a hole, as what nobody knows is one: a bracket without a name at its head, a
    field path with no name before its first point, a `_` where an expression stands, and a name that
    nothing binds (ADR-0010, FIND-03, FIND-12; `src/scope/unknown.rs`). A hole has a type that fits every
    place and fixes none (TYPE-06, TYPE-07).
-7. Without an error a program with something that nobody knows has no value (ADR-0010). It stops for `maps`,
+7. Without an error a program with something that nobody knows has no value (ADR-0010). It stops for
    `call without a name`, `field path without a name`, `holes` or `unknown name`, by the first one in the
    order of the text. Every other one is computed.
 
@@ -223,9 +231,16 @@ The program goes through these steps, and the first reason that comes up counts:
 
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
-a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Beside the four parts
-above (`library`, `draw`, `camera`, `sequence`, `anim`) these are:
+a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
+`library`, `draw`, `camera`, `sequence`, `anim`, `file`, `maps`, `rewrites` and `time of day` say
+themselves which one it is. The others are:
 
+- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
+  beside `=` on the last two, which the engine computes; its checker knows which types have each of them
+  (IFACE-20 to IFACE-35);
+- `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
+- `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
+  text of a module that is not the root;
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
   (LET-11), as the engine writes a `|>` out before it knows what is bound where;
@@ -245,13 +260,12 @@ above (`library`, `draw`, `camera`, `sequence`, `anim`) these are:
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
-  programs. Those of #471 come on top, which the model of `main` no longer has and the one that judges
-  here still does. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
-  `src/session/swap.rs` and `src/module.rs`. So it is, for one, at an `(entered?)` in the key of a `for-each`
-  that is asked for the first time after the first tick (ENTER-03), at an effect in what gives `filter` its
-  function (COLL-30), at a device that goes whose `held`, `level` or `audio` begins with a list in brackets or
-  an operation over one, which the model computes without the types there (DEVICE-43), where a swap changes the clock of an island or brings back a port that was gone, and
-  where a port is called `module` or `use`.
+  programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
+  `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
+  `audio` begins with a list in brackets or an operation over one, which the model computes without the types
+  there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
+  module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
+  port is called `module` or `use`.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -267,21 +281,21 @@ chapters of `docs/spec/`, or the number of an open question:
 | Reason | Chapter |
 | --- | --- |
 | `library`, such as a vector in a record, `signatures`, `holes`, `non-finite` | `20-expressions` |
-| `rewrites` | `40-state` |
-| `destructuring`, `NR-201` | `48-for-each` |
+| `NR-201` | `48-for-each` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
 | `depth` | `53-purity` |
-| `NR-153` | `59-interfaces` |
+| `NR-122`, `NR-153` | `59-interfaces` |
 | `journal`, `overrun`, `phase`, `cluster`, `offline`, `time-values` | `60-islands` |
-| `NR-135`, `NR-136`, `NR-137` | `61-ports` |
+| `NR-135`, `NR-136`, `NR-137`, `NR-156` | `61-ports` |
 | `builtin-targets`, `emit-hint`, `effect-purity` | `62-effects` |
 | `fn-flow`, `show-engine` | `63-transitions` |
 | `pool-domains` | `64-collections` |
-| `island-rasters`, `raster-signatures`, `output-size` | `67-rasters` |
-| `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-205`, `NR-206` | `69-swap` |
+| `island-rasters`, `raster-signatures`, `output-size`, `NR-204` | `67-rasters` |
+| `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-207` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
+| `NR-125` | `83-state-operators` |
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the

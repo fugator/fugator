@@ -224,11 +224,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The definitions of the top level, whose names hold everywhere before the walk begins.
-    pub(super) fn define(&mut self) {
+    pub(super) fn define(&mut self, unmet: &HashSet<usize>) {
         let written = self.written_types();
         self.define_types(written);
         self.define_interfaces();
-        self.find_not_given();
+        self.find_not_given(unmet);
         let tree = self.tree;
         // The operators stand in the order of the text.
         for &top in tree.tops() {
@@ -453,7 +453,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     self.of_a_type("E-TYP-14", line);
                     // The model takes all that is no type for one.
                     if of == Declared::Untyped {
-                        self.unstated(part::FAULT);
+                        self.unstated_at(top, part::FAULT);
                     }
                 }
             }
@@ -539,12 +539,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         methods.position(|method| Some(&method.called[..]) == name)
     }
 
+    /// Whether this form is an instance or a `derive`, or would be one.
+    pub(super) fn is_for_an_instance(&self, node: usize) -> bool {
+        matches!(self.tree.head(node), Some("instance" | "derive"))
+    }
+
     /// A form that would be an instance or a `derive`, but is not written as one or does not stand on the
     /// top level: whether a type has an instance that it names is not checked (FIND-15).
-    pub(super) fn not_given(&mut self, node: usize) {
-        if !matches!(self.tree.head(node), Some("instance" | "derive")) {
-            return;
-        }
+    fn not_given(&mut self, node: usize) {
         let items = self.tree.children(node).iter().skip(1).take(2);
         let named = items.filter(|&&item| !self.is_a_method(item));
         let named: Vec<String> = named.map(|&item| self.tree.text(item)).collect();
@@ -554,8 +556,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The instances and the `derive`s on the top level that are not written as one, and what those and all below
-    /// the top level name (FIND-15).
-    fn find_not_given(&mut self) {
+    /// the top level name (FIND-15), but for these, which the checker does not meet.
+    fn find_not_given(&mut self, unmet: &HashSet<usize>) {
         let tree = self.tree;
         for &top in tree.tops() {
             let items = tree.children(top).get(1..).unwrap_or_default();
@@ -570,7 +572,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let tops = tree.tops();
         for node in 0..tree.size() {
-            if self.wrong.contains_key(&node) || tops.binary_search(&node).is_err() {
+            let is_given = tops.binary_search(&node).is_ok() && !self.wrong.contains_key(&node);
+            if self.is_for_an_instance(node) && !is_given && !unmet.contains(&node) {
                 self.not_given(node);
             }
         }
