@@ -145,7 +145,7 @@ pub(crate) struct Typed {
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
-    /// `prev`, if a signature can name it and it holds other values.
+    /// `prev`, if a signature can name it.
     pub(crate) outside: HashMap<usize, FromOutside>,
 }
 

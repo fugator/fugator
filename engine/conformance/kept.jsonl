@@ -1671,3 +1671,4 @@
 ["(generate (rel 1.0) (prev o (fn [p] (let [q p.x] (if true 1 p)))))", "a delegate behind a `prev` whose place is used as something else (RASTER-09, REC-04)"]
 ["(generate (rel 1.0) (prev o (fn [p] (let [q p.x] p))))", "a delegate behind a `prev` whose place is used as something else (RASTER-09, REC-04)"]
 ["(generate (rel 1.0) (prev o (fn [p] (let [q p.nix] p.x))))", "a delegate behind a `prev` whose place is used as something else (RASTER-09, REC-04)"]
+["(defop halved [(c Color)] -> Color (* c 0.5))\n(let [drops (append (prev drops (pool Color :capacity 4 :domain :gpu :overflow :ring)) [(rgb 0.00001 0.00002 0.1) (rgb 0.00011 0.00012 0.3)])\n      all (sum drops)]\n  (halved (* all 0.7)))", "an operator over a colour on the GPU, whose result has the format of its colours (RASTER-31, RASTER-50)"]
