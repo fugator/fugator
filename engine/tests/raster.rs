@@ -49,6 +49,7 @@ fn rasters(text: &str, size: Size) -> Vec<(Vec<u32>, Vec<String>)> {
             Texels::Int(of) => of.into_iter().map(Value::Int).collect(),
             Texels::Float(of) => of.into_iter().map(Value::Float).collect(),
             Texels::Bool(of) => of.into_iter().map(Value::Bool).collect(),
+            Texels::Others(of) => of,
         }
     };
     let ticks = values(text, size).into_iter().map(|value| match value {
@@ -248,7 +249,7 @@ fn a_raster_is_as_wrong_behind_a_name() {
         "(do RASTER)",
         "(|> (rel 1.0) (generate (fn [p] true)))",
         "(let [s (let [t (rel 1.0)] t)] (generate s (fn [p] true)))",
-        "(if true RASTER (generate (vox 1 1 1) (fn [p] true)))",
+        "(if true RASTER (generate (rel 2.0) (fn [p] true)))",
     ];
     for place in places {
         let error = errors(&place.replace("RASTER", written), Size::Of(2, 1));
@@ -260,18 +261,14 @@ fn a_raster_is_as_wrong_behind_a_name() {
             }
         }
     }
-    // Also where the name lies on a circle, beside the finding of that.
-    for (place, on_a_circle) in [
-        (
-            "(if RASTER 1 2)",
-            "(generate (rel 1.0) (fn [p] (if r 1 2)))",
-        ),
-        ("(rel RASTER)", "(generate (rel r) (fn [p] true))"),
+    // On a circle nothing says that the name is a raster (TYPE-30): it has the finding of any other circle.
+    let circle = errors("(let [r (+ r 1)] r)", Size::Of(2, 1));
+    for on_a_circle in [
+        "(generate (rel 1.0) (fn [p] (if r 1 2)))",
+        "(generate (rel r) (fn [p] true))",
     ] {
-        let circle = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
-        for found in errors(&place.replace("RASTER", written), Size::Of(2, 1)) {
-            assert!(circle.contains(&found), "{on_a_circle}: {circle:?}");
-        }
+        let found = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
+        assert_eq!(found, circle, "{on_a_circle}");
     }
 }
 
@@ -328,12 +325,12 @@ fn an_element_gives_the_raster_of_its_body() {
     }
 }
 
-/// Rasters for the texels of another one are too many for any memory: the engine stops before.
+/// Rasters for the elements of a list are too many for any memory: the engine stops before.
 #[test]
 fn too_many_texels_in_a_tick_stop_the_program() {
     let one = |side: u32| {
-        let of = format!("(size-of (generate (vox {side} {side} 1) (fn [q] 1)))");
-        format!("(let [f (fn [s] 1)] (generate (vox 32 32 1) (fn [p] (f {of}))))")
+        let of = format!("(generate (vox {side} {side} 1) (fn [q] n))");
+        format!("(count (for-each [n (range 1024)] {of}))")
     };
     let few = answer(&one(2), Size::Without);
     assert!(matches!(few, Outcome::Values { .. }), "{few:?}");

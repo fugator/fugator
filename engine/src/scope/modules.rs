@@ -1,41 +1,25 @@
 //! `module` and `use`, and the names that a module does not see (`70-modules`): MOD-12, MOD-13,
 //! MOD-23, MOD-24, MOD-42, MOD-50. What needs only the forms themselves, `module.rs` finds.
-//!
-//! In one line a rule reports one such name ("Je Zeile steht ein Befund eines Codes",
-//! `70-modules`). Where two rules report the same code in one line, no rule says whether they are
-//! one finding, and the checker stops as at every other finding that is there twice.
 
 use std::collections::{HashMap, HashSet};
 
 use super::effect::top_of;
-use super::{Role, Walk, finding};
+use super::{Context, Role, Walk};
 use crate::module::{self, Why};
 use crate::part;
 
 impl Walk<'_, '_> {
     /// `(module …)` or `(use …)` where the walk meets it: a definition, which `module.rs` has read
     /// (MOD-51), and nowhere else than on the top level (MOD-42).
-    pub(super) fn module_form(&mut self, node: usize, children: &[usize]) {
-        let says = |word| children.iter().any(|&k| self.leaf(k) == Some(word));
-        if says("use") && says(":only") && says(":as") {
-            self.open(module::ONLY_AND_AS);
-        }
+    pub(super) fn module_form(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
-            return self.broken(node, "E-FORM-04");
+            return self.broken(node, "E-FORM-04", &[], Context::default());
         }
         self.out.roles[node] = Role::Definition;
     }
 
-    /// A name with a prefix that nothing binds and that names nothing in the program: MOD-23
-    /// reports it, MOD-46 the `use` of its module, or only the library knows it. What follows from
-    /// it is no finding of its own.
-    pub(super) fn waits_for_its_prefix(&mut self, node: usize) {
-        self.out.roles[node] = Role::Broken;
-        self.out.order.push(node);
-    }
-
-    /// Whether the `use` of a module that does not exist, or one whose names NR-59 asks for, may
-    /// bring a name to this node: then that the name is unknown is no finding (MOD-52).
+    /// Whether the `use` of a module that does not exist may bring a name to this node: then that the
+    /// name is unknown is no finding (MOD-52).
     pub(super) fn may_be_brought(&self, node: usize) -> bool {
         let top = top_of(self.tree, node);
         self.modules.is_unsure(self.modules.of(self.tree, top))
@@ -55,36 +39,49 @@ impl Walk<'_, '_> {
         if let Some(reason) = self.modules.unstated {
             self.unstated(reason);
         }
-        let mut lines = Vec::new();
-        for binding in &self.out.bindings {
+        for binding in 0..self.out.bindings.len() {
             // MOD-24.
-            if self.leaf(binding.name).is_some_and(module::is_prefixed) {
-                lines.push(("E-NAME-04", self.line(binding.name)));
+            let name = self.out.bindings[binding].name;
+            if self.leaf(name).is_some_and(module::is_prefixed) {
+                self.found("E-NAME-04", self.line(name));
             }
         }
-        lines.extend(self.unseen_names());
-        lines.extend(self.instances_in_two_modules());
-        let found = lines.iter().map(|&(code, line)| finding(code, line));
-        self.out.findings.extend(found);
+        for (code, line) in self.unseen_names() {
+            self.found(code, line);
+        }
+        for line in self.instances_in_two_modules() {
+            self.found("E-TYP-14", line);
+        }
     }
 
-    /// The names that a module does not see (MOD-12, MOD-13, MOD-23), each with its code and line.
+    /// The names that a module does not see (MOD-12, MOD-13, MOD-23), each with its code and line, where the
+    /// checker looks at them (FIND-02, FIND-05).
     fn unseen_names(&mut self) -> Vec<(&'static str, u32)> {
-        let mut found = HashSet::new();
-        let mut open = false;
+        let nodes = self.tree.nodes().iter().enumerate();
+        let unseen = nodes.filter_map(|(node, of)| Some((node, of.unseen()?)));
+        let unseen: Vec<_> = unseen.collect();
+        if unseen.is_empty() {
+            return Vec::new();
+        }
+        let mut found = Vec::new();
         let used: HashSet<usize> = self.out.uses.iter().map(|of| of.node).collect();
-        for (node, of) in self.tree.nodes().iter().enumerate() {
-            let Some(unseen) = of.unseen() else { continue };
+        let hidden = self.hidden();
+        for (node, unseen) in unseen {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
                 Why::Hidden => "E-NAME-07",
                 Why::Library => {
-                    open = true;
+                    self.open(part::LIBRARY);
                     continue;
                 }
             };
+            // The checker sees the head of a form that it does not know.
+            let form = self.tree.parent(node).filter(|&form| {
+                let call = self.tree.call_of(form);
+                call.is_some_and(|call| call[0] == node)
+            });
             // LET-08: a binding is meant, not the name of a module.
-            if used.contains(&node) {
+            if used.contains(&node) || hidden[form.unwrap_or(node)] {
                 continue;
             }
             if !self.meant.contains(&node) {
@@ -96,15 +93,25 @@ impl Walk<'_, '_> {
                     continue;
                 }
             }
-            found.insert((code, of.line, unseen.prefixed));
-        }
-        if open {
-            self.open(part::LIBRARY);
+            found.push((code, self.line(node)));
         }
         found
-            .into_iter()
-            .map(|(code, line, _)| (code, line))
-            .collect()
+    }
+
+    /// For each node, whether it stands in a form where the checker does not look.
+    fn hidden(&self) -> Vec<bool> {
+        let ends = &self.out.ends;
+        let mut hidden = vec![false; ends.len()];
+        for node in 0..ends.len() {
+            if let Role::Apart(parts) = &self.out.roles[node] {
+                let around = hidden[node];
+                hidden[node + 1..ends[node]].fill(true);
+                for &part in parts {
+                    hidden[part..ends[part]].fill(around);
+                }
+            }
+        }
+        hidden
     }
 
     /// Whether a form around the node binds the name.
@@ -115,9 +122,9 @@ impl Walk<'_, '_> {
         })
     }
 
-    /// MOD-50: the first of two instances of an interface for one type in two modules. A later one
-    /// is reported anyway (IFACE-05).
-    fn instances_in_two_modules(&self) -> Vec<(&'static str, u32)> {
+    /// MOD-50: the lines of the first of two instances of an interface for one type in two modules. A later
+    /// one is reported anyway (IFACE-05).
+    fn instances_in_two_modules(&self) -> Vec<u32> {
         let mut firsts: HashMap<(String, String), (usize, usize, bool)> = HashMap::new();
         for &top in self.tree.tops() {
             let Some(&[head, interface, of, ..]) = self.tree.call_of(top) else {
@@ -127,20 +134,11 @@ impl Walk<'_, '_> {
                 continue;
             }
             let module = self.modules.of(self.tree, top);
-            let key = (self.words(interface), self.words(of));
+            let key = (self.tree.text(interface), self.tree.text(of));
             let first = firsts.entry(key).or_insert((top, module, false));
             first.2 |= first.1 != module;
         }
         let firsts = firsts.values().filter(|first| first.2);
-        firsts
-            .map(|first| ("E-TYP-14", self.line(first.0)))
-            .collect()
-    }
-
-    /// The words of a node, however they are laid out.
-    fn words(&self, node: usize) -> String {
-        let nodes = node..self.out.ends[node];
-        let words = nodes.map(|k| self.leaf(k).unwrap_or("("));
-        words.collect::<Vec<_>>().join(" ")
+        firsts.map(|first| self.line(first.0)).collect()
     }
 }

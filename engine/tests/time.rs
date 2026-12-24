@@ -80,6 +80,17 @@ fn the_rate_is_one_over_the_span() {
     }
 }
 
+/// IF-02, ISLAND-30: where only some elements ask for the rate, they get the one that all get.
+#[test]
+fn some_elements_ask_for_the_rate() {
+    for ask in ["(if (< x 1) tick-rate 0.0)", "(if (< x 1) 0.0 tick-rate)"] {
+        let all = ask.replace("tick-rate", "rate");
+        holds(&format!(
+            "(let [rate tick-rate] (all (for-each [x (range 3)] (= {ask} {all}))))"
+        ));
+    }
+}
+
 /// TIME-09, TIME-10, TIME-11: a number of seconds that a span can hold comes back from it.
 #[test]
 fn seconds_come_back() {

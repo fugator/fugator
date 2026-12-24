@@ -455,13 +455,15 @@ def pure_body(node, side):
 
 def port_types(trees):
     """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
-    input without :from, as its head writes it, and each output of main, as the typing gives it (PORT-34); of a control
-    only that it is one (SRC-24)."""
-    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
+    input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
+    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    types = types_of(trees)
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
     for name, head in island_heads(trees).items():
         out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
         out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
-    out.update({('show', t.items[1].text): 'Control' for t in trees if is_call(t) and t.items[0].text == 'Control'})
+    defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
+    out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
     return out
 
 
@@ -553,6 +555,32 @@ Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier
 (defisland a :tick 60 :out [(ps (List Punkt) :init [])]
   (send [(Punkt :farbe (Blau))] -> ps))
 (count (port a ps))
+```
+
+Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo der `:default` in der neuen Fassung fehlt und ihr Control keinen bekannten Typ hat ([[NR-134]]). Ein anderer Wert desselben Typs ist erlaubt:
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 0.5)
+[(control c) 1]
+```
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+[(control c :init 0.5) 0.5]
+```
+
+```fuga clean value=1,1,1,1,2,2 ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 2)
+(control c)
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:
@@ -652,7 +680,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]). Was ein bestätigter Swap verworfen hat, bringt kein späterer zurück, auch keiner zu einem früheren Text: weder eine Zelle noch den Platz eines Pools ([[SWAP-32]]).

@@ -5,6 +5,7 @@ use super::Walk;
 use super::cells::Key;
 use super::held::Held;
 use super::kernel::{Around, At, Builder, Caller, NO_KERNEL};
+use super::lifted::Texel;
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Maker};
@@ -65,21 +66,47 @@ impl Walk<'_, '_, '_> {
         hash
     }
 
-    pub(super) fn compute_made(
+    /// What is mixed before the arguments of this call; nothing for a `hash`.
+    pub(super) fn before_its_salts(
         &self,
+        maker: Maker,
+        at: Key,
+    ) -> Result<Option<Hash>, &'static str> {
+        match maker {
+            Maker::Random => Ok(Some(self.before_the_salts(&self.call_site(at)?))),
+            _ => Ok(None),
+        }
+    }
+
+    /// What this call gives; over rasters each a raster of what it gives for each texel (LIB-59).
+    pub(super) fn compute_made(
+        &mut self,
         at: Key,
         maker: Maker,
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let args: Vec<&Column> = self
-            .arguments(id)
-            .iter()
-            .map(|&k| self.computed((instance, k)))
-            .collect();
+        let nodes = self.arguments(id);
+        if let Some(rasters) =
+            self.over_rasters(&Texel::Made(maker, at), (instance, nodes), &active)?
+        {
+            return Ok(rasters);
+        }
+        let args = nodes.iter().map(|&k| self.computed((instance, k)));
+        self.made(at, maker, &args.collect::<Vec<_>>(), active)
+    }
+
+    /// What this call gives in each lane for these arguments.
+    pub(super) fn made(
+        &self,
+        at: Key,
+        maker: Maker,
+        args: &[&Column],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
         let mix = |hash: &mut Hash, lane: usize| {
-            for of in &args {
+            for of in args {
                 match of.data.cases() {
                     // An enum without a payload is the number of its case (RAND-05).
                     Some(cases) => hash.word(cases[lane] as u32),
@@ -91,10 +118,9 @@ impl Walk<'_, '_, '_> {
             mix(&mut hash, lane);
             hash
         };
-        let nothing = Hash::default();
+        let before = self.before_its_salts(maker, at)?.unwrap_or_default();
         let data = match maker {
-            Maker::Random => {
-                let before = self.before_the_salts(&self.call_site(at)?);
+            Maker::Random | Maker::HashFloat => {
                 Data::Float(each(&active, |lane| mixed(before, lane).float()))
             }
             Maker::NewId => {
@@ -103,8 +129,7 @@ impl Walk<'_, '_, '_> {
                 Data::Id(each(&active, |lane| Id::new(made(), values(lane))))
             }
             Maker::IdOf => Data::Id(each(&active, |lane| Id::new(None, values(lane)))),
-            Maker::Hash => Data::Int(each(&active, |lane| mixed(nothing, lane).int())),
-            Maker::HashFloat => Data::Float(each(&active, |lane| mixed(nothing, lane).float())),
+            Maker::Hash => Data::Int(each(&active, |lane| mixed(before, lane).int())),
             Maker::EventId => unreachable!("the checker stops at it"),
         };
         Ok(Column::new(data, active))
@@ -145,14 +170,29 @@ impl Builder<'_, '_, '_, '_> {
         maker: Maker,
         args: &[Held],
     ) -> Result<Held, &'static str> {
-        let mut hash = match maker {
-            Maker::Random => {
-                let before = self.walk.before_the_salts(&self.call_site(at)?);
+        let before = match maker {
+            Maker::Random => Some(self.walk.before_the_salts(&self.call_site(at)?)),
+            _ => None,
+        };
+        self.mixed_behind(before, maker, args)
+    }
+
+    /// The same behind what is mixed before the arguments.
+    pub(super) fn mixed_behind(
+        &mut self,
+        before: Option<Hash>,
+        maker: Maker,
+        args: &[Held],
+    ) -> Result<Held, &'static str> {
+        if let Maker::NewId | Maker::IdOf | Maker::EventId = maker {
+            return Err(NO_KERNEL);
+        }
+        let mut hash = match before {
+            Some(before) => {
                 let before = self.outside(Scalar::Int(before.int()))?;
                 self.number(&before)?
             }
-            Maker::Hash | Maker::HashFloat => self.push(Step::Literal(Scalar::Int(0)))?,
-            Maker::NewId | Maker::IdOf | Maker::EventId => return Err(NO_KERNEL),
+            None => self.push(Step::Literal(Scalar::Int(0)))?,
         };
         for arg in args {
             hash = self.mixed(hash, arg)?;

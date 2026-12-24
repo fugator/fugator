@@ -99,9 +99,14 @@ def signs_read(text, trees):
 
 def signs_called(trees):
     """The program with the calls of its own signs, again while there are any: the type one gives may tell what the next one means."""
-    while (calls := typing(gather(trees)).facts.notes.get('own-calls')) is not None:
+    while calls := own_calls(typing(gather(trees))):
         trees = with_names(trees, calls)
     return trees
+
+
+def own_calls(t):
+    """Which own sign each call means; a call with a finding of its own means none (SIGN-05, meet)."""
+    return {(path, k): name for (path, k), name in t.facts.notes.get('own-calls', {}).items() if path not in t.places.values()}
 
 
 def with_names(trees, calls):
