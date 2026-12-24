@@ -93,6 +93,14 @@ Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, 
 (for-each [x [5 6] (new-id x)] x)
 ```
 
+Ebenso im Körper einer Methode, die der GPU-Körper aufruft:
+
+```fuga clean size=2x1 value=2x1[0.03125;0.09375]
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
+```
+
 Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].

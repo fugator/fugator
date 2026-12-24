@@ -38,6 +38,30 @@ Ebenso, wo der bloße Name des Operators im GPU-Körper steht; er steht für den
     (g p.uv.x))))
 ```
 
+Ebenso eine Methode, die sich selbst aufruft, auch über einen Operator:
+
+```fuga finding=E-GPU-06@3 size=2x1
+(definterface Potenz [t] (potenz [(x t) (n Int)] -> t))
+(instance Potenz Float (potenz [x n] (if (< n 1) 1.0 (* x (potenz x (- n 1))))))
+(generate (rel 1.0) (fn [p] (potenz p.uv.x 3)))
+```
+
+```fuga finding=E-GPU-06@4 size=2x1
+(definterface Halb [t] (halb [(x t)] -> t))
+(instance Halb Float (halb [x] (if (< x 0.5) x (weiter x))))
+(defop weiter [(x Float)] -> Float (halb (* x 0.5)))
+(generate (rel 1.0) (fn [p] (weiter p.uv.x)))
+```
+
+Ruft sie nur die einer anderen Instanz auf, ist es keine:
+
+```fuga clean value=2x1[1.0;2.0] size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Int (hell [n] (float n)))
+(instance Hell Float (hell [x] (hell (+ (floor-int (* x 2.0)) 1))))
+(generate (rel 1.0) (fn [p] (hell p.uv.x)))
+```
+
 Auf der CPU rechnet derselbe Operator ([[PURE-26]]), und `iterate` geht auch im GPU-Körper:
 
 ```fuga clean value=8.0
@@ -51,13 +75,21 @@ Auf der CPU rechnet derselbe Operator ([[PURE-26]]), und `iterate` geht auch im 
 
 ## Modell
 
-Ob ein Operator sich selbst aufruft, auch über andere, sagt [[PURE-25]].
+Ein Operator oder eine Methode ruft sich selbst auf, auch über andere, wenn von ihrem Körper ein Weg der Aufrufe, denen der Prüfer aus einem GPU-Körper folgt ([[66-gpu]]), zu ihm zurückführt.
 
 ```python
+def returns(body, facts):
+    """Does a call in this body lead back to it, also through others?"""
+    reached, todo = [], [body]
+    while todo:
+        new = [callee for callee, line in called_from(todo.pop(), facts) if callee not in reached]
+        reached += new
+        todo += new
+    return body in reached
+
+
 @rule('GPU-37')
 def recursion_on_the_gpu(facts):
-    bodies = gpu_bodies(facts)
-    defops = [node for node, b in facts.notes.get('defops', []) if recursive_calls(node, facts)]
-    for line in sorted({line for node in defops for line in reported(node, bodies)}):
+    for line in sorted({line for body, line in gpu_bodies(facts) if line is not None and node_at(facts, body).items[0].text != 'fn' and returns(body, facts)}):
         yield Finding('E-GPU-06', line, 'Rekursion im GPU-Körper; der Ausweg ist iterate')
 ```
