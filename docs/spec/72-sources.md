@@ -245,16 +245,17 @@ def computed_options(declaration, program):
 
 
 def faulty(parts, program):
-    """Does the checker report a fault in what these parts of a declaration compute, or stop there, or would they take an
-    instance or an own sign that it does not read (FIND-12, FIND-15)? It reads each part as the :default of a Control."""
+    """Does the checker report a fault in what these parts of a declaration compute, or stop there, or do they compute
+    something whose type it does not know, or take an instance that it does not read (FIND-12, FIND-15)? It reads each part
+    as the :default of a Control."""
     alone = [Seq('(', (Atom('Control', p.line), Atom(f'_{k}', p.line), Atom(':default', p.line), p), p.line) for k, p in enumerate(parts)]
     nodes, facts = by_itself(alone, program)
     places = computing_for([node.path for node in nodes], facts)
     there = [n for place in places for n in inside(node_at(facts, place))]
     holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
     holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    unread = [n for n in there if text_of(n) in holes or is_call(n) and text_of(n.items[0]) in OPERATORS and final_type(n, typing(facts)) == ANY]
-    unread += [typ for interface, typ in asked_at(places, facts) if may_give(interface, typ, facts)]
+    unread = [n for n in there if text_of(n) in holes or n.path in typing(facts).types and final_type(n, typing(facts)) == ANY]
+    unread += [typ for interface, typ in asked_at(places, facts) if open_vars(typ) or may_give(interface, typ, facts)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
 
@@ -352,6 +353,20 @@ Auch die Instanz, die ein Aufruf nimmt ([[IFACE-11]]). Hat sie nicht jede Method
 (instance Int (mehr [x] 1))
 (instance Viel Int (viel [x] (mehr x)))
 (Control hell :default (viel 1) :range [0 1])
+```
+
+Ebenso, wo kein Typ sagt, welche Instanz gemeint ist, weil das Interface nicht so geschrieben ist:
+
+```fuga finding=E-FORM-03@1
+(definterface Mehr [x] (mehr [(x t)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
+```fuga finding=E-FORM-03@1,E-TYP-03@1
+(definterface Mehr [t] (mehr [(x _)] -> Int))
+(instance Mehr Int (mehr [x] 5))
+(Control hell :default 1 :range [0 (mehr 1)])
 ```
 
 Eine kaputte Instanz, die dort niemand nimmt, ändert nichts:
