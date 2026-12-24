@@ -1,14 +1,14 @@
-"""run.py: faults built into the engine and its comparison one at a time, and which of them nothing notices.
+"""run.py: faults built into the engine and its comparison, one on at a time, and which of them nothing notices.
 
-    python engine/mutation/run.py ANSWERS [--part K/N] [--jobs J] [--only REGEX]
+    python engine/mutation/run.py ANSWERS [--part K/N] [--jobs J] [--only REGEX] [--alone]
     python engine/mutation/run.py --list FOLDER [--before FOLDER]
 
-The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/` and runs the
-tests on each, in three stages (README.md): first the comparison with the programs of the examples, the corpus and
-the damaged ones, then, for the faults left, every test, and for what is left then the comparison with every program
-in ANSWERS, the file `engine/conformance/model.py` writes. It prints one line for each fault that nothing notices and
-ends with `Result: complete`; without that line the run did not come to its end and says nothing about the engine. It
-writes into a folder of its own that it removes, and Cargo into `engine/target`.
+The first form asks cargo-mutants for every fault it can build into the Rust code of `engine/`, writes them all into
+one copy of it, each behind a switch, and turns on one after another: over the programs of ANSWERS, the file
+`engine/conformance/model.py` writes, and with the tests that reach it. What cannot stand behind a switch it leaves to
+cargo-mutants, which builds the engine anew for each (README.md); with `--alone` that is every fault. It prints one line
+for each fault that nothing notices and ends with `Result: complete`; without that line the run did not come to its end
+and says nothing about the engine. It writes into a folder of its own that it removes, and Cargo into `engine/target`.
 
 The second form puts what the parts of one run printed, `part-*.txt` in a folder, together into one list, and says
 which faults of it an earlier run, if there is one, did not name.
@@ -27,21 +27,17 @@ import tempfile
 import time
 import tomllib
 
+from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together
+
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
 VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the number of them would say nothing
 PROBE = {'tested': 'CaughtMutant', 'untested': 'MissedMutant'}      # probe/src/lib.rs, by function
 COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
 IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
-SLOWER = 5                            # how many times as long as without a fault the tests of a stage may run
-LEAST = 60                            # seconds they may run in any case: --jobs faults run at once
-MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
+LEAST = 60                            # seconds the tests of a stage may run in any case: --jobs faults run at once
 UNNOTICED = '  UNNOTICED '
 COMPLETE = 'Result: complete'
-
-
-class Stop(Exception):
-    """The run cannot say anything about the engine."""
 
 
 def cargo_mutants(folder, *args, **more):
@@ -50,12 +46,12 @@ def cargo_mutants(folder, *args, **more):
                           cwd=ENGINE, text=True, **more)
 
 
-def names(folder, *args):
-    """Every fault it can build there, by its name."""
-    done = cargo_mutants(folder, '--list', *args, stdout=subprocess.PIPE)
+def faults_in(folder, *args):
+    """Every fault it can build there: name -> what it says of the fault."""
+    done = cargo_mutants(folder, '--list', '--json', *args, stdout=subprocess.PIPE)
     if done.returncode:
         raise Stop(f'cargo mutants --list ended with {done.returncode}')
-    return done.stdout.splitlines()
+    return {fault['name']: fault for fault in json.loads(done.stdout)}
 
 
 def mutants(folder, out, chosen, everything, *args, **variables):
@@ -85,14 +81,20 @@ def mutants(folder, out, chosen, everything, *args, **variables):
     return found
 
 
-def probe(out):
-    """At the crate probe/ the run must notice every fault in one function and none in the other."""
+def probe(out, jobs):
+    """At the crate probe/ the run must notice every fault in one function and none in the other, both ways."""
     crate = HERE / 'probe'
-    every = names(crate)
+    every = faults_in(crate)
     seen = collections.defaultdict(set)
     for _, function, summary in mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20').values():
-        seen[function].add(summary)
-    if seen != {function: {summary} for function, summary in PROBE.items()}:
+        seen['alone', function].add(summary)
+    together = Together(crate, 'probe', dict(enumerate(every.values())), out, jobs)
+    together.test()
+    for n, fault in together.faults.items():
+        switched = n in together.found or n in together.left()
+        summary = together.found.get(n, 'MissedMutant') if switched else 'without a switch'
+        seen['together', fault['function']['function_name']].add(summary)
+    if seen != {(way, function): {summary} for way in ('alone', 'together') for function, summary in PROBE.items()}:
         raise Stop(f'the faults in probe/ are not told apart: {dict(seen)}')
 
 
@@ -163,6 +165,63 @@ def missed(faults):
     return sorted(name for name, (_, _, summary) in faults.items() if summary == 'MissedMutant')
 
 
+def all_in_one(chosen, stages, out, jobs):
+    """What notices each fault that can stand behind a switch: name -> (package, function, summary)."""
+    began = time.time()
+
+    def tell(what):
+        print(f'{(time.time() - began) / 60:.1f} minutes: {what}, {len(together.left())} faults left',
+              file=sys.stderr, flush=True)
+    together = Together(ENGINE, 'fugator', dict(enumerate(chosen.values())), out, jobs)
+    tell('all in one engine')
+    # The comparison notices most and costs least, so it comes first; only what is left meets every program.
+    for tests, variables in stages:
+        if tests:
+            together.hunt(variables['ANSWERS'])
+            tell('the comparison')
+            together.reports(variables['ANSWERS'], pathlib.Path(variables['REPORT']))
+            tell('its own report')
+        else:
+            together.test()
+            tell('the tests')
+    summaries = dict.fromkeys(together.left(), 'MissedMutant') | dict.fromkeys(together.unbuilt, 'Unviable')
+    summaries |= together.found
+    return {together.faults[n]['name']: (together.faults[n]['package'], '', summary)
+            for n, summary in summaries.items()}
+
+
+def one_by_one(chosen, everything, stages, out, jobs):
+    """The same for the others: cargo-mutants builds the engine anew for each."""
+    # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
+    settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
+    if shutil.which('prlimit'):
+        host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
+        host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
+        settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
+    unchanged = Unchanged(out, settings)
+    unchanged.notices(stages[0], out)
+    faults = {}
+    for stage in stages:
+        tests, answers = stage
+        limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
+        # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
+        # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
+        found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
+                        '--baseline', 'skip', '--jobs', str(jobs), '--timeout', str(limit),
+                        *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
+        # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
+        # cannot be built. What it could build, the third must build as well.
+        if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
+            raise Stop('a fault that could be built in the second stage cannot be built in the third')
+        faults |= found
+        chosen = missed(faults)
+        if not chosen:
+            break
+    for stage in stages:              # had the machine given out, everything would be noticed or not be built
+        unchanged.seconds(stage)
+    return faults
+
+
 def run(args):
     if not shutil.which('cargo-mutants'):
         raise Stop(f'{VERSION} is missing: cargo install --locked cargo-mutants@{VERSION.split()[1]}')
@@ -170,7 +229,7 @@ def run(args):
     if version != VERSION:
         raise Stop(f'this is {version}, not {VERSION}')
     nothing_hidden()
-    everything = names(ENGINE, '--workspace')
+    everything = faults_in(ENGINE, '--workspace')
     without = left_out()
     chosen = [name for name in everything
               if re.search(args.only or '', name) and not any(entry.search(name) for entry in without)]
@@ -180,46 +239,30 @@ def run(args):
     if not chosen:
         raise Stop('no fault is chosen')
     out = pathlib.Path(tempfile.mkdtemp(prefix='engine-mutation-'))
+    faults, after = {}, []
     try:
-        probe(out / 'probe')
-        host = subprocess.run(['rustc', '-vV'], cwd=ENGINE, text=True, stdout=subprocess.PIPE).stdout
-        host = re.search(r'^host: (.*)$', host, re.M)[1].upper().replace('-', '_')
-        # LTO also joins the parts of one crate anew after every change: most of the computing time of a build.
-        settings = {'CARGO_PROFILE_DEV_OPT_LEVEL': '1', 'CARGO_PROFILE_DEV_LTO': 'off', 'CARGO_PROFILE_DEV_DEBUG': '0'}
-        if shutil.which('prlimit'):
-            settings[f'CARGO_TARGET_{host}_RUNNER'] = f'prlimit --as={MEMORY}'
-        stages, unchanged = stages_of(args.answers, out), Unchanged(out, settings)
-        unchanged.notices(stages[0], out)
-        faults, after = {}, []
-        for stage in stages:
-            tests, answers = stage
-            began = time.time()
-            limit = max(LEAST, math.ceil(SLOWER * unchanged.seconds(stage)))
-            # The tests of the whole workspace, also for a fault in one crate of it: the comparison finds what the
-            # engine does wrong. --cargo-arg, not `--`: so it holds for building the tests too, not only for running.
-            found = mutants(ENGINE, out / 'engine', chosen, everything, '--workspace', '--test-workspace', 'true',
-                            '--baseline', 'skip', '--jobs', str(args.jobs), '--timeout', str(limit),
-                            *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
-            # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
-            # cannot be built. What it could build, the third must build as well.
-            if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
-                raise Stop('a fault that could be built in the second stage cannot be built in the third')
-            faults |= found
-            after.append(time.time() - began)
-            chosen = missed(faults)
-            if not chosen:
-                break
-        for stage in stages:              # had the machine given out, everything would be noticed or not be built
-            unchanged.seconds(stage)
+        for folder in ('probe', 'together', 'alone'):
+            (out / folder).mkdir()
+        probe(out / 'probe', args.jobs)
+        stages = stages_of(args.answers, out)
+        began = time.time()
+        if not args.alone:
+            faults = all_in_one({name: everything[name] for name in chosen}, stages, out / 'together', args.jobs)
+        after.append(time.time() - began)
+        alone = [name for name in chosen if name not in faults]
+        if alone:
+            faults |= one_by_one(alone, everything, stages, out / 'alone', args.jobs)
+        after.append(time.time() - began - after[0])
     finally:
         shutil.rmtree(out, ignore_errors=True)
     count = collections.Counter(summary for _, _, summary in faults.values())
     if count['Unviable'] == len(faults):
         raise Stop(f'none of the {len(faults)} faults can be built')
+    chosen = missed(faults)
     print(f'Faults: {len(faults)}, cannot be built: {count["Unviable"]}, '
-          f'noticed by a failure: {count["CaughtMutant"]}, noticed by the time: {count["Timeout"]}, '
+          f'noticed by a failure: {count[NOTICED]}, noticed by the time: {count[TIME]}, '
           f'unnoticed: {len(chosen)}')
-    print('Minutes: ' + ' + '.join(f'{seconds / 60:.1f}' for seconds in after))
+    print(f'Minutes: {after[0] / 60:.1f} in one engine, {after[1] / 60:.1f} for {len(alone)} built one by one')
     for name in chosen:
         print(f'{UNNOTICED}{faults[name][0]} {name}')
     print(COMPLETE)
@@ -269,6 +312,7 @@ def main():
     parser = argparse.ArgumentParser(description='Faults in the engine that nothing notices; README.md says how.')
     parser.add_argument('answers', nargs='?', help='what the model says, from engine/conformance/model.py')
     parser.add_argument('--part', metavar='K/N', help='part K of N of the faults, from 1/N to N/N')
+    parser.add_argument('--alone', action='store_true', help='build the engine anew for every fault')
     parser.add_argument('--jobs', type=int, default=os.cpu_count())
     parser.add_argument('--only', metavar='REGEX', help='only the faults whose name matches')
     parser.add_argument('--list', metavar='FOLDER', help='put the parts of a run in this folder together')

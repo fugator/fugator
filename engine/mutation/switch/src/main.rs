@@ -1,0 +1,93 @@
+//! `switch FAULTS FROM TO ROOT PLACES`: writes the faults of a list into the Rust code of a folder, all at once,
+//! each behind a switch that is off (`fault.rs`).
+//!
+//! FAULTS holds one fault of cargo-mutants in a line: number, file, genre, line, column and what it puts there,
+//! with a tab between them. FROM is the folder with the code as it is, TO a copy of it whose files this
+//! program writes anew, and ROOT the name of the crate that gets the module with the switch; its root is
+//! `src/lib.rs`, and every other crate with a fault depends on it.
+//!
+//! PLACES then says where the faults stand, for errors of the compiler, with a tab between: a kind (`code::Kind`),
+//! the file, the first byte there and the one after the last, and the numbers of the faults. It prints
+//! those it left out: `never N` where the fault makes no Rust, and `alone N` where it has no form with a switch.
+
+mod code;
+// Compiled here too, so that the checks of this crate see it.
+#[allow(dead_code)]
+mod fault;
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
+use std::fs;
+
+use code::{Fault, Kind};
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let [faults, from, to, root, places] = args.as_slice() else {
+        eprintln!("usage: switch FAULTS FROM TO ROOT PLACES");
+        std::process::exit(2);
+    };
+    let read = |path: &str| fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let write = |path: &str, text: &str| {
+        fs::write(path, text).unwrap_or_else(|e| panic!("{path}: {e}"));
+    };
+    let mut files: BTreeMap<String, Vec<Fault>> = BTreeMap::new();
+    for line in read(faults).lines() {
+        let (file, fault) = fault_of(line).unwrap_or_else(|| panic!("no fault: {line:?}"));
+        files.entry(file).or_default().push(fault);
+    }
+    let mut list = String::new();
+    let mut left: BTreeSet<u32> = BTreeSet::new();
+    for (file, faults) in &files {
+        let switched = code::switched(&read(&format!("{from}/{file}")), faults, root)
+            .unwrap_or_else(|e| panic!("{file}: {e}"));
+        write(&format!("{to}/{file}"), &switched.text);
+        left.extend(faults.iter().map(|fault| fault.number));
+        for place in switched.places {
+            for number in &place.faults {
+                left.remove(number);
+            }
+            let kind = match place.kind {
+                Kind::Switch => "switch",
+                Kind::Instead => "instead",
+                Kind::Match => "match",
+            };
+            let numbers: Vec<String> = place.faults.iter().map(u32::to_string).collect();
+            let (start, end, numbers) = (place.start, place.end, numbers.join(","));
+            writeln!(list, "{kind}\t{file}\t{start}\t{end}\t{numbers}").unwrap();
+        }
+        for number in switched.never {
+            left.remove(&number);
+            println!("never {number}");
+        }
+    }
+    write(places, &list);
+    let lib = format!("{to}/src/lib.rs");
+    let end = format!("\n#[doc(hidden)]\npub mod __fault;\nextern crate self as {root};\n");
+    write(&lib, &(read(&lib) + &end));
+    write(&format!("{to}/src/__fault.rs"), include_str!("fault.rs"));
+    for number in left {
+        println!("alone {number}");
+    }
+}
+
+/// The file of a line of FAULTS, and the fault.
+fn fault_of(line: &str) -> Option<(String, Fault)> {
+    let mut parts = line.splitn(6, '\t');
+    let number = parts.next()?.parse().ok()?;
+    let file = parts.next()?.to_string();
+    let genre = parts.next()?.to_string();
+    let line = parts.next()?.parse().ok()?;
+    let column = parts.next()?.parse().ok()?;
+    let instead = parts.next()?.to_string();
+    Some((
+        file,
+        Fault {
+            number,
+            genre,
+            line,
+            column,
+            instead,
+        },
+    ))
+}

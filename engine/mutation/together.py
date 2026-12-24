@@ -1,0 +1,272 @@
+"""together.py: every fault in one copy of a crate, each behind a switch, and what notices one that is on.
+
+`run.py` uses it. `switch/` writes the faults into the copy, `hunt/` turns them on over the programs of the comparison,
+and this file does it for the tests. A fault that it cannot judge so it leaves in `alone`: for one build of its own.
+"""
+import collections
+import concurrent.futures
+import contextlib
+import json
+import os
+import pathlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+HERE = pathlib.Path(__file__).resolve().parent
+SLOWER = 5                            # how many times as long as without a fault the tests may run with it
+LEAST = 20                            # seconds they may run in any case
+MEMORY = 1_500_000_000                # bytes for one test program: a fault can make a loop that never ends eat all
+HUNTING = 8_000_000_000               # bytes for the hunt, which has a fault on in each of its threads
+QUICK = 1                             # seconds: tests that take less run in one process, one after the other
+ALONE = ('--quiet', '--test-threads=1', '--exact')      # and the names of the tests to run
+NOTICED, TIME = 'CaughtMutant', 'Timeout'      # as cargo-mutants calls them
+FLAGS = '--cap-lints allow -A arithmetic_overflow'      # what a fault makes of the code is no reason to refuse it
+# Errors that come from the form a switch needs, not from the fault: every other error at what the fault puts there
+# would be the same if it stood there alone.
+OF_THE_SWITCH = {'E0004', 'E0282', 'E0283', 'E0381', 'E0382', 'E0499', 'E0502', 'E0503', 'E0505', 'E0506', 'E0507',
+                 'E0515', 'E0597', 'E0716'}
+
+
+class Stop(Exception):
+    """The run cannot say anything about the engine."""
+
+
+Place = collections.namedtuple('Place', 'kind start end faults')
+Program = collections.namedtuple('Program', 'path folder lock')      # lock: its tests write where all runs of it do
+Test = collections.namedtuple('Test', 'program name seconds reached')
+
+
+class Together:
+    def __init__(self, folder, root, faults, out, jobs):
+        """`faults`: number -> what cargo-mutants says of it; `root`: the crate in `folder` that all others use."""
+        self.root, self.faults, self.jobs, self.out = root, faults, jobs, out
+        self.source, self.folder = folder, out / 'together' / folder.name
+        shutil.copytree(folder, self.folder, ignore=shutil.ignore_patterns('target', '__pycache__'))
+        self.settings = {'RUSTFLAGS': FLAGS, 'CARGO_TARGET_DIR': str(out / 'target'), 'CARGO_PROFILE_DEV_DEBUG': '0',
+                         'CARGO_PROFILE_DEV_OPT_LEVEL': '2'}
+        self.found = {}               # number -> how it was noticed
+        self.unbuilt, self.alone = set(), set()
+        self.places = {}
+        self.tests = None
+        self.write_all()
+
+    def left(self):
+        """The faults behind a switch that nothing has noticed yet."""
+        return [n for n in self.faults if n not in self.found and n not in self.unbuilt and n not in self.alone]
+
+    # The copy.
+
+    def write_all(self):
+        """Writes the faults into the copy, less those that do not build there, until it builds."""
+        while True:
+            self.write()
+            errors = self.errors()
+            if not errors:
+                return
+            before = len(self.left())
+            print(f'{before} faults in one: {len(errors)} errors', file=sys.stderr, flush=True)
+            for error in errors:
+                self.blame(error)
+            if len(self.left()) == before:
+                raise Stop('the copy with every fault does not build:\n' + errors[0]['rendered'])
+
+    def write(self):
+        for file in {'src/lib.rs'} | {fault['file'] for fault in self.faults.values()}:
+            shutil.copyfile(self.source / file, self.folder / file)
+        table, places = self.out / 'faults.tsv', self.out / 'places.tsv'
+        with open(table, 'w', encoding='utf-8') as lines:
+            for n in self.left():
+                fault = self.faults[n]
+                at = fault['span']['start']
+                lines.write(f'{n}\t{fault["file"]}\t{fault["genre"]}\t{at["line"]}\t{at["column"]}\t'
+                            f'{fault["replacement"]}\n')
+        done = subprocess.run(['cargo', 'run', '--quiet', '--release', '--locked', '--', str(table), str(self.source),
+                               str(self.folder), self.root, str(places)], cwd=HERE / 'switch', text=True,
+                              env=os.environ | {'CARGO_TARGET_DIR': str(HERE.parent / 'target' / 'switch')},
+                              stdout=subprocess.PIPE)
+        if done.returncode:
+            raise Stop(f'switch ended with {done.returncode}')
+        for line in done.stdout.splitlines():
+            kind, n = line.split()
+            {'never': self.unbuilt, 'alone': self.alone}[kind].add(int(n))
+        self.places = collections.defaultdict(list)
+        for line in places.read_text(encoding='utf-8').splitlines():
+            kind, file, start, end, numbers = line.split('\t')
+            self.places[file].append(Place(kind, int(start), int(end), [int(n) for n in numbers.split(',')]))
+
+    def cargo(self, *args, **more):
+        return subprocess.run(['cargo', *args], cwd=self.folder, text=True, env=os.environ | self.settings, **more)
+
+    def errors(self):
+        done = self.cargo('check', '--workspace', '--all-targets', '--message-format=json',
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
+        said = [line['message'] for line in said if line.get('reason') == 'compiler-message']
+        errors = [message for message in said if message['level'] == 'error' and message['spans']]
+        if done.returncode and not errors:
+            raise Stop('the copy with every fault does not build:\n' + done.stderr[-3000:])
+        return errors
+
+    def blame(self, error):
+        """Takes the faults out that this error stands at."""
+        code = (error['code'] or {}).get('code')
+        spans = [span for span in error['spans'] if span['is_primary']]
+        others = [span for span in error['spans'] if not span['is_primary']]
+        others += [span for child in error['children'] for span in child['spans']]
+        for some in (spans, others):
+            hit = False
+            for span in map(self.outside, some):
+                inside = [place for place in self.places[self.file_of(span)]
+                          if place.start <= span['byte_start'] and span['byte_end'] <= place.end
+                          and (place.kind == 'match') == (code == 'E0004')]
+                if not inside:
+                    continue
+                place = min(inside, key=lambda place: place.end - place.start)
+                own = place.kind == 'instead' and code not in OF_THE_SWITCH
+                (self.unbuilt if own else self.alone).update(place.faults)
+                hit = True
+            if hit:
+                return
+
+    def outside(self, span):
+        """The place in the code itself, for one in a macro that it calls."""
+        while span['expansion'] and self.file_of(span) not in self.places:
+            span = span['expansion']['span']
+        return span
+
+    def file_of(self, span):
+        path = self.folder / span['file_name']
+        return os.path.relpath(path, self.folder)
+
+    # The programs of the comparison.
+
+    def hunt(self, answers):
+        """Turns on each fault left at every program of `answers` that reaches it."""
+        done = self.cargo('build', '--quiet', '--release', '--manifest-path', 'mutation/hunt/Cargo.toml')
+        if done.returncode:
+            raise Stop('the hunt does not build')
+        said, now, list_ = self.out / 'said', self.out / 'now', self.out / 'list'
+        said.write_text('')
+        while True:
+            list_.write_text(''.join(f'{n}\n' for n in self.left()))
+            done = subprocess.run(['prlimit', f'--as={HUNTING}', self.out / 'target' / 'release' / 'hunt', list_, said,
+                                   now, answers], stderr=subprocess.PIPE, text=True)
+            lines = said.read_text().splitlines()
+            for line in lines:
+                kind, _, n = line.partition(' ')
+                if kind in ('noticed', 'time'):
+                    self.found[int(n)] = NOTICED if kind == 'noticed' else TIME
+            if lines and lines[-1] == 'end':
+                return
+            if lines and lines[-1].startswith('time ') and done.returncode == 3:
+                continue
+            # The process ended with these on, and nobody knows which of them it was.
+            on = {int(n) for n in now.read_text().split()} if now.exists() else set()
+            if done.returncode >= 0 or not on & set(self.left()):
+                raise Stop(f'the hunt ended with {done.returncode}: {done.stderr[-2000:]}')
+            self.alone |= on & set(self.left())
+
+    def reports(self, answers, report):
+        """The faults in the program `conformance` itself: is its report another one?"""
+        done = self.cargo('build', '--quiet', '--release', '-p', 'conformance')
+        if done.returncode:
+            raise Stop('the comparison does not build')
+        program = Program(self.out / 'target' / 'release' / 'conformance', self.folder, None)
+        expected = report.read_text(encoding='utf-8')
+        began = time.time()
+        if self.said(program, [answers, '--report'], 3600)[1] != expected:
+            raise Stop('with the switches the comparison says something else, though no fault is on')
+        seconds = max(LEAST, SLOWER * (time.time() - began))
+
+        def one(n):
+            kind, said = self.said(program, [answers, '--report'], seconds, FAULT=str(n))
+            return n, kind or (NOTICED if said != expected else None)
+        self.each(one, [n for n in self.left() if self.faults[n]['package'] == 'conformance'])
+
+    # The tests.
+
+    def programs(self):
+        done = self.cargo('test', '--workspace', '--no-run', '--message-format=json',
+                          stdout=subprocess.PIPE)
+        if done.returncode:
+            raise Stop('the tests do not build with every fault')
+        for line in done.stdout.splitlines():
+            line = json.loads(line) if line.startswith('{') else {}
+            if line.get('executable') and line['profile']['test']:
+                shared = 'CARGO_TARGET_TMPDIR' in pathlib.Path(line['target']['src_path']).read_text(encoding='utf-8')
+                yield Program(line['executable'], pathlib.Path(line['manifest_path']).parent,
+                              threading.Lock() if shared else None)
+
+    def reach(self):
+        """Runs each test alone and without a fault: it must pass, and says how long it takes and what it reaches."""
+        tests = []
+        for program in self.programs():
+            listed = subprocess.run([program.path, '--list', '--format', 'terse'], cwd=program.folder, text=True,
+                                    stdout=subprocess.PIPE, check=True).stdout
+            tests += [(program, line.removesuffix(': test')) for line in listed.splitlines() if line.endswith(': test')]
+
+        def one(test):
+            program, name = test
+            file = pathlib.Path(tempfile.mkstemp(dir=self.out)[1])
+            began = time.time()
+            if self.said(program, [*ALONE, name], 3600, REACHED=str(file))[0]:
+                raise Stop(f'the test {name} fails without a fault')
+            seconds = time.time() - began
+            reached = {int(n) for n in file.read_text().split()}
+            file.unlink()
+            return Test(program, name, seconds, reached)
+        with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
+            self.tests = sorted(pool.map(one, tests), key=lambda test: test.seconds)
+
+    def test(self):
+        """Turns on each fault left in the tests that reach it, the quick ones first."""
+        if self.tests is None:
+            self.reach()
+        by = collections.defaultdict(list)
+        for test in self.tests:
+            for n in test.reached:
+                by[n].append(test)
+
+        def one(n):
+            runs = collections.defaultdict(list)
+            for test in by[n]:
+                runs[test.program, None if test.seconds < QUICK else test.name].append(test)
+            for (program, _), tests in sorted(runs.items(), key=lambda run: sum(test.seconds for test in run[1])):
+                seconds = max(LEAST, SLOWER * sum(test.seconds for test in tests))
+                kind, _ = self.said(program, [*ALONE, *(test.name for test in tests)], seconds, FAULT=str(n))
+                if kind:
+                    return n, kind
+            return n, None
+        self.each(one, self.left())
+
+    def each(self, one, numbers):
+        with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
+            for k, (n, kind) in enumerate(pool.map(one, numbers), 1):
+                if kind:
+                    self.found[n] = kind
+                if k % 100 == 0:
+                    print(f'{k} of {len(numbers)}', file=sys.stderr, flush=True)
+
+    def said(self, program, args, seconds, **variables):
+        """How a run of the program ended, None if well, and what it printed."""
+        with tempfile.TemporaryDirectory(dir=self.out) as folder, program.lock or contextlib.nullcontext():
+            with open(pathlib.Path(folder) / 'printed', 'w+', encoding='utf-8') as printed:
+                process = subprocess.Popen(
+                    ['prlimit', f'--as={MEMORY}', program.path, *args], cwd=program.folder, start_new_session=True,
+                    env=os.environ | {'TMPDIR': folder} | variables, stdout=printed, stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL)
+                try:
+                    code = process.wait(seconds)
+                except subprocess.TimeoutExpired:
+                    code = None
+                with contextlib.suppress(ProcessLookupError):      # it, or what it started
+                    os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                printed.seek(0)
+                text = printed.read()
+        return {None: TIME, 0: None}.get(code, NOTICED), text
