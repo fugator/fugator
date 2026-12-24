@@ -405,8 +405,12 @@ def declaring(trees):
     as (Surface wand …): what that is, the model does not know, and it stops at the Venue (box library), as at a kind
     with the prefix of a module of the library that no sentence places there, such as (i/Gpio knopf …)."""
     own = [t for t in trees if is_call(t) and len(t.items) > 1 and capital(t.items[0].text.rpartition('/')[2])]
-    inner = [e for t in own if t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
-    return own + [e for e in inner if e.items[0].text != 'Output']
+    return own + [e for e in in_venues(own) if e.items[0].text != 'Output']
+
+
+def in_venues(trees):
+    """What the Venues among these trees name, their Outputs too."""
+    return [e for t in trees if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
 
 
 def declared_names(trees):
@@ -765,6 +769,8 @@ def sends_to_none(facts, where):
 ```
 
 ![[PORT-44]]
+
+![[PORT-52]]
 
 ![[NR-156]]
 

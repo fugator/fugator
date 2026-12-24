@@ -25,7 +25,7 @@ Satz N102 zu P12 ([[ADR-0124]]). Ein „Go“ von vor zwei Minuten, das nach dem
 
 ```python
 def received(islands, device):
-    """The messages that reach a device, in their order: those given while it is there and all of whose numbers are finite."""
+    """The messages that reach a device, in their order: those given while it is there that the host sends (DEVICE-99)."""
     def there(time):
         letters = [l.value for l in islands.letters.get((device, THERE), []) if l.message.sent <= time]
         return letters[-1] if letters else islands.present[device]
