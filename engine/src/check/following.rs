@@ -25,7 +25,7 @@ const FOLLOWED: &str = "a Seq that a function passes on";
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 39] = [
+const FORMS: [&str; 41] = [
     "control",
     "defenum",
     "definterface",
@@ -57,10 +57,12 @@ const FORMS: [&str; 39] = [
     "readback",
     "reset-when",
     "retain",
+    "sample",
     "Save",
     "send",
     "sequence",
     "stored",
+    "texel",
     "use",
     "when",
     "with",
@@ -458,7 +460,9 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= head == Some("every") && of.may_carry();
                 of
             }
-            (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
+            (Role::Prev { delay: None, .. }, _) | (Role::Apart(_), Some("prev")) => {
+                Shape::of(Is::NONE) // COLL-08
+            }
             // What is in the payload is stored there; the other value goes on.
             (
                 Role::Generic {

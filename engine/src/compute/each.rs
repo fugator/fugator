@@ -103,6 +103,29 @@ fn are_apart(around: &[usize], keys: &[ElementKey]) -> bool {
     })
 }
 
+/// The elements in these lanes with these keys, each with its rank among those with the same key (EACH-28),
+/// where two can have one.
+fn elements_of(around: &[usize], keys: &[ElementKey], can_be_twice: bool) -> Vec<Element> {
+    let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
+    let apart = !can_be_twice || are_apart(around, keys);
+    let elements = around.iter().zip(keys).map(|(&around, key)| {
+        let rank = match apart {
+            true => 0,
+            false => {
+                let next = ranks.entry((around, key)).or_default();
+                *next += 1;
+                *next - 1
+            }
+        };
+        Element {
+            around,
+            key: key.clone(),
+            rank,
+        }
+    });
+    elements.collect()
+}
+
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
     fn is_stateless(&self, (instance, id): Key) -> bool {
@@ -291,6 +314,13 @@ impl<'t> Walk<'t, '_, '_> {
         let (_, id) = at;
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at);
+        let ranked = !stateless || self.scoped.makes_ids;
+        // Only a key that the program gives can be there twice.
+        let has_a_key = self.each(id).key.is_some();
+        let elements_there = match ranked {
+            true => elements_of(&each.around, &keys, has_a_key),
+            false => Vec::new(),
+        };
         let lie_there = |pools: &Pools| pools.kinds.iter().any(|kind| kind.on_the_gpu);
         let on_the_gpu = each.pools.as_ref().is_some_and(lie_there);
         let on_the_device = self.turn.by.is_a_device() && on_the_gpu;
@@ -306,38 +336,18 @@ impl<'t> Walk<'t, '_, '_> {
                 if on_the_gpu {
                     self.calls_on_the_gpu(at);
                 }
+                let inner = self.called[&at];
+                let frame = self.frames.get_mut(&inner).expect("just made");
+                frame.for_ids = elements_there;
             }
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
-        let mut ranks: HashMap<(usize, &ElementKey), usize, Quick> = HashMap::default();
-        // Only a key that the program gives can be there twice.
-        let apart = self.each(id).key.is_none() || are_apart(&each.around, &keys);
-        let elements: Vec<Element> = each
-            .around
-            .iter()
-            .zip(&keys)
-            .map(|(&around, key)| {
-                let rank = match apart {
-                    true => 0,
-                    false => {
-                        let next = ranks.entry((around, key)).or_default();
-                        *next += 1;
-                        *next - 1
-                    }
-                };
-                Element {
-                    around,
-                    key: key.clone(),
-                    rank,
-                }
-            })
-            .collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
-        let (lanes, new) = self.cells.elements_of(inner, elements, active);
+        let (lanes, new) = self.cells.elements_of(inner, elements_there, active);
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
             each.lanes = Some(lanes);
