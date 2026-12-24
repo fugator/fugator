@@ -450,11 +450,14 @@ def pure_body(node, side):
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main, as the typing gives
-    it (PORT-34)."""
+    """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
+    input without :from, as its head writes it, and each output of main, as the typing gives it (PORT-34); of a control
+    only that it is one (SRC-24)."""
     out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
-    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-                for item in (head.get(':out').items if head.get(':out') else ())})
+    for name, head in island_heads(trees).items():
+        out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
+        out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
+    out.update({('show', t.items[1].text): 'Control' for t in trees if is_call(t) and t.items[0].text == 'Control'})
     return out
 
 
@@ -480,8 +483,9 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
-        s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
+    gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
+    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
