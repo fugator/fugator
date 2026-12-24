@@ -20,6 +20,11 @@ Satz S7a zu P7 ([[ADR-0125]]). Wo im Programm etwas scheiterte, steht in der Mel
 (match (catch (at! [1 2] 5)) ((Ok v) false) ((Err f) f.unfinished))
 ```
 
+```fuga clean value=false
+(defop tief [(n Int)] -> Int (if (= n 0) 0 (+ 1 (tief (- n 1)))))
+(match (catch (tief 1000)) ((Ok v) false) ((Err f) f.unfinished))
+```
+
 Er ist ein Record wie jeder andere: Man schreibt ihn mit beiden Feldern, liest sie mit einem Punkt, und `=` hat er erst nach `(derive Eq Error)` ([[IFACE-01]]):
 
 ```fuga clean value=true

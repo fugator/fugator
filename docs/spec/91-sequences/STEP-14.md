@@ -71,6 +71,8 @@ def answer_type(until, waited, options, t):
             t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
         if ':for' in options:                            # STEP-39
             unify(out, UNIT_TYPE, t.trail)
+        elif ':timeout' in options and whole == ANY:     # what uses the answer may say which of the two it is
+            t.at_end.append(lambda: t.give_up(*[v.texel or v for v in open_vars(out)]))
         elif ':timeout' in options:
             unify(out, waited, t.trail)
         else:

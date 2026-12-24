@@ -59,3 +59,17 @@ Läuft die Zeit ab, während eine `Option` fehlt, ist die Antwort `(None)` ([[ST
       ((Some x) (send x -> p))
       ((None) (send 0 -> p)))))
 ```
+
+Ist `c` selbst ein Loch, sagt der Gebrauch der Antwort, ob sie ein `Bool` oder eine `Option` ist, auch über einen Namen ([[TYPE-02]]):
+
+```fuga clean effects=-,2->p,- unfinished=1
+(sequence (if (wait-for _ :timeout 0.02) (send 1 -> p) (send 2 -> p)))
+```
+
+```fuga clean effects=-,0->p,- unfinished=2
+(sequence
+  (let [e (wait-for _ :timeout 0.02)]
+    (match e
+      ((Some x) (send x -> p))
+      ((None) (send 0 -> p)))))
+```

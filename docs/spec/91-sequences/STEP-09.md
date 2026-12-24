@@ -79,7 +79,7 @@ def waited(node, ago, asked, run):
     dt = tick_dt(node.path, run)
     v = asked(until) if until is not None else False
     if isinstance(v, NoValue):                            # nobody knows whether it came: it has not (STEP-57)
-        v = Case('None', ()) if run.types.get(written(until.path), '').startswith(f'({OPTION} ') else False
+        v = Case('None', ()) if run.types.get(written(node.path), '').startswith(f'({OPTION} ') else False
     length = asked(limit) if limit is not None else None
     if isinstance(length, NoValue):                       # nor whether the time is over
         limit = None
