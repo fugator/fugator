@@ -35,4 +35,25 @@ Auch `helfer`, den `glow` ruft:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Auch in den Grenzen eines Controls und in einem Vektor im Körper einer Island, wo `(halb)` ein Aufruf ist und kein Eintrag. Das Control beginnt mit 0.25 unter seiner Grenze 0.5 ([[SRC-12]]):
+
+```fuga finding=E-QUELLE-01@3
+(module haupt)
+(use teile)
+(Control h :default 0.25 :range [(halb) 1.0])
+;; ---
+(module teile)
+(defop halb [] -> Float 0.5)
+```
+
+```fuga clean value=1
+(module haupt)
+(use teile)
+(defisland a :tick 60 [(halb)])
+1
+;; ---
+(module teile)
+(defop halb [] -> Float 0.5)
+```
+
 Ein eigenes Rechenzeichen ist kein Name; `use` bringt es nicht, und es gilt auch ohne `use` ([[SIGN-02]], [[SIGN-04]]).

@@ -37,6 +37,17 @@ Kein `use` nennt `:as fx`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Ebenso in den Grenzen eines Controls:
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use teile)
+(Control h :default 0.5 :range [(teile/null) 1.0])
+;; ---
+(module teile)
+(defop null [] -> Float 0.0)
+```
+
 `helfer` ist privat in `fx` ([[MOD-26]]):
 
 ```fuga finding=E-NAME-07@3

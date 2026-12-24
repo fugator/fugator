@@ -288,8 +288,9 @@ def names_itself(tree):
 
 
 def island_entries(node):
-    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
-    return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
+    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device; the bounds of
+    a Control and the body of an island are expressions."""
+    return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '[' and text_of(node.items[i - 1]) in (':in', ':out')
             for j, e in enumerate(v.items) if isinstance(e, Seq) and e.items]
 
 

@@ -103,6 +103,14 @@ Ebenso, wo die Instanz, die ein Aufruf nimmt ([[IFACE-11]]), nicht jede Methode 
 (Control hell :default (viel 1) :range [0 1])
 ```
 
+Ebenso, wo sie so für den Wert auf der GPU geschrieben ist:
+
+```fuga finding=E-FORM-03@2
+(definterface Mehr [t] (mehr [(x t)] -> Int))
+(instance (GpuValue Int) (mehr [x] 5))
+(Control hell :default 1 :range [0 (mehr 1)])
+```
+
 Ebenso, wo kein Typ sagt, welche Instanz gemeint ist, weil das Interface nicht so geschrieben ist:
 
 ```fuga finding=E-FORM-03@1

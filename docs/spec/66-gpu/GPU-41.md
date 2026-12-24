@@ -101,6 +101,17 @@ Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo
       ((None) a))))))
 ```
 
+Ebenso ein `xfade`, auch mit Angaben vor seinen Zweigen; dass es Listen nicht mischt, meldet der Prüfer daneben ([[FADE-20]]):
+
+```fuga finding=E-TYP-12@4,E-GPU-04@5,E-GPU-04@6 size=2x1
+(defenum Look (Hell) (Dunkel))
+(let [xs (filter [0.5 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (sum
+    (xfade (Hell) :inactive :freeze
+      ((Hell) xs)
+      ((Dunkel) [1.0]))))))
+```
+
 Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
 
 ```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
@@ -616,7 +627,7 @@ def gives_on(node, facts):
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
-        return [e.items[1] for e in args[1:]]
+        return [pair.items[1] for pair in (args[1:] if head == 'match' else xfade_parts(node)[2])]
     return args[-1:] if head == 'let' else args
 
 
