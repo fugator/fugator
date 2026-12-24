@@ -56,11 +56,11 @@ Mit `:init` sind die Plätze in ihrer Ordnung belegt; das ist die Ordnung des Be
 @form('pool')
 def eval_pool(node, env, run):
     options = call_parts(node)[1]
-    size = bound(evaluate(options[':capacity'], env, run))
+    given = {word: evaluate(e, env, run) for word, e in options.items()}      # in the order of the text (FAIL-19)
+    size = bound(given[':capacity'])
     ring = ':overflow' in options
     if ':init' not in options:
         return Pool((EMPTY,) * size, (), (), ring)
-    init = evaluate(options[':init'], env, run)
-    values = tuple(call(init, [i], run, node) for i in range(size))
+    values = tuple(call(given[':init'], [i], run, node) for i in range(size))
     return Pool(values, tuple(range(size)), tuple(range(size)), ring)
 ```

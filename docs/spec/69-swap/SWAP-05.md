@@ -160,7 +160,7 @@ def parted(node):
     if isinstance(node, Seq):
         parts = [parted(n) for n in node.items]
         return (node.open, tuple(form for form, _ in parts)), [x for _, xs in parts for x in xs]
-    return ('_', [node]) if is_literal(node) else (HELD if HELD in node.text else node.text, [])     # SWAP-53
+    return ('_', [node]) if is_literal(node) else (ending(node.text) or node.text, [])     # SWAP-53
 
 
 def texts_of(xs, ys, p):

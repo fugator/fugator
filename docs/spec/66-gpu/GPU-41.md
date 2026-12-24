@@ -558,7 +558,7 @@ Gibt ein anderer Zweig eine Liste ohne feste Länge, ist es ein Fehler, was die 
 
 Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge sein; das `if` darum hat auch dann keine ([[COLL-68]]):
 
-```fuga finding=E-GPU-04@3 open=holes
+```fuga finding=E-GPU-04@3 unfinished=3
 (let [ps (pool Float :capacity 2 :init (fn [i] 1.0))]
   (for-each [t ps]
     (let [xs (if true _ [2 3])]
@@ -566,6 +566,18 @@ Ebenso neben einem Loch. Was in ihm stehen wird, kann eine Liste fester Länge s
 ```
 
 Eine Animation gilt im GPU-Körper wie eine Liste wechselnder Länge ([[ANIM-24]], [[ADR-0105]]).
+
+Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-35]]):
+
+```fuga clean value=_ size=3x1 unfinished=2
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(generate (rel 1.0) (fn [p] (summe _)))
+```
+
+```fuga clean value=_ size=3x1 unfinished=2
+(defop summe [(xs (List Float))] -> Float (sum xs))
+(let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
+```
 
 ## Modell
 

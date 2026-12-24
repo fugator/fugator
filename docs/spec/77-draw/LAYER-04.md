@@ -40,7 +40,7 @@ Bei einem Feld aus `Float` geht jede Art, und erst der Lauf sagt sie ([[DRAW-96]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend (art :replace) :fragment (fn [f i] 1.0)))
 ```
 
-```fuga clean open=holes size=2x2
+```fuga clean value=_ unfinished=1 size=2x2
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend _ :fragment (fn [f i] 3))
 ```
 

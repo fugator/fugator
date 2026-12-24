@@ -53,7 +53,7 @@ Ohne Frist gibt es nichts zu fragen:
 
 Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein ([[FIND-03]]):
 
-```fuga clean open=holes
+```fuga clean value=() effects=- unfinished=1
 (sequence (let [x (wait-for _)] (send (+ x 1) -> p)))
 ```
 
@@ -62,7 +62,12 @@ Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein
 ```python
 def answer_type(until, waited, options, t):
     """The type of the answer of a waiting step with a c, once the type of c is known."""
-    out = t.var(until.line)
+    out, step = t.var(until.line), until.path[:-1]
+    t.facts.notes.setdefault('follows', []).append(([waited], out))    # what a hole here leaves open (TYPE-35)
+
+    def used():                                          # what uses the answer may say which of the two it is, also beside a hole
+        if isinstance(resolved(out), Var) and resolved(out).texel:
+            t.types[step] = resolved(out).texel
 
     def check():
         whole = seen(waited, t)
@@ -76,6 +81,7 @@ def answer_type(until, waited, options, t):
         else:
             unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
     t.known(waited, check)
+    t.at_end.append(used)
     return out
 
 

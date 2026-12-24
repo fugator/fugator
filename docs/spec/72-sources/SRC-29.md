@@ -92,7 +92,7 @@ Gibt ihm ein Leser ein Enum, braucht ein `match` darüber jeden Fall ([[MATCH-06
   ((Zu) 2))
 ```
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=3
 (defenum Tor (Auf) (Zu))
 (Control c)
 (match (control c :init (Auf))

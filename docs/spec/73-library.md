@@ -711,7 +711,8 @@ Records und Enums, die die Bibliothek gibt, schreibt ein Kapitel wie ein Program
 
 ```python
 def of_the_library(module, text):
-    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
+    """Records and enums of a module of the library, or built in where module is None, written as a program writes them
+    (LIBRARY_DEFINITIONS in 56-records)."""
     names = []
     for tree in read(text):
         LIBRARY_DEFINITIONS.append(tree)
@@ -725,7 +726,7 @@ def of_the_library(module, text):
             TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
             BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
             names.append(name)
-    LIBRARY_MODULES[module].update(names)
+    (IN_NO_MODULE.extend if module is None else LIBRARY_MODULES[module].update)(names)
     LIBRARY_NAMES.extend(names)
 ```
 

@@ -41,7 +41,7 @@ Der Befund steht in der Zeile des Ausdrucks hinter `:depth`. Welchen Typ das `dr
 
 Ein Loch ist kein Fehler:
 
-```fuga clean open=holes size=2x2
+```fuga clean value=_ unfinished=1 size=2x2
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :depth _ :fragment (fn [f i] (rgb 1.0 0.0 0.0)))
 ```
 

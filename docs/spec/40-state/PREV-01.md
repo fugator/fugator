@@ -29,12 +29,10 @@ Der zweite Satz von kern 4.1 Nr. 1, wörtlich; so hat es [[ADR-0080]] (Karte 1) 
   (prev a 0))
 ```
 
-Der fehlende Startwert ist ein Fehler, worauf `prev` auch zurückblickt, selbst über einem Loch `_` (Kasten `holes` in [[20-expressions]]). Weil der Prüfer am Loch zugleich anhält, zeigt das die Regel für sich:
+Der fehlende Startwert ist ein Fehler, worauf `prev` auch zurückblickt, selbst über einem Loch `_` ([[HOLE-04]]):
 
-```pycon
->>> facts = gather(read('(prev _)'))
->>> [f.code for f in prev_without_start(facts)], facts.undetermined
-(['E-ZUSTAND-02'], ['holes: _ in Zeile 1'])
+```fuga finding=E-ZUSTAND-02@1 unfinished=1
+(prev _)
 ```
 
 Der Prüfer liest auch, was in einem `prev` steht. Nur der bloße Name darf nach vorn zeigen; in einem Ausdruck und im Startwert gilt LET-03:

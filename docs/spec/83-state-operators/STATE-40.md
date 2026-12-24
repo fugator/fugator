@@ -84,7 +84,7 @@ Die Zelle, die ein `prev` liest, gehört zu seinem Namen. Ist der außerhalb geb
 
 Einen solchen Namen kann auch ein Loch noch nennen ([[TYPE-35]]):
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=2
 (let [ps (pool Float :capacity 2 :init (fn [i] 0.5))]
   (for-each [p ps] (seconds (prev _ tick-dt))))
 ```

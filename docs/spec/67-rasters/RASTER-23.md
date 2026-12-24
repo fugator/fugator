@@ -14,7 +14,7 @@ implementation: "common_size in [[RASTER-24]]."
 
 Der Satz aus E9 Regel 5, wörtlich ([[ADR-0058]], Z1.24). „Fehlerstatus“ heißt hier Fehler (NE1: „Fehler bei E9 Regel 5 (Größen)“), und was er bedeutet, sagt [[RASTER-24]]. Hier zeigt der Text an `(rel k)` keine Zahl, und erst beim Rechnen sind die Größen 1 × 1 und 2 × 1:
 
-```fuga clean open=failure size=4x2
+```fuga clean value=_ size=4x2
 (let [k 0.25]
   (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0))))
 ```

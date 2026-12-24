@@ -118,7 +118,7 @@ def interpolated(typ, a, b, w, node, env, run):
         method = instance_parts(inst)[2][0][0]
         return Bound(method, own, trees)([a, b, w], run, node)
     if shape(typ):                                        # IFACE-37
-        return OVER_TEXELS[0]([a, b], lambda texels: interpolated(typ.args[0], *texels, w, node, env, run), 'lerp')
+        return OVER_TEXELS[0]([a, b], lambda texels: interpolated(typ.args[0], *texels, w, node, env, run), 'lerp', node, run)
     if isinstance(a, Record):
         return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, env, run))
                                     for (f, x), (_, y) in zip(a.fields, b.fields)))

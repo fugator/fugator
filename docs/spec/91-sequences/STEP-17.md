@@ -51,7 +51,7 @@ Ist ein Schritt falsch geschrieben oder ein Loch, kann er der sein, der den Wert
 (+ 1 (sequence (stay 1 :fro 0.05)))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=1
 (+ 1 (sequence _))
 ```
 

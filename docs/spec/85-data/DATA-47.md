@@ -77,19 +77,33 @@ Hat ein Name dort schon einen Befund, bekommt er keinen zweiten ([[TYPE-36]]), a
 (let [x (at [10 20 30] 1 :edge rand) rand :wrap] x)
 ```
 
-Ein Loch dort kann noch eines der Wörter werden, auch an `at`:
+Ein Loch dort kann noch eines der Wörter werden, auch an `at`. Das Wort steht im Text wie die Zahl, der Text und der Typ aus [[HOLE-05]], also ist auch hier der ganze Aufruf unfertig:
 
-```fuga clean open=holes size=2x1
+```fuga clean value=_ size=2x1 unfinished=2
 (let [b (generate (rel 1.0) (fn [p] 1.0))]
   (sample b (vec2 0.5 0.5) :edge _))
 ```
 
-```fuga clean open=holes
-(at [10 20 30] 1 :edge _)
+```fuga clean value=_ size=2x1 unfinished=2
+(let [b (generate (rel 1.0) (fn [p] 1.0))]
+  (sample b (vec2 0.5 0.5) :filter _))
 ```
 
-```fuga clean open=holes
-(count (pool Int :capacity 2 :domain _))
+```fuga clean value=_ size=2x1 unfinished=2
+(let [b (generate (rel 1.0) (fn [p] 1.0))]
+  (texel b (ivec2 0 0) :edge _))
+```
+
+```fuga clean value=_ effects=- unfinished=1
+(at [10 20 30] (do (send 1 -> p) 1) :edge _)
+```
+
+```fuga clean value=_ effects=- unfinished=1
+(count (pool Int :capacity (do (send 1 -> p) 2) :domain _))
+```
+
+```fuga clean value=_ effects=- unfinished=1
+(count (pool Int :capacity (do (send 1 -> p) 2) :domain :cpu :overflow _))
 ```
 
 ```fuga clean open=holes
@@ -127,4 +141,8 @@ def words_of_options(facts):
     for word, given, words in words_behind(facts):
         if given is not None and no_word_of(words, given, facts):
             yield Finding('E-TYP-09', given.line, f'{word} {text_of(given)}; dort steht {" oder ".join(words)}')
+
+
+IN_TEXT.setdefault('pool', {}).update({':domain': 'ein Wort', ':overflow': 'ein Wort'})
+IN_TEXT |= {'at': {':edge': 'ein Wort'}, 'texel': {':edge': 'ein Wort'}, 'sample': {':edge': 'ein Wort', ':filter': 'ein Wort'}}
 ```

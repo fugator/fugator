@@ -14,6 +14,7 @@ needs:
   - "[[69-swap]]"
   - "[[72-sources]]"
   - "[[80-guarantees]]"
+  - "[[88-failure]]"
 ---
 # Ein Programm prüfen und laufen lassen
 
@@ -90,6 +91,56 @@ Eine Regel kann in derselben Zeile mehr als einen Befund geben, hier für einen 
 ([Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'b' liegt in ihm"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 1 von 2, an der Form in Zeile 1"), Finding(code='E-REIN-05', line=1, text="der Startwert hat eigenen Zustand: die Zelle von 'c' liegt in ihm; Stelle 2 von 2, an der Form in Zeile 1")], [])
 ```
 
+Was an einem Programm noch unfertig ist, ist kein Befund. `check` führt es daneben auf ([[HOLE-02]]):
+
+```python
+def beside_the_findings(text, told):
+    """What told says of a program, or of the versions of a block with lines ;; ===: (line, what), in the order of the lines."""
+    found = []
+    for t in dict.fromkeys(v.text for v in versions(text)):
+        try:
+            found += told(read(t))
+        except (ReadError, Unspecified):                  # check_text says it
+            pass
+    return sorted(found)
+
+
+def unfinished_text(text):
+    return beside_the_findings(text, unfinished_in)
+```
+
+```pycon
+>>> unfinished_text('(let [a 1]\n  (+ a _))')
+[(2, '_, erwartet: Int')]
+```
+
+Neben einem bekannten Typ hat das Loch den seinen ([[TYPE-34]]), im Zweig eines `if` oder `match`, im Startwert eines `prev` und in den Schritten eines Ablaufs:
+
+```pycon
+>>> unfinished_text('(if true 1 _)')
+[(1, '_, erwartet: Int')]
+>>> unfinished_text('(match (Some 1) ((Some y) _) ((None) "x"))')
+[(1, '_, erwartet: String')]
+>>> unfinished_text('(let [x (prev [1.5] _)] x)')
+[(1, '_, erwartet: (List Float)')]
+>>> unfinished_text('(sequence (stay _ :for 0.1) (stay true))')
+[(1, '_, erwartet: Bool')]
+>>> unfinished_text('(match (Some (Some 1)) ((None) 1))')
+[(1, 'einem match fehlt (Some _)')]
+```
+
+Ebenso kein Befund ist, dass ein `defop` scheitern kann ([[FAIL-34]]); auch das zeigt `check` daneben, mit dem, woran es liegt:
+
+```python
+def can_fail_text(text):
+    return beside_the_findings(text, lambda trees: can_fail(gather(trees)))
+```
+
+```pycon
+>>> can_fail_text('(defop zweites [(xs (List Int))] -> Int\n  (at! xs 1))\n(defop ruhig [(xs (List Int))] -> Int (try (zweites xs) :else 0))\n(ruhig [1])')
+[(1, 'zweites: at! in Zeile 2')]
+```
+
 ## Laufen lassen
 
 Gerechnet wird nur, was der Prüfer ohne Fehler durchlässt und wozu er ein Urteil hat. Von jedem Tick sieht das Werkzeug den Wert von `main` und die Folge seiner Wirkungen (P1 in [[ADR-0041]]); ein Beispiel nennt sie mit `value=` und `effects=` ([[ADR-0057]]).
@@ -107,7 +158,10 @@ def run_text(text, ticks, size=None):
     if undetermined:
         question, _, what = undetermined[0].partition(': ')
         raise Unspecified(question, what)
-    return run_session(text, ticks, size)
+    try:
+        return run_session(text, ticks, size)
+    except RecursionError:                                # the stack of Python ends before the limit of PURE-59
+        not_modelled('depth', 'zu viele Aufrufe ineinander')
 ```
 
 ```pycon

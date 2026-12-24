@@ -162,11 +162,12 @@ Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert t
 @form('xfade')
 def eval_xfade(node, env, run):
     weights, options, branches = xfade_parts(node)
-    value = evaluate(weights, env, run)
-    entries = timed(node, value, evaluate(options[TIME], env, run), run) if TIME in options else ((value, 1.0),)
-    shares = [[] for _ in branches]
-    for v, w in entries:
-        shares[next(k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None)].append((v, w))
+    value, *t = all_of([tried(evaluate, e, env, run) for e in [weights] + ([options[TIME]] if TIME in options else [])])
+    entries = timed(node, value, *t, run) if t else ((value, 1.0),)
+    shares, lost = [[] for _ in branches], []
+    for v, w in entries:                                 # one without a branch meets a hole (FADE-12)
+        k = next((k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None), None)
+        (lost if k is None else shares[k]).append((v, w))
     for pair, share in zip(branches, shares):
         for note in BRANCHING:
             note(Seq('(', node.items[:2] + (pair,), node.line, node.path), pair if share else None, run)
@@ -174,11 +175,11 @@ def eval_xfade(node, env, run):
     for pair, share in zip(branches, shares):
         if share:
             before = len(run.effects)
-            made.append((in_branch(node, pair, share[0][0], env, run), weight_of(share)))
+            made.append((tried(in_branch, node, pair, share[0][0], env, run), weight_of(share)))
             effects += len(run.effects) > before
     if effects and len(made) > 1:
         not_modelled('show-engine', f'eine Wirkung in einem Zweig des xfade in Zeile {node.line}, neben dem ein anderer läuft')
-    parts = [v for v, w in made] + [w for v, w in made]
+    parts = all_of([v for v, w in made] + [HOLE] * bool(lost))[:len(made)] + [w for v, w in made]
     return mixed(parts, lambda typ, parts: mean(list(zip(parts, parts[len(made):])), typ, node, env, run), node, env, run, 'xfade')
 
 
@@ -236,17 +237,16 @@ Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Z
 @typer('xfade')
 def type_xfade(node, t):
     weights, options, branches = xfade_parts(node)
-    got, cases, result, fit = type_of(weights, t), t.var(node.line), t.var(node.line), True
+    got, cases, given = type_of(weights, t), t.var(node.line), []
     if TIME in options:
         t.expect(FLOAT, type_of(options[TIME], t), options[TIME], ':time von xfade')
     for pair in branches:
         pattern, expression = pair.items
         pattern_type(pattern, cases, pair.path, iter(range(len(pattern_names(pattern)))), t)
-        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des xfade') and fit
+        given.append((type_of(expression, t), expression))
     t.expect(cases, got, weights, 'das erste Argument von xfade')
     t.known(got, lambda: fading(node, got, cases, branches, t))
-    if not fit:
-        return ANY                                        # only that (TYPE-25)
+    result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
     t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
     return no_function(result, node, t)
@@ -764,9 +764,9 @@ Der Name eines Falls, eines Records oder einer Methode ist kein Name, dessen Wer
   (reset-when (= (hell 1) 2) 1))
 ```
 
-Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf hält dann an `depth` an:
+Einem Namen folgt der Prüfer nur einmal, auch wo ein Operator sich selbst aufruft; der Lauf scheitert dann an der Grenze der Tiefe:
 
-```fuga finding=W-HINWEIS-14@3 open=depth
+```fuga finding=W-HINWEIS-14@3 value=_
 (defop d [(g (Fn [] Int))] -> Int (d g))
 (let [t (+ (prev t 0) 1)]
   (every-when true (reset-when (= t 2) (d (fn [] 1)))))
@@ -852,4 +852,4 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 > [!missing] show-engine
 > Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
 
-Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]), ein Fall ohne Zweig an `holes` ([[58-match]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.
+Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]). Ein Fall ohne Zweig hat seit [[ADR-0125]] keinen Wert und steht in der Liste der unfertigen Stellen ([[HOLE-02]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.

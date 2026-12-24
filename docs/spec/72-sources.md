@@ -241,11 +241,12 @@ def computed_options(declaration, program):
         leave_open(program, 'library', f'der :default des Control in Zeile {declaration.line} ist keine Zahl, die :range oder :slew kennt')
         return None
     run = Run({}, {}, types=types_of(tuple(facts.top)))
-    value = lambda x: None if x is None else evaluate(x, defined_env(tuple(facts.top)), run)
     try:
-        return (value(default),) + tuple(value(b) for b in bounds_of(bounds) or (None, None)) + (value(slew),)
+        numbers = [None if x is None else tried(evaluate, x, defined_env(tuple(facts.top)), run) for x in (default, *(bounds_of(bounds) or (None, None)), slew)]
     except Unspecified as stop:
         leave_open(program, stop.question, f'was das Modell für den Control in Zeile {declaration.line} rechnet')
+        return None
+    return None if any(isinstance(x, NoValue) for x in numbers) else tuple(numbers)
 
 
 def faulty(place, facts):
@@ -396,11 +397,12 @@ def control_value(islands, declared, k):
     name, pairs = declared.items[1].text, read_parts(declared, 1)[1]
     default, bounds, slew = (option(pairs, word) for word in OPTIONS[:3])
     turn = turn_of(islands, 'show', k, ())
-    start = None if default is None else once(islands, default, turn)
+    start = None if default is None else tried(once, islands, default, turn)
     f = fader_of(islands, name, k, start)
     if f is None:
         return None
-    if start is not None and not of_control(islands, default, f, start):
+    all_of([f])
+    if not isinstance(start, (NoValue, type(None))) and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, seine Leser geben ihm den Typ {types_of(islands.trees)[declared.path]}')
@@ -420,7 +422,9 @@ def show_sends(islands, k):
     sent = []
     for declared in islands.controls:
         name = declared.items[1].text
-        value = control_value(islands, declared, k)
+        value = tried(control_value, islands, declared, k)
+        if isinstance(value, NoValue):                    # it has nothing to send (FAIL-02)
+            continue
         if not same_value(islands.shown.get(name), value):
             sent.append((name, value))
         islands.shown[name] = value
@@ -805,7 +809,10 @@ def script_value(islands, line, own):
             not_modelled(box, what)
     for in_run in BESIDE:
         trees = in_run(trees)
-    return evaluate(trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+    said_now = tried(evaluate, trees[-1].items[1], defined_env(islands.trees), Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', line.k, ())))
+    if isinstance(said_now, NoValue):
+        raise ValueError(f'{said} hat keinen Wert und ist kein Wert des Drehbuchs')
+    return said_now
 
 
 def behind(trees, value):
@@ -949,6 +956,10 @@ ValueError: Zeile 4: (zaehle) liest, hat Zustand oder wirkt und ist kein Wert de
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: (+ 1.0 true) hat den Befund E-TYP-09 und ist kein Wert des Drehbuchs
+>>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (at! [1.0] 5)', 'main', 2)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 3: (at! [1.0] 5) hat keinen Wert und ist kein Wert des Drehbuchs
 >>> island_values('(Control c :default 0.0)\n(control c)\n;; @ 1 c (no-such-op 1.0)', 'main', 2)
 Traceback (most recent call last):
     ...

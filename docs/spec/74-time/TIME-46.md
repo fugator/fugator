@@ -11,7 +11,7 @@ diagnostic: E-FORM-03
 
 > Ein anderer Buchstabe, einer, dessen Teil `x` nicht hat, und ein `muster`, das kein `String` im Text ist, sind `E-FORM-03`.
 
-Satz N119 zu P4 ([[ADR-0133]]).
+Satz N119 zu P4 ([[ADR-0133]]). Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga finding=E-FORM-03@1
 (format-time 18:30 "dd")
@@ -80,6 +80,9 @@ Mit einem `WallTime` hängt das Ergebnis an der Zone des Rechners, wie sein Text
 ## Modell
 
 ```python
+IN_TEXT['format-time'] = {2: 'String'}
+
+
 def format_parts(node):
     """(format-time x pattern) or (format-time x pattern :lang l), None for any other option."""
     parts = call_parts(node)
@@ -119,7 +122,8 @@ def pattern_fits(typ, time, pattern, lang, node, t):
     if typ.name not in OF_TIMES:
         mismatched('format-time', typ, time, t)
     elif not is_string(pattern):
-        t.report('E-FORM-03', pattern.line, 'das Muster von format-time ist kein String im Text des Aufrufs')
+        if not is_blank(pattern):
+            t.report('E-FORM-03', pattern.line, 'das Muster von format-time ist kein String im Text des Aufrufs')
     else:
         if typ == WALL_TIME:
             zone_read(node, t)

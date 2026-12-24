@@ -8,7 +8,7 @@ decisions:
 ---
 # SWAP-53 Ein hold-when, um das der Swap ein anderes legt
 
-> Ein `hold-when` findet beim Swap an seiner Stelle zuerst das unveränderte, Wert-Literale nicht mitgezählt, dann das nächste der Reihe nach; wie viele andere darum stehen, zählt nicht.
+> Ein `hold-when` findet beim Swap an seiner Stelle zuerst das unveränderte, Wert-Literale nicht mitgezählt, dann das nächste der Reihe nach; wie viele andere darum stehen, zählt nicht, und für ein `try` mit `:hold` gilt dasselbe.
 
 Satz N15 ([[ADR-0150]]), Karte zu [[NR-124]]. Ein `hold-when` steht für ein `let` mit einem Namen, den kein Text schreibt ([[REWRITE-03]]). Das innere hält in Tick 3 die 2. Der Swap legt eines darum, das offen ist, und die 2 bleibt stehen:
 
@@ -121,6 +121,44 @@ Hier findet keines ein unverändertes. `a` und `b` behalten trotzdem jedes seine
   [a b])
 ```
 
+Ein `try` mit `:hold` steht ebenso für ein `let` mit einem Namen, den kein Text schreibt ([[FAIL-23]]). Das innere hält die 2, und das neue darum zeigt sie:
+
+```fuga clean value=1,2,2,2 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (try (if (< t 3) t (raise "x")) :hold 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (try (try (if (< t 3) t (raise "x")) :hold 0) :hold 9))
+```
+
+Auch hier beginnt das neue mit seinem Vorgabewert, wenn sein Ausdruck sonst nichts liefert:
+
+```fuga clean value=1,2,2,9 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (try (if (< t 3) t (raise "x")) :hold 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (try (+ (raise "y") (try (if (< t 3) t (raise "x")) :hold 0)) :hold 9))
+```
+
+Die beiden Arten zählen sich gegenseitig nicht mit, und keine nimmt, was die andere hält:
+
+```fuga clean value=1,2,2,2 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (try (if (< t 3) t (raise "x")) :hold 0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 9) (try (if (< t 3) t (raise "x")) :hold 0) :init 9))
+```
+
+```fuga clean value=1,2,2,7 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 3) t :init 0))
+;; === swap 3 confirm
+(let [t (+ (prev t 0) 1)]
+  (try (if (< t 3) t (raise "x")) :hold 7))
+```
+
 Was sonst in einem `hold-when` Zustand hat, findet sich wie bisher ([[SWAP-08]] bis [[SWAP-10]]):
 
 ```fuga clean value=1,2,3,4 ticks=4
@@ -136,14 +174,20 @@ Was sonst in einem `hold-when` Zustand hat, findet sich wie bisher ([[SWAP-08]] 
 `seen_at` sagt, wo ein `hold-when` steht, ohne die anderen darum mitzuzählen: die Zweige, die der Text zeigt, und die äußerste Bindung, die er nennt. `held_pairs` ordnet danach zu wie [[SWAP-19]]. Was dort keines findet, sucht `binder` über Stelle und Namen wie bei jeder Zelle ([[SWAP-10]]).
 
 ```python
+def ending(name):
+    """Which of HELD ends the name a hold-when or a try with :hold gives its cell; None for a name the text writes."""
+    return next((held for held in HELD if name.endswith(held)), None)
+
+
 def holds(node):
-    """The name of the cell of a hold-when, given as the let it stands for (REWRITE-03); None for another form."""
+    """The name of the cell of a hold-when or a try with :hold, given as the let it stands for (REWRITE-03, FAIL-23); None
+    for another form."""
     names = let_parts(node)[0] if head_of(node) == 'let' and let_parts(node) else ()
-    return next((n.text for n in names if HELD in n.text), None)
+    return next((n.text for n in names if ending(n.text)), None)
 
 
 def seen_at(s):
-    """The Stelle of a form with none of the hold-when around it: the branches the text shows, and the outermost binding
+    """The Stelle of a form with none of the hold-when and try around it: the branches the text shows, and the outermost binding
     it names."""
     chain, labels, bound = s.around + (s,), (), None
     for k, (around, q) in enumerate(zip(chain, chain[1:])):
@@ -156,7 +200,7 @@ def seen_at(s):
 
 
 def held_pairs(p):
-    """The hold-when of B that takes over what one of A holds, by their spots."""
-    old, new = ([(seen_at(s), s) for s in body.spots if holds(s.node)] for body in (p.old, p.new))
+    """The hold-when or try with :hold of B that takes over what one of A holds, by their spots."""
+    old, new = ([((ending(holds(s.node)), *seen_at(s)), s) for s in body.spots if holds(s.node)] for body in (p.old, p.new))
     return {x[1]: y[1] for x, y in mated(p, old, new, lambda x, pairs: ()).items()}
 ```

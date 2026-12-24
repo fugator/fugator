@@ -208,7 +208,7 @@ Ein eigenes Rechenzeichen darf andere rufen, auch in einem `fold`. 0 plus 1/2 pl
 
 Ruft ein Rechenzeichen sich selbst, läuft es bis zur Grenze der Tiefe, wie jeder Operator ([[PURE-29]], Z2):
 
-```fuga clean open=depth
+```fuga clean value=_
 (defrecord Meter (wert Float))
 (defop + [(a Meter) (b Meter)] -> Meter (+ a b))
 (let [m (+ (Meter :wert 1.0) (Meter :wert 2.0))]
@@ -380,9 +380,9 @@ Auch eine Funktion darf neben dem Wert stehen. Der Prüfer muss ihren Typ kennen
 (* (Meter :wert 3.0) (fn [x] (* x x)))
 ```
 
-Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegungen, nimmt er keine von beiden an:
+Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegungen, nimmt er keine von beiden an, und der Ausdruck hat keinen Wert:
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=4
 (defrecord Meter (wert Float))
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
@@ -391,7 +391,7 @@ Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegun
 
 Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, den nur die Bibliothek kennt ([[TYPE-06]]):
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=4
 (defrecord Meter (wert Float))
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
@@ -401,7 +401,7 @@ Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, d
 
 Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=` hat `Meter` hier auch nicht:
 
-```fuga finding=E-TYP-10@6,E-TYP-12@6 open=holes
+```fuga finding=E-TYP-10@6,E-TYP-12@6 unfinished=4
 (defrecord Meter (wert Float))
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
