@@ -100,6 +100,17 @@ Bleibt der Pool auf der GPU, zählt er weiter ([[SWAP-07]]):
   (let [n (+ (prev n 0) 1)] (* 10 n)))
 ```
 
+Ein Zuordnungshinweis gilt auch für ein Bild ([[SWAP-35]]). Hier heißt das Nachbild anders und klingt jetzt aus, und es beginnt dort, wo es war:
+
+```fuga clean value=2x1[1.0;1.0],2x1[2.0;2.0],2x1[3.0;3.0],2x1[2.5;2.5],2x1[2.25;2.25] size=2x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  s)
+;; === swap 3
+(Moved [main s] [main nachbild])
+(let [nachbild (+ (* 0.5 (prev nachbild (fill (rel 1.0) 0.0))) 1.0)]
+  nachbild)
+```
+
 Es zählt der Typ der Zelle (B1 Regel 1, Satz 1). Eine Liste ist ein Wert der CPU, auch eine aus Texturen; sie zu verlieren braucht eine Bestätigung:
 
 ```fuga clean value=1,1,1 size=2x1

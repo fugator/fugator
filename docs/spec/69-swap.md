@@ -1158,7 +1158,8 @@ def swap(s, trees, confirm):
         taken = {there for there in cells_of_b.values() if there} | held
         cells_of_b.update(by_content([cell for cell, there in cells_of_b.items() if cell in light and not there and cell not in hinted], taken, state, top, name))
         cells_of_b.update({cell: None for cell in state if awaited(cell, a) and not cells_of_b.get(awaited(cell, a))})
-        more, inputs = [(cell, there) for cell in hinted for there in takers(cell, top)], handed_over(state, top)
+        more = [(cell, there) for cell in hinted for there in takers(cell, top) if takes_over(cell, there, top, state)]
+        inputs = handed_over(state, top)
         own, given = {there: cell for cell, there in cells_of_b.items() if there}, {}
         for cell, there in more + inputs:
             if there not in own and show_value(state[given.setdefault(there, cell)]) != show_value(state[cell]):

@@ -415,7 +415,5 @@ def handed_over(state, top):
                 out += [(c, cell) for c in state if name in homes(c)]
             elif name and cell in state:
                 out += [(cell, there) for there in homes(name) if keeps_value(there, top.b)]
-    for cell, there in out:
-        type_stays(top, cell, there)
-    return out
+    return [(cell, there) for cell, there in out if takes_over(cell, there, top, state)]
 ```

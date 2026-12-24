@@ -19,6 +19,30 @@ Schritt 4 nimmt eine Zelle nur bei verträglichem Typ, „sonst entscheidet E17�
   (luma s))
 ```
 
+Ein Zuordnungshinweis ändert daran nichts, auch nicht für das Bild, das ein Draht in eine neue Definition bringt ([[SWAP-56]]):
+
+```fuga clean value=1x1[1.0],1x1[2.0],1x1[0.0] size=1x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)]
+  s)
+;; === swap 2
+(Moved [main s] [main farbe])
+(let [farbe (prev farbe (fill (rel 1.0) (rgb 0.0 0.0 0.0)))]
+  (luma farbe))
+```
+
+```fuga clean value=1x1[1.0],1x1[1.0],1x1[1.0],1x1[0.5] size=1x1
+(let [s (+ (prev s (fill (rel 1.0) 0.0)) 1.0)
+      rest (- s (prev s (fill (rel 1.0) 0.0)))]
+  rest)
+;; === swap 3
+(Moved [main rest] [main rest g rest])
+(defop g [(bild (Texture Color))] -> (Texture Float)
+  (let [rest (luma (prev bild (fill (rel 1.0) (rgb 0.5 0.5 0.5))))] rest))
+(let [s (+ (prev s (fill (rel 1.0) (rgb 0.0 0.0 0.0))) (fill (rel 1.0) (rgb 1.0 1.0 1.0)))
+      rest (g s)]
+  rest)
+```
+
 Das gilt auch für ein Bild mit einem Weg in die Logik ([[SWAP-59]]), aber dort ist es ein Verlust („Neubeginn wegen eines Typs, der sich nicht umrechnen lässt“, B1 Regel 2) und braucht `confirm`:
 
 ```fuga clean value=0.0,1.0,3.0,6.0 size=1x1
