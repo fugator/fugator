@@ -1,7 +1,6 @@
 //! Which bindings a tick computes though nobody reads them: those with which state runs
 //! (INCR-01, INCR-27).
 
-use super::effect::reaching;
 use super::names::circles;
 use super::{Defop, Role, Scoped, Target};
 use crate::read::{Item, Tree};
@@ -40,13 +39,8 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     }
     // An effect is a root of what is computed (EFFECT-08), also that of an operator, which is one of
     // its call (EFFECT-15).
-    let is_an_effect = |role: &Role| matches!(role, Role::Send { .. } | Role::Save { .. });
-    let roles = scoped.roles.iter().enumerate();
-    let effects: Vec<usize> = roles
-        .filter(|(_, role)| is_an_effect(role))
-        .map(|(id, _)| id)
-        .collect();
-    let acting = reaching(scoped, &effects);
+    let acting =
+        scoped.reaching_by_calls(|_, role| matches!(role, Role::Send { .. } | Role::Save { .. }));
     // For each node the cells in it: 0 for none, else one more than the innermost `let` a cell
     // belongs to, or the greatest number for state of the node itself. The nodes are numbered in
     // reading order, so a `let` inside a node has a greater number than the node, and one around

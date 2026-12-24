@@ -23,6 +23,8 @@ fn compared(name: &str, source: &str, verdict: &str, crashes: &str) -> (bool, St
         .arg(file("stops", ""))
         .arg("--crashes")
         .arg(file("crashes", crashes))
+        .arg("--device")
+        .arg(file("device", ""))
         .output()
         .expect("the comparison starts");
     let said = String::from_utf8_lossy(&ran.stdout).into_owned();
@@ -95,11 +97,13 @@ fn a_wrong_argument_is_no_pass() {
         &["--report"],
         &[good, "--report", "--stops"],
         &[good, "--report", "--crashes"],
+        &[good, "--report", "--device"],
         &["missing", "--report", "--other", good],
         &["missing", "--report", good],
         &[good, "--report", "--report"],
         &["missing", "--stops", good, "--stops", good, "--report"],
         &["missing", "--crashes", good, "--crashes", good, "--report"],
+        &["missing", "--device", good, "--device", good, "--report"],
     ] {
         let ran = Command::new(env!("CARGO_BIN_EXE_conformance"))
             .args(args)

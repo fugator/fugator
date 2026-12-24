@@ -362,9 +362,9 @@ def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
     return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
 
 
-def definition(tree):
+def definition(tree, trees, brought=()):
     """module, use, a definition or a declaration: what may stand on the top level of a module that is not the root."""
-    return is_call(tree) and tree.items[0].text in DEFINITIONS or is_declaration(tree)
+    return is_definition(tree, trees, brought) or is_declaration(tree)
 
 
 def in_names(s, m, program, forced):
@@ -417,7 +417,7 @@ def modules_read(text, trees):
         if s.outside:
             outside.append(m)
         for tree in m.forms:
-            if m.index and not definition(tree):
+            if m.index and not definition(tree, m.forms, s.brought):
                 m.dropped.append(tree)
                 continue
             k = len(flat)
@@ -453,7 +453,7 @@ def written_out(text, trees):
     declaration that a chain writes out, the scanner sees the next one only then."""
     if not any(word in text for word in ('|>', ':reset', 'hold-when')):
         return trees
-    facts, moved = gather(trees), {}
+    facts, moved = scanned(trees), {}
     chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
 
     def over(node, around):

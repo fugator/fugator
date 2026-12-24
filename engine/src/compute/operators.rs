@@ -1,5 +1,7 @@
 //! Calls of the eight operators (`20-expressions`), lane by lane; over a raster they are lifted
-//! (`compute/lifted.rs`).
+//! (`compute/lifted.rs`), and over vectors they compute per component.
+
+use std::rc::Rc;
 
 use super::Walk;
 use super::cells::Key;
@@ -7,7 +9,7 @@ use super::library;
 use super::lifted::Texel;
 use super::time::over_times;
 use crate::arithmetic;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Names};
 use crate::op::Op;
 
 impl Walk<'_, '_, '_> {
@@ -18,10 +20,12 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let nodes = self.arguments(id);
-        let data = |k: usize| &self.computed((instance, k)).data;
-        if nodes.iter().any(|&k| matches!(data(k), Data::Raster(_))) {
-            return self.compute_lifted(instance, Texel::Operator(op), nodes, active);
+        if let Some(rasters) =
+            self.over_rasters(&Texel::Operator(op), (instance, nodes), &active)?
+        {
+            return Ok(rasters);
         }
+        let data = |k: usize| &self.computed((instance, k)).data;
         let text = nodes.iter().map(|&k| data(k).text()).sum();
         self.more_steps(text)?;
         let args = nodes.iter().map(|&k| self.computed((instance, k)));
@@ -33,6 +37,10 @@ impl Walk<'_, '_, '_> {
 /// An operator over its arguments, lane by lane; a lane that does not compute keeps a value of no
 /// meaning.
 pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
+    let vector = args.iter().find_map(|arg| arg.data.vector());
+    if let Some(names) = vector.filter(|_| op != Op::Equal) {
+        return per_component(names, args, active, |args, active| apply(op, args, active));
+    }
     if let Op::Library(head) = op {
         return Column::new(library::apply(head, args), active);
     }
@@ -93,6 +101,37 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     // A step from the left that leaves the finite numbers does not come back into them: the
     // arguments are finite, and infinity or NaN beside a finite number stays one or the other.
     Column::new(data, active)
+}
+
+/// What this gives over vectors: for each component by itself, a number beside them with each (LIB-33,
+/// LIB-34).
+fn per_component(
+    names: &Rc<Names>,
+    args: &[&Column],
+    active: Vec<bool>,
+    of_one: impl Fn(&[&Column], Vec<bool>) -> Column,
+) -> Column {
+    let mut finite = vec![true; active.len()];
+    let components = (0..names.parts.len()).map(|k| {
+        let args = args.iter().map(|arg| match arg.data.vector() {
+            Some(_) => Column {
+                data: arg.data.fields()[k].clone(),
+                ..(*arg).clone()
+            },
+            None => (*arg).clone(),
+        });
+        let args: Vec<Column> = args.collect();
+        let args: Vec<&Column> = args.iter().collect();
+        let component = of_one(&args, active.clone());
+        finite = zip(&finite, &component.finite, |a, b| a && b);
+        component.data
+    });
+    let components = components.collect();
+    Column {
+        data: Data::record(names, components, active.len()),
+        active,
+        finite,
+    }
 }
 
 pub(super) fn zip<T: Copy, R>(a: &[T], b: &[T], operation: impl Fn(T, T) -> R) -> Vec<R> {

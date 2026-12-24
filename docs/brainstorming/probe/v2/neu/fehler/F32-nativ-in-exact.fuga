@@ -6,7 +6,7 @@
 
 (defnative rausche [(x Float)] -> Float
   :crate "fugator-test" :symbol "rausche"
-  :pure true)
+  :pure)
 
 (defisland welt :tick 120 :replicate :exact
   :out [(wert Float :init 0.0)]
