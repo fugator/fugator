@@ -32,7 +32,7 @@ from together import MEMORY, NOTICED, SLOWER, TIME, Stop, Together
 HERE = pathlib.Path(__file__).resolve().parent
 ENGINE = HERE.parent
 VERSION = 'cargo-mutants 27.1.0'      # another version builds other faults: the number of them would say nothing
-PROBE = {'tested': 'CaughtMutant', 'untested': 'MissedMutant'}      # probe/src/lib.rs, by function
+PROBE = {'src/tested.rs': 'CaughtMutant', 'src/untested.rs': 'MissedMutant'}      # what is said of probe/
 COMPARISON = ('--features=conformance/answers', '--test=against_model')      # this test alone, without the others
 IN_CODE = re.compile(r'\bmutants\s*::')      # an attribute of cargo-mutants, such as mutants::skip
 LEAST = 60                            # seconds the tests of a stage may run in any case: --jobs faults run at once
@@ -55,7 +55,7 @@ def faults_in(folder, *args):
 
 
 def mutants(folder, out, chosen, everything, *args, **variables):
-    """What cargo-mutants says to each chosen fault: name -> (package, function, summary)."""
+    """What cargo-mutants says to each chosen fault: name -> (package, summary)."""
     # It leaves out what an earlier run noticed (--iterate), so everything not chosen stands there as noticed. Its own
     # --re does not do: it lets every fault through that deletes a field.
     (out / 'mutants.out').mkdir(parents=True, exist_ok=True)
@@ -72,30 +72,35 @@ def mutants(folder, out, chosen, everything, *args, **variables):
         if outcome['scenario'] == 'Baseline':
             continue
         fault = outcome['scenario']['Mutant']
-        function = (fault['function'] or {}).get('function_name', '')
         if outcome['summary'] not in known:
             raise Stop(f'cargo mutants says {outcome["summary"]} to {fault["name"]}')
-        found[fault['name']] = (fault['package'], function, outcome['summary'])
+        found[fault['name']] = (fault['package'], outcome['summary'])
     if set(found) != set(chosen):
         raise Stop(f'cargo mutants ran on {len(found)} faults, not on the {len(chosen)} chosen')
     return found
 
 
 def probe(out, jobs):
-    """At the crate probe/ the run must notice every fault in one function and none in the other, both ways."""
+    """In the crate probe/ the run must notice every fault in one file and none in the other, both ways, and say
+    which cannot be built."""
     crate = HERE / 'probe'
     every = faults_in(crate)
-    seen = collections.defaultdict(set)
-    for _, function, summary in mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20').values():
-        seen['alone', function].add(summary)
+    wrong = []
+
+    def look(way, fault, summary):
+        # `Pair` there has no default, so a function that gives one back cannot be built.
+        builds = fault['replacement'] != 'Default::default()'
+        if summary != (PROBE[fault['file']] if builds else 'Unviable'):
+            wrong.append(f'{way}: {fault["name"]}: {summary}')
+    alone = mutants(crate, out, every, every, '--baseline', 'skip', '--timeout', '20', '--jobs', str(jobs))
+    for name, (_, summary) in alone.items():
+        look('alone', every[name], summary)
     together = Together(crate, 'probe', dict(enumerate(every.values())), out, jobs)
     together.test()
     for n, fault in together.faults.items():
-        switched = n in together.found or n in together.left()
-        summary = together.found.get(n, 'MissedMutant') if switched else 'without a switch'
-        seen['together', fault['function']['function_name']].add(summary)
-    if seen != {(way, function): {summary} for way in ('alone', 'together') for function, summary in PROBE.items()}:
-        raise Stop(f'the faults in probe/ are not told apart: {dict(seen)}')
+        look('together', fault, together.summary(n))
+    if wrong or {fault['file'] for fault in every.values()} != set(PROBE):
+        raise Stop('\n'.join(['the faults in probe/ are not told apart:', *wrong]))
 
 
 def left_out():
@@ -162,11 +167,11 @@ class Unchanged:
 
 
 def missed(faults):
-    return sorted(name for name, (_, _, summary) in faults.items() if summary == 'MissedMutant')
+    return sorted(name for name, (_, summary) in faults.items() if summary == 'MissedMutant')
 
 
 def all_in_one(chosen, stages, out, jobs):
-    """What notices each fault that can stand behind a switch: name -> (package, function, summary)."""
+    """What is said of each fault that can stand behind a switch: name -> (package, summary)."""
     began = time.time()
 
     def tell(what):
@@ -184,10 +189,8 @@ def all_in_one(chosen, stages, out, jobs):
         else:
             together.test()
             tell('the tests')
-    summaries = dict.fromkeys(together.left(), 'MissedMutant') | dict.fromkeys(together.unbuilt, 'Unviable')
-    summaries |= together.found
-    return {together.faults[n]['name']: (together.faults[n]['package'], '', summary)
-            for n, summary in summaries.items()}
+    return {fault['name']: (fault['package'], together.summary(n))
+            for n, fault in together.faults.items() if n not in together.alone}
 
 
 def one_by_one(chosen, everything, stages, out, jobs):
@@ -211,7 +214,7 @@ def one_by_one(chosen, everything, stages, out, jobs):
                         *(f'--cargo-arg={test}' for test in tests), **settings, **answers)
         # Only the second stage builds everything, the program `fugator` too: a fault can turn out there as one that
         # cannot be built. What it could build, the third must build as well.
-        if stage is stages[-1] and any(summary == 'Unviable' for _, _, summary in found.values()):
+        if stage is stages[-1] and any(summary == 'Unviable' for _, summary in found.values()):
             raise Stop('a fault that could be built in the second stage cannot be built in the third')
         faults |= found
         chosen = missed(faults)
@@ -255,7 +258,7 @@ def run(args):
         after.append(time.time() - began - after[0])
     finally:
         shutil.rmtree(out, ignore_errors=True)
-    count = collections.Counter(summary for _, _, summary in faults.values())
+    count = collections.Counter(summary for _, summary in faults.values())
     if count['Unviable'] == len(faults):
         raise Stop(f'none of the {len(faults)} faults can be built')
     chosen = missed(faults)

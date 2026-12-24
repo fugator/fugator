@@ -59,6 +59,12 @@ class Together:
         """The faults behind a switch that nothing has noticed yet."""
         return [n for n in self.faults if n not in self.found and n not in self.unbuilt and n not in self.alone]
 
+    def summary(self, n):
+        """What cargo-mutants would say of the fault."""
+        if n in self.alone:
+            return 'without a switch'
+        return 'Unviable' if n in self.unbuilt else self.found.get(n, 'MissedMutant')
+
     # The copy.
 
     def write_all(self):
@@ -243,6 +249,7 @@ class Together:
                     return n, kind
             return n, None
         self.each(one, self.left())
+        self.reach()                  # had the machine given out, every fault would be noticed
 
     def each(self, one, numbers):
         with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:

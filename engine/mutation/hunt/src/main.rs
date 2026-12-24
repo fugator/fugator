@@ -3,7 +3,8 @@
 //! Every program of ANSWERS (`../../conformance/model.py`) runs once as the engine is, which also tells the faults
 //! it reaches, and once more with each of these that no program before has noticed. FAULTS holds the numbers to
 //! look for, one in a line. To SAID the hunt adds a line for each fault it finds: `noticed N`, or `time N` where
-//! the program takes much longer with it, and at the end `end`.
+//! the program takes much longer with it, and at the end `end`. Every so often it turns on a fault that is nowhere:
+//! if that changes anything, the hunt says nothing about any other and ends with 1.
 //!
 //! A fault can end this whole process, as with too much memory. Then NOW still holds the faults that were on, eight
 //! digits for each thread, and a hunt begun anew goes on at the line of `from`, the last one of its kind in SAID.
@@ -34,6 +35,8 @@ use tally::Tally;
 
 /// The lines that a thread takes at once.
 const BATCH: usize = 32;
+/// The number of no fault.
+const NOWHERE: u32 = 1 << 30;
 /// How long one program may take with a fault that never asks whether it is on.
 const HANG: Duration = Duration::from_secs(20);
 /// The steps a program may take with a fault: so many times those without it, and so many more.
@@ -206,17 +209,24 @@ impl Hunt {
             if batch.is_empty() {
                 return;
             }
-            for line in batch {
-                self.program(k, line.trim_end());
+            for (at, line) in batch.iter().enumerate() {
+                self.program(k, line.trim_end(), at == 0);
             }
         }
     }
 
-    fn program(&self, k: usize, line: &str) {
+    fn program(&self, k: usize, line: &str, check: bool) {
         fault::turn(fault::LOOK, 0);
         let without = self.compared(line);
         let (steps, reached) = fault::reached();
         let limit = steps * SLOWER + MORE;
+        if check {
+            fault::turn(NOWHERE, limit);
+            if self.compared(line) != without {
+                eprintln!("without a fault the comparison says something else the second time");
+                std::process::exit(1);
+            }
+        }
         for number in reached {
             let left = self.left.get(number as usize);
             if !left.is_some_and(|left| left.load(Relaxed)) {
