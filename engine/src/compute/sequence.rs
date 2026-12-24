@@ -643,8 +643,11 @@ impl<'t> Walk<'t, '_, '_> {
     ) -> Option<Event> {
         let place = (instance, node);
         if thread.ago.is_none() && matches!(self.cells.standing(place, lane), Standing::Over(_)) {
-            // What comes behind it begins with this tick (STEP-50).
-            self.put_down(place, lane);
+            // What comes behind it begins with this tick (STEP-50). The parts in it that a swap says to be over (STEP-55)
+            // count no longer either.
+            for (_, of) in (self.cells.steps).range_mut(place..(instance, self.scoped.ends[node])) {
+                of[lane] = Standing::Not;
+            }
             thread.ago = Some(0);
             return Some(Event::Past);
         }
@@ -723,7 +726,8 @@ impl<'t> Walk<'t, '_, '_> {
                 // Where it stands behind one, this one has its value: but not where a swap has brought it (STEP-35).
                 let names = self.scoped.sequences.names(*node);
                 let is_missing = |k: usize| {
-                    let mut names = names.iter().filter(|&&(_, of)| of == k);
+                    let from = names.partition_point(|&(_, of)| of < k);
+                    let mut names = names[from..].iter().take_while(|&&(_, of)| of == k);
                     let held = |leaf: usize| self.cells.values.get(&(instance, leaf));
                     names.any(|&(leaf, _)| !held(leaf).is_some_and(|cell| cell.active[lane]))
                 };

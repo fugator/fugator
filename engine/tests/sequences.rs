@@ -55,6 +55,7 @@ const WAITS: &[&str] = &[
     "(pause 0.05)",
     "(blinken 2)",
     "(reset-when (= n 2) (sequence (wait 0.04) (send n -> q)))",
+    "(|> (pause 0.05) (do (send n -> q)))",
 ];
 
 const ACTIONS: &[&str] = &[
@@ -64,6 +65,8 @@ const ACTIONS: &[&str] = &[
     "(do (send 1 -> p) (send n -> q))",
     "(let [y (+ n 7)] (send y -> p))",
     "(nothing)",
+    "(together (send 1 -> p) (send n -> p))",
+    "(|> n (+ (* 2 n)) (send -> p))",
 ];
 
 /// Sequences of some waiting steps with an action between them.
@@ -87,7 +90,10 @@ fn alike(one: &str, other: &str) {
 #[test]
 fn actions_happen_once() {
     // The engine has no value for an operator with state at two places, one of them in a branch (DEFOP-04).
-    let actions = ACTIONS.iter().filter(|of| !of.contains("(zaehle "));
+    // And parts of a `together` stand only in a sequence (STEP-03).
+    let actions = ACTIONS
+        .iter()
+        .filter(|of| !of.contains("(zaehle ") && !of.contains("(together "));
     for one in actions.clone() {
         for other in actions.clone() {
             let sequence = format!("(sequence {one} {other})");
@@ -234,7 +240,9 @@ fn a_swap_brings_steps_behind_the_others() {
         sent.filter(|effect| effect.target == "p" && format!("{:?}", effect.value) == value)
             .count()
     };
-    for steps in sequences() {
+    // The same text once more in the parts of a `together` that is over before the swap (STEP-55).
+    let again = vec!["(send 1 -> p)", "(together (send 1 -> p) (send 5 -> p))"];
+    for steps in sequences().into_iter().chain([again]) {
         let steps = steps.join(" ");
         let old = format!("(sequence {steps})");
         let new = format!("(sequence {steps} (send -1 -> p))");

@@ -31,9 +31,8 @@ enum Mark<'v> {
     Before(Sort<'v>, usize),
 }
 
-/// A bracket or a leaf before a step: the number of all before that, how deep it stands, how far behind the head of a
-/// stage of a `|>` its value stands, and what it is.
-type Before = (usize, usize, usize, Option<u32>, Option<&'static str>);
+/// A bracket or a leaf before a step in the text: the number of all before that, how deep it stands, and what it is.
+type Before = (usize, usize, Option<u32>, Option<&'static str>);
 
 /// A sequence of the old version and the one of the new version that takes it over.
 pub(super) struct Both<'c, 'v> {
@@ -95,21 +94,27 @@ fn marked<'v>(
 ) -> Vec<(usize, [Option<Mark<'v>>; 3])> {
     let tree: &'v Tree<'v> = version.side.tree;
     let code = &version.code.whole;
-    let wanted: HashSet<usize> = steps.iter().map(|&(node, _)| node).collect();
-    let (mut before, mut deep) = (HashMap::new(), HashMap::new());
-    let mut all = 0;
-    let within = sequence..version.side.scoped.ends[sequence];
-    for (node, &word) in within.clone().zip(&code[within]) {
-        if wanted.contains(&node) {
-            before.insert(node, all);
-        }
+    let ends = &version.side.scoped.ends;
+    // Each as deep as in the text: a chain stands around its stages, and what it writes into one stands beside that.
+    let (mut deep, mut stages) = (HashMap::new(), HashMap::new());
+    let mut nodes: Vec<usize> = (sequence..ends[sequence]).collect();
+    for &node in &nodes {
         let around = tree.parent(node).and_then(|of| deep.get(&of));
-        let depth = around.map_or(0, |of| of + 1);
-        deep.insert(node, depth);
-        let word = tree.leaf(node).map(|_| word);
-        let value = tree.value_of_a_stage(node).map_or(0, |value| value - node);
+        let beside = stages.get(&node).map(|stage| deep[stage]);
+        let depth: usize = beside.unwrap_or(around.map_or(0, |of| of + 1));
+        deep.insert(node, depth + usize::from(tree.is_a_chain(node)));
+        if let Some(value) = tree.value_of_a_stage(node) {
+            stages.insert(value, node);
+        }
+    }
+    nodes.sort_by_key(|&node| tree.nodes()[node].range().start);
+    let mut before = HashMap::new();
+    let mut all = 0;
+    for node in nodes {
+        before.insert(node, all);
+        let word = tree.leaf(node).map(|_| code[node]);
         let next = numbers.len() + 1;
-        let one = (all, depth, value, word, tree.bracket(node));
+        let one = (all, deep[&node], word, tree.bracket(node));
         all = *numbers.entry(one).or_insert(next);
     }
     let marks = |&(node, what): &(usize, What)| {
