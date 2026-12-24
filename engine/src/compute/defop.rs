@@ -41,7 +41,12 @@ impl<'t> Walk<'t, '_, '_> {
         };
         // Without an instance the checker has a finding or knows no type.
         let instances = &self.scoped.interfaces[interface].instances;
-        let methods = types.of.first().and_then(|of| instances.get(of));
+        let methods = types.of.first().and_then(|of| {
+            // For a value on the GPU that of its texel (GPU-79).
+            instances
+                .get(of)
+                .or_else(|| instances.get(of.off_the_gpu()))
+        });
         let method = methods.and_then(|methods| methods[number]);
         let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))

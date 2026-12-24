@@ -41,7 +41,7 @@ Mindestens 1 gilt auch für ein k unter null; ein `Int` als k nehmen die Typen n
 ```python
 @form('rel')
 def eval_rel(node, env, run):
-    return Size(scaled_size(run.size, evaluate(node.items[1], env, run)))
+    return Size(scaled_size(reference_size(node, run), evaluate(node.items[1], env, run)))
 
 
 def scaled_size(size, k):

@@ -61,7 +61,7 @@ Mit [[LET-11]] gilt das auch für die Köpfe der Umschreibungen, `try` und `fram
 Ohne den `defop` ist ein Name der Bibliothek für das Modell unbekannt (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
-(rising true)
+(no-such-op true)
 ```
 
 Ob die Bibliothek einen Namen hat, weiß der Prüfer erst, wenn es sie gibt.

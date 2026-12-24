@@ -430,7 +430,10 @@ fn a_size_that_is_no_number_differs_from_none() {
     for (one, other) in [("1.0", &*huge), (&huge, "1.0"), (&huge, &huge)] {
         let text = format!("(+ {} {})", raster(one), raster(other));
         let beside = answer(&text);
-        assert!(matches!(beside, Outcome::Stop { .. }), "{text}: {beside:?}");
+        // Where the engine compares the two sizes first, it stops for that.
+        let is_a_fault =
+            matches!(&beside, Outcome::Stop { reason, .. } if reason == "fault of the model");
+        assert!(is_a_fault || beside == alone, "{text}: {beside:?}");
     }
 }
 

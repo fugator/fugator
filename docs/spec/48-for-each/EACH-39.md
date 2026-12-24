@@ -74,9 +74,10 @@ Auf oberster Ebene, wo niemand Reinheit verlangt, ändert der Satz nichts:
 (for-each [x [1 2]] (entered?))
 ```
 
-Über Events ist ein Körper mit Zustand ein Fehler, also auch dieser: `E-ZUSTAND-01` ([[EACH-32]]). Das Modell hält vorher am Port an, denn `midi` ist ein Gerät und keine Island des Programms (Kasten `sources` in [[61-ports]]):
+Über Events ist ein Körper mit Zustand ein Fehler, also auch dieser: `E-ZUSTAND-01` ([[EACH-32]]):
 
-```fuga clean open=sources
+```fuga finding=E-ZUSTAND-01@3,W-ZUSTAND-02@3
+(OscIn midi :port 9000 :out [(noten (Events Int))])
 (let [noten (port midi noten)]
   (for-each [n noten] (entered?)))
 ```

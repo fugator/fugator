@@ -21,7 +21,7 @@ Im Modell geschieht ein Swap zwischen zwei Ticks von `main`, nach dem Tick, den 
 
 ## Was der Swap zuordnet
 
-Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `|>` als die Aufrufe, für die es steht, und jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein `|>` steht darin als der Aufruf seiner letzten Stufe, am Ort dieser Stufe; was am `|>` selbst liegt, wie das Bit eines Zweigs, der ein `|>` ist, findet `place`. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
+Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen sie lassen ([[REWRITE-02]]): jedes `every` als sein `every-when`, jeder Knoten an der Stelle, an der er geschrieben steht. Dazu gehört, was der Prüfer an ihr aufschreibt, und der Typ jedes Ausdrucks. Ein Paar ist ein Körper der alten Fassung A und der Körper der neuen Fassung B, den der Swap für ihn findet: zuerst der Körper jeder Island ([[SWAP-03]]), dann der Körper jeder Instanz eines Operators und jedes Elements ([[SWAP-04]] bis [[SWAP-07]]).
 
 `walk` geht durch einen Körper und gibt jedem Knoten einen `Spot`: die Zweige zu ihm, die Bindung, in deren Wert er steht, was um ihn steht, und seine Rolle, `'branch'` für einen Zweig, `'value'` für den ganzen Wert einer Bindung. Der Körper eines `for-each` ist ein eigener Körper. `stelle` setzt daraus die Stelle eines Namens zusammen: die Zweige, die äußerste Bindung, in deren Ausdruck die Form steht, die ihn bindet, und den Namen ([[SWAP-08]], [[SWAP-09]]). Ein `Body` hält die Knoten eines Körpers und zu jeder Stelle die Orte der Zellen, die so heißen; mehr als einer sind es, wo die Stelle sie nicht unterscheidet.
 
@@ -29,34 +29,27 @@ Eine Seite eines Swaps ist eine Fassung des Programms, so wie die Umschreibungen
 @dataclass
 class SwapSide:
     """One version of a swap: its program as the rewritings leave it (REWRITE-02), what the checker gathered from it, the
-    type of each expression, each node by its written place, and the place of each |> by that of its last stage."""
+    type of each expression and each node by its written place."""
     trees: list
     facts: object
     types: dict
     nodes: dict
-    pipes: dict
     fixed: set = field(default_factory=set)              # the places at which a literal is of structure (SWAP-24)
     unclear: set = field(default_factory=set)            # those at which one may be (box structure)
-
-    def place(self, node):
-        """Where this node stands in the program: a |> stands for the call of its last stage."""
-        return self.pipes.get(node.path, node.path)
 
 
 def side_of(trees):
     facts = gather(trees)
-    whole = {node.path: w for node, w in facts.notes.get('pipes', []) + [(w, w) for w in facts.notes.get('every-whens', [])]}
+    whole = {w.path: w for w in facts.notes.get('every-whens', [])}
     plain, nodes = [rewritten(t, whole) for t in trees], {}
     for t in plain:
         for n in inside(t):
             nodes.setdefault(n.path, n)                  # the beat of an every lies at the place of its n (44-every-when)
-    pipes = {last.path: node.path for node, last in facts.notes.get('pipes', [])}
-    nodes.update({p: nodes[last] for last, p in pipes.items() if last in nodes})
-    return structured(SwapSide(plain, facts, types_of(trees), nodes, pipes))
+    return structured(SwapSide(plain, facts, types_of(trees), nodes))
 
 
 def rewritten(node, whole):
-    """A tree with each |> as the calls and each every as the every-when it stands for, each node at its written place."""
+    """A tree with each every as the every-when it stands for, each node at its written place."""
     node = whole.get(node.path, node)
     if isinstance(node, Seq):
         return Seq(node.open, tuple(rewritten(n, whole) for n in node.items), node.line, node.path)
@@ -134,7 +127,6 @@ class Body:
         self.element = element and Spot(element)
         for s in self.spots + [self.element] * bool(element):
             self.at.setdefault(s.node.path, s)
-            self.at.setdefault(side.place(s.node), s)
         bound = [(s, b.name) for b in side.facts.bindings for s in [self.at.get(cell_place(b, side.facts))] if s]
         self.names = by_stelle([(s, n) for s, n in bound if head_of(s.node) != 'for-each'])
         self.cells = by_stelle([(s, n) for s, n in bound if (s is self.element or head_of(s.node) != 'for-each')
@@ -271,7 +263,7 @@ def follows(cell, top):
     before = before if last else before + (AT,)          # the body of an element lies behind it
     if there is p.new.element:
         return before[:-1], name
-    return before + (p.b.place(there.node) if of_branch(name) else there.node.path), name
+    return before + there.node.path, name
 
 
 OF_BRANCH = [ENTRY, ENTRIES]
@@ -286,6 +278,8 @@ def binder(s, name, p, old, new):
     """The spot of B that binds this name as this form or branch of A does, both by these names of the two bodies."""
     key = next(k for k, places in old.items() if s.node.path in places and k[2] == name)
     there = new.get(found(key, old, new), ())            # by its Stelle or its name (SWAP-08, SWAP-10)
+    if there and nested(old, key) != nested(new, found(key, old, new)):
+        open_question('NR-124', 'der Swap ändert, wie viele hold-when ineinander stehen')
     if len(old[key]) == len(there) == 1:
         return p.new.at[there[0]]
     if head_of(s.node) == 'let':
@@ -320,10 +314,20 @@ def partner(s, name, p):
     return there if there and (name != ':time' or name in xfade_parts(there.node)[1]) else None    # without :time it holds none
 
 
+def nested(names, key):
+    """The names of the hold-when in the same binding or in this one: each says how many others stand around it (REWRITE-03)."""
+    return {k[2] for k in names if k[1] in key[1:] and HELD in k[2]}
+
+
+CELL_TYPES = {}           # name of a cell that no program can bind -> function(node, side): the type of what it holds; later chapters add theirs
+
+
 def cell_type(cell, side):
     """The type of what a cell holds: that of the form where the cell has no name, for the weights behind :time that of
     what the xfade looks at, else that of the name; None for a bit."""
     place, name = site(cell), cell[1]
+    if name in CELL_TYPES:
+        return CELL_TYPES[name](side.nodes[place], side)
     if name == ':time':
         return side.types[side.nodes[place].items[1].path]
     if name is None or name == head_of(side.nodes.get(place)) == 'retain':
@@ -353,6 +357,8 @@ def bound_value(node, name):
 
 ![[NR-60]]
 
+![[NR-124]]
+
 ![[SWAP-09]]
 
 ![[SWAP-21]]
@@ -367,7 +373,7 @@ def bound_value(node, name):
 
 ## Pools mit anderer Kapazität
 
-Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
+Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung ihm gibt. `refitted` rechnet das aus ([[SWAP-28]]) und sagt, ob der Swap deshalb eine Bestätigung braucht: sonst immer, wenn er kleiner wird ([[SWAP-29]]), in einer exakten Island nur, wenn ein belegter Platz wegfällt ([[SWAP-30]]). Wird der Pool größer, beginnen die neuen Plätze mit dem Wert aus `:init`, wenn er eines hat ([[SWAP-32]]). Ein geändertes `:overflow` gilt sofort ([[SWAP-33]]). Der Wert eines `every-when`, dessen Körper nach dem Swap einmal läuft, wird neu gerechnet ([[EVERY-16]]); an ihm verliert der Swap nichts.
 
 ![[SWAP-28]]
 
@@ -377,13 +383,21 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[SWAP-31]]
 
+![[SWAP-32]]
+
+![[SWAP-33]]
+
 ![[NR-205]]
 
 ![[NR-206]]
 
+![[NR-207]]
+
 ## Verlust und Ablehnung
 
 ![[SWAP-12]]
+
+![[SWAP-34]]
 
 ![[SWAP-13]]
 
@@ -391,7 +405,7 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ## Der Swap
 
-`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
+`swap` beginnt die neue Fassung zur Zeit des nächsten Ticks von `main`, mit den Nachrichten und den `Stored` des Laufs, und legt in jede Island jede Zelle mit Zustand, die es zuordnet. Die oberste Ebene jeder Island, die es behält und die schon gerechnet hat, ist ein zugeordneter Kontext ([[ENTER-13]]); eine Island, die ein Neustart frisch beginnt, tritt in ihrem ersten Tick ein ([[STORE-21]]). Für jedes `every-when`, dessen Körper sich ändert und der rein ist, schreibt es auf, dass der Körper einmal läuft, in jeder Instanz und jedem Element; ebenso für eines, dessen Körper seit einem früheren Swap darauf wartet ([[EVERY-16]]). Eine Nachricht, die schon gesendet ist, hat den Typ ihres Ports; ändert der Swap diesen Typ oder die Definition eines Records oder Enums, den er nennt, sagt E17, was gilt, und das Modell hält an (Kasten `shapes`). Was dabei keinen Platz findet, ist ein Verlust ([[SWAP-12]]), außer dem Bit eines Zweigs, eines Elements oder einer Island, in deren Form weder Zustand noch ein `(entered?)` steht ([[SWAP-34]]). Mit einem Verlust ohne Bestätigung gibt es den alten Lauf zurück.
 
 ```python
 def body_of(trees, name):
@@ -425,22 +439,27 @@ def called(places, facts):
 def changed(here, there, a, b):
     """Does the swap change the code of the body of an every-when: itself, its literals or what it calls?"""
     def code(node, side):
-        return sorted(text_of(side.nodes[q]) for q in called([side.place(n) for n in every_when_parts(node)[1]], side.facts))
+        return sorted(text_of(side.nodes[q]) for q in called([n.path for n in every_when_parts(node)[1]], side.facts))
     return code(here, a) != code(there, b)
 
 
 def pure_body(node, side):
     """Has the body of the every-when neither state nor an effect?"""
     places = state_places(side.facts) + effect_places(side.facts)
-    return not any(found_in(node_at(side.facts, side.place(n)), places, side.facts) for n in every_when_parts(node)[1])
+    return not any(found_in(n, places, side.facts) for n in every_when_parts(node)[1])
 
 
 def port_types(trees):
-    """The type of each output of each island, as its head writes it, and of each output of main, as the typing gives
-    it (PORT-34)."""
-    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types_of(trees)).items()}
-    out.update({(name, item.items[0].text): text_of(item.items[1]) for name, head in island_heads(trees).items()
-                for item in (head.get(':out').items if head.get(':out') else ())})
+    """The type of each port that an island, main or show sends to, by its sender: each output of an island and each
+    input without :from, as its head writes it, and each output of main and each Control, as the typing gives it
+    (PORT-34, SRC-25); ? for a Control without a :default (NR-134)."""
+    types = types_of(trees)
+    out = {('main', name): text_of(e.type) for name, e in main_outputs(trees, types).items()}
+    for name, head in island_heads(trees).items():
+        out.update({(name, e.name.text): text_of(e.type) for e in entries(head, ':out')})
+        out.update({('show', (name, e.name.text)): text_of(e.type) for e in entries(head, ':in') if e.get(':from') is None})
+    defaults = {t.items[1].text: option(read_parts(t, 1)[1], ':default') for t in trees if head_of(t) == 'Control'}
+    out.update({('show', name): '?' if default is None else types[default.path] for name, default in defaults.items()})
     return out
 
 
@@ -456,6 +475,7 @@ def sent_typed(s, trees):
                                         f'der Port in der neuen Fassung einen anderen')
 
 
+SWAPPED = []              # functions(session before, session after) told of a swap that is done (86-devices)
 UNDONE = []               # functions({cell of A: the cell of B that takes it over, or None}, pair, the cells of A, the cells of B so
                           # far), told what the swap found: they take back what is lost with another cell and add what B needs beside it (chapter 91)
 
@@ -465,13 +485,14 @@ def swap(s, trees, confirm):
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
     new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
-    new.islands.letters, new.islands.arrivals, new.islands.starts, new.islands.saves = (
-        s.islands.letters, s.islands.arrivals, s.islands.starts, s.islands.saves)
+    gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
+    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost = False
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
-            lost = lost or bool(state)
+            lost = lost or any(is_loss(c, a, name) for c in state)
             continue
         on_gpu(state, a)
         top = Pair(a, b, body_of(a.trees, name), body_of(b.trees, name))
@@ -482,7 +503,7 @@ def swap(s, trees, confirm):
             undo(cells_of_b, top, state, new.cells[name])
         for cell, there in cells_of_b.items():
             if not there:
-                lost = True
+                lost = lost or is_loss(cell, a, name)
                 continue
             here, now, value = a.nodes.get(site(cell)), b.nodes.get(site(there)), state[cell]    # no nodes at the bit of the top level
             waits = cell[0] in s.islands.forced.get(name, ())                # its body has not run since an earlier swap
@@ -492,7 +513,11 @@ def swap(s, trees, confirm):
                 value, less = refitted(value, cell, there, top, name in heads and is_exact(heads[name]))
                 lost = lost or less
             new.cells[name][there] = value
-    return s if lost and not confirm else new
+    if lost and not confirm:
+        return s
+    for told in SWAPPED:
+        told(s, new)
+    return new
 
 
 SWAPS.append(swap)
@@ -526,6 +551,32 @@ Ebenso, wo der Typ des Ports die geänderte Definition nur mittelbar nennt, hier
 (defisland a :tick 60 :out [(ps (List Punkt) :init [])]
   (send [(Punkt :farbe (Blau))] -> ps))
 (count (port a ps))
+```
+
+Ein Control hat den Typ seines `:default` ([[SRC-25]]). Ändert ihn der Swap, läse `main` im Tick danach noch die 1 der alten Fassung, wo der Prüfer einen `Float` kennt. Ebenso, wo der `:default` in der neuen Fassung fehlt und ihr Control keinen bekannten Typ hat ([[NR-134]]). Ein anderer Wert desselben Typs ist erlaubt:
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 0.5)
+[(control c) 1]
+```
+
+```fuga clean open=shapes ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c)
+[(control c :init 0.5) 0.5]
+```
+
+```fuga clean value=1,1,1,1,2,2 ticks=6
+(Control c :default 1)
+(control c)
+;; === swap 3
+(Control c :default 2)
+(control c)
 ```
 
 Eine Definition, die kein Port nennt, darf der Swap ändern:
@@ -625,7 +676,7 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 > Welche Literale Struktur sind, wo der Weg zu einer Kapazität, einer Obergrenze, einer Größe, einer Schrittzahl oder einem `:key` weiter führt, als das Modell ihn verfolgt ([[SWAP-24]]), und ob es `:octaves` von `fbm` und die Zahl von `take`, `take-last` und `drop-last` sind ([[SWAP-25]]). Das Modell hält an, wo die Zuordnung eines Swaps davon abhängt.
 
 > [!missing] shapes
-> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität eines Pools ändern kann und nicht zu sehen ist, wie: wo der Pool aus mehreren `pool` mit verschiedenen Kapazitäten kommen kann, wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]).
+> Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
 
 > [!missing] probation
-> Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]).
+> Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]). Was ein bestätigter Swap verworfen hat, bringt kein späterer zurück, auch keiner zu einem früheren Text: weder eine Zelle noch den Platz eines Pools ([[SWAP-32]]).

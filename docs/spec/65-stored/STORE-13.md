@@ -44,6 +44,20 @@ Ebenso, wo als erstes Argument von `Save` ein Ausdruck steht, auch einer, der de
 (let [v 1] (Save (if true n n) v) v)
 ```
 
+Wo ein Modul, das nicht im Programm steht, den Namen bringen kann, meldet der Prüfer nur das `use` ([[MOD-52]]); was kein Name ist, bringt es nicht:
+
+```fuga finding=E-MODUL-01@1
+(use fehlt)
+(stored m)
+```
+
+```fuga finding=E-MODUL-01@1,E-SPEICHER-02@3
+(use fehlt)
+(let [a 1]
+  (Save 3 1)
+  a)
+```
+
 ## Modell
 
 ```python
@@ -51,6 +65,7 @@ Ebenso, wo als erstes Argument von `Save` ein Ausdruck steht, auch einer, der de
 def stored_named(facts):
     names = facts.notes.get('stored-names', [])
     for node in facts.notes.get('stored-reads', []) + facts.notes.get('saves', []):
-        if text_of(node.items[1]) not in names:
+        name = node.items[1]
+        if text_of(name) not in names and not (is_name(name) and from_outside(node, name.text, facts)):     # else the module may bring it (MOD-52)
             yield Finding('E-SPEICHER-02', node.line, f'{text_of(node)} nennt kein Stored')
 ```

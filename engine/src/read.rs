@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashSet;
+use std::ops::Range;
 
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
@@ -84,7 +85,7 @@ pub struct Node<'a> {
     unseen: Option<Unseen>,
     /// It is what a chain writes, as a whole.
     whole: bool,
-    /// It is a call of an own sign: this form on the top level (SIGN-05).
+    /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
     /// What it is.
     pub item: Item<'a>,
@@ -96,12 +97,18 @@ impl<'a> Node<'a> {
         self.written
     }
 
+    /// Where the node stands in the text, in bytes. What lies between two nodes, such as a comment,
+    /// belongs to neither.
+    pub fn range(&self) -> Range<usize> {
+        self.from..self.from + self.written.len()
+    }
+
     /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
     pub(crate) fn chain(&self) -> Option<u32> {
         self.chain
     }
 
-    /// The own sign that this is a call of, by its number on the top level.
+    /// The own sign that this is a call of: its node on the top level.
     pub(crate) fn sign(&self) -> Option<usize> {
         self.sign
     }
@@ -164,6 +171,20 @@ impl<'a> Tree<'a> {
     /// The node that this one stands in; none for one on the top level.
     pub(crate) fn around(&self, node: usize) -> Option<usize> {
         self.nodes[node].parent
+    }
+
+    /// The number of a node among those in its bracket, or among those on the top level.
+    pub(crate) fn number(&self, node: usize) -> usize {
+        self.nodes[node].number
+    }
+
+    /// The node at a place, if there is one.
+    pub(crate) fn at(&self, place: &[usize]) -> Option<usize> {
+        let (&top, way) = place.split_first()?;
+        let top = self.tops.get(top).copied()?;
+        way.iter().try_fold(top, |node, &number| {
+            self.children(node).get(number).copied()
+        })
     }
 
     /// The counter of the size of the tree: how many leaves and brackets it has (ADR-0053
@@ -400,6 +421,8 @@ impl<'a> Tree<'a> {
         let with: HashSet<usize> = calls.keys().map(|&(node, _)| node).collect();
         let mut out = Tree::default();
         let mut open = Vec::new();
+        // The number on the top level of the sign that a new node is a call of.
+        let mut signs = Vec::new();
         // The nodes still to write, the next on top, or this step of a call; none closes the bracket that is
         // open.
         let tops = self.tops.iter().chain(&self.values).rev();
@@ -435,9 +458,11 @@ impl<'a> Tree<'a> {
             out.nodes[new] = Node {
                 chain: old.chain,
                 whole: old.whole,
-                sign: step.map_or(old.sign, |step| calls.get(&(id, step)).copied()),
                 ..out.nodes[new].clone()
             };
+            let known = old.sign.and_then(|top| self.tops.binary_search(&top).ok());
+            let sign = step.map_or(known, |step| calls.get(&(id, step)).copied());
+            signs.extend(sign.map(|sign| (new, sign)));
             // A step that stands for itself has no text of its own.
             if step.is_none() {
                 out.nodes[new].written = old.written;
@@ -446,8 +471,33 @@ impl<'a> Tree<'a> {
             todo.push(None);
             todo.extend(parts.into_iter().rev().map(Some));
         }
+        for (node, sign) in signs {
+            out.nodes[node].sign = Some(out.tops[sign]);
+        }
         out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
+    }
+
+    /// The program of these forms on the top level alone.
+    pub(crate) fn only(&self, kept: &HashSet<usize>) -> Tree<'a> {
+        let mut out = self.clone();
+        // What stands in the others is still counted, but as nothing that a program could mean.
+        let mut is_kept = false;
+        for (k, node) in out.nodes.iter_mut().enumerate() {
+            if node.parent.is_none() {
+                is_kept = kept.contains(&k);
+            }
+            if !is_kept {
+                node.item = Item::Seq {
+                    bracket: Bracket::Square,
+                    children: Vec::new(),
+                };
+                (node.chain, node.unseen, node.whole, node.sign) = (None, None, false, None);
+            }
+        }
+        out.tops.retain(|top| kept.contains(top));
+        out.values.clear();
+        out
     }
 
     /// What stands in a round bracket that is a part of a form, as a parameter or a branch. A chain is none:
@@ -742,12 +792,17 @@ impl Cursor<'_> {
     /// Goes over a leaf that is no string: up to white space, a bracket, a quote or a comment.
     fn atom(&mut self) {
         while let Some(c) = self.peek() {
-            if is_space(c) || matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';') {
+            if !is_in_an_atom(c) {
                 break;
             }
             self.step(c);
         }
     }
+}
+
+/// Whether a leaf that is no string goes on over this character.
+pub(crate) fn is_in_an_atom(c: char) -> bool {
+    !is_space(c) && !matches!(c, '(' | ')' | '[' | ']' | '{' | '}' | '"' | ';')
 }
 
 /// Whether two texts have the same leaves, or neither can be read.

@@ -291,22 +291,20 @@ impl<'t> Walk<'t, '_, '_> {
             each.lanes = Some((0..elements).collect());
             return self.with_the_device(at, each);
         }
-        let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
-        let elements: Vec<Element> = each
-            .around
-            .iter()
-            .zip(&keys)
-            .map(|(&around, key)| {
-                let next = ranks.entry((around, key)).or_default();
-                let rank = *next;
+        // Only a key that the program gives can be there twice.
+        let is_given = self.each(id).key.is_some();
+        let mut ranks: HashMap<(usize, ElementKey), usize> = HashMap::new();
+        let elements = each.around.iter().zip(keys).map(|(&around, key)| {
+            let rank = if is_given {
+                let next = ranks.entry((around, key.clone())).or_default();
                 *next += 1;
-                Element {
-                    around,
-                    key: key.clone(),
-                    rank,
-                }
-            })
-            .collect();
+                *next - 1
+            } else {
+                0
+            };
+            Element { around, key, rank }
+        });
+        let elements: Vec<Element> = elements.collect();
         let inner = self.cells.instance(at);
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
