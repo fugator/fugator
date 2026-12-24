@@ -321,14 +321,13 @@ class Typing:
 
     def having(self, want, got, node):
         """The open types in these two, each with the expression that has it, and whether it is the whole type of that
-        expression: of a fn written out what is open in its result alone is had by the last expression of its body (TYPE-37)."""
+        expression: of a fn written out what is open in its result is had by the last expression of its body (TYPE-37)."""
         want, got = resolved(want), resolved(got)
         whole = [v for v in (want, got, *(resolved(x.texel) for x in (want, got) if isinstance(x, Var))) if isinstance(v, Var)]
         found = {v: (node, v in whole) for typ in (want, got) for v in open_vars(typ)}
         fn = self.blamed(node)[0]
         if is_fn(fn, self) and is_function(want) and is_function(got):
-            taken = {v for typ in (want, got) for param in typ.args[:-1] for v in open_vars(param)}
-            found.update({v: had for v, had in self.having(want.args[-1], got.args[-1], fn.items[-1]).items() if had[1] or v not in taken})
+            found.update(self.having(want.args[-1], got.args[-1], fn.items[-1]))
         return found
 
     def misplaced(self, want, got, node, text, code, whole=True):
@@ -977,9 +976,9 @@ def settle(t):
     for check in t.at_end:
         check()
         waiting(t)
-    whatever_there(t)
     under = beside([t.own.get(b, ANY) for b in t.facts.notes.get('under-unknown', []) + t.unseen] + t.holes, t)
     alone = [t.types[node.path] for node in t.unplaced if node.path in t.types]
+    whatever_there(under + alone, t)
     open_there = {v for typ in under for v in open_vars(typ)}
     beside_hole = {node.path: whole(own, t) for node, own, cell, written in t.cells if open_there & {*open_vars(own)} and whole(own, t) != ANY}
     either_number(under + alone, t)
@@ -1065,15 +1064,20 @@ def either_number(types, t):
         t.found.update({at: f for at, (f, _) in wrong[0].items() if at in wrong[1]})
 
 
-def whatever_there(t):
+def whatever_there(given_up, t):
     """What is wrong with a hole of every shape is wrong whatever stands there (TYPE-35): the findings all shapes have in
-    common that fit where the hole and what depends on it stand, else those of the shape with the fewest."""
+    common that fit where the hole and what depends on it stand, else those of the shape with the fewest. What is found
+    once nothing fixes these types any more comes by itself."""
+    start = len(t.trail)
+    t.give_up(*given_up)
+    later = findings_now(t)
+    undo(t.trail, start)
     for v, path in [(v, path) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) for v in open_vars(typ)]:
-        found, start = [], len(t.trail)
+        found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
         for shape in shapes(v.line, path, t):
             if unify(v, shape, t.trail):
-                found.append({at: f for at, f in findings_now(t).items() if shape != NEW or at[0] not in BROUGHT})
+                found.append({at: f for at, f in findings_now(t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
             undo(t.trail, start)
         if all(found):
             fitting = [f for f in found if not around & {(code[:5], place) for (code, _), (_, place) in f.items()}] or found
@@ -1082,7 +1086,7 @@ def whatever_there(t):
 
 
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field
-BROUGHT = ('E-TYP-12', 'E-ZEICHNEN-01', 'E-ANIMATION-01')     # what its definition can heal: an instance, the field pos, the field t
+BROUGHT = ('E-ZEICHNEN-01', 'E-ANIMATION-01')     # what its definition can heal: the field pos, the field t
 OWN_TYPES = []            # functions(typing) -> the names of the types the program defines (chapter 56)
 UNWRITTEN = []            # types of the library no program writes as such (chapters 67, 77)
 

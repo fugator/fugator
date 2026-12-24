@@ -90,12 +90,12 @@ def not_given(node, scope, owner, facts):
 
 def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
-    interface or this type, and no other (FIND-15)?"""
+    interface or this type, and no other (FIND-15)? A type the program does not name yet may bring every one (TYPE-35)."""
     for node in facts.notes.get('not-given', []):
         named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
         if named and named <= {interface, show_type(typ)}:
             return True
-    return False
+    return typ == NEW
 
 
 def parameter_named(p):
@@ -547,7 +547,7 @@ def where_holds(interface, typ, node, t):
             lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif shape(whole) == 'GpuValue' and has_instance(whole.args[0]):
+            elif shape(whole) == 'GpuValue' and has_instance(resolved(whole.args[0])):
                 t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
             elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')

@@ -398,6 +398,11 @@ Ebenso im Texel eines Rasters ([[RASTER-08]]), in `with`, als Schlüssel einer A
   (pair a.farbe (mix a a 0.5)))
 ```
 
+```fuga clean open=holes
+(let [a _]
+  (pair (with a :n 1) (hash a)))
+```
+
 Eine Zahl ist auch ein neuer Record nicht:
 
 ```fuga finding=E-TYP-11@2 open=holes
@@ -405,12 +410,20 @@ Eine Zahl ist auch ein neuer Record nicht:
   (pair a.farbe (mod a 2)))
 ```
 
+Eine Liste hat keine Instanz von `Lerp`, was auch immer in ihr liegt. Auch hier steht nur ein Befund, denn mit `[(vec2 1.0 2.0)]` für `a` wäre die Kurve richtig:
+
+```fuga finding=E-TYP-12@3 open=holes
+(let [a _]
+  (pair (curve a)
+        (lerp a a 0.5)))
+```
+
 Eine Funktion vergleicht nichts ([[FN-27]]). Hier steht nur dieser eine Befund, denn mit einem `fn` für `g` käme kein zweiter dazu:
 
 ```fuga finding=E-FUNKTION-04@3 open=holes
 (let [g _
       f (fn [a b c d] (+ a (+ b (+ c d))))]
-  (= f g))
+  (not= f g))
 ```
 
 Welchen Typ das Feld hat, ist dann offen, aber es ist einer:
