@@ -250,7 +250,7 @@ def computing_for(places, facts):
 def by_itself(nodes, facts):
     """These declarations beside the definitions alone, each part of them all on a line of its own: what else is wrong in
     the program or stops the checker there does not matter, not even in the same line (FIND-02)."""
-    lines, given = itertools.count(), [t for t in facts.top if is_call(t) and t.items[0].text in DEFINITIONS]
+    lines, given = itertools.count(), [t for t in facts.top if is_definition(t, facts.top)]
     trees = tuple(placed(on_own_lines(t, lines), (k,)) for k, t in enumerate(given + nodes))
     return trees[len(given):], gather(trees)
 
