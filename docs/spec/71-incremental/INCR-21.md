@@ -51,6 +51,20 @@ L S S S  [1 2]
 L S S S  (tief 2)
 ```
 
+Ebenso eine Instanz von `Lerp`, die über `mix` wieder bei sich ankommt ([[IFACE-28]]), auch wenn ein `defop` dazwischen liegt:
+
+```pycon
+>>> report('''(defrecord S (n Int))
+... (instance Lerp S (lerp [a b w] (if (< a.n 1) b (mix (S :n (- a.n 1)) b w))))
+... (let [s (mix (S :n 3) (S :n 7) 0.5)] s.n)''')
+L S S S  (mix (S :n 3) (S :n 7) 0.5)
+>>> report('''(defrecord S (n Int))
+... (instance Lerp S (lerp [a b w] (if (< a.n 1) b (weiter a b w))))
+... (defop weiter [(a S) (b S) (w Float)] -> S (mix (S :n (- a.n 1)) b w))
+... (let [s (mix (S :n 3) (S :n 7) 0.5)] s.n)''')
+L S S S  (mix (S :n 3) (S :n 7) 0.5)
+```
+
 Deshalb bleibt auch nichts je Element eines `for-each` in ihrem Körper stehen, wo nur ein `fold` sie laufen lässt ([[COLL-56]]):
 
 ```fuga finding=W-HINWEIS-01@2 value=4
