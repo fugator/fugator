@@ -44,16 +44,28 @@ Auch über einen Swap, der einer Island einen anderen Takt gibt, zählt die Folg
 (port logik n)
 ```
 
-Was der Leser zuletzt gelesen hat, bleibt das Letzte, auch wenn er mit dem Swap seinen Takt wechselt; `hoert` gibt weiter, was es liest:
+`:all` liest sie in derselben Folge, zuerst die 3 des alten Blocks und die 5 der neuen Fassung, beide bei 16,7 ms gesendet, dann die 4:
 
-```fuga clean value=0,1,2,3,3,4,5
+```fuga clean value=0,12,354,6,7
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(fold 0 (port logik n :read :all) (fn [a b] (+ (* 10 a) b)))
+;; === swap 1
 (defisland logik :tick 60 :out [(n Int :init 0)]
+  (let [t (+ (prev t 0) 1)] (send t -> n)))
+(fold 0 (port logik n :read :all) (fn [a b] (+ (* 10 a) b)))
+```
+
+Was der Leser zuletzt gelesen hat, bleibt das Letzte, auch wenn er mit dem Swap seinen Takt wechselt. `hoert` gibt weiter, was es liest; sein erster Tick nach dem Swap (33,3 ms) liest noch einmal die 4:
+
+```fuga clean value=0,2,4,4,6,8
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
   (let [t (+ (prev t 0) 1)] (send t -> n)))
 (defisland hoert :tick 1000 :in [(n Int :from logik)] :out [(m Int :init 0)]
   (send n -> m))
 (port hoert m)
-;; === swap 3
-(defisland logik :tick 60 :out [(n Int :init 0)]
+;; === swap 2
+(defisland logik :tick 120 :block 4 :out [(n Int :init 0)]
   (let [t (+ (prev t 0) 1)] (send t -> n)))
 (defisland hoert :tick 60 :in [(n Int :from logik)] :out [(m Int :init 0)]
   (send n -> m))
@@ -95,6 +107,18 @@ def arrived(turn, sender, port, offset):
             past = past or l
         if k <= turn.k:
             yield k, l
+```
+
+Auch nach 100 Ticks sieht ein Tick nur die letzten Nachrichten an, hier die von diesem und dem vorigen Tick gelesene:
+
+```pycon
+>>> islands = islands_of(read('(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n)) (port a n)'))
+>>> cells, done = {'main': {}, 'a': {}}, {'main': 0, 'a': 0}
+>>> while done['main'] < 100:
+...     _ = next_instant(islands, cells, done)
+>>> main = turn_of(islands, 'main', 100, None)
+>>> [k for k, l in arrived(main, 'a', 'n', at_once)]
+[100, 99]
 ```
 
 `(port q n)` liest den Ausgang `n` der Island `q`: einen Event-Port und mit `:read :all` als Events seiner Art ([[PORT-05]], [[PORT-17]]), sonst mit `:latest`. Events an eine Island im Sample-Takt gehen um ihren Offset später ([[ISLAND-33]]). `(port show c)` liest das Control `c` wie `(control c)` ([[PORT-26]]); einen Trigger und ein Gerät liest `port` wie den Ausgang einer Island ([[72-sources]]).
