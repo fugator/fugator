@@ -291,6 +291,8 @@ def aggregate_type(result, collection, node, t):
 
     def check():
         whole = seen(collection, t)
+        if whole == ANY:
+            return t.becomes(ANY, out, node)              # nothing says whether it is a value here or one on the GPU
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
         t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
     t.soon(check, lambda: shape(collection) is not None)

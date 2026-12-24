@@ -1054,10 +1054,11 @@ def either_number(types, t):
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
     start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    signs = dict(t.facts.notes.get('own-calls', {}))      # which own sign a call means (84-own-signs)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
-    t.places = places
+    t.places, t.facts.notes['own-calls'] = places, signs
     undo(t.trail, start)
     del t.facts.undetermined[stops:]
     return wrong
@@ -1659,7 +1660,11 @@ def type_for_each(node, t):
         return (gives or not isinstance(whole, Var) or whole.number) and collection_kind_of(kinds[0], t) is not None
 
     def check():
-        whole, first = seen(inner, t), collection_kind_of(kinds[0], t)
+        whole, first, wanted = seen(inner, t), collection_kind_of(kinds[0], t), seen(result, t)
+        if wanted == UNIT_TYPE and (whole == ANY or whole in left_to_holes(node.path, t)):     # an expression there may be one (TYPE-35)
+            whole = UNIT_TYPE
+        if first == ANY.name and getattr(wanted, 'name', '') in ('Pool', 'Events'):
+            first = wanted.name
         on_gpu = first == 'Pool' and whole != UNIT_TYPE and pool_on_gpu(pairs[0][1], t)
         unify(element, texel_view(whole, t) if on_gpu else whole, t.trail)    # the body is a GPU body: a value on the GPU is its texel (GPU-79)
         if whole == UNIT_TYPE:

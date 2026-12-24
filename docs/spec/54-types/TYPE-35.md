@@ -160,6 +160,96 @@ Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):
 (+ (control c) 1)
 ```
 
+Ob etwas auf der GPU liegt, ob es Events sind oder ein Pool, und ob ein Körper nur wirkt, sagt oft erst das Loch. Was drum herum steht, passt dann, wenn es mit einem Ausdruck dort passte:
+
+```fuga clean open=holes
+(readback (count _) 0)
+```
+
+```fuga clean open=holes
+(defop f [(es (Events Int))] -> (Events Int)
+  (for-each [e _] (+ e 1)))
+1
+```
+
+```fuga clean open=holes
+(defop f [(ps (Pool Int))] -> (Pool Int)
+  (for-each [p _] (+ p 1)))
+1
+```
+
+```fuga finding=E-TYP-06@2 open=holes
+(defop f [(xs (List Int))] -> Int
+  (for-each [x _] (+ x 1)))
+1
+```
+
+```fuga clean open=holes
+(let [xs [1 2]]
+  (for-each [x xs] _)
+  xs)
+```
+
+```fuga clean open=holes
+(AudioOut boxen)
+(output boxen _)
+```
+
+```fuga finding=E-TYP-09@4 open=holes
+(AudioOut boxen)
+(let [a _]
+  (output boxen a)
+  (output boxen 0.5))
+```
+
+Eine Instanz gibt es, wenn eine zu dem passt, was um das Loch herum steht ([[IFACE-11]]):
+
+```fuga clean open=holes
+(definterface Zaehlen [t] (zaehlen [(a t)] -> Int))
+(instance Zaehlen (List Int) (zaehlen [a] 2))
+(zaehlen [_])
+```
+
+```fuga finding=E-TYP-12@3 open=holes
+(definterface Zaehlen [t] (zaehlen [(a t)] -> Int))
+(instance Zaehlen (List Int) (zaehlen [a] 2))
+(zaehlen [[_]])
+```
+
+```fuga finding=E-TYP-12@4 open=holes
+(definterface Zaehlen [t] (zaehlen [(a t)] -> Int))
+(definterface Andere [t] (andere [(a t)] -> Int))
+(instance Zaehlen (List Int) (zaehlen [a] 2))
+(andere [_])
+```
+
+Welches eigene Rechenzeichen gilt ([[SIGN-05]]), hängt hier nicht am Loch: Neben `Int` und `Float` ist die 2 ein `Int` ([[NUM-08]]), und `b` ist ein `B`:
+
+```fuga clean open=holes
+(defrecord B (n Int))
+(defop * [(k Int) (b B)] -> B b)
+(defop * [(k Float) (b B)] -> Float 1.0)
+(let [b (* 2 (B :n 2))]
+  (+ _ b.n))
+```
+
+Im Loch kann ein Name stehen, den nichts sonst braucht. Dann legt vielleicht erst der Ausdruck dort seinen Typ fest, auch in einer Form, in die der Prüfer nicht hineinsieht ([[FIND-02]], [[FIND-10]]):
+
+```fuga clean open=library
+(let [xs []]
+  (punkte _))
+```
+
+```fuga finding=E-TYP-01@1 open=library
+(let [xs []]
+  (punkte 1))
+```
+
+```fuga clean open=values
+(let [xs []]
+  (_ 1))
+```
+
 Ein `prev` liest die Zelle seiner Bindung; ist sein Startwert ein Loch, ist es also immer noch, was `y` ist:
 
 ```fuga finding=E-TYP-09@3 open=holes

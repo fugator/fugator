@@ -81,8 +81,11 @@ def apart(node, parts, scope, owner, facts):
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
-    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    leaves = [n for n in atoms(node) if unchecked(n, facts)]
+    under = [resolve(n, scope, None).binding for n in leaves if is_name(n) or begins_with_name(n)]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+    if any(is_blank(n) for n in leaves):
+        under_a_hole(scope, facts)
 
 
 def unchecked(node, facts, itself=True):
@@ -189,7 +192,7 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
-        facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))    # an expression there may fix the type of each of them (TYPE-35)
+        under_a_hole(scope, facts)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
@@ -239,6 +242,11 @@ def resolve(atom, scope, owner, in_prev=False):
         if found is not None:
             return Use(name, atom.line, found[0], found[1], in_prev, owner, atom.path)
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
+
+
+def under_a_hole(scope, facts):
+    """An expression in a hole here may fix the type of every name it can use (TYPE-35)."""
+    facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))
 
 
 def in_sight(scope):

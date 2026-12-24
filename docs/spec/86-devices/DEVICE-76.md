@@ -75,8 +75,8 @@ Was der Kopf sagt, zählt, nicht wie groß der Block ist:
 def for_the_boxes(sink, value, got, t):
     """A sample as a Float, or an Audio; which of them fits the island that gives it, the rule says."""
     def check():
-        if seen(got, t) == AUDIO:
-            t.facts.note('audio-given', value.path)
+        if seen(got, t) in (AUDIO, ANY):
+            t.facts.note('audio-given' if seen(got, t) == AUDIO else 'either-given', value.path)
         else:
             t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')
     t.known(got, check)
@@ -107,7 +107,7 @@ AFTER.append(sound_stops)
 
 @rule('DEVICE-76')
 def sound_from_elsewhere(facts):                         # where an Audio is given, the typer has noted (for_the_boxes)
-    wrong = {(node.line, target) for name, node, target in sound_given(facts) if (sample_clocked(name, facts) is None) != any(lies_in(p, node.path) for p in facts.notes.get('audio-given', []))}
+    wrong = {(node.line, target) for name, node, target in sound_given(facts) if not any(lies_in(p, node.path) for p in facts.notes.get('either-given', [])) and (sample_clocked(name, facts) is None) != any(lies_in(p, node.path) for p in facts.notes.get('audio-given', []))}
     for line, target in sorted(wrong):
         yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')
 ```

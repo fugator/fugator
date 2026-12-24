@@ -394,8 +394,9 @@ def declare_instances(t):
 
 
 def says_all(typ):
-    """Is every part of this written type a type? Of one that is not so, nothing says that it is the same as another
+    """Is every part of this type a type? Of one that is not so, nothing says that it is the same as another
     (IFACE-40)."""
+    typ = resolved(typ)
     return typ != ANY and all(says_all(a) for a in typ.args)
 
 
@@ -558,6 +559,8 @@ def where_holds(interface, typ, node, t):
         if whole == ANY or may_give(interface, whole, t.facts):
             return True
         written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # reported at itself (IFACE-38)
+        for form, typ in t.facts.notes.get('instances-typed', []) if not says_all(whole) else ():
+            written = written or instance_parts(form)[0].text == interface and fits(typ, whole, t.trail)     # with a hole in it, it may be this one
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 
