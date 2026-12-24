@@ -2,7 +2,7 @@
 //! of a register, whatever it says of a single one, so that the compiler makes several at once.
 
 use super::plan::{Plan, Register};
-use super::{Block, Here, Lanes, N, middle};
+use super::{Block, Here, Lanes, middle};
 use crate::arithmetic;
 use crate::exact;
 use crate::half::half;
@@ -13,22 +13,25 @@ use crate::noise::noise;
 use crate::op::Op;
 use crate::reading::{self, Edge};
 
+/// How many arguments an operator of a kernel has at most: `clamp` has three.
+const MOST_ARGS: usize = 3;
+
 #[derive(Clone)]
-pub(super) struct Registers {
-    pub(super) ints: Vec<Lanes<i32>>,
-    pub(super) floats: Vec<Lanes<f32>>,
-    pub(super) bools: Vec<Lanes<bool>>,
+pub(super) struct Registers<const N: usize> {
+    pub(super) ints: Vec<Lanes<i32, N>>,
+    pub(super) floats: Vec<Lanes<f32, N>>,
+    pub(super) bools: Vec<Lanes<bool, N>>,
 }
 
 /// The values of a register beside the others.
-pub(super) enum Taken {
-    Int(Lanes<i32>),
-    Float(Lanes<f32>),
-    Bool(Lanes<bool>),
+pub(super) enum Taken<const N: usize> {
+    Int(Lanes<i32, N>),
+    Float(Lanes<f32, N>),
+    Bool(Lanes<bool, N>),
 }
 
-impl Registers {
-    pub(super) fn of(plan: &Plan<'_>) -> Registers {
+impl<const N: usize> Registers<N> {
+    pub(super) fn of(plan: &Plan<'_>) -> Registers<N> {
         let [ints, floats, bools] = plan.counts;
         Registers {
             ints: vec![[0; N]; ints],
@@ -37,7 +40,7 @@ impl Registers {
         }
     }
 
-    pub(super) fn take(&self, of: Register) -> Taken {
+    pub(super) fn take(&self, of: Register) -> Taken<N> {
         match of.kind {
             Kind::Int => Taken::Int(self.ints[of.number]),
             Kind::Float => Taken::Float(self.floats[of.number]),
@@ -46,8 +49,12 @@ impl Registers {
     }
 
     /// Puts these values there, in the lanes that are `on`.
-    pub(super) fn put(&mut self, to: Register, values: &Taken, on: &Lanes<bool>) {
-        fn put<T: Copy>(to: &mut Lanes<T>, values: &Lanes<T>, on: &Lanes<bool>) {
+    pub(super) fn put(&mut self, to: Register, values: &Taken<N>, on: &Lanes<bool, N>) {
+        fn put<T: Copy, const N: usize>(
+            to: &mut Lanes<T, N>,
+            values: &Lanes<T, N>,
+            on: &Lanes<bool, N>,
+        ) {
             for ((to, &value), &on) in to.iter_mut().zip(values).zip(on) {
                 *to = if on { value } else { *to };
             }
@@ -60,13 +67,13 @@ impl Registers {
     }
 
     /// Whether these lanes of a register of `Float` hold only finite numbers.
-    pub(super) fn are_finite(&self, of: Register, on: &Lanes<bool>) -> bool {
+    pub(super) fn are_finite(&self, of: Register, on: &Lanes<bool, N>) -> bool {
         let values = self.floats[of.number].iter().zip(on);
         values.fold(true, |all, (x, &on)| all & (!on | x.is_finite()))
     }
 
     /// Computes a step that has a register of its own.
-    pub(super) fn compute(&mut self, plan: &Plan<'_>, at: usize, block: &Block<'_>) {
+    pub(super) fn compute(&mut self, plan: &Plan<'_>, at: usize, block: &Block<'_, N>) {
         let to = plan.registers[at];
         let of = |step: usize| plan.registers[step].number;
         let outside = block.outside;
@@ -115,7 +122,11 @@ impl Registers {
                 });
             }
             Step::If(condition, then, otherwise) => {
-                fn choose<T: Copy>(all: &mut [Lanes<T>], [to, a, b]: [usize; 3], on: &Lanes<bool>) {
+                fn choose<T: Copy, const N: usize>(
+                    all: &mut [Lanes<T, N>],
+                    [to, a, b]: [usize; 3],
+                    on: &Lanes<bool, N>,
+                ) {
                     let (all, to) = split(all, to);
                     for (((to, &a), &b), &on) in to.iter_mut().zip(&all[a]).zip(&all[b]).zip(on) {
                         *to = if on { a } else { b };
@@ -131,7 +142,7 @@ impl Registers {
             }
             Step::Hash(before, value) => {
                 let value = plan.registers[*value];
-                let words: Lanes<u32> = match value.kind {
+                let words: Lanes<u32, N> = match value.kind {
                     Kind::Int => self.ints[value.number].map(|x| x as u32),
                     // 0.0 and -0.0 are equal and mix alike (RAND-05).
                     Kind::Float => {
@@ -153,7 +164,7 @@ impl Registers {
             Step::Noise(place, seed) => {
                 let seeds = &self.ints[of(*seed)];
                 let (all, to) = split(&mut self.floats, to.number);
-                let place: Vec<&Lanes<f32>> = place.iter().map(|&k| &all[of(k)]).collect();
+                let place: Vec<&Lanes<f32, N>> = place.iter().map(|&k| &all[of(k)]).collect();
                 let lanes = to.iter_mut().zip(seeds).enumerate();
                 match place[..] {
                     [x, y] => lanes.for_each(|(k, (to, &seed))| *to = noise([x[k], y[k]], seed)),
@@ -168,8 +179,12 @@ impl Registers {
                 each(to, &all[of(*value)], |x| half(x).unwrap_or(f32::INFINITY));
             }
             Step::Call(op, args) => {
-                let args: Vec<Register> = args.iter().map(|&arg| plan.registers[arg]).collect();
-                self.call(*op, &args, to);
+                let mut registers = [to; MOST_ARGS];
+                let registers = &mut registers[..args.len()];
+                for (register, &arg) in registers.iter_mut().zip(args) {
+                    *register = plan.registers[arg];
+                }
+                self.call(*op, registers, to);
             }
             Step::State(..)
             | Step::After(..)
@@ -290,7 +305,7 @@ impl Registers {
     }
 
     /// Which texel each lane reads, as [`reading::texel`] finds it, and what stands there.
-    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_>) {
+    fn read(&mut self, plan: &Plan<'_>, read: &Read, to: usize, block: &Block<'_, N>) {
         let raster = &block.outside.rasters[read.raster];
         let mut at = [0_i32; N];
         let mut inside = [true; N];
@@ -356,19 +371,24 @@ fn split<T>(all: &mut [T], at: usize) -> (&[T], &mut T) {
     (before, &mut after[0])
 }
 
-fn put<T: Copy>(to: &mut Lanes<T>, values: &[T]) {
+fn put<T: Copy, const N: usize>(to: &mut Lanes<T, N>, values: &[T]) {
     to[..values.len()].copy_from_slice(values);
 }
 
 #[inline(always)]
-fn each<A: Copy, R>(to: &mut Lanes<R>, a: &Lanes<A>, of: impl Fn(A) -> R) {
+fn each<A: Copy, R, const N: usize>(to: &mut Lanes<R, N>, a: &Lanes<A, N>, of: impl Fn(A) -> R) {
     for (to, &a) in to.iter_mut().zip(a) {
         *to = of(a);
     }
 }
 
 #[inline(always)]
-fn both<A: Copy, R>(to: &mut Lanes<R>, a: &Lanes<A>, b: &Lanes<A>, of: impl Fn(A, A) -> R) {
+fn both<A: Copy, R, const N: usize>(
+    to: &mut Lanes<R, N>,
+    a: &Lanes<A, N>,
+    b: &Lanes<A, N>,
+    of: impl Fn(A, A) -> R,
+) {
     for ((to, &a), &b) in to.iter_mut().zip(a).zip(b) {
         *to = of(a, b);
     }
@@ -376,13 +396,22 @@ fn both<A: Copy, R>(to: &mut Lanes<R>, a: &Lanes<A>, b: &Lanes<A>, of: impl Fn(A
 
 /// The same with what stands there as the first of the two.
 #[inline(always)]
-fn over<A: Copy, B: Copy>(to: &mut Lanes<A>, b: &Lanes<B>, of: impl Fn(A, B) -> A) {
+fn over<A: Copy, B: Copy, const N: usize>(
+    to: &mut Lanes<A, N>,
+    b: &Lanes<B, N>,
+    of: impl Fn(A, B) -> A,
+) {
     for (to, &b) in to.iter_mut().zip(b) {
         *to = of(*to, b);
     }
 }
 
-fn compare<T: Copy + PartialOrd>(op: Op, to: &mut Lanes<bool>, a: &Lanes<T>, b: &Lanes<T>) {
+fn compare<T: Copy + PartialOrd, const N: usize>(
+    op: Op,
+    to: &mut Lanes<bool, N>,
+    a: &Lanes<T, N>,
+    b: &Lanes<T, N>,
+) {
     match op {
         Op::Less => both(to, a, b, |a, b| a < b),
         Op::Equal => both(to, a, b, |a, b| a == b),

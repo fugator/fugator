@@ -13,6 +13,7 @@ use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::{Head, Noise, Vector};
 use crate::op::Op;
+use crate::scope::Common;
 
 /// A call, or one step of it, whose type rests on those of its arguments.
 #[derive(Clone)]
@@ -179,7 +180,7 @@ impl Checker<'_, '_> {
                 return ANY;
             }
             let values = vec![whole[0].0, whole[1].0];
-            return self.call_of_a_method(id, self.scoped.lerp, whole, values);
+            return self.call_of_a_method(id, self.scoped.common(Common::Lerp), whole, values);
         }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {

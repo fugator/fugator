@@ -156,7 +156,7 @@ impl<'v> Walker<'v, '_> {
             || place.part != Part::Other
             || matches!(
                 self.side.scoped.roles[place.node],
-                Role::Bare { .. } | Role::Pulse(_)
+                Role::Bare { .. } | Role::Pulse { .. }
             )
     }
 

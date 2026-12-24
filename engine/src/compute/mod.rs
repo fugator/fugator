@@ -32,6 +32,7 @@
 //! - [`held`]: what a node gives while a kernel is built, [`outside`] what comes into one from
 //!   outside, and [`same`] what is the same for all its texels;
 //! - [`loops`]: the loops and lists of a kernel;
+//! - [`long`]: long loops outside a GPU body, as kernels;
 //! - [`trace`]: a kernel computed on the CPU, to compare a device with;
 //! - [`instances`]: the instances that calls make;
 //! - [`cells`]: the state between two ticks;
@@ -70,6 +71,7 @@ mod kernel;
 mod library;
 mod lifted;
 mod literal;
+mod long;
 mod loops;
 mod matching;
 mod names;
@@ -215,8 +217,6 @@ struct Walk<'t, 'a, 'r> {
     acts: Vec<Act>,
     /// How much is in the values of the effects, written out.
     sent: usize,
-    /// Whether it has computed an `(entered?)` or a function value.
-    asked: bool,
     /// How many steps it has made, and how many elements of lists.
     steps: u64,
     elements: usize,
@@ -289,7 +289,6 @@ pub(crate) fn tick(
         read: BTreeMap::new(),
         acts: Vec::new(),
         sent: 0,
-        asked: false,
         steps: 0,
         elements: 0,
         on_the_device: 0,
@@ -426,7 +425,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Body { body, .. } => (instance, *body.last()?),
             Role::Call { .. } if !self.generated.contains_key(&at) => {
-                self.result_of(self.called[&at])
+                let result = self.result_of(self.called[&at]);
+                // What a GPU body gives has the format of its colours only outside of that (RASTER-50).
+                if self.is_on_the_gpu(result) && !self.is_on_the_gpu(at) {
+                    return None;
+                }
+                result
             }
             _ => return None,
         };
@@ -488,7 +492,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// makes its instance. In each lane once in the tick.
     fn begin(&mut self, at: Key, active: &[bool]) -> Result<(), &'static str> {
         match self.loops.get(&at) {
-            None => {}
+            None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(_) => return self.advance(at),
         }
@@ -704,9 +708,9 @@ impl<'t> Walk<'t, '_, '_> {
                 self.more_elements(column.data.entries(true))?;
                 column
             }
-            Role::Pulse(n) => self.compute_pulse(at, *n, active),
+            Role::Pulse { every, first } => self.compute_pulse(at, *every, *first, active),
             Role::Entered { branch, reader } => {
-                self.compute_entered(at, *branch, *reader, active)?
+                self.compute_entered(at.0, *branch, *reader, active)
             }
             Role::Fn { branch, reader, .. } | Role::Bare { branch, reader, .. } => {
                 self.compute_function(at, *branch, *reader, active)
@@ -802,7 +806,6 @@ impl<'t> Walk<'t, '_, '_> {
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
         self.cells.ran = true;
-        self.cells.asked |= self.asked;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

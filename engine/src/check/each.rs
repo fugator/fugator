@@ -189,6 +189,11 @@ impl Checker<'_, '_> {
                 .zip(&shown)
                 .map(|(&(_, k), of)| of.or_else(|| self.kind_by_type(k)))
                 .collect();
+            // Which kinds stand together, nobody knows where a pool may lie on either side.
+            let is_unsure = known.contains(&None)
+                && pairs.iter().zip(&known).any(|(&(_, k), of)| {
+                    of.is_none() && self.types.name(self.typ(k)) == Some(Name::Pool)
+                });
             if key.is_some() {
                 match known[0] {
                     Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
@@ -203,7 +208,7 @@ impl Checker<'_, '_> {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
             let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
-            if pools > 1 {
+            if pools > 1 && !is_unsure {
                 self.found_there("E-SAMMLUNG-04", line);
             }
             // GPU-38 asks what the text shows.
@@ -212,7 +217,18 @@ impl Checker<'_, '_> {
                 self.found_there("E-GPU-10", line);
             }
             let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
-            if pools + on_the_gpu > 0 && beside > 0 {
+            // What only its type shows to be a list, or an `if` between a list and a `Seq`, the model does not
+            // find beside a pool, against COLL-21.
+            let is_unseen = |(&(_, k), &of): (&(usize, usize), &Option<Kinds>)| {
+                matches!(of, Some(Kinds::LIST | Kinds::SEQ)) || self.kinds[k] == Kinds::LIST_OR_SEQ
+            };
+            if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
+                self.unstated.get_or_insert(FAULT);
+            }
+            // Events stand alone (COLL-21), and beside a pool stands no list.
+            let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
+            let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
+            if are_apart && !is_unsure {
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
@@ -441,6 +457,7 @@ impl Checker<'_, '_> {
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
                 Ok(false) if holds_a_module => is_misread = true,
+                Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
             }

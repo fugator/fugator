@@ -6,10 +6,8 @@
 
 use super::{Context, Frame, Role, Scoped, Step, Target, Walk};
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::Item;
-
-/// The box of the model for a binder that takes its element apart.
-const DESTRUCTURING: &str = "destructuring";
 
 /// A `for-each` as it is written.
 struct Parts {
@@ -42,14 +40,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         for &[name, value] in entries.as_chunks().0 {
             let kind = self.leaf(name).map(|text| (leaf::kind(text), text));
             let option = match kind {
-                None | Some((Kind::Name | Kind::Blank, _)) => {
+                Some((Kind::Name | Kind::Blank, _)) => {
+                    parts.pairs.push((name, value));
+                    continue;
+                }
+                None if self.tree.takes_apart(name) => {
                     parts.pairs.push((name, value));
                     continue;
                 }
                 Some((Kind::Keyword, ":index")) => &mut parts.index,
                 Some((Kind::Keyword, ":key")) => &mut parts.key,
                 Some((Kind::Keyword, ":wrap")) => &mut parts.wrap,
-                Some(_) => return None,
+                _ => return None,
             };
             if option.replace(value).is_some() {
                 return None;
@@ -72,7 +74,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             .iter()
             .any(|&(name, _)| self.leaf(name).is_none())
         {
-            return self.nobody_knows(node, DESTRUCTURING);
+            return self.is_lacking(node, part::TAKEN_APART);
         }
         // EACH-04 knows no other value of `:wrap`.
         if parts.wrap.is_some_and(|k| self.leaf(k) != Some("true")) {

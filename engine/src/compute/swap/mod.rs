@@ -43,12 +43,12 @@ use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Declared, Role, Scoped};
+use crate::scope::{Declared, Role, Scoped, Target};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
 use forms::{Found, Kind, Version};
-use pools::{NO_CALL, Refit, Refitted, Ways};
+use pools::{Cell, NO_CALL, Refit, Refitted, Ways};
 use slower::Slower;
 use structure::Origins;
 
@@ -178,6 +178,25 @@ fn has_a_cell(role: &Role) -> bool {
         role,
         Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
     ) || role.cells() > 0
+}
+
+/// Whether this form has state or an `(entered?)`, in itself or in an operator that it calls: only then is
+/// the bit of its branches or of its elements something to lose (SWAP-34). A `prev` on a name that is bound
+/// outside reads the cell there.
+fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
+    let inside = form..scoped.ends[form];
+    scoped.roles[inside.clone()].iter().any(|role| match role {
+        Role::Call { defop, .. } | Role::Bare { defop, .. } => stateful[*defop],
+        Role::Prev {
+            target: Target::Name(used),
+            ..
+        } => inside.contains(&scoped.bindings[scoped.uses[*used].binding].form()),
+        Role::Prev {
+            target: Target::Unsaid(_),
+            ..
+        } => false,
+        role => has_a_cell(role),
+    })
 }
 
 /// Whether a branch or an element has a bit there.
@@ -376,20 +395,12 @@ fn active(column: &Column) -> Vec<usize> {
     lanes.filter(|&lane| column.active[lane]).collect()
 }
 
-/// Whether an island that the new version does not have holds state, and whether the model may take
-/// something in it for state that is none: the bit of its top level counts as soon as a function or a
-/// binding could ask for it.
-pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> (bool, bool) {
-    let scoped = side.scoped;
-    let mut roles = scoped.roles[island..scoped.ends[island]].iter();
-    let may_ask = roles.any(|role| {
-        has_a_bit(role)
-            || matches!(
-                role,
-                Role::Body { .. } | Role::Fn { .. } | Role::Bare { .. } | Role::Call { .. }
-            )
-    });
-    (cells.entered || cells.has_state(TOP), may_ask && cells.ran)
+/// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34).
+pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
+    let stateful = reaching(side.scoped, has_a_cell);
+    let holds = |form: usize| holds_state(side.scoped, &stateful, form);
+    // The bit of its top level is there once it has computed a tick.
+    cells.ran && holds(island) || cells.has(side, TOP, &holds)
 }
 
 impl<'v, 'c> Swap<'v, 'c> {
@@ -431,7 +442,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             slower: HashMap::new(),
         };
         // ENTER-13: the top level is a context that stays.
-        (swap.to.ran, swap.to.asked, swap.to.entered) = (from.ran, from.ran, from.ran);
+        swap.to.ran = from.ran;
         swap.to.dropped = from.dropped;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
@@ -527,6 +538,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         &mut self,
         pair: &Pair,
         nodes: [usize; 2],
+        cell: Cell,
         column: &Column,
         anew: Option<&[bool]>,
     ) -> Result<Column, &'static str> {
@@ -544,7 +556,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             column,
             lost,
             dropped,
-        } = refit.refitted(begins, column, &lanes)?;
+        } = refit.refitted(begins, cell, column, &lanes)?;
         self.lost |= lost;
         self.to.dropped = self.to.dropped.max(dropped);
         Ok(column)
@@ -574,12 +586,12 @@ impl<'v, 'c> Swap<'v, 'c> {
             };
             let other = new.binding(there.places[place].node, name, self.by_module);
             let other = other.expect("it binds the name");
-            let (first, other) = ([old.reads(k), new.reads(other)], other);
+            let (first, cell) = ([old.reads(k), new.reads(other)], Cell::Named(other));
             let other = &new.side.scoped.bindings[other];
             let nodes = [binding.expression, other.expression];
             let at = (to, other.name);
             self.same_type(nodes, pair.varied)?;
-            let column = self.refitted(pair, first, column, None)?;
+            let column = self.refitted(pair, first, cell, column, None)?;
             let at = self.moved((from, leaf), at);
             self.to.values.insert(at, column);
         }
@@ -618,7 +630,13 @@ impl<'v, 'c> Swap<'v, 'c> {
                 true => self.changed([(from, node), at], &column.active)?,
                 false => None,
             };
-            let column = self.refitted(pair, [node, other], column, anew.as_deref())?;
+            let cell = match there.roles[other] {
+                Role::Prev {
+                    start: Some(start), ..
+                } => Cell::Start(start),
+                _ => Cell::Unread,
+            };
+            let column = self.refitted(pair, [node, other], cell, column, anew.as_deref())?;
             self.to.values.insert(at, column);
             if is_an_every {
                 self.slower.insert((from, node), at);
@@ -645,7 +663,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.same_type([node, other], pair.varied)?;
                 self.keeps_keys(held.entries.iter().flatten().map(|entry| &entry.key))?;
                 let mut held = held.clone();
-                held.values = self.refitted(pair, [node, other], &held.values, None)?;
+                held.values =
+                    self.refitted(pair, [node, other], Cell::Unread, &held.values, None)?;
                 let at = self.moved((from, node), (to, other));
                 self.to.retained.insert(at, held);
             }
@@ -674,7 +693,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.same_type([*old, new], pair.varied)?;
             let mut entries = entries.clone();
             for entry in &mut entries {
-                entry.value = self.refitted(pair, [node, other], &entry.value, None)?;
+                entry.value =
+                    self.refitted(pair, [node, other], Cell::Unread, &entry.value, None)?;
             }
             let at = self.moved((from, node), (to, other));
             self.to.fades.insert(at, entries);
@@ -727,7 +747,11 @@ impl<'v, 'c> Swap<'v, 'c> {
                     self.contexts.insert((from, node), at);
                     self.to.branches.insert(at, bits.clone());
                 }
-                None => self.lost = true,
+                None => {
+                    let form = found.bodies[OLD].places[place].around;
+                    let form = form.expect("a branch stands in its form");
+                    self.lost |= self.holds_state(found.bodies[OLD].places[form].node);
+                }
             }
         }
         Ok(())
@@ -744,16 +768,21 @@ impl<'v, 'c> Swap<'v, 'c> {
         let cells = self.from;
         let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
         for (call, callee) in cells.calls(from) {
-            if !cells.has_state(callee) {
+            let side = self.versions[OLD].side;
+            let holds = |counts: &dyn Fn(usize) -> bool| {
+                counts(call) && cells.are_elements(callee) || cells.has(side, callee, counts)
+            };
+            if !holds(&|_| true) {
                 continue;
             }
+            let loses = holds(&|form| self.holds_state(form));
             if self.is_of_a_method(call) {
                 // By the rules it goes with its call; the model finds no body of a method again.
-                self.doubtful = true;
+                self.doubtful |= loses;
                 continue;
             }
             let Some(other) = found.call(call)? else {
-                self.lost = true;
+                self.lost |= loses;
                 continue;
             };
             let codes = match (&here.roles[call], &there.roles[other]) {
@@ -763,7 +792,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 }
                 // An element finds no body of an operator, nor the reverse.
                 _ => {
-                    self.lost = true;
+                    self.lost |= loses;
                     continue;
                 }
             };
@@ -800,6 +829,12 @@ impl<'v, 'c> Swap<'v, 'c> {
         Ok(())
     }
 
+    /// Whether this form of the old version has state or an `(entered?)`.
+    fn holds_state(&self, form: usize) -> bool {
+        let old = &self.versions[OLD];
+        holds_state(old.side.scoped, &old.stateful, form)
+    }
+
     fn is_of_a_method(&self, call: usize) -> bool {
         let scoped = self.versions[OLD].side.scoped;
         matches!(scoped.roles[call], Role::Call { defop, .. } if scoped.defops[defop].method.is_some())
@@ -808,10 +843,16 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// Whether it matters which elements a `for-each` had: a bit in it is known of some of them, or the new
     /// one asks whether they were there.
     fn reads_elements(&self, old: usize, new: usize) -> bool {
-        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
-        let mut roles = there.roles[new..there.ends[new]].iter();
-        self.has_bits(old + 1..here.ends[old])
-            || roles.any(|role| match role {
+        let here = self.versions[OLD].side.scoped;
+        self.has_bits(old + 1..here.ends[old]) || self.asks(new)
+    }
+
+    /// Whether an `(entered?)` stands in this form of the new version, or in an operator that it calls.
+    fn asks(&self, form: usize) -> bool {
+        let new = self.versions[NEW].side.scoped;
+        new.roles[form..new.ends[form]]
+            .iter()
+            .any(|role| match role {
                 Role::Call { defop, .. } | Role::Bare { defop, .. } => self.entered[*defop],
                 role => matches!(role, Role::Entered { .. }),
             })
@@ -839,7 +880,8 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of
     /// this body, or in all of it, and in the operators that they call or that are functions. Whether it
-    /// has computed them, the engine does not know; one that finds no place makes a loss doubtful.
+    /// has computed them, the engine does not know; one that finds no place makes a loss doubtful, and one
+    /// that an `(entered?)` of the new version may ask for, all of it.
     fn look_for_bits(&mut self, codes: [usize; 2], all: bool) -> Result<(), &'static str> {
         let mut todo = vec![(codes, all)];
         while let Some((codes, all)) = todo.pop() {
@@ -854,8 +896,17 @@ impl<'v, 'c> Swap<'v, 'c> {
                 if !(all || place.is_stateless || is_a_value || self.lifted.contains(&place.node)) {
                     continue;
                 }
-                if place.part == Part::Branch && found.form(k, Kind::Branch)?.is_none() {
-                    self.doubtful = true;
+                if place.part == Part::Branch {
+                    match found.form(k, Kind::Branch)? {
+                        Some(there) if self.asks(found.bodies[NEW].places[there].node) => {
+                            return Err(FAULT);
+                        }
+                        Some(_) => {}
+                        None => {
+                            let form = place.around.expect("a branch stands in its form");
+                            self.doubtful |= self.holds_state(found.bodies[OLD].places[form].node);
+                        }
+                    }
                 }
                 match role {
                     Role::Call { defop, .. } | Role::Bare { defop, .. } if self.bits[*defop] => {}
@@ -875,7 +926,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 };
                 match codes {
                     Some(codes) => todo.push((codes, true)),
-                    None => self.doubtful = true,
+                    None => self.doubtful |= self.holds_state(place.node),
                 }
             }
         }
@@ -905,26 +956,41 @@ impl<'v, 'c> Swap<'v, 'c> {
 }
 
 impl Cells {
-    /// Whether any state is in this instance or in one that is called from there.
-    fn has_state(&self, instance: usize) -> bool {
+    /// Whether anything is in this instance, or in one that is called from there, that a swap can lose. A
+    /// bit counts only where that holds of the form it belongs to (SWAP-34).
+    fn has(&self, side: Side<'_>, instance: usize, counts: &dyn Fn(usize) -> bool) -> bool {
+        // The branch of a `match` stands in its form, and so does that of an `if`.
+        let form = |branch: usize| {
+            side.tree
+                .parent(branch)
+                .expect("a branch stands in its form")
+        };
         let mut todo = vec![instance];
         while let Some(instance) = todo.pop() {
-            let elements = self.elements.get(&instance);
-            if elements.is_some_and(|of| of.iter().any(Option::is_some)) {
-                return true;
-            }
             let range = (instance, 0)..=(instance, usize::MAX);
             let mut values = self.values.range(range.clone());
+            let mut bits = self.branches.range(range.clone());
             if values.any(|(_, of)| of.active.contains(&true))
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
-                || self.retained.range(range.clone()).next().is_some()
-                || (self.branches.range(range)).any(|(_, of)| of.iter().any(|bit| bit.known))
+                || self.retained.range(range).next().is_some()
+                || bits.any(|(&(_, at), of)| of.iter().any(|bit| bit.known) && counts(form(at)))
             {
                 return true;
             }
-            todo.extend(self.calls(instance).map(|(_, callee)| callee));
+            for (call, callee) in self.calls(instance) {
+                if self.are_elements(callee) && counts(call) {
+                    return true;
+                }
+                todo.push(callee);
+            }
         }
         false
+    }
+
+    /// Whether it is an instance of the body of a `for-each` that has elements.
+    fn are_elements(&self, instance: usize) -> bool {
+        let elements = self.elements.get(&instance);
+        elements.is_some_and(|of| of.iter().any(Option::is_some))
     }
 }
