@@ -128,7 +128,7 @@ impl Walk<'_, '_, '_> {
 }
 
 /// The entries of elements with these keys, which are there.
-fn there(keys: impl Iterator<Item = ElementKey>) -> Vec<Entry> {
+pub(super) fn there(keys: impl Iterator<Item = ElementKey>) -> Vec<Entry> {
     let mut ranks: HashMap<ElementKey, usize> = HashMap::new();
     keys.map(|key| {
         let next = ranks.entry(key.clone()).or_default();

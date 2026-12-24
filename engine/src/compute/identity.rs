@@ -128,6 +128,15 @@ impl Walk<'_, '_, '_> {
         {
             return Ok(rasters);
         }
+        // An `Id` holds its arguments, and the others go through each byte of a text.
+        let text = nodes
+            .iter()
+            .map(|&k| self.computed((instance, k)).data.text());
+        let text = text.fold(0, usize::saturating_add);
+        match maker {
+            Maker::NewId | Maker::IdOf => self.more_elements(text)?,
+            _ => self.more_steps(text)?,
+        }
         let args = nodes.iter().map(|&k| self.computed((instance, k)));
         self.made(at, maker, &args.collect::<Vec<_>>(), active)
     }

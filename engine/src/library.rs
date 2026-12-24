@@ -1,8 +1,8 @@
 //! The names of the library (`docs/spec/73-library.md`) that compute with numbers, `Bool`, vectors and
-//! colours, and how many arguments each takes. Their types are in `check/operators.rs`, what they give in
-//! `compute/library.rs` and, over all the components of a vector, in `compute/components.rs`. Beside
-//! these it has the names over values of any type of [`Generic`]: an `Option` (LIB-44) with `or-else`, and
-//! the functions over lists (LIB-46 to LIB-55).
+//! colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
+//! are in `check/operators.rs`, what they give in `compute/library.rs` and, over all the components of a
+//! vector, in `compute/components.rs`. Beside these it has the names over values of any type of
+//! [`Generic`]: an `Option` (LIB-44) with `or-else`, and the functions over lists (LIB-46 to LIB-55).
 
 use std::rc::Rc;
 
@@ -156,6 +156,12 @@ pub enum Head {
     Rgb,
     /// `rgba`
     Rgba,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
 }
 
 impl Head {
@@ -190,12 +196,15 @@ impl Head {
             "normalize" => Head::Normalize,
             "rgb" => Head::Rgb,
             "rgba" => Head::Rgba,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-41, POSE-01). Another number is `E-AUFRUF-01`
+    /// many as their rules write (LIB-11 to LIB-41, POSE-01, STATE-36 to STATE-38). Another number is `E-AUFRUF-01`
     /// (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
@@ -215,6 +224,9 @@ impl Head {
             | Head::RoundInt
             | Head::Int
             | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut
             | Head::Length
             | Head::Normalize => count == 1,
         }

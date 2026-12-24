@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use super::lifted::same_lanes;
 use super::operators::apply;
 use super::raster::{field_of_a_place, place};
 use super::reading::read_of;
@@ -372,6 +373,10 @@ impl Trace<'_> {
                     hash.int()
                 });
                 Data::Int(mixed.collect())
+            }
+            Step::Same(a, b) => {
+                let [a, b] = [a, b].map(|&k| &self.column(k).data);
+                Data::Bool(same_lanes(a, b, &on))
             }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
             Step::Half(of) => {

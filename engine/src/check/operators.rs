@@ -97,6 +97,13 @@ impl Checker<'_, '_> {
             let values = vec![whole[0].0, whole[1].0];
             return self.call_of_a_method(id, self.scoped.common(Common::Lerp), whole, values);
         }
+        if let Op::Library(Head::EaseIn | Head::EaseOut | Head::EaseInOut) = op {
+            if !op.takes(whole.len()) {
+                self.miscalled(id, nodes);
+                return FLOAT;
+            }
+            return self.per_texel_of(FLOAT, FLOAT, &whole, id);
+        }
         let args = self.seen_as_texels(&whole);
         let of = if !op.takes(args.len()) {
             self.miscalled(id, nodes);
