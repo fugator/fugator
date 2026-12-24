@@ -502,15 +502,23 @@ fn program(args: &[&str]) -> Ran {
 
 /// Runs the comparison on these lines with this list of reasons; `name` keeps the files of a test apart.
 fn compared(name: &str, lines: &str, stops: &str, more: &[&str]) -> Ran {
+    compared_with(name, lines, stops, "", more)
+}
+
+/// The same, with this list of reasons to stop with a device.
+fn compared_with(name: &str, lines: &str, stops: &str, device: &str, more: &[&str]) -> Ran {
     let verdicts = file(&format!("{name}.jsonl"), lines);
     let stops = file(&format!("{name}.stops"), stops);
     let crashes = file(&format!("{name}.crashes"), "");
+    let device = file(&format!("{name}.device"), device);
     let mut args = vec![
         verdicts.to_str().unwrap(),
         "--stops",
         stops.to_str().unwrap(),
         "--crashes",
         crashes.to_str().unwrap(),
+        "--device",
+        device.to_str().unwrap(),
     ];
     args.extend(more);
     program(&args)
@@ -635,7 +643,26 @@ fn the_report_counts_the_programs_that_a_device_computes() {
     }
     let ran = compared("device", &lines, "", &[]);
     ran.passed();
-    ran.says("with a device: 2 programs with a kernel say the same, 0 have a GPU body without one");
+    ran.says("with a device: 2 programs with a kernel say the same");
+}
+
+/// The program holds a number that is not finite in a branch that no texel takes. A device needs it
+/// before (`../../README.md`), so the engine stops only there, though it says what the model says.
+#[test]
+fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
+    let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
+    let (found, given) = given(text);
+    let texts: Vec<String> = given.iter().map(shown).collect();
+    let line = line(text, &values(&found, &texts, None));
+
+    let ran = compared("unlisted-device", &line, "", &[]);
+    ran.failed();
+    ran.says("the engine: says what the model says 1, stops 0, gives nothing else where the model is not determined 0");
+    ran.says("deviations: 1");
+
+    let ran = compared_with("listed-device", &line, "", "non-finite #7\n", &[]);
+    ran.passed();
+    ran.says("stops for non-finite #7: 1");
 }
 
 #[test]

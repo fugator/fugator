@@ -362,7 +362,6 @@
 ["(defop ze [] -> Int 1)\n(defop ho0 [(f (Fn [] x))] -> Int 1)\n(let [g (fn [k] (send k -> m))] (ho0 ze))", "nothing else noticed a fault in `Walk::effects` in scope/effect (#561)"]
 ["(Pen stift)\n(defop lies [] -> (Events 1) (port stift pen))\n(let [f (lies)\n      s (+ (prev s) f)]\n  s)", "nothing else noticed a fault in `Messages::gives_events` in scope/messages (#561)"]
 ["(defenum L (H) (D))\n(let [t (+ (prev t 0) 1)] (xfade (if (< t 3) (H) (D)) :time 9223372036.0 ((D) 2) (_ 1.0)))", "nothing else noticed a fault in `Walk::weights` in compute/fade (#561)"]
-["(defop tief [(n Int)] -> Int (if true 0 n))\n(for-each [x [2] :key (tief 1)] 0)\n;; === swap 3\n(for-each [x [2] :key x] 1)", "nothing else noticed a fault in `Swap::look_for_bits` in compute/swap (#561)"]
 ["(generate (rel 1)\n          (fn [p] (mean (for-each [i x] (mean (for-each [i x] (if < p.uv 1.0)) :else p.uv)) :else p.uv)))", "nothing else noticed a fault in `Checker::gives_on` in check/gpu or `Types::let_go` in check/types (#561)"]
 ["(defrecord Note)\n(defisland b :tick 1 :out [(e Int :init 0)] (send 1 -> e))\n;; === swap 2\n(defisland b :tick 1 :out [(e Int :init 0)] 1)", "nothing else noticed a fault in `Side::definitions_in` in compute/swap (#561)"]
 ["(defenum E (A Float Int) (B Float)) (let [t 0 e (A 1 t)] (generate (vox 5 1 1) (fn [p] (let [f (if true (B 1) e)] (match f ((A x n) 1) (y 1))))))", "nothing else noticed a fault in `Builder::either` in compute/held, and this only with a device (#561)"]

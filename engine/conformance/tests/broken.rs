@@ -23,6 +23,8 @@ fn compared(name: &str, source: &str, verdict: &str, crashes: &str) -> (bool, St
         .arg(file("stops", ""))
         .arg("--crashes")
         .arg(file("crashes", crashes))
+        .arg("--device")
+        .arg(file("device", ""))
         .output()
         .expect("the comparison starts");
     let said = String::from_utf8_lossy(&ran.stdout).into_owned();
