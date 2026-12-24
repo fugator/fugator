@@ -41,7 +41,7 @@ Ein `fn`, den niemand benutzt, ist kein Fehler, auch wenn nichts seine Parameter
 Das gilt auch an `_`, wo ihn niemand benutzen kann, und für einen `fn`, den erst ein inneres `let` weitergibt:
 
 ```fuga clean value=2
-(let [_ (fn [x] 1)]
+(let [a 1 _ (fn [x] a)]
   2)
 ```
 

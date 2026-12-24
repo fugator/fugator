@@ -207,7 +207,7 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
-LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54) and records (chapter 56)
+LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54), its records (chapter 56) and what a program writes into a file (FILE-88)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
 
 
