@@ -27,6 +27,7 @@ use super::instances::{TOP, Types};
 use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
+use super::names::of_a_path;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
@@ -333,6 +334,38 @@ impl<'t, 'a, 'r> Walk<'t, 'a, 'r> {
         })
     }
 
+    /// The kernel of what the loop at this node, which has these arguments and options, gives in this lane, or
+    /// what must be computed before.
+    pub(super) fn kernel_of_a_loop(
+        &self,
+        (instance, node): Key,
+        given: &[usize],
+        lane: usize,
+    ) -> Result<Built, &'static str> {
+        self.built(|mut builder| {
+            let mut held = BTreeMap::new();
+            for &k in given {
+                let data = &self.computed((instance, k)).data;
+                held.insert(k, builder.held_outside(data, lane, builder.type_of(k))?);
+            }
+            // Nothing stands in this body but the loop.
+            builder.bodies.push(Body {
+                code: node..node,
+                types: Rc::default(),
+                around: Around::Outside(instance, lane),
+                entered: Entered::Inside,
+                slower: None,
+                call: None,
+                state: None,
+                held,
+                called: BTreeMap::new(),
+                branches: BTreeMap::new(),
+                round: 0,
+            });
+            builder.one_given_at((0, node))
+        })
+    }
+
     /// Counts the steps that so many texels make on a device.
     pub(super) fn more_on_the_device(
         &mut self,
@@ -412,7 +445,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The kernel that gives the value of this function for these values of its parameters, or what must
     /// be computed before.
     fn one_value(mut self, of: Callee, given: Vec<Held>) -> Result<Built, &'static str> {
-        let texel = self.value_of(of, given);
+        let body = self.body(of, given)?;
+        let result = self.result_of(body);
+        self.one_given_at(result)
+    }
+
+    /// The same for what this node gives.
+    fn one_given_at(mut self, at: At) -> Result<Built, &'static str> {
+        let texel = self.walk_through(at).map(|()| self.given(at));
         // What it met without them says nothing.
         if !self.needs.is_empty() {
             return Ok(Built::Needs(self.needs));
@@ -428,6 +468,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The kernel that gives this value for each texel, part by part.
     fn that_gives(mut self, value: Held) -> Result<OfATexel, &'static str> {
+        if !value.can_be_given() {
+            return Err(NO_KERNEL);
+        }
         self.round = 0;
         let (leaves, more) = self.leaves_that_count(&value)?.ok_or(NO_KERNEL)?;
         let leaves = self.with_the_first(leaves, more)?;
@@ -495,14 +538,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             });
         }
         Ok(given)
-    }
-
-    /// What this function gives for these values of its parameters.
-    fn value_of(&mut self, of: Callee, given: Vec<Held>) -> Result<Held, &'static str> {
-        let body = self.body(of, given)?;
-        let result = self.result_of(body);
-        self.walk_through(result)?;
-        Ok(self.given(result))
     }
 
     /// An operator over these values, from the left (LIB-04).
@@ -1590,7 +1625,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let field = column.data.behind(fields_of(path));
+                let field = of_a_path(&column.data, path);
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }

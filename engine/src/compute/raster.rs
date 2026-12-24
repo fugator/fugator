@@ -131,7 +131,8 @@ struct Current {
 
 /// What the blocks say to a raster.
 pub(super) enum InBlocks {
-    Computed(Raster),
+    /// The texels.
+    Computed(Data),
     /// Some texel needs these expressions outside the delegate, which are not computed yet.
     Needs(Vec<Task>),
     Never,
@@ -404,11 +405,13 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// The raster of this size whose texels the CPU computes in blocks with this kernel, if they can say
+    /// The texels of a raster of this size that the CPU computes in blocks with this kernel, if they can say
     /// what each texel gives.
     pub(super) fn texels_in_blocks(&mut self, of: &OfATexel, size: Extent) -> InBlocks {
-        let (By::Cpu(blocks), ready) = (&self.turn.by, &of.ready) else {
-            return InBlocks::Never;
+        let ready = &of.ready;
+        let threads = match &self.turn.by {
+            By::Cpu(blocks) => blocks.threads,
+            By::Device(_) => 1,
         };
         // Every texel needs what such a reader does not give.
         if ready.readers.iter().any(|reader| reader.always) {
@@ -419,13 +422,13 @@ impl<'t> Walk<'t, '_, '_> {
             values: &ready.values,
             rasters: &rasters,
         };
-        let worth = (blocks.threads, ready.made);
+        let worth = (threads, ready.made);
         let left = &mut self.in_blocks;
         match blocks::texels(&ready.kernel, size.sides(), outside, worth, left) {
             Ok(given) => {
                 let mut leaves = given.into_iter().map(|of| Rc::new(Data::of_a_kernel(of)));
                 let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
-                InBlocks::Computed(Raster::new(size, Rc::new(texels)))
+                InBlocks::Computed(texels)
             }
             Err(Refused::Never) => InBlocks::Never,
             Err(Refused::Needs(marks)) => {
@@ -509,7 +512,8 @@ impl<'t> Walk<'t, '_, '_> {
         generated.outside.clear();
         if current.in_blocks {
             match self.in_blocks(at, of, &mut current, around) {
-                InBlocks::Computed(raster) => {
+                InBlocks::Computed(texels) => {
+                    let raster = Raster::new(current.size, Rc::new(texels));
                     generated.rasters[current.lane] = Some(raster);
                     return Ok(None);
                 }

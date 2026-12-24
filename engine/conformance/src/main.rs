@@ -29,6 +29,7 @@ const IN_BLOCKS: Blocks = Blocks {
     from: 1,
     threads: 2,
     for_a_part: 0,
+    rounds: 0,
 };
 
 /// The deviations shown in full; the others are counted.

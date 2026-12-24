@@ -192,6 +192,13 @@ outside the delegate what no texel needs (IF-02). The kernel is made with any va
 computed yet, and says of it whether a texel needs it, whatever stands for the other ones (`Missing` in
 `src/compute/kernel.rs`); only then the CPU computes it and begins the raster again.
 
+A long loop outside a raster the CPU computes from a kernel, too: a `fold`, an `iterate` or an
+`iterate-until` that can make 16 rounds or more for each lane it is computed in is there the kernel of one
+value for each lane, in 32 lanes at most (`src/compute/long.rs`). A shorter one goes round by round and node by
+node, and so does one in more lanes, which the walk computes side by side, and one that has no kernel, such as
+one that keeps a list, a function or a raster from round to round or whose delegate makes a list or a time. What the paragraph before says of the bits, of what no round needs and of the
+engine's stops holds here, too.
+
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a
 `for-each` over a pool on the GPU, and all else stays on the CPU, the size of a raster included. For
 that a delegate, a lifted operator, a `select`, the body of a lifted `defop` and that of such a
@@ -299,7 +306,8 @@ To look at an element is a step; an expression takes one for each of its lanes a
 where it reads a name from outside a function or a `for-each`, some for each of them around it; an
 instance takes 1024 and 16 for each expression in it. What the CPU computes in blocks counts apart: a tick
 has 17 179 869 184 steps of a kernel there, each for one texel, and what goes beyond them it computes
-without blocks. So a tick that goes on to these limits takes some seconds and not hours, whatever it
+without blocks. The rounds of a loop that is a kernel count there, each step of them 16 times, and not
+among the elements. So a tick that goes on to these limits takes some seconds and not hours, whatever it
 computes; on a computer with a single thread it can be half a minute.
 
 It also stops for `instances` where a program without an error calls an operator with state at more
@@ -664,8 +672,8 @@ value on the GPU that has the type of its start value;
 and `compute/lifted.rs` computes what is lifted over rasters; `compute/kernel.rs` builds kernels, with
 loops and lists in `compute/loops.rs`, what comes from outside in `compute/outside.rs`, the elements
 of a pool and their state in `compute/pooled.rs` and what all texels share in `compute/same.rs`;
-`compute/held.rs` says what a node gives there, and
-`compute/trace.rs` computes a kernel on the CPU. `scope/modules.rs` reads `module` and `use`;
+`compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on the CPU,
+`compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with. `scope/modules.rs` reads `module` and `use`;
 `check/swap.rs` holds the types of the cells and `compute/swap.rs` what another version takes over of
 them; `compute/fade.rs` computes `xfade` and `compute/retain.rs` `retain`.
 

@@ -11,6 +11,7 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use super::trace::Guesses;
 use crate::Texels;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Scalar, Slice, Step};
 use plan::{Plan, Register};
@@ -21,20 +22,24 @@ mod registers;
 #[cfg(test)]
 mod tests;
 
-/// How many texels a block has. Its registers lie close enough to the processor that most kernels need
-/// no memory beyond them.
-const N: usize = 256;
+/// How many texels a block of a raster has. Its registers lie close enough to the processor that most kernels
+/// need no memory beyond them. One that is all there is, such as what a loop gives, is a block of its own.
+const MANY: usize = 256;
 
-/// One value for each lane of a block.
-type Lanes<T> = [T; N];
+/// One value for each of the `N` lanes of a block.
+type Lanes<T, const N: usize> = [T; N];
 
 /// How many texels a thread takes at once.
-const PART: usize = 32 * N;
+const PART: usize = 32 * MANY;
 
 /// How many steps the texels of a tick make at most in blocks: some more than the walk makes
 /// ([`Walk::more_steps`](super::Walk::more_steps)), of which one is worth many of these. Where the
 /// blocks compute what no texel needs, it ends that.
 pub(super) const MOST_STEPS: u64 = 1 << 34;
+
+/// How many of these steps one of a block counts as at least, however few texels the block has: it takes that
+/// long to begin it.
+const TO_BEGIN: usize = 16;
 
 /// How many of these steps one is worth that [`Kernel::trace`] makes.
 const TRACED: u64 = 16;
@@ -94,7 +99,7 @@ impl<'a> Image<'a> {
 }
 
 /// The texels that are computed at once.
-struct Block<'a> {
+struct Block<'a, const N: usize> {
     sides: &'a [u32],
     outside: Around<'a>,
     /// The number of the first one, and how many they are.
@@ -164,6 +169,20 @@ pub(super) fn texels(
 ) -> Result<Vec<Texels>, Refused> {
     #[cfg(test)]
     tests::look(kernel, sides, outside);
+    match sides.iter().max() {
+        Some(1) => in_blocks::<1>(kernel, sides, outside, (threads, made), left),
+        _ => in_blocks::<MANY>(kernel, sides, outside, (threads, made), left),
+    }
+}
+
+/// The same with so many texels in a block.
+fn in_blocks<const N: usize>(
+    kernel: &Kernel,
+    sides: &[u32],
+    outside: Outside<'_>,
+    (threads, made): (usize, u64),
+    left: &mut u64,
+) -> Result<Vec<Texels>, Refused> {
     let (gives, notes) = kernel.gives();
     debug_assert!(notes.is_empty(), "only the elements of a pool have notes");
     let rasters = outside.rasters.iter().map(Image::of);
@@ -185,8 +204,8 @@ pub(super) fn texels(
         })
         .collect();
     // What is the same in all texels is computed once, for all threads.
-    let mut registers = Registers::of(&plan);
-    let of_all = Block {
+    let mut registers = Registers::<N>::of(&plan);
+    let of_all = Block::<N> {
         sides,
         outside,
         first: 0,
@@ -220,7 +239,7 @@ pub(super) fn texels(
         }
     }
     if !shared.needs_something() {
-        let work = &|mut registers: Registers| {
+        let work = &|mut registers: Registers<N>| {
             while let Some(mut part) = shared.next() {
                 let blocks = usize::from(ahead)..part.texels.div_ceil(N);
                 shared.go(&mut part, blocks, (sides, outside), &mut registers);
@@ -287,12 +306,12 @@ impl<'o> Shared<'o, '_> {
     }
 
     /// Computes these blocks of the part, by their numbers in it.
-    fn go(
+    fn go<const N: usize>(
         &self,
         part: &mut Part<'_>,
         blocks: Range<usize>,
         (sides, outside): (&[u32], Around<'_>),
-        registers: &mut Registers,
+        registers: &mut Registers<N>,
     ) {
         for at in blocks.map(|block| block * N) {
             if self.never.load(Ordering::Relaxed) {
@@ -341,7 +360,13 @@ impl<'o> Shared<'o, '_> {
 
 impl Place<'_> {
     /// Takes over so many lanes of a register, from this texel of its part on.
-    fn put(&mut self, at: usize, lanes: usize, from: Register, registers: &Registers) {
+    fn put<const N: usize>(
+        &mut self,
+        at: usize,
+        lanes: usize,
+        from: Register,
+        registers: &Registers<N>,
+    ) {
         let to = at..at + lanes;
         match self {
             Place::Int(of) => of[to].copy_from_slice(&registers.ints[from.number][..lanes]),
@@ -352,17 +377,17 @@ impl Place<'_> {
 }
 
 /// A loop in which some lanes of a block make a round.
-struct Open {
-    running: Lanes<bool>,
+struct Open<const N: usize> {
+    running: Lanes<bool, N>,
 }
 
 /// Which lanes a guard lets pass, and whether there are any.
-type Pass = (Lanes<bool>, bool);
+type Pass<const N: usize> = (Lanes<bool, N>, bool);
 
-impl<'a> Block<'a> {
+impl<'a, const N: usize> Block<'a, N> {
     /// Goes through the lanes whose texels lie one after another in this direction, or have one number there:
     /// `put` gets that of the first one. They go along the rows and then the layers (RASTER-10).
-    fn along<T>(&self, direction: usize, to: &mut Lanes<T>, mut put: impl FnMut(u32, &mut [T])) {
+    fn along<T>(&self, direction: usize, to: &mut Lanes<T, N>, mut put: impl FnMut(u32, &mut [T])) {
         let before = self.sides[..direction].iter();
         // So many texels have one number, one after another.
         let alike: usize = before.map(|&side| side as usize).product();
@@ -382,16 +407,21 @@ impl<'a> Block<'a> {
     }
 
     /// Computes the block, if that tells what each of its texels gives.
-    fn compute(&self, shared: &Shared<'_, '_>, registers: &mut Registers) -> Result<(), Refused> {
+    fn compute(
+        &self,
+        shared: &Shared<'_, '_>,
+        registers: &mut Registers<N>,
+    ) -> Result<(), Refused> {
         let plan = &shared.plan;
         let steps = plan.kernel.steps();
         let mut all = [false; N];
         all[..self.lanes].fill(true);
-        let mut passes: Vec<Pass> = vec![(all, true); plan.guards.len()];
-        let mut loops: Vec<Open> = Vec::new();
+        let mut passes: Vec<Pass<N>> = vec![(all, true); plan.guards.len()];
+        let mut loops: Vec<Open<N>> = Vec::new();
         // Whether no texel can need a number that is not finite, or a mark.
         let mut is_sure = true;
         let (mut at, mut made, mut before) = (0, 0, 0);
+        let step = N.max(TO_BEGIN) as u64;
         while at < steps.len() {
             let (pass, any) = &passes[plan.guard[at]];
             match &steps[at] {
@@ -430,7 +460,7 @@ impl<'a> Block<'a> {
                         let value = || registers.take(update.value);
                         on.contains(&true).then(|| (update.state, value(), on))
                     });
-                    let updates: Vec<(Register, Taken, Lanes<bool>)> = updates.collect();
+                    let updates: Vec<(Register, Taken<N>, Lanes<bool, N>)> = updates.collect();
                     for (state, value, on) in &updates {
                         registers.put(*state, value, on);
                     }
@@ -444,8 +474,8 @@ impl<'a> Block<'a> {
                 _ if plan.same[at] => is_sure &= !shared.leaves[at],
                 _ => {
                     made += match steps[at] {
-                        Step::Read(_) => READING * N as u64,
-                        _ => N as u64,
+                        Step::Read(_) => READING * step,
+                        _ => step,
                     };
                     registers.compute(plan, at, self);
                     if plan.shows[at] && is_sure {
@@ -493,13 +523,20 @@ impl<'a> Block<'a> {
             values: self.outside.values,
             rasters: &rasters,
         };
-        let guesses = plan.kernel.asks();
+        let guesses = Guesses {
+            marks: plan.kernel.asks(),
+            briefly: true,
+        };
         let traced = plan.kernel.trace_with(guesses, self.sides, outside, texels);
         self.say(!traced.not_finite.contains(&true), traced.given.needed)
     }
 
     /// The same for a kernel without loops, whose values are all there.
-    fn have_what_they_need(&self, plan: &Plan<'_>, registers: &Registers) -> Result<(), Refused> {
+    fn have_what_they_need(
+        &self,
+        plan: &Plan<'_>,
+        registers: &Registers<N>,
+    ) -> Result<(), Refused> {
         let holds = |of: Register| &registers.bools[of.number];
         let guessed = plan.guessed(holds);
         let needed = plan.needed(self.lanes, &guessed, holds);
@@ -524,14 +561,17 @@ impl<'a> Block<'a> {
     }
 }
 
-fn both(a: &Lanes<bool>, b: &Lanes<bool>) -> Lanes<bool> {
+fn both<const N: usize>(a: &Lanes<bool, N>, b: &Lanes<bool, N>) -> Lanes<bool, N> {
     let mut both = *a;
     both.iter_mut().zip(b).for_each(|(both, b)| *both &= b);
     both
 }
 
 /// The first ones without the others, of which there may be none at all.
-fn without(a: &Lanes<bool>, less: &Option<Box<Lanes<bool>>>) -> Lanes<bool> {
+fn without<const N: usize>(
+    a: &Lanes<bool, N>,
+    less: &Option<Box<Lanes<bool, N>>>,
+) -> Lanes<bool, N> {
     match less {
         Some(less) => both(a, &less.map(|less| !less)),
         None => *a,

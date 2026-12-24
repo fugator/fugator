@@ -6,10 +6,13 @@ use fugator::{Recording, run_in_blocks};
 use super::registers::floor;
 use super::{MOST_STEPS, Refused, middle, texels};
 use crate::Texels;
+use crate::compute::trace::{Guesses, Traced};
 use crate::kernel::{Kernel, Outside};
 
 #[path = "../../../tests/shared/late.rs"]
 mod late;
+#[path = "../../../tests/shared/long.rs"]
+mod long;
 #[path = "../../../tests/shared/rasters.rs"]
 mod rasters;
 
@@ -22,6 +25,16 @@ struct Compared {
 }
 
 impl Compared {
+    /// Whoever asks briefly learns of something that a texel needs, if one needs any, and of nothing else.
+    fn compare_briefly(&self, whole: (bool, &[bool]), briefly: &Traced, kernel: &Kernel) {
+        let (is_finite, surely) = whole;
+        let some = &briefly.given.needed;
+        let is_fine = !briefly.not_finite.contains(&true) && !some.contains(&true);
+        assert_eq!(is_fine, is_finite && !surely.contains(&true), "{kernel:?}");
+        let mut marks = some.iter().zip(surely);
+        assert!(marks.all(|(some, surely)| *surely || !some), "{kernel:?}");
+    }
+
     /// With one step less than it makes it gives nothing, and leaves none for others.
     fn with_too_few_steps(
         &self,
@@ -42,6 +55,24 @@ impl Compared {
             );
         }
     }
+}
+
+/// How many kernels it computes, how many need something, and how many it refuses, over these programs with
+/// everything in blocks that can be.
+fn compared(programs: impl Iterator<Item = String>) -> [usize; 3] {
+    COMPARED.set(Some(Compared::default()));
+    let blocks = Blocks {
+        from: 1,
+        threads: 1,
+        for_a_part: 0,
+        rounds: 0,
+    };
+    for text in programs {
+        let recording = Recording::of_block(&text, 3);
+        run_in_blocks(&rasters::program(&text), &recording, blocks);
+    }
+    let of = COMPARED.take().expect("it is there");
+    [of.computed, of.needed, of.refused]
 }
 
 /// The bits of the texels: 0.0 is not -0.0.
@@ -70,9 +101,13 @@ impl Compared {
         let needed = &traced.given.needed;
         let is_there = !traced.not_finite.contains(&true) && !needed.contains(&true);
         // What stands for a value that is not there yet is a guess.
-        let surely = kernel.trace_with(kernel.asks(), sides, outside, 0..all);
+        let [surely, briefly] = [false, true].map(|briefly| {
+            let marks = kernel.asks();
+            kernel.trace_with(Guesses { marks, briefly }, sides, outside, 0..all)
+        });
         let is_finite = !surely.not_finite.contains(&true);
         let surely = &surely.given.needed;
+        self.compare_briefly((is_finite, surely), &briefly, kernel);
         assert_eq!(is_there, is_finite && !surely.contains(&true), "{kernel:?}");
         assert!(
             surely
@@ -124,22 +159,19 @@ impl Compared {
 /// gives, and no other one (IF-02).
 #[test]
 fn blocks_give_what_the_steps_give() {
-    COMPARED.set(Some(Compared::default()));
-    let blocks = Blocks {
-        from: 1,
-        threads: 1,
-        for_a_part: 0,
-    };
-    for text in rasters::all_programs().chain(late::programs()) {
-        let recording = Recording::of_block(&text, 3);
-        run_in_blocks(&rasters::program(&text), &recording, blocks);
+    let of = compared(rasters::all_programs().chain(late::programs()));
+    assert!(!of.contains(&0), "{of:?}");
+}
+
+/// The same for the loops outside a GPU body: a kernel gives the value of each of them that it can compute.
+#[test]
+fn a_loop_is_a_kernel_of_one_value() {
+    for text in long::programs() {
+        let [computed, needed, refused] = compared([text.clone()].into_iter());
+        assert!(computed + needed + refused > 0, "{text}");
     }
-    let Compared {
-        computed,
-        needed,
-        refused,
-    } = COMPARED.take().expect("it is there");
-    assert!(computed.min(needed).min(refused) > 0);
+    let of = compared(long::programs().chain(long::others()));
+    assert!(!of.contains(&0), "{of:?}");
 }
 
 /// LIB-21: `floor` in steps is the one of the library, bit for bit, at every exponent and around the whole
