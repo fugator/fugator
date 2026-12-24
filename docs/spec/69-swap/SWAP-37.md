@@ -74,6 +74,16 @@ Findet keines ein unverändertes, gilt die Reihe von außen nach innen: Das äu�
   (hold-when (= t 9) (hold-when (> t 9) (+ t 1) :init 0) :init 9))
 ```
 
+Der Zweig gehört zur Stelle ([[SWAP-09]]). Das unveränderte steht hier in einem anderen; darum nimmt das geänderte im selben Zweig die 2, und das andere beginnt mit seinem Startwert:
+
+```fuga clean value=1,2,2,5 ticks=4
+(let [t (+ (prev t 0) 1)]
+  (if (< t 4) (hold-when (< t 3) t :init 0) 7))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (< t 4) (hold-when (> t 9) t :init 0) (hold-when (< t 3) t :init 5)))
+```
+
 Was sonst in einem `hold-when` Zustand hat, findet sich wie bisher ([[SWAP-08]] bis [[SWAP-10]]):
 
 ```fuga clean value=1,2,3,4 ticks=4
