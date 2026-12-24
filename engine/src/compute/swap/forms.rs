@@ -16,7 +16,7 @@ use super::body::{Body, Names, Part, Spot};
 use super::code::{Code, Codes};
 use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
-use super::{NEW, OLD, Side, has_a_cell};
+use super::{NEW, OLD, Side};
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
@@ -112,7 +112,7 @@ impl<'v> Version<'v> {
     /// (REWRITE-02).
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
-            Role::Pulse(_) => Some("pulse-every"),
+            Role::Pulse { .. } => Some("pulse-every"),
             Role::Is { .. } if self.is_as_a_match => Some("match"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
@@ -134,22 +134,6 @@ impl<'v> Version<'v> {
                 None => self.side.tree.bracket(node),
             },
         }
-    }
-
-    /// Whether state or an `(entered?)` stands in the form at this node, or in an operator that it calls. What a
-    /// `prev` in it reads of a name from outside is state out there (PURE-01).
-    pub(super) fn holds_state(&self, node: usize) -> bool {
-        let scoped = self.side.scoped;
-        let form = node..scoped.ends[node];
-        scoped.roles[form.clone()].iter().any(|role| match role {
-            Role::Prev {
-                target: Target::Name(at),
-                delay: None,
-                ..
-            } => form.contains(&scoped.bindings[scoped.uses[*at].binding].name),
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.stateful[*defop],
-            role => has_a_cell(role),
-        })
     }
 
     /// The form at this place whose state a spot may fail to tell.

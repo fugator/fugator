@@ -13,10 +13,13 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::reading::on_the_gpu;
-use crate::Effect;
 use crate::column::{Column, Data};
 use crate::effect::{Goal, target_of};
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
+use crate::{Effect, Value};
+
+/// Whether a `send` may give a value away that lies on the GPU, is an open question.
+const FROM_THE_GPU: &str = "NR-204";
 
 /// Where an effect of a tick comes from: each call and `for-each` around its `send` with its end, its
 /// node and the number of the element, and so the `send`.
@@ -27,6 +30,20 @@ pub(super) struct Act {
     place: Place,
     goal: Goal,
     effect: Effect,
+}
+
+/// Whether this is a value on the GPU without sides, or a pool there, or has one in it.
+fn lies_on_the_gpu(value: &Value) -> bool {
+    match value {
+        Value::Raster { size, .. } => size.is_empty(),
+        Value::Pool { on_the_gpu, .. } => *on_the_gpu,
+        Value::List(values)
+        | Value::Case {
+            payload: values, ..
+        } => values.iter().any(lies_on_the_gpu),
+        Value::Record { fields, .. } => fields.iter().any(|(_, value)| lies_on_the_gpu(value)),
+        _ => false,
+    }
 }
 
 /// The effects of a tick, in their order.
@@ -129,6 +146,9 @@ impl Walk<'_, '_, '_> {
                 },
             })
             .collect();
+        if acts.iter().any(|act| lies_on_the_gpu(&act.effect.value)) {
+            return Err(FROM_THE_GPU);
+        }
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
     }

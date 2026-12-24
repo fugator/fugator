@@ -21,7 +21,7 @@ use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
-use crate::island::Clock;
+use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
@@ -63,6 +63,8 @@ struct Running {
     clock: Clock,
     samples: bool,
     exact: bool,
+    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
+    longest: Option<i128>,
     /// What a tick computes: the inputs, then the expressions.
     roots: Vec<usize>,
     /// How many ticks have begun.
@@ -175,6 +177,7 @@ impl Session {
             clock: Clock::DISPLAY,
             samples: false,
             exact: false,
+            longest: Some(MAX_DT),
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
             first: None,
@@ -190,6 +193,7 @@ impl Session {
                 clock: island.clock,
                 samples: island.samples,
                 exact: island.exact,
+                longest: island.longest(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
                 first: None,
@@ -325,7 +329,7 @@ fn turn(
         run,
         clock: island.clock,
         samples: island.samples,
-        exact: island.exact,
+        longest: island.longest,
         elements: &checked.elements,
         post,
         by,

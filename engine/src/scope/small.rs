@@ -7,6 +7,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::collections::is_of_collections;
 use super::defop::Defop;
+use super::matching::{branches_of_a_match, fading_of};
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
@@ -30,6 +31,8 @@ pub(crate) struct Small<'x, 'a> {
     /// Where each `fn` and `defop` is named (INCR-20): the leaves of its name, or the `fn` itself where it has
     /// none.
     named: HashMap<usize, Vec<usize>>,
+    /// The names of the `defop` that the checker comes to: not of one in a form that is not written as it must be.
+    defops: HashSet<&'a str>,
     /// Of each function that was looked at, whether something in its body is not small.
     functions: RefCell<HashMap<usize, Result<bool, &'static str>>>,
 }
@@ -90,6 +93,14 @@ fn names(tree: &Tree<'_>, out: &Scoped) -> HashMap<usize, Vec<usize>> {
         named.entry(out.defops[defop].node).or_default().push(name);
     }
     named
+}
+
+fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
+    let nodes = 0..out.roles.len();
+    nodes
+        .filter(|&node| tree.head(node) == Some("defop") && !matches!(out.roles[node], Role::Other))
+        .filter_map(|defop| tree.leaf(*tree.children(defop).get(1)?))
+        .collect()
 }
 
 /// The functions that one walk looks into.
@@ -181,6 +192,7 @@ impl<'x, 'a> Small<'x, 'a> {
             bodies,
             is_on_the_gpu,
             named: names(tree, out),
+            defops: defops(tree, out),
             functions: RefCell::default(),
         }
     }
@@ -278,6 +290,8 @@ impl<'x, 'a> Small<'x, 'a> {
     fn parts_of(&self, id: usize) -> Option<Vec<usize>> {
         let (mut parts, branches) = match &self.out.roles[id] {
             Role::Fn { .. } => return Some(Vec::new()),
+            // The same where the checker does not look.
+            Role::Apart(_) | Role::Other => return self.parts_by_the_text(id),
             Role::Match { value, branches } => (vec![*value], branches),
             Role::Fade {
                 value,
@@ -291,6 +305,26 @@ impl<'x, 'a> Small<'x, 'a> {
         Some(parts)
     }
 
+    /// The same by the text alone. What is not written as a `match` or an `xfade` has no branches: all that stands
+    /// in it is read like everything else.
+    fn parts_by_the_text(&self, id: usize) -> Option<Vec<usize>> {
+        let (mut parts, branches) = match self.tree.head(id)? {
+            "fn" => return Some(Vec::new()),
+            "match" => {
+                let branches = branches_of_a_match(self.tree, id)?;
+                (vec![self.tree.children(id)[1]], branches)
+            }
+            "xfade" => {
+                let fading = fading_of(self.tree, id)?;
+                let parts = [fading.value].into_iter().chain(fading.time).collect();
+                (parts, fading.branches)
+            }
+            _ => return None,
+        };
+        parts.extend(branches.iter().map(|&k| self.tree.children(k)[1]));
+        Some(parts)
+    }
+
     /// What this node adds itself to what computes there.
     fn size_of(&self, id: usize) -> Result<Size<'x>, &'static str> {
         if self.is_a_loop(id) {
@@ -298,7 +332,11 @@ impl<'x, 'a> Small<'x, 'a> {
             return Ok(computed.map_or(Size::NotSmall, Size::OfThese));
         }
         let function = match &self.out.roles[id] {
-            Role::Hole { .. } if self.is_of_an_unread(id) => id,
+            // Where it is only named, nothing computes (INCR-20).
+            Role::Hole { .. } if self.is_of_an_unread(id) => match self.tree.leaf(id) {
+                Some(_) => return Ok(Size::Small),
+                None => id,
+            },
             Role::Call { .. } | Role::Apply(_) => self.function_named(id).ok_or(INSTANCES)?,
             // Which function it is that is wrong, nobody says.
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
@@ -324,7 +362,7 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Defop(defop) if self.out.defops[*defop].circle.is_none() => {
                 Size::OfTheBody(function, self.body_of(&self.out.defops[*defop])?)
             }
-            Role::Hole { .. } if !self.comes_back(function) => Size::Small,
+            Role::Hole { .. } => self.size_of_an_unread(function)?,
             _ => Size::NotSmall,
         })
     }
@@ -339,13 +377,17 @@ impl<'x, 'a> Small<'x, 'a> {
                 ..
             }
         );
-        let head = self.tree.children(id).first().copied();
-        is_one && !self.out.is_like_a_hole(self.tree, head.unwrap_or(id))
+        let name = self.tree.children(id).first().copied().unwrap_or(id);
+        let is_known = |name: &str| self.defops.contains(name);
+        is_one
+            && self.tree.leaf(name).is_some_and(is_known)
+            && !self.out.is_like_a_hole(self.tree, name)
     }
 
-    /// Whether the `defop` whose name stands here, one with such an option, comes back to itself (INCR-18), by the
-    /// names in the text of it and of those that it names.
-    fn comes_back(&self, id: usize) -> bool {
+    /// What the `defop` whose name stands here, one with such an option, computes in a call. Whether what it calls is
+    /// small, nobody knows; one that comes back to itself, by the names in the text of it and of those that it names,
+    /// is not small (INCR-18).
+    fn size_of_an_unread(&self, id: usize) -> Result<Size<'x>, &'static str> {
         let tree = self.tree;
         let defops = tree.tops().iter().copied();
         let defops = defops.filter(|&top| tree.head(top) == Some("defop"));
@@ -358,13 +400,36 @@ impl<'x, 'a> Small<'x, 'a> {
             defops.map(|defop| (name(defop), defop)).collect();
         let first = defops.get(&tree.leaf(id).or(tree.head(id)));
         let (mut todo, mut seen) = (Vec::from_iter(first), HashSet::new());
+        let mut is_a_circle = false;
         while let Some(&defop) = todo.pop() {
             for id in tree.children(defop)[1] + 1..self.out.ends[defop] {
                 let next = tree.leaf(id).and_then(|word| defops.get(&Some(word)));
-                if next.is_some() && next == first {
-                    return true;
-                }
+                is_a_circle |= next.is_some() && next == first;
                 todo.extend(next.filter(|&next| seen.insert(next)));
+            }
+        }
+        let body = first.map(|&defop| tree.children(defop).get(5..).unwrap_or_default());
+        let mut body = body.unwrap_or_default().iter();
+        match (body.any(|&node| self.calls_by_a_name(node)), is_a_circle) {
+            (true, _) => Err(part::LIBRARY),
+            // The model sees no circle through a `fn` or a name alone.
+            (false, true) => Err(part::FAULT),
+            (false, false) => Ok(Size::Small),
+        }
+    }
+
+    /// Whether something computes in this text that is a call but none of a form or an operator of Fuga: outside of
+    /// each `fn` and of the patterns of a `match` or an `xfade`.
+    fn calls_by_a_name(&self, node: usize) -> bool {
+        let mut todo = vec![node];
+        while let Some(node) = todo.pop() {
+            let head = self.tree.head(node);
+            if head.is_some_and(|head| head != "fn" && !is_of_an_expression(head)) {
+                return true;
+            }
+            match self.parts_by_the_text(node) {
+                Some(parts) => todo.extend(parts),
+                None => todo.extend(self.tree.children(node)),
             }
         }
         false

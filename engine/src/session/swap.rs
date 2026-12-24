@@ -80,10 +80,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let of_island = ended(sides[0], node, &before.cells);
-                lost |= of_island.0;
-                lost_as_a_match |= of_island.0;
-                doubtful |= of_island.1;
+                let is_lost = ended(sides[0], node, &before.cells);
+                lost |= is_lost;
+                lost_as_a_match |= is_lost;
                 session.gone.insert(before.name.clone());
                 continue;
             };

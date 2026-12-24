@@ -292,13 +292,12 @@ fn an_is_that_becomes_a_match_may_be_open() {
                     "{place} {written}: {given:?}"
                 );
             }
-            // Without the word, whether the bits of the `match` are lost is open.
+            // Back to an `is` nothing is lost, for no state and no `(entered?)` stands in such a `match` (SWAP-34).
             for written in ["((C _ _) true) (_ false)", "((C _ _) (< 1 2)) (_ (< 2 1))"] {
                 let written = format!("(match e {written})");
                 let back = over_a_swap(place, &written, line, "(is e C)");
-                assert_eq!(
-                    matches!(back, Outcome::Stop { .. }),
-                    !line.ends_with("confirm"),
+                assert!(
+                    !matches!(back, Outcome::Stop { .. }),
                     "{place} {written}: {back:?}"
                 );
             }
