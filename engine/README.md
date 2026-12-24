@@ -134,9 +134,10 @@ site and the tick (RAND-04). A reader that no texel needs has read nothing: a st
 nothing there and is written down nowhere. So the kernel says as well of each reader in a branch whether
 any texel needs it, once for all of them, and where one reads a start value, it needs what was computed
 on the way to that too. The kernel stays the same from tick to tick while the program does, also when
-the first message comes to a port. Two things make another one, which a device has to compile: a `prev`
-in the delegate, which gives its start value in the first tick (PREV-06), and a keyword that comes in
-and does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts.
+the first message comes to a port. Three things make another one, which a device has to compile: a `prev`
+in the delegate, which gives its start value in the first tick (PREV-06); a keyword that comes in and
+does not stand in the text, where the kernel mixes keywords into a `hash`, as it holds their texts; and
+at a time that a loop chooses, that two of those it chooses between become equal or cease to be.
 
 The elements of a pool are the texels of a raster of one row, one for each filled place, and what the
 binders and `:index` give lies in rasters from outside. The body may have state (GPU-63), and that lies
@@ -153,23 +154,26 @@ between two ticks. `:init`, `append`, `filter` and the aggregates over a pool ar
 (GPU-05), so the CPU computes them.
 
 Nothing falls back to the CPU in silence (GPU-09). With a device the engine stops where
-without one it computes:
+without one it computes. Such a reason stands in `conformance/device.txt` once a compared program
+needs it:
 
-- for `GPU body without a kernel` (#517) at a list, a raster or a function as the value so far of a loop,
-  and at a time there that the loop replaces; at an aggregate over a list of vectors or colours, while a
-  `fold` over them has one; at a `sample` that mixes colours, whose result a value on the GPU holds in
-  binary16 (RASTER-50); at a list from outside whose elements hold more than numbers,
-  `Bool` and keywords, such as rasters, lists, times or records with a text; at a time that a texel or a
-  round computes; at a list with gaps, which a `filter` leaves, beside another one; at an `xfade` with a
-  `:time` in the body of a `for-each` over a pool, and there at a swap that asks more of a second `for-each`
-  than whether it had elements: where its body has an `if`, to which branches they came, and where the pool
-  goes over to the CPU, which ones they were; at a reader of a port or a Control of which nobody knows the
-  type (NR-137), also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text
-  names, also where no texel is read;
-- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
-  bodies of calls, at more than 32 loops in one another, at values from outside whose types have too
-  many parts, and where a texel makes more than 4 194 304 steps, those of a loop once for each round,
-  as no one can stop a GPU that computes;
+- for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
+  `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
+  body, since a kernel computes with `Int` and `Float` only; at a time or a raster that an element of a pool
+  keeps from tick to tick, as in `(prev d (seconds 1.0))`, in an `every-when` or in the payload of a case
+  under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at a `sample` that
+  mixes colours, whose result a value on the GPU holds in binary16 (RASTER-50); at two lists with gaps,
+  which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps; in the
+  body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it had
+  elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
+  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
+  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
+  where no texel is read;
+- for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
+  of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
+  that a loop chooses between, each round counted as if every texel came to it, at values from outside
+  whose types have too many parts, and where a texel makes more than 4 194 304 steps, those of a loop
+  once for each round, as no one can stop a GPU that computes;
 - for `more steps than the engine counts` where all texels of a tick together can make more than
   68 719 476 736 of these steps. That is more than a tick has on the CPU, which therefore stops at
   programs that a device computes, also for `more elements than the engine counts`; what compares them
@@ -380,7 +384,7 @@ src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
-conformance/          the comparison with the model, on whole and on broken programs, and the list of
+conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
                       crates from outside (ADR-0117)
@@ -759,7 +763,8 @@ stand in the arm itself. In this order:
    reason, `Walk::open_at`, `Walk::unstated_at` and `Checker::leave_open_at` keep it, so that a command can
    say the word and the line.
 5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
-   comparison then demands (ADR-0054 sentence 7).
+   comparison then demands (ADR-0054 sentence 7). So does a line of `conformance/device.txt` once the
+   part has its kernel.
 6. `tests/`: a file for the part, with relations every answer keeps and no expected value
    (`AGENTS.md` rule 30).
 

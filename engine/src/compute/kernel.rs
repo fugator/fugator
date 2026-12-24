@@ -17,7 +17,6 @@
 //! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
 //! the program, although the CPU alone would not have computed it.
 
-use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
@@ -44,14 +43,14 @@ use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Role, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
-/// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
-/// as in the elements of a list from outside, or as a time that a texel or a round computes; a list
-/// with gaps beside another one; a colour that a `sample` mixes; a reading with an edge rule or a filter that
-/// no text names, which counts only where a texel is read.
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
+/// round or an element computes; a time or a raster that an element keeps; a list or a function as the
+/// value so far of a loop; a colour that a `sample` mixes; two lists with gaps beside each other; what a
+/// swap asks of a second `for-each` in the body; and a reading with an edge rule or a filter that no text
+/// names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
-/// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
+/// Stops at what is lifted over a raster: what it gives arises in the GPU body.
 fn no_raster(args: &[Held]) -> Result<(), &'static str> {
     match args.iter().any(Held::is_a_raster) {
         true => Err(NO_KERNEL),
@@ -177,9 +176,12 @@ pub(super) struct Body {
 #[derive(Clone, Copy)]
 pub(super) struct Branch {
     pub(super) branch: usize,
-    /// The step that says whether the pattern fits, none where it always does.
+    /// The step that says whether the pattern fits, none where it always does. With a weight, whether
+    /// the branch runs, which several can.
     pub(super) fits: Option<usize>,
-    expression: usize,
+    pub(super) expression: usize,
+    /// The step of its weight, in an `xfade` with a `:time`.
+    pub(super) weight: Option<usize>,
 }
 
 impl Body {
@@ -215,6 +217,11 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
+    /// The same of what the cells of names from outside hold: a loop that is written again asks for the
+    /// same raster.
+    cells: BTreeMap<(usize, usize, usize, &'t str), Held>,
+    /// The images of the fields that are read of others, by the number of that one and the path.
+    pub(super) fields: BTreeMap<(usize, String), usize>,
     pub(super) needs: Vec<Task>,
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
@@ -351,6 +358,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             rasters: Vec::new(),
             images: Vec::new(),
             names: BTreeMap::new(),
+            cells: BTreeMap::new(),
+            fields: BTreeMap::new(),
             needs: Vec::new(),
             readers: Vec::new(),
             parts: 0,
@@ -676,7 +685,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     /// The branches of a `match` over this value that a texel can take, in their order, and what the
     /// names in their patterns catch (MATCH-02, MATCH-03); none while a pattern asks for a value that
     /// is not computed yet.
-    fn branches(
+    pub(super) fn branches(
         &mut self,
         body: usize,
         value: &Held,
@@ -728,6 +737,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 branch,
                 fits,
                 expression,
+                weight: None,
             });
             if fits.is_none() {
                 break;
@@ -833,9 +843,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::With { record, values, .. } => {
                 here(&[&[*record], &values_of(values)[..]].concat())
             }
-            Role::Match { value, .. } | Role::Fade { value, .. } => {
+            role @ (Role::Match { value, .. } | Role::Fade { value, .. }) => {
                 match self.bodies[body].branches.get(&node) {
-                    None => here(&[*value]),
+                    None => {
+                        let time = match role {
+                            Role::Fade { time, .. } => *time,
+                            _ => None,
+                        };
+                        here(&[*value].into_iter().chain(time).collect::<Vec<_>>())
+                    }
                     Some(branches) => {
                         let expressions = branches.iter().map(|branch| branch.expression);
                         here(&expressions.collect::<Vec<_>>())
@@ -849,7 +865,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 here(&args.iter().copied().chain(options).collect::<Vec<_>>())
             }
             Role::ForEach { pairs, .. } => {
-                here(&pairs.iter().map(|&(_, list)| list).collect::<Vec<_>>())
+                let lists: Vec<usize> = pairs.iter().map(|&(_, list)| list).collect();
+                let held = lists.iter().map(|k| self.bodies[body].held.get(k));
+                let gaps: Vec<bool> = held.map(|of| of.is_some_and(Held::has_gaps)).collect();
+                match gaps.contains(&true) {
+                    // It does not come to all elements of the others.
+                    true => {
+                        let others = lists.iter().zip(gaps).filter(|&(_, gaps)| !gaps);
+                        let others: Vec<usize> = others.map(|(&k, _)| k).collect();
+                        [here(&lists), handed_on(&others)].concat()
+                    }
+                    false => here(&lists),
+                }
             }
             Role::SizeOf(of) | Role::Rel(of) => here(&[*of]),
             Role::Sides(sides) => here(sides),
@@ -872,7 +899,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             } => match *target {
                 // The start value only where no value is held (PREV-06).
                 Target::Name(used) => match self.cell_owner(body, used) {
-                    (Around::Outside(..), _) if self.cell(body, used).is_some() => Vec::new(),
+                    (Around::Outside(instance, lane), name)
+                        if self.cell(instance, name, lane).is_some() =>
+                    {
+                        Vec::new()
+                    }
                     _ => here(&[*start]),
                 },
                 Target::Expression(of) | Target::Unsaid(of) => here(&[of, *start]),
@@ -887,22 +918,39 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         (self.owner(body, name), name)
     }
 
-    /// The names of the fields that stand behind the name where it is used.
-    pub(super) fn fields_of(&self, used: usize) -> impl Iterator<Item = &'t str> + use<'t> {
+    /// The path of the fields that stands behind the name where it is used.
+    pub(super) fn path_behind(&self, used: usize) -> &'t str {
         let path = self.leaf(self.walk.scoped.uses[used].node);
-        path.split('.').skip(1)
+        path.split_once('.').map_or("", |(_, fields)| fields)
     }
 
-    /// What the cell of a name outside the delegate holds, or the fields behind it that stand there, and
-    /// the lane in it, where a value is held.
-    fn cell(&self, body: usize, used: usize) -> Option<(Cow<'w, Data>, usize)> {
-        let (Around::Outside(instance, lane), name) = self.cell_owner(body, used) else {
-            return None;
-        };
-        let cell = self.walk.cells.values.get(&(instance, name))?;
+    /// The cell of this name in an instance outside the delegate, where it holds a value in this lane.
+    fn cell(&self, instance: usize, name: usize, lane: usize) -> Option<&'w Column> {
+        let cell = self.walk.cells.values.get(&(instance, name));
         // An element of a `for-each` that is new has no lane there yet.
-        let held = cell.active.get(lane) == Some(&true);
-        held.then(|| (cell.data.behind(self.fields_of(used)), lane))
+        cell.filter(|cell| cell.active.get(lane) == Some(&true))
+    }
+
+    /// What such a cell holds, or the field that this path reads of it, of this type; none where it
+    /// holds nothing.
+    fn in_the_cell(
+        &mut self,
+        at @ (instance, name, lane, path): (usize, usize, usize, &'t str),
+        of: Type<'t>,
+    ) -> Result<Option<Held>, &'static str> {
+        if let Some(held) = self.cells.get(&at) {
+            return Ok(Some(held.clone()));
+        }
+        let Some(cell) = self.cell(instance, name, lane) else {
+            return Ok(None);
+        };
+        let data = cell.data.behind(fields_of(path));
+        // It is there for every round that reads it later.
+        let round = std::mem::take(&mut self.round);
+        let held = self.held_outside(&data, lane, of)?;
+        self.round = round;
+        self.cells.insert(at, held.clone());
+        Ok(Some(held))
     }
 
     /// What the node gives. None where it is a call whose body was not written out yet, or a `match`
@@ -969,8 +1017,24 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let condition = self.number(&condition)?;
                 self.either(condition, &then, &otherwise)?
             }
-            // The weights that it keeps no kernel knows yet.
-            Role::Fade { time: Some(_), .. } => return Err(NO_KERNEL),
+            Role::Fade {
+                value,
+                time: Some(time),
+                branches,
+                ..
+            } => {
+                let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let given = [value, time].map(|&k| self.given((body, k)));
+                    let Some(taken) = self.fades(at, [&given[0], &given[1]], branches)? else {
+                        return Ok(Some(What::Unknown.into()));
+                    };
+                    self.bodies[body].branches.insert(node, taken);
+                    return Ok(None);
+                };
+                let mean = self.mean_of_the_branches(at, &taken)?;
+                let also = self.steps_of(body, &[*value, *time]);
+                self.with(mean, also)?
+            }
             // Without a `:time` an `xfade` gives the value of one branch (FADE-06, FADE-17).
             Role::Match { value, branches }
             | Role::Fade {
@@ -1063,10 +1127,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.looped(at, held)?
             }
             Role::ForEach { pairs, wrap, .. } => {
-                let lists = pairs.iter().map(|&(_, list)| self.given((body, list)));
-                let lists: Vec<Held> = lists.collect();
+                let nodes: Vec<usize> = pairs.iter().map(|&(_, list)| list).collect();
+                let lists: Vec<Held> = nodes.iter().map(|&k| self.given((body, k))).collect();
                 let held = self.each_of(at, &lists, *wrap)?;
-                self.with(held, lists.iter().filter_map(|list| list.step))?
+                let also = self.steps_of(body, &nodes);
+                self.with(held, also)?
             }
             Role::Make(maker) => {
                 let args = walk.arguments(node).iter();
@@ -1118,7 +1183,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         return self.called(at, callee, function.step, walk.arguments(node));
                     }
                     What::Unknown => function,
-                    _ => unreachable!("the checker calls only functions"),
+                    _ => return Err(NO_KERNEL),
                 }
             }
             Role::Call {
@@ -1130,8 +1195,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             } => {
                 let code = self.code_of_an_operator(body, node, *defop)?;
                 let callee = self.inside(at, code, (*branch, *reader));
-                let given: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
-                no_raster(&given)?;
+                if walk.typed.lifted.contains(&node) {
+                    let given: Vec<Held> = args.iter().map(|&k| self.given((body, k))).collect();
+                    no_raster(&given)?;
+                }
                 return self.called(at, callee, None, args);
             }
             Role::Prev {
@@ -1142,16 +1209,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 Target::Name(used) => match self.cell_owner(body, used) {
                     (Around::Body(owner), name) => {
                         let start = self.given((body, *start));
-                        self.looks_back((owner, name), Some(used), &start)?
+                        self.looks_back((owner, name), self.path_behind(used), &start)?
                     }
-                    _ => match self.cell(body, used) {
-                        Some((data, lane)) => self.held_outside(&data, lane, self.type_of(node))?,
-                        None => self.given((body, *start)),
-                    },
+                    (Around::Outside(instance, lane), name) => {
+                        let at = (instance, name, lane, self.path_behind(used));
+                        match self.in_the_cell(at, self.type_of(node))? {
+                            Some(held) => held,
+                            None => self.given((body, *start)),
+                        }
+                    }
                 },
                 Target::Expression(of) | Target::Unsaid(of) => {
                     let [of, start] = [of, *start].map(|k| self.given((body, k)));
-                    let last = self.looks_back(at, None, &start)?;
+                    let last = self.looks_back(at, "", &start)?;
                     self.with(last, of.step)?
                 }
             },
@@ -1508,9 +1578,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 What::Unknown.into()
             }
             Some(column) => {
-                let field = column
-                    .data
-                    .behind(path.split('.').filter(|name| !name.is_empty()));
+                let field = column.data.behind(fields_of(path));
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }
@@ -1543,6 +1611,11 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         self.steps.push(step);
         Ok(self.steps.len() - 1)
     }
+}
+
+/// The names of the fields on a path; none on an empty one.
+pub(super) fn fields_of(path: &str) -> impl Iterator<Item = &str> {
+    path.split('.').filter(|name| !name.is_empty())
 }
 
 /// The expressions of the values that a record or a `with` gets.

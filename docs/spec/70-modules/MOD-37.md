@@ -29,6 +29,13 @@ N42 zu P3 ([[ADR-0073]]).
 1
 ```
 
+Eine Definition, die in den Klammern von `module` steht, liest der Prüfer nicht; was ihr Name meint, ist wie ein Loch ([[FIND-12]]):
+
+```fuga finding=E-MODUL-02@1
+(module haupt (defop helfer [] -> 1))
+(helfer)
+```
+
 ## Modell
 
 `:private` mit einem Vektor von Namen meldet nichts:

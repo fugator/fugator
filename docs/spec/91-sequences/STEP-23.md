@@ -86,7 +86,7 @@ def state_in_one_moment(facts):
         bound = {e.path: [(node.path, n.text) for n in let_parts(node)[0][k:]]
                  for what, node in steps if what == 'let' for k, e in enumerate(let_parts(node)[1])}
         for what, node in steps:
-            place = written_at(node, facts)
+            place = node.path
             if what is None and not holds_sequence(node, facts) or what == 'asked' and place in bound and not holds_sequence(node, facts):
                 sites = sites_of_state(node, facts) + [
                     (p.line, f'{p.head} in Zeile {p.line}') for p in facts.notes.get('prevs', []) if lies_in(p.place, place)

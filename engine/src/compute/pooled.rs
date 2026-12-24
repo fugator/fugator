@@ -21,9 +21,10 @@ use std::rc::Rc;
 
 use super::cells::{Element, ElementKey, Key};
 use super::each::Each;
+use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Held, What};
 use super::instances::Types;
-use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower};
+use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
 use super::outside::Type;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
@@ -70,6 +71,9 @@ enum Wrote {
     Reset,
     /// A branch of an `if` or an `xfade`: whether it was taken.
     Branch,
+    /// An `xfade` with a `:time`: what the elements keep of each case, and how many texels its value
+    /// has.
+    Cases(Vec<(Kept, usize)>),
     /// An `every-when`: whether it was due. Its context, and the `every-when` around it.
     Every(At, Option<Slower>),
     /// A `pulse-every`.
@@ -88,12 +92,12 @@ enum Wrote {
 /// What a builder knows of the elements whose body it writes down.
 pub(super) struct Elements<'w> {
     /// For each texel the lane of its element in the instance of the `for-each`.
-    lanes: &'w [usize],
+    pub(super) lanes: &'w [usize],
     /// The lanes there whose element is new in this tick (EACH-14).
     new: &'w [bool],
     /// Of each cell that the kernel reads, by its place, the step that says whether it holds a value,
     /// and that.
-    cells: BTreeMap<(At, Vec<&'w str>), (usize, Held)>,
+    cells: BTreeMap<(At, &'w str), (usize, Held)>,
     /// Of each context that an `(entered?)` reads, the step that says whether the element enters it.
     entering: BTreeMap<At, usize>,
     /// For each `every-when` the step that says whether its body runs, and the one that says whether it
@@ -105,6 +109,8 @@ pub(super) struct Elements<'w> {
     asks: [Option<usize>; 2],
     /// Of each `for-each` in a body the mark that each of its elements needs.
     filled: BTreeMap<At, usize>,
+    /// Of each `xfade` with a `:time` what the elements keep.
+    pub(super) weights: BTreeMap<At, Weights>,
 }
 
 /// The notes of a kernel, and what comes of them.
@@ -146,7 +152,7 @@ impl Notes {
 #[derive(Clone, Copy)]
 pub(super) struct State {
     /// The number of its instance, if it has one by now.
-    instance: Option<usize>,
+    pub(super) instance: Option<usize>,
     /// The call that calls it; none for the body of the `for-each`.
     call: Option<At>,
 }
@@ -238,6 +244,7 @@ impl Walk<'_, '_, '_> {
             marks: BTreeMap::new(),
             asks: [None; 2],
             filled: BTreeMap::new(),
+            weights: BTreeMap::new(),
         });
         let elements: Vec<usize> = elements.collect();
         let given = given.iter().map(|data| data.pick(&elements));
@@ -345,20 +352,44 @@ impl Walk<'_, '_, '_> {
             // Of an element in which it did not run the texels say nothing; there stands what another one
             // has.
             let some = ran.iter().position(|&ran| ran);
-            let held = match &what {
-                Wrote::Cell(held, parts) => {
-                    let of = |(lane, &ran): (usize, &bool)| match ran {
-                        true => element[lane],
-                        false => some.and_then(|some| element[some]),
-                    };
-                    let elements: Option<Vec<usize>> = ran.iter().enumerate().map(of).collect();
-                    let elements = elements.unwrap_or_default();
-                    let texels: Vec<Rc<Data>> = (0..*parts).map(|_| next()).collect();
-                    let mut texels = texels.iter().map(|of| Rc::new(of.pick(&elements)));
-                    some.map(|_| self.data_of(held, &mut texels, many))
-                }
-                _ => None,
+            let elements = ran.iter().enumerate().map(|(lane, &ran)| match ran {
+                true => element[lane],
+                false => some.and_then(|some| element[some]),
+            });
+            let elements: Option<Vec<usize>> = elements.collect();
+            let elements = elements.unwrap_or_default();
+            let mut of_the_lanes = |parts: usize| -> Vec<Rc<Data>> {
+                let texels = (0..parts).map(|_| next());
+                texels.map(|of| Rc::new(of.pick(&elements))).collect()
             };
+            let (mut held, mut cases) = (None, Vec::new());
+            match &what {
+                Wrote::Cell(of, parts) => {
+                    let texels = of_the_lanes(*parts);
+                    held = some.map(|_| self.data_of(of, &mut texels.into_iter(), many));
+                }
+                Wrote::Cases(of) => {
+                    for (kept, parts) in of {
+                        let mut texels = of_the_lanes(2 + parts).into_iter();
+                        let first = [texels.next(), texels.next()];
+                        let [Some(has), Some(weight)] = &first else {
+                            unreachable!("the kernel gives both")
+                        };
+                        let (Data::Bool(has), Data::Float(weight)) = (&**has, &**weight) else {
+                            unreachable!("whether it has a weight, and that")
+                        };
+                        if some.is_some() {
+                            cases.push(KeptByLane {
+                                case: kept.case,
+                                has: has.clone(),
+                                weight: weight.clone(),
+                                value: self.data_of(&kept.value, &mut texels, many),
+                            });
+                        }
+                    }
+                }
+                _ => {}
+            }
             let holds = match &what {
                 Wrote::Branch | Wrote::Every(..) => in_the_lanes(&next()),
                 _ => Vec::new(),
@@ -391,6 +422,7 @@ impl Walk<'_, '_, '_> {
                 Wrote::Branch => {
                     self.enter_a_branch(here, &holds, &ran);
                 }
+                Wrote::Cases(_) => self.keep_the_cases(here, cases, &ran)?,
                 Wrote::Every((context, branch), slower) => {
                     let mut runs = holds.clone();
                     self.cells.run_after_a_swap(here, &mut runs, &ran);
@@ -471,13 +503,13 @@ impl Walk<'_, '_, '_> {
 
 impl<'t> Builder<'_, 't, '_, '_> {
     /// What each element has in a column with a lane for each of them.
-    fn of_each_element(&mut self, data: &Data) -> Result<Held, &'static str> {
-        let shape = self.shape_of(data, Type::Unknown)?.ok_or(NO_KERNEL)?;
+    pub(super) fn of_each_element(&mut self, data: &Data) -> Result<Held, &'static str> {
+        let shape = self.shape_of(data, Type::Unknown)?;
         self.at_the_place(&shape)
     }
 
     /// The step of a `Bool` from outside for each element.
-    fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
+    pub(super) fn flag(&mut self, of_lane: impl Fn(usize) -> bool) -> Result<usize, &'static str> {
         let elements = self.elements.as_ref().expect("it has some");
         let flags = elements.lanes.iter().map(|&lane| of_lane(lane)).collect();
         let raster = self.row(Data::Bool(flags))?;
@@ -556,6 +588,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         let writes = match role {
             Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse { .. } => true,
+            Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
             Role::If {
@@ -617,6 +650,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// Whether an element that computes a `match` or an `xfade` takes this branch of it: no one before
     /// it fits, and it does; none where each does.
     fn takes(&mut self, (body, form): At, branch: usize) -> Result<Option<usize>, &'static str> {
+        let taken = self.bodies[body].taken(form);
+        let of = taken.iter().find(|of| of.branch == branch);
+        // Under a `:time` it runs beside others.
+        if let Some(of) = of.filter(|of| of.weight.is_some()) {
+            return Ok(of.fits);
+        }
         let mut all = None;
         for k in 0..self.bodies[body].taken(form).len() {
             let of = self.bodies[body].taken(form)[k];
@@ -636,7 +675,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// The step that says whether a `reset-when` around this place takes away the state there, or a
     /// branch under `:inactive :reset` that is entered (FADE-25); none where there is no such one. What
     /// computes the place computes all that stands around it, and so these conditions.
-    fn resets(&mut self, at: At) -> Result<Option<usize>, &'static str> {
+    pub(super) fn resets(&mut self, at: At) -> Result<Option<usize>, &'static str> {
         let mut resets = Vec::new();
         let around: Vec<(At, usize)> = self.around(at).collect();
         for ((body, around), node) in around {
@@ -653,18 +692,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 _ => {}
             }
         }
-        let mut any = None;
-        for step in resets {
-            any = Some(match any {
-                None => step,
-                Some(any) => self.push(Step::Call(Op::Library(Head::Or), vec![any, step]))?,
-            });
-        }
-        Ok(any)
+        self.any(resets)
     }
 
     /// This, where nothing has taken away the state at the place in this tick, else the other.
-    fn unless_reset(
+    pub(super) fn unless_reset(
         &mut self,
         at: At,
         flag: usize,
@@ -684,13 +716,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn cell_of_each(
         &mut self,
         at: At,
-        used: Option<usize>,
+        path: &'t str,
         like: &Held,
     ) -> Result<(usize, Held), &'static str> {
-        let fields = used.into_iter().flat_map(|used| self.fields_of(used));
-        let fields: Vec<&str> = fields.collect();
         let elements = self.elements.as_ref().ok_or(NO_KERNEL)?;
-        if let Some(cell) = elements.cells.get(&(at, fields.clone())) {
+        if let Some(cell) = elements.cells.get(&(at, path)) {
             return Ok(cell.clone());
         }
         let (body, node) = at;
@@ -711,7 +741,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 // Of an element that has none it is any value.
                 let last = cell.active.len() - 1;
                 let lanes: Vec<usize> = lanes.iter().map(|&lane| lane.min(last)).collect();
-                self.of_each_element(&cell.data.behind(fields.iter().copied()).pick(&lanes))?
+                self.of_each_element(&cell.data.behind(fields_of(path)).pick(&lanes))?
             }
             None => {
                 let any = self.anything_like(like)?.ok_or(NO_KERNEL)?;
@@ -720,7 +750,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         };
         self.round = round;
         let elements = self.elements.as_mut().expect("it has some");
-        elements.cells.insert((at, fields), (held, value.clone()));
+        elements.cells.insert((at, path), (held, value.clone()));
         Ok((held, value))
     }
 
@@ -728,13 +758,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
     pub(super) fn looks_back(
         &mut self,
         at: At,
-        used: Option<usize>,
+        path: &'t str,
         start: &Held,
     ) -> Result<Held, &'static str> {
         if matches!(start.what, What::Unknown) {
             return Ok(What::Unknown.into());
         }
-        let (held, value) = self.cell_of_each(at, used, start)?;
+        let (held, value) = self.cell_of_each(at, path, start)?;
         self.either(held, &value, start)
     }
 
@@ -752,7 +782,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         {
             return Ok(What::Unknown.into());
         }
-        let (held, last) = self.cell_of_each(at, None, value)?;
+        let (held, last) = self.cell_of_each(at, "", value)?;
         let holds = self.number(condition)?;
         let empty = self.push(Step::Call(Op::Not, vec![held]))?;
         let or = Op::Library(Head::Or);
@@ -1009,7 +1039,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let not = self.push(Step::Call(Op::Not, vec![holds]))?;
                 vec![(*then, Some(holds)), (*otherwise, Some(not))]
             }
-            Role::Match { .. } | Role::Fade { .. } => {
+            role @ (Role::Match { .. } | Role::Fade { .. }) => {
+                if let Role::Fade { time: Some(_), .. } = role {
+                    self.what_it_keeps(mark, at, notes)?;
+                }
                 let branches = self.bodies[body].taken(node).iter();
                 let branches: Vec<usize> = branches.map(|of| of.branch).collect();
                 let of = branches.into_iter();
@@ -1029,6 +1062,30 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, (body, branch), None, vec![taking], Wrote::Branch);
             }
         }
+        Ok(())
+    }
+
+    /// What an `xfade` with a `:time` keeps of each case.
+    fn what_it_keeps(
+        &mut self,
+        mark: usize,
+        at: At,
+        notes: &mut Notes,
+    ) -> Result<(), &'static str> {
+        let elements = self.elements.as_ref().expect("it has some");
+        let kept = elements.weights[&at].cases.clone();
+        let (mut says, mut cases) = (Vec::new(), Vec::new());
+        for of in kept {
+            says.push(match of.has {
+                Some(has) => has,
+                None => self.push(Step::Literal(Scalar::Bool(true)))?,
+            });
+            says.push(of.weight);
+            let (leaves, _) = self.leaves_that_count(&of.value)?.ok_or(NO_KERNEL)?;
+            cases.push((of, leaves.len()));
+            says.extend(leaves);
+        }
+        notes.add(mark, at, None, says, Wrote::Cases(cases));
         Ok(())
     }
 
