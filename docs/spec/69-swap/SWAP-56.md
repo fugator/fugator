@@ -307,6 +307,25 @@ Ist das Argument kein Name, hat der Eingang keine Zelle, der er entspräche. Hie
   (+ 100 tempo))
 ```
 
+Nennt ein eigener Zuordnungshinweis den Eingang, behält er seinen Wert auch dann:
+
+```fuga clean value=2,6,110,114
+(defop z [(x Int)] -> Int
+  (let [d (+ x (prev x 0))] d))
+(let [t (+ (prev t 0) 1)
+      p (z (* 2 t))]
+  p)
+;; === swap 2
+(Moved [main p z x] [main x])
+(Moved [main p z d] [main p])
+(defop z [(x Int)] -> Int
+  (let [d (+ x (prev x 0))] d))
+(let [t (+ (prev t 0) 1)
+      x (* 2 t)
+      p (+ x (prev x 0))]
+  (+ 100 p))
+```
+
 Ein Aufruf, durch den beide Stellen gehen, ist der Fall nicht; seine Eingänge findet der Swap wie jede Zelle ([[SWAP-04]], [[SWAP-08]]). Und ohne Zuordnungshinweis beginnt der Eingang eines neuen Aufrufs von vorn wie jede neue Zelle:
 
 ```fuga clean value=5,5,115,105

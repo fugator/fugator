@@ -1005,7 +1005,7 @@ def names_by_hints(p, side):
             name = defops[written(body[:i])].items[1].text
             begins += [(body[:i + 1], names, moves) for names, moves in p.hints.moves.items() if names[not old] == name]
         for way, names, moves in begins:
-            for n in numbers(b, body[len(way):], moves)[:1]:
+            for n in numbers(b, body[len(way):], moves):
                 return f'({n} {names})'
         return None
     return name_at
