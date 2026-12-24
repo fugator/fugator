@@ -160,46 +160,105 @@ Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß 
   (for-each [x [1 2] :key x] (mit f x)))
 ```
 
-Welche Instanz ein Aufruf einer Methode nimmt, sagt erst der Typ an seiner Stelle ([[IFACE-11]]). Der Bericht nimmt die, die rechnet; der Prüfer fragt jede Instanz des Interfaces. Sagen alle dasselbe, gilt es, auch wo ein `let` die Methode an einen Namen bindet:
+Ein Aufruf einer Methode ist klein, wenn er es für die Instanz ist, die er nimmt ([[IFACE-11]]). Hier ist die für `Int` klein und die für `Float` nicht, und `x` ist ein `Int`; das gilt auch, wo ein `let` die Methode an einen Namen bindet:
 
 ```fuga finding=W-HINWEIS-01@4 value=[2|3]
 (definterface T [t] (zahl [(n t)] -> t))
 (instance T Int (zahl [n] (+ n 1)))
-(instance T Float (zahl [n] n))
+(instance T Float (zahl [n] (float (count (range (int n))))))
 (for-each [x [1 2] :key x] (zahl x))
 ```
 
 ```fuga finding=W-HINWEIS-01@4 value=[2|3]
 (definterface T [t] (zahl [(n t)] -> t))
 (instance T Int (zahl [n] (+ n 1)))
-(instance T Float (zahl [n] n))
+(instance T Float (zahl [n] (float (count (range (int n))))))
 (let [f zahl] (for-each [x [1 2] :key x] (f x)))
 ```
 
-Sagen sie Verschiedenes, hält das Modell am selben Kasten an; hier ist nur die Instanz für `Float` klein:
-
-```fuga clean open=small-instances
+```fuga clean value=[1|2]
 (definterface T [t] (zahl [(n t)] -> t))
 (instance T Int (zahl [n] (count (range n))))
 (instance T Float (zahl [n] n))
 (for-each [x [1 2] :key x] (zahl x))
 ```
 
+Ob eine Methode rekursiv ist, hängt ebenso an der Instanz: Hier ruft die für `Float` über `f` die für `Int` auf und keine sich selbst:
+
+```fuga finding=W-HINWEIS-01@5 value=[2|3]
+(definterface T [t] (zahl [(x t)] -> t))
+(instance T Int (zahl [x] (+ x 1)))
+(instance T Float (zahl [x] (float (f (int x)))))
+(defop f [(n Int)] -> Int (zahl n))
+(for-each [x [1 2] :key x] (f x))
+```
+
+Im Körper eines generischen `defop` nimmt der Aufruf eine der Instanzen, die die Aufrufe des `defop` festlegen. Ist es nur eine oder sagen alle dasselbe, gilt es; sonst hängt es an der Ausprägung, und das Modell hält am selben Kasten an:
+
+```fuga finding=W-HINWEIS-01@5 value=[2|3]
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] (float (count (range (int n))))))
+(defop je [(x s)] -> s :where [(T s)] (zahl x))
+(for-each [x [1 2] :key x] (je x))
+```
+
+```fuga finding=W-HINWEIS-01@5 value=[3|4]
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] n))
+(defop je [(x s)] -> s :where [(T s)] (zahl x))
+(for-each [x [1 2] :key x] (+ (je x) (int (je 1.5))))
+```
+
 ```fuga clean open=small-instances
 (definterface T [t] (zahl [(n t)] -> t))
-(instance T Int (zahl [n] (count (range n))))
-(instance T Float (zahl [n] n))
-(let [f zahl] (for-each [x [1 2] :key x] (f x)))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] (float (count (range (int n))))))
+(defop je [(x s)] -> s :where [(T s)] (zahl x))
+(for-each [x [1 2] :key x] (+ (je x) (int (je 1.5))))
 ```
+
+```fuga clean open=small-instances
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] (float (count (range (int n))))))
+(defop je [(x s)] -> s :where [(T s)] (let [f zahl] (f x)))
+(for-each [x [1 2] :key x] (+ (je x) (int (je 1.5))))
+```
+
+Führt nur eine der Instanzen, die in Frage kommen, zurück, weiß es auch nicht, ob der `defop` rekursiv ist:
+
+```fuga clean open=small-instances
+(definterface T [t] (zahl [(n t)] -> Int))
+(instance T Int (zahl [n] n))
+(instance T (List Int) (zahl [n] (je (count n))))
+(defop je [(x s)] -> Int :where [(T s)] (zahl x))
+(for-each [y [1 2] :key y] (+ (je y) (je [1 2])))
+```
+
+Der Bericht nimmt die Methode, die rechnet. Ruft sie die einer anderen Instanz auf, ist das keine Rekursion:
 
 ```pycon
->>> report('''(definterface T [t] (zahl [(n t)] -> t))
-... (instance T Int (zahl [n] (count (range n))))
-... (instance T Float (zahl [n] n))
-... (+ (zahl 2) (int (zahl 0.5)))''')
-L S S S  (count (range n))  (im Aufruf (zahl 2))
-L S S S  (range n)  (im Aufruf (zahl 2))
-L S S S  (zahl 2)
+>>> report('''(definterface T [t] (zahl [(x t)] -> Int))
+... (instance T Int (zahl [x] (+ x 1)))
+... (instance T (List Int) (zahl [x] (sum (for-each [y x] (zahl y)))))
+... (zahl [1 2])''')
+L S S S  (sum (for-each [y x] (zahl y)))  (im Aufruf (zahl [1 2]))
+L S S S  (for-each [y x] (zahl y))  (im Aufruf (zahl [1 2]))
+L S S S  (zahl [1 2])
+L S S S  [1 2]
+```
+
+Eine Methode, die wie eine Form der Bibliothek heißt, ist keine:
+
+```pycon
+>>> report('''(definterface S [t] (sum [(x t)] -> t))
+... (instance S Int (sum [n] (count (range n))))
+... (sum 3)''')
+L S S S  (count (range n))  (im Aufruf (sum 3))
+L S S S  (range n)  (im Aufruf (sum 3))
+L S S S  (sum 3)
 ```
 
 Ein `fn`, der über einen Pool auf der GPU läuft und in seinem Körper wieder bei demselben Aufruf ankommt, ist rekursiv wie ein Operator ([[INCR-07]]) und nicht klein; er ist auch ein Kreis ([[CYCLE-01]]):
@@ -260,23 +319,29 @@ Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, w
 
 ```python
 def uses_leading_to(form, facts):
-    """The uses of a name that may lead to this defop or method (led_to in PURE-31)."""
-    return [u for u in facts.uses if any(f is form for f in led_to(u, facts))]
+    """The uses of a name that may lead to this defop or method (leads in 66-gpu)."""
+    return [u for u in facts.uses if any(f.path == form.path for f in leads(u, facts))]
 
 
-def recursive(form, facts):
-    """Does the defop or the method call itself, also through others?"""
-    return any(lies_in(u.path, p) for p in reach(form.path, facts) for u in uses_leading_to(form, facts))
+def comes_back(form, to, facts):
+    """Does a call of this defop or method lead to a call of the other, also through others? Where only a method may lead
+    there of which the type does not say the instance, the model stops."""
+    for sure in (True, False):
+        for u in facts.uses:
+            forms = leads(u, facts) if lies_in(u.path, form.path) else []
+            if (len(forms) == 1 or not sure) and any(to.path in reach(f.path, facts, sure) for f in forms):
+                return sure or not_modelled('small-instances', f'welche Instanz {u.name} in Zeile {u.line} nimmt')
+    return False
 
 
 def written_body(form):
     """What a defop, which lies on the top level, or a method, which lies in its instance, computes."""
-    return defop_parts(form)[3] if len(form.path) == 1 else form.items[2:]
+    return split_options(defop_parts(form)[3])[1] if len(form.path) == 1 else form.items[2:]
 
 
 def large(form, facts):
     """Is a call of this defop or method not small: is it recursive, or does its body compute something that is not small?"""
-    return recursive(form, facts) or any(computes_not_small(computing(b), facts) for b in written_body(form))
+    return comes_back(form, form, facts) or any(computes_not_small(computing(b), facts) for b in written_body(form))
 
 
 def agreed(answers, use):
@@ -299,7 +364,7 @@ def not_small(node, facts, seen=()):
         return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(agreed([large(form, facts) for form in led_to(u, facts)], u) for u in facts.uses if u.path == head.path)
+    return any(agreed([large(form, facts) for form in leads(u, facts)], u) for u in facts.uses if u.path == head.path)
 
 
 def computing(node):
@@ -322,11 +387,11 @@ def body_called(use, facts, seen):
     """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, of a method, or of the fn that
     a let binds to the name, also through a name that a let binds to another; a record or a case of an enum has none.
     Which function a parameter or another value names, only an instance knows (kern 9.4)."""
-    led = led_to(use, facts)
-    if led:
-        if len(led) > 1:
-            agreed([large(form, facts) for form in led], use)
-        return written_body(led[0])
+    forms = leads(use, facts)
+    if forms:
+        if len(forms) > 1:
+            agreed([large(form, facts) for form in forms], use)
+        return written_body(forms[0])
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
         return []
@@ -346,7 +411,7 @@ def computes_not_small(nodes, facts, seen=()):
         if not_small(n, facts, seen):
             return True
         use = next((u for u in facts.uses if is_call(n) and u.path == n.items[0].path and u.binding is not None), None)
-        if use is not None and id(use.binding) not in seen and any(
+        if use is not None and not leads(use, facts) and id(use.binding) not in seen and any(          # not_small asked what it leads to
                 computes_not_small(computing(b), facts, seen + (id(use.binding),)) for b in body_called(use, facts, ())):
             return True
     return False

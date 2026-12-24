@@ -174,9 +174,13 @@ class Report:
             return self.occurrence(node, run, lambda: evaluate_form(node, env, run), lambda: inputs(self, node, env, run))
         return watched
 
+    def runs(self, call):
+        """Is this a form that runs a function, not a call of a function that hides its name?"""
+        return is_call(call) and built_in(node_at(self.trees, written(call.path)), facts_of(self.trees)) in LOOPS
+
     def called(self, call, compute):
         """A fn computes where it is called (INCR-20); where a form calls it, nothing stands in its runs (INCR-21)."""
-        if is_call(call) and call.items[0].text in FORMS:
+        if self.runs(call):
             return self.quiet(compute)
         self.contexts.append(call.path)
         try:
@@ -188,7 +192,7 @@ class Report:
         """A call of a defop: in a call that closes a circle of calls nothing stands (INCR-21); a written call that is
         not small is an expression of its own (INCR-18), with the code of the defop as an input (INCR-12)."""
         facts = facts_of(self.trees)
-        if any(a is defop or a.path in reach(defop.path, facts) for a in self.operators):
+        if any(a.path == defop.path or comes_back(defop, a, facts) for a in self.operators):
             return self.quiet(compute)
         self.operators.append(defop)
         try:
@@ -202,7 +206,7 @@ class Report:
 
     def method(self, form, args, run, call, compute):
         """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
-        if is_call(call) and call.items[0].text in FORMS:
+        if self.runs(call):
             return self.quiet(compute)
         return self.operator(form, args, run, call, compute)
 

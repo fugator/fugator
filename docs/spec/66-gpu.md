@@ -121,7 +121,43 @@ def shows_raster(node, facts):
 
 ![[GPU-05]]
 
-Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop` und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop`, dessen bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+Ein GPU-Körper rechnet, was in ihm steht, und was er aufruft: den Körper eines `defop`, den einer Methode in der Instanz, die der Aufruf nimmt ([[IFACE-11]]), und den einer Funktion, für die ein Name in ihm steht, ob ein `let` in ihm oder außerhalb ihn bindet und über wie viele Namen: eines `fn` oder des `defop` oder der Methode, deren bloßer Name sie ist ([[FN-05]]). Was dort nicht geht, meldet der Prüfer am Aufruf im GPU-Körper ([[GPU-23]], [[GPU-25]]); was im GPU-Körper selbst steht, an seiner Stelle. Der Prüfer sammelt deshalb zu jedem GPU-Körper die Körper, die er erreicht, jeden mit der Zeile des Aufrufs, über den er ihn erreicht.
+
+Im Körper eines generischen `defop` sagt der Typ allein nicht, welche Instanz der Aufruf einer Methode nimmt; der Prüfer nimmt sie, wenn alle Aufrufe des `defop` dieselbe festlegen ([[GPU-80]]), und hält sonst an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga finding=E-GPU-04@5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell String (hell [x] (if (= x "a") 1.0 0.0)))
+(instance Hell Float (hell [x] x))
+(defop je [(x s)] -> Float :where [(Hell s)] (hell x))
+(generate (rel 1.0) (fn [p] (je "a")))
+```
+
+```fuga clean open=signatures size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell String (hell [x] (if (= x "a") 1.0 0.0)))
+(instance Hell Float (hell [x] x))
+(defop je [(x s)] -> Float :where [(Hell s)] (hell x))
+(let [a (je "a")] (generate (rel 1.0) (fn [p] (+ a (je p.uv.x)))))
+```
+
+Ein Aufruf über ein Raster liftet eine Methode wie einen Operator ([[RASTER-31]]), und ihr Körper rechnet je Texel:
+
+```fuga finding=E-GPU-04@4 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [n] 1.0))
+(hell (generate (rel 1.0) (fn [p] p.uv.x)))
+```
+
+Ein Wert auf der GPU nimmt die Instanz seines Texels ([[GPU-79]]):
+
+```fuga finding=E-GPU-04@4 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] (if (= "a" "b") 1.0 x)))
+(instance Hell Int (hell [n] 1.0))
+(let [m (mean (generate (rel 1.0) (fn [p] p.uv.x)) :else 0.0)] (generate (rel 1.0) (fn [p] (hell m))))
+```
 
 ```python
 GPU_BODIES = []           # functions(facts) giving the expressions that are the body of a GPU body, each a body or the fn that has it, or its name (chapter 67)
@@ -134,11 +170,11 @@ def bodies_written(facts):
 
 def gpu_bodies(facts, beside=None):
     """The GPU bodies and what a call in one reaches: (the place of a body, the line of the call in a GPU body through
-    which it is reached, None in a GPU body itself). A call that lifts a defop computes its body per texel (GPU-05).
+    which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05).
     beside: the place of a defop whose calls are not followed."""
     behind = [(node, behind_names(node, facts)) for hook in GPU_BODIES for node in hook(facts)]
     found = [((fn if built_in(fn, facts) == 'fn' else node).path, None) for node, fn in behind]
-    found += [(defop.path, call.line) for call, defop in operator_calls(facts) if lifts(call, facts)]
+    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call, facts) for form in one_form(head, facts)]
     todo = list(found)
     while todo:
         place, line = todo.pop()
@@ -162,13 +198,36 @@ def behind_names(node, facts, seen=()):
 
 
 def called_from(place, facts):
-    """The bodies a call at this place reaches, each with the line of the call: of a defop, and of a function a name there
-    stands for, a fn or the bare name of a defop, which is a fn that calls it (FN-05)."""
+    """The bodies a call at this place reaches, each with the line of the call: of a defop or a method, and of a function a
+    name there stands for, a fn or the bare name of a defop or a method, which is a fn that calls it (FN-05)."""
     functions = {fn.path: fn.path for fn, owner in facts.notes.get('fns', [])}
-    functions |= {use.path: defop.path for use, defop in bare_operator_names(facts)}
+    heads = {id(head) for head in facts.notes.get('called', [])}
+    functions |= {use.path: form.path for use in facts.uses if id(use) not in heads for form in one_form(use, facts)}
     named = [(behind_names(node_at(facts, u.path), facts).path, u.line) for u in facts.uses if lies_in(u.path, place)]
-    return ([(defop.path, call.line) for call, defop in operator_calls(facts) if lies_in(call.path, place)]
+    return ([(form.path, call.line) for call, head in facts.notes.get('calls', []) if lies_in(call.path, place) for form in one_form(head, facts)]
             + [(functions[path], line) for path, line in named if path in functions])
+
+
+def leads(use, facts):
+    """The defop, or the methods, the name at this use may lead to (led_to in PURE-31): of the methods those whose instance
+    is for a type the place has, in a defop also through what its calls give (IFACE-11); all of them where none is."""
+    forms, given = led_to(use, facts), typing(facts).facts.notes.get('instantiated', {})
+    if len(forms) < 2 or use.path not in given and use.path[:-1] not in given:
+        return forms
+    interface = node_at(facts, use.binding.place).items[1].text
+    [typ] = given.get(use.path, given.get(use.path[:-1])).values()
+    types = [resolved(typ).args[0] if shape(typ) == 'GpuValue' else typ for typ in [typ, *at_calls(typ, use.path, facts)]]
+    places = [inst.path for (i, name), inst in facts.notes['instance-of'].items() if i == interface and name in [show_type(typ) for typ in types]]
+    return [m for m in forms if any(lies_in(m.path, place) for place in places)] or forms
+
+
+def one_form(use, facts):
+    """The one defop or method the name at this use leads to; where the type does not say which, the model stops."""
+    forms = leads(use, facts)
+    stop = f'welche Instanz {use.name} in Zeile {use.line} nimmt'
+    if len(forms) > 1 and f'signatures: {stop}' not in facts.undetermined:
+        leave_open(facts, 'signatures', stop)
+    return forms if len(forms) == 1 else []
 
 
 def calls_of(facts, wanted):
