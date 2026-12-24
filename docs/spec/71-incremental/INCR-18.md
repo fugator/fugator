@@ -45,6 +45,20 @@ Ein Operator, dessen Körper klein ist, steht nicht im Bericht:
 >>> report('(defop doppelt [(k Int)] -> Int (* k 2))\n(let [n (+ (prev n 0) 1)] (doppelt n))')
 ```
 
+Eine Methode eines Interface rechnet wie ein `defop` ([[59-interfaces]]) und steht ebenso im Bericht:
+
+```pycon
+>>> report('''(definterface T [t] (zahl [(n t)] -> t))
+... (instance T Int (zahl [n] (count (range n))))
+... (+ (zahl 2) (zahl 3))''')
+L S S S  (count (range n))  (im Aufruf (zahl 2))
+L S S S  (count (range n))  (im Aufruf (zahl 3))
+L S S S  (range n)  (im Aufruf (zahl 2))
+L S S S  (range n)  (im Aufruf (zahl 3))
+L S S S  (zahl 2)
+L S S S  (zahl 3)
+```
+
 Ein Zweig von `match` und `xfade` rechnet nur seinen Ausdruck, nicht sein Muster ([[MATCH-02]]), und ein Fall eines Enums und ein Record rechnen nichts als ihre Argumente; ein Operator, der nur so rechnet, ist klein, und `:key` ändert nichts:
 
 ```fuga finding=W-HINWEIS-01@3 value=[1|1]
@@ -146,6 +160,48 @@ Klein ist je Ausprägung (kern 9.4): Welche Funktion ein Parameter nennt, weiß 
   (for-each [x [1 2] :key x] (mit f x)))
 ```
 
+Welche Instanz ein Aufruf einer Methode nimmt, sagt erst der Typ an seiner Stelle ([[IFACE-11]]). Der Bericht nimmt die, die rechnet; der Prüfer fragt jede Instanz des Interfaces. Sagen alle dasselbe, gilt es, auch wo ein `let` die Methode an einen Namen bindet:
+
+```fuga finding=W-HINWEIS-01@4 value=[2|3]
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] n))
+(for-each [x [1 2] :key x] (zahl x))
+```
+
+```fuga finding=W-HINWEIS-01@4 value=[2|3]
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (+ n 1)))
+(instance T Float (zahl [n] n))
+(let [f zahl] (for-each [x [1 2] :key x] (f x)))
+```
+
+Sagen sie Verschiedenes, hält das Modell am selben Kasten an; hier ist nur die Instanz für `Float` klein:
+
+```fuga clean open=small-instances
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (count (range n))))
+(instance T Float (zahl [n] n))
+(for-each [x [1 2] :key x] (zahl x))
+```
+
+```fuga clean open=small-instances
+(definterface T [t] (zahl [(n t)] -> t))
+(instance T Int (zahl [n] (count (range n))))
+(instance T Float (zahl [n] n))
+(let [f zahl] (for-each [x [1 2] :key x] (f x)))
+```
+
+```pycon
+>>> report('''(definterface T [t] (zahl [(n t)] -> t))
+... (instance T Int (zahl [n] (count (range n))))
+... (instance T Float (zahl [n] n))
+... (+ (zahl 2) (int (zahl 0.5)))''')
+L S S S  (count (range n))  (im Aufruf (zahl 2))
+L S S S  (range n)  (im Aufruf (zahl 2))
+L S S S  (zahl 2)
+```
+
 Ein `fn`, der über einen Pool auf der GPU läuft und in seinem Körper wieder bei demselben Aufruf ankommt, ist rekursiv wie ein Operator ([[INCR-07]]) und nicht klein; er ist auch ein Kreis ([[CYCLE-01]]):
 
 ```fuga finding=E-KAUSAL-01@2,W-KOSTEN-02@2,W-KOSTEN-02@2,W-KOSTEN-02@3
@@ -203,13 +259,35 @@ Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es n
 Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder dem Namen, an den ein `let` den `fn` bindet ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
 
 ```python
-def recursive(defop, facts):
-    """Does the defop call itself, also through others?"""
-    return any(lies_in(u.path, p) for p in reach(defop.path, facts) for u, d in operator_names(facts) if d is defop)
+def uses_leading_to(form, facts):
+    """The uses of a name that may lead to this defop or method (led_to in PURE-31)."""
+    return [u for u in facts.uses if any(f is form for f in led_to(u, facts))]
+
+
+def recursive(form, facts):
+    """Does the defop or the method call itself, also through others?"""
+    return any(lies_in(u.path, p) for p in reach(form.path, facts) for u in uses_leading_to(form, facts))
+
+
+def written_body(form):
+    """What a defop, which lies on the top level, or a method, which lies in its instance, computes."""
+    return defop_parts(form)[3] if len(form.path) == 1 else form.items[2:]
+
+
+def large(form, facts):
+    """Is a call of this defop or method not small: is it recursive, or does its body compute something that is not small?"""
+    return recursive(form, facts) or any(computes_not_small(computing(b), facts) for b in written_body(form))
+
+
+def agreed(answers, use):
+    """What holds of every instance the name of a method may lead to; where they differ, only the type at the call says it."""
+    if len(set(answers)) > 1:
+        not_modelled('small-instances', f'welche Instanz {use.name} in Zeile {use.line} nimmt')
+    return any(answers)
 
 
 def not_small(node, facts, seen=()):
-    """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop that is
+    """Is this expression not small: a list or a map written out, a form that runs over a collection, or a call of a defop or a method that is
     recursive or computes something in its body that is not small? seen holds the forms on the way to it: one that comes
     back to itself is recursive too."""
     if any(v is node for v in facts.notes.get('vectors', []) + facts.notes.get('maps', [])):
@@ -221,8 +299,7 @@ def not_small(node, facts, seen=()):
         return node.path in seen or not fixed_work(node, facts, seen + (node.path,))
     if head.text not in FORMS and head.text not in OPERATORS and not any(u.path == head.path for u in facts.uses):
         not_modelled('library', f'ob {head.text} in Zeile {node.line} klein ist')
-    return any(recursive(d, facts) or any(computes_not_small(computing(b), facts) for b in defop_parts(d)[3])
-               for u, d in operator_names(facts) if u.path == head.path)
+    return any(agreed([large(form, facts) for form in led_to(u, facts)], u) for u in facts.uses if u.path == head.path)
 
 
 def computing(node):
@@ -242,12 +319,14 @@ def computing(node):
 
 
 def body_called(use, facts, seen):
-    """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, or of the fn that
+    """The body that a call computes where it stands (INCR-20), by the name at its head: of a defop, of a method, or of the fn that
     a let binds to the name, also through a name that a let binds to another; a record or a case of an enum has none.
     Which function a parameter or another value names, only an instance knows (kern 9.4)."""
-    defop = next((d for u, d in operator_names(facts) if u is use), None)
-    if defop is not None:
-        return defop_parts(defop)[3]
+    led = led_to(use, facts)
+    if led:
+        if len(led) > 1:
+            agreed([large(form, facts) for form in led], use)
+        return written_body(led[0])
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
         return []
@@ -278,16 +357,16 @@ def stands_where(path, facts, seen=()):
     called (INCR-20); not where a form over a collection runs them (INCR-21); as written, where nothing names them."""
     for i in reversed(range(1, len(path))):
         around = node_at(facts.top, path[:i])
-        if is_call(around) and around.items[0].text in ('fn', 'defop'):
+        if is_call(around) and around.items[0].text in ('fn', 'defop') or any(around is m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]):
             return around.path not in seen and calls_stand(named_at(around, facts), facts, seen + (around.path,))
     return True
 
 
 def named_at(function, facts):
-    """Where a function is named: a defop by its name, a fn that is the value of a let binding by the bound name, any
+    """Where a function is named: a defop or a method by its name, a fn that is the value of a let binding by the bound name, any
     other fn where it is written."""
-    if function.items[0].text == 'defop':
-        return [u.path for u, d in operator_names(facts) if d is function]
+    if function.items[0].text != 'fn':
+        return [u.path for u in uses_leading_to(function, facts)]
     form = node_at(facts.top, function.path[:-2]) if len(function.path) > 2 else None
     if is_call(form) and form.items[0].text == 'let' and function.path[-2] == 1:
         return [u.path for u in facts.uses if u.binding is not None and u.binding.place == form.path

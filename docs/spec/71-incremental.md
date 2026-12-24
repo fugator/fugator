@@ -21,7 +21,7 @@ Das Kapitel bringt die Regeln des Pakets Inkrementelles Rechnen ([[ADR-0085]]) z
 
 `report(text, ticks=4, size=None)` rechnet ein Programm wie `run_session` in [[65-stored]], auch über einen Swap oder Neustart, und schreibt dabei je Ausdruck, der nicht klein ist, und je Kontext eine Zeile: ein Zeichen je Tick, dann den Ausdruck, dann, wo er in einem Element oder in einem Aufruf steht, den Kontext. `L` heißt, er läuft; `S`, er steht und gibt den Wert vom letzten Mal; `D`, er darf laufen oder stehen; `-`, niemand braucht ihn. Die Zeilen folgen der Stelle des Ausdrucks im Programm. Wo ein Ausdruck läuft, steht, darf oder nicht gebraucht wird, sagen die Regeln dieses Kapitels; der Bericht schreibt es nur auf.
 
-Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
+Der Bericht sieht `main` rechnen: Er hängt sich an jede Form, die über eine Sammlung läuft oder eine Liste baut ([[INCR-17]]), an jedes Listenliteral, an jede Form, die liest, was kein Name des Programms hält, und an `now`, `tick-dt` und `tick-rate` ([[INCR-09]]), an jeden Aufruf eines Operators, einer Methode und einer Funktion, an jede Bindung, die wartet ([[LET-05]]), an den Beginn jedes Ticks von `main` und an jeden Neustart ([[65-stored]]); danach ist das Modell wieder, wie es war. Jeder Ausdruck merkt sich seine Eingänge von der Auswertung, nach der er zuletzt lief. Nach einem Swap ist ein Ausdruck derselbe, wenn der Swap ihn wiederfindet ([[INCR-40]]); seine Zeile geht dann weiter, geschrieben wie in der neuen Fassung. Nach einem Neustart steht nichts mehr ([[STORE-21]]), und beginnt mit ihm ein anderes Programm, bekommt jeder Ausdruck eine neue Zeile. Mit `told`, den Zeichen eines Berichts davor, lässt der Bericht stehen, was dort steht oder stehen darf, und gibt dafür den Wert vom letzten Mal; so rechnet `both_runs` den zweiten Lauf, den [[ZS-30]] mit dem ersten vergleicht.
 
 ```python
 START = 'start'               # what a prev reads where its cell holds nothing yet
@@ -192,12 +192,19 @@ class Report:
             return self.quiet(compute)
         self.operators.append(defop)
         try:
-            if not isinstance(call, Seq) or not not_small(node_at(self.trees, written(call.path)), facts):
+            head = written(call.path) + (0,)
+            if not any(u.path == head for u in uses_leading_to(defop, facts)) or not large(defop, facts):
                 return compute()
             return self.occurrence(call, run, compute, lambda: {'code': code_of(self.trees, written(call.path)),
                                                                  'args': [value_of(self, a, run) for a in args]})
         finally:
             self.operators.pop()
+
+    def method(self, form, args, run, call, compute):
+        """A method computes like a defop; where a form calls it, nothing stands in its runs (INCR-21)."""
+        if is_call(call) and call.items[0].text in FORMS:
+            return self.quiet(compute)
+        return self.operator(form, args, run, call, compute)
 
 
 def where(report, key):
@@ -218,7 +225,7 @@ def where(report, key):
 def watching(report, text, ticks, size):
     """What main gives over the versions of the text (run_session), while the report watches."""
     saved = (dict(FORMS), BRACKETS['['], Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__,
-             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES))
+             Waiting.needed, list(DEFINED), list(RESTARTED), dict(NAMES), Bound.__call__)
     function, bare, operator, enter, begin, needed = saved[2:8]
     for head in LOOPS:
         FORMS[head] = report.form(saved[0][head])
@@ -230,6 +237,7 @@ def watching(report, text, ticks, size):
     Function.__call__ = lambda f, args, run, call: report.called(call, lambda: function(f, args, run, call))
     Bare.__call__ = lambda b, args, run, call: report.called(call, lambda: bare(b, args, run, call))
     Operator.__call__ = lambda o, args, run, call: report.operator(o.node, args, run, call, lambda: operator(o, args, run, call))
+    Bound.__call__ = lambda b, args, run, call: report.method(b.method, args, run, call, lambda: saved[11](b, args, run, call))
     Turn.enter = lambda t, env, run: report.entered(t, env, run, enter)
     Waiting.__init__ = report.waits(begin)
     Waiting.needed = lambda w: report.binding(w, lambda: needed(w))
@@ -243,6 +251,7 @@ def watching(report, text, ticks, size):
         BRACKETS['['] = saved[1]
         Function.__call__, Bare.__call__, Operator.__call__, Turn.enter, Waiting.__init__, Waiting.needed = saved[2:8]
         DEFINED[:], RESTARTED[:] = saved[8:10]
+        Bound.__call__ = saved[11]
 
 
 def report(text, ticks=4, size=None):
@@ -410,7 +419,7 @@ L S  [3]
 > Was steht, belegt Speicher, und stehende Raster zählen ins Budget ([[INCR-26]]). Das Modell kennt keinen Speicher und kein Budget; es zeigt, was steht, aber nicht, seit wann es mit wie viel Speicher steht.
 
 > [!missing] small-instances
-> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]). Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
+> „Klein“ gilt je Ausprägung (kern 9.4): Ob im Körper eines Operators oder eines `for-each` etwas steht, das nicht klein ist, kann an der Funktion hängen, die ein Aufruf als Argument gibt, und daran, wo der Körper läuft. Das Modell leitet „klein“ je Definition ab. Wo es fragt, ob der Körper eines Operators oder eines `for-each` etwas rechnet, das nicht klein ist, und der Körper eine Funktion aufruft, die ein Parameter, ein Binder oder ein anderer Wert nennt als ein `fn` oder ein Operator, den ein `let` an den Namen bindet, hält es an ([[INCR-18]]), und auch, wo er eine Methode aufruft, von deren Instanzen eine klein ist und eine andere nicht. Ebenso, wo [[COLL-56]] fragt, ob im Körper eines `for-each` etwas je Element stehen bleibt, und der `for-each` im Körper eines `fn` oder eines Operators steht, der als Wert weitergeht: an einen Parameter, an einen anderen Namen oder an etwas anderes als eine Form über eine Sammlung.
 
 > [!missing] gpu-work
 > „Klein“ ist „auf der GPU feste Arbeit je Texel oder je Element“ ([[INCR-15]]). Das Modell erkennt feste Arbeit im Delegate von `generate`, an einem `iterate`, dessen Zahl von Schritten im Text steht, und an `for-each` und `filter` über einen Pool auf der GPU. Steht im Körper des `for-each` Zustand (`nf-abschluss.md` Abschnitt 5, Punkt 4 nennt nur einen Pool „ohne Zustand“) oder in einem GPU-Körper eine andere Form, die auf der CPU nicht klein wäre, etwa ein `iterate` mit einer gerechneten Zahl von Schritten, weiß es nicht, ob die Arbeit fest ist, und hält an, wo es darauf ankommt.

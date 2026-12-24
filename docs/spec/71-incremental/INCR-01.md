@@ -58,14 +58,14 @@ def nodes_in(node):
 
 
 def reach(path, facts):
-    """Where a part of the program computes: the part itself, and the body of each defop whose name stands in it, as a
-    call or as a function value, also through those."""
+    """Where a part of the program computes: the part itself, and the body of each defop or method whose name stands in
+    it, as a call or as a function value, also through those."""
     todo, seen = [path], []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for use, defop in operator_names(facts) if lies_in(use.path, p)]
+            todo += [form.path for use in facts.uses if lies_in(use.path, p) for form in led_to(use, facts)]
     return seen
 
 

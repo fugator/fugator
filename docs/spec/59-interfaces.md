@@ -638,7 +638,8 @@ def type_at(path, name, trees):
     for k in path:
         parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
     for call in parts[:-1]:
-        bindings = {n: substituted(typ, bindings) for n, typ in uses.get(tuple(call), {}).items()}
+        if not isinstance(call[-1], tuple):              # an element is no call: they stand for the same in it (EACH-02)
+            bindings = {n: substituted(typ, bindings) for n, typ in uses.get(tuple(call), {}).items()}
     place = tuple(parts[-1])
     fresh = uses[place] if place in uses else uses[place[:-1]]       # a name as a value, or the head of a call
     return substituted(fresh[name], bindings)
