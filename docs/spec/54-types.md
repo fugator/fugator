@@ -1791,11 +1791,15 @@ def pool_on_gpu(node, t):
 
 def fixed_size(typ, node, on_gpu, t):
     """A pool carries values of a fixed size (COLL-15): on the GPU texel types, where GPU-33 names the code of an Id in
-    a record, on the CPU what COLL-73 names."""
+    a record, on the CPU what COLL-73 names. Where on_gpu is None, it may lie on either, and only what neither carries is
+    wrong (FIND-02)."""
+    def unfit(whole, gpu):
+        return whole if gpu and whole == ID else no_texel(whole, t, (ID,) if gpu else POOLED_TYPES)
+
     def check():
         whole = seen(typ, t)
-        part = whole if on_gpu and whole == ID else no_texel(whole, t, (ID,) if on_gpu else POOLED_TYPES)
-        if part is not None:
+        part = unfit(whole, on_gpu)
+        if part is not None and (on_gpu is not None or unfit(texel_view(whole, t), True) is not None):
             t.report('E-TYP-09', t.origin(node).line, f'dieser Pool trägt nur Werte fester Größe, nicht {show_type(part)}')
     t.soon(check, lambda: known_within(typ, t))
 ```
