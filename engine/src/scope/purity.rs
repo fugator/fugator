@@ -331,9 +331,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (of, circle) in circles(&every).into_iter().enumerate() {
             self.out.defops[of].is_counted = circle.is_some();
         }
-        let mut defops = self.out.defops.iter().zip(calls);
-        if defops.any(|(of, calls)| of.stateful && calls > 1 && of.rests) {
-            self.open(INSTANCES);
+        let several = self.out.defops.iter().zip(calls);
+        let mut several = several.filter(|(of, calls)| of.stateful && *calls > 1);
+        if let Some(call) = several.find_map(|(of, _)| of.resting) {
+            self.open_at(call, INSTANCES);
         }
     }
 

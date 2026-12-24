@@ -212,8 +212,8 @@ pub(crate) struct Defop {
     /// Its calls count for the depth (PURE-31): it lies on such a circle, or on one through a method,
     /// which leads to that of each instance.
     pub(crate) is_counted: bool,
-    /// A call of it stands in a branch, which may rest.
-    pub(super) rests: bool,
+    /// A call of it that stands in a branch, which may rest.
+    pub(super) resting: Option<usize>,
     /// A call of it computes over rasters texel by texel (RASTER-31, IFACE-36).
     pub(crate) is_lifted: bool,
 }
@@ -246,7 +246,7 @@ impl Defop {
             reads: false,
             circle: None,
             is_counted: false,
-            rests: false,
+            resting: None,
             is_lifted: false,
         }
     }
@@ -358,7 +358,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         };
         self.name_of_defop(node, context);
-        self.out.defops[defop].rests |= context.rests;
+        if context.rests {
+            self.out.defops[defop].resting.get_or_insert(node);
+        }
         self.out.roles[node] = Role::Call {
             defop,
             args,

@@ -572,6 +572,19 @@ const PLACES: &[(&str, &str, u32)] = &[
         ":wrop",
         2,
     ),
+    // A call with state in a branch, beside another one, and events of which the text does not show whether they
+    // are read.
+    (
+        "(defop z [] -> Int (let [n (+ (prev n 0) 1)] n))\n(+ (z)\n  (if true (z) 0))",
+        "z",
+        3,
+    ),
+    (
+        "(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))\n\
+         (defop g [(x Int)] -> Int\n  (let [y (if true x 0)] (every-when true y)))\n(+ (count (port a e)) (g 1))",
+        "every-when",
+        3,
+    ),
     // Lines of a script: one that is none, a value with an unknown name, and values that a fader, an input,
     // an input with `:from` and a device do not take, whenever their tick comes.
     (
