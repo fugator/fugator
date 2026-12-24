@@ -1,5 +1,5 @@
 //! What a leaf is, by its text alone (READ-03, READ-05 to READ-09, READ-12 to READ-15, READ-18,
-//! READ-22).
+//! READ-22, TIME-27, TIME-28).
 
 use crate::unicode;
 
@@ -17,8 +17,13 @@ pub enum Kind {
     /// Digits 0 to 9 with at most one point between them and at most one minus before them
     /// (READ-06, READ-12, READ-14, READ-18).
     Number,
+    /// A time of day that there is, `hh:mm` or `hh:mm:ss` (TIME-27).
+    TimeOfDay,
+    /// A day that there is, `yyyy-mm-dd` (TIME-28).
+    Date,
     /// It begins with a digit, one of 0 to 9 or another that Unicode leads as one, maybe after a
-    /// minus or another minus sign, and is no number (READ-08, READ-13, READ-20 to READ-23).
+    /// minus or another minus sign, and is neither a number nor a time of day nor a day (READ-08,
+    /// READ-13, READ-20 to READ-23).
     NoNumber,
     /// It begins, maybe after a minus or another minus sign, with a character of which the model
     /// does not know whether it is a digit (box `unicode` of `10-reading`).
@@ -57,6 +62,10 @@ pub fn kind(text: &str) -> Kind {
         };
         if of_digits(whole) && fraction.is_none_or(of_digits) {
             Kind::Number
+        } else if is_a_time_of_day(text) {
+            Kind::TimeOfDay
+        } else if is_a_day(text) {
+            Kind::Date
         } else {
             Kind::NoNumber
         }
@@ -71,12 +80,46 @@ pub fn kind(text: &str) -> Kind {
     }
 }
 
+/// What stands between these marks as numbers, each of so many digits; none where anything else does.
+fn numbers<const N: usize>(text: &str, mark: char, digits: [usize; N]) -> Option<[u32; N]> {
+    let mut parts = text.split(mark);
+    let mut numbers = [0; N];
+    for (number, digits) in numbers.iter_mut().zip(digits) {
+        let part = parts.next()?;
+        if part.len() != digits || !of_digits(part) {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(numbers)
+}
+
+fn is_a_time_of_day(text: &str) -> bool {
+    let clock = numbers(text, ':', [2, 2]).map(|[hour, minute]| [hour, minute, 0]);
+    let clock = clock.or_else(|| numbers(text, ':', [2, 2, 2]));
+    clock.is_some_and(|[hour, minute, second]| hour < 24 && minute < 60 && second < 60)
+}
+
+fn is_a_day(text: &str) -> bool {
+    let Some([year, month, day]) = numbers(text, '-', [4, 2, 2]) else {
+        return false;
+    };
+    let is_leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
+    let days = match month {
+        2 => 28 + u32::from(is_leap),
+        4 | 6 | 9 | 11 => 30,
+        1..=12 => 31,
+        _ => 0,
+    };
+    (1..=days).contains(&day)
+}
+
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string
-/// or a keyword.
+/// a time of day, a day or a keyword.
 pub(crate) fn is_value(text: &str) -> bool {
     matches!(
         kind(text),
-        Kind::Number | Kind::Bool | Kind::String | Kind::Keyword
+        Kind::Number | Kind::TimeOfDay | Kind::Date | Kind::Bool | Kind::String | Kind::Keyword
     )
 }
 

@@ -1,5 +1,5 @@
-//! What a swap makes of the pools in a cell (SWAP-28 to SWAP-31): each gets as many places as the new
-//! version writes for it.
+//! What a swap makes of the pools in a cell (SWAP-28 to SWAP-33): each gets as many places as the new
+//! version writes for it, and its `:overflow`.
 //!
 //! How many that are, the `:capacity` of the `pool` says from which the value comes. The way there goes
 //! through names, calls and the forms that pass a pool on, and the way to the number through names,
@@ -17,12 +17,11 @@ use crate::column::{Column, Data, Place, Pools};
 use crate::compute::collections::{ELEMENTS, MOST_ELEMENTS, count};
 use crate::compute::operators;
 use crate::read::Bracket;
-use crate::scope::{Declared, Role};
+use crate::scope::{Declared, Role, Target};
 use crate::stored::SHAPES;
 
-/// The reasons to stop where the swap changes `:overflow`, and where a pool with an `:init` grows.
-const OVERFLOW: &str = "NR-206";
-const INIT: &str = "NR-205";
+/// The reason to stop where several `:init` could fill the new places of a pool.
+const INIT: &str = "NR-207";
 
 /// The reason to stop at more ways than these from a cell to a `pool`.
 const WAYS: &str = "more ways to a pool than the engine follows";
@@ -71,9 +70,40 @@ type In = (usize, usize);
 struct Written {
     size: Traced,
     ring: bool,
-    init: bool,
+    init: Option<Init>,
     on_the_gpu: bool,
 }
+
+/// The `:init` of a pool.
+#[derive(Clone, Copy)]
+struct Init {
+    /// The expression that gives it.
+    of: In,
+    /// The code of all it may depend on.
+    code: u32,
+}
+
+/// What a cell is read by.
+#[derive(Clone, Copy)]
+pub(super) enum Cell {
+    /// Each `prev` on this name.
+    Named(usize),
+    /// The `prev` whose start value this is, itself.
+    Start(usize),
+    /// No `prev`.
+    Unread,
+}
+
+/// The forms that a start value may not go through on the way to its pool, if it shall fill new places: they
+/// change the pool, or keep one.
+const CHANGING: [&str; 6] = [
+    "append",
+    "filter",
+    "for-each",
+    "prev",
+    "every-when",
+    "every",
+];
 
 /// An expression with what gives its names their values in their place.
 #[derive(Clone, Copy)]
@@ -103,9 +133,19 @@ impl Ways {
         is_a_pool: bool,
     ) -> Result<Vec<Written>, &'static str> {
         let sources = match is_a_pool {
-            true => self.sources(version, of)?,
+            true => self.sources(version, of)?.0,
             false => vec![of],
         };
+        Ok(self.all_written(codes, version, sources))
+    }
+
+    /// The same of these expressions, each one that `sources` gives.
+    fn all_written(
+        &mut self,
+        codes: &mut Codes,
+        version: &Version<'_>,
+        sources: Vec<In>,
+    ) -> Vec<Written> {
         let sources = sources.into_iter();
         let written = sources.map(|(node, calls)| match version.side.scoped.roles[node] {
             Role::Pool {
@@ -116,24 +156,36 @@ impl Ways {
             } => Written {
                 size: self.traced(codes, version, (capacity, calls)),
                 ring: kind.ring,
-                init: init.is_some(),
+                init: init.map(|init| self.init(codes, version, (init, calls))),
                 on_the_gpu: kind.on_the_gpu,
             },
             _ => Written {
                 size: self.traced(codes, version, (node, calls)),
                 ring: false,
-                init: false,
+                init: None,
                 on_the_gpu: false,
             },
         });
-        Ok(written.collect())
+        written.collect()
+    }
+
+    /// The `:init` that this expression gives.
+    fn init(&mut self, codes: &mut Codes, version: &Version<'_>, mut of: In) -> Init {
+        let code = self.traced(codes, version, of).code;
+        while version.side.tree.name(of.0).is_some()
+            && let Some(given) = self.given(&version.origins, of)
+        {
+            of = given;
+        }
+        Init { of, code }
     }
 
     /// The expressions from which the pool that this one gives may come, in the order of the text: each a
-    /// `pool`, or one from which the way leads further.
-    fn sources(&mut self, version: &Version<'_>, of: In) -> Result<Vec<In>, &'static str> {
+    /// `pool`, or one from which the way leads further. With them whether a form on the way changes it.
+    fn sources(&mut self, version: &Version<'_>, of: In) -> Result<(Vec<In>, bool), &'static str> {
         let (tree, scoped) = (version.side.tree, version.side.scoped);
         let (mut out, mut seen, mut todo) = (Vec::new(), HashSet::new(), vec![of]);
+        let mut changes = false;
         while let Some(of) = todo.pop() {
             if !seen.insert(of) {
                 continue;
@@ -142,6 +194,8 @@ impl Ways {
                 return Err(WAYS);
             }
             let (node, calls) = of;
+            let head = version.origins.built_in(node);
+            changes |= head.is_some_and(|head| CHANGING.contains(&head));
             let from: Option<Vec<In>> = match scoped.roles[node] {
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
@@ -158,7 +212,7 @@ impl Ways {
                 None => out.push(of),
             }
         }
-        Ok(out)
+        Ok((out, changes))
     }
 
     /// What gives a name its value in an instance: what its `let` binds to it, or what the innermost call
@@ -311,6 +365,7 @@ impl Refit<'_, '_> {
     pub(super) fn refitted(
         &mut self,
         begins: [In; 2],
+        cell: Cell,
         column: &Column,
         lanes: &[usize],
     ) -> Result<Refitted, &'static str> {
@@ -343,7 +398,10 @@ impl Refit<'_, '_> {
         let (before, after) = (numbers(&old), numbers(&new));
         let has_one_of =
             |of: &HashSet<usize>| lanes.iter().all(|&lane| of.contains(&pools.spans[lane].1));
-        if are_same && before.as_ref().is_none_or(has_one_of) {
+        let is_kept = |&lane: &usize| {
+            !pools.awaits(lane) && old.iter().any(|of| of.ring == pools.kinds[lane].ring)
+        };
+        if are_same && before.as_ref().is_none_or(has_one_of) && lanes.iter().all(is_kept) {
             return Ok(out);
         }
         let one = |of: Option<HashSet<usize>>| match of?.into_iter().collect::<Vec<_>>()[..] {
@@ -356,18 +414,25 @@ impl Refit<'_, '_> {
         if lanes.iter().any(|&lane| pools.spans[lane].1 != before) {
             return Err(SHAPES);
         }
-        let differs = |of: &Written| lanes.iter().any(|&lane| pools.kinds[lane].ring != of.ring);
-        if new.iter().any(differs) {
-            return Err(OVERFLOW);
+        let ring = new[0].ring;
+        if new.iter().any(|of| of.ring != ring) {
+            return Err(SHAPES);
         }
-        if after > before && new.iter().any(|of| of.init) {
-            return Err(INIT);
-        }
+        let is_awaited = |&lane: &usize| {
+            let places = pools.places(lane).iter().take(after);
+            places.clone().any(|place| place.awaits)
+        };
+        let awaits = lanes.iter().any(is_awaited);
+        let fills = match awaits || after > before {
+            true => self.fills(cell, begins[NEW].1, &new, after, awaits.then_some(&old[..]))?,
+            false => false,
+        };
         let dropped = || {
             let places = lanes.iter().map(|&lane| pools.places(lane));
             places.flat_map(|of| &of[after.min(before)..])
         };
-        out.lost = after < before && (!self.exact || dropped().any(|place| place.filled));
+        out.lost =
+            after < before && (!self.exact || dropped().any(|place| place.filled || place.awaits));
         out.dropped = dropped().map(|place| place.generation).max().unwrap_or(0);
         let mut lengths: Vec<usize> = (0..pools.spans.len())
             .map(|lane| {
@@ -379,8 +444,71 @@ impl Refit<'_, '_> {
             })
             .collect();
         lanes.iter().for_each(|&lane| lengths[lane] = after);
-        out.column.data = Data::Pool(with_places(pools, &lengths, self.generation)?);
+        let more = Place {
+            generation: self.generation,
+            awaits: fills,
+            ..Place::default()
+        };
+        let mut pools = with_places(pools, &lengths, more)?;
+        lanes.iter().for_each(|&lane| pools.kinds[lane].ring = ring);
+        out.column.data = Data::Pool(pools);
         Ok(out)
+    }
+
+    /// Whether the new places of a pool wait for what the start value of a `prev` has there (SWAP-32); if
+    /// not, they are empty. The pool of so many places comes from these, and where an earlier swap has left
+    /// places that nothing has read yet, those of the old version stand beside.
+    fn fills(
+        &mut self,
+        cell: Cell,
+        calls: usize,
+        sources: &[Written],
+        places: usize,
+        awaited: Option<&[Written]>,
+    ) -> Result<bool, &'static str> {
+        let (version, ways) = (self.versions[NEW], &mut self.ways[NEW]);
+        let scoped = version.side.scoped;
+        let begins: Vec<usize> = match cell {
+            Cell::Unread => Vec::new(),
+            Cell::Start(start) => vec![start],
+            Cell::Named(binding) => (scoped.roles.iter())
+                .filter_map(|role| match role {
+                    &Role::Prev {
+                        target: Target::Name(used),
+                        start,
+                        ..
+                    } if scoped.uses[used].binding == binding => start,
+                    _ => None,
+                })
+                .collect(),
+        };
+        let (mut starts, mut changes) = (Vec::new(), false);
+        for start in begins {
+            let (sources, changes_it) = ways.sources(version, (start, calls))?;
+            starts.extend(ways.all_written(self.codes, version, sources));
+            changes |= changes_it;
+        }
+        let codes = |of: &[Written]| -> HashSet<Option<u32>> {
+            of.iter().map(|of| of.init.map(|init| init.code)).collect()
+        };
+        let mut inits = codes(sources);
+        inits.extend(codes(&starts));
+        let sizes = numbers(&starts).ok_or(SHAPES)?;
+        if awaited.is_some_and(|old| codes(old) != inits) {
+            return Err(SHAPES);
+        }
+        if inits.len() > 1 {
+            return Err(INIT);
+        }
+        if inits.contains(&None) {
+            return Ok(false);
+        }
+        let of = sources.iter().chain(&starts).filter_map(|of| of.init);
+        let of: HashSet<In> = of.map(|init| init.of).collect();
+        match sizes == HashSet::from([places]) && of.len() == 1 && !changes {
+            true => Ok(true),
+            false => Err(SHAPES),
+        }
     }
 }
 
@@ -389,13 +517,9 @@ fn numbers(of: &[Written]) -> Option<HashSet<usize>> {
     of.iter().map(|of| of.size.number.map(count)).collect()
 }
 
-/// The pools with these numbers of places: the first of those they had, and behind them empty ones of this
-/// generation (SWAP-31).
-fn with_places(pools: &Pools, lengths: &[usize], generation: u32) -> Result<Pools, &'static str> {
-    let empty = Place {
-        generation,
-        ..Place::default()
-    };
+/// The pools with these numbers of places: the first of those they had, and behind them ones like this
+/// (SWAP-31).
+fn with_places(pools: &Pools, lengths: &[usize], more: Place) -> Result<Pools, &'static str> {
     let (mut out, mut places) = (pools.clone(), Vec::new());
     // Lanes can share their places.
     let mut moved = HashMap::new();
@@ -409,7 +533,7 @@ fn with_places(pools: &Pools, lengths: &[usize], generation: u32) -> Result<Pool
                 return Err(ELEMENTS);
             }
             places.extend(kept);
-            places.resize(to + length, empty);
+            places.resize(to + length, more);
         }
         out.spans[lane] = (to, length);
         out.values.spans[lane].1 = kept.iter().filter(|place| place.filled).count();

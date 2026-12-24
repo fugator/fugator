@@ -3,6 +3,8 @@
 //! its head; that of an output of `main` and of a Control the checker of the model does not know where a
 //! reader reads it ([`super::result`]).
 
+use std::collections::HashSet;
+
 use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
@@ -33,6 +35,10 @@ impl Checker<'_, '_> {
         }
         for stored in &outside.stored.all {
             let of = self.declared(&stored.of);
+            // A raster does not lie on the CPU, but the model finds nothing at its type, against STORE-07.
+            if self.holds_a_raster(of) {
+                self.unstated.get_or_insert(FAULT);
+            }
             self.stored.push(of);
             if let Some(start) = stored.start {
                 self.walk_these([start]);
@@ -45,12 +51,12 @@ impl Checker<'_, '_> {
     }
 
     /// The bounds of a `:range` have the type of the `:default` (SRC-10), and `:slew` is a `Float`
-    /// (SRC-14).
+    /// (SRC-14). Without a `:default` nothing says what type the bounds have (box `library`).
     pub(super) fn control(&mut self, control: &Control) {
-        self.walk_these(control.default);
-        for bound in control.bounds.into_iter().flatten() {
-            self.walk_these([bound]);
-            if let Some(default) = control.default {
+        if let Some(default) = control.default {
+            self.walk_these([default]);
+            for bound in control.bounds.into_iter().flatten() {
+                self.walk_these([bound]);
                 self.expect(self.typ(default), self.typ(bound), bound, MISFIT);
             }
         }
@@ -58,6 +64,15 @@ impl Checker<'_, '_> {
             self.walk_these([slew]);
             self.expect(FLOAT, self.typ(slew), slew, MISFIT);
         }
+    }
+
+    /// Each `:default` of a Control that is a function.
+    pub(super) fn functions_of_controls(&self) -> HashSet<usize> {
+        let controls = self.scoped.outside.sources.controls.iter();
+        let defaults = controls.filter_map(|control| control.default);
+        defaults
+            .filter(|&default| self.types.is_function(self.typ(default)))
+            .collect()
     }
 
     /// The type of one value of a port of an island (PORT-17).
@@ -80,8 +95,8 @@ impl Checker<'_, '_> {
 
     /// The name of an input has the type of what it reads, and its `:init` that of the port (PORT-20).
     fn input(&mut self, entry: &Entry) {
-        self.walk_these(entry.init);
         let Role::Read(read) = self.scoped.roles[entry.name] else {
+            self.walk_these(entry.init);
             return;
         };
         let read = &self.scoped.outside.reads[read];
@@ -95,6 +110,7 @@ impl Checker<'_, '_> {
             (None, _) => (&entry.declared, entry.events, entry.is_unread),
             (Some(_), Some(of)) => of,
             (Some(_), None) => {
+                self.walk_these(entry.init);
                 let of = self.of_no_island(read);
                 self.bind(entry.name, of);
                 return;
@@ -106,6 +122,7 @@ impl Checker<'_, '_> {
             self.leave_open(ANOTHER_TYPE);
             return;
         }
+        self.walk_these(entry.init);
         if let Some(init) = entry.init.filter(|_| !events) {
             self.at_the_end(of, init);
         }
