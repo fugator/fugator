@@ -539,7 +539,11 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn readings_with_a_filter(&mut self) {
         for (id, role) in self.scoped.roles.iter().enumerate() {
             let raster = match *role {
-                Role::Texel { raster, how, .. } if how.filter == Filter::Linear => raster,
+                Role::Texel {
+                    raster,
+                    filter: Some(Filter::Linear),
+                    ..
+                } => raster,
                 Role::Prev {
                     target,
                     delay: Some(_),

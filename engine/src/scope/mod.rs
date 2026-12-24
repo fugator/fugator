@@ -87,7 +87,7 @@ use crate::op::Op;
 use crate::part;
 use crate::port::Outside;
 use crate::read::{Bracket, Item, Tree};
-use crate::reading::Reading;
+use crate::reading::{Edge, Filter};
 use crate::time::{Moment, Timed};
 use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
@@ -422,7 +422,8 @@ pub(crate) enum Role {
     Texel {
         raster: usize,
         place: usize,
-        how: Reading,
+        edge: Option<Edge>,
+        filter: Option<Filter>,
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },

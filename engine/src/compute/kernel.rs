@@ -47,7 +47,8 @@ use crate::scope::{Declared, Role, Target};
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a raster that arises
 /// there; anything but numbers, `Bool`, keywords and what is made of them as the value so far of a loop,
 /// as in the elements of a list from outside, or as a time that a texel or a round computes; a list
-/// with gaps beside another one.
+/// with gaps beside another one; a reading with an edge rule or a filter that no text names, which counts
+/// only where a texel is read.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at an operator or a call over a raster: what it gives arises in the GPU body.
@@ -1022,9 +1023,15 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let parts = parts.collect();
                 self.vector(*of, parts)?
             }
-            Role::Texel { raster, place, how } => {
+            Role::Texel {
+                raster,
+                place,
+                edge,
+                filter,
+            } => {
                 let [raster, place] = [raster, place].map(|&k| self.given((body, k)));
-                let read = self.reading(&raster, &place, *how)?;
+                let how = Reading::of(*edge, *filter).ok_or(NO_KERNEL)?;
+                let read = self.reading(&raster, &place, how)?;
                 self.with(read, raster.step.into_iter().chain(place.step))?
             }
             Role::Operation { of, args, options } => {

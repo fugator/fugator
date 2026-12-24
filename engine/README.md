@@ -147,8 +147,9 @@ without one it computes:
   round computes; at a list with gaps, which a `filter` leaves, beside another one; at an `xfade` with a
   `:time` in the body of a `for-each` over a pool, and there at a swap that asks more of a second `for-each`
   than whether it had elements: where its body has an `if`, to which branches they came, and where the pool
-  goes over to the CPU, which ones they were; and at a reader of a port or a Control of which nobody knows
-  the type (NR-137), also where no texel needs it;
+  goes over to the CPU, which ones they were; at a reader of a port or a Control of which nobody knows the
+  type (NR-137), also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text
+  names, also where no texel is read;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or
   bodies of calls, at more than 32 loops in one another, at values from outside whose types have too
   many parts, and where a texel makes more than 4 194 304 steps, those of a loop once for each round,

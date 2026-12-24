@@ -7,7 +7,7 @@ use super::types::{ANY, FLOAT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::effect::Goal;
-use crate::port::{Entry, Output, Owner, Read};
+use crate::port::{Entry, How, Output, Owner, Read};
 use crate::scope::{Declared, Role};
 use crate::source::Control;
 
@@ -99,20 +99,30 @@ impl Checker<'_, '_> {
                 return;
             }
         };
-        let [mine, value] = [&entry.declared, declared].map(|of| self.value_of_a_port(of));
-        if entry.events != events || !self.types.fits(mine, value) {
+        let mine = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
+        let of = self.type_of_a_port(declared, events, is_unread);
+        if !self.types.fits(mine, of) {
             self.leave_open(ANOTHER_TYPE);
             return;
         }
         if let Some(init) = entry.init.filter(|_| !events) {
-            self.at_the_end(value, init);
+            self.at_the_end(of, init);
         }
-        let of = match read.events {
+        let of = match entry.options.how {
+            How::All if !events => self.events_of(of),
+            _ => of,
+        };
+        self.bind(entry.name, of);
+    }
+
+    /// What an entry names: one that says a wrong type fits every other.
+    fn type_of_a_port(&mut self, declared: &Declared, events: bool, is_unread: bool) -> Type {
+        let value = self.value_of_a_port(declared);
+        match events {
             true if is_unread => ANY,
             true => self.events_of(value),
             false => value,
-        };
-        self.bind(entry.name, of);
+        }
     }
 
     fn events_of(&mut self, of: Type) -> Type {

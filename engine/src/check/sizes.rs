@@ -254,12 +254,16 @@ impl Checker<'_, '_> {
             }
         }
         for (id, role) in scoped.roles.iter().enumerate() {
-            let Role::Texel { raster, how, .. } = *role else {
+            let Role::Texel {
+                raster,
+                filter: Some(Filter::Linear),
+                ..
+            } = *role
+            else {
                 continue;
             };
             let texel = self.types.texel_of(self.typ(raster));
             if let Some(Name::Defined(of)) = texel.and_then(|texel| self.types.name(texel))
-                && how.filter == Filter::Linear
                 && matches!(scoped.types[of].parts, Parts::Record(_))
                 && own.contains(scoped.types[of].names.name.as_str())
             {

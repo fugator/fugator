@@ -755,7 +755,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Generate { size, delegate } => self.generate(id, *size, *delegate),
             Role::Fill { size, value } => self.fill(id, *size, *value),
             Role::Select(args) => self.select(id, *args),
-            Role::Texel { raster, place, how } => self.texel(id, *raster, *place, how.filter),
+            Role::Texel {
+                raster,
+                place,
+                filter,
+                ..
+            } => self.texel(id, *raster, *place, *filter),
             _ => ANY,
         }
     }
