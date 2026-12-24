@@ -85,6 +85,16 @@ Sagt auch die andere Stelle nichts, bleibt der Typ offen, und das ist kein Fehle
 (let [x (if true [] _)] 1)
 ```
 
+```fuga clean value=1 unfinished=1
+(let [x (if true [[]] [_])] 1)
+```
+
+Offen lässt das Loch nur, was an seiner Stelle steht. Hier sind die Löcher Schlüssel, und dass kein Typ für die Elemente der Listen feststeht, ist wie ohne sie ein Fehler ([[TYPE-13]]):
+
+```fuga finding=E-TYP-01@1 unfinished=1,1
+(let [m (if true {_ []} {_ []})] 1)
+```
+
 Ein Zahlliteral neben dem Loch bekommt seinen Typ weiter vom Gebrauch ([[TYPE-04]]):
 
 ```fuga clean value=2.5 unfinished=1

@@ -169,6 +169,14 @@ def completed(typ, other):
     return typ
 
 
+def beside_holes(typ, other):
+    """The variables of this type where the other one, which must be the same, has a hole (TYPE-34)."""
+    typ, other = resolved(typ), resolved(other)
+    if other == ANY:
+        return open_vars(typ)
+    return [v for a, b in zip(getattr(typ, 'args', ()), getattr(other, 'args', ())) for v in beside_holes(a, b)]
+
+
 def as_one(types):
     """These types that must be one, each with what the others say where it has a hole (TYPE-34)."""
     known = functools.reduce(completed, types, ANY)
@@ -313,8 +321,8 @@ class Typing:
                 whole = one
             else:
                 fit = False
-        if any(ANY in parts_of(got) for got, node in given):    # what nothing else says of the type, the hole leaves open too
-            self.at_end.append(lambda: self.give_up(*[v for v in open_vars(whole) if not v.number]))
+        # what nothing else says of the type, a hole at the same place leaves open too
+        self.at_end.append(lambda: self.give_up(*[v for got, node in given for v in beside_holes(whole, got) if not v.number]))
         return whole if fit else ANY
 
     def sided(self, want, got, node, text, code='E-TYP-09'):

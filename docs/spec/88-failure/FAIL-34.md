@@ -55,6 +55,12 @@ Ein Vorgabewert zählt zum Körper, wo der Aufruf ihn braucht, und sonst nicht:
   (prev b (prev a 0)))
 ```
 
+Führen Namen nur im Kreis zu einander, steht hinter ihnen keine Funktion; der Befund ist der Kreis ([[CYCLE-01]]):
+
+```fuga finding=E-KAUSAL-01@1
+(let [x y y x] (+ (at! [1 2] 0) x))
+```
+
 ## Modell
 
 ```python
