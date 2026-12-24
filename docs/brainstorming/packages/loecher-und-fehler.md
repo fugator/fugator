@@ -733,3 +733,14 @@ Dazu zwei Lesarten; die Zählung geht weiter:
 
 23. Weiß der Prüfer den Typ eines Arguments nicht, sagen ihn die anderen, gleich in welcher Folge sie stehen ([[TYPE-34]]). Das gilt auch, wo kein Loch steht, sondern ein Name, den erst eine spätere Bibliothek kennt. Deshalb sieht er in `korpus/14-kamera.fuga` jetzt einen Fehler, den die Datei schon hatte: `(at past 29)` in Zeile 18 ist ein `(Option …)` ([[DATA-26]]), und `(mix keyed old …)` in Zeile 19 damit kein Bild für einen Ausgang ([[DEVICE-67]]), `E-TYP-09`. `(at! past 29)` hilft.
 24. Ein Zahlliteral, dessen Typ nur das Loch sagen könnte, ist ein `Int` ([[TYPE-04]]). Deshalb ist `(+ 3000000000 _)` `E-TYP-09`, bis dort ein `Float` steht oder jemand `3000000000.0` schreibt.
+
+## Nachtrag vom 24.12.2026, 02:08 UTC: Ein Loch hinter `wait-for` mit einer Frist
+
+Eine zweite Runde mit noch einmal so vielen veränderten Programmen hat zwei Fehler des Modells gezeigt, die behoben sind, und eine Lesart; die Zählung geht weiter. Kein Satz ändert sich.
+
+25. Mit `:timeout` antwortet ein `wait-for` mit einem `Bool` oder einer `Option`, je nachdem, worauf es wartet ([[STEP-14]]). Steht dort ein Loch, sagt der Gebrauch der Antwort, welches von beiden sie ist; läuft die Frist ab, ist sie `false` oder `(None)` ([[STEP-57]]):
+
+| Programm | Wirkung an `p` |
+| --- | --- |
+| `(sequence (if (wait-for _ :timeout 0.02) (send 1 -> p) (send 2 -> p)))` | 2, sobald die Frist um ist |
+| `(sequence (let [e (wait-for _ :timeout 0.02)] (match e ((Some x) (send x -> p)) ((None) (send 0 -> p)))))` | 0, sobald die Frist um ist |

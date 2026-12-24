@@ -48,6 +48,14 @@ Neben einem Raster und einem Wert auf der GPU ist es eine Zahl für jedes Texel 
   (+ (raise "x") (mean a :else 0.0)))
 ```
 
+Nur das `raise` nimmt den Typ der Zahl an; was sonst offen ist, bleibt es ([[TYPE-13]]):
+
+```fuga finding=E-TYP-01@1
+(let [a (+ 1 (at! [] 0))
+      b (+ 1 (raise "x"))]
+  b)
+```
+
 Neben einem Loch weiß noch niemand, welchen Typ die Stelle erwartet; das ist kein Fehler ([[TYPE-07]]):
 
 ```fuga clean value=_ unfinished=1
