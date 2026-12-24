@@ -39,12 +39,12 @@ Wer die Breite mit dem Druck wachsen lässt, bekommt mit der Maus überall diese
 (use core input)
 (let [druck [(PenSample :pos (vec2 0.1 0.1) :pressure 0.5 :tilt (vec2 0.0 0.0))
              (PenSample :pos (vec2 0.9 0.1) :pressure 0.5 :tilt (vec2 0.0 0.0))]]
-  (every (fn [s] (= s.pressure 0.5)) druck))
+  (all (for-each [s druck] (= s.pressure 0.5))))
 ```
 
 Einen Ausgang nur für die Maus hat `Pen` nicht ([[SRC-03]]):
 
-```fuga error=E-PORT-03 line=2
+```fuga finding=E-PORT-03@2
 (Pen stift)
 (count (port stift maus))
 ```
