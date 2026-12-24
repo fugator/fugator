@@ -120,6 +120,9 @@ impl Walk<'_, '_, '_> {
         let lanes = active.iter().enumerate();
         let of_lanes = lanes.map(|(lane, &a)| &rasters[if a { lane } else { first }]);
         let of_lanes: Vec<&Raster> = of_lanes.collect();
+        for raster in &of_lanes {
+            raster.texels().bring()?;
+        }
         let texels: Vec<&Data> = of_lanes.iter().map(|raster| raster.texels()).collect();
         let mut at = vec![None; active.len()];
         let mut corners = vec![Corner::default(); active.len()];
@@ -193,6 +196,7 @@ impl Walk<'_, '_, '_> {
             return Ok(given.clone());
         }
         let texels = raster.texels();
+        texels.bring()?;
         let all = [(0, texels.len())];
         let given = match self.typed.vectors.get(&id) {
             Some(&vector) => aggregate_of_vectors(of, (&all, texels), &[true], vector)?,
@@ -225,12 +229,15 @@ fn each_float(
     at: &[Option<usize>],
     mixed: &dyn Fn(usize, &[f32]) -> f32,
 ) -> Data {
-    match rasters[0] {
+    match rasters[0].here() {
         Data::Float(_) => {
-            let lanes = rasters.iter().enumerate().map(|(lane, of)| match of {
-                Data::Float(texels) => mixed(lane, texels),
-                _ => unreachable!("the checker gives the rasters one type"),
-            });
+            let lanes = rasters
+                .iter()
+                .enumerate()
+                .map(|(lane, of)| match of.here() {
+                    Data::Float(texels) => mixed(lane, texels),
+                    _ => unreachable!("the checker gives the rasters one type"),
+                });
             Data::Float(lanes.collect())
         }
         Data::Record(first) => {

@@ -105,6 +105,13 @@ impl Shape {
     }
 }
 
+/// The shape of a texel that is one of the cases of this enum, whose numbers are the texels of this raster. No
+/// case has a payload there (RASTER-90).
+fn every_case(names: &Rc<Names>, numbers: usize) -> Shape {
+    let every = (0..names.parts.len()).map(|case| (case, Vec::new()));
+    Shape::Case(Rc::clone(names), numbers, every.collect())
+}
+
 /// A raster from outside, and of which others it is made for a kernel, that has only numbers and `Bool`: of
 /// one for each part of a texel.
 pub(super) struct Image {
@@ -352,6 +359,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => {
                 Shape::Value(self.raster(raster.clone()))
             }
+            Data::Away(of) => {
+                let texels = self.raster(raster.clone());
+                match &of.cases {
+                    Some(names) => every_case(names, texels),
+                    None => Shape::Value(texels),
+                }
+            }
             Data::Record(of) => {
                 let fields = 0..raster.texels().fields().len();
                 let fields = fields.map(|k| self.shape_of_a_raster(&raster.part(k)));
@@ -364,9 +378,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .ok_or(NO_KERNEL)?;
                 let numbers = numbers_of(cases);
                 let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
-                // Those of a texel have no payload (RASTER-90).
-                let every = (0..names.parts.len()).map(|case| (case, Vec::new()));
-                Shape::Case(Rc::clone(names), numbers, every.collect())
+                every_case(names, numbers)
             }
         })
     }

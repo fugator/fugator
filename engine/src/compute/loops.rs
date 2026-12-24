@@ -17,8 +17,7 @@ use super::held::{Among, Held, What};
 use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
 use super::outside::Shape;
 use crate::collection::Operation;
-use crate::column::Data;
-use crate::kernel::{Field, Scalar, Step};
+use crate::kernel::{Field, Kind, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 
@@ -921,9 +920,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             [Scalar::Int(0), Scalar::Float(0.0), Scalar::Bool(false)].map(some);
         // A kernel that still waits for a value from outside may have no step yet; it is given up.
         let fact = |of: usize| self.facts.get(of).copied().unwrap_or(int);
-        let of_texels = |raster: usize| match self.raster_of(raster).texels() {
-            Data::Float(_) => float,
-            Data::Bool(_) => bool,
+        let of_texels = |raster: usize| match self.raster_of(raster).texels().kind() {
+            Some(Kind::Float) => float,
+            Some(Kind::Bool) => bool,
             _ => int,
         };
         match step {

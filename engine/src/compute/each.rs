@@ -415,7 +415,11 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What the body gives for each element, in their order (EACH-02, EACH-05): a list, or over a
     /// pool one with the same places filled, and over events events (EACH-03).
-    pub(super) fn compute_each(&mut self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_each(
+        &mut self,
+        at: Key,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
         let (_, id) = at;
         let Some(Loop::Each(each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
@@ -429,6 +433,9 @@ impl<'t> Walk<'t, '_, '_> {
                 body.data.pick(&lanes)
             }
         };
+        if each.over_events {
+            of.bring_in(&vec![true; of.len()])?;
+        }
         let units = self.typed.units.contains(&id);
         // Without state nothing asks for this instance again.
         if self.is_stateless(at) {
@@ -449,6 +456,6 @@ impl<'t> Walk<'t, '_, '_> {
             None => Data::List(values),
             Some(pools) => Data::Pool(Pools { values, ..pools }),
         };
-        Column::new(data, active)
+        Ok(Column::new(data, active))
     }
 }

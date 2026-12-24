@@ -13,15 +13,12 @@ use super::lifted::{one_of, texels_of};
 use super::{Task, Walk, port};
 use crate::Size;
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Extent, Raster, TexelPlace};
-use crate::kernel::{self, Field, Outside, Refusal};
+use crate::column::{Away, Column, Data, Extent, LOST, Raster, TexelPlace};
+use crate::kernel::{self, Computed, Field, Kept, Outside, Refusal};
 use crate::library::Vector;
 
 /// The reason to stop at a size with a side, or a raster with texels, beyond what the engine counts.
 pub(super) const LARGE: &str = "larger sizes than the engine counts";
-
-/// The device went while it computed. Nothing moves to the CPU in its place (GPU-09).
-const LOST: &str = "lost GPU";
 
 /// The largest side of a size of reference that a `Float` holds exactly, and so does every
 /// smaller one.
@@ -290,7 +287,14 @@ impl<'t> Walk<'t, '_, '_> {
         of: &OfATexel,
         size: Extent,
     ) -> Result<Raster, &'static str> {
-        let mut leaves = self.all_of_the_device(&of.ready, size)?.into_iter();
+        // The CPU reads few of them, and the next kernel does so on the device. A colour it rounds itself.
+        let stay = !of.value.has_a_colour();
+        let texels = self.ask_the_device(&of.ready, size, stay)?;
+        let texels = texels.into_iter().map(|of| match of {
+            Computed::Here(texels) => Data::of_a_kernel(texels),
+            Computed::There(there) => Data::Away(Rc::new(Away::new(there))),
+        });
+        let mut leaves = texels.map(Rc::new);
         let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
         Raster::held(size, texels).ok_or(NON_FINITE)
     }
@@ -302,6 +306,21 @@ impl<'t> Walk<'t, '_, '_> {
         ready: &Ready,
         size: Extent,
     ) -> Result<Vec<Rc<Data>>, &'static str> {
+        let texels = self.ask_the_device(ready, size, false)?;
+        let texels = texels.into_iter().map(|of| match of {
+            Computed::Here(texels) => Rc::new(Data::of_a_kernel(texels)),
+            Computed::There(_) => unreachable!("they were not to stay there"),
+        });
+        Ok(texels.collect())
+    }
+
+    /// The same, and the texels may stay where the device computes them.
+    fn ask_the_device(
+        &mut self,
+        ready: &Ready,
+        size: Extent,
+        stay: bool,
+    ) -> Result<Vec<Computed>, &'static str> {
         // They are counted already.
         self.more_on_the_device(ready, size.texels() as usize)?;
         let rasters = ready.rasters.iter().map(|of| kernel::Raster {
@@ -314,7 +333,13 @@ impl<'t> Walk<'t, '_, '_> {
             rasters: &rasters,
         };
         let device = self.turn.device.as_mut().expect("there is one");
-        let given = device.texels(&ready.kernel, size.sides(), outside);
+        let given = match stay {
+            true => device.keep(&ready.kernel, size.sides(), outside),
+            false => {
+                let given = device.texels(&ready.kernel, size.sides(), outside);
+                given.map(Kept::from)
+            }
+        };
         let given = given.map_err(|refusal| match refusal {
             // That may come of the value that stands for what a reader does not give.
             Refusal::NotFinite(needed) => {
@@ -326,8 +351,7 @@ impl<'t> Walk<'t, '_, '_> {
         if let Some(reason) = port::without_a_value(&ready.readers, &given.needed) {
             return Err(reason);
         }
-        let texels = given.texels.into_iter();
-        Ok(texels.map(|of| Rc::new(Data::of_a_kernel(of))).collect())
+        Ok(given.texels)
     }
 
     /// Counts the texels of a raster that is computed next.
