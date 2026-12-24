@@ -1,0 +1,118 @@
+---
+type: rule
+id: TYPE-35
+title: "Befunde neben einem Loch"
+status: proposed
+decisions:
+  - "[[ADR-0150]]"
+implementation: "`hole` in [[54-types]]: Ein Loch hat einen Typ, den noch nichts festlegt; was am Ende noch an ihm hängt, lässt `settle` offen. `in_sight` in [[20-expressions]] nennt die Namen, die ein Ausdruck dort gebrauchen kann"
+---
+# TYPE-35 Befunde neben einem Loch
+
+> Neben einem Loch meldet der Prüfer einen Befund der Typen, wenn er bei jedem Ausdruck an dessen Stelle bliebe, auch bei einem von einem Typ, den das Programm noch nicht nennt, und sonst keinen.
+
+Satz N10 ([[ADR-0150]]), Karte 2: „Die, die auf jeden Fall bleiben“. Er steht an der Stelle von [[TYPE-07]]. Das Programm der Karte: Neben der Zahl `n` kann in das Loch nur eine Zahl, also ist `a` eine, und `not` nimmt einen `Bool`:
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [n 1  a (if true n _)]
+  (not a))
+```
+
+Welcher Zweig zuerst steht, ist gleich:
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [n 1  a (if true _ n)]
+  (not a))
+```
+
+```fuga finding=E-FUNKTION-01@1,E-TYP-09@2 open=holes
+(let [n (if true (fn [x] _) (fn [y] true))]
+  (+ 1 (n 1)))
+```
+
+```fuga finding=E-FUNKTION-01@1,E-TYP-09@2 open=holes
+(let [n (if true (fn [y] true) (fn [x] _))]
+  (+ 1 (n 1)))
+```
+
+Auch an einem Rechenzeichen, das neben dem Loch keinen `Bool` nimmt, was auch immer dort steht:
+
+```fuga finding=E-TYP-09@1 open=holes
+(+ _ true)
+```
+
+Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widersprechen, tun es bei jedem:
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [x _
+      a (+ x 1)]
+  (not x))
+```
+
+```fuga finding=E-TYP-10@3 open=holes
+(let [f (fn [x] x)
+      a (f _)
+      b (if (f true) 1 (f 1))]
+  b)
+```
+
+Was ein Ausdruck dort heilt, meldet der Prüfer nicht. Hier fehlte `xs` ein Typ und `x` einer; `(append xs [1])` und `2.0` legten sie fest:
+
+```fuga clean open=holes
+(let [xs []] _)
+```
+
+```fuga clean open=holes
+(let [f (fn [x] (+ x _))
+      y (f _)]
+  1)
+```
+
+Ebenso eine Zahl ohne Punkt, die mit einem `Float` im Loch einer wäre ([[NUM-08]]): Mit `1.0` gibt `mix` eine `Float`, und 3000000000 ist als `Float` erlaubt:
+
+```fuga clean open=holes
+(+ _ (mix 2 3 0.5))
+```
+
+```fuga clean open=holes
+(let [n 3000000000
+      a _]
+  n)
+```
+
+Den Typ einer Zelle legt ihr Startwert allein fest ([[PREV-07]]), auch wenn das `prev` über einem Loch steht. Ist der Startwert selbst eines, sagt es der Ausdruck dort:
+
+```fuga finding=E-TYP-09@3 open=holes
+(let [g 1
+      n (prev _ g)]
+  (not n))
+```
+
+```fuga finding=E-TYP-09@2 open=holes
+(let [x (+ (prev x _) 1)]
+  (not x))
+```
+
+```fuga clean open=holes
+(let [x (+ (prev x _) 1)] x)
+```
+
+Einen Typ mit einem Feld `farbe` nennt dieses Programm nicht; wer das Loch füllt, schreibt vielleicht erst den Record dazu:
+
+```fuga clean open=holes
+(let [p _]
+  p.farbe)
+```
+
+Was an einer Stelle herauskommt, die der Prüfer nicht kennt, gilt ihm wie ein Loch ([[FIND-03]], [[FIND-12]]):
+
+```fuga finding=E-TYP-09@1 open=library
+(+ (punkte 1) true)
+```
+
+Von einem Typ, den nur die Bibliothek kennt, weiß das Modell nichts, und neben einem Wert davon meldet es auch nicht, was bei jedem Typ falsch wäre:
+
+```fuga clean open=library
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
+(+ (port tisch x) true)
+```

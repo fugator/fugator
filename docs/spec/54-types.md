@@ -43,7 +43,7 @@ class Con:
 
 
 INT, FLOAT, BOOL, STRING, KEYWORD, UNIT_TYPE, ID = (Con(n) for n in ('Int', 'Float', 'Bool', 'String', 'Keyword', 'Unit', 'Id'))
-ANY = Con('?')                # a hole, or what only the library knows: it fits every type and fixes none
+ANY = Con('?')                # what only the library knows, or what a finding leaves behind: it fits every type and fixes none
 NUMBER = Con('Number')        # what an earlier round found of a start value: an Int or a Float, and beside a hole nothing says which (typing)
 ADDED = [INT, FLOAT, ANY]     # what may stand for a type that is added; 73-library adds its own
 WAITS = 'waits'               # what comes of a type that is not known yet, such as its element: where nothing fixes that one, it alone is E-TYP-01
@@ -264,7 +264,7 @@ class Typing:
 
     def hole(self, node):
         """The type of a hole, or of what is like one: one type nothing has fixed. The other places fix it as they do
-        any, and what is wrong with every type is a finding (TYPE-48); what is still open then, an expression there may fix (settle)."""
+        any, and what is wrong with every type is a finding (TYPE-35); what is still open then, an expression there may fix (settle)."""
         self.holes.append(self.var(node.line))
         return self.holes[-1]
 
@@ -533,7 +533,7 @@ def of_name(node, t):
         return t.hole(node)       # reported as E-NAME-01, as a circle or as E-NAME-02; its type says nothing more (TYPE-23)
     if use.binding in t.own and resolved(t.own[use.binding]) == ANY:
         t.wanted.setdefault(use.binding, [])             # the name is used (unused)
-        return fields_of(node, resolved(t.own[use.binding]), t)    # depends on a hole or on what only the library knows (TYPE-07)
+        return fields_of(node, resolved(t.own[use.binding]), t)    # what only the library knows
     if use.binding in t.schemes:
         got = t.schemes[use.binding](node)
     else:
@@ -646,7 +646,7 @@ def any_of(args, t):
 
 def always(head, args, t):
     """The type of a call with a finding (TYPE-30): what the rule of its name says whatever the arguments are, else any;
-    any too beside a hole or what only the library knows (TYPE-07)."""
+    any too beside any type."""
     return ANY if any(seen(a, t) == ANY for a in args) else ALWAYS.get(head, ANY)
 
 
@@ -724,7 +724,7 @@ def per_texel(result, args, node, t):
 
 def each_of(want, args, node, t, result=None):
     """A call whose every argument has this type, whatever stands beside it; its own type is result, or the same. Beside
-    a hole or what only the library knows it has any type (TYPE-07)."""
+    any type it has any type."""
     unknown = any(seen(got, t) == ANY for got in args)
     for got, a in zip(args, node.items[1:]):
         t.expect(want, got, a, node.items[0].text)
@@ -1412,7 +1412,7 @@ def type_prev(node, t):
             if not (has_function(own) or v.texel or v in free):        # whether it is a raster, settle says
                 t.report('E-TYP-01', left_open(v, t), f'der Startwert {text_of(start)} hat keinen ganzen Typ')
                 t.holes.append(v)
-    hole = any(v in free or v in t.holes for v in open_vars(own))    # an expression there says more of the start value (TYPE-48)
+    hole = any(v in free or v in t.holes for v in open_vars(own))    # an expression there says more of the start value (TYPE-35)
     found = t.starts.get(node.path) or t.var(node.line)
     cell = seen(own, t) if hole or closed(own, t) else t.var(node.line, number=True) if found == NUMBER else found
     if has_function(cell):
@@ -1992,7 +1992,7 @@ TYPINGS.append(lambda facts: list(typing(facts).found.values()))
 
 ![[TYPE-06]]
 
-![[TYPE-07]]
+![[TYPE-35]]
 
 Ein Name, dessen Ausdruck so einen Typ hat, gibt ihn an jedem Gebrauch; gebraucht ist er trotzdem, und ein `fn` in seinem Ausdruck ist keiner, den niemand benutzt ([[FN-08]]). `(sum (fn [y] 1))` und `(let [n (sum (fn [y] 1))] n)` bekommen denselben Befund ([[ZS-22]]); für `y` kommt keiner dazu, denn der `fn` hat schon seinen ([[TYPE-20]]):
 

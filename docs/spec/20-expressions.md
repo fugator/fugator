@@ -189,7 +189,7 @@ def scan(node, scope, owner, facts):
             literal_finite(node, facts)
     elif is_blank(node):
         leave_open(facts, 'holes', f'_ in Zeile {node.line}')
-        facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))    # an expression there may fix the type of each of them (TYPE-48)
+        facts.notes.setdefault('under-unknown', []).extend(in_sight(scope))    # an expression there may fix the type of each of them (TYPE-35)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
