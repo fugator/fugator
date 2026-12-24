@@ -3,7 +3,7 @@
 //! and the same one outside (AGENTS.md rule 30). What such a program gives is not stated here; the
 //! comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
+use fugator::{Outcome, Program, Recording, Size, Value, run};
 
 const TICKS: usize = 6;
 
@@ -38,12 +38,7 @@ fn shown(value: &Value) -> String {
 /// themselves, where they have one texel.
 fn parts(value: &Value) -> Vec<Value> {
     match value {
-        Value::Raster { texels, .. } => match texels {
-            Texels::Int(of) => of.iter().copied().map(Value::Int).collect(),
-            Texels::Float(of) => of.iter().copied().map(Value::Float).collect(),
-            Texels::Bool(of) => of.iter().copied().map(Value::Bool).collect(),
-            Texels::Others(of) => of.clone(),
-        },
+        Value::Raster { texels, .. } => texels.values().collect(),
         Value::List(of) => {
             let each = of.iter().map(|of| match of {
                 Value::Raster { .. } => parts(of),

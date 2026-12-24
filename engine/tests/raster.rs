@@ -2,7 +2,7 @@
 //! (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
 //! model judges that.
 
-use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
+use fugator::{Outcome, Program, Recording, Size, Value, run};
 
 const TICKS: usize = 4;
 
@@ -44,16 +44,10 @@ fn values(text: &str, size: Size) -> Vec<Value> {
 
 /// The size of the raster of each tick, and the bits of its texels.
 fn rasters(text: &str, size: Size) -> Vec<(Vec<u32>, Vec<String>)> {
-    let texels = |texels| -> Vec<Value> {
-        match texels {
-            Texels::Int(of) => of.into_iter().map(Value::Int).collect(),
-            Texels::Float(of) => of.into_iter().map(Value::Float).collect(),
-            Texels::Bool(of) => of.into_iter().map(Value::Bool).collect(),
-            Texels::Others(of) => of,
-        }
-    };
     let ticks = values(text, size).into_iter().map(|value| match value {
-        Value::Raster { size, texels: of } => (size, texels(of).iter().map(bits).collect()),
+        Value::Raster { size, texels: of } => {
+            (size, of.values().map(|value| bits(&value)).collect())
+        }
         other => panic!("no raster for {text}: {other:?}"),
     });
     ticks.collect()

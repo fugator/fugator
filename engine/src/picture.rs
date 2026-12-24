@@ -33,10 +33,7 @@ impl Picture {
         };
         let (channels, numbers) = match texels {
             Texels::Float(texels) => (1, texels.iter().map(|&light| grey(light)).collect()),
-            Texels::Others(texels) => {
-                let colours: Option<Vec<[u8; 4]>> = texels.iter().map(colour).collect();
-                (4, colours?.concat())
-            }
+            Texels::Vector(channels) => (4, colours(channels)?),
             _ => return None,
         };
         (width > 0 && height > 0).then_some(Picture {
@@ -101,27 +98,35 @@ fn curved(light: f64) -> u8 {
     }
 }
 
-/// The four numbers of a colour, none for another value: its light as it is without its opacity, and that
-/// as a share of 255.
-fn colour(value: &Value) -> Option<[u8; 4]> {
-    let Value::Vector(channels) = value else {
+/// The four numbers of each colour, one colour after the other; none where these are no channels of
+/// colours.
+fn colours(channels: &[Texels]) -> Option<Vec<u8>> {
+    let [
+        Texels::Float(red),
+        Texels::Float(green),
+        Texels::Float(blue),
+        Texels::Float(opacity),
+    ] = channels
+    else {
         return None;
     };
-    let channels = channels.iter().map(|channel| match channel {
-        Value::Float(x) => Some(f64::from(*x)),
-        _ => None,
-    });
-    let channels: Option<Vec<f64>> = channels.collect();
-    let [red, green, blue, opacity] = channels?[..] else {
-        return None;
-    };
+    let mut numbers = Vec::with_capacity(4 * red.len());
+    for (((&red, &green), &blue), &opacity) in red.iter().zip(green).zip(blue).zip(opacity) {
+        numbers.extend_from_slice(&colour([red, green, blue, opacity]));
+    }
+    Some(numbers)
+}
+
+/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255.
+fn colour(channels: [f32; 4]) -> [u8; 4] {
+    let [red, green, blue, opacity] = channels.map(f64::from);
     let opacity = opacity.clamp(0.0, 1.0);
     let light = |channel: f64| match opacity > 0.0 {
         true => curved(channel / opacity),
         false => 0,
     };
     let share = (255.0 * opacity).round() as u8;
-    Some([light(red), light(green), light(blue), share])
+    [light(red), light(green), light(blue), share]
 }
 
 /// A part of the file: its length, its name, its data and the check sum of the last two.
@@ -236,23 +241,23 @@ mod tests {
     /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.
     #[test]
     fn a_colour_lies_in_the_file_without_its_opacity() {
-        let of = |channels: [f32; 4]| colour(&Value::Vector(channels.map(Value::Float).to_vec()));
         for opacity in [1.0, 0.5, 0.25, 0.125] {
             let lights = [0.5, 0.0, 0.75].map(|light| light * opacity);
-            let [red, green, blue, share] = of([lights[0], lights[1], lights[2], opacity]).unwrap();
+            let [red, green, blue, share] = colour([lights[0], lights[1], lights[2], opacity]);
             assert_eq!([red, green, blue], [0.5, 0.0, 0.75].map(grey));
             assert!((f32::from(share) - 255.0 * opacity).abs() <= 0.5);
         }
-        assert_eq!(of([0.0; 4]), Some([0; 4]));
-        assert_eq!(of([0.5, -1.0, 2.0, 3.0]), Some([188, 0, 255, 255]));
-        assert_eq!(of([0.5, 0.5, 0.5, -1.0]), Some([0; 4]));
-        let place = Value::Vector(vec![Value::Float(0.5); 3]);
-        assert_eq!(colour(&place), None);
-        let picture = raster(&[1, 1], Texels::Others(vec![place]));
-        assert_eq!(Picture::of(&picture), None);
-        let colours = vec![Value::Vector(vec![Value::Float(0.5); 4]); 6];
-        let file = Picture::of(&raster(&[3, 2], Texels::Others(colours))).unwrap();
-        assert_eq!((file.size(), file.numbers.len()), ((3, 2), 24));
+        assert_eq!(colour([0.0; 4]), [0; 4]);
+        assert_eq!(colour([0.5, -1.0, 2.0, 3.0]), [188, 0, 255, 255]);
+        assert_eq!(colour([0.5, 0.5, 0.5, -1.0]), [0; 4]);
+        let places = Texels::Vector(vec![Texels::Float(vec![0.5]); 3]);
+        assert_eq!(Picture::of(&raster(&[1, 1], places)), None);
+        let numbers = Texels::Vector(vec![Texels::Int(vec![1]); 4]);
+        assert_eq!(Picture::of(&raster(&[1, 1], numbers)), None);
+        let channels = [0.0, 0.5, 1.0, 1.0].map(|light| Texels::Float(vec![light; 6]));
+        let file = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
+        assert_eq!(file.size(), (3, 2));
+        assert_eq!(file.numbers, [0, 188, 255, 255].repeat(6));
         assert_eq!(file.png()[24..26], [8, 6]);
     }
 
