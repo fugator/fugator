@@ -22,10 +22,7 @@ use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
-
-/// How often the checker looks for the types of the outputs of `main`: one of them can have the type
-/// of what `main` reads from another.
-const ROUNDS: usize = 4;
+use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -50,6 +47,8 @@ pub(super) struct Known {
     pub(super) floats: Option<Vec<bool>>,
     /// The type of each output, where there is one.
     pub(super) outputs: Vec<Option<Declared>>,
+    /// The outputs that each reader reads with the type of its own start value.
+    pub(super) as_the_start: HashSet<usize>,
 }
 
 /// A program without the numbers in its Controls, as the checker of the model sees it first.
@@ -91,7 +90,7 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
     let First {
         checked: mut first,
         counts: first_counts,
-        mut outputs,
+        outputs,
     } = first(tree, scoped);
     sources::add_findings(tree, modules, scoped, &mut first);
     let is_determined = |checked: &Checked| {
@@ -102,57 +101,54 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         let mut read = scoped.outside.reads.iter().filter_map(|read| read.output);
         read.any(|k| of(scoped.outside.outputs[k].owner))
     };
+    // A `:default` fixes the type of what a reader of a Control reads, else the start value of the reader.
+    let controls = scoped.outside.sources.controls.iter();
+    let (fixed, free): (Vec<&Control>, Vec<&Control>) =
+        controls.partition(|of| of.default.is_some());
+    let as_the_start: HashSet<usize> = free.iter().map(|control| control.output).collect();
     if is_determined(&first) && read(&|owner| owner == Owner::Show) {
-        // Only a `:default` fixes the type of what a reader of a Control reads.
-        let mut known = Known {
-            outputs: vec![None; outputs.len()],
-            ..Known::default()
+        let known = Known {
+            as_the_start: as_the_start.clone(),
+            ..only(&outputs, fixed.iter().map(|control| control.output))
         };
-        for control in scoped
-            .outside
-            .sources
-            .controls
-            .iter()
-            .filter(|of| of.default.is_some())
-        {
-            known.outputs[control.output] = outputs[control.output].clone();
-        }
-        let mut checker = Checker::typed(tree, scoped, Some(&known));
-        checker.finish();
-        let second = checker.what_counts();
-        let of_types = |counts: &Counts| {
-            let found = counts.found.iter().copied();
-            found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
-        };
-        // An own sign is meant that no node of the tree names.
-        if !checker.own_calls.is_empty()
-            || second.open.is_some()
-            || of_types(&second) != of_types(&first_counts)
-            || second.literals != first_counts.literals
-        {
+        if changes_with(tree, scoped, &known, &first_counts) {
             first.open = Some(TYPE_OF_A_CONTROL);
+        }
+    }
+    let is_untyped = |output: usize| {
+        let of = &scoped.outside.outputs[output];
+        of.owner == Owner::Main || of.owner == Owner::Show && of.events
+    };
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    if is_determined(&first) && reads.any(is_untyped) {
+        let known = only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)));
+        if changes_with(tree, scoped, &known, &first_counts) {
+            first.open = Some(TYPE_AT_A_PORT);
         }
     }
     let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
     if !is_determined(&first) || !reads_more {
         return first;
     }
-    let mut known = Known {
-        floats: Some(first_counts.floats),
-        outputs: vec![None; outputs.len()],
-    };
-    for _ in 0..ROUNDS {
-        if known.outputs == outputs {
-            break;
-        }
-        known.outputs = outputs;
-        outputs = Checker::typed(tree, scoped, Some(&known)).types_of_outputs();
+    // An output of `main` has the type that the first view gives it: one of what `main` reads from another has none,
+    // and then nobody knows whether what stands beside a reader of it has the type of what it reads.
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    if reads.any(|k| scoped.outside.outputs[k].owner == Owner::Main && outputs[k].is_none()) {
+        first.open = Some(TYPE_AT_A_PORT);
+        return first;
     }
+    let known = Known {
+        floats: Some(first_counts.floats),
+        outputs,
+        as_the_start,
+    };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
     if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
+    // A Control whose first reader starts with what it reads of another has its type only now.
+    let outputs = checker.types_of_outputs();
     let second = checker.checked(&outputs);
     Checked {
         findings: first.findings,
@@ -163,6 +159,34 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         },
         ..second
     }
+}
+
+/// The types of these outputs alone.
+fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known {
+    let mut known = Known {
+        outputs: vec![None; outputs.len()],
+        ..Known::default()
+    };
+    for output in of {
+        known.outputs[output].clone_from(&outputs[output]);
+    }
+    known
+}
+
+/// Whether the checker says something else than these once it knows what the readers of some outputs read.
+fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> bool {
+    let mut checker = Checker::typed(tree, scoped, Some(known));
+    checker.finish();
+    let second = checker.what_counts();
+    let of_types = |counts: &Counts| {
+        let found = counts.found.iter().copied();
+        found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
+    };
+    // An own sign is meant that no node of the tree names.
+    !checker.own_calls.is_empty()
+        || second.open.is_some()
+        || of_types(&second) != of_types(first)
+        || second.literals != first.literals
 }
 
 /// Whether an operator reads or saves a `Stored`.
@@ -205,7 +229,8 @@ struct Counts {
 }
 
 impl Checker<'_, '_> {
-    /// What is found once every type is known.
+    /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
+    /// in the GPU bodies: a field of a name may have a type only in the second one.
     fn finish(&mut self) {
         self.find_kinds();
         self.each_by_kind();
@@ -217,6 +242,15 @@ impl Checker<'_, '_> {
         self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
+        let Some(mut before) = self.before.take() else {
+            return;
+        };
+        before.finish();
+        if (&before.found, &before.there) != (&self.found, &self.there) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        self.unstated = self.unstated.or(before.unstated);
+        self.open = self.open.or(before.open);
     }
 
     fn what_counts(&self) -> Counts {
@@ -505,11 +539,14 @@ impl Checker<'_, '_> {
             true => self.variables_written(),
             false => HashMap::new(),
         };
-        let is_a_fault = self.is_counted_twice() || self.takes_two_types_for_one();
+        let findings = self.findings();
+        let is_a_fault = self.is_counted_twice()
+            || self.takes_two_types_for_one()
+            || self.hands_on_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {
-            findings: self.findings(),
+            findings,
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
             place: self.place,

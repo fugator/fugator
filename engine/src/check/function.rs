@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use super::types::{ANY, Left, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::part::FAULT;
 use crate::scope::{Declared, Role};
 
 impl Checker<'_, '_> {
@@ -160,6 +161,12 @@ impl Checker<'_, '_> {
             self.types.texel_of(of).is_some()
                 && (self.types.written(of)).is_some_and(|of| instances.contains_key(&of))
         };
+        if values
+            .iter()
+            .any(|&of| self.both_hold_a_hole(interface, of))
+        {
+            self.unstated.get_or_insert(FAULT);
+        }
         let lifts = !values.iter().any(has_one);
         let of = self.method_as(node, lifts);
         self.becomes(of, out, node);

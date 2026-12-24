@@ -692,7 +692,7 @@ mod tests {
             return 0;
         };
         let scoped = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown);
-        if scoped.unstated.is_some() {
+        if scoped.unstated.is_some() || !scoped.rewrites.is_empty() {
             return 0;
         }
         let (mut doubts, mut has_two) = (0, false);

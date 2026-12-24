@@ -69,7 +69,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             .entry(text)
             .or_default()
             .push((frame, 0, binding));
-        self.is_bound(leaf, text);
+        if !self.has_an_option_nobody_knows(form) {
+            self.is_bound(leaf, text);
+        }
         binding
     }
 

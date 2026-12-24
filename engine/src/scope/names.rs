@@ -3,7 +3,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
+use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
 use crate::read::Tree;
 
@@ -91,6 +91,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
+            if self.is_of_the_unmet(name) {
+                self.definitions.of_the_unmet.push(node);
+            }
             return None;
         };
         let Meant {
@@ -157,7 +160,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => return,
         };
         if let Some(meant) = self.binding_of(name, false) {
-            self.out.under_unknown.push(meant.binding);
+            self.out.under_unknown.push(Unseen {
+                leaf,
+                binding: meant.binding,
+                is_in_a_definition: false,
+            });
         }
     }
 

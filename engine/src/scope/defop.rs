@@ -445,7 +445,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// has its findings; nothing in either is read.
     pub(super) fn definition(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
-            return self.broken(node, "E-FORM-04", &[], Context::default());
+            return match self.tree.head(node) {
+                Some("instance" | "derive") => {
+                    self.broken(node, "E-FORM-04", &[], Context::default());
+                }
+                _ => self.beside_the_top(node),
+            };
         }
         if let Some(lines) = self.wrong.remove(&node) {
             for line in lines {
@@ -492,6 +497,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
             self.open_at(default, DEFAULTS);
         }
+    }
+
+    /// Whether it is a `defop` with an option that the model does not know (box `options`): it reads neither the
+    /// names of its parameters nor its body.
+    pub(super) fn has_an_option_nobody_knows(&self, form: usize) -> bool {
+        let is_untyped =
+            matches!(self.out.roles[form], Role::Defop(k) if !self.out.defops[k].is_typed);
+        // Not a method of an instance.
+        is_untyped && self.tree.parent(form).is_none()
     }
 
     fn is_a_literal(&self, node: usize) -> bool {
@@ -589,6 +603,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
+            if self.is_one_beside_the_top(node) {
+                // Whether the name of such a definition is one of a type hangs in the model on whether anything else
+                // names it, too (FIND-12).
+                self.unstated(part::FAULT);
+            }
         }
         if let Some(node) = reading.unknown {
             self.open_at(node, part::LIBRARY);
@@ -596,6 +615,29 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some((node, part)) = reading.lacks {
             self.unstated_at(node, part);
         }
+    }
+
+    /// Whether a name that stands for no type is one that a definition beside the top level has, which is like a hole,
+    /// and something else names it, too, or the definition stands in a chain. Beside the parameters of a `defop`, which
+    /// are no type either, the finding stands all the same.
+    fn is_one_beside_the_top(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let Some(name) = self.leaf(node) else {
+            return false;
+        };
+        if self.is_defined_beside_the_top(name).is_none() {
+            return false;
+        }
+        let around = tree.parent(node).map(|of| tree.children(of));
+        let is_beside_parameters = match around {
+            Some(&[_, first, params, ..]) => {
+                first == node
+                    && tree.square(params).is_some()
+                    && self.line(params) == self.line(node)
+            }
+            _ => false,
+        };
+        !is_beside_parameters && self.is_named_beside(name, node)
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
@@ -875,12 +917,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
+            (
+                Meaning::Hole(None)
+                | Meaning::HoleOfAMethod
+                | Meaning::Unbuilt
+                | Meaning::OfASecond
+                | Meaning::Unread,
+                _,
+            ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
                     Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
+                    Meaning::HoleOfAMethod => Hole::Method,
                     _ => Hole::Anything,
                 };
                 self.out.roles[node] = Role::Hole { args, of };
