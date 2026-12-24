@@ -12,11 +12,16 @@ use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
-use crate::scope::{Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most};
+use crate::scope::{
+    Common, Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
+};
 use crate::stateful::Stateful;
 
 /// Whether a cell in a GPU body may hold a time, is an open question.
 const TIME_IN_A_CELL: &str = "NR-125";
+
+/// Whether a GPU body may compare values that hold a list in a field or a payload, is an open question.
+const LISTS_IN_WHAT_IT_COMPARES: &str = "NR-123";
 
 /// The heads of the forms with a condition, or with a value that says which branch computes (GPU-30).
 const CONDITIONS: [&str; 6] = ["if", "when", "every-when", "reset-when", "match", "is"];
@@ -50,6 +55,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.unstated.get_or_insert(FAULT);
         }
         self.times_there();
+        self.comparisons_there();
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
@@ -100,9 +106,34 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
+    /// Where a GPU body compares values that hold a list, and are none.
+    fn comparisons_there(&mut self) {
+        let mut found = Vec::new();
+        for met in self.interfaces_met.clone() {
+            let Met {
+                interface,
+                node,
+                of,
+                ..
+            } = met;
+            let is_a_list = |types: &Types, of| types.name(of) == Some(Name::List);
+            let mut element = of;
+            while is_a_list(&self.types, element) {
+                element = self.types.args(element)[0];
+            }
+            if interface == Common::Eq && self.carries(element, is_a_list) {
+                found.push(node);
+            }
+        }
+        found.sort_unstable();
+        if !self.lines_on_the_gpu(&found).is_empty() {
+            self.leave_open(LISTS_IN_WHAT_IT_COMPARES);
+        }
+    }
+
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
     /// sends nothing for each element (GPU-36), calls nothing that calls itself (GPU-37), and the text gives
-    /// each of its loops a number of steps or a `:max` (GPU-43).
+    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         // Of these forms the engine has none, so they are like holes.
@@ -127,6 +158,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.where_a_body_has("E-GPU-12", &sends);
         self.where_a_body_has("E-GPU-06", &recursive);
         self.where_a_body_has("E-SCHLEIFE-02", &endless);
+        // Each `sequence` has a finding of its own (STEP-36).
+        for sequence in &scoped.sequences.all {
+            for line in self.lines_on_the_gpu(&[sequence.node]) {
+                self.found_there("E-ABLAUF-01", line);
+            }
+        }
     }
 
     /// A finding in each line where a GPU body has a node that is `wanted`.

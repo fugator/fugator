@@ -362,6 +362,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Err(part::LIBRARY);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
+            Role::Waits(_) | Role::Repeat { .. } | Role::Together(_) => return Err(part::LIBRARY),
             Role::Apart(_) | Role::Other
                 if self
                     .tree

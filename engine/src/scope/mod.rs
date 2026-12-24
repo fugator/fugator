@@ -71,6 +71,7 @@ mod raster;
 pub(crate) mod rates;
 mod record;
 mod renew;
+mod sequence;
 mod sign;
 mod small;
 mod source;
@@ -119,6 +120,7 @@ pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
+pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 pub(crate) use texel::{Dimensions, Holder};
@@ -482,10 +484,21 @@ pub(crate) enum Role {
     },
     /// `vec2`, `vec3`, `ivec2` or `ivec3` over these (LIB-31).
     Vector { of: Vector, parts: Vec<usize> },
+    /// A `sequence` with its steps (STEP-01).
+    Sequence(Vec<usize>),
+    /// A waiting step (STEP-02).
+    Waits(Waiting),
+    /// A `repeat` with the number behind `:times` and its steps (STEP-24).
+    Repeat {
+        times: Option<usize>,
+        steps: Vec<usize>,
+    },
+    /// A `together` with its parts (STEP-26).
+    Together(Vec<usize>),
     /// A call of one of these names of the library, which take values of any type.
     Generic { of: Generic, args: Vec<usize> },
     /// `(is value F)`: whether the value is of the case `F`, by the number of its enum and its own (LIB-56);
-    /// none where nobody knows a case of that name.
+    /// none where nobody knows a case of that name. In a `(became? value F)` it stands at the `F` (STATE-09).
     Is {
         value: usize,
         case: Option<(usize, usize)>,
@@ -564,10 +577,13 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30, FADE-41, STATE-02).
+    /// (EVERY-14, FADE-30, FADE-41, STATE-02, STEP-04).
     pub(crate) fn cells(&self) -> usize {
         match self {
-            Role::Pulse { .. } | Role::Stateful { .. } | Role::Miscalled { counts: true, .. } => 1,
+            Role::Pulse { .. }
+            | Role::Stateful { .. }
+            | Role::Miscalled { counts: true, .. }
+            | Role::Sequence(_) => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -715,6 +731,8 @@ pub(crate) struct Scoped {
     cell_names: Vec<Option<usize>>,
     /// For each `for-each`, whether its elements have state; empty where there is none.
     pub(crate) state_of_elements: Vec<bool>,
+    /// For each node, whether state arises in it: a cell, or the bit of a context that something in it reads.
+    pub(crate) state_inside: Vec<bool>,
     /// The `defop` on the top level and the methods of interfaces and instances, in reading order.
     pub(crate) defops: Vec<Defop>,
     /// The defaults of their parameters, which stand in the definitions (DEFOP-30).
@@ -738,7 +756,7 @@ pub(crate) struct Scoped {
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
-    pub(crate) sites: Result<HashMap<usize, CallSite>, &'static str>,
+    pub(crate) sites: HashMap<usize, CallSite>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
     /// The size of the device `main` writes to (RASTER-16).
@@ -767,6 +785,8 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// What each step of its sequences is.
+    pub(crate) sequences: Sequences,
     /// The names of [`message::WORDS`] that mean something of the program.
     pub(crate) hides: Vec<&'static str>,
 }
@@ -908,6 +928,8 @@ struct Context {
     through: Option<usize>,
     /// Whether a branch is around, which may rest while a body of a `for-each` never does.
     rests: bool,
+    /// Whether one is around that may rest, or one in which state begins anew: a step, or a branch in one.
+    is_in_a_branch: bool,
 }
 
 enum Step {
@@ -1070,6 +1092,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     fn enter(&mut self, node: usize, context: Context) {
         let tree = self.tree;
+        let context = self.out.sequences.context(node, context);
         let (bracket, children) = match &tree.nodes()[node].item {
             Item::Leaf(text) => return self.name_or_value(node, text, context),
             Item::Seq { bracket, children } => (*bracket, children),
@@ -1141,12 +1164,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             "let" => self.binding_form(node, children, context),
             "if" => self.condition_form(node, children, context),
             "match" => self.match_form(node, children, context),
-            "is" => self.is_form(node, children, context),
+            "is" | "became?" => self.is_form(node, children, context),
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
             "hold-when" => self.hold_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
+            "sequence" => self.sequence_form(node, children, context),
+            "wait" | "wait-for" | "stay" => self.waiting_form(node, head, children, context),
+            "repeat" | "together" => self.group_form(node, head, children, context),
             "reset-when" | "every-when" => self.renewing_form(node, head, children, context),
             "every" => self.every_form(node, children, context),
             "pulse-every" => self.pulse_call(node, children, context),
@@ -1281,11 +1307,20 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
     let mut walk = Walk::new(tree, modules, size, &ends);
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
-    let unmet = walk.unmet_definitions();
+    let mut unmet = walk.unmet_definitions();
     let unmet_instances = walk.unmet_instances();
     if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
-        let unmet = &unmet | &unmet_instances;
+        unmet = &unmet | &unmet_instances;
         walk = Walk::new(tree, modules, size, &ends);
+        walk.through(&unmet);
+    } else {
+        unmet.clear();
+    }
+    // What a step is for its sequence, only the whole program says.
+    let sequences = walk.out.sequences(tree);
+    if !sequences.is_empty() {
+        walk = Walk::new(tree, modules, size, &ends);
+        walk.out.sequences = sequences;
         walk.through(&unmet);
     }
     walk.rewrites_beside_expressions();
@@ -1326,6 +1361,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 ends: ends.to_vec(),
                 cell_names: vec![None; count],
                 state_of_elements: Vec::new(),
+                state_inside: Vec::new(),
                 defops: Vec::new(),
                 variables: Vec::new(),
                 interfaces: Vec::new(),
@@ -1333,7 +1369,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 handed_on: Vec::new(),
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
-                sites: Ok(HashMap::new()),
+                sites: HashMap::new(),
                 makes_ids: false,
                 defaults: HashSet::new(),
                 size,
@@ -1348,6 +1384,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                sequences: Sequences::default(),
                 hides: Vec::new(),
             },
             frames: Vec::new(),
@@ -1393,6 +1430,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_of_texels();
         self.circles();
         self.purity();
+        self.of_sequences();
         self.own_signs();
         self.hints_of_for_each();
         self.rasters();

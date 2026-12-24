@@ -73,6 +73,8 @@ pub(super) struct Place<'v> {
     pub(super) around: Option<usize>,
     /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
     pub(super) is_stateless: bool,
+    /// It is a step in which a sequence can stand, in what lies between these: a body of its own (STEP-41).
+    pub(super) is_a_step: bool,
 }
 
 impl<'v> Place<'v> {
@@ -119,16 +121,19 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) forms: &'c HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
     pub(super) cells: &'c HashSet<usize>,
+    /// The steps in which a sequence can stand, where the body is what lies between these.
+    pub(super) steps: Option<&'c HashSet<usize>>,
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
-    /// An `is` is the `match` that it stands for (LIB-56).
+    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
     pub(super) is_as_a_match: bool,
     pub(super) branches: &'c mut Branches,
 }
 
 impl<'v> Walker<'v, '_> {
-    /// The body of these expressions; `head` is the `defisland` or the `for-each` whose names they see.
-    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize]) -> Body<'v> {
+    /// The body of these expressions, each of which is this; `head` is the `defisland` or the `for-each` whose names
+    /// they see.
+    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
         let mut out = Body::default();
         let top = |node: usize| Place {
             node,
@@ -137,13 +142,27 @@ impl<'v> Walker<'v, '_> {
             part: Part::Other,
             around: None,
             is_stateless: false,
+            is_a_step: false,
         };
         if let Some(head) = head {
             let part = Part::Head;
             self.enter(&mut out, Place { part, ..top(head) });
         }
-        let mut todo: Vec<Place<'v>> = roots.iter().rev().map(|&root| top(root)).collect();
+        let roots = roots.iter().rev();
+        let roots = roots.map(|&root| Place { part, ..top(root) });
+        let mut todo: Vec<Place<'v>> = roots.collect();
         while let Some(place) = todo.pop() {
+            if self.steps.is_some_and(|steps| steps.contains(&place.node)) {
+                // The bit of a branch lies at its place.
+                if place.part == Part::Branch {
+                    out.at.insert(place.node, out.places.len());
+                    out.places.push(Place {
+                        is_a_step: true,
+                        ..place
+                    });
+                }
+                continue;
+            }
             if !self.is_told(&place) {
                 continue;
             }
@@ -159,6 +178,7 @@ impl<'v> Walker<'v, '_> {
     fn is_told(&self, place: &Place<'v>) -> bool {
         self.side.tree.leaf(place.node).is_none()
             || place.part != Part::Other
+            || self.is_as_a_match && self.side.is_in_an_edge(place.node)
             || matches!(
                 self.side.scoped.roles[place.node],
                 Role::Bare { .. } | Role::Pulse { .. }
@@ -201,7 +221,7 @@ impl<'v> Walker<'v, '_> {
     }
 
     /// The places in a form, in their order. What stands in a `for-each` behind its collections is a body
-    /// of its own.
+    /// of its own, and so is each step in which a sequence can stand, and all that lies between these.
     fn inside(
         &mut self,
         out: &mut Body<'v>,
@@ -211,6 +231,9 @@ impl<'v> Walker<'v, '_> {
     ) {
         let Side { tree, scoped, .. } = self.side;
         let (children, role) = (tree.children(place.node), &scoped.roles[place.node]);
+        if matches!(role, Role::Sequence(_)) {
+            return;
+        }
         let inside = Place {
             part: Part::Other,
             around: Some(number),
@@ -240,14 +263,20 @@ impl<'v> Walker<'v, '_> {
             todo.extend(children[2..].iter().map(|&node| Place { node, ..inside }));
             return;
         }
+        if let (Some(is), true) = (self.side.is_of_an_edge(place.node), self.is_as_a_match) {
+            todo.push(Place { node: is, ..inside });
+            return;
+        }
         if let (Role::Is { value, .. }, true) = (role, self.is_as_a_match) {
-            // `(match value ((F _ …) true) (_ false))`: the leaves of the `is` stand for the branches.
-            let case = module::written(tree.leaf(children[2]).expect("the name of a case"));
+            // `(match value ((F _ …) true) (_ false))`: leaves of the `is` stand for the branches.
+            let case = children.get(2).map_or(place.node, |&case| case);
+            let case = module::written(tree.leaf(case).expect("the name of a case"));
             todo.push(Place {
                 node: *value,
                 ..inside
             });
-            for (node, case) in [(children[2], case), (children[0], "_")] {
+            let branches = self.side.branches_of_an_is(place.node);
+            for (node, case) in branches.into_iter().zip([case, "_"]) {
                 let branch = Branch::Case(case.to_string());
                 todo.push(Place {
                     node,

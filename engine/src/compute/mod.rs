@@ -24,6 +24,7 @@
 //! - [`identity`]: `random`, `random2`, `random3`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`collections`]: lists and the operations over them (`64-collections`);
 //! - [`each`]: `for-each` (`48-for-each`);
+//! - [`sequence`]: `sequence` and its steps (`91-sequences`);
 //! - [`raster`]: sizes and rasters (`67-rasters`);
 //! - [`reading`]: what `texel`, `sample` and the aggregates read of a raster, and the vectors that
 //!   are places in one (`67-rasters`);
@@ -79,8 +80,10 @@ mod literal;
 mod long;
 mod loops;
 mod matching;
+mod mixing;
 mod names;
 mod operators;
+mod ordered;
 mod outside;
 mod pooled;
 mod port;
@@ -91,6 +94,7 @@ mod record;
 mod renew;
 mod retain;
 mod same;
+mod sequence;
 mod state;
 mod stateful;
 mod stored;
@@ -107,7 +111,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
-use crate::check::{NON_FINITE, Typed};
+use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
@@ -117,6 +121,7 @@ use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
 use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped};
+use crate::stateful::Stateful;
 use crate::{Effect, Value};
 use cells::{ElementKey, Key};
 use collections::{EXPRESSION, Loop, empty_lists};
@@ -125,8 +130,10 @@ use effect::Act;
 use fade::Share;
 use function::Applied;
 use instances::{Frame, Frames, Lanes, TOP};
+use mixing::mixes;
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
+use sequence::Lasting;
 
 pub(crate) use cells::Cells;
 pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
@@ -217,6 +224,8 @@ struct Walk<'t, 'a, 'r> {
     /// For a `generate`, and a call that lifts a `defop`, the rasters it gives, as far as they are
     /// computed.
     generated: BTreeMap<Key, Generated>,
+    /// The sequences with which a step of another one ends (STEP-27).
+    lasting: BTreeMap<Key, Lasting>,
     /// For a `draw` or a `draw-strokes`, what it has drawn so far.
     drawn: BTreeMap<Key, Drawings>,
     /// For a reader what it reads; none where that is its start value.
@@ -295,6 +304,7 @@ pub(crate) fn tick(
         outlived: BTreeMap::new(),
         loops: BTreeMap::new(),
         generated: BTreeMap::new(),
+        lasting: BTreeMap::new(),
         drawn: BTreeMap::new(),
         read: BTreeMap::new(),
         acts: Vec::new(),
@@ -327,11 +337,12 @@ pub(crate) fn tick(
     }
     let value = last.map(|&last| {
         let value = walk.computed((TOP, last)).value(0);
-        match typed.on_the_gpu.get(&last) {
-            Some(of) => on_the_gpu(value, of, &scoped.types),
+        Ok(match typed.on_the_gpu.get(&last) {
+            Some(of) => on_the_gpu(value, of.as_ref().ok_or(LARGE_TYPES)?, &scoped.types),
             None => value,
-        }
+        })
     });
+    let value = value.transpose()?;
     let effects = effect::in_order(std::mem::take(&mut walk.acts));
     walk.end();
     Ok((value, effects))
@@ -508,8 +519,14 @@ impl<'t> Walk<'t, '_, '_> {
         match self.loops.get(&at) {
             None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
+            Some(Loop::Sequence(_)) => return self.advance_sequence(at),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
+            Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
+        }
+        let role = &self.scoped.roles[at.1];
+        if matches!(role, Role::Fade { .. }) {
+            self.begin_to_mix_the_branches(at, active)?;
         }
         let begun = self.begun.get(&at);
         let active: Vec<bool> = match begun {
@@ -520,7 +537,7 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         }
         let active = &active[..];
-        let begun = match &self.scoped.roles[at.1] {
+        let begun = match role {
             Role::If {
                 condition,
                 then,
@@ -558,12 +575,17 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_compared(at, args, active)?
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
+            Role::Sequence(_) => self.begin_sequence(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
             Role::Draw(drawing) => self.begin_draw(at, drawing, active)?,
             Role::Read(read) | Role::Fired(read) => self.begin_read(at, *read, active)?,
             Role::Content { of, .. } => self.begin_content(at, *of, active)?,
+            role if mixes(role) => self.begin_to_mix(at, active)?,
+            Role::Stateful { of, args, .. } if *of == Stateful::Smooth => {
+                self.begin_to_smooth(at, args, active)?
+            }
             _ => false,
         };
         if begun {
@@ -584,6 +606,9 @@ impl<'t> Walk<'t, '_, '_> {
     /// once its condition is computed, and the body of a call once its arguments are.
     fn needs(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
+        if let Some(needs) = self.needs_of_the_methods(at) {
+            return needs;
+        }
         match &self.scoped.roles[id] {
             Role::Operator(_)
             | Role::Timed(_)
@@ -627,6 +652,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.needs_of_operation(at, args.iter().copied(), active)
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
+            Role::Sequence(_) => self.needs_of_sequence(at),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
@@ -671,12 +697,22 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// How many parts of values the node compares, once all it needs is computed.
+    /// How many parts of values the node compares or mixes, once all it needs is computed.
     fn compared(&self, (instance, id): Key) -> usize {
+        let size = |of: usize| self.computed((instance, of)).data.size();
         match self.scoped.roles[id] {
-            Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => {
-                let first = self.arguments(id)[0];
-                self.computed((instance, first)).data.size()
+            Role::Operator(Op::Equal | Op::Library(Head::NotEqual)) => size(self.arguments(id)[0]),
+            Role::Operator(Op::Less | Op::Library(_)) => {
+                // A number and a vector have few parts, whatever the program says.
+                let first = &self.computed((instance, self.arguments(id)[0])).data;
+                match first.size() > 1 && first.vector().is_none() {
+                    true => first.size(),
+                    false => 0,
+                }
+            }
+            Role::Make(_) => {
+                let sizes = self.arguments(id).iter().map(|&of| size(of));
+                sizes.fold(0, usize::saturating_add)
             }
             _ => 0,
         }
@@ -692,12 +728,10 @@ impl<'t> Walk<'t, '_, '_> {
                 };
                 literal::literal(text, self.typed.floats[id], active)
             }
-            Role::Operator(op) => {
-                self.compute_operator((instance, self.arguments(id)), *op, active)?
-            }
+            Role::Operator(op) => self.compute_operator(at, self.arguments(id), *op, active)?,
             Role::Named { op, args } => {
                 let op = op.expect("the checker passes no call that does not fit");
-                self.compute_operator((instance, args), op, active)?
+                self.compute_operator(at, args, op, active)?
             }
             Role::Constant(x) => Column::new(Data::Float(vec![*x; active.len()]), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
@@ -770,6 +804,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
+            Role::Sequence(_) => self.compute_sequence(at, &active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),

@@ -5,7 +5,7 @@
 
 use std::rc::Rc;
 
-use super::kernel::{Builder, Callee, NO_KERNEL, STEPS};
+use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names};
@@ -515,7 +515,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         match options.len() > MOST_OPTIONS {
-            true => Err(STEPS),
+            true => Err(self.too_large()),
             false => Ok(options),
         }
     }
@@ -589,7 +589,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }
                 }
                 if all.len() > MOST_OPTIONS {
-                    return Err(STEPS);
+                    return Err(self.too_large());
                 }
                 let changed = all.len() > of.len();
                 (What::OneOf(*number, all.into(), left - 1), changed)

@@ -739,6 +739,21 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
+    /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
+    /// (IFACE-28).
+    pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let method = lerp.instances.get(of)?.first().copied().flatten()?;
+        Some(self.defops[method].node)
+    }
+
+    /// Whether the program has one.
+    pub(crate) fn has_an_own_lerp(&self) -> bool {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let methods = lerp.instances.values();
+        methods.flatten().any(Option::is_some)
+    }
+
     /// Whether the values of a type have what this interface of the library asks for: of themselves (IFACE-01,
     /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-38), by a `derive`, or by an instance. A hole has it, and
     /// so may what a form that is no `derive` names (FIND-15).
@@ -783,7 +798,7 @@ impl Scoped {
 
     /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
     /// library says. A record has its own `derive`, and the question is asked there.
-    fn holds_a_drawing(&self, of: &Declared) -> bool {
+    pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of.innermost() {

@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use crate::UNICODE;
+use crate::leaf::{self, Kind};
 use crate::scope::Declared;
 use crate::unicode;
 
@@ -30,6 +31,10 @@ pub(crate) enum Text {
     DropLastGrapheme,
     /// `(starts-with? s t)` (TEXT-35).
     StartsWith,
+    /// `(parse-int s)` (TEXT-26).
+    ParseInt,
+    /// `(parse-float s)` (TEXT-27).
+    ParseFloat,
 }
 
 impl Text {
@@ -45,6 +50,8 @@ impl Text {
             "graphemes" => Text::Graphemes,
             "drop-last-grapheme" => Text::DropLastGrapheme,
             "starts-with?" => Text::StartsWith,
+            "parse-int" => Text::ParseInt,
+            "parse-float" => Text::ParseFloat,
             _ => return None,
         })
     }
@@ -59,7 +66,9 @@ impl Text {
             | Text::Trim
             | Text::Chars
             | Text::Graphemes
-            | Text::DropLastGrapheme => count == 1,
+            | Text::DropLastGrapheme
+            | Text::ParseInt
+            | Text::ParseFloat => count == 1,
         }
     }
 
@@ -73,6 +82,8 @@ impl Text {
             Text::Split | Text::Chars => Declared::List(Rc::new(Declared::String)),
             Text::Graphemes => Declared::Int,
             Text::StartsWith => Declared::Bool,
+            Text::ParseInt => Declared::Option(Rc::new(Declared::Int)),
+            Text::ParseFloat => Declared::Option(Rc::new(Declared::Float)),
             Text::Str
             | Text::Upper
             | Text::Lower
@@ -85,7 +96,7 @@ impl Text {
 
 /// Whether a call with this head goes over a text, and so is not small (INCR-17).
 pub(crate) fn goes_over_a_text(head: &str) -> bool {
-    matches!(head, "format" | "parse-int" | "parse-float") || Text::of(head).is_some()
+    head == "format" || Text::of(head).is_some()
 }
 
 /// A part of the pattern of a `format`, read from the left (TEXT-12).
@@ -222,6 +233,24 @@ pub(crate) fn lower(s: &str) -> Result<String, &'static str> {
 /// Without the White_Space of Unicode at both ends (TEXT-22).
 pub(crate) fn trimmed(s: &str) -> Result<&str, &'static str> {
     Ok(known(s)?.trim())
+}
+
+/// The number that stands in the text beside white space, as it would stand in a program (READ-06).
+fn number(s: &str) -> Result<Option<&str>, &'static str> {
+    let text = trimmed(s)?;
+    Ok((leaf::kind(text) == Kind::Number).then_some(text))
+}
+
+/// The number without a point in the text (TEXT-26); none also where it is no `Int` (TEXT-28).
+pub(crate) fn int_in(s: &str) -> Result<Option<i32>, &'static str> {
+    // A point is none of the characters that Rust takes in one.
+    Ok(number(s)?.and_then(|number| number.parse().ok()))
+}
+
+/// The number in the text, rounded as a literal is (TEXT-27); none also where that is infinite (TEXT-28).
+pub(crate) fn float_in(s: &str) -> Result<Option<f32>, &'static str> {
+    let x = number(s)?.and_then(|number| number.parse().ok());
+    Ok(x.filter(|x: &f32| x.is_finite()))
 }
 
 /// The parts of `s` before, between and behind the places at which `t` stands in it (TEXT-24); an empty `t`

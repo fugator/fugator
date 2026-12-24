@@ -27,8 +27,7 @@ impl Walk<'_, '_, '_> {
 
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
-        let sites = self.scoped.sites.as_ref().map_err(|&reason| reason)?;
-        let site = sites.get(&id).ok_or(CALL_SITES)?;
+        let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
         site.as_deref().map_err(|&reason| reason)
     }
 
@@ -151,17 +150,8 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let values = |lane: usize| -> Vec<Value> { args.iter().map(|of| of.value(lane)).collect() };
-        let mix = |hash: &mut Hash, lane: usize| {
-            for of in args {
-                match of.data.cases() {
-                    // An enum without a payload is the number of its case (RAND-05).
-                    Some(cases) => hash.word(cases[lane] as u32),
-                    None => hash.value(&of.value(lane)),
-                }
-            }
-        };
         let mixed = |mut hash: Hash, lane: usize| {
-            mix(&mut hash, lane);
+            args.iter().for_each(|of| of.data.mix(lane, &mut hash));
             hash
         };
         let before = self.before_its_salts(maker, at)?.unwrap_or_default();

@@ -55,6 +55,7 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod sequence;
 mod signs;
 mod sizes;
 mod sources;
@@ -77,10 +78,11 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
+use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
@@ -121,8 +123,20 @@ pub(crate) struct Checked {
     pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
+    /// The steps of its sequences behind which nothing comes (STEP-20).
+    pub(crate) never_ending: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
+}
+
+/// What a `changed?` or a `debounce` compares, where a value on the GPU can lie in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Compared {
+    /// Its type, untyped where that is too deep to be written or no signature names it.
+    pub(crate) of: Declared,
+    /// Whether all that lies in it is made in the same body on the GPU, if it computes there: the body reads a
+    /// single value on the GPU as its number (GPU-79), so that none lies in what it makes of that.
+    pub(crate) made_there: bool,
 }
 
 /// What a tick needs to know of the types.
@@ -139,18 +153,26 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20).
+    pub(crate) valued: HashSet<usize>,
+    /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
+    /// the type of the values that it mixes (IFACE-28), as in `fixed`.
+    pub(crate) mixed: HashMap<usize, Declared>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
-    /// with its type (RASTER-33).
-    pub(crate) on_the_gpu: HashMap<usize, Declared>,
+    /// with its type (RASTER-33), none where that is too deep to be written.
+    pub(crate) on_the_gpu: HashMap<usize, Option<Declared>>,
     /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
     pub(crate) functions: HashSet<usize>,
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
+    /// What each `changed?` and each `debounce` compares, by its node, where a value on the GPU can lie in it
+    /// (NR-121). Of a value only a raster and a pool say themselves that they lie there.
+    pub(crate) compared: HashMap<usize, Compared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
@@ -184,6 +206,8 @@ enum Step {
     End(usize),
     /// The collections of a `for-each` have their types.
     Elements(usize),
+    /// What is to do in a `sequence`.
+    InSequence(InSequence),
     /// The size of a `generate` has its type: this expression.
     Sized(usize, usize),
 }
@@ -202,6 +226,7 @@ struct Cell {
 /// A place that asks a type for an interface of the library, and gets it.
 #[derive(Clone, Copy)]
 struct Met {
+    interface: Common,
     node: usize,
     of: Type,
     /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
@@ -264,6 +289,8 @@ struct Checker<'t, 'a> {
     there: Vec<(u32, &'static str)>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
+    /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
+    mixed: HashMap<usize, Type>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -275,6 +302,8 @@ struct Checker<'t, 'a> {
     shared: HashMap<usize, (Type, bool)>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
+    /// The sequences around, and what their waiting steps give so far.
+    sequences: Sequences,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -381,12 +410,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .collect(),
             there: Vec::new(),
             interfaces_met: Vec::new(),
+            mixed: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
             begun: HashMap::new(),
             shared: HashMap::new(),
             cases: HashMap::new(),
+            sequences: Sequences::default(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -480,6 +511,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn at_last(&mut self) {
         self.find_places();
         self.two_types();
+        self.of_sequences();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -587,6 +619,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
+                Step::InSequence(task) => self.in_sequence(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
         }
@@ -643,6 +676,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
+            Role::Sequence(steps) => self.enter_sequence(id, steps),
             Role::Generate { size, delegate } => {
                 self.then(id, &[*delegate]);
                 self.steps.push(Step::Sized(id, *size));
@@ -745,6 +779,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
+            Role::Waits(waiting) => waiting.expressions().collect(),
+            Role::Repeat { .. } | Role::Together(_) => self.args(id).to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
             Role::Geometry { list, .. } => vec![*list],
@@ -860,6 +896,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
+            Role::Sequence(_) => self.leave_sequence(id),
+            role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
+                self.step_elsewhere(&self.parts(id, role))
+            }
             Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),

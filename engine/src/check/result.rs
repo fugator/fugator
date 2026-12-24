@@ -9,11 +9,11 @@
 //! sign for one of these types, the engine stops.
 
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::types::{FLOAT, INT, Name, Types};
-use super::{Checked, Checker, Typed, sources};
+use super::types::{FLOAT, INT, Name, Type, Types};
+use super::{Checked, Checker, Compared, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
@@ -23,6 +23,9 @@ use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped};
 use crate::source::Control;
+
+/// How many expressions the checker looks at to see where one compared value is made.
+const FOLLOWED: usize = 1000;
 
 /// The question of the model whether a value that a reader reads of a Control has the type of its
 /// `:default` for the checker.
@@ -69,6 +72,12 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
         counts,
         outputs,
     }
+}
+
+/// Whether a finding is one that a sequence gets by the types of its steps (STEP-20, STEP-29). The model asks for these
+/// types once, without those of the Controls, and does not stop where they make a difference.
+fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
+    matches!(*code, "E-ABLAUF-01" | "E-ABLAUF-03")
 }
 
 /// Checks the definitions that a Control uses together with it, but not its numbers.
@@ -134,7 +143,8 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         as_the_start,
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
-    if !checker.found.is_empty() || !checker.own_calls.is_empty() {
+    let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
+    if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     // A Control whose first reader starts with what it reads of another has its type only now.
@@ -168,10 +178,14 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
     let mut checker = Checker::typed(tree, scoped, Some(known));
     checker.finish();
     let second = checker.what_counts();
+    let of_types = |counts: &Counts| {
+        let found = counts.found.iter().copied();
+        found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
+    };
     // An own sign is meant that no node of the tree names.
     !checker.own_calls.is_empty()
         || second.open.is_some()
-        || second.found != first.found
+        || of_types(&second) != of_types(first)
         || second.literals != first.literals
 }
 
@@ -313,8 +327,25 @@ impl Checker<'_, '_> {
         instances.collect()
     }
 
+    /// The types of what is mixed ([`Typed::mixed`]).
+    fn mixed_types(&self) -> HashMap<usize, Declared> {
+        if !self.scoped.has_an_own_lerp() {
+            return HashMap::new();
+        }
+        let mixes = |node: usize| {
+            matches!(
+                self.scoped.roles[node],
+                Role::Operator(_) | Role::Fade { .. } | Role::Stateful { .. }
+            )
+        };
+        let mixed = self.mixed.iter().filter(|&(&node, _)| mixes(node));
+        let mixed =
+            mixed.filter_map(|(&node, &of)| self.types.written(of).map(|written| (node, written)));
+        mixed.collect()
+    }
+
     /// For the last expression of `main`, and for each that is sent, its type if a value on the GPU lies in it.
-    fn values_on_the_gpu(&mut self) -> HashMap<usize, Declared> {
+    fn values_on_the_gpu(&mut self) -> HashMap<usize, Option<Declared>> {
         let last = self.scoped.main(self.tree).last().copied();
         let sent = self.scoped.roles.iter().filter_map(|role| match role {
             Role::Send { value, .. } => Some(*value),
@@ -325,7 +356,11 @@ impl Checker<'_, '_> {
         for value in values {
             let of = self.typ(value);
             if self.holds_a_raster(of) {
-                there.extend(self.types.written(of).map(|of| (value, of)));
+                let written = self.types.written(of);
+                // What else no signature names, such as what a `draw` gives, says itself where it lies.
+                if written.is_some() || self.types.is_too_deep(of) {
+                    there.insert(value, written);
+                }
             }
         }
         there
@@ -344,6 +379,95 @@ impl Checker<'_, '_> {
             Some((id, of))
         });
         values.collect()
+    }
+
+    /// What may hold a value on the GPU and is compared ([`Typed::compared`]).
+    fn all_compared(&mut self) -> HashMap<usize, Compared> {
+        let args = self.scoped.roles.iter().filter_map(|role| match role {
+            Role::Stateful { of, args, .. } if of.compares_any_value() => Some(args[0]),
+            _ => None,
+        });
+        let args: Vec<usize> = args.collect();
+        let filled = self.filled();
+        let mut compared = HashMap::new();
+        for id in args {
+            let of = self.typ(id);
+            if self.can_hold_one(of) {
+                let of = self.types.written(of).unwrap_or(Declared::Untyped);
+                let made_there = self.is_made_there(id, &filled);
+                compared.insert(id, Compared { of, made_there });
+            }
+        }
+        compared
+    }
+
+    /// Whether a value on the GPU can lie in one of this type.
+    fn can_hold_one(&mut self, of: Type) -> bool {
+        let is_one =
+            |types: &Types, of| matches!(types.name(of), Some(Name::Raster(_) | Name::Rigid(_)));
+        self.carries(of, is_one)
+    }
+
+    /// Whether the text shows that this and all that lies in it is made in the same body on the GPU, if it
+    /// computes there ([`Compared::made_there`]).
+    fn is_made_there(&mut self, compared: usize, filled: &HashSet<usize>) -> bool {
+        let is_there =
+            |checker: &Self, node| checker.places.is_there(node) || filled.contains(&node);
+        let is_in_a_body = is_there(self, compared);
+        let (mut todo, mut met) = (vec![compared], BTreeSet::new());
+        while let Some(node) = todo.pop() {
+            if !met.insert(node) {
+                continue;
+            }
+            if met.len() > FOLLOWED {
+                return false;
+            }
+            let of = self.typ(node);
+            // What such an expression gives is read as its number (GPU-79).
+            let is_a_number = matches!(self.types.name(of), Some(Name::Raster(Dimensions::Zero)));
+            if is_a_number || !self.can_hold_one(of) {
+                continue;
+            }
+            match &self.scoped.roles[node] {
+                Role::Name(used) if !self.is_a_path(node) => {
+                    let expression =
+                        self.scoped.bindings[self.scoped.uses[*used].binding].expression;
+                    // What a call, a loop or a pattern gives a name comes from somewhere else.
+                    let is_given = matches!(
+                        self.scoped.roles[expression],
+                        Role::Param | Role::Arg | Role::Element | Role::Caught
+                    );
+                    if is_given || is_in_a_body && !is_there(self, expression) {
+                        return false;
+                    }
+                    todo.push(expression);
+                }
+                Role::Body { body, .. } => todo.extend(body.last()),
+                Role::If {
+                    then, otherwise, ..
+                } => todo.extend([then, otherwise]),
+                Role::Match { branches, .. } => {
+                    todo.extend(branches.iter().filter_map(|&branch| {
+                        match self.scoped.roles[branch] {
+                            Role::Branch { expression, .. } => Some(expression),
+                            _ => None,
+                        }
+                    }));
+                }
+                Role::List(parts)
+                | Role::Case { parts, .. }
+                | Role::Generic { args: parts, .. } => {
+                    todo.extend(parts);
+                }
+                Role::Record { values, .. } => todo.extend(values.iter().map(|(_, value)| value)),
+                Role::With { record, values, .. } => {
+                    todo.push(*record);
+                    todo.extend(values.iter().map(|(_, value)| value));
+                }
+                _ => return false,
+            }
+        }
+        true
     }
 
     /// What stands in a `fill` ([`Typed::filled`]).
@@ -431,11 +555,14 @@ impl Checker<'_, '_> {
                 vectors: self.vectors(),
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
+                valued: std::mem::take(&mut self.sequences.valued),
+                mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
                 functions: self.functions_of_controls(),
                 gpu_values: self.gpu_values(),
+                compared: self.all_compared(),
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
@@ -444,6 +571,7 @@ impl Checker<'_, '_> {
             held,
             held_on_the_gpu,
             variables,
+            never_ending: std::mem::take(&mut self.sequences.never_ending),
             seen: None,
         }
     }

@@ -6,7 +6,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Name, Type, Types};
+use super::types::{Name, Type, Types, UNIT};
+use crate::scope::Limited;
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -258,6 +259,18 @@ pub(super) enum Later<'a> {
         written: Type,
         target: usize,
     },
+    /// The answer of a waiting step that waits for this (STEP-14).
+    Answer {
+        of: Type,
+        until: usize,
+        limited: Limited,
+        out: Type,
+    },
+    /// A step gives nothing that somebody takes (STEP-40).
+    Unheard {
+        got: Type,
+        node: usize,
+    },
 }
 
 /// The checks that wait, by the order in which they came.
@@ -320,6 +333,8 @@ impl Later<'_> {
                 | Later::ByRaster { .. }
                 | Later::Texel { .. }
                 | Later::TexelOf { .. }
+                | Later::Answer { .. }
+                | Later::Unheard { .. }
                 | Later::Vertex { .. }
                 | Later::Instance { .. }
                 | Later::Stroke { .. }
@@ -368,6 +383,8 @@ impl<'a> Checker<'_, 'a> {
             | Later::ByRaster { got: of, .. }
             | Later::Texel { of, .. }
             | Later::TexelOf { got: of, .. }
+            | Later::Answer { of, .. }
+            | Later::Unheard { got: of, .. }
             | Later::Vertex { of, .. }
             | Later::Instance { got: of, .. }
             | Later::Stroke { element: of, .. }
@@ -668,6 +685,15 @@ impl<'a> Checker<'_, 'a> {
                 written,
                 target,
             } => self.fits_cell(cell, written, target),
+            Later::Answer {
+                of,
+                until,
+                limited,
+                out,
+            } => self.answer(of, until, limited, out),
+            Later::Unheard { got, node } => {
+                self.expect(UNIT, got, node, "E-TYP-08");
+            }
         }
     }
 }

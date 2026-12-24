@@ -10,6 +10,7 @@ use crate::library::Generic;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
+use crate::stateful::Stateful;
 
 /// What stands in an `xfade` that is written as one.
 pub(super) struct Fading<'t> {
@@ -81,7 +82,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// `(is value F)` stands for a `match` over the value whose first branch has the pattern of the case `F`
-    /// (LIB-56).
+    /// (LIB-56), and `(became? value F)` for a `rising` over that `is` (STATE-09, STATE-10).
     pub(super) fn is_form(&mut self, node: usize, children: &[usize], context: Context) {
         let written = match *children {
             [_, value, case] => self.name(case).map(|name| (value, name)),
@@ -100,8 +101,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         if case.is_none() {
             self.unknown_case(children[2], name);
         }
-        self.out.roles[node] = Role::Is { value, case };
         self.steps.push(Step::Leave(node));
+        let is = match self.tree.head(node) {
+            Some("became?") => {
+                let is = children[2];
+                self.out.roles[node] = Role::Stateful {
+                    of: Stateful::Became,
+                    args: vec![is],
+                    branch: context.branch,
+                    reader: context.reader,
+                };
+                self.site(node, context);
+                self.steps.push(Step::Leave(is));
+                is
+            }
+            _ => node,
+        };
+        self.out.roles[is] = Role::Is { value, case };
         self.steps.push(Step::Enter(value, context));
     }
 
@@ -179,8 +195,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             names,
         });
         self.steps.push(Step::Exit(frame));
-        self.steps
-            .push(Step::Enter(expression, context.in_a_branch(node)));
+        let form = self.tree.parent(node).expect("a branch stands in its form");
+        let context = self.branch_of(form, node, context);
+        self.steps.push(Step::Enter(expression, context));
     }
 
     /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).

@@ -19,10 +19,6 @@ pub(crate) type CallSite = Result<String, &'static str>;
 /// `hold-when` stands for, and no rule says what that is called (REWRITE-03, RAND-02).
 const IN_A_HOLD: &str = "random in a hold-when";
 
-/// What stands for the name of a branch of an `xfade`: a call site names the branches around it
-/// (RAND-02), but no rule says how it names this one, and the model leaves it out.
-const FADED: &str = "1";
-
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
 const SALT: &str = "salt-reads";
 
@@ -65,11 +61,7 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A call in a method of an instance has none, and neither has one of a method (box
 /// `call-sites`); which one a call in a `hold-when` has, nobody knows ([`IN_A_HOLD`]).
-fn sites(
-    tree: &Tree<'_>,
-    modules: &Modules,
-    scoped: &Scoped,
-) -> Result<HashMap<usize, CallSite>, &'static str> {
+fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, CallSite> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -129,14 +121,7 @@ fn sites(
             at[then] = Some(way(Some(here), "then".into()));
             at[otherwise] = Some(way(Some(here), "else".into()));
         }
-        if let Role::Branch {
-            expression,
-            fade: Some(_),
-            ..
-        } = scoped.roles[id]
-        {
-            at[expression] = Some(way(Some(here), FADED.into()));
-        }
+        // A branch of an `xfade` is no part of it (RAND-09).
         if let Role::Branch {
             pattern,
             expression,
@@ -162,9 +147,6 @@ fn sites(
         let mut is_in_a_hold = false;
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if name == FADED {
-                return Err(FAULT);
-            }
             is_in_a_hold |= is_of_a_hold(name);
             names.push(name.as_ref());
             next = *last;
@@ -174,7 +156,7 @@ fn sites(
             true => Err(IN_A_HOLD),
             false => Ok(format!("{}#{number}", names.join("/"))),
         };
-        Ok((id, site))
+        (id, site)
     };
     numbered.into_iter().map(text).collect()
 }

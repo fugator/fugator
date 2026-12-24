@@ -40,7 +40,8 @@ const THROUGH: [&str; 10] = [
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 41] = [
+const FORMS: [&str; 42] = [
+    "became?",
     "control",
     "defenum",
     "definterface",

@@ -4,7 +4,7 @@
 use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
-use crate::part::{FAULT, INTERFACES, LIBRARY};
+use crate::part::{FAULT, LIBRARY};
 use crate::scope::{Common, Declared, Dimensions, Role};
 use std::rc::Rc;
 
@@ -48,17 +48,13 @@ impl Checker<'_, '_> {
         if !has_it && !is_known && self.is_a_list_of_such(of) {
             self.unstated.get_or_insert(FAULT);
         }
-        if has_it {
-            if interface != Common::Lerp {
-                self.interfaces_met.push(Met {
-                    node,
-                    of,
-                    is_unsure: false,
-                });
-            }
-            if !self.is_computed(interface, of) {
-                self.leave_open(INTERFACES);
-            }
+        if has_it && interface != Common::Lerp {
+            self.interfaces_met.push(Met {
+                interface,
+                node,
+                of,
+                is_unsure: false,
+            });
         }
         has_it
     }
@@ -112,7 +108,14 @@ impl Checker<'_, '_> {
                 self.leave_open(LIBRARY);
                 true
             }
-            (_, Some(of)) => self.scoped.has(interface, &of),
+            (_, Some(of)) => {
+                let has_it = self.scoped.has(interface, &of);
+                // The same of an enum that holds one.
+                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                    self.leave_open(LIBRARY);
+                }
+                has_it
+            }
             _ if self
                 .scoped
                 .is_maybe_given(interface.name(), interface.name()) =>
@@ -124,25 +127,6 @@ impl Checker<'_, '_> {
                 true
             }
             _ => false,
-        }
-    }
-
-    /// Whether the engine computes with the values of this type what the interface asks for. It does not yet
-    /// compare lists, order texts, records and enums, nor mix or make a number of records and enums with
-    /// parts.
-    fn is_computed(&mut self, interface: Common, of: Type) -> bool {
-        let is_defined = matches!(self.types.name(of), Some(Name::Defined(_)));
-        match interface {
-            Common::Eq => !self.carries(of, |types, of| {
-                matches!(types.name(of), Some(Name::List | Name::Geometry(_)))
-            }),
-            Common::Ord => !is_defined && self.types.now(of) != STRING,
-            Common::Hash => self.parts_of(of).is_none_or(|parts| parts.is_empty()),
-            Common::Lerp => {
-                let lerp = &self.scoped.interfaces[self.scoped.common(interface)];
-                let own = self.types.written(of);
-                !is_defined && own.is_none_or(|of| !lerp.instances.contains_key(&of))
-            }
         }
     }
 
@@ -160,6 +144,10 @@ impl Checker<'_, '_> {
     /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
     /// that type (GPU-79).
     pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
+        if interface == self.scoped.common(Common::Lerp) {
+            // To mix rasters it asks a second time, for their texels.
+            self.mixed.entry(node).or_insert(of);
+        }
         if self.is_named_like_a_variable(of, node) {
             return;
         }
