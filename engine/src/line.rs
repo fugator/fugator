@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
-    Told, as_text, computes, in_short, perform, rehearse,
+    State, Told, as_text, computes, in_short, perform, rehearse,
 };
 use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
 use crate::kernel::Device;
@@ -292,7 +292,26 @@ impl Call {
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. }, _) => Ok(()),
+                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Device { name, state }, _) => {
+                    match state {
+                        State::Open(how) => eprintln!("open     {name}: {how}"),
+                        State::Gone(reason) => eprintln!("gone     {name}: {reason}"),
+                        State::Closed => eprintln!("closed   {name}"),
+                    }
+                    Ok(())
+                }
+                (
+                    Told::Missed {
+                        device,
+                        message,
+                        reason,
+                    },
+                    _,
+                ) => {
+                    eprintln!("missed   {device} {message}: {reason}");
+                    Ok(())
+                }
                 (Told::Refused { line, reason }, _) => {
                     eprintln!("refused  {line}: {reason}");
                     Ok(())

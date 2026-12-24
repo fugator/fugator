@@ -31,7 +31,7 @@ use crate::scope::Scoped;
 use crate::source::{Halt, Happens, Show};
 use crate::{Input, Recording, Tick};
 
-pub(crate) use live::play;
+pub(crate) use live::{Judged, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";

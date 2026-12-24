@@ -160,7 +160,7 @@ impl Declaration {
 
     /// Its options with what the host opens it with: all but those that a swap may change while it stays open
     /// (DEVICE-54). A `:device` left out is that of the computer.
-    fn opening(&self, tree: &Tree<'_>) -> BTreeMap<String, String> {
+    pub(crate) fn opening(&self, tree: &Tree<'_>) -> BTreeMap<String, String> {
         let options = self.options.iter();
         let options = options.map(|(word, node)| (word.clone(), tree.text(*node)));
         let mut opening = BTreeMap::from([(":device".to_string(), ":default".to_string())]);

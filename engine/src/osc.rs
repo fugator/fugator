@@ -6,6 +6,8 @@
 //! and no pattern: nothing in it is expanded. The messages of a bundle come together, in their order
 //! (DEVICE-05), as soon as the packet is there: the time that a bundle names is not waited for.
 
+use std::fmt;
+
 /// A message.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -28,6 +30,21 @@ pub enum Argument {
     Truth(bool),
     /// Anything else, such as bytes or a list.
     Other,
+}
+
+/// For people: the address, and behind it each argument, `?` for one that the engine does not read.
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.address)?;
+        self.arguments.iter().try_for_each(|of| match of {
+            Argument::Whole(n) => write!(f, " {n}"),
+            Argument::Single(x) => write!(f, " {x:?}"),
+            Argument::Double(x) => write!(f, " {x:?}"),
+            Argument::Text(text) => write!(f, " {text:?}"),
+            Argument::Truth(is_true) => write!(f, " {is_true}"),
+            Argument::Other => f.write_str(" ?"),
+        })
+    }
 }
 
 /// What a bundle begins with.

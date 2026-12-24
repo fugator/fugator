@@ -106,6 +106,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
+pub(crate) use literal::string_of;
 pub(crate) use swap::{Carried, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 

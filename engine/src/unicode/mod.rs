@@ -1,6 +1,7 @@
 //! What Unicode says of the character a leaf begins with: whether it is a digit, in the newest
 //! version of Unicode (READ-13, READ-15), and whether the engine may say so.
 
+pub(crate) mod normal;
 mod table;
 
 /// Whether Unicode leads the character as a digit; 0 to 9 are among them (READ-13, READ-22).

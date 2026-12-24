@@ -85,6 +85,7 @@ use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
+use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
@@ -669,6 +670,8 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// The names of [`message::WORDS`] that mean something of the program.
+    pub(crate) hides: Vec<&'static str>,
 }
 
 impl Scoped {
@@ -1210,6 +1213,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                hides: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1247,6 +1251,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What only the whole program shows.
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
+        let is_hidden = |word: &&str| self.definitions.meanings.contains_key(word);
+        self.out.hides = message::WORDS.into_iter().filter(is_hidden).collect();
         self.names_of_definitions();
         self.types_of_texels();
         self.circles();

@@ -4,9 +4,11 @@
 use std::ops::ControlFlow;
 
 use super::{Session, Version};
+use crate::device::{Declaration, Ports};
+use crate::dmx::Levels;
 use crate::island::Clock;
 use crate::kernel::Device;
-use crate::play::{Change, Host};
+use crate::play::{Change, Host, Incoming, Peripheral};
 use crate::source::Show;
 use crate::{Finding, Outcome, Tick};
 
@@ -15,9 +17,16 @@ use crate::{Finding, Outcome, Tick};
 pub(crate) type Loads<'l, 'v> =
     &'l mut dyn FnMut(String, Option<&Version<'v>>) -> Result<(Version<'v>, Vec<Finding>), Outcome>;
 
-/// Judges a line that has come in for this tick of `show` and lets the island take it.
-pub(crate) type Takes<'t> =
-    &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &str) -> Result<(), &'static str>;
+/// Judges what has come in for this tick of `show` and lets the island take it.
+pub(crate) type Takes<'t> = &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &Incoming) -> Judged;
+
+/// What became of something that has come in.
+pub(crate) enum Judged {
+    /// It says these lines, and each was taken or not, for this reason.
+    Lines(Vec<(String, Result<(), &'static str>)>),
+    /// A message that no entry of its device takes.
+    PassesBy,
+}
 
 /// The clock of the slowest island for which the run keeps what it could read if a version to come
 /// brought it, also with an `:offset` of one of its ticks. For any other one, and where there is no room
@@ -42,18 +51,29 @@ pub(crate) fn play<'v>(
     takes: Takes<'_>,
 ) -> Result<(), &'static str> {
     let mut session = Session::begin(&version, 0, 0, true)?;
+    host.opens(&version.peripherals());
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
-    while let Some(lines) = host.comes_in(k) {
+    while let Some(incoming) = host.comes_in(k) {
         let end = Clock::SHOW.begins(k + 1);
         let mut take = |session: &mut Session, version: &Version<'_>| -> Vec<_> {
             let show = &mut session.show;
-            let judged = lines.iter().map(|line| takes(version, show, k, line));
+            let judged = incoming.iter().map(|of| takes(version, show, k, of));
             judged.collect()
         };
-        let tell = |host: &mut dyn Host, judged: Vec<Result<(), &'static str>>| {
-            for (line, judged) in lines.iter().zip(judged) {
-                host.judged(k, line, judged);
+        let tell = |host: &mut dyn Host, judged: Vec<Judged>| {
+            for (of, judged) in incoming.iter().zip(judged) {
+                match (judged, of) {
+                    (Judged::Lines(lines), of) => {
+                        for (line, judged) in lines {
+                            host.judged(k, of, &line, judged);
+                        }
+                    }
+                    (Judged::PassesBy, Incoming::Message(device, message)) => {
+                        host.passes_by(device, message);
+                    }
+                    (Judged::PassesBy, _) => {}
+                }
             }
         };
         let mut ticks = None;
@@ -76,6 +96,7 @@ pub(crate) fn play<'v>(
                         after: session.ticks_of_main(),
                     };
                     host.changed(change, &new.findings);
+                    host.opens(&new.version.peripherals());
                     tell(host, judged);
                     (session, version, ticks) = (after, new.version, Some(computed));
                 }
@@ -95,6 +116,7 @@ pub(crate) fn play<'v>(
         {
             break;
         }
+        host.shines(&session.lights(&version));
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
@@ -124,7 +146,42 @@ pub(crate) fn play<'v>(
     Ok(())
 }
 
+impl Version<'_> {
+    /// The devices of the program, of two with one name the first.
+    fn peripherals(&self) -> Vec<Peripheral> {
+        let devices = self.devices().map(|(_, of)| Peripheral {
+            name: of.name.clone(),
+            kind: of.kind.name,
+            options: of.opening(&self.tree),
+            is_set_up: of.is_set_up(),
+        });
+        devices.collect()
+    }
+
+    /// The devices, each with its number, of two with one name the first.
+    fn devices(&self) -> impl Iterator<Item = (usize, &Declaration)> {
+        let sources = &self.scoped.outside.sources;
+        let is_first =
+            |of: &Declaration| sources.device(&of.name).is_some_and(|d| d.node == of.node);
+        let devices = sources.devices.iter().enumerate();
+        devices.filter(move |(_, of)| is_first(of))
+    }
+}
+
 impl Session {
+    /// Where the channels of each device with lamps stand, by its name.
+    fn lights<'n>(&self, version: &'n Version<'_>) -> Vec<(&'n str, Levels)> {
+        let outside = &version.scoped.outside;
+        let with_lamps = version
+            .devices()
+            .filter(|(_, of)| of.kind.ports == Ports::Lamps);
+        let levels = with_lamps.map(|(number, of)| {
+            let levels = self.lights.levels(&version.tree, outside, number);
+            (of.name.as_str(), levels)
+        });
+        levels.collect()
+    }
+
     /// Computes every tick that begins before the end, and gives those of `main`.
     fn computed(
         &mut self,

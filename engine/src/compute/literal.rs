@@ -23,7 +23,7 @@ pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
 
 /// The characters of a string as it is written: what stands between its quotes, each escape as
 /// its character (READ-05, READ-10).
-fn string_of(text: &str) -> String {
+pub(crate) fn string_of(text: &str) -> String {
     let mut out = String::new();
     let mut chars = text[1..text.len() - 1].chars();
     while let Some(c) = chars.next() {
