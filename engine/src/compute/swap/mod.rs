@@ -146,7 +146,7 @@ struct Swap<'v, 'c> {
     entered: Vec<bool>,
     /// Of each operator of the old version, whether an `is` does.
     asking: Vec<bool>,
-    /// An `(entered?)` of the new version asks for the bit of a branch that was one of an `is`.
+    /// An `(entered?)` may ask for the bit of a branch that was one of an `is`.
     is_asked_for: bool,
     /// Where the bit of a branch goes, and the first expression of the body of a `for-each`, which
     /// stands for the context that an element is.
@@ -227,6 +227,12 @@ impl<'v> Side<'v> {
     fn is_branch_of_an_is(&self, node: usize) -> bool {
         let around = self.tree.parent(node).map(|of| &self.scoped.roles[of]);
         matches!(around, Some(Role::Is { value, .. }) if *value != node)
+    }
+
+    /// Whether an `every-when` stands around this node.
+    fn is_in_an_every(&self, node: usize) -> bool {
+        let mut around = std::iter::successors(Some(node), |&of| self.tree.parent(of));
+        around.any(|of| matches!(self.scoped.roles[of], Role::EveryWhen { .. }))
     }
 
     /// The words that mean what a `let`, a parameter, a binder or a pattern binds.
@@ -329,7 +335,8 @@ pub(crate) fn carried(
     let swap = read(Reading::default())?;
     // The model tells the modules apart by their numbers in the block, and so another one before
     // them, or one in their place, changes to it what a name means.
-    if sides.iter().any(|side| side.modules.are_many()) {
+    let are_many = sides.iter().any(|side| side.modules.are_many());
+    if are_many {
         let by_rule = read(Reading {
             by_module: true,
             ..Reading::default()
@@ -343,11 +350,11 @@ pub(crate) fn carried(
     let (mut lost_as_a_match, mut unlike_a_match) = (swap.lost, false);
     if sides.iter().any(|side| side.has_an_is()) {
         let as_a_match = read(Reading {
+            by_module: are_many,
             is_as_a_match: true,
-            ..Reading::default()
         });
         let mut as_a_match = as_a_match.map_err(|_| IS_AS_A_MATCH)?;
-        if as_a_match.writes_out_an_is() {
+        if as_a_match.has_a_twist() {
             return Err(IS_AS_A_MATCH);
         }
         // Nothing in this version can ask for the bit of a branch of an `is`: that is `true` or `false`.
@@ -453,7 +460,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         exact: bool,
         reading: Reading,
     ) -> Result<Self, &'static str> {
-        let mut codes = Codes::default();
+        let mut codes = Codes::new(reading.is_as_a_match);
         let versions = sides.map(|side| Version::new(side, &mut codes, reading));
         let bindings = sides[OLD].scoped.bindings.iter().enumerate();
         let mut swap = Swap {
@@ -943,8 +950,9 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// Looks for the bits of the branches of each `is` of the old version, as those of a `match`: one that finds
     /// no place is a loss where state or an `(entered?)` stands in the `is` (SWAP-34 in the rules after the
-    /// commit of the model), and one that finds a branch of a written `match` may be asked for there (ENTER-15).
-    /// Whether the old version has computed an `is`, the engine does not know.
+    /// commit of the model), and one that finds a branch of a written `match` may be asked for there (ENTER-15),
+    /// also in a later version where that has not computed it by then (ENTER-04). Whether the old version has
+    /// computed an `is`, the engine does not know.
     fn look_at_each_is(&mut self) -> Result<(), &'static str> {
         let (mut todo, mut seen) = (vec![[ISLAND; 2]], HashSet::new());
         while let Some(codes) = todo.pop() {
@@ -969,8 +977,18 @@ impl<'v, 'c> Swap<'v, 'c> {
                 match found.form(k, Kind::Branch)? {
                     None => self.lost |= around.is_some_and(|is| here.holds_state(is)),
                     Some(there) => {
-                        let there = found.bodies[NEW].places[there].node;
-                        self.is_asked_for |= self.asks(there);
+                        let new = self.versions[NEW].side;
+                        let body = &found.bodies[NEW];
+                        let branch = body.places[there];
+                        let is_in_none = branch
+                            .around
+                            .is_some_and(|of| body.places[of].branches == 0);
+                        let runs_in_each_tick = codes == [ISLAND; 2]
+                            && self.roots[NEW].head.is_none()
+                            && is_in_none
+                            && !new.is_in_an_every(branch.node);
+                        self.is_asked_for |= !new.is_branch_of_an_is(branch.node)
+                            && (self.asks(branch.node) || !runs_in_each_tick);
                     }
                 }
             }
@@ -988,26 +1006,24 @@ impl<'v, 'c> Swap<'v, 'c> {
         })
     }
 
-    /// Whether one version has an `is` where the other has the `match` that it stands for, written out: to a swap
-    /// that reads them as one, no text around them has changed (EVERY-16, SWAP-05, SWAP-19).
-    fn writes_out_an_is(&mut self) -> bool {
-        [OLD, NEW].into_iter().any(|side| {
-            let [version, other] = [side, 1 - side].map(|side| &self.versions[side]);
-            let nodes = other.side.scoped.roles.iter().zip(&other.code.masked);
-            let written = nodes.filter(|(role, _)| matches!(role, Role::Match { .. }));
-            let written: HashSet<u32> = written.map(|(_, &code)| code).collect();
-            let mut roles = version.side.scoped.roles.iter().enumerate();
-            roles.any(|(node, role)| match role {
-                Role::Is { value, case } => {
-                    let types = &version.side.scoped.types;
-                    let parts = case.map_or(0, |(of, case)| types[of].parts_of(case));
-                    let case = version.side.tree.children(node)[2];
-                    let [value, case] = [*value, case].map(|node| version.code.masked[node]);
-                    written.contains(&self.codes.written_out(value, case, parts))
+    /// Whether an `is` and a `match` differ only in what they give, `(_ true)` instead of `(_ false)`. How far the
+    /// literals of a `match` count that is not written, this reading does not follow (SWAP-05).
+    fn has_a_twist(&mut self) -> bool {
+        let mut codes = [HashSet::new(), HashSet::new()];
+        for version in &self.versions {
+            for node in 0..version.side.scoped.roles.len() {
+                if let Some(asked) = version.side.asked(node) {
+                    let code = self
+                        .codes
+                        .of_an_is(&asked, |node| version.code.masked[node]);
+                    let is_short = matches!(version.side.scoped.roles[node], Role::Is { .. });
+                    if is_short || !asked.is_an_is() {
+                        codes[usize::from(is_short)].insert(code);
+                    }
                 }
-                _ => false,
-            })
-        })
+            }
+        }
+        !codes[0].is_disjoint(&codes[1])
     }
 
     /// Whether a branch or an element has a bit in these nodes of the old version.

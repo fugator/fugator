@@ -19,6 +19,8 @@ use crate::scope::Role;
 pub(super) struct Codes {
     words: HashMap<String, u32>,
     brackets: HashMap<(Bracket, Vec<u32>), u32>,
+    /// An `is` and the `match` that it stands for have one code (LIB-56).
+    is_as_a_match: bool,
 }
 
 /// The code of each node of a version.
@@ -30,7 +32,31 @@ pub(super) struct Code {
     signs: HashMap<usize, u32>,
 }
 
+/// What an `is` asks, or a `match` that differs from the one it stands for at most in its literals (LIB-56).
+pub(super) struct Asked {
+    value: usize,
+    case: usize,
+    /// How many parts the payload of the case has.
+    parts: usize,
+    /// What it gives where the value is of the case, and where not.
+    pub(super) gives: [bool; 2],
+}
+
+impl Asked {
+    /// Whether it is an `is` or the `match` that one stands for.
+    pub(super) fn is_an_is(&self) -> bool {
+        self.gives == [true, false]
+    }
+}
+
 impl Codes {
+    pub(super) fn new(is_as_a_match: bool) -> Codes {
+        Codes {
+            is_as_a_match,
+            ..Codes::default()
+        }
+    }
+
     fn next(&self) -> u32 {
         (self.words.len() + self.brackets.len()) as u32
     }
@@ -95,6 +121,12 @@ impl Codes {
                 out[id - first] = leaf(id);
                 continue;
             };
+            if self.is_as_a_match
+                && let Some(asked) = side.asked(id).filter(Asked::is_an_is)
+            {
+                out[id - first] = self.of_an_is(&asked, |node| out[node - first]);
+                continue;
+            }
             let mut parts: Vec<u32> = children.iter().map(|&child| out[child - first]).collect();
             if let Some(&sign) = signs.get(&id) {
                 parts[0] = sign;
@@ -114,16 +146,13 @@ impl Codes {
         self.bracket(Bracket::Round, vec![pulse, number])
     }
 
-    /// The masked code of `(match value ((case _ …) true) (_ false))`, by those of the value and the case.
-    pub(super) fn written_out(&mut self, value: u32, case: u32, parts: usize) -> u32 {
-        // A name that nothing reads has the same mark as a literal.
+    /// The code of an `is` that is the `match` it stands for, by the codes of its nodes: a case that gets more
+    /// parts changes the `match`, and so the text of the `is`.
+    pub(super) fn of_an_is(&mut self, asked: &Asked, code: impl Fn(usize) -> u32) -> u32 {
         let gap = self.word("_");
-        let mut pattern = vec![case];
-        pattern.resize(1 + parts, gap);
-        let branches = [self.bracket(Bracket::Round, pattern), gap];
-        let [yes, no] = branches.map(|of| self.bracket(Bracket::Round, vec![of, gap]));
-        let head = self.word("match");
-        self.bracket(Bracket::Round, vec![head, value, yes, no])
+        let mut parts = vec![self.word("is"), code(asked.value), code(asked.case)];
+        parts.resize(parts.len() + asked.parts, gap);
+        self.bracket(Bracket::Round, parts)
     }
 
     /// The code of a form that has a cell or a branch at this node, by that of the node: at the `n` of an
@@ -182,6 +211,43 @@ impl<'v> Side<'v> {
     /// Whether it is the `n` of an `every`, where its `pulse-every` stands.
     pub(super) fn is_a_beat(&self, node: usize) -> bool {
         matches!(self.scoped.roles[node], Role::Pulse(_)) && self.tree.leaf(node).is_some()
+    }
+
+    /// What the `is` at this node asks, or the `match` of the same shape.
+    pub(super) fn asked(&self, node: usize) -> Option<Asked> {
+        let tree = self.tree;
+        match &self.scoped.roles[node] {
+            Role::Is { value, case } => Some(Asked {
+                value: *value,
+                case: tree.children(node)[2],
+                parts: case.map_or(0, |(of, case)| self.scoped.types[of].parts_of(case)),
+                gives: [true, false],
+            }),
+            Role::Match { value, branches } => {
+                let [yes, no] = branches[..] else {
+                    return None;
+                };
+                let (&[pattern, yes], &[other, no]) = (tree.children(yes), tree.children(no))
+                else {
+                    return None;
+                };
+                let (&case, parts) = tree.children(pattern).split_first()?;
+                let is_a_gap = |&node: &usize| tree.leaf(node) == Some("_");
+                let gives = |node: usize| match tree.leaf(node) {
+                    Some("true") => Some(true),
+                    Some("false") => Some(false),
+                    _ => None,
+                };
+                let asked = Asked {
+                    value: *value,
+                    case,
+                    parts: parts.len(),
+                    gives: [gives(yes)?, gives(no)?],
+                };
+                (is_a_gap(&other) && parts.iter().all(is_a_gap)).then_some(asked)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a number, a text, `true` or `false` stands there.
