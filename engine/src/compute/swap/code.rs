@@ -27,7 +27,7 @@ pub(super) struct Code {
     /// With a gap for each literal in it.
     pub(super) masked: Vec<u32>,
     /// The same, but not in the steps in which a sequence can stand: these count as they are written (STEP-41).
-    /// Only where there is a sequence.
+    /// Only where there are such steps.
     pub(super) between: Vec<u32>,
     /// For each call of an own sign the word that tells it from others.
     signs: HashMap<usize, u32>,

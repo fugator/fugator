@@ -377,9 +377,10 @@ impl<'v> Found<'v> {
                 }
                 let bound = out.bound(side, place.bound)?;
                 let node = place.node;
-                let masked = match is_between {
-                    true => version.code.between[node],
-                    false => version.code.masked[node],
+                let code = &version.code;
+                let masked = match is_between && !version.steps.is_empty() {
+                    true => code.between[node],
+                    false => code.masked[node],
                 };
                 let masked = codes.of_a_form(version.side, node, masked);
                 for kind in kinds {
