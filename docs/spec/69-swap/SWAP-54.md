@@ -1,13 +1,13 @@
 ---
 type: rule
-id: SWAP-51
+id: SWAP-54
 title: "Struktur in einer der beiden Fassungen genügt"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
 implementation: "`texts_of` in [[SWAP-05]]"
 ---
-# SWAP-51 Struktur in einer der beiden Fassungen genügt
+# SWAP-54 Struktur in einer der beiden Fassungen genügt
 
 > Ein Literal zählt bei der Zuordnung mit, wenn es in der alten oder in der neuen Fassung ein Struktur-Literal ist.
 

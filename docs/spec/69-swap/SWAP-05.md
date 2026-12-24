@@ -166,7 +166,7 @@ def parted(node):
 def texts_of(xs, ys, p):
     """The text of each form as the swap compares it, as a number, the same for the same text: a literal of structure
     counts, of one of a value only the type (SWAP-27). Literals at the same place of forms that are alike but for literals
-    count all or none: all if they are of structure in one version (SWAP-51). Where that is not clear, since some of one
+    count all or none: all if they are of structure in one version (SWAP-54). Where that is not clear, since some of one
     version are and others are not, their types differ or the model cannot tell, there is a text for each way to count
     them."""
     parts, places, group, ways = {}, {}, {}, {}

@@ -223,7 +223,7 @@ def frame(place, p):
 
 ![[SWAP-27]]
 
-![[SWAP-51]]
+![[SWAP-54]]
 
 ![[NR-203]]
 
@@ -393,7 +393,7 @@ Ein Pool in einer Zelle hat nach dem Swap so viele Plätze, wie die neue Fassung
 
 ![[NR-206]]
 
-![[SWAP-52]]
+![[SWAP-55]]
 
 ![[NR-207]]
 
