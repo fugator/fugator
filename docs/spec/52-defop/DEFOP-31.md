@@ -232,6 +232,38 @@ In der Deklaration, die eine Kette ausschreibt, darf wieder eine stehen:
 (control x)
 ```
 
+Welchen Namen ein Wort nennt, sagt seine Stelle in dem Aufruf, den die Kette ausschreibt: `p/hell` steht dort hinter `control` und meint das Control des Moduls `pult` ([[MOD-21]]), auch neben einem `defop` desselben Namens:
+
+```fuga clean value=1.5
+(use pult :as p)
+(defop hell [] -> Int 1)
+(|> p/hell (control) (+ 0.5))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
+Ebenso, was `port` liest und worin ein `if` nach einem Trigger fragt; vor der ersten Nachricht ist `x` sein `:init` ([[PORT-20]]):
+
+```fuga clean value=2.5,3.0
+(use pult :as p)
+(if (|> p/los (fired?)) 0.0 (+ (|> p/a (port x)) 2.0))
+;; ---
+(module pult)
+(Trigger los)
+(defisland a :tick 60 :out [(x Float :init 0.5)] (send 1.0 -> x))
+```
+
+Mit `:as` heißt das Control nur `p/hell`; `hell` ohne Vorsatz sieht das Wurzelmodul auch in der Kette nicht ([[MOD-13]]):
+
+```fuga finding=E-NAME-07@2
+(use pult :as p)
+(|> hell (control))
+;; ---
+(module pult)
+(Control hell :default 1.0)
+```
+
 Auch `readback` und `send` sind Glieder: Der Startwert von `readback` hat keinen eigenen Zustand ([[GPU-58]]) und fehlt nicht ([[GPU-49]]), und `p` ist ein Ausgang von `main` ([[PORT-32]]):
 
 ```fuga finding=E-REIN-05@2
