@@ -244,7 +244,9 @@ impl Record {
 
     fn write(&mut self, of: &Told) -> io::Result<()> {
         let behind = match of {
-            Told::Took { at, line, .. } => script_line(*at, line).unwrap_or_default() + "\n",
+            Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
+                script_line(*at, line).unwrap_or_default() + "\n"
+            }
             Told::Swapped {
                 from,
                 text,

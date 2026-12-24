@@ -134,6 +134,11 @@ pub(super) struct Reading<'a> {
 }
 
 impl<'a> Reading<'a> {
+    /// Whether it is a type that the program and the engine know.
+    pub(super) fn is_understood(&self) -> bool {
+        self.wrong.is_empty() && self.unknown.is_none() && self.lacks.is_none()
+    }
+
     /// Of a signature that has these variables from the start.
     pub(super) fn signature(variables: impl IntoIterator<Item = &'a str>) -> Reading<'a> {
         Reading {

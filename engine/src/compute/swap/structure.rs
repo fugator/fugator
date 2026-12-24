@@ -215,7 +215,7 @@ impl<'v> Origins<'v> {
                     _ => {}
                 }
                 match self.built_in(node) {
-                    Some("port" | "stored") => return Depends::OnAll,
+                    Some("port" | "stored" | "ok?" | "ready?" | "age") => return Depends::OnAll,
                     _ => todo.extend(tree.children(node)),
                 }
                 continue;

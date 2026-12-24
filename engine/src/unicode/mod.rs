@@ -3,6 +3,7 @@
 //! (TEXT-31). What the standard library knows of Unicode is asked there.
 
 mod cluster;
+pub(crate) mod normal;
 mod table;
 
 pub(crate) use cluster::Clusters;

@@ -26,7 +26,8 @@
 //! - [`island`]: `defisland` (`60-islands`);
 //! - [`port`]: `port`, and what goes in and out of an island (`61-ports`);
 //! - [`events`]: where a value is events (`61-ports`);
-//! - [`source`]: Controls, triggers and devices, `control` and `fired?` (`72-sources`);
+//! - [`source`]: Controls and triggers, `control` and `fired?` (`72-sources`);
+//! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
@@ -46,6 +47,7 @@ mod branch;
 mod collections;
 mod definitions;
 mod defop;
+mod device;
 mod draw;
 mod each;
 mod eager;
@@ -90,6 +92,7 @@ use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::{Noise, Vector};
+use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
@@ -106,11 +109,12 @@ use purity::Site;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use device::Status;
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
-pub(crate) use raster::SIGNATURES as RASTER_SIGNATURES;
+pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
@@ -297,7 +301,7 @@ pub(crate) enum Role {
     Hole { args: Vec<usize>, of: Hole },
     /// `(nothing)`, also the one that `when` stands for (EFFECT-03, EFFECT-18).
     Nothing,
-    /// A `send` with its value (PORT-13).
+    /// A `send` (PORT-13) or an `output` (DEVICE-62) with its value.
     Send { value: usize, goal: Goal },
     /// Another call of the type `Unit` (EFFECT-19) that the engine does not compute.
     Act,
@@ -319,6 +323,9 @@ pub(crate) enum Role {
     },
     /// `(fired? t)`: this one of [`Outside::reads`].
     Fired(usize),
+    /// `(ok? g)`, `(ready? g)` or `(age g)`: this one of [`Sources::devices`](crate::source::Sources), none
+    /// where the program has no such device.
+    Status { of: Option<usize>, status: Status },
     /// `now`, `tick-dt` or `tick-rate` (TIME-03, TIME-04, ISLAND-30), also at the head of a field
     /// path.
     Moment(Moment),
@@ -717,6 +724,8 @@ pub(crate) struct Scoped {
     pub(crate) binds_values: bool,
     /// It is one of several versions of a program.
     pub(crate) versions: bool,
+    /// The names of [`message::WORDS`] that mean something of the program.
+    pub(crate) hides: Vec<&'static str>,
 }
 
 impl Scoped {
@@ -1113,6 +1122,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "port" => self.port_form(node, children, context),
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
+            "ok?" | "ready?" | "age" => self.status_form(node, head, children),
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
@@ -1272,6 +1282,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
+                hides: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1309,6 +1320,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// What only the whole program shows.
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
+        let is_hidden = |word: &&str| self.definitions.meanings.contains_key(word);
+        self.out.hides = message::WORDS.into_iter().filter(is_hidden).collect();
         self.names_of_definitions();
         self.types_of_texels();
         self.circles();
@@ -1323,6 +1336,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stateful_in_branches();
         self.readers();
         self.sources();
+        self.devices();
+        self.types_at_devices();
         self.stored();
         self.of_modules();
         self.effects();

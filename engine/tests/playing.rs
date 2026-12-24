@@ -10,7 +10,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use fugator::command::{Performance, Told, in_short, perform};
-use fugator::play::{Host, VERSIONS, begins_at, play, recorded, script_line};
+use fugator::play::{Host, Incoming, VERSIONS, begins_at, play, recorded, script_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
 
@@ -35,13 +35,14 @@ impl Host for Rehearsed<'_> {
         self.findings = Some(findings.to_vec());
     }
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         assert!(self.findings.is_some());
         let now = self.lines.iter().filter(|(of, _)| *of == k);
-        (k < self.ends).then(|| now.map(|(_, line)| line.to_string()).collect())
+        let line = |line: &str| Incoming::Line(line.to_string());
+        (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
     }
 
-    fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
+    fn judged(&mut self, k: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         match judged {
             Ok(()) => self.taken += &(script_line(k, line).unwrap() + "\n"),
             Err(reason) => self.refused.push((k, line.to_string(), reason)),

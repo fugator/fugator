@@ -23,6 +23,7 @@ use crate::compute::{self, Cells};
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
+use crate::light::Lights;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
@@ -30,7 +31,7 @@ use crate::scope::Scoped;
 use crate::source::{Halt, Happens, Show};
 use crate::{Input, Recording, Tick};
 
-pub(crate) use live::play;
+pub(crate) use live::{Judged, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
@@ -99,6 +100,7 @@ struct Session {
     running: Vec<Running>,
     show: Show,
     post: Post,
+    lights: Lights,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
@@ -207,7 +209,8 @@ impl Session {
             number,
             running,
             show: Show::begin(tree, scoped, checked, now)?,
-            post: Post::new(tree, scoped)?,
+            post: Post::new(tree, scoped, now)?,
+            lights: Lights::default(),
             gone: HashSet::new(),
         })
     }
@@ -248,6 +251,7 @@ impl Session {
             running,
             show,
             post,
+            lights,
             ..
         } = self;
         if show.begins() == now {
@@ -255,7 +259,8 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, by.again())?;
+                let out = (&mut *post, &mut *lights);
+                let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
                     ticks.push(tick);
                 }
@@ -311,7 +316,7 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    post: &mut Post,
+    (post, lights): (&mut Post, &mut Lights),
     by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
@@ -338,15 +343,21 @@ fn turn(
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    let outside = &scoped.outside;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
+                // PORT-45.
+                if let Some(sink) = outside.outputs[output].to {
+                    lights.give((sent, leaves), outside, sink, &effect.value);
+                }
             }
+            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
             Goal::Stored(stored) => {
-                let stored = &scoped.outside.stored.all[stored];
+                let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }

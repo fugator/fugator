@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{Watched, as_recorded};
-use fugator::play::{Change, Host, New, VERSIONS, play, swap_line};
+use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 
@@ -44,13 +44,14 @@ struct Stage {
 impl Host for Stage {
     fn begins(&mut self, _: &[Finding]) {}
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
         let now = self.lines.iter().filter(|(of, _)| *of == k);
-        (k < self.ends).then(|| now.map(|(_, line)| line.to_string()).collect())
+        let line = |line: &str| Incoming::Line(line.to_string());
+        (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
     }
 
-    fn judged(&mut self, _: u64, _: &str, judged: Result<(), &'static str>) {
+    fn judged(&mut self, _: u64, _: &Incoming, _: &str, judged: Result<(), &'static str>) {
         self.judged.push((self.came.len(), judged));
     }
 

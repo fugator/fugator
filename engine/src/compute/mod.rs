@@ -777,6 +777,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Fired(_) => self.compute_fired(at, active),
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
+            Role::Status { of, status } => {
+                Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
+            }
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,

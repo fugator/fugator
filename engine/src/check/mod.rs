@@ -76,7 +76,7 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped};
+use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -686,15 +686,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Case { parts, .. } => parts.clone(),
-            // The name of an `output` is no expression.
+            // In an `output` that is not written as one the checker reads nothing.
+            Role::Act if self.tree.head(id) == Some("output") => Vec::new(),
             Role::Act => {
-                let first = if self.tree.head(id) == Some("output") {
-                    2
-                } else {
-                    1
-                };
                 let children = self.tree.children(id);
-                children.get(first..).unwrap_or_default().to_vec()
+                children.get(1..).unwrap_or_default().to_vec()
             }
             Role::With { record, values, .. } => {
                 let mut parts = vec![*record];
@@ -772,6 +768,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 BOOL
             }
             Role::Entered { .. } | Role::Fired(_) => BOOL,
+            Role::Status { status, .. } => match status {
+                Status::Ok | Status::Ready => BOOL,
+                Status::Age => types::DURATION,
+            },
             Role::Fn { params, body, .. } => self.leave_fn(params, body),
             Role::Call {
                 defop, args, fit, ..

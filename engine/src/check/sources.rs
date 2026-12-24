@@ -246,7 +246,7 @@ fn codes_of_numbers(
         return Err(Stop::Open(part::LIBRARY));
     }
     let value = |node: usize| {
-        let mut post = Post::new(tree, scoped)?;
+        let mut post = Post::new(tree, scoped, 0)?;
         compute::alone(tree, scoped, &checked.typed, node, &mut post)
     };
     let mut computed = HashMap::new();

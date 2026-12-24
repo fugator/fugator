@@ -9,6 +9,7 @@ use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::port::Read;
+use crate::scope::Status;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
@@ -25,6 +26,12 @@ pub(super) struct Reader {
 }
 
 impl Walk<'_, '_, '_> {
+    /// What the tick learns of a device, one value for all lanes.
+    pub(super) fn status(&self, of: Option<usize>, status: Status) -> Result<Value, &'static str> {
+        let of = of.expect("the checker saw the device");
+        self.turn.status(self.tree, self.scoped, of, status)
+    }
+
     /// Looks what the tick reads.
     pub(super) fn begin_read(
         &mut self,
