@@ -90,7 +90,7 @@ def fields_in(trees):
 
 def interpolated(typ, a, b, w, node, env, run):
     """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
-    field, a pair part by part (DATA-07); anything else as the library mixes it (FADE-18)."""
+    field, a pair part by part (DATA-07), a raster in a field texel by texel; anything else as the library mixes it (FADE-18)."""
     trees = env.values[PROGRAM]
     inst = instances_in(trees)[1].get(('Lerp', show_type(typ)))
     if inst is not None:
@@ -99,6 +99,8 @@ def interpolated(typ, a, b, w, node, env, run):
             define(trees, own)
         method = instance_parts(inst)[2][0][0]
         return Bound(method, own, trees)([a, b, w], run, node)
+    if shape(typ):                                        # IFACE-37
+        return OVER_TEXELS[0]([a, b], lambda texels: interpolated(typ.args[0], *texels, w, node, env, run), 'lerp')
     if isinstance(a, Record):
         return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, env, run))
                                     for (f, x), (_, y) in zip(a.fields, b.fields)))

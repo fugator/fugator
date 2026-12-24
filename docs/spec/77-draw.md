@@ -237,6 +237,10 @@ def slot_value(options, word, args, run, node):
 
 ![[NR-151]]
 
+![[DRAW-100]]
+
+![[DRAW-101]]
+
 ![[NR-152]]
 
 ![[NR-01]]

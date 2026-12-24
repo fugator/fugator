@@ -250,14 +250,6 @@ class Typing:
     def report(self, code, line, text):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
 
-    def unfit(self, typ, code, line, text):
-        """The finding that a value of this type does not fit its place; whether a record of rasters that draw gives is a
-        raster of records too, no decided text says, and the model stops (NR-152)."""
-        if is_layers(typ):
-            leave_open(self.facts, 'NR-152', f'{text} (Zeile {line})')
-        else:
-            self.report(code, line, text)
-
     def miscalled(self, node, text):
         """A call whose arguments do not fit the parameters is E-AUFRUF-01 (DEFOP-34); which of them is one too many,
         or stands in the place of a missing one, the checker does not know (FIND-16)."""
@@ -299,8 +291,6 @@ class Typing:
         text = f'{text}: erwartet {show_type(want)}, ist {show_type(got)}{by_entries(mismatch(want, got, code), got)}'
         if events_beside_list(want, got):
             leave_open(self.facts, 'signatures', f'{text} (Zeile {node.line})')
-        elif perhaps_records(want, got, self) or perhaps_records(got, want, self):
-            leave_open(self.facts, 'NR-152', f'{text} (Zeile {node.line})')
         else:
             self.report(mismatch(want, got, code), node.line, text)
 
@@ -391,16 +381,9 @@ def events_beside_list(a, b):
 
 
 def is_layers(typ):
-    """Is this the type of a record of rasters that draw gives (77-draw)?"""
+    """Is this the type of the record of rasters that draw gives with :depth true (DRAW-48)?"""
     typ = resolved(typ)
     return isinstance(typ, Con) and typ.name == LAYERS
-
-
-def perhaps_records(typ, place, t):
-    """Is this a record of rasters that draw gives where a raster of records of the program, or such a record that a raster
-    lifts, could stand, or where nothing says what stands there (NR-152)?"""
-    texel = seen(texel_view(place, t), t)
-    return is_layers(typ) and (isinstance(texel, Var) or texel.name in t.facts.notes['fields'])
 
 
 def many(typ):
@@ -785,7 +768,7 @@ def equality(typ, node, t):
         if answer is None:
             leave_open(t.facts, 'library', f'= an {show_type(whole)} in Zeile {node.line}')
         elif not answer:
-            t.unfit(whole, 'E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
+            t.report('E-TYP-12', node.line, f'{show_type(whole)} hat kein =')
     t.soon(check, lambda: compared(seen(typ, t)))
 ```
 
@@ -1497,7 +1480,7 @@ def element_of(collection, node, t, out):
             t.becomes(whole.args[0], out, node)
             return
         if not kind:
-            t.unfit(whole, 'E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung' + by_entries('E-TYP-07', whole))
+            t.report('E-TYP-07', t.origin(node).line, f'{text_of(node)} ist keine Sammlung' + by_entries('E-TYP-07', whole))
         t.give_up(out, *getattr(whole, 'args', ()))
     t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out

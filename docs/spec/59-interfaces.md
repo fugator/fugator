@@ -422,9 +422,9 @@ def declare_derives(t):
         for name, node in nodes.items():
             for part in parts_of_type(Con(name), t):
                 answer = has(interface, resolved(part), node, t)
-                if interface == 'Lerp' and not answer and shape(part) and has('Lerp', resolved(part).args[0], node, t):
-                    leave_open(t.facts, 'NR-122', f'derive Lerp für {name} mit einem Feld vom Typ {show_type(part)} in Zeile {node.line}')
-                elif answer is None:
+                if interface == 'Lerp' and not answer and shape(part):
+                    answer = has('Lerp', resolved(part).args[0], node, t)      # that of the texels is enough (IFACE-37)
+                if answer is None:
                     leave_open(t.facts, 'library', f'{interface} an {show_type(part)} in {name} in Zeile {node.line}')
                 elif not answer:
                     t.report('E-TYP-12', node.line, f'{show_type(part)} in {name} hat kein {interface}')
@@ -534,7 +534,7 @@ def where_holds(interface, typ, node, t):
             elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
-                t.unfit(whole, 'E-TYP-12', node.line, lacking)
+                t.report('E-TYP-12', node.line, lacking)
 
     def has_instance(whole):
         """None where only the library knows."""
@@ -857,6 +857,8 @@ Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `
 ## `Lerp`
 
 ![[IFACE-28]]
+
+![[IFACE-37]]
 
 ![[NR-122]]
 

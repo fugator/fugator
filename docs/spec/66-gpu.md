@@ -553,6 +553,8 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 
 ![[NR-81]]
 
+![[GPU-86]]
+
 ![[NR-202]]
 
 ## Pools auf der GPU
