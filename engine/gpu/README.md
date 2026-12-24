@@ -67,8 +67,8 @@ open one again by itself, and what holds then of such a cell, no rule says yet (
 A raster stays on the GPU after its pass, and a later one reads it there, also in a later tick by `prev`: a
 pass copies each raster that it reads from the buffer of the one that gave it, on the card, into the one
 that its shader gets. Up go only the numbers from outside, a `sum` among them, the lists, the elements of a
-pool with their state, and a raster that the CPU has computed, which only a `fill` is: whole, for each pass
-that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
+pool with their state, and a raster that the CPU has computed, which only a `fill` is, and the places of the
+noise that a `paper-grain` makes for the columns and the rows of its picture: whole, for each pass that reads it. Back come the few words that the shader says for all lanes together, what it gives for a
 pool, and a raster once the CPU reads one of its texels (`../README.md`). At 1920 × 1080 a chain of seven
 passes with a `prev` moves 8.3 MB in each tick, the value of `main`, where it moved 58 MB up and as many
 back while each raster came to the CPU. `Gpu::travelled` counts them.
@@ -124,8 +124,9 @@ turns the sign of a `Float` in its bits, since the compiler of Windows gives up 
 Of `sin`, `exp`, `pow` and their like (NUM-20) WGSL has functions, but its `sin` may miss the exact number by
 2^-11, and beyond half a turn by anything. So the shader has its own (`src/near.rs`), in steps of binary32 and
 of whole numbers, each written in Rust as well. What they give is at most 2 `Float` away from what the CPU
-gives, at `tan` 4 and at `pow` 6, which AN-03 allows: to round it exactly, as the CPU does, takes binary64. The
-noise and all that `78-math` says by other names compute step by step, as on the CPU.
+gives, at `tan` 4 and at `pow` 8, and by the greatest `Float` of all `pow` may give a number where the CPU has
+none, or the other way round. AN-03 allows that: to round exactly, as the CPU does, takes binary64. The noise and
+all that `78-math` says by other names compute step by step, as on the CPU.
 
 A raster with a side of more than 2^23 texels stops for `larger sizes than the engine counts`: the
 shader finds the middle of a texel as the quotient of two `Float`, which are exact only up to there,

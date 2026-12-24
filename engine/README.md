@@ -53,7 +53,9 @@ that the program defines itself; an `instance` of the one of the library stops f
 once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it, and where that leaves
 two `Float` open, whole numbers say which one is nearer. What `78-math` says by other names, such as `rotate`,
 `smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the columns and for the steps of a
-kernel. The noise is one step for both (`src/noise.rs`).
+kernel. The noise is one step for both (`src/noise.rs`). A `prev` of `pi` or `tau` stops for `fault of the
+model` (#593): nothing binds them, so no rule says which form holds the cell, and the checker of the model
+says it otherwise than its run.
 
 An `if` computes its condition and each branch that a lane takes; in the other a cell keeps what it
 holds (IF-02, PREV-03). A cell is found by its place in the program: the name it belongs to, or

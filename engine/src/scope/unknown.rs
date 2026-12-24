@@ -60,7 +60,7 @@ impl Walk<'_, '_> {
         };
         (value..self.out.ends[value]).filter(goes_over).any(|k| {
             let mut inside = k..self.out.ends[k];
-            inside.any(|k| rates::has_its_own_rate(self.tree.head(k)))
+            inside.any(|k| rates::is_rated(self.tree.head(k)))
         })
     }
 

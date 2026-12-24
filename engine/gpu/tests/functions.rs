@@ -139,7 +139,7 @@ impl Chance {
 }
 
 /// Numbers at which something begins or ends.
-const EDGES: [f32; 30] = [
+const EDGES: [f32; 35] = [
     0.0,
     -0.0,
     1.0,
@@ -170,6 +170,12 @@ const EDGES: [f32; 30] = [
     -1e38,
     f32::MAX,
     f32::MIN,
+    // So small that what lies between two of them is subnormal, which some cards take for 0.0.
+    f32::MIN_POSITIVE,
+    -f32::MIN_POSITIVE,
+    1.25 * f32::MIN_POSITIVE,
+    -1.5 * f32::MIN_POSITIVE,
+    1e-30,
 ];
 
 /// The arguments of `name`: every two of the edges, then numbers by chance.
@@ -226,6 +232,8 @@ fn the_functions_are_near() {
             .enumerate()
         {
             let at = [numbers[0][lane], numbers[1][lane]];
+            // So it is for these numbers. By the greatest `Float` of all, `pow` may give one where the CPU has
+            // none, and the other way round.
             assert!(a.is_finite() == b.is_finite(), "{name} at {at:?}");
             if a.is_subnormal() || b.is_subnormal() || !a.is_finite() {
                 continue;
@@ -248,10 +256,13 @@ fn the_gpu_gives_these_bits() {
         ("noise2", "(noise2 (vec2 a b) :seed 7)"),
         ("noise3", "(noise3 (vec3 a b c))"),
     ];
+    let mut other = Vec::new();
     for mut gpu in gpus() {
         for (name, _) in MISSES {
             let numbers = numbers(name);
-            compared(&mut gpu, &Call::of_function(name), name, &numbers);
+            if !gives_them(&mut gpu, &Call::of_function(name), name, &numbers) {
+                other.push(name);
+            }
         }
         for (name, call) in noises {
             let mut chance = Chance(0x2545_f491_4f6c_dd1d);
@@ -261,12 +272,16 @@ fn the_gpu_gives_these_bits() {
                     (EDGES.len()..NUMBERS).map(|k| chance.between(-far[k % 3], far[k % 3]));
                 EDGES.into_iter().chain(by_chance).collect::<Vec<f32>>()
             });
-            compared(&mut gpu, &Call::of(call), name, &numbers);
+            if !gives_them(&mut gpu, &Call::of(call), name, &numbers) {
+                other.push(name);
+            }
         }
     }
+    assert!(other.is_empty(), "{other:?}");
 }
 
-fn compared(gpu: &mut Gpu, call: &Call, name: &str, numbers: &[Vec<f32>]) {
+/// Whether the GPU gives the bits it has to for these numbers. Of a graphics card it only says how many differ.
+fn gives_them(gpu: &mut Gpu, call: &Call, name: &str, numbers: &[Vec<f32>]) -> bool {
     let near = call.near(numbers);
     let given = call.over(numbers, |kernel, outside| {
         gpu.texels(kernel, &SIDES, outside)
@@ -285,7 +300,7 @@ fn compared(gpu: &mut Gpu, call: &Call, name: &str, numbers: &[Vec<f32>]) {
         }
     }
     println!("{name}: {other} of {NUMBERS} other {first:?}");
-    assert!(other == 0 || !gpu.is_software(), "{name}");
+    other == 0 || !gpu.is_software()
 }
 
 /// MATH-15, MATH-18, MATH-19: where one texel needs a number that is not finite, the GPU says so.

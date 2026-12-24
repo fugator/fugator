@@ -264,11 +264,12 @@ fn twice_half_angle(cosine: f32) -> f32 {
 /// On the negative x axis it is `pi` for either zero (MATH-16), and 0.0 at the origin (MATH-22).
 fn arctangent(y: f32, x: f32) -> f32 {
     let (a, b) = (x.abs(), y.abs());
-    // So that neither their sum nor what one over the other gives leaves the numbers that a card divides well.
-    let by = if a.max(b) < two_to(64) {
-        1.0
-    } else {
-        two_to(-64)
+    // So that neither their sum nor what one over the other gives leaves the numbers that a card divides well, and
+    // that their difference is not so small that a card takes it for 0.0.
+    let by = match a.max(b) {
+        most if most < two_to(-64) => two_to(64),
+        most if most < two_to(64) => 1.0,
+        _ => two_to(-64),
     };
     let (far, near) = (a.max(b) * by, a.min(b) * by);
     if far == 0.0 {
@@ -328,8 +329,9 @@ fn arccosine(x: f32) -> f32 {
 fn arctangent(y: f32, x: f32) -> f32 {
   let a = without_sign(x);
   let b = without_sign(y);
-  let by = select(5.421011e-20, 1.0, max(a, b) < 1.8446744e19);
-  let far = rounded(max(a, b) * by);
+  let most = max(a, b);
+  let by = select(select(5.421011e-20, 1.0, most < 1.8446744e19), 1.8446744e19, most < 5.421011e-20);
+  let far = rounded(most * by);
   let near = rounded(min(a, b) * by);
   if far == 0.0 { return bitcast<f32>(nothing); }
   let is_steep = near > rounded(0.41421357 * far);
