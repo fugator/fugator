@@ -3,7 +3,7 @@
 //! its head; that of an output of `main` and of a Control the checker of the model does not know where a
 //! reader reads it ([`super::result`]).
 
-use super::types::{ANY, FLOAT, Name, Type, UNIT};
+use super::types::{ANY, FLOAT, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::effect::Goal;
@@ -34,8 +34,12 @@ impl Checker<'_, '_> {
         for stored in &outside.stored.all {
             let of = self.declared(&stored.of);
             self.stored.push(of);
-            if self.holds_a_raster(of) {
-                // No value of the GPU is kept (STORE-07); the model finds only events and functions.
+            let is_not_kept = |types: &Types, of: Type| {
+                matches!(types.name(of), Some(Name::Raster(_) | Name::Events))
+            };
+            if self.carries(of, is_not_kept) {
+                // Neither a value of the GPU nor events are kept (STORE-07). The model finds no raster, and events
+                // not in a field or a payload.
                 self.unstated.get_or_insert(FAULT);
             }
             if let Some(start) = stored.start {

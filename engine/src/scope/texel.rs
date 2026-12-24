@@ -76,17 +76,18 @@ impl Scoped {
     /// Whether this holds values of the type. A type that holds itself has its finding already (TYPE-11),
     /// and a type variable stands for any type.
     pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> bool {
-        self.is_held_in(by, of, true)
+        self.is_held_in(by, (of, false), true)
     }
 
-    /// The same as the model says it: it does not look into an `Option` that lies in another one.
-    pub(crate) fn is_held_for_the_model(&self, by: Holder, of: &Declared) -> bool {
-        self.is_held_in(by, of, false)
+    /// The same as the model says it of a type that lies in an `Option` or in none: it does not look into an
+    /// `Option` that lies in another one.
+    pub(crate) fn is_held_for_the_model(&self, by: Holder, of: &Declared, is_inside: bool) -> bool {
+        self.is_held_in(by, (of, is_inside), false)
     }
 
-    fn is_held_in(&self, by: Holder, of: &Declared, into_nested: bool) -> bool {
-        // Each type with whether it lies in an `Option`.
-        let (mut todo, mut met) = (vec![(of, false)], HashSet::new());
+    /// The type stands with whether it lies in an `Option`.
+    fn is_held_in(&self, by: Holder, of: (&Declared, bool), into_nested: bool) -> bool {
+        let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some((of, is_inside)) = todo.pop() {
             match of {
                 Declared::Int

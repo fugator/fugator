@@ -55,6 +55,10 @@ const USES: &[&str] = &[
      (match (A <o>) ((A (<S> x)) x) ((A (<N>)) <i>) ((B) 0))",
     "(defisland i :tick 60 :out [(o <T> :init (<N>))] (send <o> -> o))
      (match (port i o) ((<S> x) x) ((<N>) <i>))",
+    "(let [o <o> numbers (pool Int :capacity 3 :domain :cpu :init (fn [j] j))]
+       (fold <i> (for-each [p numbers] (if (= p 1) o (<S> p))) (fn [a b] (+ a (match b ((<S> x) x) ((<N>) 0))))))",
+    "(let [i <i> o <o>]
+       (sum (for-each [p (pool <T> :capacity 2 :domain :cpu :init (fn [j] (if (= j 0) o (<N>))))] (match p ((<S> x) x) ((<N>) i)))))",
     "(let [o <o> i <i>] (generate (rel 1.0) (fn [p] (match o ((<S> x) (+ x p.px.x)) ((<N>) i)))))",
     "(let [i <i>]
        (generate (rel 1.0) (fn [p]

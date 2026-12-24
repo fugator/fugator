@@ -507,8 +507,9 @@ Every other program it stops at. In this order:
    For an `Option` it stops so at `(Some x)` and `(None)` as an expression of the top level, a
    declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is one in another (EACH-24),
    at `=` where only a later place says what it holds and that has no `=` (IFACE-01, IFACE-12), at
-   what a pool cannot hold where it lies in one in another (COLL-15), and at a field with a list in
-   one that a GPU body reads (GPU-28); and at a `Stored` of a raster (STORE-07), in a list, too (#593).
+   what a pool cannot hold where only a later place says so or it lies in one in another (COLL-15),
+   and at a field with a list in one that a GPU body reads (GPU-28). So it does at a `Stored` of a
+   raster, or of events in a field or a payload (STORE-07) (#593).
 
 Islands, ports, sources, time and ids add the boxes of their chapters, each a place where the model
 is not determined: `signatures`, `outputs`, `emit-hint`, `builtin-targets` and `effect-purity` at

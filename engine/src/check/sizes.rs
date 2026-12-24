@@ -182,7 +182,7 @@ impl Checker<'_, '_> {
     }
 
     /// Whether a raster lies in a value of this type.
-    pub(super) fn holds_a_raster(&mut self, of: Type) -> bool {
+    fn holds_a_raster(&mut self, of: Type) -> bool {
         self.holds_anywhere(of, |types, of| {
             matches!(types.name(of), Some(Name::Raster(_)))
         })
@@ -194,6 +194,21 @@ impl Checker<'_, '_> {
         of: Type,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
+        self.any_within(of, true, found)
+    }
+
+    /// Whether this holds for a type or for one of which a part of a value can be: not for what a function in it
+    /// takes or gives.
+    pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
+        self.any_within(of, false, found)
+    }
+
+    fn any_within(
+        &mut self,
+        of: Type,
+        into_functions: bool,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
         while let Some(of) = todo.pop() {
             if found(&self.types, of) {
@@ -202,6 +217,7 @@ impl Checker<'_, '_> {
             match self.types.name(of) {
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                Some(Name::Function) if !into_functions => {}
                 _ => todo.extend(self.types.args(of)),
             }
         }

@@ -136,6 +136,10 @@ pub(super) enum Later<'a> {
         node: usize,
         on_the_gpu: bool,
     },
+    /// The same of what an `Option` in the pool holds, once that is known.
+    FixedSizeOfTheHeld {
+        of: Type,
+    },
     /// `hash` mixes the value (RAND-05).
     Mixed {
         of: Type,
@@ -242,6 +246,7 @@ impl Later<'_> {
                 | Later::Result { .. }
                 | Later::Key { .. }
                 | Later::FixedSize { .. }
+                | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
@@ -285,6 +290,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::EqualityOfTheHeld { of }
             | Later::Result { out: of, .. }
             | Later::FixedSize { of, .. }
+            | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
             | Later::PartOfAnId { of }
             | Later::ReadBack { got: of, .. }
@@ -489,6 +495,7 @@ impl<'a> Checker<'_, 'a> {
                 last,
             } => self.each(first, inner, element, out, node, last),
             Later::Key { of, node } => self.key(of, node),
+            Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
             Later::FixedSize {
                 of,
                 node,

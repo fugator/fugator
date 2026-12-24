@@ -233,7 +233,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 if !(is_a_list && bounded.contains(&id)) {
                     found.push(id);
                 }
-            } else if self.holds_anywhere(of, is_one) {
+            } else if self.carries(of, is_one) {
                 // An `Option` is an enum (LIB-44), but here the model does not look into one.
                 self.unstated.get_or_insert(FAULT);
             }
