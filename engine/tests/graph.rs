@@ -769,6 +769,13 @@ fn a_word_is_what_its_place_makes_it() {
     assert_eq!(names("(defenum C (two (x Float) (y Float)))"), parameters);
     assert_eq!(names("(defenum C (two (List Float) Float))"), names(""));
     assert_ne!(names(""), parameters);
+    // DEFOP-25: once these are given, a keyword is the name of what follows.
+    let graph = of_text("(two now :y 2)\n(defop two [(x Float) :y (y Float)] -> Float y)");
+    let nodes = graph.expect("a text that can be read").nodes;
+    let call = nodes.iter().find(|node| node.title == "two");
+    let last = call.and_then(|call| call.inputs.last()).expect("an input");
+    let written = (last.name.as_deref(), last.written.as_str());
+    assert_eq!(written, (Some(":y"), "2"));
 }
 
 /// The definition, the island or `main` in which a node lies, or which it is.

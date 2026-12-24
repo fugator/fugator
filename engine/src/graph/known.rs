@@ -453,10 +453,9 @@ fn names_of(tree: &Tree, entries: &[usize]) -> Vec<Option<String>> {
 fn signature(tree: &Tree, form: usize) -> (Vec<Option<String>>, bool) {
     let children = tree.children(form);
     let entries = children.get(2).and_then(|&k| tree.square(k)).unwrap_or(&[]);
-    let by_number = |k: &usize| match k.checked_sub(1) {
-        Some(before) => tree.keyword(entries[before]).is_none(),
-        None => true,
-    };
+    // Neither a keyword nor what follows one.
+    let is_a_word = |k: usize| tree.keyword(entries[k]).is_some();
+    let by_number = |&k: &usize| !is_a_word(k) && (k == 0 || !is_a_word(k - 1));
     let numbered = (0..entries.len()).filter(by_number).map(|k| entries[k]);
     let numbered: Vec<usize> = numbered.collect();
     let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
