@@ -314,11 +314,12 @@ impl Kernel {
         // A loop can make no round. Of such a one a texel needs no more than that it was there.
         let mut in_a_round = vec![false; self.steps.len()];
         let mut may_end = vec![false; self.steps.len()];
+        let at_first = self.at_first(outside);
         for of in self.loops() {
             let Step::While(_, condition) = self.steps[of.leave] else {
                 unreachable!("there a loop is left")
             };
-            if self.at_first(condition, outside) != Some(Scalar::Bool(true)) {
+            if at_first[condition] != Some(Scalar::Bool(true)) {
                 in_a_round[of.begin + 1..of.next].fill(true);
                 may_end[of.begin] = true;
             }
@@ -336,37 +337,39 @@ impl Kernel {
         always
     }
 
-    /// What this step gives in the first round of the loops around it, where that is known: enough of it to
+    /// What each step gives in the first round of the loops around it, where that is known: enough of it to
     /// know that a loop over a list with elements makes a round.
-    fn at_first(&self, step: usize, outside: &[Scalar]) -> Option<Scalar> {
-        let leaf = |step: usize| match &self.steps[step] {
-            Step::Literal(value) => Some(*value),
-            Step::Outside(k) => Some(outside[*k]),
-            _ => None,
-        };
-        let first = |step: usize| match &self.steps[step] {
-            Step::State(begin, state) => match &self.steps[*begin] {
-                Step::Loop(first) => leaf(first[*state]),
-                _ => unreachable!("a state is one of a loop"),
-            },
-            _ => leaf(step),
-        };
-        match &self.steps[step] {
-            Step::Call(Op::Less, args) => match (first(args[0])?, first(args[1])?) {
-                (Scalar::Int(a), Scalar::Int(b)) => Some(Scalar::Bool(a < b)),
-                (Scalar::Float(a), Scalar::Float(b)) => Some(Scalar::Bool(a < b)),
+    fn at_first(&self, outside: &[Scalar]) -> Vec<Option<Scalar>> {
+        let mut known: Vec<Option<Scalar>> = Vec::with_capacity(self.steps.len());
+        for step in &self.steps {
+            let of = |step: &usize| known[*step];
+            let value = match step {
+                Step::Literal(value) => Some(*value),
+                Step::Outside(k) => Some(outside[*k]),
+                Step::State(begin, state) => match &self.steps[*begin] {
+                    Step::Loop(first) => of(&first[*state]),
+                    _ => unreachable!("a state is one of a loop"),
+                },
+                Step::Call(Op::Less, args) => match (of(&args[0]), of(&args[1])) {
+                    (Some(Scalar::Int(a)), Some(Scalar::Int(b))) => Some(Scalar::Bool(a < b)),
+                    (Some(Scalar::Float(a)), Some(Scalar::Float(b))) => Some(Scalar::Bool(a < b)),
+                    _ => None,
+                },
+                Step::Call(Op::Not, args) => match of(&args[0]) {
+                    Some(Scalar::Bool(holds)) => Some(Scalar::Bool(!holds)),
+                    _ => None,
+                },
+                Step::If(condition, then, otherwise) => match of(condition) {
+                    Some(Scalar::Bool(true)) => of(then),
+                    Some(_) => of(otherwise),
+                    None => None,
+                },
+                // What stands for a value that is not there yet says nothing of it.
                 _ => None,
-            },
-            Step::Call(Op::Not, args) => match self.at_first(args[0], outside)? {
-                Scalar::Bool(holds) => Some(Scalar::Bool(!holds)),
-                _ => None,
-            },
-            Step::If(condition, then, otherwise) => match self.at_first(*condition, outside)? {
-                Scalar::Bool(true) => self.at_first(*then, outside),
-                _ => self.at_first(*otherwise, outside),
-            },
-            _ => first(step),
+            };
+            known.push(value);
         }
+        known
     }
 
     /// Lets it say of one more mark whether any texel needs it.

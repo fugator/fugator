@@ -246,6 +246,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
         Ok(What::List(Rc::new(list)).into())
     }
 
+    /// The list with this mark at its length and at each of its elements ([`Builder::with_its_mark`]).
+    pub(super) fn late(&mut self, list: &List, mark: usize) -> Result<List, &'static str> {
+        let (mut moves, mut lengths) = (Vec::new(), Vec::new());
+        for of in &list.moves {
+            let Move::Source(source) = of else {
+                unreachable!("a list from outside is nothing but that")
+            };
+            let length = self.push(Step::With(source.length, vec![mark]))?;
+            lengths.push(length);
+            let of = match &source.of {
+                Of::Place => Of::Place,
+                Of::Outside { of, begin, places } => Of::Outside {
+                    of: Rc::new(Shape::Late(mark, Rc::clone(of))),
+                    begin: *begin,
+                    places: *places,
+                },
+            };
+            moves.push(Move::Source(Source { of, length }));
+        }
+        Ok(List {
+            moves,
+            lengths,
+            has_gaps: list.has_gaps,
+        })
+    }
+
     /// `(filter xs f)`.
     pub(super) fn filtered(&mut self, list: &Held, keep: &Held) -> Result<Held, &'static str> {
         let (Some(list), Some(keep)) = (list_of(list)?, function_of(keep)?) else {
@@ -1244,9 +1270,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let changed = self.push(Step::Call(Op::Not, vec![waits]))?;
             self.set(making, level, changed, Some(goes_up))?;
             goes_up = self.push(Step::Call(Op::Library(Head::And), vec![goes_up, waits]))?;
+            // The next level takes it only where it goes up.
             for (x, sum) in carried.iter_mut().zip(sums) {
-                let both = self.push(Step::Call(Op::Add, vec![sum, *x]))?;
-                *x = self.push(Step::If(goes_up, both, *x))?;
+                *x = self.push(Step::Call(Op::Add, vec![sum, *x]))?;
             }
         }
         self.close(making)?;

@@ -3,9 +3,15 @@
 //! `src/compute/blocks/tests.rs`). A device is not among those: it needs all such names before. What they give
 //! is not stated here (AGENTS.md rule 30).
 
+/// Types of some of those names.
+const TYPES: &str = "(defenum E (A Float) (B)) (defenum M (U) (V)) (defrecord S (x Float) (on Bool) (r (Volume Float)))";
+
 /// The names. Some of them say which others a texel needs.
 const OUTSIDE: &str = "zero 0.0 on (< zero 1.0) off (< 1.0 zero) three (+ (int zero) 3) half (+ zero 0.5) \
-     bad (/ 1.0 zero) rows (generate (vox 3 2 1) (fn [q] (+ half q.uvw.x)))";
+     bad (/ 1.0 zero) rows (generate (vox 3 2 1) (fn [q] (+ half q.uvw.x))) \
+     e (if on (B) (A 1.0)) f (if on (A 0.7) (B)) word (if on :one :two) xs (if on [0.5 2.0] (list Float)) \
+     cases (generate (vox 3 2 1) (fn [q] (if (< q.uvw.x (+ 2.0 zero)) (V) (U)))) \
+     s (S :x half :on on :r rows)";
 
 /// Bodies of a delegate that read them.
 const BODIES: &[&str] = &[
@@ -21,10 +27,27 @@ const BODIES: &[&str] = &[
     "(if (< p.px.y 1) 0.25 (iterate-until 0.0 (fn [a i] (+ a half)) (fn [a] (if on (< 1.0 a) (< a bad))) :max 4))",
     "(if (< p.px.y 1) 0.25 (fold 1.0 (range 3) (fn [a i] (if (= three i) bad (* a p.uvw.x)))))",
     "(fold 0.0 (range 3) (fn [a i] (if (< 9.0 (* a half)) (+ a bad) (+ a (if (= i p.px.x) half 0.1)))))",
+    // Which case one of them has, and what is in it; so does a keyword, a part of a record or a list.
+    "(if (< p.px.y 1) 0.25 (match e ((A x) bad) ((B) 0.5)))",
+    "(if (< p.px.y 1) 0.25 (match e ((A x) (* x bad)) ((B) half)))",
+    "(if (< p.px.y 1) 0.25 (match f ((A x) (if (< half x) x bad)) ((B) bad)))",
+    "(if (< p.px.y 1) 0.25 (xfade e ((A x) bad) ((B) 0.5)))",
+    "(match (if (= p.px.y 1) e (B)) ((A x) bad) ((B) 0.5))",
+    "(match (iterate e 2 (fn [a i] a)) ((A x) bad) ((B) 0.5))",
+    "(match (fold f (range 2) (fn [a i] (match a ((A x) (if (< x half) (B) a)) ((B) (A bad))))) ((A x) x) ((B) bad))",
+    "(match (texel cases p.px) ((U) bad) ((V) 0.5))",
+    "(if (= word :one) half bad)",
+    "(if s.on s.x bad)",
+    "(let [q (iterate s 2 (fn [a i] a))] (if q.on (texel q.r p.px) bad))",
+    "(let [q (if (= p.px.x 1) s (S :x 2.0 :on true :r rows))] (if q.on q.x bad))",
+    "(fold 0.0 (bounded xs 2) (fn [a x] (if (< x 0.4) bad (+ a x))))",
+    "(if (< (count (bounded xs 2)) 2) bad (max-of (bounded xs 2) :else bad))",
+    "(fold 0.0 (for-each [y (range 2) x (bounded xs 2)] (if (< x 0.4) bad (* x (float y)))) (fn [a b] (+ a b)))",
+    "(fold 0.0 (for-each [y (range 3) x (bounded xs 2) :wrap true] (if (< x 0.4) bad half)) (fn [a b] (+ a b)))",
 ];
 
 /// The programs of these bodies.
 pub fn programs() -> impl Iterator<Item = String> {
     let bodies = BODIES.iter();
-    bodies.map(|body| format!("(let [{OUTSIDE}] (generate (vox 3 2 1) (fn [p] {body})))"))
+    bodies.map(|body| format!("{TYPES}(let [{OUTSIDE}] (generate (vox 3 2 1) (fn [p] {body})))"))
 }

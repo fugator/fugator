@@ -74,6 +74,8 @@ pub(super) enum Shape {
     },
     /// Rasters: which of these it is.
     Raster(usize, Rc<[Held]>),
+    /// One that stands for what is not there yet: whatever is read of it takes this mark.
+    Late(usize, Rc<Shape>),
     /// What no kernel reads, such as a text.
     Unread,
 }
@@ -86,6 +88,7 @@ impl Shape {
                 Some(*raster)
             }
             Shape::Record(_, fields) => fields.iter().find_map(Shape::first),
+            Shape::Late(_, of) => of.first(),
             Shape::List { .. } | Shape::Raster(..) | Shape::Unread => {
                 unreachable!("no texel has such a part")
             }
@@ -229,6 +232,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         of: Type<'t>,
     ) -> Result<Held, &'static str> {
         let (begin, length) = lists.spans[lane];
+        self.more_copied(length)?;
         let elements: Vec<usize> = (begin..begin + length).collect();
         let shape = self.shape_of_elements(lists.of.pick(&elements), of.of_the_elements())?;
         let length = i32::try_from(length).map_err(|_| STEPS)?;
@@ -261,10 +265,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
 
     /// The shape of this column, one value for each lane, which are of this type.
     pub(super) fn shape_of(&mut self, data: &Data, of: Type<'t>) -> Result<Shape, &'static str> {
-        self.more_parts(1)?;
+        self.more_copied(data.len())?;
         Ok(match data {
             Data::Int(_) | Data::Float(_) | Data::Bool(_) => Shape::Value(self.row(data.clone())?),
             Data::Keyword(_) => {
+                // Each is looked up.
+                self.more_parts(data.len())?;
                 let words = (0..data.len()).map(|lane| match self.scalar(data, lane) {
                     Some((_, Scalar::Int(word))) => word,
                     _ => unreachable!("the number of a keyword is an Int"),
@@ -364,6 +370,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     .names_of_cases()
                     .zip(texels.cases())
                     .ok_or(NO_KERNEL)?;
+                self.more_copied(cases.len())?;
                 let numbers = numbers_of(cases);
                 let numbers = self.raster(Raster::new(raster.size, Rc::new(numbers)));
                 every_case(names, numbers)
@@ -442,8 +449,22 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let number = read(self, *numbers)?;
                 self.chosen(number, of)
             }
+            Shape::Late(mark, of) => {
+                let held = self.read_by(of, read)?;
+                self.with_its_mark(&held, *mark)
+            }
             Shape::Unread => Ok(What::Other.into()),
         }
+    }
+
+    /// The same image, where whatever is read of it takes this mark, and its number.
+    pub(super) fn late_image(&mut self, image: usize, mark: usize) -> usize {
+        let Image { raster, shape } = &self.images[image];
+        self.images.push(Image {
+            raster: raster.clone(),
+            shape: Rc::new(Shape::Late(mark, Rc::clone(shape))),
+        });
+        self.images.len() - 1
     }
 }
 

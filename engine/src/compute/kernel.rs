@@ -66,6 +66,8 @@ const MOST: usize = 1 << 12;
 /// Not every one of them has a step, such as a `String` in a record that no texel reads; so the steps
 /// alone hold neither its time nor its memory.
 const MOST_PARTS: usize = 1 << 18;
+/// How many elements the builder copies in the time in which it looks at one part.
+const COPIED: usize = 1 << 8;
 /// How many steps a texel makes at most, those of a loop once for each round. No one can stop a GPU
 /// that computes; one that needs too long takes the whole computer with it.
 const MOST_MADE: u64 = 1 << 22;
@@ -399,6 +401,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Some(_) if self.parts <= MOST_PARTS => Ok(()),
             _ => Err(STEPS),
         }
+    }
+
+    /// Counts elements or texels that are copied, whether a kernel reads them or not. So many of them take about
+    /// as long as to look at a part.
+    pub(super) fn more_copied(&mut self, elements: usize) -> Result<(), &'static str> {
+        self.more_parts(1 + elements / COPIED)
     }
 
     /// The kernel that gives the value of this function for these values of its parameters, or what must
@@ -1610,7 +1618,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             mark,
             always: false,
         });
-        self.with(held, [mark])
+        self.with_its_mark(&held, mark)
     }
 
     /// What one more step gives.

@@ -162,7 +162,7 @@ impl Builder<'_, '_, '_, '_> {
             mark,
             always: false,
         });
-        self.with(held, [mark])
+        self.with_its_mark(&held, mark)
     }
 
     /// A start value that stands at the reader. One that all texels have alike comes from outside, as what a

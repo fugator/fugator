@@ -300,7 +300,7 @@ where it reads a name from outside a function or a `for-each`, some for each of 
 instance takes 1024 and 16 for each expression in it. What the CPU computes in blocks counts apart: a tick
 has 17 179 869 184 steps of a kernel there, each for one texel, and what goes beyond them it computes
 without blocks. So a tick that goes on to these limits takes some seconds and not hours, whatever it
-computes; on a computer with a single thread it can be a quarter of a minute.
+computes; on a computer with a single thread it can be half a minute.
 
 It also stops for `instances` where a program without an error calls an operator with state at more
 than one place, one of them in a branch (box of `52-defop`, DEFOP-04), and for `fn-flow` where a

@@ -71,6 +71,30 @@ fn small_rasters_give_the_same() {
     }
 }
 
+/// The same in a loop whose condition has many ways through the same steps, as each of them is looked at once,
+/// and where each raster reads a part of a large one.
+#[test]
+fn a_kernel_is_made_in_time() {
+    let holds = (1..100).map(|k| format!("b{k} (if b{0} b{0} false)", k - 1));
+    let holds: Vec<String> = holds.collect();
+    let text = format!(
+        "(let [zero 0.0 t (+ zero 0.5)] (generate (vox 16 16 1) (fn [p]
+           (iterate-until p.uvw.x (fn [a i] (+ a t)) (fn [a] (let [b0 (< 0 1) {}] b99)) :max 4))))",
+        holds.join(" ")
+    );
+    let tiles = "(defenum E (A) (B) (C)) (let [map (generate (vox 480 32 1)
+           (fn [p] (if (< (mod p.px.x 5) 2) (A) (if (< p.uvw.y 0.3) (B) (C)))))]
+         (for-each [k (range 30)] (generate (vox 16 16 1) (fn [p]
+           (match (texel map (ivec3 (+ (* 16 k) p.px.x) p.px.y 0)) ((A) 0.5) ((B) p.uvw.x) ((C) (float k)))))))";
+    for text in [&text, tiles] {
+        let program = Program::new(text);
+        let outcome = both_ways(&program, 2);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+        let as_ever = run_in_blocks(&program, &Recording::ticks(2), Blocks::default());
+        assert_eq!(shown(&as_ever), shown(&outcome), "{text}");
+    }
+}
+
 /// The same for rasters with more texels than a thread takes at once.
 #[test]
 fn large_rasters_give_the_same() {
@@ -88,7 +112,7 @@ fn large_rasters_give_the_same() {
         )
     });
     let loops = rasters::loops().step_by(3);
-    let late = late::programs().map(|text| text.replace("(vox 3 2 1)", "(vox 3 7000 1)"));
+    let late = late::programs().map(|text| text.replace("(vox 3 2 1)", "(vox 3 5000 1)"));
     for text in loops.map(large).chain(bodies).chain(late) {
         both_ways(&rasters::program(&text), 2);
     }

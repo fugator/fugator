@@ -25,6 +25,15 @@ pub(super) struct Guard {
     known: usize,
 }
 
+/// What the end of a round puts into a state for the next one.
+pub(super) struct Update {
+    pub(super) state: Register,
+    pub(super) value: Register,
+    /// The step of a condition, where the state stays as it is in the lanes in which that does not hold, or
+    /// in which it does.
+    pub(super) under: Option<(usize, bool)>,
+}
+
 /// The guard of what every texel needs.
 pub(super) const ALWAYS: usize = 0;
 
@@ -35,6 +44,10 @@ pub(super) struct Plan<'k> {
     pub(super) registers: Vec<Register>,
     /// For each [`Step::Loop`] the registers of its states, for any other step none.
     pub(super) states: Vec<Vec<Register>>,
+    /// For each [`Step::Next`] the states that it changes, for any other step none.
+    pub(super) updates: Vec<Vec<Update>>,
+    /// The steps that only say which value a state keeps: the updates say that, and nothing else reads them.
+    pub(super) is_told: Vec<bool>,
     /// For each [`Step::Loop`] its [`Step::Next`].
     pub(super) ends: Vec<usize>,
     /// How many registers there are of each type, in the order of [`Kind`].
@@ -103,6 +116,38 @@ impl<'k> Plan<'k> {
             });
         }
         let needs = kernel.needs();
+        let mut updates: Vec<Vec<Update>> = steps.iter().map(|_| Vec::new()).collect();
+        let mut is_told = vec![false; steps.len()];
+        for of in &loops {
+            let Step::Next(_, values) = &steps[of.next] else {
+                unreachable!("a loop ends there")
+            };
+            for (k, &value) in values.iter().enumerate() {
+                let is_the_state = |step: usize| steps[step] == Step::State(of.begin, k);
+                let (mut last, mut by) = (value, of.next);
+                while let Step::With(value, _) = steps[last] {
+                    (last, by) = (value, last);
+                }
+                let mut one = (value, None);
+                if let Step::If(condition, then, otherwise) = steps[last]
+                    && needs[last].iter().all(|need| need.by == by)
+                {
+                    if is_the_state(otherwise) {
+                        one = (then, Some((condition, true)));
+                    } else if is_the_state(then) {
+                        one = (otherwise, Some((condition, false)));
+                    }
+                }
+                is_told[last] |= one.1.is_some();
+                if !is_the_state(last) {
+                    updates[of.next].push(Update {
+                        state: states[of.begin][k],
+                        value: registers[one.0],
+                        under: one.1,
+                    });
+                }
+            }
+        }
         let (guards, guard) = guards(&needs);
         let mut takes_a_mark = vec![false; steps.len()];
         for by in kernel.asks().iter().flat_map(|&mark| &needs[mark]) {
@@ -144,6 +189,8 @@ impl<'k> Plan<'k> {
             kernel,
             registers,
             states,
+            updates,
+            is_told,
             ends,
             counts,
             same,

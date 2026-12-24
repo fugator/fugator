@@ -39,6 +39,9 @@ pub(super) const MOST_STEPS: u64 = 1 << 34;
 /// How many of these steps one is worth that [`Kernel::trace`] makes.
 const TRACED: u64 = 16;
 
+/// How many steps it is to read a texel of another raster: it can lie anywhere in the memory.
+const READING: u64 = 8;
+
 /// How many steps are worth a thread of its own: to start one takes as long as some ten thousand.
 const WORTH_A_THREAD: u64 = 1 << 19;
 
@@ -413,13 +416,23 @@ impl<'a> Block<'a> {
                         at = plan.ends[*begin];
                     }
                 }
-                Step::Next(begin, values) => {
-                    // The value of a state can be another state: all are taken before one is put.
-                    let values = values.iter().map(|&of| registers.take(plan.registers[of]));
-                    let values: Vec<Taken> = values.collect();
+                Step::Next(begin, _) => {
                     let running = &loops.last().expect("it stands in its loop").running;
-                    for (&state, value) in plan.states[*begin].iter().zip(&values) {
-                        registers.put(state, value, running);
+                    // The value of a state can be another state: all are taken before one is put.
+                    let updates = plan.updates[at].iter().filter_map(|update| {
+                        let on = match update.under {
+                            Some((condition, holding)) => {
+                                let holds = &registers.bools[plan.registers[condition].number];
+                                both(running, &holds.map(|holds| holds == holding))
+                            }
+                            None => *running,
+                        };
+                        let value = || registers.take(update.value);
+                        on.contains(&true).then(|| (update.state, value(), on))
+                    });
+                    let updates: Vec<(Register, Taken, Lanes<bool>)> = updates.collect();
+                    for (state, value, on) in &updates {
+                        registers.put(*state, value, on);
                     }
                     shared.make(made)?;
                     before += std::mem::take(&mut made);
@@ -427,9 +440,13 @@ impl<'a> Block<'a> {
                 }
                 Step::State(..) | Step::After(..) | Step::With(..) | Step::Give(..) => {}
                 _ if !any => {}
+                _ if plan.is_told[at] => {}
                 _ if plan.same[at] => is_sure &= !shared.leaves[at],
                 _ => {
-                    made += N as u64;
+                    made += match steps[at] {
+                        Step::Read(_) => READING * N as u64,
+                        _ => N as u64,
+                    };
                     registers.compute(plan, at, self);
                     if plan.shows[at] && is_sure {
                         let on = loops.last().map_or(*pass, |of| both(&of.running, pass));
