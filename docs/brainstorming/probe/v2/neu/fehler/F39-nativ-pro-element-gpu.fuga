@@ -8,7 +8,7 @@
 
 (defnative schubse [(p Vec2)] -> Vec2
   :crate "fugator-test" :symbol "schubse"
-  :pure true :deterministic true)
+  :pure :deterministic)
 
 (let [ps (for-each [t (prev ps (pool Teilchen :capacity 1000 :init (fn [i] (Teilchen :pos (vec2 0.0 0.0)))))]
            (Teilchen :pos (schubse t.pos)))]

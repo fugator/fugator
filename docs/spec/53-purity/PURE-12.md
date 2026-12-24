@@ -5,7 +5,7 @@ title: ":init einer Sammlung bekommt beide Codes"
 status: decided
 decisions:
   - "[[ADR-0042]]"
-implementation: "`state_in_init` in [[64-collections]]: Was [[FN-02]], [[FN-12]] und [[FN-13]] in einem `fn` in `:init` eines Pools melden, bekommt dazu E-REIN-05 an derselben Stelle. Ein `fn`, der außerhalb von `:init` steht und dort nur genannt wird, bekommt wie ein `fn`, den ein Startwert aufruft, nur E-REIN-01."
+implementation: "`state_in_init` in [[64-collections]] mit `state_in_init_of` aus [[PORT-31]]: Zustand in `:init` eines Pools ist E-REIN-05, und was [[FN-02]], [[FN-12]] und [[FN-13]] in einem `fn` darin melden, kommt dazu. Ein `fn`, der außerhalb von `:init` steht und dort nur genannt wird, bekommt wie ein `fn`, den ein Startwert aufruft, nur E-REIN-01."
 ---
 # PURE-12 `:init` einer Sammlung bekommt beide Codes
 
@@ -73,4 +73,18 @@ Ohne Zustand im `fn` ist `:init` erlaubt:
 
 ```fuga clean value=2
 (count (pool Int :capacity 2 :domain :cpu :init (fn [i] (* i 10))))
+```
+
+Ein Startwert hat auch außerhalb des `fn` keinen eigenen Zustand. Hier liegt die Zelle im `let` darum, und es bleibt bei E-REIN-05, denn im `fn` steht nichts Falsches:
+
+```fuga finding=E-REIN-05@2
+(count (pool Int :capacity 2 :domain :cpu
+  :init (let [n (+ (prev n 0) 1)] (fn [i] n))))
+```
+
+Steht sie vor dem Pool, liest `:init` nur einen Wert:
+
+```fuga clean value=2
+(let [n (+ (prev n 0) 1)]
+  (count (pool Int :capacity 2 :domain :cpu :init (fn [i] n))))
 ```

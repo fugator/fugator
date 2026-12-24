@@ -12,13 +12,8 @@ use super::Walk;
 use super::cells::{ElementKey, Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Names, Piece};
 use crate::time;
-
-/// The question of the model at a missing element where its time and its weight do not end in the
-/// same tick, or where it has no time at all.
-const ENDS_APART: &str = "NR-97";
 
 impl Walk<'_, '_, '_> {
     /// Once the list is computed, the function at `:key` is called with each of its elements.
@@ -90,7 +85,7 @@ impl Walk<'_, '_, '_> {
             pieces.push(lists.piece(lane));
             if let Some(((values, begin, _), held)) = held {
                 let step = time::in_seconds(length[lane]) / time[lane];
-                let mut missing = missing(held, &own, (length[lane], step), time[lane])?;
+                let mut missing = missing(held, &own, (length[lane], step), time[lane]);
                 // Those of one tick stay in their order.
                 missing.sort_by_key(|(_, entry)| Reverse(entry.missing));
                 for (k, entry) in missing {
@@ -150,13 +145,14 @@ fn there(keys: impl Iterator<Item = ElementKey>) -> Vec<Entry> {
 }
 
 /// The held elements that are not there and stay all the same, each with its number: their time is
-/// longer by this tick and their weight less by this step.
+/// longer by this tick and still shorter than this one, which alone says that they stay (FADE-43, FADE-50).
+/// Their weight is less by this step, and never below 0 (FADE-44, FADE-51).
 fn missing(
     held: &[Entry],
     there: &[Entry],
     (length, step): (i128, f32),
     time: f32,
-) -> Result<Vec<(usize, Entry)>, &'static str> {
+) -> Vec<(usize, Entry)> {
     let there: HashSet<(&ElementKey, usize)> =
         there.iter().map(|entry| (&entry.key, entry.rank)).collect();
     let mut stay = Vec::new();
@@ -164,23 +160,16 @@ fn missing(
         if there.contains(&(&entry.key, entry.rank)) {
             continue;
         }
-        if time <= 0.0 {
-            return Err(ENDS_APART);
-        }
-        if !step.is_finite() {
-            return Err(NON_FINITE);
+        let missing = entry.missing + length;
+        if time <= 0.0 || !time::is_shorter(missing, time) {
+            continue;
         }
         let entry = Entry {
-            missing: entry.missing + length,
-            weight: entry.weight - step,
+            missing,
+            weight: (entry.weight - step).max(0.0),
             ..entry.clone()
         };
-        if time::is_shorter(entry.missing, time) != (entry.weight > 0.0) {
-            return Err(ENDS_APART);
-        }
-        if entry.weight > 0.0 {
-            stay.push((k, entry));
-        }
+        stay.push((k, entry));
     }
-    Ok(stay)
+    stay
 }

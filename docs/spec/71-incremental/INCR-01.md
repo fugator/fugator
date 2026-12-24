@@ -34,6 +34,15 @@ Braucht `main` den Namen, wird die Bindung gerechnet, und das Modell hält an, w
   (if true x 0.0))
 ```
 
+Auch ein Zweig eines `match` ist ein Kontext mit einem Bit ([[ENTER-02]]). Es läuft ab dem ersten Tick, obwohl erst der zweite `w` braucht, und dort ist `(entered?)` nicht mehr wahr:
+
+```fuga clean value=0,8,8,8
+(defenum Phase (A) (B))
+(let [t (+ (prev t 0) 1)
+      w (match (A) ((A) (if (entered?) 7 8)) ((B) 0))]
+  (if (= t 1) 0 w))
+```
+
 Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert braucht ([[INCR-27]]), und mit ihr, was in ihrer Bindung steht, ebenso eine Wirkung ([[EFFECT-08]]).
 
 ## Modell
@@ -60,7 +69,7 @@ def reach(path, facts):
     return seen
 
 
-CONTEXTS = ('if', 'when', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
+CONTEXTS = ('if', 'when', 'match', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
 
 
 def arises(trees, top, place):

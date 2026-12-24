@@ -157,7 +157,7 @@ def frame_of(top, facts):
     module = facts.modules and module_of(top, facts).name or ''
     if is_call(top) and top.items[0].text in ('defop', 'defisland'):
         return f'{module}/{written_name(top.items[1].text)}'
-    return None if definition(top) else f'{module}/main'
+    return None if definition(top, facts.top) else f'{module}/main'
 
 
 @functools.lru_cache(maxsize=32)
