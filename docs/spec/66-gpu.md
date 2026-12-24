@@ -276,15 +276,25 @@ Auf der CPU rechnet eine Instanz nur, wo ein Aufruf ihr dort den Typ gibt. Hier 
   (+ r.n (generate (rel 1.0) (fn [p] (let [s (halb (Stufe :n 1) (Stufe :n 2))] s.n)))))
 ```
 
-Ruft ihn die CPU über einen zweiten `defop` mit dem Typ der Instanz auf, hat er ihn:
+Auch hier ruft die CPU `halb` nur mit `Float` auf, und `texel` in der Instanz ist kein Fehler; der Prüfer hält nur an, weil er für den GPU-Körper die Instanz nicht kennt:
+
+```fuga clean open=signatures size=2x1
+(defrecord Bild (t (Texture Float)) (n Float))
+(instance Lerp Bild (lerp [a b w] (if (< (texel a.t (ivec2 0 0)) 0.5) a b)))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(let [r (fill (rel 1.0) 0.25) k (halb 1.0 2.0)]
+  (generate (rel 1.0) (fn [p] (let [s (halb (Bild :t r :n p.uv.x) (Bild :t r :n 1.0))] (+ k s.n)))))
+```
+
+Gibt die CPU ihm den Typ der Instanz, hat ihr Körper den Befund, auch über einen zweiten `defop` und wo ein `fn` mischt:
 
 ```fuga finding=E-SCHLEIFE-02@2,E-GPU-04@6,E-SCHLEIFE-02@6 size=2x1
 (defrecord Stufe (n Int))
 (instance Lerp Stufe (lerp [a b w] (let [f (iterate (fill (rel 1.0) 1.0) a.n (fn [t i] (* t 0.5)))] b)))
-(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (let [f (fn [w] (mix a b w))] (f 0.5)))
 (defop ganz [(a t) (b t)] -> t :where [(Lerp t)] (halb a b))
 (let [s (ganz (Stufe :n 1) (Stufe :n 2))]
-  (+ s.n (generate (rel 1.0) (fn [p] (let [s (halb (Stufe :n 1) (Stufe :n 2))] s.n)))))
+  (+ s.n (generate (rel 1.0) (fn [p] (let [s (ganz (Stufe :n 1) (Stufe :n 2))] s.n)))))
 ```
 
 Ebenso rechnet auf der CPU nur die Methode, deren Typ ein Aufruf dort hat. `texel` steht hier nur je Texel:
