@@ -17,7 +17,7 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `is`,
+- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`)
   `parse-int` and `parse-float`, poses, `became?` of the operators with state, and a name that stands where a
   value does, as in `(let [f sin] (f 1.0))` (#326); lists and records under `=`, `<`, `hash` and `lerp`
   (#610); pairs and maps (#611); `hold-when`, and `prev` with `:reset` (#612);
@@ -77,6 +77,7 @@ Which body a method takes, the types say as well (IFACE-11).
 a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
 they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
 `first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
+`is` is computed as the `match` that it stands for (LIB-56).
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -333,6 +334,9 @@ themselves which one it is. The others are:
 - `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
+- `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
+  at one with a counter in its value that asks for another case, at one that becomes a `match` with an
+  `(entered?)`, or in an `every-when` where the case gets another payload;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
   programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or

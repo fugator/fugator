@@ -144,6 +144,14 @@ impl Defined {
             Parts::Enum(_) => None,
         }
     }
+
+    /// How many parts the payload of a case has; a record has no cases.
+    pub(crate) fn parts_of(&self, case: usize) -> usize {
+        match &self.parts {
+            Parts::Enum(cases) => cases[case].len(),
+            Parts::Record(_) => 0,
+        }
+    }
 }
 
 /// What a name builds: a value of this type, and for an enum that of this case.

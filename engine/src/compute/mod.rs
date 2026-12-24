@@ -129,7 +129,7 @@ use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, Roots, Side, carried, ended, same_type};
+pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -630,6 +630,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
+            Role::Is { value, .. } => Task::each(instance, [*value], active),
             Role::Fill { size, value } => Task::each(instance, [*size, *value], active),
             Role::Generate { size, delegate } => {
                 let needs = self.needs_of_the_texels(at);
@@ -785,6 +786,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.compute_case(instance, (*of, *case), parts, active)
             }
             Role::Generic { of, args } => self.compute_generic(at, *of, args, active)?,
+            Role::Is { value, case } => self.compute_is((instance, *value), *case, active),
             Role::With { record, values, .. } => self.compute_with(at, *record, values, active),
             Role::Nothing => self.compute_nothing(active),
             Role::Send { value, goal } => self.compute_send(at, *value, *goal, active)?,

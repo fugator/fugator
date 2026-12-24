@@ -334,6 +334,18 @@ const WHOLE: &[&str] = &[
      ((A x) x) (_ (/ 1.0 (- p.uvw.x 0.1))))))",
     "(defenum E (A) (B)) (defenum F (O E Float) (N)) (generate (vox 5 1 1) (fn [p] \
      (match (O (if (< p.px.x 2) (A) (B)) p.uvw.x) ((O (A) y) y) ((O e y) (- y)) ((N) 0.0))))",
+    // An `is` over a value of any case, of one alone, from outside with another case from tick to tick, of another
+    // raster, and as the value so far.
+    "(defenum E (A Float) (B) (C)) (generate (vox 5 1 1) (fn [p] (let [e (if (< p.px.x 2) (A p.uvw.x) (B))] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is e C) 100 0)))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (let [e (A p.uvw.x)] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is (Some e) Some) 100 0)))))",
+    "(defenum E (A Float) (B)) (let [t (+ (prev t 0) 1) e (if (= (mod t 2) 0) (A 2.0) (B))] \
+     (generate (vox 5 1 1) (fn [p] (if (is e A) p.uvw.x 9.0))))",
+    "(defenum E (A) (B)) (let [r (generate (vox 5 1 1) (fn [p] (if (< p.px.x 2) (A) (B))))] \
+     (generate (vox 5 1 1) (fn [p] (is (texel r p.px) B))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (fold (B) (range 4) (fn [e i] \
+     (if (and (is e B) (= i p.px.x)) (A 0.5) (B)))) ((A x) x) ((B) p.uvw.x))))",
     // Records and enums as the value so far, whose cases come up in different rounds.
     "(defrecord S (a Float) (b Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :a p.uvw.x :b 0) \
      (range 3) (fn [s i] (with s :b (+ s.b p.px.x) :a (* s.a 0.7))))] (+ s.a (float s.b)))))",
