@@ -280,3 +280,37 @@ fn a_method_takes_the_value_of_a_control() {
     assert!(read.is_some());
     assert_eq!(read, values(&program("0.25")));
 }
+
+/// IFACE-09, IFACE-10: a method that an interface has twice is a finding there. An instance has then the findings it
+/// has beside the interface with that method once.
+#[test]
+fn a_method_twice_is_one_for_an_instance() {
+    let found = |methods: &str, defined: &str| {
+        let text = format!("(definterface Z [t] {methods})\n(instance Z Int {defined})\n(z 1)");
+        match answer(&text) {
+            Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+            stop => panic!("{text}: {stop:?}"),
+        }
+    };
+    let (z, g) = ("(z [(x t)] -> t)", "(g [(x t)] -> Int)");
+    for (once, twice) in [
+        (z.to_string(), format!("{z} {z}")),
+        (format!("{z} {g}"), format!("{z} {g} {z}")),
+        (format!("{g} {z}"), format!("{g} {z} {g}")),
+    ] {
+        for defined in [
+            "(z [x] x)",
+            "(z [x] x) (g [x] 1)",
+            "(g [x] 1) (z [x] x)",
+            "(z [x] true)",
+            "(z [x] x) (z [x] x)",
+            "(z [x] x) (g [x] 1) (z [x] x)",
+            "(g [x] 1)",
+        ] {
+            let mut second = found(&twice, defined);
+            assert!(second.iter().any(|of| of.line == 1), "{twice}");
+            second.retain(|of| of.line > 1);
+            assert_eq!(found(&once, defined), second, "{twice} {defined}");
+        }
+    }
+}

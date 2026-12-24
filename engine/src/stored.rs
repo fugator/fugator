@@ -154,11 +154,10 @@ impl Store {
                 None => None,
             };
             if let Some(held) = saved.or_else(|| self.kept.get(name)) {
-                // The model does not see that the definition of the type says something else, and
-                // what such a value is then, no rule says.
-                return match held.of == stored.written {
-                    true if held.defined == stored.defined => Ok(Some(&held.value)),
-                    true => Err(FAULT),
+                // What a value is then whose type, or the definition of it, says something else, no rule
+                // says.
+                return match held.of == stored.written && held.defined == stored.defined {
+                    true => Ok(Some(&held.value)),
                     false => Err(SHAPES),
                 };
             }

@@ -289,7 +289,7 @@ impl Checker<'_, '_> {
         let mut there = HashMap::new();
         for value in values {
             let of = self.typ(value);
-            if self.types.has_a_raster(of) {
+            if self.holds_a_raster(of) {
                 there.extend(self.types.written(of).map(|of| (value, of)));
             }
         }
@@ -391,6 +391,7 @@ impl Checker<'_, '_> {
                 on_the_gpu: self.values_on_the_gpu(),
                 gpu_values: self.gpu_values(),
                 filled: self.filled(),
+                functions: self.functions_of_controls(),
                 outside: self.types_outside(),
             },
             elements: outputs.iter().map(element).collect(),
