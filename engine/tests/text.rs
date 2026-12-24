@@ -119,6 +119,45 @@ fn a_second_time_changes_nothing() {
     }
 }
 
+/// TEXT-26 to TEXT-28: a number is read as it stands in a program, white space beside it counts for nothing, the
+/// text of a number gives it back (TEXT-09), and an `Int` is also a `Float`. A text without a number and one with a
+/// number that is too large are the same as an empty one.
+#[test]
+fn a_number_comes_back_from_its_text() {
+    let ints = ["0", "-0", "007", "-12", "2147483647", "-2147483648"];
+    let floats = [
+        "0.1",
+        "-0.0",
+        "1.50",
+        "16777217.0",
+        "0.00000001",
+        "340282350000000000000000000000000000000.0",
+    ];
+    for (of, numbers) in [("int", &ints[..]), ("float", &floats[..])] {
+        for n in numbers {
+            holds(&format!("(= (parse-{of} \"{n}\") (Some {n}))"));
+            holds(&format!("(= (parse-{of} \" {n}\r\n\") (Some {n}))"));
+            holds(&format!("(= (parse-{of} (str {n})) (Some {n}))"));
+        }
+    }
+    for n in &ints[2..4] {
+        holds(&format!("(= (parse-float \"{n}\") (Some (float {n})))"));
+    }
+    for s in TEXTS.iter().chain(&[
+        "-", ".5", "5.", "+5", "1e5", "1_0", "٣", "NaN", "inf", "- 1", "1 2",
+    ]) {
+        holds(&format!("(= (parse-int \"{s}\") (parse-int \"\"))"));
+        holds(&format!("(= (parse-float \"{s}\") (parse-float \"\"))"));
+    }
+    for beyond in ["2147483648", "-2147483649", "0.5"] {
+        holds(&format!("(= (parse-int \"{beyond}\") (parse-int \"\"))"));
+    }
+    let beyond = "340282356779733661637539395458142568448";
+    holds(&format!(
+        "(= (parse-float \"{beyond}\") (parse-float \"\"))"
+    ));
+}
+
 /// TEXT-07, TEXT-14: `str` and `format` refuse the same values, and one wrong brace is as wrong as another.
 #[test]
 fn what_is_wrong_in_one_way_is_wrong_in_the_other() {
@@ -174,6 +213,8 @@ fn a_long_text_for_each_element_comes_to_a_limit() {
         ("(random s i)", "more steps than the engine counts"),
         ("(graphemes s)", "more steps than the engine counts"),
         ("(starts-with? s s)", "more steps than the engine counts"),
+        ("(parse-int s)", "more steps than the engine counts"),
+        ("(parse-float s)", "more steps than the engine counts"),
     ] {
         // In the tick in which the text has four million bytes.
         let last = format!("(count (for-each [i (range 30000)] {each}))");
