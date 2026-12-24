@@ -173,6 +173,21 @@ impl Held {
         matches!(&self.what, What::List(list) if list.has_gaps)
     }
 
+    /// Whether a column can be made of what a kernel gives for it ([`Walk::data_of`]): not where it chooses
+    /// one of several rasters, or of several values that no kernel computes with, as a loop can.
+    pub(super) fn can_be_given(&self) -> bool {
+        let mut todo = vec![self];
+        while let Some(held) = todo.pop() {
+            match &held.what {
+                What::Value | What::Keyword | What::Same(_) => {}
+                What::Record(of) => todo.extend(&of.fields),
+                What::Case(of) => todo.extend(of.payloads.iter().flat_map(|(_, payload)| payload)),
+                _ => return false,
+            }
+        }
+        true
+    }
+
     /// Whether two rasters, or two values that no kernel computes with, are the same one.
     fn is_that_one(&self, other: &Held) -> bool {
         match (&self.what, &other.what) {
@@ -892,7 +907,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     /// of its parts takes it: of what hangs on one of them a texel can say nothing before
     /// ([`Kernel::trace_with`](crate::kernel::Kernel::trace_with)).
     pub(super) fn with_its_mark(&mut self, held: &Held, mark: usize) -> Result<Held, &'static str> {
-        if self.walk.turn.by.is_a_device() {
+        if self.for_a_device {
             return self.with(held.clone(), [mark]);
         }
         self.more_parts(1)?;

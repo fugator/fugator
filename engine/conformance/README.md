@@ -131,10 +131,10 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
 | came to no end with a damaged copy | is not asked | allowed and counted |
 
-The engine computes a large raster in blocks and a small one without them, and the programs here have
-small ones. So it answers each program twice: once without blocks and once with every raster in blocks,
-on two threads. What the table says of its answer holds for both, and where the two are not judged alike,
-that is a deviation, too.
+The engine computes a large raster in blocks and a small one without them, a long loop as a kernel and a
+short one round by round, and the programs here have small and short ones. So it answers each program twice:
+once without blocks and once with every raster in blocks, on two threads, and every loop as a kernel. What
+the table says of its answer holds for both, and where the two are not judged alike, that is a deviation, too.
 
 Every program with a `generate` or a `pool` in its text runs a second time, with a device that takes
 the steps of each kernel on the CPU (`src/device.rs`), and the engine must say the same as without it,
