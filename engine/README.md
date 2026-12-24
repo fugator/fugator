@@ -509,6 +509,8 @@ in the program: `rewrites`, as in `(let [a (+ true 1)] (prev 1 2 3))`, where no 
 the error comes before the box, `NR-88`, as in `(+ (pulse-every 0) 1)` (both #362), and `NR-41`,
 `NR-90`, `NR-94` and `NR-96` (#456). `type at a port` (#356, #388) stands there for a port whose type
 is no type, as in `(x nt :from a)`. Most of these programs are broken ones (`conformance/README.md`).
+What the engine stops for only with a device stands in `conformance/device.txt`, as far as a compared
+program needs it.
 
 Some reasons stand nowhere, although outside the compared programs the engine meets them where the
 model gives a verdict:
@@ -588,7 +590,7 @@ src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
-conformance/          the comparison with the model, on whole and on broken programs, and the list of
+conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own and the only one with
                       crates from outside (ADR-0117)
@@ -808,7 +810,8 @@ stand in the arm itself. In this order:
    lacks keeps one, and what no rule says gets one with the number of a question (`AGENTS.md`
    rules 5 and 26); the comment at the top of the file says what it is about.
 5. `conformance/stops.txt`: the line of a reason goes once no compared program needs it, as the
-   comparison then demands (ADR-0054 sentence 7).
+   comparison then demands (ADR-0054 sentence 7). So does a line of `conformance/device.txt` once the
+   part has its kernel.
 6. `tests/`: a file for the part, with relations every answer keeps and no expected value
    (`AGENTS.md` rule 30).
 

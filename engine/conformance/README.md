@@ -161,4 +161,6 @@ issue that brings what is missing. `../README.md` says where that is ("Nothing f
 silence"), and names more reasons than this list: a line belongs here only once a program of the
 comparison needs it, and it fails the comparison where the engine stops for it nowhere. So a new program
 at which only a device stops fails first. If the README names the reason for what the program does, the
-line comes with the program; if not, it is a fault of the engine.
+line comes with the program; if not, it is a fault of the engine. The other way round, where a device
+computes what is too much for a tick on the CPU, there is nothing to compare: such a program does not
+belong here, or it asks for fewer texels.

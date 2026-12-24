@@ -636,14 +636,18 @@ fn the_same_values_pass_and_every_other_fails() {
 #[test]
 fn the_report_counts_the_programs_that_a_device_computes() {
     let mut lines = String::new();
-    for text in ["(generate (vox 2 1 1) (fn [p] p.uvw.x))", "7"] {
+    for text in [
+        "(generate (vox 2 1 1) (fn [p] p.uvw.x))",
+        "(for-each [x (pool Float :capacity 2 :init (fn [i] 1.0))] (* x 0.5))",
+        "7",
+    ] {
         let (found, given) = given(text);
         let texts: Vec<String> = given.iter().map(shown).collect();
         lines += &line(text, &values(&found, &texts, None)).repeat(2);
     }
     let ran = compared("device", &lines, "", &[]);
     ran.passed();
-    ran.says("with a device: 2 programs with a kernel say the same");
+    ran.says("with a device: 4 programs with a kernel say the same");
 }
 
 /// The program holds a number that is not finite in a branch that no texel takes. A device needs it
@@ -653,16 +657,25 @@ fn a_stop_that_only_a_device_has_needs_its_line_in_the_list() {
     let text = "(let [a (/ 1.0 0.0)] (generate (vox 2 1 1) (fn [p] (if (< p.px.x 100) 1.0 a))))";
     let (found, given) = given(text);
     let texts: Vec<String> = given.iter().map(shown).collect();
-    let line = line(text, &values(&found, &texts, None));
+    let same = line(text, &values(&found, &texts, None));
 
-    let ran = compared("unlisted-device", &line, "", &[]);
+    let ran = compared("unlisted-device", &same, "", &[]);
     ran.failed();
     ran.says("the engine: says what the model says 1, stops 0, gives nothing else where the model is not determined 0");
     ran.says("deviations: 1");
 
-    let ran = compared_with("listed-device", &line, "", "non-finite #7\n", &[]);
+    let ran = compared_with("listed-device", &same, "", "non-finite #7\n", &[]);
     ran.passed();
     ran.says("stops for non-finite #7: 1");
+
+    // It is the engine beside itself, so what the model says to the program does not matter.
+    let open = line(text, "[\"open\", \"box\", []]");
+    let crash = line(text, "[\"crash\", \"KeyError in f: x\"]").replacen("small", "kept", 1);
+    for (name, line) in [("open-device", open), ("crash-device", crash)] {
+        let ran = compared(name, &line, "", &[]);
+        ran.failed();
+        assert!(ran.said.contains("with a device the engine says"), "{name}");
+    }
 }
 
 #[test]
