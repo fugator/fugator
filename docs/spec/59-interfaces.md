@@ -91,14 +91,18 @@ def not_given(node, scope, owner, facts):
 def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
     interface or this type, and no other (FIND-15)? Or does one name both, and one of the two is like a hole (FIND-12)?"""
-    holes = set(facts.notes.get('like-holes', ()))
+    def holed(node):
+        return any(a.text in facts.notes.get('like-holes', ()) for a in atoms(node))
+
+    def means(node, name):
+        """Does it say this name? One like a hole may also say the one of the language (MOD-31)."""
+        return text_of(node) == name or holed(node) and written_name(text_of(node)) == name
     for iface, typ_node in [instance_parts(n)[:2] for n in facts.notes.get('instance-forms', [])] + [d for n in facts.notes.get('derives', []) for d in derive_parts(n)]:
-        meant = (text_of(typ_node), written_name(text_of(typ_node)))      # the type of the program or the one of the language (MOD-31)
-        if holes & {iface.text, *(a.text for a in atoms(typ_node))} and iface.text == interface and show_type(typ) in meant:
+        if iface.text == interface and means(typ_node, show_type(typ)) and (holed(iface) or holed(typ_node)):
             return True
     for node in facts.notes.get('not-given', []):
-        named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
-        if named and named <= {interface, show_type(typ)}:
+        named = [i for i in node.items[1:3] if not named_low(i)]
+        if named and all(means(i, interface) or means(i, show_type(typ)) for i in named):
             return True
     return False
 
@@ -300,10 +304,10 @@ def call_method(sig, node, t):
         if not texels:
             return fit(False)
         only_beside_texels([got for p, got in given], at_variable, node, t)
-        if not own:
+        if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
-        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own or may_give(interface, got, t.facts) for got in at_variable)), out, node),
                lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
         return out
     return call_with(sig, node, t, choose)
@@ -326,10 +330,12 @@ def declare_where(t):
     for node, b in t.facts.notes.get('defops', []):
         value = option_value(node, ':where') if node.path in t.signatures else None
         for iface, var in where_parts(value) or ():
-            if iface.text in interfaces_of(t) or iface.text in HAS:
-                t.signatures[node.path].where.append((iface.text, var.text))
-            elif iface.text not in t.facts.notes.get('like-holes', ()):         # else it asks for nothing (FIND-12)
+            if iface.text in t.facts.notes.get('like-holes', ()):
+                continue                                 # it asks for nothing (FIND-12)
+            if iface.text not in interfaces_of(t) and iface.text not in HAS:
                 leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
+            else:
+                t.signatures[node.path].where.append((iface.text, var.text))
 
 
 def where_parts(value):
@@ -383,9 +389,10 @@ def declare_instances(t):
         typ = type_from(typ_node, t)
         if shape(typ) == 'GpuValue':
             leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
-        key = (iface.text, show_type(typ))
+        known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
+        key = (iface.text, show_type(typ) if typ != ANY else text_of(typ_node))
         t.facts.note('own-instances', (key, node))
-        if typ != ANY and (key in table or iface.text in HAS and has(iface.text, typ, node, t)):
+        if known and (key in table or iface.text in HAS and has(iface.text, typ, node, t)):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
@@ -532,7 +539,7 @@ def where_holds(interface, typ, node, t):
         if is_variable(whole):
             note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
+                if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
                     wants_where(interface, whole, d, t)
         elif not has_instance(whole):
             lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
@@ -547,9 +554,10 @@ def where_holds(interface, typ, node, t):
 
     def has_instance(whole):
         """None where only the library knows."""
-        if whole == ANY or may_give(interface, whole, t.facts):
+        both = (whole, Con('GpuValue', (whole,)))         # NR-153
+        if whole == ANY or any(may_give(interface, typ, t.facts) for typ in both):
             return True
-        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
 

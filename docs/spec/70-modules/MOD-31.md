@@ -85,6 +85,34 @@ Eine Instanz für den Namen kann die für den Typ der Sprache sein oder die für
 (f 1)
 ```
 
+```fuga finding=E-FORM-03@3,E-NAME-02@2
+(definterface N [t] (m [(x t)] -> Int))
+(defrecord Float (x Int))
+(instance N Float (m [x]))
+(m 1.0)
+```
+
+Ebenso für ein Raster und für einen Wert auf der GPU:
+
+```fuga finding=E-NAME-02@2 size=2x2
+(definterface N [t] (m [(x t)] -> Float))
+(defrecord Float (x Int))
+(instance N (Texture Float) (m [x] 1.0))
+(m (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga finding=E-NAME-02@1 size=2x2
+(definterface Int [t] (m [(x t)] -> Float))
+(instance Int (Texture Float) (m [x] 1.0))
+(m (generate (rel 1.0) (fn [p] 1.0)))
+```
+
+```fuga finding=E-NAME-02@1 size=2x2
+(definterface Int [t] (m [(x t)] -> Float))
+(instance Int (GpuValue Float) (m [x] (* 10.0 x)))
+(generate (rel 1.0) (fn [p] (m p.uv.x)))
+```
+
 Wo keine Instanz den Typ und das Interface nennt, fehlt sie auch nach der Reparatur ([[IFACE-11]]):
 
 ```fuga finding=E-NAME-02@2,E-TYP-12@4

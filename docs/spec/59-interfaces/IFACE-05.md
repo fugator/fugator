@@ -73,7 +73,23 @@ Wo der Typ keiner ist, steht nicht fest, dass beide für denselben sind. Die Kö
 1
 ```
 
-Ebenso den Körper einer zweiten Instanz:
+Einen Namen, den nur die Bibliothek kennen kann, nennen beide für denselben Typ, zwei Namen nicht:
+
+```fuga finding=E-TYP-14@3 open=library
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Punkt (m [x] 1))
+(instance N Punkt (m [x] 1))
+1
+```
+
+```fuga open=library
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Punkt (m [x] 1))
+(instance N Linie (m [x] 1))
+1
+```
+
+Auch den Körper einer zweiten Instanz prüft er:
 
 ```fuga finding=E-TYP-14@3,E-TYP-09@3
 (definterface N [t] (m [(x t)] -> Int))
