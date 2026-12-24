@@ -43,6 +43,22 @@ Der Name steht für Events, wenn ein Zweig eines `if` oder eines `match` sie gib
   (every-when true (count es)))
 ```
 
+Ein Name eines Musters steht für keine Events, wenn der Wert, auf den das `match` blickt, keine sind:
+
+```fuga clean value=1,1,1,1
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [k (match (Some 1) ((Some v) v) ((None) 0))
+      n (count (port takt e))]
+  (every-when true k))
+```
+
+Steckt in dem Wert etwas mit Events, sieht das Modell nicht, wofür der Name steht, und hält an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(match (Some (port takt e)) ((Some es) (every-when true (count es))) ((None) 0))
+```
+
 Aus einem Eingang:
 
 ```fuga finding=E-TAKT-01@3
