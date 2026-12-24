@@ -1903,6 +1903,75 @@ source: "model/selftest.py"
     sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
+
+def value_an_earlier_chapter_leaves(root):
+    """A chapter whose example leaves a value behind, and a note of a later one whose example reads it and so fails on
+    its own; the number of that note, which loading reaches, nobody reads."""
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-left').mkdir(exist_ok=True)
+    (folder / '98-selftest-left.md').write_text('''---
+type: chapter
+title: "Selbsttest mit einem Wert, der bleibt"
+status: draft
+---
+# Selbsttest mit einem Wert, der bleibt
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-11]]
+''', encoding='utf-8')
+    (folder / '98-selftest-left' / 'SELFTEST-11.md').write_text(f'''---
+type: rule
+id: SELFTEST-11
+title: "Ein Beispiel, das einen Wert zurücklässt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-11 Ein Beispiel, das einen Wert zurücklässt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> leave(4)
+{FENCE}
+
+## Modell
+
+{FENCE}python
+LEFT = []
+
+
+def leave(x):
+    LEFT.append(x)
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-12.md').write_text(f'''---
+type: rule
+id: SELFTEST-12
+title: "Ein Beispiel, das ein früheres Kapitel braucht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-12 Ein Beispiel, das ein früheres Kapitel braucht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> LEFT[0]
+4
+{FENCE}
+
+## Modell
+
+{FENCE}python
+NOBODY_READS = 8
+{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-left]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-12]]')
+
+
 def kept_value(root):
     """A note whose model holds a value that no example can tell from another: raising its number by one survives. It
     is reached while loading, so the change runs every example of the copy, longer than the least limit the call gives
@@ -2461,13 +2530,16 @@ CALLS = [
     ('mutation --base makes every change where a file under model/ changed (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
-    ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
+    ('mutation runs a change in a process of its own after the examples of earlier chapters too (ADR-0149)',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
      'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
      ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
-     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9; the others were noticed in the model loaded once, by an example that '
-     'reaches them', value_an_example_leaves),
+     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9, {2 if hasattr(os, "fork") else 0} of them noticed by an example of '
+     'their chapter; the others were noticed in the model loaded once, by an example that reaches them', value_an_example_leaves),
+    ('mutation counts no change that loading reaches as noticed by an example of its chapter that fails unchanged without '
+     'the examples of an earlier chapter (ADR-0149)', ['mutation.py', '--only', 'SELFTEST-12'],
+     'Changes: 1 in 1 notes, noticed: 0, survived: 1', value_an_earlier_chapter_leaves),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],
