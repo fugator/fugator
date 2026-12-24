@@ -71,6 +71,8 @@ use std::rc::Rc;
 use block::Versions;
 use column::Names;
 use port::Post;
+use read::{Item, Tree};
+use scope::Scoped;
 use session::Version;
 use source::{Halt, Script};
 
@@ -270,6 +272,8 @@ pub struct Effect {
     pub target: String,
     /// The value it sends.
     pub value: Value,
+    /// It is a picture that an output shows from now on (DEVICE-62), and no message.
+    pub is_shown: bool,
 }
 
 /// What one tick gives: the value of the program and its effects in their order.
@@ -624,9 +628,8 @@ fn resolved<'a>(
 /// The value of an expression that a script writes. It is checked and computed with the definitions of
 /// the program, which has this text and no error, as one more expression behind it.
 fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value, &'static str> {
-    // A single literal is the same beside every program, and to read a large one again can take
-    // longer than a tick.
-    let (text, forms) = match leaf::is_value(value) {
+    // To read a large program again can take longer than a tick.
+    let (text, forms) = match is_the_same_anywhere(value, &version.scoped) {
         true => ("", 0),
         false => (version.text, version.tree.tops().len()),
     };
@@ -652,6 +655,21 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+}
+
+/// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
+/// literal or a name with which a message is written, unless the program hides it.
+fn is_the_same_anywhere(value: &str, scoped: &Scoped) -> bool {
+    let of_the_library =
+        |word: &str| word == "-" || message::WORDS.contains(&word) && !scoped.hides.contains(&word);
+    let is_one = |tree: Tree<'_>| {
+        let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {
+            Item::Leaf(word) => Some(word),
+            _ => None,
+        });
+        leaves.all(|word| leaf::is_value(word) || of_the_library(word))
+    };
+    leaf::is_value(value) || read::read(value).is_ok_and(is_one)
 }
 
 fn unreadable(line: u32) -> Finding {

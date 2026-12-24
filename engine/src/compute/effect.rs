@@ -15,6 +15,7 @@ use super::collections::Loop;
 use super::reading::on_the_gpu;
 use crate::Effect;
 use crate::column::{Column, Data};
+use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
 
@@ -119,6 +120,8 @@ impl Walk<'_, '_, '_> {
             None => value.value(lane),
         };
         let target = target_of(self.tree, id).unwrap_or_default();
+        let sinks = &self.scoped.outside.sinks;
+        let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts: Vec<Act> = acts
@@ -128,6 +131,7 @@ impl Walk<'_, '_, '_> {
                 effect: Effect {
                     target: target.to_string(),
                     value: sent(lane),
+                    is_shown,
                 },
             })
             .collect();

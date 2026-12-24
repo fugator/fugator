@@ -14,7 +14,7 @@ use crate::picture::{NO_RASTER, Picture};
 use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value};
-use crate::{Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
+use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
 const TEXELS: usize = 64;
@@ -144,6 +144,7 @@ pub fn rehearse(
     let recording = Recording::of_block(&project.program().text, rehearsal.ticks);
     let mut ticks = Vec::new();
     let mut failed = None;
+    let mut screen = Screen::default();
     let begun = Instant::now();
     let is_over = || {
         rehearsal
@@ -151,7 +152,7 @@ pub fn rehearse(
             .is_some_and(|limit| begun.elapsed() >= limit)
     };
     let mut each = |tick| {
-        match shown(ticks.len() + 1, tick, show, &mut keep) {
+        match shown(ticks.len() + 1, tick, show, &mut keep, &mut screen) {
             Ok(tick) => ticks.push(tick),
             Err(problem) => failed = Some(problem),
         }
@@ -184,18 +185,43 @@ pub fn rehearse(
     })
 }
 
-/// What a tick gives, as text, with its picture kept, or why it has none.
+/// What an output for a picture shows, which is the picture of a program that has one: it stays until the
+/// program gives it something else, also over a swap (DEVICE-63). Of several outputs it is the one to which the
+/// program, or the version that performs, gave something first.
+#[derive(Default)]
+struct Screen {
+    /// The name of the output and what it shows.
+    shows: Option<(String, Value)>,
+    is_of_a_version_before: bool,
+}
+
+impl Screen {
+    fn is_given(&mut self, effects: &[Effect]) {
+        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+            if is_of_it || self.is_of_a_version_before {
+                self.shows = Some((target.clone(), value.clone()));
+                self.is_of_a_version_before = false;
+            }
+        }
+    }
+}
+
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
 fn shown(
     number: usize,
     tick: Tick,
     show: fn(&Value) -> String,
     keep: &mut Option<Keep<'_>>,
+    screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
     let (mut picture, mut no_picture) = (None, None);
     if let Some(keep) = keep {
+        screen.is_given(&effects);
+        let given = screen.shows.as_ref().map(|(_, value)| value);
         let nothing = || Err("the program has no value".to_string());
-        match value.as_ref().map_or_else(nothing, Picture::of) {
+        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
             Ok(of) => picture = keep(number, of)?,
             Err(why) => no_picture = Some(why),
         }
@@ -344,6 +370,7 @@ pub fn perform(
         coming: None,
         losing: None,
         network: Network::default(),
+        screen: Screen::default(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
@@ -393,6 +420,7 @@ struct Stage<'s, 'k, 'h> {
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
     network: Network,
+    screen: Screen,
     failed: Option<String>,
 }
 
@@ -473,6 +501,7 @@ impl Host for Stage<'_, '_, '_> {
     fn opens(&mut self, devices: &[Peripheral]) {
         let states = self.network.opens(devices);
         self.tell_of_devices(states);
+        self.screen.is_of_a_version_before = true;
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -518,7 +547,8 @@ impl Host for Stage<'_, '_, '_> {
         }
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
-        match shown(self.ticks, tick, self.show, &mut self.keep) {
+        let (keep, screen) = (&mut self.keep, &mut self.screen);
+        match shown(self.ticks, tick, self.show, keep, screen) {
             Ok(shown) => {
                 let since = self.since(k);
                 self.tell(Told::Tick {

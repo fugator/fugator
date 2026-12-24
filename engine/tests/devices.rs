@@ -1,0 +1,668 @@
+//! The devices of a program that plays (`86-devices`): what a message becomes, what goes out as light and as a
+//! picture, and the network that both go over. What a program gives is not stated here (AGENTS.md rule 30): it
+//! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
+//! or against the effects that it has.
+
+use std::net::UdpSocket;
+use std::ops::ControlFlow;
+use std::sync::mpsc::channel;
+use std::time::{Duration, Instant};
+
+use fugator::command::{Changed, Performance, Rehearsal, State, Told, in_short, perform, rehearse};
+use fugator::dmx::Levels;
+use fugator::osc::{Argument, Message};
+use fugator::play::{Change, Host, Incoming, New, Peripheral, play, script_line, swap_line};
+use fugator::project::{File, Project};
+use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
+
+/// A host without a clock and without a network: what comes in, and what it has seen.
+#[derive(Default)]
+struct Rehearsed {
+    /// What comes in, by the tick of `show`.
+    incoming: Vec<(u64, Incoming)>,
+    /// How many ticks of `show` there are.
+    ends: u64,
+    /// The versions of the program, each behind so many ticks of `main`.
+    versions: Vec<(u64, New)>,
+    now: u64,
+    ticks: Vec<Tick>,
+    /// The recording: the lines that were taken, and the versions between them.
+    taken: String,
+    refused: Vec<(String, &'static str)>,
+    /// The addresses of the messages that no entry took.
+    missed: Vec<String>,
+    opened: Vec<Vec<Peripheral>>,
+    /// For each tick of `show` where the lamps stand.
+    lights: Vec<Vec<(String, Levels)>>,
+    coming: Option<New>,
+}
+
+impl Host for Rehearsed {
+    fn begins(&mut self, _: &[Finding]) {}
+
+    fn opens(&mut self, devices: &[Peripheral]) {
+        self.opened.push(devices.to_vec());
+    }
+
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        self.now = k;
+        let now = self.incoming.iter().filter(|(of, _)| *of == k);
+        (k < self.ends).then(|| now.map(|(_, of)| of.clone()).collect())
+    }
+
+    fn judged(&mut self, k: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
+        match judged {
+            Ok(()) => self.taken += &(script_line(k, line).unwrap() + "\n"),
+            Err(reason) => self.refused.push((line.to_string(), reason)),
+        }
+    }
+
+    fn passes_by(&mut self, _: &str, message: &Message) {
+        self.missed.push(message.address.clone());
+    }
+
+    fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
+        self.ticks.push(tick);
+        ControlFlow::Continue(())
+    }
+
+    fn shines(&mut self, lights: &[(&str, Levels)]) {
+        let lights = lights.iter();
+        let lights = lights.map(|(name, levels)| (name.to_string(), *levels));
+        self.lights.push(lights.collect());
+    }
+
+    fn changes(&mut self) -> Option<New> {
+        let is_next = |of: &mut (u64, New)| 2 * of.0 == self.now + 1;
+        let next = self.versions.first_mut().is_some_and(is_next);
+        self.coming = next.then(|| self.versions.remove(0).1);
+        self.coming.clone()
+    }
+
+    fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
+        let New { text, confirm } = self.coming.take().expect("a version is on its way");
+        let Change::Swapped { after } = change else {
+            panic!("{change:?}");
+        };
+        self.taken += &format!("{}\n{text}\n", swap_line(after, confirm));
+    }
+}
+
+fn program(text: &str) -> Program<'_> {
+    Program {
+        text,
+        size: Size::Unknown,
+    }
+}
+
+/// Plays a program for so many ticks of `main` while this comes in.
+fn played(text: &str, ticks: usize, incoming: Vec<(u64, Incoming)>) -> Rehearsed {
+    changing(text, ticks, incoming, Vec::new())
+}
+
+fn changing(
+    text: &str,
+    ticks: usize,
+    incoming: Vec<(u64, Incoming)>,
+    versions: Vec<(u64, New)>,
+) -> Rehearsed {
+    let mut host = Rehearsed {
+        incoming,
+        ends: 2 * ticks as u64,
+        versions,
+        ..Rehearsed::default()
+    };
+    match play(&program(text), None, &mut host) {
+        Outcome::Values { .. } => host,
+        other => panic!("{text}\n{other:?}"),
+    }
+}
+
+/// The ticks of a rehearsal of what a performance has recorded.
+fn rehearsed(text: &str, host: &Rehearsed) -> Vec<Tick> {
+    let recording = format!("{text}\n{}", host.taken);
+    let ticks = Recording::of_block(&recording, host.ticks.len());
+    match run(&program(&recording), &ticks) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{recording}\n{other:?}"),
+    }
+}
+
+/// To the bit, which `==` of two Floats does not say.
+fn same(one: &[Tick], other: &[Tick]) -> bool {
+    format!("{one:?}") == format!("{other:?}")
+}
+
+fn message(address: &str, arguments: &[Argument]) -> Incoming {
+    let message = Message {
+        address: address.to_string(),
+        arguments: arguments.to_vec(),
+    };
+    Incoming::Message("s".to_string(), message)
+}
+
+fn floats(of: &[f32]) -> Vec<Argument> {
+    of.iter().map(|&x| Argument::Single(x)).collect()
+}
+
+fn text(of: &str) -> Argument {
+    Argument::Text(of.to_string())
+}
+
+/// A program with an entry of each type that a message fills (DEVICE-08) and that the engine has.
+const TYPES: &str = r#"(defrecord Ort (wo Vec3) (nummer Int))
+(defrecord Spur (name String) (punkte (List Vec2)))
+(defenum Befehl (Los) (Tempo (v Float)) (Zu (ort Ort) (hell Color)) (Alle (von (List Int))))
+(OscIn s :port 9000 :out [
+  (zahl Float :init 0.0) (ganz Int :init 0) (wahr Bool :init false) (wort String :init "")
+  (v2 Vec2 :init (vec2 0.0 0.0)) (v3 Vec3 :init (vec3 0.0 0.0 0.0))
+  (i2 IVec2 :init (ivec2 0 0)) (i3 IVec3 :init (ivec3 0 0 0)) (farbe Color :init (rgb 0.0 0.0 0.0))
+  (ort Ort :init (Ort :wo (vec3 0.0 0.0 0.0) :nummer 0)) (spur Spur :init (Spur :name "" :punkte (list Vec2)))
+  (liste (List Float) :init (list Float)) (orte (Events (List Ort)))
+  (knopf (Events Unit)) (befehl (Events Befehl)) (schlag (Events Float))])
+(send (port s zahl) -> zahl) (send (port s ganz) -> ganz) (send (port s wahr) -> wahr)
+(send (port s wort) -> wort) (send (port s v2) -> v2) (send (port s v3) -> v3)
+(send (port s i2) -> i2) (send (port s i3) -> i3) (send (port s farbe) -> farbe)
+(send (port s ort) -> ort) (send (port s spur) -> spur) (send (port s liste) -> liste)
+(send (count (port s orte)) -> orte) (send (count (port s knopf)) -> knopf)
+(send (count (port s befehl)) -> befehl) (send (count (port s schlag)) -> schlag)
+(send (ready? s) -> bereit)"#;
+
+/// The addresses of its entries, and of the cases of one.
+const ADDRESSES: [&str; 19] = [
+    "/zahl",
+    "/ganz",
+    "/wahr",
+    "/wort",
+    "/v2",
+    "/v3",
+    "/i2",
+    "/i3",
+    "/farbe",
+    "/ort",
+    "/spur",
+    "/liste",
+    "/orte",
+    "/knopf",
+    "/befehl/Los",
+    "/befehl/Tempo",
+    "/befehl/Zu",
+    "/befehl/Alle",
+    "/schlag",
+];
+
+/// What a sender may send, whatever the entry is: each fits some of them.
+fn arguments() -> Vec<Vec<Argument>> {
+    use Argument::{Double, Other, Single, Truth, Whole};
+    let ort = [Single(0.1), Double(0.1), Whole(-3), Whole(7)];
+    let mut zu = ort.to_vec();
+    zu.extend(floats(&[0.5, 0.25, -0.0, 0.5]));
+    vec![
+        vec![],
+        vec![Whole(0)],
+        vec![Whole(1)],
+        vec![Whole(i64::from(i32::MIN))],
+        vec![Whole(1 << 40)],
+        vec![Single(1.0)],
+        vec![Single(-0.0)],
+        vec![Single(f32::MIN_POSITIVE / 8.0)],
+        vec![Single(f32::MAX)],
+        vec![Single(f32::NAN)],
+        vec![Double(1e39)],
+        vec![Truth(true)],
+        vec![Truth(false)],
+        vec![Other],
+        vec![text("")],
+        vec![text("zwei \"Worte\"\\\n\t")],
+        vec![text("Hänsel"), Whole(1), Whole(2)],
+        vec![text("Ha\u{308}nsel")],
+        vec![Whole(1), Whole(2)],
+        vec![Whole(1), Whole(2), Whole(3)],
+        floats(&[0.1, -0.0]),
+        floats(&[0.1, 1e-30, 2.0]),
+        floats(&[0.5, -0.0, 2.0, 1.0]),
+        floats(&[0.5, -0.0, 0.1, 0.0]),
+        floats(&[0.5, -0.0, 0.1, -0.0]),
+        floats(&[0.0, 0.3, 0.1, -0.7]),
+        ort.to_vec(),
+        [ort, [Whole(1), Whole(2), Whole(3), Whole(4)]].concat(),
+        zu,
+        vec![Single(1.0), Other],
+    ]
+}
+
+#[test]
+fn what_a_message_becomes_is_what_its_recording_says() {
+    let mut delivered = [0; ADDRESSES.len()];
+    for arguments in arguments() {
+        let all = ADDRESSES.iter().zip(1..);
+        let all = all.map(|(address, k)| (k, message(address, &arguments)));
+        let host = played(TYPES, 12, all.collect());
+        assert!(same(&host.ticks, &rehearsed(TYPES, &host)), "{arguments:?}");
+        assert_eq!(host.refused, [], "{arguments:?}");
+        for (address, count) in ADDRESSES.iter().zip(&mut delivered) {
+            let entry = address[1..].split('/').next().unwrap();
+            let is_its = |line: &&str| line.contains(&format!(" s {entry}"));
+            *count += host.taken.lines().filter(is_its).count();
+        }
+    }
+    assert!(delivered.iter().all(|&count| count > 0), "{delivered:?}");
+}
+
+/// DEVICE-12, DEVICE-15, DEVICE-16: a message that fits nothing changes nothing, and is no sign of life. That of a
+/// button that is let go nobody has to hear of.
+#[test]
+fn what_no_entry_takes_changes_nothing() {
+    let silent = played(TYPES, 4, Vec::new());
+    let nothing = [
+        ("/fremd", vec![Argument::Whole(1)]),
+        ("/zahl/x", floats(&[1.0])),
+        ("/zahlen", floats(&[1.0])),
+        ("/zahl", vec![text("1.0")]),
+        ("/zahl", floats(&[1.0, 2.0])),
+        ("/v3", floats(&[1.0, 2.0])),
+        ("/befehl", vec![]),
+        ("/befehl/Fremd", vec![]),
+        ("/orte", vec![Argument::Whole(1)]),
+    ];
+    for (address, arguments) in nothing {
+        let host = played(TYPES, 4, vec![(1, message(address, &arguments))]);
+        assert!(same(&host.ticks, &silent.ticks), "{address}");
+        assert_eq!(host.missed, [address]);
+    }
+    let is_let_go = [
+        Argument::Whole(0),
+        Argument::Single(0.0),
+        Argument::Single(-0.0),
+        Argument::Double(0.0),
+        Argument::Truth(false),
+    ];
+    for argument in is_let_go {
+        for address in ["/knopf", "/befehl/Los"] {
+            let of = [argument.clone()];
+            let host = played(TYPES, 4, vec![(1, message(address, &of))]);
+            assert!(same(&host.ticks, &silent.ticks), "{address} {argument:?}");
+            assert!(host.missed.is_empty() && host.taken.is_empty());
+        }
+    }
+    // Something else makes one: another device, too.
+    let host = played(TYPES, 4, vec![(1, message("/knopf", &[]))]);
+    assert!(!same(&host.ticks, &silent.ticks));
+    let host = played(
+        "(OscIn s :port 1 :out [])\n1",
+        2,
+        vec![(1, message("/x", &[]))],
+    );
+    assert_eq!(host.missed, ["/x"]);
+}
+
+/// DEVICE-02, DEVICE-03: whether an entry has its address from its name or from `:at`, and whoever else has it.
+#[test]
+fn an_entry_takes_the_messages_with_its_address() {
+    let of = |out: &str| {
+        format!("(OscIn s :port 9000 :out [{out}])\n[(port s a) (float (count (port s b)))]")
+    };
+    let come = |address: &str| vec![(1, message(address, &floats(&[0.5])))];
+    let own = played(&of("(a Float :init 0.0) (b (Events Float))"), 3, come("/a"));
+    let at = r#"(a Float :init 0.0 :at "/tor/x\"") (b (Events Float))"#;
+    let at = played(&of(at), 3, come("/tor/x\""));
+    assert!(same(&own.ticks, &at.ticks));
+    let both = r#"(a Float :init 0.0) (b (Events Float) :at "/a")"#;
+    let both = played(&of(both), 3, come("/a"));
+    assert_eq!(both.taken.lines().count(), 2);
+    let twice = [
+        message("/a", &floats(&[0.5])),
+        message("/b", &floats(&[0.5])),
+    ];
+    let twice = twice.into_iter().map(|of| (1, of)).collect();
+    let twice = played(&of("(a Float :init 0.0) (b (Events Float))"), 3, twice);
+    assert!(same(&both.ticks, &twice.ticks));
+}
+
+/// DEVICE-11, RASTER-53: the four numbers of a colour are its channels as they are held, to the bit.
+#[test]
+fn a_colour_has_the_channels_that_come() {
+    let of = "(OscIn s :port 9000 :out [(c Color :init (rgb 0.0 0.0 0.0)) \
+              (r Float :init 0.0) (g Float :init 0.0) (b Float :init 0.0) (a Float :init 1.0)])\n";
+    let colour = format!("{of}(let [c (port s c)] [c.r c.g c.b c.a])");
+    let numbers = format!("{of}[(port s r) (port s g) (port s b) (port s a)]");
+    for channels in [
+        [0.1, 1.5, -0.25, 1.0],
+        [0.1, 0.0, -0.0, 0.25],
+        [0.1, 0.0, -0.0, 0.0],
+        [0.1, 0.0, -0.0, -0.0],
+        [0.1, 0.0, -0.0, -2.0],
+        [1e-30, 1e30, 0.1, 1e30],
+    ] {
+        let one = played(&colour, 3, vec![(1, message("/c", &floats(&channels)))]);
+        let each = ["/r", "/g", "/b", "/a"].into_iter().zip(channels);
+        let each = each.map(|(address, x)| (1, message(address, &floats(&[x]))));
+        let each = played(&numbers, 3, each.collect());
+        assert!(same(&one.ticks, &each.ticks), "{channels:?}");
+    }
+}
+
+/// DEVICE-61: a text is the same however its sender composes the characters.
+#[test]
+fn a_text_comes_in_one_form() {
+    let of = |word: &str| played(TYPES, 3, vec![(1, message("/wort", &[text(word)]))]);
+    assert!(same(&of("Ha\u{308}nsel").ticks, &of("H\u{e4}nsel").ticks));
+}
+
+/// A line writes some values with names of the library: where the program means something else by one of them, the
+/// value is not taken, and any other is.
+#[test]
+fn a_name_that_the_program_defines_writes_no_value() {
+    let own = "(defop vec2 [(x Float) (y Float)] -> Float x)\n\
+               (OscIn s :port 9000 :out [(a Vec3 :init (vec3 0.0 0.0 0.0)) (b (Events Vec2))])\n\
+               (send (count (port s b)) -> b)\n(port s a)";
+    let come = [
+        (1, message("/a", &floats(&[1.0, 2.0, 3.0]))),
+        (1, message("/b", &floats(&[1.0, 2.0]))),
+    ];
+    let host = played(&own, 2, come.to_vec());
+    assert_eq!(host.taken.lines().count(), 1);
+    assert_eq!(host.refused.len(), 1);
+    assert!(same(&host.ticks, &rehearsed(&own, &host)));
+}
+
+/// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it
+/// while it is gone the program does not hear.
+#[test]
+fn a_device_that_goes_is_gone_in_the_recording() {
+    let of = "(OscIn s :port 9000 :timeout 0.03 :out [(level Float :init 0.25) (a (Events Float))])\n\
+              (send (port s level) -> level) (send (count (port s a)) -> a) (send (ok? s) -> da)\n\
+              (send (seconds (age s)) -> alter)";
+    let (gone, back) = (|| Incoming::Gone("s".into()), || Incoming::Back("s".into()));
+    let level = |x: f32| message("/level", &floats(&[x]));
+    let incoming = vec![
+        (0, gone()),
+        (1, level(0.5)),
+        (3, back()),
+        (4, level(0.75)),
+        (4, message("/a", &floats(&[1.0]))),
+        (7, gone()),
+        (9, back()),
+    ];
+    let host = played(of, 9, incoming);
+    assert_eq!(host.refused.len(), 1);
+    assert!(same(&host.ticks, &rehearsed(of, &host)));
+    let values = |k: usize| format!("{:?}", host.ticks[k].effects);
+    // It has let go of the level, and is there.
+    assert_ne!(values(2), values(1));
+}
+
+/// DEVICE-40, DEVICE-54: over a swap the host has the same device where only its entries or its `:timeout` change,
+/// and one that it opens again keeps what it gave, too.
+#[test]
+fn a_device_goes_on_in_another_version() {
+    let of = |port: u16, more: &str| {
+        format!("(OscIn s :port {port} {more}:out [(a Float :init 0.0)])\n(port s a)")
+    };
+    let first = of(9000, "");
+    let versions = [of(9000, ":timeout 1.0 "), of(9001, "")];
+    let versions = versions.into_iter().zip([2, 4]);
+    let versions = versions.map(|(text, after)| {
+        (
+            after,
+            New {
+                text,
+                confirm: false,
+            },
+        )
+    });
+    let come = vec![
+        (1, message("/a", &floats(&[0.5]))),
+        (9, message("/a", &floats(&[0.75]))),
+    ];
+    let without = played(&first, 7, come.clone());
+    let host = changing(&first, 7, come, versions.collect());
+    assert!(same(&host.ticks, &without.ticks));
+    let [before, same, other] = host.opened.as_slice() else {
+        panic!("{:?}", host.opened);
+    };
+    assert_eq!(before, same);
+    assert_ne!(same, other);
+}
+
+/// DEVICE-63, DEVICE-87, DEVICE-88: a lamp stands at the last number that was given to it, before that at 0.
+#[test]
+fn a_lamp_stands_at_what_was_given_to_it() {
+    let of = "(DmxOut licht :universe 1 :in [(a Int :at 3) (b Int :at 512)])\n\
+              (let [n (+ (prev n 0) 1)]\n\
+                (output licht.a (* 40 n))\n\
+                (if (= n 3) (output licht.b n) (nothing)))";
+    let host = played(of, 9, Vec::new());
+    let mut stand = [0; 512];
+    let mut has_been_dark = false;
+    for (k, lights) in host.lights.iter().enumerate() {
+        for effect in &host.ticks[k / 2].effects {
+            let Value::Int(given) = effect.value else {
+                panic!("{effect:?}");
+            };
+            let channel = if effect.target == "licht.a" { 3 } else { 512 };
+            stand[channel - 1] = given.clamp(0, 255) as u8;
+        }
+        assert_eq!(lights, &[("licht".to_string(), stand)], "{k}");
+        has_been_dark |= stand[511] == 0;
+    }
+    assert!(has_been_dark && stand[511] != 0);
+}
+
+/// DEVICE-60: what a program computes does not depend on whether its lamps are there.
+#[test]
+fn light_that_is_gone_changes_nothing() {
+    let of = "(DmxOut licht :universe 1 :in [(a Float :at 1)])\n\
+              (let [n (+ (prev n 0.0) 0.125)] (output licht.a n) (send n -> n))";
+    let there = played(of, 4, Vec::new());
+    let gone = played(of, 4, vec![(3, Incoming::Gone("licht".to_string()))]);
+    assert!(same(&there.ticks, &gone.ticks));
+    assert_eq!(there.lights, gone.lights);
+}
+
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
+
+/// DEVICE-62, DEVICE-63: the picture of a program is what its output shows, which stays; without one the value.
+#[test]
+fn the_picture_is_what_the_output_shows() {
+    let pictures = |text: &str| {
+        let mut pictures = Vec::new();
+        let rehearsal = Rehearsal {
+            ticks: 4,
+            size: Size::Of(3, 2),
+            limit: None,
+        };
+        let mut keep = |_: usize, picture| {
+            pictures.push(picture);
+            Ok(None)
+        };
+        let project = project(text);
+        rehearse(&project, rehearsal, None, in_short, Some(&mut keep)).unwrap();
+        pictures
+    };
+    let n = "(let [n (+ (prev n 0.0) 0.125) bild (generate (rel 1.0) (fn [p] (+ p.uv.x n)))]";
+    let value = pictures(&format!("{n} bild)"));
+    assert_eq!(value.len(), 4);
+    assert_ne!(value[0], value[1]);
+    assert_eq!(pictures(&format!("{n} (output main bild))")), value);
+    let shown = format!("{n} (output main bild) (generate (rel 1.0) (fn [p] 0.0)))");
+    assert_eq!(pictures(&shown), value);
+    let once = pictures(&format!("{n} (if (< n 0.2) (output main bild) (nothing)))"));
+    assert_eq!(once, vec![value[0].clone(); 4]);
+    // What is sent is no picture.
+    assert_eq!(pictures(&format!("{n} (send bild -> main2) 1)")), []);
+}
+
+/// Performs a program on the network for so many ticks, and gives what was told.
+fn performed(
+    text: &str,
+    ticks: usize,
+    changes: Vec<Changed>,
+    mut hears: impl FnMut(&Told),
+) -> Vec<Told> {
+    let (_send, lines) = channel();
+    let (change, changing) = channel();
+    changes.into_iter().for_each(|of| change.send(of).unwrap());
+    let performance = Performance {
+        size: Size::Unknown,
+        ticks: Some(ticks),
+        lines: &lines,
+        changes: Some(&changing),
+    };
+    let mut told = Vec::new();
+    let mut hear = |of: Told| {
+        hears(&of);
+        told.push(of);
+        Ok(())
+    };
+    let project = project(text);
+    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    told
+}
+
+/// A port on which nothing listens.
+fn free_port() -> u16 {
+    let socket = UdpSocket::bind("0.0.0.0:0").unwrap();
+    socket.local_addr().unwrap().port()
+}
+
+fn states(told: &[Told]) -> Vec<&State> {
+    let states = told.iter().filter_map(|of| match of {
+        Told::Device { state, .. } => Some(state),
+        _ => None,
+    });
+    states.collect()
+}
+
+/// The lines that were heard of the devices.
+fn heard(told: &[Told]) -> Vec<&str> {
+    let heard = told.iter().filter_map(|of| match of {
+        Told::Heard { line, .. } => Some(line.as_str()),
+        _ => None,
+    });
+    heard.collect()
+}
+
+#[test]
+fn a_message_comes_in_over_the_network() {
+    let port = free_port();
+    let of = format!("(OscIn s :port {port} :out [(a Float :init 0.0)])\n(port s a)");
+    let sender = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let send = |of: &Told| {
+        if let Told::Tick { number: 3, .. } = of {
+            // The same address twice is told once, and what is no message at all is not.
+            for packet in [
+                &b"/a\0\0,f\0\0?\0\0\0"[..],
+                b"/b\0\0,\0\0\0",
+                b"/b\0\0,\0\0\0",
+                b"?",
+            ] {
+                sender.send_to(packet, ("127.0.0.1", port)).unwrap();
+            }
+        }
+    };
+    let told = performed(&of, 20, Vec::new(), send);
+    assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
+    assert_eq!(heard(&told).len(), 1, "{told:?}");
+    let missed = told.iter().filter(|of| matches!(of, Told::Missed { .. }));
+    assert_eq!(missed.count(), 1);
+}
+
+/// DEVICE-52: a port that another program has is one that is gone, until it can be had.
+#[test]
+fn a_port_that_is_taken_comes_back() {
+    let taken = UdpSocket::bind("0.0.0.0:0").unwrap();
+    let port = taken.local_addr().unwrap().port();
+    let mut taken = Some(taken);
+    let of = format!("(OscIn s :port {port} :out [(a Float :init 0.0)])\n(ok? s)");
+    let told = performed(&of, 80, Vec::new(), |of| {
+        if let Told::Tick { number: 5, .. } = of {
+            taken = None;
+        }
+    });
+    assert!(
+        matches!(states(&told)[..], [State::Gone(_), State::Open(_)]),
+        "{told:?}"
+    );
+    assert_eq!(heard(&told), ["s :gone", "s :back"]);
+}
+
+/// A device that the engine cannot open, and one whose declaration does not say how (DEVICE-58): the program goes on.
+#[test]
+fn a_program_goes_on_without_its_devices() {
+    for of in [
+        "(OscIn s :port 70000 :out [])\n1",
+        "(DmxOut s :universe 0 :in [])\n1",
+        "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
+        "(DmxOut s :universe 1 :address 7 :in [])\n1",
+    ] {
+        let told = performed(of, 3, Vec::new(), |_| {});
+        assert!(
+            matches!(states(&told)[..], [State::Gone(_)]),
+            "{of} {told:?}"
+        );
+        assert_eq!(heard(&told), ["s :gone"], "{of}");
+    }
+    let told = performed("(OscIn s :out [])\n1", 3, Vec::new(), |_| {});
+    assert!(states(&told).is_empty() && heard(&told).is_empty());
+}
+
+/// DEVICE-54: a swap closes what the new version does not have, opens what it brings, and leaves alone what stays.
+#[test]
+fn a_swap_opens_and_closes_devices() {
+    let [a, b, c] = [free_port(), free_port(), free_port()];
+    let device = |name: &str, port: u16| format!("(OscIn {name} :port {port} :out [])\n");
+    let [before, after] = [
+        device("a", a) + &device("b", b) + "1",
+        device("b", b) + &device("c", c) + "1",
+    ];
+    let version = Changed::Version {
+        project: Ok(project(&after)),
+        confirm: false,
+    };
+    let told = performed(&before, 8, vec![version], |_| {});
+    let of_devices = told.iter().filter_map(|of| match of {
+        Told::Device { name, state } => Some((name.as_str(), matches!(state, State::Open(_)))),
+        _ => None,
+    });
+    let expected = [("a", true), ("b", true), ("a", false), ("c", true)];
+    assert_eq!(of_devices.collect::<Vec<_>>(), expected, "{told:?}");
+}
+
+/// The channels go out as they stand, again and again, and the last packets say that no more come.
+#[test]
+fn light_goes_out_over_the_network() {
+    let receiver = UdpSocket::bind(("127.0.0.1", 5568)).unwrap();
+    receiver
+        .set_read_timeout(Some(Duration::from_millis(100)))
+        .unwrap();
+    let of = "(DmxOut s :universe 9 :address \"127.0.0.1\" :in [(a Int :at 2)])\n\
+              (let [n (+ (prev n 0) 1)] (output s.a (if (< n 20) 100 200)))";
+    let begun = Instant::now();
+    let told = performed(of, 40, Vec::new(), |_| {});
+    assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
+    let mut packets = Vec::new();
+    let mut packet = [0; 1000];
+    while let Ok(length) = receiver.recv(&mut packet) {
+        assert_eq!(length, 638);
+        packets.push((
+            packet[112],
+            packet[125],
+            packet[126],
+            packet[127],
+            packet[128],
+        ));
+    }
+    let levels: Vec<_> = packets.iter().map(|of| (of.1, of.2, of.3, of.4)).collect();
+    let changes: Vec<_> = levels.chunk_by(|a, b| a == b).map(|run| run[0]).collect();
+    assert_eq!(changes, [(0, 0, 100, 0), (0, 0, 200, 0)], "{packets:?}");
+    let ended = packets.iter().filter(|of| of.0 == 0x40).count();
+    assert_eq!(ended, 3);
+    assert!(packets.len() as u32 <= begun.elapsed().as_millis() as u32 * 44 / 1000 + 4);
+}
