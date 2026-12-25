@@ -178,6 +178,14 @@ Oder ein Operator des Programms, der seine Funktion im GPU-Körper ruft, wie `ze
   (_ (fn [x] (if x (count ps) 0))))
 ```
 
+Ebenso, was ein Aufruf mit einem Loch vorn gibt; hier kann `z` ein solcher Operator sein:
+
+```fuga clean value=_ unfinished=1
+(let [z  (_ true)
+      ps (pool Int :capacity 2)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
 Oder ein Name, der einen Typ oder einen Fall ohne Klammern nimmt, wie `list`, `is` und `became?`:
 
 ```fuga clean value=_ unfinished=2
