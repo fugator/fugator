@@ -127,6 +127,64 @@ An einem Loch hinter dem Partner bleibt der Ablauf stehen ([[STEP-58]]) und komm
                        (repeat :times _ (stay x :for 0.0333)))))
 ```
 
+Fehlt dem Ablauf ein Wert, nach dem eine Form fragt, steht er davor ([[STEP-30]]). Auch von dort zählt jeder Weg, der noch vor ihm liegt. Hier käme hinter `x` nur ein Schritt, der endet, und der Ablauf beginnt von vorn:
+
+```fuga finding=W-HINWEIS-30@2,W-HINWEIS-27@5,W-HINWEIS-30@5 value=_,_,2,2
+(let [n (+ (prev n 0) 1)]
+  (sequence (let [x (first! (if (< n 3) [] [5]))] (stay x))))
+;; === swap 2 confirm
+(let [n (+ (prev n 0) 1)]
+  (sequence (stay 2) (let [x (first! (if (< n 3) [] [5]))] (stay x :for 0.0333))))
+```
+
+Kommt hinter `x` noch eine Bindung, die nicht endet, geht er von dort weiter:
+
+```fuga finding=W-HINWEIS-30@2,W-HINWEIS-27@5,W-HINWEIS-30@5 value=_,_,9,9
+(let [n (+ (prev n 0) 1)]
+  (sequence (let [x (first! (if (< n 3) [] [5]))] (stay x))))
+;; === swap 2 confirm
+(let [n (+ (prev n 0) 1)]
+  (sequence (stay 2) (let [x (first! (if (< n 3) [] [5])) y (stay 9)] (stay x :for 0.0333))))
+```
+
+Steht sie vor `x`, liegt sie schon hinter ihm, und er beginnt wieder von vorn:
+
+```fuga finding=W-HINWEIS-30@2,W-HINWEIS-30@5 value=9,_,9,9
+(let [n (+ (prev n 0) 1)]
+  (sequence (let [y (stay 9 :for 0.0) x (first! (if (< n 3) [] [5]))] (stay x))))
+;; === swap 2 confirm
+(let [n (+ (prev n 0) 1)]
+  (sequence (let [y (stay 9) x (first! (if (< n 3) [] [5]))] (stay x :for 0.0333))))
+```
+
+An einer Bedingung ebenso; ein Zweig, der endet, genügt:
+
+```fuga finding=W-HINWEIS-30@2,W-HINWEIS-27@5,W-HINWEIS-30@5 value=_,_,3,3
+(let [n (+ (prev n 0) 1)]
+  (sequence (if (first! (if (< n 3) [] [true])) (stay 1) (stay 2))))
+;; === swap 2 confirm
+(let [n (+ (prev n 0) 1)]
+  (sequence (stay 3) (if (first! (if (< n 3) [] [true])) (stay 1) (stay 2 :for 0.0333))))
+```
+
+Endet nach dem Swap schon der Schritt nicht mehr, in dem er steht, kommt er auch an kein Ende:
+
+```fuga clean value=1,7,7,7
+(let [n (+ (prev n 0) 1)]
+  (sequence (stay 1 :for 0.0) (let [x (stay 7 :until (if (< n 4) (None) (Some 8)))] (stay 6))))
+;; === swap 2 confirm
+(let [n (+ (prev n 0) 1)]
+  (sequence (stay 1 :for 0.0) (let [x (stay 7)] (stay 6 :for 0.0333))))
+```
+
+Scheitert der Ausdruck in jedem Tick, wartet der Ablauf auch nach dem Swap davor:
+
+```fuga finding=W-HINWEIS-30@1,W-HINWEIS-30@3 value=1,1,_,_
+(sequence (stay 1 :for 0.0333) (let [x (raise "x")] (stay x)))
+;; === swap 3 confirm
+(sequence (stay 1 :for 0.0333) (let [x (raise "x")] (stay x)))
+```
+
 ## Modell
 
 Ein `together` steht in einem Ablauf mit Werten nie ([[STEP-17]], [[STEP-26]]). `kept_by_sequences` ([[STEP-43]]) fragt es für den Partner jedes Schritts, in dem der Ablauf steht.
@@ -142,7 +200,8 @@ def may_end(way, running, facts):
     if step.path in running:
         return True
     asked, on = ways(step, facts)
-    if any(lies_in(r, a.path) for r in running for a in asked):
-        return may_end(tuple(a for a in asked if may_wait(a, facts)), running, facts) and not all(stays(way) for way in on)
+    here = [k for k, a in enumerate(asked) if a.path in running]    # also before what lacks its value (STEP-30)
+    if here:
+        return not stays(asked[here[0]:]) and not all(stays(way) for way in on)
     return (role(step, facts) != 'repeat' or bool(asked)) and any(may_end(way, running, facts) for way in on if any(lies_in(r, s.path) for r in running for s in way))
 ```
