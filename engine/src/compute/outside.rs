@@ -370,7 +370,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.row(of)
     }
 
-    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
+    /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
         let shape = Rc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });

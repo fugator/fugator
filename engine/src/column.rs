@@ -29,6 +29,7 @@ use crate::half::in_format;
 use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
+use crate::port::Position;
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
 use crate::{Events, Texels, Value, Voice, carried};
 
@@ -333,6 +334,16 @@ impl Lists {
             spans: one_after_the_other(lengths),
             of: Rc::new(of),
         }
+    }
+
+    /// The same as events that stand at these places among the messages: in each lane the values of its list.
+    pub(crate) fn as_events(&self, at: Vec<Vec<Position>>) -> Data {
+        let of_a_lane = |(&(begin, length), mut at): (&(usize, usize), Vec<Position>)| {
+            at.truncate(length);
+            let values = (begin..begin + length).map(|k| self.of.value(k)).collect();
+            Events { values, at }
+        };
+        Data::Events(self.spans.iter().zip(at).map(of_a_lane).collect())
     }
 
     /// The lists in the lanes these entries name, one after the other.

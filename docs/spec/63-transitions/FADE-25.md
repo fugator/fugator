@@ -11,7 +11,7 @@ implementation: "`in_branch` in [[63-transitions]] wie `eval_reset_when` in [[RE
 
 > „`:inactive :reset`“ steht für „`(reset-when (entered?) k)`“.
 
-Die Zeile von kern 1.2 ([[ADR-0070]], Z1.12); dieselbe Zeile nennt `:on-enter :reset`, und wo das steht, sagt kein Text. Jeder Zweig `k` steht dann für `(reset-when (entered?) k)`, mit `(entered?)` im Kontext des Zweigs ([[FADE-27]]). Ausgeschrieben mit einem `if` gibt es dieselben Werte wie das `xfade` unter [[FADE-24]]:
+Die Zeile von kern 1.2 ([[ADR-0070]], Z1.12); dieselbe Zeile nennt `:on-enter :reset`, das es nicht gibt ([[RESET-06]]). Jeder Zweig `k` steht dann für `(reset-when (entered?) k)`, mit `(entered?)` im Kontext des Zweigs ([[FADE-27]]). Ausgeschrieben mit einem `if` gibt es dieselben Werte wie das `xfade` unter [[FADE-24]]:
 
 ```fuga clean value=1.0,2.0,0.0,0.0,1.0,2.0
 (defop zaehler [] -> Float (let [z (+ (prev z 0.0) 1.0)] z))

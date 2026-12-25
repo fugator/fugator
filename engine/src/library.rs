@@ -687,14 +687,27 @@ impl Generic {
         )
     }
 
-    /// Whether it takes no events in the place of a list, nor anywhere else, as each name of `85-data`.
-    pub(crate) fn takes_no_events(self) -> bool {
-        self.is_of_pairs()
+    /// Whether no rule says what it does with events as this argument, as each name of `85-data` where it takes no list
+    /// (COLL-74).
+    pub(crate) fn takes_no_events(self, place: usize) -> bool {
+        let is_of_data = self.is_of_pairs()
             || self.makes_a_collection()
             || matches!(
                 self,
                 Generic::At(_) | Generic::AtOrFail | Generic::Contains | Generic::IsNone
-            )
+            );
+        let begins_with_a_list = !matches!(
+            self,
+            Generic::Pair
+                | Generic::Get
+                | Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::IsNone
+        );
+        is_of_data && !(begins_with_a_list && place == 0)
     }
 
     /// Whether it makes a collection to the rules of a GPU body, as `drop` does and `take` does not (GPU-29, TEXT-05).

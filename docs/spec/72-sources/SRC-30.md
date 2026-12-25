@@ -11,7 +11,7 @@ implementation: "keiner: Was `Pen` liefert, schreibt im Modell das Drehbuch eine
 
 > Was die Maus zeichnet, liefert ein Gerät der Art `Pen` wie einen Strich des Stifts, mit immer gleichem Druck.
 
-Johannes' Antwort vom 24.12.2026 ([[ADR-0156]]). Die Stücke kommen wie die des Stifts ([[SRC-05]]) und zu ihrer Zeit ([[SRC-06]]); der `pressure` ist in jedem `PenSample` derselbe. Welcher Wert das ist, fragt [[NR-221]], und welches `Pen` den Strich bekommt, wenn eines ein `:device` nennt oder das Programm zwei hat, [[NR-222]].
+Johannes' Antwort vom 24.12.2026 ([[ADR-0156]]). Die Stücke kommen wie die des Stifts ([[SRC-05]]) und zu ihrer Zeit ([[SRC-06]]); der `pressure` ist in jedem `PenSample` derselbe. Welcher Wert das ist, sagt [[SRC-31]], und welches `Pen` den Strich bekommt, [[SRC-32]].
 
 Ein Malprogramm nennt nur den Stift und zeichnet auch mit der Maus. Solange niemand zeichnet, kommt nichts an:
 

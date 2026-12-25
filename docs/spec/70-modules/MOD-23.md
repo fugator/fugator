@@ -37,6 +37,56 @@ Kein `use` nennt `:as fx`:
 (defop glow [(x Float)] -> Float (* (helfer x) 0.5))
 ```
 
+Ebenso in den Grenzen eines Controls:
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use teile)
+(Control h :default 0.5 :range [(teile/null) 1.0])
+;; ---
+(module teile)
+(defop null [] -> Float 0.0)
+```
+
+Dabei bleibt es, wenn ein Modul eine Island `y` trägt oder das eigene einen `defop` `f`, auch wo eine Bindung ihn verdeckt: Der Name mit Vorsatz meint nichts davon.
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use b)
+(l/y 1)
+;; ---
+(module b)
+(defisland y :tick 60 :out [(o Int :init 0)] (send 1 -> o))
+```
+
+```fuga finding=E-NAME-07@2
+(defop f [(x Int)] -> Int x)
+(let [f (fn [x] 2)] (x/f true))
+```
+
+Was an einem solchen Namen hängt, ist wie ein Loch ([[FIND-12]]): Ob eine Instanz zu ihrem Interface passt, ob es sie schon gibt und ob ein Typ eine hat, zeigt erst die Reparatur.
+
+```fuga finding=E-NAME-07@3,E-NAME-07@4,E-NAME-07@5
+(module haupt)
+(use formen :as f)
+(instance f/Flaeche Int (inhalt [x] true))
+(instance f/Flaeche Int (inhalt [x] 2.0))
+(f/inhalt 1)
+;; ---
+(module formen :private [Flaeche])
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+```
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use formen :as f)
+(defop doppelt [(x t)] -> Int :where [(f/Flaeche t)] 1)
+(doppelt 1)
+;; ---
+(module formen :private [Flaeche])
+(definterface Flaeche [t] (inhalt [(x t)] -> Float))
+```
+
 `helfer` ist privat in `fx` ([[MOD-26]]):
 
 ```fuga finding=E-NAME-07@3

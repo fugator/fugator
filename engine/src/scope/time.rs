@@ -48,13 +48,13 @@ impl<'a> Walk<'_, 'a> {
     /// names mean, which goes well only where they have none.
     pub(super) fn format_time_form(&mut self, node: usize, children: &[usize], context: Context) {
         let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
-            return self.nobody_knows(node, SIGNATURES);
+            return self.nobody_knows_its_type(node, SIGNATURES);
         };
         let mut lang = None;
         for (word, value) in options {
             match self.leaf(word) {
                 Some(":lang") => lang = Some(value),
-                _ => return self.nobody_knows(node, SIGNATURES),
+                _ => return self.nobody_knows_its_type(node, SIGNATURES),
             }
         }
         let string = |of: usize| {

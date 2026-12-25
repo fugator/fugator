@@ -57,8 +57,16 @@ impl<'a> Walk<'_, 'a> {
         context: Context,
     ) -> Option<()> {
         let look = Look::of(head)?;
-        let written = self.look_parts(&children[1..]);
         let name = children.get(1).copied();
+        let is_a_path = |of: &str| leaf::kind(of) == leaf::Kind::FieldPath;
+        if matches!(look, Look::Texture | Look::Audio)
+            && name.is_some_and(|name| self.leaf(name).is_some_and(is_a_path))
+        {
+            // A track of a `Timeline` is meant (LINE-28).
+            self.is_lacking(node, part::TIMELINE);
+            return Some(());
+        }
+        let written = self.look_parts(&children[1..]);
         let source = name.and_then(|name| self.name(name));
         let devices = &self.out.outside.sources.devices;
         let device = source.and_then(|name| devices.iter().position(|of| of.name == name));
@@ -66,7 +74,7 @@ impl<'a> Walk<'_, 'a> {
         let is_bound = source.is_none_or(|name| self.has_a_binding(name));
         match look {
             Look::Texture if is_bound => {
-                self.nobody_reads(node, part::LIBRARY);
+                self.nobody_knows_its_type(node, part::LIBRARY);
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
@@ -77,7 +85,7 @@ impl<'a> Walk<'_, 'a> {
         });
         let Some((args, options)) = written else {
             if look != Look::Count {
-                self.nobody_reads(node, SIGNATURES);
+                self.nobody_knows_its_type(node, SIGNATURES);
                 return Some(());
             }
             // It takes one argument, as with a list (DEFOP-34).
@@ -123,13 +131,6 @@ impl<'a> Walk<'_, 'a> {
         }
         self.children(node, &read, context);
         Some(())
-    }
-
-    /// Such a form that is not written as FILE-76 has it. What it does with the names in it, nobody knows.
-    fn nobody_reads(&mut self, node: usize, reason: &'static str) {
-        let before = self.out.under_unknown.len();
-        self.nobody_knows(node, reason);
-        self.are_missed(before);
     }
 
     /// What stands behind the head of such a form: its arguments, then its options, no word twice.

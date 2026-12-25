@@ -11,6 +11,7 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -132,7 +133,7 @@ pub(crate) enum How {
     #[default]
     Latest,
     All,
-    /// `:interpolated`, or what no rule names: the box of the model.
+    /// `:interpolated`: the box of the model.
     Else(&'static str),
 }
 
@@ -140,6 +141,8 @@ pub(crate) enum How {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Options {
     pub(crate) how: How,
+    /// What stands behind `:read` and is none of its words (DATA-47).
+    pub(crate) no_word: Option<usize>,
     /// It says `:read`.
     pub(crate) read: bool,
     pub(crate) init: Option<usize>,
@@ -277,6 +280,25 @@ impl Outside {
     /// Whether the program writes an island of this name as one.
     pub(crate) fn is_an_island(&self, source: &str) -> bool {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
+    }
+
+    /// The type of an output of an island, or of what the show sends to an input without `:from`, as the head of the
+    /// island writes it.
+    fn entry_of(&self, output: &Output) -> Option<usize> {
+        let mut entries = self.islands.iter().enumerate().flat_map(|(k, island)| {
+            let entries = match output.owner {
+                Owner::Show => &island.inputs,
+                _ => &island.outputs,
+            };
+            entries.iter().map(move |entry| (k, island, entry))
+        });
+        let is_it = |&(k, island, entry): &(usize, &Island, &Entry)| match output.owner {
+            Owner::Show => {
+                entry.from.is_none() && to_input(&island.name, &entry.word) == output.name
+            }
+            of => of == Owner::Island(k) && entry.word == output.name,
+        };
+        entries.find(is_it).map(|(.., entry)| entry.of)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
@@ -470,14 +492,14 @@ pub(crate) struct Post {
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
-    pub(crate) pictures: Pictures,
+    pub(crate) pictures: RefCell<Pictures>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
-    pub(crate) asked: HashSet<usize>,
+    pub(crate) asked: RefCell<HashSet<usize>>,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -506,10 +528,10 @@ impl Post {
             sent: 0,
             opened: opened.collect(),
             store: Store::default(),
-            pictures: Pictures::default(),
+            pictures: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
-            asked: HashSet::new(),
+            asked: RefCell::default(),
             latest,
             behind: None,
             held: Load::default(),
@@ -662,17 +684,10 @@ impl Post {
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
-                    continue;
-                }
+                (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
-                (Owner::Island(a), Owner::Island(b)) => {
-                    let entry = |of: &Outside, island: usize| {
-                        let mut entries = of.islands[island].outputs.iter();
-                        entries.find(|entry| entry.word == from.name).map(|e| e.of)
-                    };
-                    let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
-                    if let Some([a, b]) = nodes {
+                (Owner::Island(_), Owner::Island(_)) | (Owner::Show, Owner::Show) => {
+                    if let Some((a, b)) = old.entry_of(from).zip(new.entry_of(to)) {
                         let same = from.events == to.events
                             && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
                         match same {
@@ -680,7 +695,14 @@ impl Post {
                             false => return Err(SHAPES),
                         }
                     }
-                    None
+                    match (from.owner, from.first, to.first) {
+                        (Owner::Island(_), ..) => None,
+                        // A trigger has no type, and a Control none that nobody reads and that has no `:default`.
+                        (_, None, None) => continue,
+                        _ if from.events || to.events => continue,
+                        (_, Some(a), Some(b)) => Some([a, b]),
+                        _ => return Err(SHAPES),
+                    }
                 }
                 _ => None,
             };
@@ -713,7 +735,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock;
+        self.clock = before.clock.clone();
         self.gone = before.gone.clone();
         for (to, output) in there.outputs.iter().enumerate() {
             let name = (there.name_of(output.owner).to_string(), output.name.clone());
@@ -1129,9 +1151,9 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         sent: 0,
         opened: Vec::new(),
         store: Store::default(),
-        pictures: Pictures::default(),
+        pictures: RefCell::default(),
         gone: HashMap::new(),
-        asked: HashSet::new(),
+        asked: RefCell::default(),
         latest: 0,
         behind: None,
         clock: None,

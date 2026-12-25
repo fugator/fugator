@@ -10,13 +10,13 @@ decisions:
 
 > Gibt `:fragment` einen Record, ist das Ziel ein Record aus Rastern, eines je Feld.
 
-Satz N26b, aus N19 von [[ADR-0092]] ([[ADR-0094]], P4). Ein Record mit einer Farbe und einer Nummer: zwei Raster, `farbe` wie in [[DRAW-37]], `nr` 7 in jedem Texel, dessen Mitte das Dreieck deckt ([[DRAW-44]]):
+Satz N26b, aus N19 von [[ADR-0092]] ([[ADR-0094]], P4). Ein Record mit einer Farbe und einer Nummer: zwei Raster, `farbe` wie in [[DRAW-37]], `nr` 7 in jedem Texel, dessen Mitte das Dreieck deckt ([[DRAW-44]]). Es zeigt sich Texel für Texel, wie jedes Raster aus Records ([[LAYER-01]]):
 
 ```pycon
 >>> picture('''(defrecord Lage (farbe Color) (nr Int))
 ... (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend :replace
 ...   :fragment (fn [f i] (Lage :farbe (rgb 1.0 1.0 1.0) :nr 7)))''', 2, 2)
-'(:farbe 2x2[(1.0 1.0 1.0 1.0);(0.375 0.375 0.375 0.375)|(0.375 0.375 0.375 0.375);(0.0 0.0 0.0 0.0)] :nr 2x2[7;0|0;0])'
+'2x2[(Lage :farbe (1.0 1.0 1.0 1.0) :nr 7);(Lage :farbe (0.375 0.375 0.375 0.375) :nr 0)|(Lage :farbe (0.375 0.375 0.375 0.375) :nr 0);(Lage :farbe (0.0 0.0 0.0 0.0) :nr 0)]'
 ```
 
 Seine Felder sind Rasterfelder: aus `Color`, einer Zahl, einem Vektor, `Bool` oder einem Enum ohne Payload ([[DRAW-86]]). Gibt `:fragment` keinen Record, sondern eine Zahl, ist das Ziel ein Raster aus Zahlen ([[DRAW-84]]):
@@ -27,10 +27,10 @@ Seine Felder sind Rasterfelder: aus `Color`, einer Zahl, einem Vektor, `Bool` od
 
 ## Modell
 
-Der Prüfer merkt sich zu jedem `draw` und `draw-strokes` den Typ des Werts von `:fragment` ([[DRAW-89]]); für den Lauf gibt er daraus die Felder eines neuen Ziels mit ihrer Art (`TYPED` in [[20-expressions]]): je Feld seinen Typ, bei einem Enum seinen ersten Fall ([[DRAW-24]]).
+Der Prüfer merkt sich zu jedem `draw` und `draw-strokes` den Typ des Werts von `:fragment` ([[DRAW-89]]); für den Lauf gibt er daraus die Felder eines neuen Ziels mit ihrer Art (`TYPED` in [[20-expressions]]): je Feld seinen Typ, bei einem Enum seinen ersten Fall ([[DRAW-24]]), und dazu den Namen des Records ([[LAYER-01]]).
 
 ```python
-TARGET = 'target'         # under (TARGET, the written place of a call) the run finds the fields of a new target
+TARGET = 'target'         # under (TARGET, the written place of a call) the run finds the fields of a new target and the name of the record that :fragment gives, None where it gives none
 
 
 def fields_drawn(value, t):
@@ -53,7 +53,8 @@ def kind_of_type(typ, t):
 def targets(trees):
     """For the run: the fields of a new target of each draw and draw-strokes, by the written place of the call."""
     t = typing(gather(trees))
-    return {(TARGET, node.path): {name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()}
+    return {(TARGET, node.path): ({name: kind_of_type(typ, t) for name, typ in fields_drawn(value, t).items()},
+                                  None if fields_in(seen(value, t), t) is None else seen(value, t).name)
             for node, value in drawn_values(t.facts)}
 
 

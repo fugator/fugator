@@ -294,11 +294,13 @@ fn a_definition_beside_the_top_level_says_nothing_of_its_uses() {
                 let definition = around.replace('?', &definition.replace('?', name));
                 let of = |used: &str| format!("(use fx :as x)\n{definition}\n{used}\n{module}");
                 for used in uses {
-                    // At the head of a declaration the model finds the name of the module all the same (#593).
-                    if name != "G" && definition.contains("defrecord") && used.starts_with("(?") {
-                        continue;
-                    }
-                    same(&of(&used.replace('?', name)), &of("1"));
+                    let is_declared = definition.contains("defrecord") && used.starts_with("(?");
+                    // A declaration is no expression, so the one before it is the last one (LET-12).
+                    let other = match is_declared {
+                        true => "(Nobody)",
+                        false => "1",
+                    };
+                    same(&of(&used.replace('?', name)), &of(other));
                 }
             }
         }
