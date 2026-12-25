@@ -963,6 +963,9 @@ enum Step {
     Start(usize),
     /// The start value is behind.
     Started,
+    /// The same of the start value of the places of a pool (PURE-12).
+    Init(usize),
+    InitDone,
     /// What follows is in the body of this `fn`, or behind the `:key` of this `for-each`.
     Function(usize),
     /// The body, or what stands behind `:key`, is behind.
@@ -1000,6 +1003,8 @@ struct Walk<'t, 'a> {
     unknown: HashSet<(usize, &'a str)>,
     /// The start values the walk is in, the outermost first.
     starts: Vec<usize>,
+    /// How many of them are the `:init` of a pool.
+    pools: usize,
     /// The `fn` the walk is in, the outermost first, and each `for-each` behind whose `:key` it is: no state
     /// arises in either (FN-02, COLL-58).
     fns: Vec<usize>,
@@ -1088,6 +1093,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Step::Ready(frame, pairs) => self.frames[frame].ready = pairs,
                 Step::Start(start) => self.starts.push(start),
                 Step::Started => _ = self.starts.pop(),
+                Step::Init(start) => {
+                    self.starts.push(start);
+                    self.pools += 1;
+                }
+                Step::InitDone => {
+                    self.starts.pop();
+                    self.pools -= 1;
+                }
                 Step::Function(node) => {
                     self.fns.push(node);
                     self.keys += usize::from(self.is_an_each(node));
@@ -1455,6 +1468,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             given: HashMap::new(),
             unknown: HashSet::new(),
             starts: Vec::new(),
+            pools: 0,
             fns: Vec::new(),
             keys: 0,
             sites: Vec::new(),

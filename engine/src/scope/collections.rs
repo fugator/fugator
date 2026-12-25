@@ -2,7 +2,7 @@
 //! COLL-60, DEFOP-34, PURE-12.
 
 use super::defop::Reading;
-use super::{Context, Declared, Given, Role, Scoped, Walk};
+use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
 use crate::part;
@@ -227,14 +227,34 @@ impl<'t, 'a> Walk<'t, 'a> {
             .copied()
             .chain(options.iter().map(|o| o.1))
             .collect();
-        let is_an_init = |&&(word, _): &&(usize, usize)| self.leaf(word) == Some(":init");
+        let is_an_init = |&&(word, _): &&(usize, usize)| {
+            of != Operation::Retain && self.leaf(word) == Some(":init")
+        };
         let init = options.iter().find(is_an_init).map(|&(_, value)| value);
-        self.inits.extend(init);
         self.out.roles[node] = Role::Operation { of, args, options };
         if of == Operation::Retain {
             self.site(node, context);
         }
-        self.children(node, &walked, context);
+        self.children_with(node, &walked, init, context);
+    }
+
+    /// Reads these parts of a form, of which one may be the start value of the places of a pool: no state of its own
+    /// arises there (PURE-12).
+    fn children_with(
+        &mut self,
+        node: usize,
+        parts: &[usize],
+        init: Option<usize>,
+        context: Context,
+    ) {
+        self.inits.extend(init);
+        self.steps.push(Step::Leave(node));
+        for &part in parts.iter().rev() {
+            let is_an_init = init == Some(part);
+            self.steps.extend(is_an_init.then_some(Step::InitDone));
+            self.steps.push(Step::Enter(part, context));
+            self.steps.extend(is_an_init.then_some(Step::Init(part)));
+        }
     }
 
     /// A call of a built-in form that takes other arguments (DEFOP-34): the checker looks at each alone, but
@@ -316,7 +336,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             args.len() == 1 && options.iter().all(is_known)
         });
         let words = [option(":domain"), option(":overflow")];
-        self.inits.extend(init);
         let Some(capacity) = capacity.filter(|_| fits) else {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
@@ -332,7 +351,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 gives,
                 counts: false,
             };
-            return self.children(node, &rest, context);
+            return self.children_with(node, &rest, init, context);
         };
         // What stands there and is neither the type nor a word the checker looks at alone.
         let words = words.into_iter().flatten();
@@ -363,7 +382,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_the_gpu,
             },
         };
-        self.children(node, &walked, context);
+        self.children_with(node, &walked, init, context);
     }
 }
 

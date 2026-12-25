@@ -5,8 +5,8 @@
 //! (SWAP-03), then those of each call of an operator and of each `for-each` in them (SWAP-04 to
 //! SWAP-07). In a pair each cell goes to the place its name has, and one without a name with its form
 //! ([`forms`]). The elements of a `for-each` go with their keys and keep their lanes. Of a sequence each step in
-//! which it can stand is a body of its own, and so is all that lies between these (STEP-41); where one stands that
-//! goes on, [`steps`] says.
+//! which it can stand, or before which it can (STEP-30, STEP-31), is a body of its own, and so is all that lies between
+//! these (STEP-41); where one stands that goes on, [`steps`] says.
 //!
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
@@ -20,8 +20,7 @@
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`IS_AS_A_MATCH`]: it matters whether an `is` is the `match` that it stands for to a swap as well.
 //! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
-//!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
-//!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; to it the
+//!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it tells modules apart by their numbers in the block; to it the
 //!   name of an operator is bound in its own body; and what a `|>` writes into a step stands before that (STEP-34).
 
 mod alike;
@@ -103,7 +102,7 @@ enum Whose {
     Island,
     /// The operator or the `for-each` at this node.
     Form(usize),
-    /// A step in which a sequence can stand: all of it.
+    /// A step in which a sequence can stand, or before which it can: all of it.
     Step(usize),
     /// A sequence: what lies between such steps in it.
     Sequence(usize),
@@ -342,7 +341,7 @@ impl<'v> Version<'v> {
             .clone()
             .flat_map(|&(step, _)| side.scoped.sequences.names(step));
         let held = held.map(|&(leaf, _)| leaf).collect();
-        let steps = all.filter(|(_, what)| matches!(what, What::Waits | What::Lasts(_)));
+        let steps = all.filter(|(_, what)| !matches!(what, What::Together | What::Through));
         let steps = steps.map(|&(step, _)| step).collect();
         let code = match reading.by_module {
             false => codes.of(side, &steps, |_, word| word.into()),
@@ -362,7 +361,7 @@ impl<'v> Version<'v> {
             held,
             steps,
             stateful: reaching(side.scoped, has_a_cell),
-            run: Slower::of(side.scoped),
+            run: Slower::of(side),
             origins: Origins::of(side),
             sure: OnceCell::new(),
             is_as_a_match: reading.is_as_a_match,
@@ -879,7 +878,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.same_types([node, other], pair.varied)?;
             let at = self.moved((from, node), (to, other));
             let anew = match is_an_every {
-                true => self.changed([(from, node), at], &column.active)?,
+                true => self.changed(pair, [(from, node), at], &column.active)?,
                 false => None,
             };
             let cell = match there.roles[other] {
@@ -958,23 +957,21 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// The lanes in which the body of an `every-when` runs once although its condition may not hold: those
     /// in which it holds a value, where the swap changes the body, and those in which it has not run since
     /// an earlier swap that did, if the body is pure (EVERY-16 to EVERY-20).
-    fn changed(&self, at: [Key; 2], active: &[bool]) -> Result<Option<Vec<bool>>, &'static str> {
-        if self.looks {
+    fn changed(
+        &self,
+        pair: &Pair,
+        at: [Key; 2],
+        active: &[bool],
+    ) -> Result<Option<Vec<bool>>, &'static str> {
+        let nodes = at.map(|(_, node)| node);
+        if self.looks || self.versions[NEW].acts(nodes[NEW]) {
             return Ok(None);
         }
-        let changes = |methods: bool| {
-            let nodes = at.map(|(_, node)| node);
-            let [old, new] = [OLD, NEW].map(|k| self.versions[k].runs(nodes[k], methods));
-            (old.0 != new.0, new.1)
-        };
-        let (changed, acts) = changes(false);
-        if acts {
-            return Ok(None);
-        }
-        // The model does not see the methods that the body calls.
-        if changes(true).0 != changed {
-            return Err(FAULT);
-        }
+        let around = [OLD, NEW].map(|side| {
+            let calls = self.ways[side].calls.from_outside(pair.calls[side]);
+            self.versions[side].types_within(calls.into_iter())
+        });
+        let changed = !slower::are_the_same_code(&self.versions, nodes, around)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
         let anew = active.iter().enumerate();

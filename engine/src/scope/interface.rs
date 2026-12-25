@@ -815,6 +815,16 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
+    /// The operator that computes this method for a type (IFACE-11), and for a value on the GPU that of its texel
+    /// (GPU-79); none where the program has no instance for it.
+    pub(crate) fn method_at(&self, method: usize, of: Option<&Declared>) -> Option<usize> {
+        let (interface, number) = self.defops[method].method?;
+        let instances = &self.interfaces[interface].instances;
+        let of = of?;
+        let methods = (instances.get(of)).or_else(|| instances.get(of.off_the_gpu()));
+        methods?[number]
+    }
+
     /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
     /// (IFACE-28).
     pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {

@@ -114,7 +114,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         Place {
             node,
             in_fn: !self.fns.is_empty(),
-            in_start: !self.starts.is_empty(),
+            // In the `:init` of a pool nothing may act either, as in a delegate (EFFECT-21).
+            in_start: self.starts.len() > self.pools,
         }
     }
 
@@ -166,7 +167,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.unstated(MANY_FINDINGS);
             }
         }
-        self.found_in_inits(&mut found);
         self.found_in_defops(&mut found);
         self.found_in_defaults(&mut found);
         if found.len() > MOST_FINDINGS {
@@ -223,25 +223,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 usize::from(defop.stateful || defop.reads && is_inside)
             }
             _ => self.cells_at(site.node),
-        }
-    }
-
-    /// PURE-12: an `:init` is the start value of every place, and what a `fn` in it computes has no state; but of
-    /// the `fn` that lie in one another only the outermost counts.
-    fn found_in_inits(&self, found: &mut Vec<(&'static str, usize)>) {
-        for &init in &self.inits {
-            let mut node = init;
-            while node < self.out.ends[init] {
-                if !matches!(self.out.roles[node], Role::Fn { .. }) {
-                    node += 1;
-                    continue;
-                }
-                for site in self.sites_in(node) {
-                    let cells = self.cells_for(site, node);
-                    found.extend(std::iter::repeat_n(("E-REIN-05", site.node), cells));
-                }
-                node = self.out.ends[node];
-            }
         }
     }
 

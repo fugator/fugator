@@ -18,6 +18,7 @@ enum Sort<'v> {
     Waits,
     Lasts,
     Acts,
+    Asked,
     Together,
     /// A form through which the sequence goes, by its head.
     Through(&'v str),
@@ -137,7 +138,9 @@ fn marked<'v>(
             What::Acts => Sort::Acts,
             What::Together => Sort::Together,
             What::Through => Sort::Through(tree.head(node)?),
-            What::Asked | What::Unknown => return None,
+            What::Asked => Sort::Asked,
+            // An engine that computes has none.
+            What::Unknown => return None,
         };
         let name = match version.side.scoped.roles[node] {
             Role::Waits(waiting) => waiting.name.map(|name| Mark::Name(code[name])),

@@ -17,6 +17,7 @@
 //! outward.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::{Element, Key};
@@ -288,7 +289,7 @@ impl std::ops::Index<&usize> for Frames {
 }
 
 /// The types that the type variables of an operator stand for in a call of it (TYPE-18).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Types {
     /// The first of the variables, which stand in a row.
     pub(super) first: usize,
@@ -298,6 +299,24 @@ pub(super) struct Types {
 impl Types {
     pub(super) fn get(&self, variable: usize) -> Option<&Declared> {
         self.of.get(variable.checked_sub(self.first)?)
+    }
+
+    /// The type with what they say in the place of its variables; nobody knows one that they do not name.
+    pub(super) fn put_in(&self, of: &Declared) -> Declared {
+        match of {
+            Declared::Variable(variable) => {
+                self.get(*variable).cloned().unwrap_or(Declared::Untyped)
+            }
+            of => of.with_args(|part| self.put_in(part)),
+        }
+    }
+
+    /// What those of an operator stand for at a use of it that fixed these.
+    pub(super) fn at_a_use(&self, variables: &Range<usize>, fixed: &[Declared]) -> Types {
+        Types {
+            first: variables.start,
+            of: fixed.iter().map(|of| self.put_in(of)).collect(),
+        }
     }
 }
 
