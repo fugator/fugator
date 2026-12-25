@@ -36,6 +36,14 @@ Darum darf es auch stehen, wo umgebungsfrei verlangt ist ([[PORT-22]]), und in e
 (port a w)
 ```
 
+Ebenso hinter dem `:else` eines `Stored` ([[STORE-16]]), nach [[LINE-12]] auf halbem Weg zwischen den zwei `Key`:
+
+```fuga clean value=1.5
+(Timeline stueck (Track wind (Key 0:00 1.0) (Key 0:01 2.0)))
+(Stored c :type Float :else (track stueck.wind (seconds 0.5)))
+(stored c)
+```
+
 Neben einem `let` desselben Namens meint `track` die `Timeline` ([[MOD-14]]):
 
 ```fuga clean value=0.5
@@ -101,7 +109,7 @@ def eval_track(node, env, run):
 
 def key_value(key, node, run):
     """What stands at a Key, with the definitions of the program; it hangs on nothing else (LINE-08)."""
-    islands = run.island.islands                          # none where main runs alone (TICK-01)
+    islands = run.island and run.island.islands           # none where main runs alone (TICK-01) or no island computes (STORE-16)
     trees = islands.trees if islands else run.types[('Timeline', named_in(node)[0])][1]
     return evaluate(key.args[1], defined_env(trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
 ```

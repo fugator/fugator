@@ -23,6 +23,7 @@ needs:
   - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[83-state-operators]]"
   - "[[88-failure]]"
   - "[[91-sequences]]"
 ---
@@ -146,12 +147,12 @@ def pattern_frame(place, pattern, facts):
 
 
 def matched_in_states(b, facts):
-    """Where the value comes from that a pattern of a states matches: that of a group the state, which the whole states
-    gives, that behind :on what stands behind :events (RESET-05, EVERY-15)."""
+    """Where the value comes from that a pattern of a states matches: that of a group from its cell, as with a prev, that
+    behind :on from what stands behind :events (RESET-05, EVERY-15)."""
     for node in facts.notes.get('states', []):
         start, events, groups = states_parts(node)
         if any(b.place == group.node.path for group in groups):
-            return [node.path]
+            return []
         if any(b.place == line.node.path for group in groups for line in group.lines):
             return [events.path]
     return None
@@ -220,7 +221,7 @@ def type_states(node, t):
 def events_in_a_state(t):
     """May a state carry events to a later tick in its payload? No text says so (NR-245)."""
     for node, value in t.facts.notes.get('states-typed', []):
-        if any(part.name == 'Events' for part in types_held(value, t)):
+        if cases_of(seen(value, t), t) is not None and any(part.name == 'Events' for part in types_held(value, t)):
             leave_open(t.facts, 'NR-245', f'ein Zustand des states in Zeile {node.line} hält Events, {show_type(value)}')
 
 
@@ -256,6 +257,11 @@ class Holds:
     past: tuple = ()
 
 
+def brings_events(value):
+    """Is the value events, or does it hold some?"""
+    return isinstance(value, Events) or any(brings_events(v) for v in values_held(value))
+
+
 def alike(a, b):
     """Does every pattern that fits one of these values fit the other? Then they are the same case, all the way down."""
     return not isinstance(a, Case) or a.name == b.name and all(alike(x, y) for x, y in zip(a.payload, b.payload))
@@ -280,6 +286,8 @@ class Tick:
         new = () if isinstance(came, NoValue) else tuple(came)       # STATES-32
         if cell in run.cells:
             was = run.cells[cell]
+            if brings_events(was.state):                  # where the checker did not see them, as behind a type variable
+                raise Unspecified('NR-245', f'der Zustand {show_value(was.state)} des states in Zeile {self.node.line} hält Events aus einem früheren Tick')
             now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
             now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33

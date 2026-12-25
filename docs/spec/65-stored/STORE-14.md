@@ -54,12 +54,43 @@ Ebenso im Körper eines Operators, der ihn liest oder schreibt:
 1
 ```
 
+Eine Zahl ohne Punkt ist auch dort ein `Float`, wo `T` einer ist ([[NUM-08]]):
+
+```fuga clean value=0.5,1.0,1.0 effects=1.0->n,1.0->n,1.0->n
+(Stored n :type Float :else 0.5)
+(defop merken [] -> Unit (Save n 1))
+(let [v (stored n)] (merken) v)
+```
+
 Ist eine von zwei Deklarationen eines Namens falsch geschrieben, gilt der Name wie ein Loch ([[FIND-12]]), und sein Typ ist kein dritter Fehler:
 
 ```fuga finding=E-FORM-03@1,E-NAME-02@2
 (Stored n)
 (Stored n :type Int :else 0)
 (not (stored n))
+```
+
+Ebenso, wo zwei gut geschriebene denselben Namen haben ([[STORE-12]], [[TYPE-36]]): Welcher Typ gemeint ist, zeigt erst die Reparatur.
+
+```fuga finding=E-NAME-02@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else 0.5)
+(+ (stored n) 1.5)
+```
+
+```fuga finding=E-NAME-02@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else 0.5)
+(defop merken [] -> Unit (Save n 1.5))
+1
+```
+
+Das `:else` steht an seiner eigenen Deklaration und hat deren Typ:
+
+```fuga finding=E-NAME-02@2,E-TYP-09@2
+(Stored n :type Int :else 0)
+(Stored n :type Float :else true)
+(stored n)
 ```
 
 ## Modell
@@ -69,10 +100,11 @@ Ist eine von zwei Deklarationen eines Namens falsch geschrieben, gilt der Name w
 ```python
 def declare_stored(t):
     """The type of each Stored is what its :type says, also for the bodies of the operators."""
-    kinds = t.facts.notes.setdefault('stored-types', {})
+    kinds, before = t.facts.notes.setdefault('stored-types', {}), set()
     for node in t.facts.notes.get('stored-written', []):
-        if node.path in t.facts.notes.get('apart', {}):
-            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12)
+        if node.path in t.facts.notes.get('apart', {}) or stored_name(node) in before:
+            kinds[stored_name(node)] = ANY               # whatever its name means is like a hole (FIND-12, TYPE-36)
+        before.add(stored_name(node))
     for node in t.facts.notes.get('stored', []):
         pairs, name = read_parts(node, 1)[1], node.items[1].text
         written = option(pairs, ':type')
