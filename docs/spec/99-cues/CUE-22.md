@@ -43,6 +43,16 @@ Hat eine andere Liste es gesetzt, gilt deren Wert, und bei zweien der, die zulet
 ;; @ 10 (Go M :cue 1)
 ```
 
+Ist der `:default` nicht endlich, gilt der neutrale Wert ([[FINITE-18]]), beim `Go` dorthin wie am Anfang einer Blende:
+
+```fuga clean value=0.0,0.0833333358168602,0.25,0.4166666865348816,0.5,0.5,0.0,0.0
+(Control w :default (/ 0.0 0.0))
+(Cues M (Cue 1) (Cue 2 :set {w 0.5} :fade 0.05))
+(control w)
+;; @ 0 (Go M :cue 2)
+;; @ 10 (Go M :cue 1)
+```
+
 Ohne `:default` bleibt es stehen, wo es ist:
 
 ```fuga clean value=0.0,0.5,0.5,0.5
@@ -64,6 +74,6 @@ def let_go(islands, name, before, k):
         held = [stand.values[c][1] for stand in others if c in stand.values]
         default = option(read_parts(declared_control(islands, c), 1)[1], ':default')
         if held or default is not None:
-            goals[c] = held[-1] if held else host_value(islands, default, k)
+            goals[c] = held[-1] if held else as_start(host_value(islands, default, k))
     return goals
 ```

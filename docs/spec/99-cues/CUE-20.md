@@ -33,6 +33,6 @@ def stand_at(islands, tree, cue, k):
     cues, values = cues_of(tree), {}
     here = [c.key for c in cues].index(cue.key)
     for earlier in cues[:here + 1]:
-        values.update({name: (earlier.key, host_value(islands, value, k)) for name, value in set_by(earlier, islands.trees).items()})
+        values.update({name: (earlier.key, said_by_cue(islands, value, k)) for name, value in set_by(earlier, islands.trees).items()})
     return Stand(cue.key, tuple(c.key for c in cues[here + 1:]), values)
 ```

@@ -411,6 +411,14 @@ def host_value(islands, node, k):
     return value
 
 
+def said_by_cue(islands, node, k):
+    """A value a cue brings a control to, or the seconds of its fade: one that is finite."""
+    value = host_value(islands, node, k)
+    if not GUARD['finite'](value):
+        open_question('NR-238', f'{text_of(node)} in Zeile {node.line} ist nicht endlich')
+    return value
+
+
 def list_named(islands, name):
     return next((t for t in lists_of(islands.trees, 'Cues') if t.items[1].text == name), None)
 
@@ -429,7 +437,7 @@ def go_to(islands, name, key, k):
     desk.waiting.pop(name, None)                          # CUE-36
     before = desk.stands.pop(name, Stand())
     desk.stands[name] = stand_at(islands, tree, cue, k)
-    lasts = host_value(islands, cue.said[':fade'], k) if ':fade' in cue.said else 0.0
+    lasts = said_by_cue(islands, cue.said[':fade'], k) if ':fade' in cue.said else 0.0
     for control, value in moved_by(islands, name, before, k).items():
         bring(islands, control, k, value, lasts)
     desk.waiting[name] = Waits(behind_word(cue, ':then'), k, lasts)
@@ -491,7 +499,7 @@ def fader_stands(islands, name, k):
     value yet."""
     declared, turn = declared_control(islands, name), turn_of(islands, 'show', k, ())
     default, bounds = (option(read_parts(declared, 1)[1], word) for word in (':default', ':range'))
-    f = fader_of(islands, name, k, None if default is None else tried(once, islands, default, turn))
+    f = fader_of(islands, name, k, None if default is None else tried(lambda: as_start(once(islands, default, turn))))
     if f is None or isinstance(f, NoValue) or bounds is None:
         return None if isinstance(f, NoValue) else f
     return clamped(f, *(once(islands, b, turn) for b in bounds_of(bounds)))
