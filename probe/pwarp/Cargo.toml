@@ -1,0 +1,10 @@
+[package]
+name = "pwarp"
+version = "0.0.0"
+edition = "2024"
+[dependencies]
+fugator = { path = "../../engine" }
+fugator-window = { path = "../../engine/window" }
+fugator-gpu = { path = "../../engine/gpu" }
+wgpu = "31"
+[workspace]

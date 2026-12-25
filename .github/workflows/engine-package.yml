@@ -40,49 +40,36 @@ defaults:
     shell: bash
 
 jobs:
-  folder:
-    if: ${{ !github.event.pull_request.draft }}
-    name: probe
+  build:
+    name: probe, built
     runs-on: windows-latest
-    timeout-minutes: 70
-    env:
-      PYTHONUTF8: '1'
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.event.pull_request.head.sha }}    # empty but for a pull request: the commit it runs for
-          fetch-depth: 0
-      - name: Merge the current main
-        if: github.event_name == 'pull_request'
-        env:
-          BASE: ${{ github.base_ref }}
-        run: |
-          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
-          # Without a commit, so that the folder names the head of the pull request, with a + for what came in.
-          git -c user.name=engine -c user.email=engine@localhost merge --no-commit --no-ff "origin/$BASE" ||
-            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
       - name: Install the Rust of engine/rust-toolchain.toml
         working-directory: engine
-        run: |
-          rustup toolchain install
-          rustc -vV
-      - name: Light
-        run: |
-          cd probe/plight && CARGO_TARGET_DIR=../../engine/target/window cargo build --release 2>&1 | tail -2
-          for i in 1 2; do ../../engine/target/window/release/plight.exe; done
-      - name: Build
-        run: |
-          for of in 04ecd07f HEAD; do
-            git checkout -q $of -- engine
-            python probe/patch.py $of
-            touch engine/src/lib.rs engine/gpu/src/lib.rs engine/window/src/lib.rs
-            (cd engine/window && cargo build --release --locked 2>&1 | tail -2)
-            cp engine/target/window/release/fugator-window.exe $of.exe
-          done
-      - name: Probe
-        run: python probe/run.py 04ecd07f.exe HEAD.exe
-      - name: Trial
-        run: |
-          git checkout -q HEAD -- engine
-          python engine/package/pack.py "$RUNNER_TEMP/out"
-          for i in 1 2; do python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" || true; done
+        run: rustup toolchain install
+      - run: |
+          cd probe/pwarp && CARGO_TARGET_DIR=../../engine/target/window cargo build --release 2>&1 | tail -3
+          cp ../../engine/target/window/release/pwarp.exe .
+      - uses: actions/upload-artifact@v7
+        with:
+          name: pwarp
+          path: probe/pwarp/pwarp.exe
+          retention-days: 1
+  runs:
+    name: probe ${{ matrix.k }}
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        k: [1, 2, 3, 4, 5, 6, 7, 8]
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: pwarp
+      - run: |
+          powershell -Command "Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,MaxClockSpeed | Format-List"
+          ./pwarp.exe
