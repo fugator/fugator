@@ -68,9 +68,11 @@ pub(crate) enum Data {
     Away(Rc<Away>),
 }
 
-/// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there.
+/// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there, and a list or
+/// the places of a pool beside it.
 const AT_ONCE: usize = 1 << 16;
 const COMPARED: usize = 4;
+const COMPARED_LIST: usize = 16;
 
 const IN_A_RASTER: &str = "only a raster holds such texels";
 
@@ -1524,6 +1526,10 @@ impl Data {
             also_hidden: bool,
             left: &mut usize,
         ) {
+            *left = left.saturating_sub(COMPARED_LIST.saturating_mul(lanes.len()));
+            if *left == 0 {
+                return;
+            }
             // Of each two lists how far the elements of the second lie behind those of the first, the first of these,
             // how many there are, and the entry. In this order lists that share elements stand side by side.
             let mut lists: Vec<[usize; 4]> = Vec::new();
