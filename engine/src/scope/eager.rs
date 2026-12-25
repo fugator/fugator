@@ -117,7 +117,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
     for binding in &scoped.bindings {
         eager[binding.expression] |= binding.looked;
     }
-    through_calls(scoped, &mut eager);
+    through_calls(tree, scoped, &mut eager);
     eager
 }
 
@@ -127,7 +127,7 @@ pub(super) fn eager(tree: &Tree<'_>, scoped: &Scoped) -> Vec<bool> {
 /// hangs on that, but where computing the binding stops, as at the depth of the calls (PURE-30), the
 /// model stops, so the engine computes it, too. A place in the binding itself does not count here: the
 /// function above looks at those.
-fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
+fn through_calls(tree: &Tree<'_>, scoped: &Scoped, eager: &mut [bool]) {
     let defops = &scoped.defops;
     let reads = |d: &Defop| {
         let mut body = scoped.roles[d.node..scoped.ends[d.node]].iter();
@@ -144,6 +144,10 @@ fn through_calls(scoped: &Scoped, eager: &mut [bool]) {
     let mut end = 0;
     for (node, role) in scoped.roles.iter().enumerate() {
         match role {
+            // A later case of a `cond` is no branch, but holds one (COND-03).
+            Role::If {
+                then, otherwise, ..
+            } if tree.goes_on(*otherwise) => ends[*then] = scoped.ends[*then],
             Role::If {
                 then, otherwise, ..
             } => ends[*then] = scoped.ends[*otherwise],

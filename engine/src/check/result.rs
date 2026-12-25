@@ -532,9 +532,7 @@ impl Checker<'_, '_> {
                     todo.push(expression);
                 }
                 Role::Body { body, .. } => todo.extend(body.last()),
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([then, otherwise]),
+                Role::If { .. } => todo.extend(self.scoped.cases(self.tree, node).values),
                 Role::Match { branches, .. } => {
                     todo.extend(branches.iter().filter_map(|&branch| {
                         match self.scoped.roles[branch] {
@@ -629,12 +627,16 @@ impl Checker<'_, '_> {
             false => HashMap::new(),
         };
         let findings = self.findings();
+        // Behind a hole in a case of a `cond` the model can expect nothing of the others, against TYPE-34.
+        let mut cases = std::mem::take(&mut self.in_cases).into_iter();
+        let hole = cases.find(|&(of, _)| self.types.holds_any(of));
         let is_a_fault = self.is_side_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {
             findings,
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
+            misread: self.scoped.misread.or(hole.map(|(_, node)| node)),
             open: self.open,
             place: self.place,
             typed: Typed {

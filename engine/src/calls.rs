@@ -647,7 +647,7 @@ impl<'s, 'a> Program<'s, 'a> {
         match &self.scoped.roles[form] {
             Role::If {
                 then, otherwise, ..
-            } => node == *then || node == *otherwise,
+            } => node == *then || node == *otherwise && !self.tree.goes_on(node),
             Role::Branch { expression, .. } => node == *expression,
             Role::ForEach { body, .. } => body.contains(&node),
             // Each thing it comes to is a context of its own (STEP-37).

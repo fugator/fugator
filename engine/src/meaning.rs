@@ -352,6 +352,18 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "if" => self.branches(children, 2),
             "catch" | "try" => self.branches(children, 1),
+            "cond" => {
+                // COND-01: a case is a pair of a condition and a value, and the last one stands behind `:else`.
+                self.branches(children, 1);
+                for part in tree.parts_of_cond(node) {
+                    if tree.is_a_case(part) {
+                        self.slots[part[0]] = Slot::Part;
+                        self.body(tree.children(part[0]), 1);
+                    } else if let &[one] = part {
+                        self.slots[one] = value;
+                    }
+                }
+            }
             "match" | "xfade" => {
                 // MATCH-09, FADE-22: a branch is a pair of a pattern and an expression.
                 let mut k = 2;

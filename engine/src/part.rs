@@ -26,8 +26,6 @@ pub(crate) const HEADLESS: &str = "call without a name";
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (HOLE-01). What does not need it, the model computes, and the engine does not yet.
 pub(crate) const HOLES: &str = "holes";
-/// `cond` (`36-cond`).
-pub(crate) const COND: &str = "cond";
 /// What fails and what catches it (`88-failure`): `raise`, `try`, `catch`, `Result` and the names of the library that
 /// end with `!`.
 pub(crate) const FAILURE: &str = "failure";
@@ -60,7 +58,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "anim" | "anim-at" | "fit-anim" => "anim",
-        "cond" => COND,
         "raise" | "try" | "catch" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!"
         | "last!" | "get!" => FAILURE,
         "defnative" | "delay" => NATIVE,

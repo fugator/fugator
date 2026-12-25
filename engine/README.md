@@ -26,7 +26,6 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
 - the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
-- several cases in a row, `cond` (`36-cond`; #753);
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
@@ -63,6 +62,12 @@ in the first tick in which it is computed, where its condition holds, and in the
 `reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03);
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
+
+**Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
+notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
+for that: such an `if` is no context, so an `(entered?)` in its condition reads the one around the `cond`, and each case
+begins anew whichever held before (COND-03); the cases get their type together (COND-06); and at a swap from the `if` in
+each other to a `cond` the bits of the inner ones become those of its cases.
 
 **Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
 each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
@@ -331,8 +336,8 @@ The program goes through these steps, and the first reason that comes up counts:
    newest Unicode (READ-13, READ-15, READ-22). While it computes, a text can stop it for the same
    reason ("What nobody knows yet").
 5. The walk over the program (`src/scope/`) stops at the first node in the order of the text whose part
-   the engine lacks. A `hold-when` and a `prev` with `:reset` it writes out as the forms they stand for
-   (REWRITE-02, REWRITE-03, PREV-15), and walks again over what comes of it.
+   the engine lacks. A `cond`, a `hold-when` and a `prev` with `:reset` it writes out as the forms they stand for
+   (COND-04, REWRITE-02, REWRITE-03, PREV-15), and walks again over what comes of it.
 6. The checker gives the findings. Beside a form that is written wrong it goes on (FIND-02), and what
    comes out of one is a hole, as what nobody knows is one: a bracket without a name at its head, a
    field path with no name before its first point, a `_` where an expression stands, and a name that
@@ -363,7 +368,7 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `cond` (#753), `native operator` (#755) and `holes` (#754), the parts above;
+- `native operator` (#755) and `holes` (#754), the parts above;
 - `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); and rasters
   that are lifted together, whose sizes the text does not show to be equal, where something keeps or sends what comes
   of them: where they differ in a tick, nothing comes (RASTER-24), a cell keeps what it had, and a hint says so
@@ -400,7 +405,15 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   program has by that name (#734). So it is at a chain that writes its value into a `for-each` with a pair taken
   apart and a `:key` or another such pair behind it, as the model does not see the names of the pair there
   (DEFOP-31, #727), and at an output of `main` whose type hangs on what `main` reads of it, where the start value
-  of the reader does not say it: the model takes what is read there for any type (PORT-34, #800).
+  of the reader does not say it: the model takes what is read there for any type (PORT-34, #800). And it is so at a
+  `cond` where what the model reads otherwise gives other findings: the engine checks the program once more as the
+  model reads it. Behind a word in a `cond` that is written wrong it reads what stands in the call and not the call
+  (FIND-09), and it compares the cases behind a hole, or behind a number that does not fit, with nothing (COND-06,
+  TYPE-34). In the condition of a later case it lets the conditions before that one decide on the rate of an
+  `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in another context (INCR-38). And at a
+  swap from the `if` in each other to a `cond` it takes the body of an `every-when` for one that has nothing left to see
+  where it has seen the last entry of only one of the two, such an `if` or what is around the `cond` (COND-07, ENTER-08;
+  all #752).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -498,6 +511,7 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5);
                       src/read/rewrite.rs writes out what a rewrite stands for
+src/read/cond.rs      how a `cond` is written, part by part
 src/read/write.rs     a tree written out anew, where some of its brackets stand for others: rewrites
                       and pairs that are taken apart
 src/leaf.rs           what a leaf is, by its text
@@ -602,6 +616,7 @@ which matches the head or the role of a node and calls into the file of its part
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |
+| `cond` | `cond.rs`, and then `read/rewrite.rs` | `state.rs` | `branch.rs` |
 | `prev` | `state.rs` | `state.rs` | `state.rs` |
 | `hold-when`, `prev` with `:reset` | `state.rs`, and then `read/rewrite.rs` | | |
 | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | `renew.rs` | `state.rs` | `renew.rs` |
