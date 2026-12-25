@@ -172,6 +172,6 @@ def resize_fault(facts):
         other = not_resizes(values_shown(r, facts))
         if other:
             yield Finding('E-GROESSE-03', r.line, f'hinter :resize steht :nearest oder :reset, nicht {text_of(other[0])}')
-        elif cell != ANY and not holds_raster(cell, t):
+        elif '?' not in show_type(cell) and not holds_raster(cell, t):
             yield Finding('E-GROESSE-03', node.line, f':resize an einer Zelle, in der kein Raster liegt, sondern {show_type(cell)}')
 ```

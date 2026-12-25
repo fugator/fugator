@@ -1,0 +1,336 @@
+---
+type: rule
+id: FIND-17
+title: "Was ein Loch noch heilen kann"
+status: proposed
+decisions:
+  - "[[ADR-0150]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there` und `type_read` in [[61-ports]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `calling_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+---
+# FIND-17 Was ein Loch noch heilen kann
+
+> Was das Loch noch heilen kann, wird nicht gemeldet.
+
+Der zweite Satz der Antwort zu Karte 2 („Die, die auf jeden Fall bleiben“, [[ADR-0150]]). [[TYPE-35]] sagt es für die Befunde der Typen; dieser Satz gilt für alle. In ein Loch passt jeder Ausdruck, der dort stehen darf, am Kopf eines Aufrufs jeder Operator, aber keine Form ([[HOLE-03]]). Was auch dann falsch bleibt, meldet der Prüfer ([[FIND-18]]).
+
+In der ersten Zeile kann noch `(send 1 -> p)` stehen. Bis dahin gibt es den Ausgang nicht, und wer ihn liest, bekommt seinen Startwert:
+
+```fuga clean value=0,0 unfinished=1
+_
+(port main p :init 0)
+```
+
+```fuga clean value=0,0 unfinished=1
+_
+(defisland a :tick 60 :in [(p Int :from main :init 0)] :out [(m Int :init 0)] (send p -> m))
+(port a m)
+```
+
+```fuga clean value=0,0 unfinished=1
+(let [a 1] _)
+(port main p :init 0)
+```
+
+Ebenso kann dort ein `(output main a)` stehen. Wo niemand eine Größe nennt, hat `main` damit die seines Geräts, und ein `(rel 1.0)` ist richtig ([[RASTER-16]]); das zeigt [[67-rasters]].
+
+Ein Loch in einer Deklaration kann der Typ `(Events Int)` werden, und dann braucht `n` keinen Startwert ([[PORT-07]]):
+
+```fuga clean open=holes unfinished=1
+(OscIn s :port 9000 :out [(n _)])
+(count (port s n))
+```
+
+Hinter `:read` kann `:all` stehen, und dann kommen Ereignisse heraus, keine Zahl:
+
+```fuga clean value=_,_ unfinished=2
+(AudioIn mic)
+(count (port mic level :read _))
+```
+
+Mit zwei Kanälen kommt aus `mic` ein `Stereo`. Den kennt das Modell nicht und hält an; dass es kein `Vec2` ist, sagt es deshalb erst mit einem Kanal ([[FIND-18]]):
+
+```fuga clean open=signatures unfinished=1
+(AudioIn mic :channels _)
+(defisland k :tick 48000 :block 256 :out [(l Vec2 :init (vec2 0.0 0.0))]
+  (send (port mic audio) -> l))
+(port k l)
+```
+
+Mit `[60.0 180.0]` hinter `:range` ist `bpm` ein `Float` ([[SRC-10]]):
+
+```fuga clean open=holes unfinished=1
+(Control bpm :default 120 :range _)
+(* (control bpm) 0.5)
+```
+
+Steht hinter `:time` ein `false`, ist ein Record mit einem Feld `time` richtig ([[FILE-80]]):
+
+```fuga clean open=holes unfinished=2
+(defrecord Gast (time Float) (nr Int))
+(CsvLog log :file "gast.csv" :type Gast :time _)
+1
+```
+
+Hinter `:domain` kann `:cpu` stehen, und dort darf ein `for-each` senden:
+
+```fuga clean value=_,_ unfinished=1
+(let [q (pool Float :capacity 2 :domain _)]
+  (for-each [x q] (send x -> p)))
+```
+
+Auf der GPU ebenso: Das erste Loch kann `p.px` werden, das zweite `(range 4)`, die beiden nächsten `4` und das letzte `:nearest`:
+
+```fuga clean value=_ unfinished=1 size=2x1
+(generate (rel 1.0) (fn [p] (random _)))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(generate (rel 1.0) (fn [p] (sum (for-each [x _] 1.0))))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(generate (rel 1.0) (fn [p] (sum (for-each [k (range _)] 0.5))))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(generate (rel 1.0) (fn [p] (iterate 0.0 _ (fn [x i] (+ x 1.0)))))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(let [z (prev z (generate (rel 1.0) (fn [p] p.uv.x)) :resize _)]
+  z)
+```
+
+In der Liste kann noch ein Raster liegen ([[RASTER-73]]), und statt des Lochs kann `:replace` stehen ([[LAYER-04]]):
+
+```fuga clean value=_ unfinished=1 size=2x1
+(let [s (prev s (list _) :resize :nearest)]
+  s)
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend (if (= 1 1) _ :replace) :fragment (fn [f i] 3))
+```
+
+Was `p` ist, sagt die Größe, und mit ihr liegt fest, was `eins` und `+` bekommen:
+
+```fuga clean value=_ unfinished=2 size=2x1
+(defop eins [(x t)] -> Float 1.0)
+(generate _ (fn [p] (+ (eins p.px) p.uv.x)))
+```
+
+Wer `summe` einmal ruft, kann eine Liste fester Länge geben ([[GPU-41]]):
+
+```fuga clean value=_ unfinished=3 size=2x1
+(defop summe [(xs (List Float))] -> (GpuValue Float)
+  (mean (generate (rel 1.0) (fn [p] (sum xs))) :else 0.0))
+_
+```
+
+Am Kopf eines Aufrufs kann `bounded` stehen, und dann ist die Liste im GPU-Körper richtig ([[GPU-42]]):
+
+```fuga clean value=_ unfinished=2 size=2x1
+(let [quellen (filter [0.5 0.25 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (fold 0.0 (_ quellen 8) (fn [a q] (+ a q))))))
+```
+
+Oder `generate`, und dann rechnet der `fn` je Texel ([[GPU-79]]):
+
+```fuga clean value=_ unfinished=2 size=2x1
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (_ (rel 1.0) (fn [p] (if (< (texel a p.px) 0.5) 1.0 2.0))))
+```
+
+Oder ein Name, der einen Typ oder einen Fall ohne Klammern nimmt, wie `list`, `is` und `became?`:
+
+```fuga clean value=_ unfinished=2
+(defrecord Punkt (x Float))
+(count (_ Punkt))
+```
+
+```fuga clean value=_,_ unfinished=2
+(let [t (+ (prev t 0) 1)]
+  (_ (if (< t 3) (Some 1) (None)) None))
+```
+
+Welche Instanz `je` im GPU-Körper nimmt, hängt am Typ von `p`, und den sagt erst die Größe. Mit `(rel 1.0)` ist es die für `Float`:
+
+```fuga clean value=_ unfinished=5 size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell String (hell [x] (if (= x "a") 1.0 0.0)))
+(instance Hell Float (hell [x] x))
+(defop je [(x s)] -> Float :where [(Hell s)] (hell x))
+(let [a (je "a")] (generate _ (fn [p] (+ a (je p.uv.x)))))
+```
+
+Ebenso ein Hinweis. Im Loch kann noch derselbe Startwert stehen ([[PREV-04]]), auch in einem Teil davon, etwas mit Zustand, zu dem ein `:key` gehört ([[COLL-56]]), oder ein Pool, bei dem der Platz gilt und nicht der Index ([[COLL-57]]):
+
+```fuga clean value=_,1 unfinished=2
+(let [n (+ (prev n 0) 1)]
+  (prev n _))
+```
+
+```fuga clean value=3,3 unfinished=1
+(let [n (+ (prev n (+ _ 1)) 1)]
+  (prev n (+ 2 1)))
+```
+
+```fuga clean value=_ unfinished=2
+(for-each [x [1 2] :key x]
+  _)
+```
+
+```fuga clean value=_,_ unfinished=1
+(let [ps (append _ [1])]
+  (for-each [p ps] (entered?)))
+```
+
+Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein Loch `paare` rufen kann, kann je Element etwas stehen bleiben ([[INCR-21]]):
+
+```fuga clean value=_ unfinished=1
+(defop g [(x Int)] -> Int _)
+(for-each [x [1 2] :key x] (g x))
+```
+
+```fuga clean value=4 unfinished=2
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(defop auch [] -> Int _)
+(fold 0 [1 2] (fn [a y] (+ a (paare y))))
+```
+
+```fuga clean value=_ unfinished=1
+(let [f (fn [k] _)]
+  (for-each [x [1 2] :key x] (f x)))
+```
+
+```fuga clean value=_ unfinished=2
+(defop paare [(k Int)] -> Int (count (for-each [x [1 2] :key x] [x k])))
+(+ _ (fold 0 [1 2] (fn [a x] (+ a (paare x)))))
+```
+
+```fuga clean value=_ unfinished=2
+(let [paare (fn [k] (count (for-each [x [1 2] :key x] [x k])))]
+  (+ _ (fold 0 [1 2] (fn [a x] (+ a (paare x))))))
+```
+
+```fuga clean value=_ unfinished=2
+(let [f (fn [a k] (+ a (count (for-each [x [1 2] :key x] [x k]))))]
+  (fold _ [1 2] f))
+```
+
+Eine Länge, die im Loch steht, kann passen: `(list Int)` hat kein Element, `(list 1)` eines, und `(range 8)` hat eine feste Zahl davon ([[COLL-54]], [[COLL-57]]):
+
+```fuga clean value=_ unfinished=1
+(for-each [x (list _) y [1 2]]
+  (+ x y))
+```
+
+```fuga clean value=_ unfinished=1
+(for-each [x [_] y [1 2]]
+  (+ x y))
+```
+
+```fuga clean value=_ unfinished=1
+(for-each [i (range _)]
+  (prev i 0))
+```
+
+Ein `prev` über einem Loch macht keine Zelle ([[HOLE-04]]), auch nicht je Event:
+
+```fuga clean value=[],[0] unfinished=2
+(defisland takt :tick 60 :out [(e (Events Int))] (send 7 -> e))
+(for-each [x (port takt e)] (prev _ 0))
+```
+
+Statt des Lochs kann `c` stehen, und dann ist es keine Kante von Hand ([[STATE-17]]):
+
+```fuga clean value=_,false unfinished=2
+(let [c (< 0 1)]
+  (and c (not (prev c _))))
+```
+
+Ein Pool auf der GPU rechnet je Element, was klein ist ([[INCR-15]]), und im Körper eines `every-when` gibt es den Hinweis zu den Kosten nicht ([[INCR-30]]):
+
+```fuga clean value=_ unfinished=1
+(for-each [p _]
+  (+ (prev p 0.0) (seconds now)))
+```
+
+```fuga clean value=_ unfinished=2
+(defop teuer [] -> Float (sum [1.0 (seconds now)]))
+(every-when true (_))
+```
+
+```fuga clean value=_ unfinished=2
+(defop teuer [(n Int)] -> Float (if (< n 1) (sum [1.0 (seconds now)]) (teuer (- n 1))))
+(every-when true (_ 2))
+```
+
+Welche Instanz `(hell _)` nimmt, sagt erst der Inhalt des Lochs. Rechnet sie auf der GPU, sind drei Schritte klein ([[INCR-15]]):
+
+```fuga clean value=_ unfinished=3 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell _))))
+```
+
+Steht die Instanz fest und ruft kein GPU-Körper sie auf, sind sie es nicht. Ob sie dann in jedem Tick neu rechnen, weiß das Modell nicht:
+
+```fuga clean open=rates
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(hell (seconds now))
+```
+
+```fuga clean value=_ unfinished=3 size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(generate (_ 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
+```
+
+Zwei Raster können gleich groß werden ([[FAIL-37]]), und ein Operator, der noch fehlt, kann einen Wert nicht brauchen, wenn er seinen Parameter `_` nennt:
+
+```fuga clean value=_ unfinished=1 size=2x1
+(output main (+ (fill (rel 1.0) 0.5) (fill (_ 1.0) 1.0)))
+```
+
+```fuga clean value=_,_ unfinished=1 size=2x1
+(let [n (+ _ 1)]
+  (output main (+ (fill (rel 1.0) 0.5) (fill (pixels n 1) 1.0))))
+```
+
+```fuga clean value=(),() effects=2x1[1.5;1.5]->main,2x1[1.5;1.5]->main unfinished=2 size=2x1
+(output main (+ (fill (rel 1.0) 0.5)
+                (if (< 1 2) (fill (rel 1.0) 1.0) (fill _ 1.0))))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(let [b (prev b (fill (pixels _ 1) 1.0))]
+  (output main (+ (fill (rel 1.0) 0.5) b)))
+```
+
+```fuga clean value=0,0 unfinished=1
+(let [y (_ (at! [1] 1) 2)]
+  (prev y 0))
+```
+
+`t` steht außerhalb des Körpers und beginnt mit einem Cue nicht neu ([[RESET-05]]), und ein Operator, der am Kopf noch fehlt, ruft `h` vielleicht nie auf ([[FN-24]]):
+
+```fuga clean value=1,2,3 unfinished=3
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 6)
+    (every-when (= (mod (prev _ 0) 2) 0) t)))
+```
+
+```fuga clean value=_ unfinished=2
+(defop weiter [(h (Fn [] Bool))] -> Int
+  (if true (_ h) 0))
+(weiter (fn [] (entered?)))
+```
+
+```fuga clean value=1 unfinished=2
+(defop reicht [(g (Fn [] Bool))] -> (Fn [] Bool)
+  (let [k _] (k g)))
+(let [f (fn [] (entered?))]
+  (if true (let [h (reicht f)] 1) 0))
+```

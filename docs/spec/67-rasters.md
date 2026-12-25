@@ -101,6 +101,7 @@ def by_raster(table, got, what, node, t, item):
     """What the table has for the type of this item, a texture, a volume or the size of one, once it is known; any other
     type there is E-TYP-09."""
     out = t.var(node.line, left=WAITS)
+    t.facts.notes.setdefault('follows', []).append(([got], out))    # what a hole here leaves open (TYPE-35)
 
     def check():
         whole = seen(got, t)
@@ -761,6 +762,29 @@ def rasters_in_islands(facts):
 
 
 AFTER.append(rasters_in_islands)
+
+
+def size_lacks(facts):
+    """Does main lack a reference size: () for an example without size= (ADR-0062); None where no one names a size, but there an
+    output gives main that of its device (RASTER-16), also one that may still come into a hole (FIND-17)."""
+    return facts.size == () or facts.size is None and not facts.notes.get('outputs') and not any(
+        may_act(hole, facts) and any(lies_in(hole.path, place) for place in main_reach(facts)) for hole in facts.notes.get('holes', []))
+```
+
+In ein Loch, das `main` rechnet, kann noch ein `output` kommen ([[FIND-17]]), nicht aber an den Kopf eines Aufrufs und nicht in ein `defop`, das `main` nicht ruft:
+
+```pycon
+>>> for p in ('(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  _)',
+...           '(let [a (generate (rel 1.0) (fn [p] 1.0))]\n  (_ a))',
+...           '(defop m [(x Int)] -> Unit _)\n(let [a (generate (rel 1.0) (fn [p] 1.0))] (m 1))',
+...           '(defop m [(x Int)] -> Unit _)\n(let [a (generate (rel 1.0) (fn [p] 1.0))] a)'):
+...     facts = gather(read(p))
+...     facts.size = None
+...     size_lacks(facts)
+False
+True
+False
+True
 ```
 
 Auch was `draw` mit `:depth true` gibt, liegt auf der GPU ([[DRAW-51]]):

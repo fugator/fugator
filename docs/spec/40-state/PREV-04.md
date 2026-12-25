@@ -50,13 +50,21 @@ Zwei Namen an verschiedenen Orten sind zwei Zellen und geben keinen Hinweis:
 ## Modell
 
 ```python
+def may_be_the_same(a, b):
+    """Do these two parts read the same, or may they once the holes in them are filled (FIND-17)?"""
+    if isinstance(a, Seq) and isinstance(b, Seq):
+        return a.open == b.open and len(a.items) == len(b.items) and all(map(may_be_the_same, a.items, b.items))
+    return is_blank(a) or is_blank(b) or text_of(a) == text_of(b)
+
+
 @rule('PREV-04')
 def two_start_values(facts):
-    first = {}
+    cells, holes = {}, facts.notes.get('holes', [])
     for p in facts.notes.get('prevs', []):
-        if p.target is None or p.target.binding is None or p.start is None:
-            continue
-        earlier = first.setdefault(id(p.target.binding), p)
-        if text_of(earlier.start) != text_of(p.start):
-            yield Finding('W-HINWEIS-02', p.line, f"zwei (prev {p.target.name} …) mit verschiedenen Startwerten; es ist dieselbe Zelle")
+        if p.target is not None and p.target.binding is not None and p.start is not None:
+            cells.setdefault(id(p.target.binding), []).append(p)
+    for there in cells.values():
+        one = next((k for k, p in enumerate(there) if not any(lies_in(h.path, p.place) for h in holes)), 0)      # one with a hole tells the others nothing
+        for k in sorted({max(k, one) for k, p in enumerate(there) if not may_be_the_same(there[one].start, p.start)}):
+            yield Finding('W-HINWEIS-02', there[k].line, f"zwei (prev {there[k].target.name} …) mit verschiedenen Startwerten; es ist dieselbe Zelle")
 ```

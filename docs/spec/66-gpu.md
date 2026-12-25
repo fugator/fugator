@@ -458,7 +458,8 @@ def one_way(use, facts, texels=None):
     ways, stop = ways_of(use, facts, texels), f'welche Instanz {use.name} in Zeile {use.line} nimmt'
     if len(ways) > 1 and f'signatures: {stop}' not in facts.undetermined:
         leave_open(facts, 'signatures', stop)
-    return ways[0] if len(ways) == 1 else []
+    sure = use.binding is not None and len(led_to(use, facts)) < 2 or not left_open(use, facts)      # a defop is what it is, whatever a hole gives it
+    return ways[0] if len(ways) == 1 and sure else []
 
 
 def called_from(place, facts, leading=one_way):
@@ -485,6 +486,12 @@ def calls_of(facts, wanted):
             if built_in(node, facts) is not None and wanted(built_in(node, facts)):
                 found.append(node)
     return sorted(found, key=lambda n: n.path)
+
+
+def bounded_lists(facts):
+    """The places of what stands under a bounded, or where a hole at the head of a call may still become one (FIND-17)."""
+    calls = [tree_at(facts, n.path[:-1]) for n in facts.notes.get('holes', []) if len(n.path) > 1] + facts.notes.get('operations', [])
+    return {n.items[1].path for n in calls if n.items and (is_blank(n.items[0]) or text_of(n.items[0]) == 'bounded') if len(n.items) == 3}
 
 
 def reported(node, bodies):
@@ -579,7 +586,8 @@ def runs_from(function, facts):
     """The places where this function is called, a method by its name, one of Lerp also where the library mixes with it, and
     where a value that stands for it (FN-05) goes with no call to see (goes_to in 63-transitions); each with the place of
     the call or of the value, and for an instance with the calls of the defops around that give its type. A call that is
-    lifted is none, nor is a mix texel by texel: there it computes in a GPU body."""
+    lifted is none, nor is a mix texel by texel: there it computes in a GPU body; an operator that is not chosen yet may
+    make a GPU body of what it gets (FIND-17)."""
     places = [(call.path, call.path, ()) for call, defop in operator_calls(facts) if defop is function and not lifts(call.path, facts)]
     named = [use for use in facts.uses if use.binding is not None and use.binding.name == function.items[0].text
              and use.binding.place in [i.path for i in facts.notes.get('interfaces', [])] and not lifts(use.path[:-1], facts)]
@@ -588,7 +596,7 @@ def runs_from(function, facts):
     places += [(use.path, use.path, calls) for use, (forms, calls) in ways if any(m is function for m in forms)]
     for value in [use for use, defop in bare_operator_names(facts) if defop is function] + [fn for fn, owner in facts.notes.get('fns', []) if fn is function]:
         found, elsewhere = goes_to(value, facts)
-        places += [(p, value.path, ()) for p in [call for call, args in found] + elsewhere]
+        places += [(p, value.path, ()) for p in [call for call, args in found] + [e for e in elsewhere if not not_chosen(e[:-1], facts)]]
     return places
 
 
@@ -826,7 +834,7 @@ def type_readback(node, t):
             t.report('E-TYP-09', node.line, f':scale liest eine Textur kleiner zurück, nicht {show_type(whole)} (RASTER-80)')
         if shape(whole) == 'Texture':
             leave_open(t.facts, 'library', f'readback in Zeile {node.line} gibt ein Image')
-        elif whole.name == 'Pool' and pool_on_gpu(g, t):
+        elif whole.name == 'Pool' and pool_on_gpu(g, t) is not False:
             t.expect(Con('List', whole.args), cell, start, 'der Startwert von readback')
         elif shape(whole) != 'Volume':                    # GPU-73 names that
             t.expect(Con('GpuValue', (cell,)), got, g, 'readback')

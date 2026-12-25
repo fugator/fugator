@@ -112,7 +112,7 @@ def gpu_inside(typ, node, t, met=()):
     if not isinstance(typ, Con) or typ in met:
         return False
     if typ.name == 'Pool':
-        domains = {k for n in t.facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, t.facts)}
+        domains = pool_kinds(t.facts) or set()
         if len(domains) > 1:
             leave_open(t.facts, 'pool-domains', f'der Pool in dem Wert in Zeile {node.line} kann auf der CPU oder der GPU liegen')
         return domains == {'gpu-pool'}

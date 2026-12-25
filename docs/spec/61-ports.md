@@ -46,6 +46,8 @@ def scan_read(node, scope, owner, facts, count, key):
     facts.note(key, node)
     if option(parts[1], ':init') is not None:
         scan(option(parts[1], ':init'), scope, owner, facts)
+    if is_blank(option(parts[1], ':read')):
+        scan(option(parts[1], ':read'), scope, owner, facts)
 
 
 @scanner('port')
@@ -64,6 +66,9 @@ def type_read(node, t):
     have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
     like any expression."""
     names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
+    if is_blank(option(pairs, ':read')):                  # what stands there later says whether it is a value or events (FIND-17)
+        option(pairs, ':init') is None or type_of(option(pairs, ':init'), t)
+        return t.hole(node)
     entry = island_output(names, t) if len(names) == 2 else None
     island = names[0].text if len(names) == 2 else 'show'
     events = len(names) == 2 and events_read(node, heads_of(t))
@@ -105,7 +110,7 @@ def typed_readers(facts):
     sent = first.facts.notes.get('main-port-types', {})
     given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    given |= {port: None for port in reads if port[0] == 'merge'}
+    given |= {port: None for port in reads if port[0] == 'merge' or port[0] == 'main' and port not in given and output_there(heads, *port, facts)}
     found = differs(first, typed_again(first, {'given-types': given})) if given else []
     if found:
         leave_open(facts, 'signatures', f'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: {min(found)}')
@@ -260,14 +265,12 @@ def twice(pairs):
 
 
 def how_read(pairs, facts, what):
-    """The way of reading after :read; where the model stops: :interpolated and a hole. Any other is a finding (DATA-47)."""
+    """The way of reading after :read; where the model stops: :interpolated. A word it does not know is a finding (DATA-47)."""
     how = option(pairs, ':read')
     if how is None or (is_keyword(how) and how.text in (':latest', ':all')):
         return
     if text_of(how) == ':interpolated':
         leave_open(facts, 'library', f':read :interpolated an {what}')
-    elif is_blank(how):
-        leave_open(facts, 'holes', f':read _ an {what}')
 
 
 def options_known(pairs, known, facts, what):
@@ -385,6 +388,16 @@ def output_of(heads, island, port):
     return next((e for e in entries(head, ':out') if e.name.text == port), None)
 
 
+ACTING = []               # functions(node, facts) -> may an effect of main stand there (chapter 62)
+
+
+def output_there(heads, island, port, facts):
+    """output_of, but no output that a hole of main would have to bring where no effect may stand (FIND-17)."""
+    entry = output_of(heads, island, port)
+    known = entry is None or not is_blank(entry.node) or any(f(hole, facts) for f in ACTING for hole in facts.notes.get('holes', []))
+    return entry if known else None
+
+
 def input_source(heads, island, e):
     """What an input of this island reads: (sender, port, the entry of what it reads). With :from q the output of q
     named like it; without :from what the show sends to it (SRC-08); with :from a trigger its events (SRC-22)."""
@@ -407,7 +420,17 @@ def main_outputs(trees, types=None):
             target = node.items[3]
             if target.text not in islands | declared | {'show', 'system'}:
                 out.setdefault(target.text, Entry(node, target, Atom((types or {}).get(node.items[1].path, '?'), target.line), ()))
+    hole = next((n for tree in expressions(trees) for n in inside(tree) if is_blank(n)), None)
+    for name in read_of_main(trees) if hole is not None else ():     # a send that stands there later may bring it (FIND-17)
+        if name.text not in islands | declared | {'show', 'system'}:
+            out.setdefault(name.text, Entry(hole, name, Atom('?', name.line), ()))
     return out
+
+
+def read_of_main(trees):
+    """The names behind (port main ...) and those of the inputs with :from main."""
+    reads = [n.items[2] for tree in trees for n in inside(tree) if is_call(n) and len(n.items) > 2 and [text_of(x) for x in n.items[:2]] == ['port', 'main']]
+    return reads + [e.name for head in map(island_head, definitions(trees, 'defisland')) if head is not None for e in entries(head, ':in') or () if e.get(':from') is not None and text_of(e.get(':from')) == 'main']
 
 
 def declaring(trees):

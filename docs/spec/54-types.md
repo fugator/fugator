@@ -576,12 +576,20 @@ def typed(node, t):
     if isinstance(node, Seq) and node.open in BRACKETS and node.open in TYPERS:
         return TYPERS[node.open](node, t)
     if is_call(node) and is_blank(node.items[0]):         # an operator that is not chosen yet may take any arguments (HOLE-03)
-        t.holes += [type_of(a, t) for a in node.items[1:]]
+        t.holes += [type_of(a, t) for a in node.items[1:] if not taken_as_written(a, t)]
     hole = t.hole(node)                                   # also of what stops the checker already (scan)
     if 'expected' in t.facts.notes:                       # which type its place expects (HOLE-02)
         t.facts.notes['expected'][node.path] = hole
         t.facts.notes.setdefault('raised', []).append(hole)
     return hole
+
+
+def taken_as_written(node, t):
+    """Is this the bare name of a type or a case? A name such as list, is or became? takes one as it stands, and a hole at
+    the head of the call may still become that name (FIND-17)."""
+    use = t.use_at.get(node.path) if is_name(node) else None
+    home = node_at(t.facts, use.binding.place) if use is not None and use.binding is not None else None
+    return use is not None and use.name in (*BARE, *KNOWN) if home is None else is_call(home) and text_of(home.items[0]) in ('defrecord', 'defenum')
 
 
 def of_name(node, t):
@@ -653,6 +661,7 @@ def field_type_of(got, name, node, t):
     if (whose, name) in t.fields:
         return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
+    t.facts.notes.setdefault('follows', []).append(([got], out))    # what a hole there leaves open (TYPE-35)
     if isinstance(whose, Var) and whose in [resolved(h) for h in t.holes]:    # whatever stands there, its field has one type (TYPE-35)
         t.fields[whose, name] = out
         t.holes.append(out)

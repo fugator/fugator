@@ -77,7 +77,7 @@ def image_size(tree):
 
 
 def audio_type(tree):
-    return hidden(STEREO if number_option(tree, ':channels') == 2 else SOUND)
+    return hidden(STEREO if number_option(tree, ':channels') == 2 or is_blank(option(read_parts(tree, 1)[1], ':channels')) else SOUND)
 
 
 def delivered_by(**outputs):

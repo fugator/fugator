@@ -602,6 +602,8 @@ def lines_unbounded(node, facts):
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
         if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
             not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
+        if not longer and not ways[way].kinds and facts.notes.get('holes'):
+            return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
         return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
     if any(lies_in(node.path, place) for place in bodies_only(facts)):
         return set() if seq(()) else {node.line}
@@ -649,7 +651,7 @@ def loose_lists(facts):
     """The function that gives the lines at which a list of no fixed length stands at a node in a GPU body, however it came
     there, other than under bounded (COLL-66 to COLL-68)."""
     bodies, t = gpu_bodies(facts), typing(facts)
-    bounded = {n.items[1].path for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded' if len(n.items) == 3}
+    bounded = bounded_lists(facts)
 
     def loose(node):
         kind = collection_kind(node, facts)
