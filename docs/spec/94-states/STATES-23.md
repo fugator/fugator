@@ -43,6 +43,15 @@ Hier wählt erst das Event das Ziel, und dort erst die Bedingung:
 (match (states (A) (_ (to (if true (B) (C)) :when true))) ((A) 1) ((B) 2) ((C) 3))
 ```
 
+Verdeckt eine Bindung den Namen eines Falls ([[LET-04]]), ist `(B)` ein Aufruf, und was er gibt, steht erst beim Rechnen fest:
+
+```fuga clean value=1,1,3
+(defenum Z (A) (B) (C))
+(let [n (+ (prev n -1) 1)
+      B (fn [] (if (> n 1) (C) (A)))]
+  (match (states (A) ((A) (to (B) :when true))) ((A) 1) ((B) 2) ((C) 3)))
+```
+
 `back-to` führt nur zu einem Zustand, der schon galt. Ein Payload zählt nicht, nur der Fall:
 
 ```fuga finding=W-HINWEIS-29@2 value=1,1
@@ -61,19 +70,35 @@ Steht das Enum nicht im Programm, steht der Hinweis am `states`:
 (is (nie) Some)
 ```
 
+Wo kein `states` stehen darf, sucht das Modell seine Fälle nicht ([[PURE-58]]):
+
+```fuga finding=E-FREI-01@2 open=library
+(defenum Z (A) (B))
+(Control c :default 1.0 :range (states (A) ((A) (to (B) :after 0.05))))
+(control c)
+```
+
 ## Modell
 
 ```python
+def written_case(aim, cases, facts):
+    """The case an expression builds, where the text says it; None where a binding of its name hides the case (LET-04)."""
+    if not (is_call(aim) and aim.items[0].text in cases):
+        return None
+    b = next((u.binding for u in facts.uses if u.path == aim.items[0].path), None)
+    return aim.items[0].text if b is None or names_definition(b, facts) else None
+
+
 @rule('STATES-23')
 def states_without_a_way(facts):
     for node in facts.notes.get('states', []):
         t = typing(facts)
         start, events, groups = states_parts(node)
-        cases = cases_of(seen(t.types[node.path], t), t) or {}
+        cases = cases_of(seen(t.types.get(node.path, ANY), t), t) or {}
         aims = [start] + [line.aim for group in groups for line in group.lines if line.head == 'to']
-        written_out = {aim.items[0].text for aim in aims if is_call(aim) and aim.items[0].text in cases}
-        if all(is_call(aim) and aim.items[0].text in cases for aim in aims):
-            for case in [case for case in cases if case not in written_out]:
+        led_to = [written_case(aim, cases, facts) for aim in aims]
+        if None not in led_to:
+            for case in [case for case in cases if case not in led_to]:
                 at = next((c for d in facts.top if head_of(d) == 'defenum' for c in d.items[2:] if is_call(c) and c.items[0].text == case), node)
                 yield Finding('W-HINWEIS-29', at.line, f'zu ({case}) führt im states in Zeile {node.line} kein Weg')
 ```

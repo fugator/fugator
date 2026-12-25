@@ -1083,6 +1083,15 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, gilt wie ein
   (let [s (+ (prev s 0) 1)] s))
 ```
 
+Ebenso über einen Namen, den ein `let` an ihn bindet:
+
+```fuga clean open=signatures
+(Pen stift)
+(let [es (port stift pen pen)
+      s (+ (prev s 0) (count es))]
+  s)
+```
+
 ## Zustand aus Nachrichten von außen
 
 Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Island auf dem Raster (kern 7 Nr. 11); in einem Zweig oder im Bildtakt gibt `check` einen Hinweis ([[ISLAND-37]] bis [[ISLAND-39]] in [[60-islands]]). Von außen kommen die Events eines Geräts ([[72-sources]]); eine Island des Programms, `main` und `show` mit ihren Controls und Triggern sind keine Quelle von außen. Andere Deklarationen wie `WebSocket` oder `Tracker` kennt das Modell nicht und hält vorher an (Kasten `library`).
@@ -1098,6 +1107,8 @@ def sent_from_outside(sender, heads):
 
 def outside_events(node, facts, heads, seen=()):
     """True if the value of this expression is events from outside, False if not, None if the model does not see it."""
+    if unchecked(node, facts):
+        return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)

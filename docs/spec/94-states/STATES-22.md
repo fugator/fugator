@@ -55,6 +55,19 @@ Im `states` von `x` selbst ist `(state-time x)` ein Verweis auf einen Namen, den
 (let [z (states (A) ((A) (to (B) :when (> (state-time z) (seconds 1.0)))))] z)
 ```
 
+Auch ein Name, den die Sprache oder die Bibliothek gibt, ist keiner, den ein `let` bindet, und zwei Angaben sind nie ein Name:
+
+```fuga finding=E-AUTOMAT-01@1,E-AUTOMAT-01@2,E-AUTOMAT-01@3
+(let [a (state-time now)
+      b (state-time pi)
+      c (state-time 1 tick-dt)]
+  a)
+```
+
+```fuga finding=E-AUTOMAT-01@1 open=library
+(state-time 1 x)
+```
+
 Ein Name, den niemand bindet, ist wie überall einer, den das Modell nicht kennt ([[LET-08]]):
 
 ```fuga clean open=library
@@ -76,8 +89,8 @@ def time_of_no_state(facts):
     for node in facts.notes.get('forms', []):
         if node.items[0].text != 'state-time':
             continue
-        unknown = any(u.path == node.items[-1].path and u.binding is None for u in facts.uses)
+        unknown = any(u.path == node.items[-1].path and u.binding is None and not given(u.name) for u in facts.uses)
         if (not behind_when(node, next((s for s in around if lies_in(node.path, s.path)), None)) if len(node.items) == 1
-                else not unknown and (len(node.items) > 2 or named_states(node, facts) is None)):
+                else len(node.items) > 2 or not unknown and named_states(node, facts) is None):
             yield Finding('E-AUTOMAT-01', node.line, f'{text_of(node)}: hier gibt es keinen Zustand, dessen Zeit gemeint sein kann')
 ```

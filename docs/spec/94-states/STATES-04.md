@@ -38,6 +38,38 @@ Auch ein Enum der Bibliothek ist eines:
 (is (states (None) ((None) (to (Some 1) :when true))) Some)
 ```
 
+Eine Funktion steckt darin nicht, denn ein `states` hält seinen Zustand in einer Zelle ([[FN-27]]). Der Fehler steht an jedem Zustand, der eine mitbringt:
+
+```fuga finding=E-FUNKTION-02@2,E-FUNKTION-02@3
+(let [z (states
+          (Some (fn [x] (+ x 1)))
+          (_ (to (Some (fn [x] (+ x 2))) :after 0.05)
+             (to (None) :after 1.0)))]
+  (match z ((Some f) (f 1)) ((None) 0)))
+```
+
+```fuga finding=E-FUNKTION-02@3
+(states
+  (None)
+  (_ (to (Some (fn [x] true)) :after 0.05)))
+```
+
+Zeigt erst ein Aufruf, dass eine darin steckt, steht er am `start`:
+
+```fuga finding=E-FUNKTION-02@3
+(let [f (fn [x] (Some x))]
+  (states
+    (None)
+    (_ (to (f (fn [y] true)) :after 0.05))))
+```
+
+Eine Funktion selbst ist kein Enum, und das ist der einzige Fehler:
+
+```fuga finding=E-TYP-09@1
+(let [f (states (fn [x] (+ x 1.0)) (_ (to (fn [x] x) :after 0.05)))]
+  (f 1.0))
+```
+
 Das Muster einer Gruppe und das hinter `back-to` haben den Typ der Zustände, das hinter `:on` den der Events; ein Fall eines anderen Typs ist der Fehler von [[MATCH-04]]:
 
 ```fuga finding=E-MUSTER-02@4,E-MUSTER-02@5,E-MUSTER-02@6

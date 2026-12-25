@@ -157,9 +157,11 @@ def as_in_a_match(pattern, got, place, t):
 ```python
 @typer('states')
 def type_states(node, t):
-    """The start and each target have one type, that of the states, and it is an enum (STATES-04)."""
+    """The start and each target have one type, that of the states, and it is an enum (STATES-04) without a function
+    in it, for a cell holds it (FN-27)."""
     start, events, groups = states_parts(node)
     value, sent, fits = type_of(start, t), t.var(node.line), True
+    held = [(start, has_function(value))]                 # each state, and whether it brings a function itself
     if events is not None:
         t.expect(Con('Events', (sent,)), type_of(events, t), events, 'was hinter :events steht')
     for group in groups:
@@ -170,7 +172,9 @@ def type_states(node, t):
             if line.head == 'back-to':
                 as_in_a_match(line.aim, value, line.aim.path, t)
             else:
-                fits = t.expect(value, type_of(line.aim, t), line.aim, 'die Zustände des states') and fits
+                aim = type_of(line.aim, t)
+                held.append((line.aim, has_function(aim)))
+                fits = t.expect(value, aim, line.aim, 'die Zustände des states') and fits
             if ':after' in line.behind:
                 t.expect(FLOAT, type_of(line.behind[':after'], t), line.behind[':after'], 'die Zeit hinter :after')
             if ':when' in line.behind:
@@ -179,7 +183,13 @@ def type_states(node, t):
     def enum():
         if cases_of(seen(value, t), t) is None and seen(value, t) != ANY:
             t.report('E-TYP-09', start.line, f'die Zustände des states: {show_type(seen(value, t))} ist kein Enum')
+
+    def no_function_held():
+        for state in [state for state, brings in held if brings] or [start]:
+            t.report('E-FUNKTION-02', t.origin(state).line, f'die Zustände des states: in {show_type(seen(value, t))} steckt eine Funktion')
+        t.give_up(value)
     t.known(value, enum)
+    t.soon(no_function_held, lambda: cases_of(seen(value, t), t) is not None and has_function(value))
     return value if fits else ANY                         # where they do not fit, only that (TYPE-25)
 ```
 
@@ -392,8 +402,16 @@ def timed_states(trees):
 TYPED.append(timed_states)
 
 
+def held_by_a_sequence(b, facts):
+    """Is this the name of a let a sequence goes through? Then it holds one value over ticks (STEP-22)."""
+    return any(what == 'let' and step.path == b.place for s, steps in sequences(facts) for what, step in steps)
+
+
 @typer('state-time')
 def type_state_time(node, t):
+    b = named_states(node, t.facts) if len(node.items) == 2 else None
+    if b and held_by_a_sequence(b, t.facts):
+        leave_open(t.facts, 'NR-244', f'die Zeit von {b.name} in Zeile {node.line}, den ein Ablauf hält')
     t.give_up(*[type_of(e, t) for e in node.items[1:]])
     return DURATION
 
@@ -416,6 +434,8 @@ READING.append('state-time')                              # what stands does not
 ![[STATES-21]]
 
 ![[STATES-22]]
+
+![[NR-244]]
 
 ![[STATES-29]]
 

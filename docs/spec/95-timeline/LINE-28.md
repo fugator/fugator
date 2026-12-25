@@ -107,6 +107,14 @@ Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
 (let [x (None) a (track stueck.wnd x)] 1)
 ```
 
+Heißen zwei Timelines gleich, ist nur das der Fehler ([[LINE-01]]); lesen lassen sich die Teile von beiden:
+
+```fuga finding=E-NAME-02@2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(Timeline stueck (Track hell (Key 0:00 0.0)))
+(+ (track stueck.wind (seconds 1.0)) (track stueck.hell (seconds 1.0)))
+```
+
 Was nichts liest, hat auch keinen Typ; der Befund steht darum auch bei denen der Typen, und eine Zusage rechnet ein solches Programm nicht ([[ZS-30]]):
 
 ```pycon

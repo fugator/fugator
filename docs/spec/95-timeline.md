@@ -207,9 +207,10 @@ def named_in(node):
 
 
 def track_named(node, facts):
-    """The Track a form reads; only where named_part says that there is one (LINE-28)."""
+    """The Track a form reads; only where named_part says that there is one (LINE-28), if in the second Timeline of this name."""
     name, part = named_in(node)
-    return track_of(timeline_named(name, facts.top), part)
+    return next(track for tree in facts.notes['timelines'] if text_of(tree.items[1]) == name
+                for track in named_parts(tree, 'Track') if text_of(track.items[1]) == part)
 
 
 def timeline_named(name, trees):
