@@ -364,17 +364,13 @@ PER_COMPONENT = []        # the names that compute per component (LIB-33)
 
 
 def components(value):
-    """The components of a vector or the channels of a color; None for any other value."""
-    if isinstance(value, Vector):
-        return value.components
-    if isinstance(value, Color):
-        return value.channels
-    return None
+    """The components of a vector or of a Stereo (86-devices) or the channels of a color; None for any other value."""
+    return getattr(value, 'components', getattr(value, 'channels', None))
 
 
 def like(value, parts):
     """A value of the same type as value with these components."""
-    return Color(tuple(parts)) if isinstance(value, Color) else Vector(tuple(parts))
+    return type(value)(tuple(parts))
 
 
 def one_number(head, node, env, run):

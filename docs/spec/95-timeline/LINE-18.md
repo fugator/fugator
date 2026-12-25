@@ -29,14 +29,23 @@ Ein Ton, der nicht da ist, ist still ([[FILE-25]]):
 (audio stueck.ton (seconds 1.0))
 ```
 
-Sein Typ ist der, den `audio` in derselben Island hat ([[FILE-19]]):
+Sein Typ ist der, den `audio` in derselben Island hat ([[FILE-19]]), im Sample-Takt also `Stereo`; dort ist er im Modell still ([[ADR-0161]], T4):
 
-```fuga clean open=sound-types
+```fuga clean
 (Sound gong :file "gong.wav")
 (AudioOut boxen)
 (Timeline stueck (Track ton (Clip gong 0:00)))
 (defisland klang :tick 48000 :block 256
   (output boxen (audio stueck.ton (seconds 1.0))))
+```
+
+```fuga clean value=0.5,0.25
+(Sound gong :file "gong.wav")
+(Timeline stueck (Track ton (Clip gong 0:00)))
+(defisland klang :tick 48000 :block 256 :out [(l Float :init 0.5)]
+  (let [x (+ 0.25 (audio stueck.ton (seconds 1.0)))] (send x.left -> l)))
+(port klang l)
+;; @ 0 gong (Sound :duration 1.5)
 ```
 
 Die Stelle ist auch hier eine `Duration` und keine Zahl ([[LINE-10]]), und was herauskommt, ist ein Ton:
@@ -75,6 +84,8 @@ def eval_audio_of(node, env, run):
     if ('Timeline', named_in(node)[0]) not in run.types:
         return eval_sound(node, env, run)
     k = evaluate(node.items[2], env, run).units
+    if reads_samples(run.island):
+        return SILENT                                                                         # FILE-19
     voices = [(source, t, shares, node.path + (n,)) for n, source, t, shares in clips_at(track_read(node, run), k)]
     return Audio(tuple(Voice(source, t, blended(1.0, shares), call) for source, t, shares, call in voices
                        if content_of(run.island, source) is not None))

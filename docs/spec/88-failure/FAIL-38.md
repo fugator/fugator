@@ -139,7 +139,7 @@ def first_values(facts):
 def may_lack(e, facts):
     """Is there something in this expression, or behind a name in it, whose value can lack?"""
     lacking = [n.path for n in facts.notes.get('forms', []) if n.items[0].text == 'raise' or n.items[0].text.endswith('!')
-               or any(text_of(a) == ':blend' and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]               # DRAW-96
+               or any(text_of(a) in SEEN_LATE and not is_keyword(b) for a, b in zip(n.items, n.items[1:]))]
     lacking += [n.path for n in facts.notes.get('holes', []) + loose_sizes(facts)] + [*facts.notes.get('missing-cases', {}), *facts.notes.get('apart', {})]
     leads, first = [(u, p) for u in facts.uses for p in computed_at(u, facts)], first_values(facts)
     parts = [e.path]

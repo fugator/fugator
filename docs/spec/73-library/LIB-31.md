@@ -127,8 +127,8 @@ def type_build(node, t):
 
 
 def of_kind(typ, kind):
-    """A vector whose components are of this kind (a Color is none)."""
-    return isinstance(typ, Con) and typ.name in COMPONENTWISE and COMPONENTWISE[typ.name][0] == kind and typ != COLOR
+    """A vector whose components are of this kind (a Color and a Stereo are none)."""
+    return isinstance(typ, Con) and typ.name in COMPONENTWISE and COMPONENTWISE[typ.name][0] == kind and COMPONENTWISE[typ.name][1] is not None
 
 
 def built_type(head, whole, kind, n, args, node, t):
