@@ -574,7 +574,7 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
 | `;; @ k (Go l)`, `;; @ k (Go l :cue c)`, `;; @ k (Panic)` | jemand löst in Tick `k` diese Aktion aus ([[99-cues]]) |
 | `;; @ k b (key :space)`, `;; @ k b (midi-cc 1) v` | an der Belegung `b` drückt jemand diese Taste, oder dieser Regler geht auf `v` zwischen 0 und 1 ([[99-cues]]) |
-| `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z` ([[74-time]]) |
+| `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z`; hinter Kommas folgen die Umstellungen ihrer Zone ([[74-time]]) |
 
 `v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
 

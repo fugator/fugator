@@ -1,5 +1,9 @@
 //! The same code twice: a test notices every fault in the one, and nothing any in the other.
 
+// As the engine does it: the copy with the switches must build all the same.
+#[cfg(test)]
+extern crate self as probe;
+
 pub mod tested;
 pub mod untested;
 
@@ -43,6 +47,11 @@ mod tests {
                 say(&mut all, &format!("sums {a} {b} {c}"), || sums(a, b, c));
                 say(&mut all, &format!("differ {a} {b} {c}"), || differ(a, b, c));
             }
+        }
+        for n in [0, u32::MAX - 2, u32::MAX - 1, u32::MAX] {
+            say(&mut all, &format!("below_the_last {n}"), || {
+                below_the_last(n)
+            });
         }
         for n in [-1, 0, 1, 2, 3, 9, 10, 11] {
             say(&mut all, &format!("kind {n}"), || kind(n));

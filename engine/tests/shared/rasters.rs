@@ -494,6 +494,9 @@ const WHOLE: &[&str] = &[
      (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
     "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
      (select (< r w) (* r t) w)))",
+    // A picture that a folder writes and nobody else reads (FILE-88).
+    "(Folder out :folder \"out/\") (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (* p.uv.x (float t))))] \
+     (send (WriteImage \"a.png\" r) -> out))",
 ];
 
 /// What the bodies of [`HEARD`] read: ports of an island that sends in every tick, from its fifth one on

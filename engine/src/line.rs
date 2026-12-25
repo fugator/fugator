@@ -7,6 +7,7 @@
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
+use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel, sync_channel};
 use std::time::{Duration, Instant};
 
@@ -14,9 +15,10 @@ use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
     State, Told, as_text, computes, in_short, perform, rehearse,
 };
-use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
+use crate::files::{Record, Root, Watched, gathered, told};
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
+use crate::media::Media;
 use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
@@ -31,8 +33,9 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn and DmxOut of the program on the network; when one of its
-                     files is saved, it goes on as the new program, with what it holds;
+                     the devices OscIn and DmxOut of the program on the network, and reads and
+                     writes its files (File, CsvLog, Folder), which lie beside it; when the program
+                     or a module is saved, it goes on as the new one, with what it holds;
                      the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
@@ -45,6 +48,8 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
   --record FILE      writes the program and what came in to a new file, which run computes again
   --confirm          lets go what a new program has no place for; without it such a program waits
                      until the line ;; confirm comes in
+
+MEDIA
 
 It ends with 0, with 1 where the program has an error or the engine stops at it, and with 2 where it cannot
 do what it was called for.";
@@ -59,6 +64,8 @@ pub struct Engine {
     pub name: &'static str,
     /// Where its rasters and pools compute; without it on the CPU.
     pub device: Option<Opens>,
+    /// What reads its pictures, films and sounds and plays its sound; without it nothing does.
+    pub media: Option<fn() -> Arc<dyn Media>>,
 }
 
 impl Engine {
@@ -69,7 +76,7 @@ impl Engine {
             [mcp, folder @ ..] if mcp == "mcp" => self.serve(folder).map(|()| true),
             _ => Call::of(&args)
                 .map_err(|problem| problem.unwrap_or_else(|| self.usage()))
-                .and_then(|call| call.answered(self.device)),
+                .and_then(|call| call.answered(self)),
         };
         match result {
             Ok(true) => ExitCode::SUCCESS,
@@ -82,7 +89,12 @@ impl Engine {
     }
 
     fn usage(self) -> String {
-        USAGE.replace("fugator", self.name)
+        let media = self.media.map(|media| media().about());
+        let media = media.unwrap_or(
+            "Pictures, films and sounds (Image, Images, Video, Sound) are not read here, and no sound is played.",
+        );
+        let usage = USAGE.replace("fugator", self.name);
+        usage.replace("MEDIA", media)
     }
 
     /// Answers the client of MCP until it closes the input. Each program is computed in a process of its
@@ -92,7 +104,10 @@ impl Engine {
             [apart, folder @ ..] if apart == "--apart" => (true, folder),
             folder => (false, folder),
         };
-        let mut server = Server::default().named(self.name).on(self.device);
+        let mut server = Server::default()
+            .named(self.name)
+            .on(self.device)
+            .reading(self.media.map(|media| media()));
         server = match folder {
             [] => server,
             [folder] if !folder.starts_with("--") => {
@@ -214,7 +229,7 @@ impl Call {
 
     /// Does what the command asks for, and prints its answer. Gives whether the program has no error and
     /// the engine did not stop at it.
-    fn answered(&self, device: Option<Opens>) -> Result<bool, String> {
+    fn answered(&self, engine: Engine) -> Result<bool, String> {
         let (project, watched) = match self.plays {
             true => {
                 let program = Path::new(&self.program);
@@ -223,7 +238,8 @@ impl Call {
             }
             false => (self.project()?, None),
         };
-        let mut device = device.map(|opens| opens()).transpose()?;
+        let project = project.with_media(engine.media.map(|media| media()));
+        let mut device = engine.device.map(|opens| opens()).transpose()?;
         let show = if self.json { in_short } else { as_text };
         let mut write;
         let keep = match &self.pictures {
@@ -358,34 +374,12 @@ impl Call {
             size: self.size,
             ticks: self.ticks,
             lines: &incoming(send.clone()),
+            writes: true,
             changes: Some(&changes),
         };
-        self.look_at(watched, send);
+        watched.tells(send, self.confirm);
         perform(project, &performance, device, show, keep, &mut hear)?;
         Ok(is_whole)
-    }
-
-    /// Sends the program again whenever one of its files has changed.
-    fn look_at(&self, mut files: Watched, changes: Sender<Changed>) {
-        let (confirm, is_recorded) = (self.confirm, self.record.is_some());
-        if !files.can_change() {
-            return;
-        }
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Watched::PAUSE);
-                let Some(mut project) = files.look() else {
-                    continue;
-                };
-                if is_recorded {
-                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
-                }
-                let changed = Changed::Version { project, confirm };
-                if changes.send(changed).is_err() {
-                    return;
-                }
-            }
-        });
     }
 
     /// The program with the files that hold its modules.
@@ -402,7 +396,7 @@ impl Call {
         } else {
             Root::Path(PathBuf::from(&self.program))
         };
-        gathered(root, &self.others, None, Path::new(""))
+        gathered(root, &self.others, None, Some(Path::new("")))
     }
 }
 
@@ -554,8 +548,8 @@ mod tests {
     use std::path::PathBuf;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::Call;
-    use crate::command::Opened;
+    use super::{Call, Engine};
+    use crate::command::{Opened, Opens};
     use crate::kernel::{Device, Given, Kernel, Outside, Refusal};
 
     /// How often [`Refuses`] was asked.
@@ -593,18 +587,27 @@ mod tests {
         (folder, calls)
     }
 
+    /// The engine with this device.
+    fn on(device: Option<Opens>) -> Engine {
+        Engine {
+            name: "fugator",
+            device,
+            media: None,
+        }
+    }
+
     /// Both leave a raster to the device that was opened, and compute it themselves only without one
     /// (GPU-09).
     #[test]
     fn a_command_asks_its_device() {
         let (folder, calls) = calls("asks");
         for (k, call) in calls.iter().enumerate() {
-            let refused = call.answered(Some(|| Ok(Box::new(Refuses) as Opened)));
+            let refused = call.answered(on(Some(|| Ok(Box::new(Refuses) as Opened))));
             assert_eq!(refused, Ok(false));
             assert_eq!(ASKED.load(Ordering::Relaxed), k + 1);
             let pictures = call.pictures.as_ref().unwrap();
             assert_eq!(pictures.read_dir().unwrap().count(), 0);
-            assert_eq!(call.answered(None), Ok(true));
+            assert_eq!(call.answered(on(None)), Ok(true));
             assert_eq!(ASKED.load(Ordering::Relaxed), k + 1);
             assert_eq!(pictures.read_dir().unwrap().count(), 1);
         }
@@ -616,7 +619,7 @@ mod tests {
     fn a_command_without_its_device_does_nothing() {
         let (folder, calls) = calls("without");
         for call in calls {
-            let answer = call.answered(Some(|| Err("no such device".to_string())));
+            let answer = call.answered(on(Some(|| Err("no such device".to_string()))));
             assert_eq!(answer, Err("no such device".to_string()));
             assert!(!call.pictures.unwrap().exists());
         }

@@ -5,6 +5,7 @@ use std::collections::HashSet;
 
 use super::definitions::Sort;
 use super::{Context, Frame, Hole, Role, Step, Walk};
+use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
 use crate::module;
@@ -125,16 +126,17 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (MATCH-04).
     fn unknown_case(&mut self, node: usize, case: &str) {
         match part::of_head(case) {
-            part @ (part::DEVICES | part::CALENDAR) => self.unstated_at(node, part),
+            part::DEVICES => self.unstated_at(node, part::DEVICES),
             _ => self.open_at(node, part::LIBRARY),
         }
     }
 
     /// The enum that has a case of this name, and the number of the case.
     fn case_named(&self, name: &str) -> Option<(usize, usize)> {
-        let of_the_library = || Some((self.out.option, Generic::of(name)?.case()?));
+        let of_an_option = || Some((self.out.option, Generic::of(name)?.case()?));
+        let of_a_weekday = || Some((self.out.weekday, civil::weekday(name)?));
         let known = self.definitions.cases.get(name).copied();
-        known.or_else(of_the_library)
+        known.or_else(of_an_option).or_else(of_a_weekday)
     }
 
     /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
@@ -209,7 +211,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(name) = self.name(node) {
                 names.push(self.bind(branch, node, value, frame));
                 self.out.roles[node] = Role::Caught;
-                if !before.insert(name) {
+                // The name of an own sign holds its types (SIGN-02).
+                let form = self.tree.parent(node);
+                let form = form.filter(|&form| self.tree.children(form).get(1) == Some(&node));
+                let sign = form.and_then(|form| self.definitions.signs.get(&form).cloned());
+                if !before.insert((name, sign)) {
                     self.found("E-NAME-02", self.line(node));
                 }
                 continue;

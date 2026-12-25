@@ -1,8 +1,12 @@
-//! `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`, `60-islands`): where they are
-//! read, and in the body of which `every-when` (EVERY-07).
+//! `now`, `tick-dt`, `tick-rate`, `wall-clock`, and the functions over times (`74-time`, `60-islands`): where they
+//! are read, and in the body of which `every-when` (EVERY-07).
 
-use super::{Role, Scoped, Walk};
+use super::{Context, Role, Scoped, Walk};
+use crate::civil::{self, Dated, Language};
 use crate::collection::Operation;
+use crate::effect::SIGNATURES;
+use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::Tree;
 use crate::time::{Moment, Timed};
 
@@ -28,6 +32,55 @@ impl<'a> Walk<'_, 'a> {
             self.out.roles[node] = Role::Timed(timed);
         }
         timed.is_some()
+    }
+
+    /// Whether a call with this head at `node` is one of a function over civil time, whose arguments the walk
+    /// reads like those of an operator.
+    pub(super) fn is_dated(&mut self, node: usize, head: &str) -> bool {
+        let dated = Dated::of(head);
+        if let Some(dated) = dated {
+            self.out.roles[node] = Role::Dated(dated);
+        }
+        dated.is_some()
+    }
+
+    /// `(format-time x pattern :lang l)` (TIME-44, TIME-47). What the pattern asks for, the type of `x` says. What
+    /// another option means, no rule says; beside one the model types the arguments without a look at what their
+    /// names mean, which goes well only where they have none.
+    pub(super) fn format_time_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
+            return self.nobody_knows(node, SIGNATURES);
+        };
+        let mut lang = None;
+        for (word, value) in options {
+            match self.leaf(word) {
+                Some(":lang") => lang = Some(value),
+                _ if (args.iter()).all(|&arg| self.leaf(arg).is_some_and(leaf::is_value)) => {
+                    self.open_at(node, SIGNATURES);
+                }
+                _ => return self.is_lacking(node, part::FAULT),
+            }
+        }
+        let string = |of: usize| {
+            let text = self.leaf(of);
+            let text = text.filter(|text| leaf::kind(text) == Kind::String);
+            text.map(leaf::string_of)
+        };
+        let lang = lang.map(|lang| string(lang).and_then(|lang| Language::of(&lang)));
+        let pattern = args.get(1).and_then(|&pattern| string(pattern));
+        let pattern = match pattern.map(|text| civil::pattern(&text)).transpose() {
+            Ok(pattern) => pattern,
+            Err(reason) => {
+                self.unstated_at(node, reason);
+                None
+            }
+        };
+        self.children(node, &args, context);
+        self.out.roles[node] = Role::FormatTime {
+            args,
+            pattern,
+            lang,
+        };
     }
 }
 

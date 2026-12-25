@@ -1,0 +1,179 @@
+//! What a program reads of pictures, films, sounds and files, and the sound and the files that it gives to a
+//! device (`87-files`, `86-devices`), with their types.
+
+use super::types::{ANY, AUDIO, BOOL, DURATION, FLOAT, INT, Name, STRING, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT};
+use crate::device::Ports;
+use crate::library::Vector;
+use crate::medium::Look;
+use crate::op::Op;
+use crate::part::FAULT;
+use crate::scope::{Dimensions, SOUND_TYPES};
+
+/// What a read of a source looks at, as [`Role::Look`](crate::scope::Role::Look) has it.
+pub(super) struct Read<'r> {
+    pub(super) look: Look,
+    pub(super) of: Option<usize>,
+    pub(super) args: &'r [usize],
+    pub(super) on: Option<usize>,
+    pub(super) otherwise: Option<usize>,
+}
+
+impl Checker<'_, '_> {
+    /// `(texture v t)`, `(audio q t)`, `(ended? q t)`, `(duration q)` or `(count bs)` (FILE-76). Where no source
+    /// gives that, nobody knows what it is.
+    pub(super) fn look(&mut self, id: usize, read: &Read<'_>) -> Type {
+        let options = read.on.iter().chain(&read.otherwise);
+        let Some(of) = read.of else {
+            let read = read.args.iter().chain(options);
+            let args: Vec<Type> = read.map(|&arg| self.typ(arg)).collect();
+            self.give_up(&args);
+            return ANY;
+        };
+        let is_a_folder = self.scoped.outside.sources.devices[of].kind.name == "Images";
+        for &arg in read.args {
+            let got = self.typ(arg);
+            match is_a_folder {
+                true => self.soon(Later::Place { of: got, node: arg }),
+                false => {
+                    self.expect(DURATION, got, arg, MISFIT);
+                }
+            }
+        }
+        let color = self.types.atom(Name::Vector(Vector::COLOR));
+        let picture = self.types.raster(Dimensions::Two, color);
+        if let Some(on) = read.on {
+            let of = self.typ(on);
+            self.soon(Later::Events { of, node: on });
+        }
+        if let Some(otherwise) = read.otherwise {
+            self.expect(picture, self.typ(otherwise), otherwise, MISFIT);
+        }
+        match read.look {
+            Look::Texture => picture,
+            Look::Audio => self.sound(id),
+            Look::Ended => BOOL,
+            Look::Duration => DURATION,
+            Look::Count => INT,
+            Look::File => ANY,
+        }
+    }
+
+    /// The type of `audio` and `(silence)` where they stand (FILE-19).
+    pub(super) fn sound(&mut self, id: usize) -> Type {
+        if self.scoped.outside.sampled.contains(&id) {
+            self.leave_open_at(id, SOUND_TYPES);
+            return ANY;
+        }
+        AUDIO
+    }
+
+    /// `(WriteText name text)` or `(WriteImage name picture)` (FILE-88).
+    pub(super) fn file_to_write(&mut self, id: usize, is_a_picture: bool, args: &[usize]) -> Type {
+        match *args {
+            [name, content] => {
+                self.expect(STRING, self.typ(name), name, MISFIT);
+                let of = self.typ(content);
+                match is_a_picture {
+                    true => self.soon(Later::Presented { of, node: content }),
+                    false => {
+                        self.expect(STRING, of, content, MISFIT);
+                    }
+                }
+            }
+            _ => self.miscalled(id, args),
+        }
+        self.types.atom(Name::ToWrite { is_a_picture })
+    }
+
+    /// `(texture bs i)`: a place in the folder or the name of a file in it (FILE-34, FILE-35).
+    pub(super) fn is_a_place(&mut self, of: Type, node: usize) {
+        if self.types.now(of) != STRING {
+            self.expect(INT, of, node, MISFIT);
+        }
+    }
+
+    /// What stands behind `:on` is events (FILE-17).
+    pub(super) fn are_events(&mut self, of: Type, node: usize) {
+        if !self.types.is_any(of) && self.types.name(of) != Some(Name::Events) {
+            self.does_not_fit(node);
+        }
+    }
+
+    fn does_not_fit(&mut self, node: usize) {
+        let (line, _) = self.blamed(node, MISFIT);
+        self.report(MISFIT, line);
+    }
+
+    /// What an output for sound gets: an `Audio` or a sample (DEVICE-76).
+    pub(super) fn is_heard(&mut self, of: Type, node: usize) {
+        if self.types.now(of) == AUDIO {
+            self.heard.push(node);
+        } else {
+            self.expect(FLOAT, of, node, MISFIT);
+        }
+    }
+
+    /// A message has a type that its device takes (DEVICE-90, FILE-77, FILE-88).
+    pub(super) fn is_told(&mut self, of: Type, device: usize, node: usize) {
+        let to = &self.scoped.outside.sources.devices[device];
+        let fits = match (to.kind.ports, &to.file) {
+            (Ports::Lines, Some(entry)) => {
+                let want = self.declared(&entry.declared);
+                !self.types.is_any(want) && self.types.now(want) == self.types.now(of)
+            }
+            // Its declaration has a finding.
+            (Ports::Lines, None) => true,
+            _ => matches!(self.types.name(of), Some(Name::ToWrite { .. })),
+        };
+        if !fits && !self.types.is_any(of) {
+            self.does_not_fit(node);
+        }
+    }
+
+    /// DEVICE-76: an island that computes samples gives samples to an output for sound, and every other one an
+    /// `Audio`.
+    pub(super) fn sounds(&mut self) {
+        let scoped = self.scoped;
+        let mut wrong = Vec::new();
+        for of in &scoped.outside.sounds {
+            let is_whole = self.heard.iter().any(|&node| self.lies_in(node, of.node));
+            let place = (self.line(of.node), of.sink);
+            if of.is_whole != is_whole && !wrong.contains(&place) {
+                // The model reports it a second time where something else does not fit in that line (TYPE-21).
+                if self.found.contains(&(place.0, MISFIT))
+                    || self.there.contains(&(place.0, MISFIT))
+                {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                wrong.push(place);
+                self.there.push((place.0, MISFIT));
+            }
+        }
+    }
+
+    /// Two sounds at once, or one that a number makes louder (FILE-20); none of another pair.
+    pub(super) fn pair_of_sounds(
+        &mut self,
+        node: usize,
+        op: Op,
+        [a, b]: [(Type, usize); 2],
+    ) -> Option<Type> {
+        let is_a_sound = |of: Type| self.types.now(of) == AUDIO;
+        let is_beside_a_number = (is_a_sound(a.0) || is_a_sound(b.0))
+            && [a, b].iter().any(|of| self.types.is_number(of.0));
+        let is_one = match op {
+            Op::Add => is_a_sound(a.0) && is_a_sound(b.0),
+            Op::Multiply => is_beside_a_number,
+            _ => false,
+        };
+        if !is_one {
+            return None;
+        }
+        let whole = self.given(self.args(node));
+        let values = whole.iter().map(|&(of, _)| of).collect();
+        self.only_beside_texels(&whole, values);
+        Some(AUDIO)
+    }
+}

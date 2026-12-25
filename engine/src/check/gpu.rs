@@ -59,6 +59,21 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
+        // The model finds what no GPU body does also where a chain hands it to a form that the checker does not read,
+        // though it stands in that form then (DEFOP-31), and it takes a `module` or a `use` there for a call.
+        let mut brackets = scoped.handed_on.iter();
+        let is_misread =
+            |&node: &usize| inside[node] && scoped.holds_one_like_a_form(self.tree, node);
+        let is_a_module = |node: usize| {
+            inside[node]
+                && match bodies.contains(&node) {
+                    true => scoped.is_a_module_over_a_form(self.tree, node),
+                    false => scoped.is_a_module_in_a_form(self.tree, node),
+                }
+        };
+        if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
+            self.unstated.get_or_insert(FAULT);
+        }
         // Where a name is bound stands no expression.
         for binding in &scoped.bindings {
             inside[binding.name] = false;
@@ -69,8 +84,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.geometry_there(&typed);
         self.lists_there(&typed, following);
         self.state_there(following);
-        self.values_there("E-GPU-04", STRING, &typed);
-        self.values_there("E-GPU-17", ID, &typed);
+        let maps = self.maps_there(&typed);
+        self.values_there("E-GPU-04", STRING, &typed, maps);
+        self.values_there("E-GPU-17", ID, &typed, Vec::new());
         self.rasters_there();
         self.lists_as_texels(following);
     }
@@ -91,7 +107,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// Where a GPU body compares values that hold a list, and are none.
+    /// Where a GPU body compares values that hold a list or a map, and are none.
     fn comparisons_there(&mut self) {
         let mut found = Vec::new();
         for met in self.interfaces_met.clone() {
@@ -101,12 +117,13 @@ impl<'t, 'a> Checker<'t, 'a> {
                 of,
                 ..
             } = met;
-            let is_a_list = |types: &Types, of| types.name(of) == Some(Name::List);
+            let is_one = |types: &Types, of| matches!(types.name(of), Some(Name::List | Name::Map));
             let mut element = of;
-            while is_a_list(&self.types, element) {
-                element = self.types.args(element)[0];
+            // Of a map the values: its keys hold neither (DATA-38).
+            while is_one(&self.types, element) {
+                element = *self.types.args(element).last().expect("it has elements");
             }
-            if interface == Common::Eq && self.carries(element, is_a_list) {
+            if interface == Common::Eq && self.carries(element, is_one) {
                 found.push(node);
             }
         }
@@ -294,7 +311,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_one = |types: &Types, of: Type| {
             matches!(
                 types.name(of),
-                Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
+                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
             )
         };
         self.is_a_path(id) && self.carries(self.typ(id), is_one)
@@ -491,12 +508,28 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
+    /// The maps in a GPU body (GPU-41), but for one out of a field, which has its own finding (GPU-28).
+    fn maps_there(&mut self, typed: &[usize]) -> Vec<usize> {
+        let mut found = typed.to_vec();
+        found.retain(|&id| self.types.name(self.typ(id)) == Some(Name::Map));
+        found.retain(|&id| !self.is_out_of_a_field(id));
+        found
+    }
+
     /// A finding where a GPU body has a value of this type: as the value of an expression, or inside what it
-    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07).
-    fn values_there(&mut self, code: &'static str, wanted: Type, typed: &[usize]) {
+    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07). So have
+    /// these `others`.
+    fn values_there(
+        &mut self,
+        code: &'static str,
+        wanted: Type,
+        typed: &[usize],
+        others: Vec<usize>,
+    ) {
         let is_one = |checker: &Self, id: usize| checker.types.now(checker.typ(id)) == wanted;
         let mut found: Vec<usize> = typed.to_vec();
         found.retain(|&id| is_one(self, id));
+        found.extend(others);
         let mut unsure = Vec::new();
         for met in self.interfaces_met.clone() {
             let Met { node, of, .. } = met;
