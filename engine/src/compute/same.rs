@@ -174,16 +174,17 @@ impl Builder<'_, '_, '_, '_> {
         })
     }
 
-    /// `now`, `tick-dt` or `tick-rate`.
+    /// `now`, `tick-dt`, `tick-rate` or `wall-clock`.
     pub(super) fn moment(&mut self, at: At, moment: Moment) -> Result<Held, &'static str> {
+        let rests_on_the_length = !matches!(moment, Moment::Now | Moment::WallClock);
         let slower = match self.slower(at) {
             None => None,
             // Every element has its own.
-            Some(Slower::Inside(_)) if !matches!(moment, Moment::Now) => return Err(NO_KERNEL),
+            Some(Slower::Inside(_)) if rests_on_the_length => return Err(NO_KERNEL),
             Some(Slower::Inside(_)) => None,
             Some(Slower::Outside(every, lane)) => Some((every, lane)),
         };
-        let value = self.walk.one_moment(moment, slower)?;
+        let value = self.walk.one_moment(at.1, moment, slower)?;
         self.held_outside(&value, 0, Type::Unknown)
     }
 

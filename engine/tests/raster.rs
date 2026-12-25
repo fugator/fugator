@@ -601,3 +601,26 @@ fn a_raster_has_the_size_it_is_generated_with() {
         );
     }
 }
+
+/// RASTER-16, FAIL-38: rasters of one size give the same, whether the text shows that or only the tick, as long as
+/// nothing keeps a value that two different sizes would take away.
+#[test]
+fn a_size_that_only_the_tick_shows_changes_nothing() {
+    let of = |side: &str, body: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1)\n\
+             \x20     r (fill (pixels 2 1) 1.0)\n\
+             \x20     s (fill (pixels {side} 1) (float t))]\n  {body})"
+        )
+    };
+    for body in [
+        "(+ r s)",
+        "(mean (+ r s) :else 0.0)",
+        "(for-each [x [1.0 2.0]] (+ x (mean (* r s) :else 0.0)))",
+        "(let [f (fn [x] (+ x (mean (+ r s) :else 0.0)))] (f 1.0))",
+    ] {
+        let known = values(&of("2", body), Size::Unknown);
+        let shown = values(&of("(if (< t 9) 2 1)", body), Size::Unknown);
+        assert_eq!(shown, known, "{body}");
+    }
+}

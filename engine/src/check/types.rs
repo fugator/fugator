@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::{Declared, Dimensions, Geometry};
 
@@ -37,6 +38,16 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
+    /// A point of the wall clock, a day or a time of day (TIME-21).
+    Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// A function: the types of its parameters, then that of its result.
@@ -95,9 +106,13 @@ pub(super) const UNIT: Type = Type::Con(6);
 pub(super) const ID: Type = Type::Con(7);
 pub(super) const SHOW_TIME: Type = Type::Con(8);
 pub(super) const DURATION: Type = Type::Con(9);
+pub(super) const WALL_TIME: Type = Type::Con(10);
+pub(super) const DATE: Type = Type::Con(11);
+pub(super) const TIME_OF_DAY: Type = Type::Con(12);
+pub(super) const AUDIO: Type = Type::Con(13);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 10] = [
+const FIRST: [Name; 14] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -108,7 +123,20 @@ const FIRST: [Name; 10] = [
     Name::Id,
     Name::ShowTime,
     Name::Duration,
+    Name::Civil(Civil::WallTime),
+    Name::Civil(Civil::Date),
+    Name::Civil(Civil::TimeOfDay),
+    Name::Audio,
 ];
+
+/// A type of civil time.
+pub(super) fn civil(of: Civil) -> Type {
+    match of {
+        Civil::WallTime => WALL_TIME,
+        Civil::Date => DATE,
+        Civil::TimeOfDay => TIME_OF_DAY,
+    }
+}
 
 /// What leaves a type open where nothing fixes it: at which of them `E-TYP-01` stands, the first kind
 /// first (TYPE-29).
@@ -723,6 +751,16 @@ impl Types {
         false
     }
 
+    /// Whether a type variable of a signature lies in it (TYPE-08).
+    pub(super) fn has_variable(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| matches!(types.name(t), Some(Name::Rigid(_))))
+    }
+
+    /// Whether a hole lies in it.
+    pub(super) fn has_any(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_any(t))
+    }
+
     /// Whether a hole lies in it, or something of which nothing is known.
     pub(super) fn has_hole(&mut self, t: Type) -> bool {
         self.find(t, |types, t| {
@@ -762,6 +800,10 @@ impl Types {
             Name::StrokeId => Declared::StrokeId,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Audio => Declared::Audio,
+            Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
+            Name::OscMessage => Declared::OscMessage,
+            Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),
@@ -1131,6 +1173,66 @@ impl Types {
             Type::Var(_) => ANY,
             t => self.with_args(t, |types, arg| types.closed_in(arg, depth + 1)),
         }
+    }
+
+    /// This type with what the other one says where it has a hole (TYPE-34).
+    pub(super) fn completed(&mut self, t: Type, other: Type) -> Type {
+        self.completed_in(t, other, 0)
+    }
+
+    fn completed_in(&mut self, t: Type, other: Type, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        let (t, other) = (self.now(t), self.now(other));
+        if self.is_large() || t == other {
+            return t;
+        }
+        if t == ANY {
+            return other;
+        }
+        let others = self.args(other).to_vec();
+        if self.name(t).is_none()
+            || self.name(t) != self.name(other)
+            || self.args(t).len() != others.len()
+        {
+            return t;
+        }
+        let mut others = others.into_iter();
+        self.with_args(t, |types, arg| {
+            let other = others.next().expect("it has as many");
+            types.completed_in(arg, other, depth + 1)
+        })
+    }
+
+    /// What is open in this type where the other one, which must be the same, has a hole (TYPE-34).
+    pub(super) fn beside_holes(&mut self, t: Type, other: Type) -> Vec<u32> {
+        let (mut open, mut todo) = (Vec::new(), vec![(t, other)]);
+        while let Some((t, other)) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() {
+                break;
+            }
+            if self.is_any(other) {
+                open.extend(self.open(t));
+            } else {
+                let (args, others) = (self.args(t).iter(), self.args(other).iter());
+                todo.extend(args.copied().zip(others.copied()));
+            }
+        }
+        open
+    }
+
+    /// Whether a hole lies in it.
+    pub(super) fn holds_any(&mut self, t: Type) -> bool {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() || self.is_any(t) {
+                return !self.is_large();
+            }
+            todo.extend(self.args(t));
+        }
+        false
     }
 
     /// Whether two types without anything open in them are the same.

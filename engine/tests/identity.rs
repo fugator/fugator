@@ -286,3 +286,25 @@ fn a_stroke_id_is_a_type_like_an_id() {
     let own = "(defrecord NAME (n Int)) (defop n [(of NAME)] -> Int of.n) (n (NAME :n 3))";
     assert_eq!(of(own, "StrokeId"), of(own, "Own"));
 }
+
+/// RAND-02, ID-03: each call of an operator that calls itself has places of its own, so that two of them make neither
+/// one number nor one id. Where the engine stops instead, it gives nothing wrong.
+#[test]
+fn each_depth_of_a_recursion_is_a_place() {
+    for (of, call) in [("Float", "(random)"), ("Id", "(new-id)")] {
+        for calls in ["(f (- n 1))", "(g (- n 1))"] {
+            let text = format!(
+                "(defop f [(n Int)] -> (List {of}) (if (< n 1) (list {of}) (append [{call}] {calls})))
+                 (defop g [(n Int)] -> (List {of}) (f n))
+                 (let [all (f 2)] (= (first all) (last all)))"
+            );
+            match run(&Program::new(&text), &Recording::ticks(TICKS)) {
+                Outcome::Values { ticks, .. } => {
+                    let values = ticks.iter().map(|tick| &tick.value);
+                    values.for_each(|v| assert_eq!(v, &Some(Value::Bool(false)), "{text}"));
+                }
+                other => assert!(matches!(other, Outcome::Stop { .. }), "{text}: {other:?}"),
+            }
+        }
+    }
+}

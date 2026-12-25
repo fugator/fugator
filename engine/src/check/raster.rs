@@ -6,7 +6,8 @@ use super::types::{ANY, FLOAT, INT, Left, Name, Shape, Type, UNIT};
 use super::waiting::Later;
 use super::{BOOL, Checker, MISFIT, Step};
 use crate::library::Vector;
-use crate::part::{FAULT, LIBRARY};
+use crate::medium::Look;
+use crate::part::LIBRARY;
 use crate::reading::Filter;
 use crate::scope::{Dimensions, Given, Role, Scoped, Target};
 
@@ -19,6 +20,7 @@ pub(super) fn computes_on_the_gpu(scoped: &Scoped) -> bool {
             ..
         } => *on_the_gpu,
         Role::Vector { .. } => false,
+        Role::Look { look, .. } => matches!(look, Look::Texture),
         _ => role.is_of_rasters(),
     };
     !scoped.texels.is_empty() || scoped.roles.iter().any(is_there)
@@ -146,30 +148,8 @@ impl Checker<'_, '_> {
             false => self.types.one_or_raster(self.line(id), texel, true),
         };
         let wanted = self.types.function(&[place], given);
-        let fits = self.expect(wanted, self.typ(delegate), delegate, MISFIT);
-        if let Role::Prev {
-            start: Some(start), ..
-        } = self.scoped.roles[delegate]
-            && self.is_place_misread(start, fits)
-        {
-            self.unstated.get_or_insert(FAULT);
-        }
+        self.expect(wanted, self.typ(delegate), delegate, MISFIT);
         self.new_raster(size, texel, id)
-    }
-
-    /// Whether this `fn` that stands in a `prev` does with its place what the model reads in another way there: where
-    /// it calls it, the model finds no field in the place (RASTER-09), and where the `fn` does not fit, it says that
-    /// of each field besides (REC-04).
-    fn is_place_misread(&self, function: usize, fits: bool) -> bool {
-        let scoped = self.scoped;
-        let Role::Fn { params, .. } = &scoped.roles[function] else {
-            return false;
-        };
-        let is_a_path = |node: usize| self.tree.leaf(node).is_some_and(|text| text.contains('.'));
-        scoped.uses.iter().any(|of| {
-            params.first() == Some(&scoped.bindings[of.binding].name)
-                && (self.tree.headed_by(of.node).is_some() || !fits && is_a_path(of.node))
-        })
     }
 
     /// Whether the delegate gives a texture or a volume that it makes itself: that has its own finding (GPU-29,
@@ -193,7 +173,7 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        let makes_one = self.types.has_sides(self.typ(value))
+        self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
@@ -204,12 +184,7 @@ impl Checker<'_, '_> {
                             gives: Given::Picture,
                             ..
                         }
-                ));
-        // The model takes a chain for something else than the call that it stands for (DEFOP-31).
-        if makes_one && self.tree.is_a_chain(value) {
-            self.unstated.get_or_insert(FAULT);
-        }
-        makes_one
+                ))
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).

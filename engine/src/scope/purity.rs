@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use super::effect::Place;
 use super::names::circles;
 use super::{Context, Defop, Role, Scoped, Target, Walk};
+use crate::civil::ReadBy;
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -113,7 +114,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         Place {
             node,
             in_fn: !self.fns.is_empty(),
-            in_start: !self.starts.is_empty(),
+            // In the `:init` of a pool nothing may act either, as in a delegate (EFFECT-21).
+            in_start: self.starts.len() > self.pools,
         }
     }
 
@@ -165,7 +167,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 return self.unstated(MANY_FINDINGS);
             }
         }
-        self.found_in_inits(&mut found);
         self.found_in_defops(&mut found);
         self.found_in_defaults(&mut found);
         if found.len() > MOST_FINDINGS {
@@ -222,25 +223,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 usize::from(defop.stateful || defop.reads && is_inside)
             }
             _ => self.cells_at(site.node),
-        }
-    }
-
-    /// PURE-12: an `:init` is the start value of every place, and what a `fn` in it computes has no state; but of
-    /// the `fn` that lie in one another only the outermost counts.
-    fn found_in_inits(&self, found: &mut Vec<(&'static str, usize)>) {
-        for &init in &self.inits {
-            let mut node = init;
-            while node < self.out.ends[init] {
-                if !matches!(self.out.roles[node], Role::Fn { .. }) {
-                    node += 1;
-                    continue;
-                }
-                for site in self.sites_in(node) {
-                    let cells = self.cells_for(site, node);
-                    found.extend(std::iter::repeat_n(("E-REIN-05", site.node), cells));
-                }
-                node = self.out.ends[node];
-            }
         }
     }
 
@@ -324,6 +306,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for (of, next) in every.iter_mut().enumerate() {
             next.extend(self.defined_methods(of));
+            next.extend(self.mixing_methods(of));
         }
         for (of, circle) in circles(&every).into_iter().enumerate() {
             self.out.defops[of].is_counted = circle.is_some();
@@ -341,6 +324,17 @@ impl<'t, 'a> Walk<'t, 'a> {
         let defops = &self.out.defops;
         let of = defops[method].method.and(name(&defops[method]));
         (0..defops.len()).filter(move |&k| of.is_some() && defops[k].free && name(&defops[k]) == of)
+    }
+
+    /// The method of each instance of `Lerp` with which the library may mix in this one (FADE-52, IFACE-28).
+    fn mixing_methods(&self, defop: usize) -> impl Iterator<Item = usize> {
+        let node = self.out.defops[defop].node;
+        let mut inside = node..self.out.ends[node];
+        let is_mixing = inside.any(|node| self.out.mixes(self.tree, node));
+        let defops = self.out.defops.iter().enumerate();
+        let methods = defops.filter(move |_| is_mixing);
+        let methods = methods.filter(|(_, of)| of.free && self.tree.head(of.node) == Some("lerp"));
+        methods.map(|(k, _)| k)
     }
 
     /// Whether a branch or the body of a `for-each` lies between a `defop` and a place in it.
@@ -405,9 +399,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     matches!(self.out.roles[k], Role::Entered { .. }) && !cells.contains(&k)
                 };
                 let nodes = defop.node..self.out.ends[defop.node];
-                let reads = nodes.filter(|&k| self.reads(k) || is_the_bit(k));
-                let reads = reads.filter(|&k| !self.is_in_a_pattern(k));
-                found.extend(reads.map(|k| ("E-FREI-01", k)));
+                for k in nodes.filter(|&k| !self.is_in_a_pattern(k)) {
+                    let times = self.times_it_reads(k) + usize::from(is_the_bit(k));
+                    found.extend(std::iter::repeat_n(("E-FREI-01", k), times));
+                }
             }
         }
     }
@@ -431,12 +426,34 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether a form reads something of its surroundings beside `(entered?)`: a port, a Control, a
-    /// `Stored`, a trigger, the time or its place (PORT-22, RAND-07).
+    /// `Stored`, a trigger, the time or its place (PORT-22, RAND-07), or the time zone of the computer.
     pub(super) fn reads(&self, node: usize) -> bool {
-        matches!(self.out.roles[node], Role::Moment(_)) || self.is_a_form_of(node, &READERS)
+        self.times_it_reads(node) > 0
     }
 
-    /// Whether the checker reads a node as a form with one of these heads, however it is written.
+    /// How many findings a node has where it may read nothing: at `wall-clock.date` it reads the clock and the
+    /// time zone.
+    fn times_it_reads(&self, node: usize) -> usize {
+        usize::from(self.reads_more_than_the_zone(node)) + self.times_it_reads_the_zone(node)
+    }
+
+    fn reads_more_than_the_zone(&self, node: usize) -> bool {
+        let role = &self.out.roles[node];
+        matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
+            || self.is_a_form_of(node, &READERS)
+    }
+
+    /// TIME-23, TIME-33, TIME-42 to TIME-44. The checker says so, as it takes the types.
+    fn times_it_reads_the_zone(&self, node: usize) -> usize {
+        let reads = [ReadBy::Itself, ReadBy::ItsText].map(|by| (node, by));
+        let reads = reads
+            .iter()
+            .filter(|read| self.out.zone_reads.contains(read));
+        reads.count()
+    }
+
+    /// Whether the checker reads a node as a form with one of these heads, however it is written. What the program
+    /// defines can have such a name, too: a method of an interface, or a `defop` that is like a hole.
     pub(super) fn is_a_form_of(&self, node: usize, heads: &[&str]) -> bool {
         let is_met = !matches!(
             self.out.roles[node],
@@ -445,27 +462,47 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Call { .. }
                 | Role::Record { .. }
                 | Role::Case { .. }
+                | Role::Definition
                 | Role::Defop(_)
                 | Role::Branch { .. }
                 | Role::Pattern { .. }
         );
-        is_met
-            && self
-                .tree
-                .head(node)
-                .is_some_and(|head| heads.contains(&head))
+        let is_one =
+            |head: &str| heads.contains(&head) && !self.definitions.meanings.contains_key(head);
+        is_met && self.tree.head(node).is_some_and(is_one)
     }
 
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such
     /// (PORT-22).
     pub(super) fn needs_its_place(&self, node: usize) -> bool {
+        self.needs_more_than_the_zone(node) || self.times_it_reads_the_zone(node) > 0
+    }
+
+    fn needs_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
         matches!(
             role,
             Role::Entered { .. } | Role::Prev { .. } | Role::EveryWhen { .. }
         ) || role.cells() > 0
-            || self.reads(node)
+            || self.reads_more_than_the_zone(node)
             || self.is_a_form_of(node, &ACTS)
+    }
+
+    /// Whether something in one of the values of a script, or in an operator that it names, needs its place. The
+    /// script says itself in which time zone the computer stands, so what reads that does not count
+    /// (`72-sources`).
+    pub(super) fn is_a_value_bound(&self) -> bool {
+        let mut values = self.tree.values().iter().peekable();
+        if values.peek().is_none() {
+            return false;
+        }
+        let needing = self
+            .out
+            .reaching(|node, _| self.needs_more_than_the_zone(node));
+        let mut nodes = values.flat_map(|&value| value..self.out.ends[value]);
+        nodes.any(|k| {
+            self.needs_more_than_the_zone(k) || self.named_at(k).is_some_and(|of| needing[of])
+        })
     }
 
     /// Whether something in a node, or in an operator that it names, needs its place. For each `defop`

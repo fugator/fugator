@@ -125,7 +125,7 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let read = match target {
-            Target::Name(used) => self.held_by_name(instance, used),
+            Target::Name(used) => self.held_by_name(instance, used, active)?,
             Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));

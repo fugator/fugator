@@ -77,7 +77,13 @@ impl Declared {
             | (Declared::Keyword, Value::Keyword(_))
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
+            | (Declared::Audio, Value::Audio(_))
+            | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
+            (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
+                *is_a_picture == matches!(**content, Value::Raster { .. })
+            }
+            (Declared::Civil(of), Value::Civil(is, _)) => of == is,
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }
@@ -134,6 +140,17 @@ pub(crate) fn size(value: &Value) -> usize {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
+        Value::Audio(voices) => 1 + voices.len(),
+        Value::ToWrite { name, content } => {
+            let texels = match &**content {
+                Value::Raster { size, .. } => size.iter().map(|&side| side as usize).product(),
+                content => size(content),
+            };
+            1 + name.len() + texels
+        }
+        Value::OscMessage { address, arguments } => {
+            1 + address.len() + arguments.iter().map(size).sum::<usize>()
+        }
         Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
         Value::Map(entries) => {
             1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()

@@ -34,18 +34,11 @@ impl<'t> Walk<'t, '_, '_> {
             first: of.variables.start,
             of: fixed.map(stands_for).collect(),
         };
-        let Some((interface, number)) = of.method else {
+        if of.method.is_none() {
             return Ok((of.node, types));
-        };
+        }
         // Without an instance the checker has a finding or knows no type.
-        let instances = &self.scoped.interfaces[interface].instances;
-        let methods = types.of.first().and_then(|of| {
-            // For a value on the GPU that of its texel (GPU-79).
-            instances
-                .get(of)
-                .or_else(|| instances.get(of.off_the_gpu()))
-        });
-        let method = methods.and_then(|methods| methods[number]);
+        let method = self.scoped.method_at(defop, types.of.first());
         let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }

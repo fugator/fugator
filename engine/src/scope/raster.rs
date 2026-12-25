@@ -4,10 +4,10 @@
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
 use super::device::is_an_output;
-use super::{Given, Role, Says, Walk, rates};
+use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::leaf::{self, Kind};
-use crate::part;
+use crate::part::ISLAND_RASTERS;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -135,6 +135,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     )
                 }
             };
+            // The model reads all of it as an expression.
+            if self.holds_a_finding_of_its_own(size) {
+                self.unstated_at(size, ISLAND_RASTERS);
+            }
             match self.tree.head(of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),
                 Some("vox") => self.found("E-TYP-09", self.line(size)),
@@ -144,10 +148,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
-    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
-    /// which `main` does not reach. An output gives `main` the size of its device (RASTER-16), and where nobody says
-    /// that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
+    /// Whether anything in this size of an island may have a finding of its own, beside what kind of size it is: a leaf
+    /// that is no number, or a form other than one of a size.
+    fn holds_a_finding_of_its_own(&self, size: usize) -> bool {
+        (size..self.tree.end(size)).any(|node| match self.leaf(node) {
+            Some(text) => leaf::kind(text) == Kind::NoNumber || leaf::is_beyond_a_float(text),
+            None => {
+                let is_a_list = matches!(
+                    &self.tree.nodes()[node].item,
+                    Item::Seq {
+                        bracket: Bracket::Square,
+                        ..
+                    }
+                );
+                let is_of_a_size = |head| match head {
+                    "rel" | "size-of" | "fill" | "vox" => true,
+                    "pixels" => self.tree.children(node).len() == 3,
+                    _ => false,
+                };
+                !is_a_list && !self.tree.head(node).is_some_and(is_of_a_size)
+            }
+        })
+    }
+
+    /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures
+    /// have a finding, which the types say ([`Scoped::unmeasured`]). An output gives `main` the size of its device
+    /// (RASTER-16), and where nobody says that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
         let (is_without, is_unsaid) = match self.out.size {
             Size::Of(..) => (false, false),
@@ -157,8 +183,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (!has_an_output, has_an_output)
             }
         };
-        self.misread_as_a_drawing(is_without);
-        let mut each = self.out.all(|role| match role {
+        let each = self.out.all(|role| match role {
             Role::Rel(_) => true,
             Role::Draw(drawing) => {
                 let of = [Says::Size, Says::Into].map(|says| drawing.option(says));
@@ -172,45 +197,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         if is_unsaid {
             self.out.stops_at(first, OUTPUT_SIZE);
         }
-        if !is_without {
-            return;
-        }
-        let tops = self.tree.tops().iter().copied();
-        let is_defined =
-            |&top: &usize| matches!(self.out.roles[top], Role::Defop(_) | Role::Island);
-        let main = tops.filter(|top| !is_defined(top)).collect();
-        let main = self.out.inside(&self.out.reached(self.tree, main));
-        let elsewhere = self.out.in_other_islands(self.tree);
-        each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
-        self.found_at_each("E-GROESSE-02", &each);
-    }
-
-    /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
-    /// it reports at a target: that it has no size, or what is wrong with its options.
-    fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
-        let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
-        let mut each = rates::misread(self.tree, &self.out, is_word);
-        // It takes what a chain hands on for one also where the checker does not look.
-        let is_in_a_chain = |node: usize| {
-            let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
-            around.any(|node| self.tree.nodes()[node].chain().is_some())
-        };
-        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node) || is_in_a_chain(node));
-        let has_options = |&id: &usize| {
-            let parts = self.tree.children(id).iter();
-            parts.skip(1).any(|&part| self.keyword(part).is_some())
-        };
-        let with_options = each.iter().copied().find(has_options);
-        let first = each.first().copied().filter(|_| is_without_a_size);
-        if let Some(at) = first.or(with_options) {
-            self.unstated_at(at, part::FAULT);
-        }
-    }
-
-    /// The same finding at each of these forms, also where two begin in one line.
-    fn found_at_each(&mut self, code: &str, forms: &[usize]) {
-        for &id in forms {
-            self.found(code, self.line(id));
+        if is_without {
+            self.out.unmeasured = each;
         }
     }
 

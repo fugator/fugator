@@ -28,7 +28,6 @@ use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::mixing::Way;
-use super::names::of_a_path;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
@@ -37,7 +36,6 @@ use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
-use crate::leaf::{self, Kind};
 use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
@@ -453,13 +451,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
-    /// however much the engine counts (GPU-37). The checker finds it in the text of a GPU body only (#600).
+    /// however much the engine counts (GPU-37).
     pub(super) fn too_large(&self) -> &'static str {
-        let scoped = self.walk.scoped;
-        let calls_itself = |body: &Body| match scoped.roles[body.code.start] {
-            Role::Defop(defop) => scoped.defops[defop].is_counted,
-            _ => false,
-        };
+        let calls_itself = |body: &Body| self.walk.is_recursive(body.code.start);
         match self.bodies.iter().any(calls_itself) {
             true => NO_KERNEL,
             false => STEPS,
@@ -1121,7 +1115,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let Some(cell) = self.cell(instance, name, lane) else {
             return Ok(None);
         };
-        let data = cell.data.behind(fields_of(path));
+        let (data, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
         let held = self.held_outside(&data, lane, of)?;
@@ -1188,14 +1182,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
             Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
-            Role::Name(used) => {
-                let text = self.leaf(node);
-                let path = match leaf::kind(text) {
-                    Kind::FieldPath => text.split_once('.').map_or("", |(_, path)| path),
-                    _ => "",
-                };
-                self.read(body, *used, path)?
-            }
+            Role::Name(used) => self.read(body, *used, walk.tree.fields(node))?,
             Role::Body { bound, body: last } => {
                 let last = *last.last().expect("a body has an expression");
                 let eager = self.steps_of(body, &self.eager(bound));
@@ -1876,7 +1863,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let field = of_a_path(&column.data, path);
+                let (field, lane) = self.walk.in_a_lane(&column.data, lane, path)?;
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }

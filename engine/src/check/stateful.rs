@@ -69,9 +69,10 @@ impl Checker<'_, '_> {
 
     /// Each value has the type that is wanted at its place; for each whether it has.
     fn are(&mut self, want: &[Type], given: &[(Type, usize)]) -> Vec<bool> {
-        let mut fit = Vec::new();
-        for (&want, &(got, node)) in want.iter().zip(given) {
-            fit.push(self.expect(want, got, node, MISFIT));
+        let mut fit = vec![true; given.len()];
+        for k in self.holes_last(given) {
+            let (got, node) = given[k];
+            fit[k] = self.expect(want[k], got, node, MISFIT);
         }
         fit
     }

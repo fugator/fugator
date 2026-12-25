@@ -28,7 +28,7 @@ Satz N53 zu E18 Regel 2 ([[ADR-0124]]). Nur was sich ändert, beginnt neu. Eine 
 ['true', 'true']
 ```
 
-Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als dasselbe liest ([[ADR-0133]], Z7); ist die Datei oder der Typ ein anderer, ist sie eine neue Quelle, und was in der Datei steht, sagt erst das Drehbuch:
+Eine Quelle aus einer Datei behält ihren Inhalt, solange sie dieselbe Datei als dasselbe liest ([[ADR-0133]], Z7); ist die Datei oder der Typ ein anderer, ist sie eine neue Quelle, und was in der Datei steht, sagt erst das Drehbuch ([[MEDIA-02]]):
 
 ```pycon
 >>> def after_swap(before, after, lines):
@@ -107,6 +107,7 @@ def devices_after_swap(s, new):
         if same:
             new.islands.since[g], new.islands.present[g] = s.islands.since[g], s.islands.present[g]
             new.islands.loaded.update({q: content for q, content in s.islands.loaded.items() if q == g})
+            new.islands.late.update({at: stands for at, stands in s.islands.late.items() if at[1] == g})
         for key in [key for key in new.islands.letters if key[0] == g]:
             if not (same and (key[1] in (THERE, HEARD) or same_output(s, new, key))):
                 del new.islands.letters[key]

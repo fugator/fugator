@@ -10,7 +10,6 @@ use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::{Spatial, Vector};
-use crate::part::FAULT;
 use crate::scope::{
     Declared, Dimensions, Drawing, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -65,16 +64,7 @@ impl<'t> Checker<'t, '_> {
 
     /// The type of what `camera` gives and `:camera` takes.
     pub(super) fn type_of_a_camera(&mut self) -> Type {
-        self.not_beside_an_own_type("Camera");
         self.types.atom(Name::Camera)
-    }
-
-    /// Stops where the program has a type with the name of this one of the library: the model takes the two
-    /// for one.
-    fn not_beside_an_own_type(&mut self, name: &str) {
-        if self.scoped.types.iter().any(|of| of.names.name == name) {
-            self.unstated.get_or_insert(FAULT);
-        }
     }
 
     pub(super) fn field_of_a_camera(&mut self, name: &str) -> Option<Type> {
@@ -105,7 +95,13 @@ impl<'t> Checker<'t, '_> {
 
     /// `(fit-curve xs :tolerance e)` gives a curve of the same vertices (DRAW-73), `fit-anim` an animation of the same
     /// keys (ANIM-16).
-    pub(super) fn fit(&mut self, id: usize, of: Geometry, list: usize, tolerance: usize) -> Type {
+    pub(super) fn fitted(
+        &mut self,
+        id: usize,
+        of: Geometry,
+        list: usize,
+        tolerance: usize,
+    ) -> Type {
         let of = self.made_of(id, of, list);
         self.expect(FLOAT, self.typ(tolerance), tolerance, MISFIT);
         of
@@ -351,19 +347,29 @@ impl<'t> Checker<'t, '_> {
         let Role::Draw(drawing) = &self.scoped.roles[node] else {
             unreachable!("strokes are drawn")
         };
-        let Some(Name::Defined(of)) = self.types.name(element) else {
-            return;
+        let record = match self.types.name(element) {
+            Some(Name::Defined(of)) => Some(of),
+            _ => None,
         };
+        let mut fields = Vec::new();
         for (name, says, want) in self.wants_of_a_stroke(vertex, id) {
             if drawing.option(says).is_none()
-                && let Some(got) = self.field_of_a_record(of, name)
+                && let Some(got) = record.and_then(|of| self.field_of_a_record(of, name))
             {
                 let at = match says {
                     Says::Pose => drawing.args[0],
                     _ => node,
                 };
                 self.expect(want, got, at, MISFIT);
+                fields.push(says);
             }
+        }
+        let slot = drawing.option(Says::Id);
+        if slot.is_some() || fields.contains(&Says::Id) {
+            self.soon(Later::Equality {
+                of: id,
+                node: slot.unwrap_or(node),
+            });
         }
     }
 
@@ -386,8 +392,6 @@ impl<'t> Checker<'t, '_> {
         if drawing.option(Says::Fragment).is_none() {
             let color = self.color();
             self.expect(value, color, id, MISFIT);
-        } else {
-            self.not_beside_an_own_type("StrokePoint");
         }
     }
 

@@ -5,8 +5,8 @@
 //! (SWAP-03), then those of each call of an operator and of each `for-each` in them (SWAP-04 to
 //! SWAP-07). In a pair each cell goes to the place its name has, and one without a name with its form
 //! ([`forms`]). The elements of a `for-each` go with their keys and keep their lanes. Of a sequence each step in
-//! which it can stand is a body of its own, and so is all that lies between these (STEP-41); where one stands that
-//! goes on, [`steps`] says.
+//! which it can stand, or before which it can (STEP-30, STEP-31), is a body of its own, and so is all that lies between
+//! these (STEP-41); where one stands that goes on, [`steps`] says.
 //!
 //! What finds no place is a loss (SWAP-12). The reasons to stop beside that:
 //!
@@ -20,8 +20,7 @@
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`IS_AS_A_MATCH`]: it matters whether an `is` is the `match` that it stands for to a swap as well.
 //! - [`FAULT`]: the model does not do what the rules say. It keeps bits in the body of a `fn` and behind a
-//!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it does not see the methods that an
-//!   `every-when` calls (EVERY-20); it tells modules apart by their numbers in the block; to it the
+//!   `:key`, where the rules know no state (FN-02, COLL-58), and finds none again in a method; it tells modules apart by their numbers in the block; to it the
 //!   name of an operator is bound in its own body; and what a `|>` writes into a step stands before that (STEP-34).
 
 mod alike;
@@ -34,7 +33,7 @@ mod steps;
 mod structure;
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -47,7 +46,7 @@ use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, apart, is_of_a_hold};
-use crate::scope::{Declared, Role, Scoped, Target, What};
+use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -103,7 +102,7 @@ enum Whose {
     Island,
     /// The operator or the `for-each` at this node.
     Form(usize),
-    /// A step in which a sequence can stand: all of it.
+    /// A step in which a sequence can stand, or before which it can: all of it.
     Step(usize),
     /// A sequence: what lies between such steps in it.
     Sequence(usize),
@@ -118,6 +117,8 @@ struct Pair {
     calls: [usize; 2],
     /// The type variables of its operator stand for other types.
     varied: bool,
+    /// The context in which its body stands in the new version, or which that is.
+    context: Key,
 }
 
 /// What a swap takes over of the state of an island, in a sequence that begins anew nothing.
@@ -175,6 +176,8 @@ struct Swap<'v, 'c> {
     /// Where the bit of a branch goes, and the first expression of the body of a `for-each`, which
     /// stands for the context that an element is.
     contexts: HashMap<Key, Key>,
+    /// The `if` of later cases of a `cond` in the new version that get a bit, each with the context around the `cond`.
+    later: Vec<[Key; 2]>,
     /// Where an `every-when` goes.
     slower: HashMap<Key, Key>,
     /// The sequence in which each step of the old version stands.
@@ -317,17 +320,21 @@ impl<'v> Side<'v> {
         bound.chain(used).collect()
     }
 
-    /// The definitions of these types and of all that they name.
-    pub(crate) fn definitions(&self, of: &[usize]) -> BTreeSet<String> {
-        self.scoped.definitions(self.tree, self.modules, of)
+    /// How this version writes a type.
+    fn spelled(&self, of: &Written) -> Spelled {
+        let text = of.text.clone();
+        self.scoped
+            .spelled(self.tree, self.modules, text, &of.named)
     }
 
     /// The same for the type that stands at this node.
-    pub(crate) fn definitions_in(&self, node: usize) -> BTreeSet<String> {
+    pub(crate) fn spelled_at(&self, node: usize) -> Spelled {
         let words = (node..self.scoped.ends[node]).filter_map(|k| self.tree.leaf(k));
         let types = &self.scoped.types;
         let named = words.filter_map(|word| types.iter().position(|of| of.names.name == word));
-        self.definitions(&named.collect::<Vec<_>>())
+        let named: Vec<usize> = named.collect();
+        let text = self.tree.text(node);
+        self.scoped.spelled(self.tree, self.modules, text, &named)
     }
 }
 
@@ -342,7 +349,7 @@ impl<'v> Version<'v> {
             .clone()
             .flat_map(|&(step, _)| side.scoped.sequences.names(step));
         let held = held.map(|&(leaf, _)| leaf).collect();
-        let steps = all.filter(|(_, what)| matches!(what, What::Waits | What::Lasts(_)));
+        let steps = all.filter(|(_, what)| !matches!(what, What::Together | What::Through));
         let steps = steps.map(|&(step, _)| step).collect();
         let code = match reading.by_module {
             false => codes.of(side, &steps, |_, word| word.into()),
@@ -362,7 +369,7 @@ impl<'v> Version<'v> {
             held,
             steps,
             stateful: reaching(side.scoped, has_a_cell),
-            run: Slower::of(side.scoped),
+            run: Slower::of(side),
             origins: Origins::of(side),
             sure: OnceCell::new(),
             is_as_a_match: reading.is_as_a_match,
@@ -391,14 +398,12 @@ pub(crate) fn same_type(
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
     }
-    let are_same = |old: &Written, new: &Written| {
-        old.text == new.text
-            && sides[OLD].definitions(&old.named) == sides[NEW].definitions(&new.named)
-    };
-    let same = are_same(old, new);
+    let are_same =
+        |old: &Written, new: &Written| sides[OLD].spelled(old).is(&sides[NEW].spelled(new));
+    let same = are_same(old, new)?;
     // What the ports give, the model does not know, and so it may compare other types.
     let as_seen = match (seen(OLD), seen(NEW)) {
-        (Some(old), Some(new)) => are_same(old, new),
+        (Some(old), Some(new)) => are_same(old, new)?,
         (old, new) => old.is_none() && new.is_none(),
     };
     if same != as_seen || same && (old.function || old.variable && varied) {
@@ -496,7 +501,9 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     while let Some((instance, step, variables)) = todo.pop() {
         let range = (instance, 0)..=(instance, usize::MAX);
         let holds = |node: usize, column: &Column| {
-            lies_there(&column.data, &active(column), node, variables)
+            // Of a film the cell is the time behind its `:on`, and not the picture that it gives.
+            let is_a_time = matches!(scoped.roles[node], Role::Look { .. });
+            !is_a_time && lies_there(&column.data, &active(column), node, variables)
         };
         let mut values = cells.values.range(range.clone());
         let mut retained = cells.retained.range(range.clone());
@@ -627,6 +634,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             asking: reaching(sides[OLD].scoped, |role| matches!(role, Role::Is { .. })),
             is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
+            later: Vec::new(),
             slower: HashMap::new(),
             sequences: HashMap::new(),
             looks,
@@ -647,6 +655,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             codes: [Whose::Island; 2],
             calls: [NO_CALL; 2],
             varied: false,
+            context: OUTERMOST,
         }];
         while let Some(pair) = todo.pop() {
             let found = swap.found(pair.codes);
@@ -662,6 +671,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         swap.entries();
+        swap.side_by_side();
         if reading.is_as_a_match && from.ran && !looks {
             swap.look_at_each_is()?;
         }
@@ -864,7 +874,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let range = (from, 0)..=(from, usize::MAX);
         for (&(_, node), column) in cells.values.range(range.clone()) {
             let is_an_every = match here.roles[node] {
-                Role::Prev { .. } => false,
+                Role::Prev { .. } | Role::Look { .. } => false,
                 Role::EveryWhen { .. } => true,
                 Role::Stateful { .. } => false,
                 // A name.
@@ -876,10 +886,16 @@ impl<'v, 'c> Swap<'v, 'c> {
             let Some(other) = self.form(found, node)? else {
                 continue;
             };
+            // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
+            if let Role::Look { .. } = here.roles[node] {
+                let at = self.moved((from, node), (to, other));
+                self.to.values.insert(at, column.clone());
+                continue;
+            }
             self.same_types([node, other], pair.varied)?;
             let at = self.moved((from, node), (to, other));
             let anew = match is_an_every {
-                true => self.changed([(from, node), at], &column.active)?,
+                true => self.changed(pair, [(from, node), at], &column.active)?,
                 false => None,
             };
             let cell = match there.roles[other] {
@@ -958,23 +974,21 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// The lanes in which the body of an `every-when` runs once although its condition may not hold: those
     /// in which it holds a value, where the swap changes the body, and those in which it has not run since
     /// an earlier swap that did, if the body is pure (EVERY-16 to EVERY-20).
-    fn changed(&self, at: [Key; 2], active: &[bool]) -> Result<Option<Vec<bool>>, &'static str> {
-        if self.looks {
+    fn changed(
+        &self,
+        pair: &Pair,
+        at: [Key; 2],
+        active: &[bool],
+    ) -> Result<Option<Vec<bool>>, &'static str> {
+        let nodes = at.map(|(_, node)| node);
+        if self.looks || self.versions[NEW].acts(nodes[NEW]) {
             return Ok(None);
         }
-        let changes = |methods: bool| {
-            let nodes = at.map(|(_, node)| node);
-            let [old, new] = [OLD, NEW].map(|k| self.versions[k].runs(nodes[k], methods));
-            (old.0 != new.0, new.1)
-        };
-        let (changed, acts) = changes(false);
-        if acts {
-            return Ok(None);
-        }
-        // The model does not see the methods that the body calls.
-        if changes(true).0 != changed {
-            return Err(FAULT);
-        }
+        let around = [OLD, NEW].map(|side| {
+            let calls = self.ways[side].calls.seen_from_outside(pair.calls[side]);
+            self.versions[side].types_within(calls.into_iter())
+        });
+        let changed = !slower::are_the_same_code(&self.versions, nodes, around)?;
         let waiting = self.from.forced.get(&at[OLD]);
         let waits = |lane: usize| waiting.is_some_and(|of| of.get(lane) == Some(&true));
         let anew = active.iter().enumerate();
@@ -998,10 +1012,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             match found.form(place, Kind::Branch)? {
                 Some(there) => {
+                    let context = self.context(pair, found, there);
                     let there = found.bodies[NEW].places[there].node;
                     let at = self.moved((from, node), (to, there));
                     self.contexts.insert((from, node), at);
                     self.to.branches.insert(at, bits.clone());
+                    if self.versions[NEW].side.tree.goes_on(there) {
+                        self.later.push([at, context]);
+                    }
                 }
                 None => {
                     let form = found.bodies[OLD].places[place].around;
@@ -1011,6 +1029,21 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// The context in the new version around this place of it, or the one that it is itself. A later case of a `cond`
+    /// is none (COND-03).
+    fn context(&self, pair: &Pair, found: &Found<'v>, place: usize) -> Key {
+        let places = &found.bodies[NEW].places;
+        let tree = self.versions[NEW].side.tree;
+        let mut around = Some(place);
+        while let Some(place) = around.map(|k| places[k]) {
+            if place.part == Part::Branch && !tree.goes_on(place.node) {
+                return (pair.instances[NEW], place.node);
+            }
+            around = place.around;
+        }
+        pair.context
     }
 
     /// The instances of the calls in this pair.
@@ -1059,6 +1092,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             let codes = codes.map(Whose::Form);
             let at = self.moved((from, call), (to, other));
             let instance = self.to.instance(at);
+            let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
+            let mut context = self.context(pair, found, place);
             if let Some(elements) = cells.elements.get(&callee) {
                 self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
                 if !self.looks && cells.are_untold(callee) && self.reads_elements(call, other) {
@@ -1069,7 +1104,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { body, .. } => body[0],
                     _ => unreachable!("a for-each"),
                 };
-                let context = (instance, first(there, other));
+                context = (instance, first(there, other));
                 self.contexts.insert((callee, first(here, call)), context);
             }
             let of_the_calls = [call, other];
@@ -1085,6 +1120,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     true => self.varies(pair, of_the_calls)?,
                     false => pair.varied,
                 },
+                context,
             });
         }
         Ok(())
@@ -1145,7 +1181,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             for (step, _) in &held {
                 let codes = match versions[OLD].steps.contains(step) {
                     false => between.codes,
-                    true => match both.partner(*step)? {
+                    true => match both.partner(*step) {
                         Some(there) => [*step, there].map(Whose::Step),
                         None => continue,
                     },
@@ -1158,7 +1194,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let Some(callee) = cells.called_at((from, step)) else {
                     continue;
                 };
-                if let Some(there) = both.partner(step)?
+                if let Some(there) = both.partner(step)
                     && of.iter().any(stands)
                 {
                     self.moves.push([(from, step), (to, there)]);
@@ -1279,11 +1315,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         };
         let (old, new) = (written(OLD)?, written(NEW)?);
-        let defined = |side: usize, of: &Written| sides[side].definitions(&of.named);
-        Ok(old.text != new.text
-            || old.function
+        Ok(old.function
             || old.variable && pair.varied
-            || defined(OLD, old) != defined(NEW, new))
+            || sides[OLD].spelled(old) != sides[NEW].spelled(new))
     }
 
     /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of
@@ -1441,6 +1475,46 @@ impl<'v, 'c> Swap<'v, 'c> {
             // Where one of them finds no place, its own state is lost, too.
             if let Some((&context, &every)) = to {
                 self.to.seen.insert((context, every), seen.clone());
+            }
+        }
+    }
+
+    /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
+    /// version has an `if` in the last branch of another one there (COND-07). Where that `if` did not run, no case in it
+    /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now, and
+    /// where its body has seen each time that the `if` was entered (ENTER-08), it has seen each of that context.
+    fn side_by_side(&mut self) {
+        let side = self.versions[NEW].side;
+        for [later, around] in std::mem::take(&mut self.later) {
+            let bits = self
+                .to
+                .branches
+                .remove(&later)
+                .expect("the bit of a later case");
+            for value in side.scoped.cases(side.tree, later.1).values {
+                let of = self.to.branches.get_mut(&(later.0, value));
+                for (of, bit) in of.into_iter().flatten().zip(&bits) {
+                    of.was &= !bit.known || bit.was;
+                }
+            }
+            let readers = self
+                .to
+                .seen
+                .range((later, (0, 0))..=(later, (usize::MAX, usize::MAX)));
+            let readers: Vec<Key> = readers.map(|(&(_, every), _)| every).collect();
+            for every in readers {
+                let seen = self.to.seen.remove(&(later, every)).expect("it is there");
+                let has_seen_all = seen
+                    .iter()
+                    .zip(&bits)
+                    .map(|(seen, bit)| *seen == Some(bit.entries));
+                let entries = self.to.branches.get(&around);
+                let entries = |lane: usize| entries.map_or(0, |bits| bits[lane].entries);
+                let seen = has_seen_all
+                    .enumerate()
+                    .map(|(lane, all)| all.then(|| entries(lane)));
+                let seen = seen.collect();
+                self.to.seen.insert((around, every), seen);
             }
         }
     }

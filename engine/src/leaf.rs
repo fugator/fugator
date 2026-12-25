@@ -1,7 +1,7 @@
 //! What a leaf is, by its text alone (READ-03, READ-05 to READ-09, READ-12 to READ-15, READ-18,
 //! READ-22, TIME-27, TIME-28).
 
-use crate::unicode;
+use crate::{civil, unicode};
 
 /// The kinds of leaves. Every leaf is of exactly one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,9 +81,9 @@ pub fn kind(text: &str) -> Kind {
         };
         if of_digits(whole) && fraction.is_none_or(of_digits) {
             Kind::Number
-        } else if is_a_time_of_day(text) {
+        } else if civil::time_written(text).is_some() {
             Kind::TimeOfDay
-        } else if is_a_day(text) {
+        } else if civil::day_written(text).is_some() {
             Kind::Date
         } else {
             Kind::NoNumber
@@ -99,38 +99,9 @@ pub fn kind(text: &str) -> Kind {
     }
 }
 
-/// What stands between these marks as numbers, each of so many digits; none where anything else does.
-fn numbers<const N: usize>(text: &str, mark: char, digits: [usize; N]) -> Option<[u32; N]> {
-    let mut parts = text.split(mark);
-    let mut numbers = [0; N];
-    for (number, digits) in numbers.iter_mut().zip(digits) {
-        let part = parts.next()?;
-        if part.len() != digits || !of_digits(part) {
-            return None;
-        }
-        *number = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(numbers)
-}
-
-fn is_a_time_of_day(text: &str) -> bool {
-    let clock = numbers(text, ':', [2, 2]).map(|[hour, minute]| [hour, minute, 0]);
-    let clock = clock.or_else(|| numbers(text, ':', [2, 2, 2]));
-    clock.is_some_and(|[hour, minute, second]| hour < 24 && minute < 60 && second < 60)
-}
-
-fn is_a_day(text: &str) -> bool {
-    let Some([year, month, day]) = numbers(text, '-', [4, 2, 2]) else {
-        return false;
-    };
-    let is_leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
-    let days = match month {
-        2 => 28 + u32::from(is_leap),
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    (1..=days).contains(&day)
+/// Whether a number is one that no `Float` holds. One without a point is a `Float` only by its type (NUM-10).
+pub(crate) fn is_beyond_a_float(text: &str) -> bool {
+    text.contains('.') && !text.parse::<f32>().is_ok_and(f32::is_finite)
 }
 
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string

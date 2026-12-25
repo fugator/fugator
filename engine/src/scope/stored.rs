@@ -5,12 +5,12 @@
 //! else than on the top level, and at a `Save` there (box `library`), at a `stored` or `Save` with
 //! other arguments ([`SIGNATURES`]), and where an exact island saves ([`JOURNAL`]).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use super::defop::Reading;
 use super::events::Paths;
-use super::{Context, Declared, Role, Walk};
+use super::{Context, Declared, Role, Spelled, Walk};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
@@ -97,8 +97,8 @@ impl Walk<'_, '_> {
             node,
             name: name.to_string(),
             of,
-            written: tree.text(written),
-            defined: Rc::default(),
+            written,
+            spelled: Rc::default(),
             start,
             was,
         });
@@ -164,13 +164,13 @@ impl Walk<'_, '_> {
     pub(super) fn stored(&mut self) {
         let tree = self.tree;
         let all = &self.out.outside.stored.all;
-        let named = all.iter().map(|stored| match &stored.of.named()[..] {
-            [] => BTreeSet::new(),
-            named => self.out.definitions(tree, self.modules, named),
+        let spelled = all.iter().map(|stored| {
+            let (text, named) = (tree.text(stored.written), stored.of.named());
+            Rc::new(self.out.spelled(tree, self.modules, text, &named))
         });
-        let named: Vec<BTreeSet<String>> = named.collect();
-        for (stored, named) in self.out.outside.stored.all.iter_mut().zip(named) {
-            stored.defined = Rc::new(named);
+        let spelled: Vec<Rc<Spelled>> = spelled.collect();
+        for (stored, spelled) in self.out.outside.stored.all.iter_mut().zip(spelled) {
+            stored.spelled = spelled;
         }
         let (mut found, mut unknown, mut saves) = (Vec::new(), Vec::new(), Vec::new());
         let stored = &self.out.outside.stored;

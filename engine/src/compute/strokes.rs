@@ -11,7 +11,6 @@ use super::vertex::{between, in_the_plane, names_of_a_stroke_point, numbers, pla
 use crate::column::Data;
 use crate::draw::{self, Band, Cuts, Hit, Passed, Point, Rays, Shape, Steps, Stroke, Watched};
 use crate::library::Vector;
-use crate::part::FAULT;
 use crate::scope::Says;
 
 /// The slots, in the order in which one needs what the others give; last that of a pixel.
@@ -138,7 +137,7 @@ impl Strokes {
                     self.elements = self.elements.pick(&ascending(numbers));
                 }
             }
-            Says::Id => self.groups = groups(or_field("id").as_ref(), self.count)?,
+            Says::Id => self.groups = groups(or_field("id").as_ref(), self.count),
             Says::Curve => self.curves = or_field("curve"),
             Says::Width => self.widths = or_field("width"),
             Says::Color => {
@@ -334,15 +333,11 @@ fn floats(of: &Data) -> &[f32] {
 }
 
 /// The elements with the same `id` together, at the place of the first (DRAW-58); without an `id` each alone.
-fn groups(ids: Option<&Data>, count: usize) -> Result<Vec<Vec<usize>>, &'static str> {
+fn groups(ids: Option<&Data>, count: usize) -> Vec<Vec<usize>> {
     let each = 0..count;
     let Some(ids) = ids.filter(|_| count > 0) else {
-        return Ok(each.map(|lane| vec![lane]).collect());
+        return each.map(|lane| vec![lane]).collect();
     };
-    if !ids.has_equality() {
-        // The model takes such an `id`, and no rule says when two are the same.
-        return Err(FAULT);
-    }
     let mut groups: Vec<Vec<usize>> = Vec::new();
     let mut numbers = vec![0; count];
     for (lane, first) in each.zip(ids.first_equals()) {
@@ -352,5 +347,5 @@ fn groups(ids: Option<&Data>, count: usize) -> Result<Vec<Vec<usize>>, &'static 
         }
         groups[numbers[first]].push(lane);
     }
-    Ok(groups)
+    groups
 }

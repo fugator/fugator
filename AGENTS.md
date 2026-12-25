@@ -125,7 +125,11 @@ PyPy. The tools write nothing to disk.
   `engine/gpu/`: `cargo fmt --check`, `cargo clippy --all-targets --locked -- -D warnings`,
   `cargo test --release --locked -- --nocapture`, `cargo deny check licenses` and `compare` over the
   programs of the model with a `generate`; it needs a GPU, one made of software is enough
-  (`engine/gpu/README.md`). Seconds, once wgpu is built, and a minute for the model.
+  (`engine/gpu/README.md`). Seconds, once wgpu is built, and a minute for the model. For the part
+  that opens a window, in `engine/window/`: the same without `compare` (`engine/window/README.md`).
+  For the part that reads pictures, films and sounds, in `engine/media/`: `cargo fmt --check`,
+  `cargo clippy --all-targets --locked -- -D warnings`, `cargo test --release --locked` and
+  `cargo deny check licenses` (`engine/media/README.md`). Seconds, once its crates are built.
 - `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
   program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
   what nothing notices; no pull request waits for it (ADR-0137, ADR-0151,
@@ -205,7 +209,9 @@ that stands in its list with the number of an issue; where the model is not dete
 engine gives no value, no effect and no finding the model does not give. Its work comes as
 issues of the kind `engine` (ADR-0059). Beside this first step grows the part in `engine/gpu/`: it
 computes on the GPU only what the engine already computes on the CPU, and is compared with that
-(ADR-0119); it alone uses wgpu (ADR-0117).
+(ADR-0119). The part in `engine/window/` opens a window for a program that performs (ADR-0153). Only
+these two use wgpu (ADR-0117, ADR-0154). The part in `engine/media/` reads pictures, films and
+sounds and plays sound; it alone uses the crates for that (ADR-0160).
 
 26. Engine code follows the rules of `docs/spec/` as far as the model runs them (ADR-0053
     sentence 2, ADR-0054 sentence 4). You MUST NOT build into it what only the code of the model

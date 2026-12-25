@@ -5,19 +5,41 @@
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
-use crate::part::FAULT;
-use crate::scope::{Role, Target};
+use crate::scope::{Cases, Role, Target};
 
 impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
     pub(super) fn choice(&mut self, id: usize, [condition, then, otherwise]: [usize; 3]) -> Type {
         self.condition(condition);
-        let of = self.typ(then);
-        // Only that, and not also that the `if` does not fit its place (TYPE-25).
-        match self.expect(of, self.typ(otherwise), otherwise, MISFIT) {
-            true => self.no_function(of, id),
-            false => ANY,
+        let given = [then, otherwise].map(|branch| (self.typ(branch), branch));
+        let of = self.together(&given);
+        self.no_function(of, id)
+    }
+
+    /// A `cond` with several cases: each condition is that of an `if`, and the values get their type together, like the
+    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own.
+    pub(super) fn choice_of_cases(&mut self, id: usize, cases: &Cases) -> Type {
+        for &condition in &cases.conditions {
+            self.condition(condition);
         }
+        let given = cases.values.iter().map(|&value| (self.typ(value), value));
+        let given: Vec<(Type, usize)> = given.collect();
+        self.in_cases.extend(&given);
+        let of = match self.tree.misreads() {
+            true => self.together_beside(&given, id),
+            false => self.together(&given),
+        };
+        self.no_function(of, id)
+    }
+
+    /// The same as the model does it: behind a hole in a case it can expect nothing of the others, against TYPE-34.
+    fn together_beside(&mut self, given: &[(Type, usize)], id: usize) -> Type {
+        let whole = self.types.var(self.line(id));
+        let mut fit = true;
+        for &(got, node) in given {
+            fit &= self.expect(whole, got, node, MISFIT);
+        }
+        if fit { whole } else { ANY }
     }
 
     /// The start value comes before what the `prev` looks back at.
@@ -44,7 +66,7 @@ impl Checker<'_, '_> {
     }
 
     /// The names that were bound since get to meet their uses: those in the start value of a `prev`.
-    fn meet_since(&mut self, names: usize) {
+    pub(super) fn meet_since(&mut self, names: usize) {
         for k in names..self.names.len() {
             let binding = self.names[k];
             if self.met[binding].is_none() {
@@ -81,6 +103,24 @@ impl Checker<'_, '_> {
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
+    /// What stands at one place alone gives a type, that of a cell or of a Control (PREV-07, SRC-25): nothing outside
+    /// fixes what is open in it, and a number without a point is an `Int` (PREV-08). The literals from this one on stand
+    /// there.
+    pub(super) fn fixed_alone(&mut self, of: Type, literals: usize) {
+        let literals = self.literals_since(literals);
+        self.are_ints(&literals);
+        if self.types.has_open(of) && !self.types.has_function(of) {
+            let left = self.types.left_open();
+            for v in self.types.open(of) {
+                // Whether it is a raster, the end of the round says.
+                if self.types.open_texel(Type::Var(v)).is_none() {
+                    self.left_in(Type::Var(v), &left, true);
+                    self.types.unify(Type::Var(v), ANY);
+                }
+            }
+        }
+    }
+
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
     /// the cell now, else an earlier round has found it.
     pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
@@ -90,19 +130,11 @@ impl Checker<'_, '_> {
         let start = start.expect("it has one");
         let own = self.typ(start);
         self.meet_since(names);
+        if self.types.holds_any(own) {
+            self.begun_with_a_hole.insert(id);
+        }
         if !self.names_from_outside(start) {
-            let literals = self.literals_since(literals);
-            self.are_ints(&literals);
-            if self.types.has_open(own) && !self.types.has_function(own) {
-                let left = self.types.left_open();
-                for v in self.types.open(own) {
-                    // Whether it is a raster, the end of the round says.
-                    if self.types.open_texel(Type::Var(v)).is_none() {
-                        self.left_in(Type::Var(v), &left, true);
-                        self.types.unify(Type::Var(v), ANY);
-                    }
-                }
-            }
+            self.fixed_alone(own, literals);
         }
         let cell = if self.is_whole(own) {
             self.types.now(own)
@@ -140,6 +172,9 @@ impl Checker<'_, '_> {
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
+        if self.begun_with_a_hole.remove(&id) {
+            return self.beside_a_hole(own, written, id, target);
+        }
         if !self.is_whole(own) {
             self.cells.push(Cell {
                 prev: id,
@@ -166,34 +201,60 @@ impl Checker<'_, '_> {
         cell
     }
 
-    /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and
-    /// their type nothing more.
-    pub(super) fn fits_cell(&mut self, cell: Type, written: Type, target: usize) {
-        if self.types.name(written) != Some(Name::Events)
-            && !self.expect(cell, written, target, "E-TYP-05")
-            && (self.tree.parent(target)).is_some_and(|prev| self.names_a_defop_in_a_type(prev))
-        {
-            self.unstated.get_or_insert(FAULT);
+    /// The type of a cell whose start value has a hole: there it is the type of what the `prev` writes (TYPE-34), now or,
+    /// where that is still open, at the end of the round.
+    fn beside_a_hole(&mut self, own: Type, written: Type, prev: usize, target: usize) -> Type {
+        let open = self.types.open(written);
+        let is_known = !open.iter().any(|&v| self.types.is_plain(Type::Var(v)));
+        let of = match is_known {
+            true => self.of_the_written(own, written, target),
+            false => self.types.var(self.line(target)),
+        };
+        self.soon(Later::Held {
+            got: of,
+            node: target,
+            element: None,
+        });
+        if !is_known {
+            self.at_end.push(Later::CellOfAHole {
+                own,
+                written,
+                out: of,
+                prev,
+                target,
+            });
+        }
+        of
+    }
+
+    fn of_the_written(&mut self, own: Type, written: Type, target: usize) -> Type {
+        let cell = self.types.completed(own, written);
+        let written = self.types.completed(written, own);
+        self.fits_cell(cell, written, target);
+        cell
+    }
+
+    pub(super) fn cell_of_a_hole(
+        &mut self,
+        own: Type,
+        written: Type,
+        out: Type,
+        prev: usize,
+        target: usize,
+    ) {
+        let cell = self.of_the_written(own, written, target);
+        self.becomes(cell, out, prev);
+        if self.types.is_plain(out) {
+            self.give_up(&[out]); // nothing says it: it never has a value
         }
     }
 
-    /// Whether this expression names a `defop` that stands in the definition of a type. What such a name gives is like a
-    /// hole (FIND-12), but with one in a start value the model finds nothing wrong with what does not fit it (PREV-07).
-    fn names_a_defop_in_a_type(&self, expression: usize) -> bool {
-        let tree = self.tree;
-        let is_a_type = |&top: &usize| {
-            matches!(
-                tree.head(top),
-                Some("defrecord" | "defenum" | "definterface")
-            )
-        };
-        let types = tree.tops().iter().copied().filter(is_a_type);
-        let inside = types.flat_map(|top| top..self.scoped.ends[top]);
-        let mut names = inside
-            .filter(|&node| tree.head(node) == Some("defop"))
-            .filter_map(|node| tree.leaf(*tree.children(node).get(1)?));
-        let end = self.scoped.ends[expression];
-        names.any(|name| (expression..end).any(|node| tree.leaf(node) == Some(name)))
+    /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and
+    /// their type nothing more.
+    pub(super) fn fits_cell(&mut self, cell: Type, written: Type, target: usize) {
+        if self.types.name(written) != Some(Name::Events) {
+            self.expect(cell, written, target, "E-TYP-05");
+        }
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the

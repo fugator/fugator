@@ -1,19 +1,19 @@
 //! From a program to what the engine takes from the checker ([`check`]): the findings, whether the
 //! program is determined, and the types that a tick needs.
 //!
-//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control (NR-137), the
-//! checker does not know where a reader reads it (box `signatures` of `20-expressions`): it finds nothing where such a
-//! value stands wrong, and its number literals stay as they are beside it. The same holds of what a `merge` gives. So
-//! the engine types a program that reads one twice: once as the model does, and that gives the findings; then with the
-//! types that these values have ([`Known`]). Where the second one finds more, or an own sign for one of these types,
-//! the engine stops.
+//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control without a
+//! `:default` (NR-134), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
+//! it finds nothing where such a value stands wrong, and its number literals stay as they are beside
+//! it. The same holds of what a `merge` gives. So the engine types a program that reads one twice: once as the model
+//! does, and that gives the findings; then with the types that these values have ([`Known`]). Where the second one
+//! finds more, or an own sign for one of these types, the engine stops.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, Typed, sources};
+use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
@@ -21,15 +21,13 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped};
-use crate::source::Control;
+use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
 
-/// The question of the model whether a value that a reader reads of a Control has the type of its
-/// `:default` for the checker.
-const TYPE_OF_A_CONTROL: &str = "NR-137";
+/// The question of the model which type a Control without a `:default` has.
+const TYPE_OF_A_CONTROL: &str = "NR-134";
 
 /// The type of a value that a GPU body reads from outside of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,9 +45,9 @@ pub(super) struct Known {
     pub(super) floats: Option<Vec<bool>>,
     /// The type of each output, where there is one.
     pub(super) outputs: Vec<Option<Declared>>,
-    /// The outputs that each reader reads with the type of its own start value.
-    pub(super) as_the_start: HashSet<usize>,
-    /// Whether what a `merge` gives has the type of its first argument.
+    /// A Control without a `:default` has one type, which its readers give it together (NR-134).
+    pub(super) opens_controls: bool,
+    /// What a `merge` gives has the type of its first argument.
     pub(super) merged: bool,
 }
 
@@ -65,9 +63,22 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     checker.finish();
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
+    let has_open_types_at_a_hole = checker.has_open_types_at_a_hole;
     let mut checked = checker.checked(&outputs);
+    let looks_otherwise = || Checker::new(tree, scoped, None, Types::new(), HashMap::new());
     if in_bodies(scoped) {
-        blind_in_bodies(tree, scoped, &counts, &mut checked);
+        let blind = Checker {
+            is_blind: true,
+            ..looks_otherwise()
+        };
+        beside_the_model(blind, &counts, &mut checked);
+    }
+    if has_open_types_at_a_hole {
+        let given_up = Checker {
+            gives_up_at_holes: true,
+            ..looks_otherwise()
+        };
+        beside_the_model(given_up, &counts, &mut checked);
     }
     First {
         checked,
@@ -83,12 +94,34 @@ fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
 }
 
 /// Checks the definitions that a Control uses together with it, but not its numbers.
-pub(super) fn alone(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
-    first(tree, scoped).checked
+pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
+    with_the_zone(tree, modules, scoped, |scoped| first(tree, scoped).checked)
 }
 
 /// Checks a program of which the engine lacks no part.
-pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
+pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
+    with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped))
+}
+
+/// Which nodes read the time zone of the computer, only their types say (TIME-23, TIME-43, TIME-44), and what may not
+/// hold such a node the walk over the names finds: where there is one, that walks once more, and so does the check.
+fn with_the_zone(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    scoped: Scoped,
+    check: impl Fn(&Scoped) -> Checked,
+) -> (Scoped, Checked) {
+    let checked = check(&scoped);
+    if checked.zone_reads.is_empty() {
+        return (scoped, checked);
+    }
+    let mut again = resolve_with(tree, modules, scoped.size, &checked.zone_reads);
+    again.versions = scoped.versions;
+    let checked = check(&again);
+    (again, checked)
+}
+
+fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     let First {
         checked: mut first,
         counts: first_counts,
@@ -99,19 +132,12 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         let is_wrong = checked.findings.iter().any(Finding::is_error);
         !is_wrong && checked.unstated.is_none() && checked.open.is_none()
     };
-    let read = |of: &dyn Fn(Owner) -> bool| {
-        let mut read = scoped.outside.reads.iter().filter_map(|read| read.output);
-        read.any(|k| of(scoped.outside.outputs[k].owner))
-    };
-    // A `:default` fixes the type of what a reader of a Control reads, else the start value of the reader.
-    let controls = scoped.outside.sources.controls.iter();
-    let (fixed, free): (Vec<&Control>, Vec<&Control>) =
-        controls.partition(|of| of.default.is_some());
-    let as_the_start: HashSet<usize> = free.iter().map(|control| control.output).collect();
-    if is_determined(&first) && read(&|owner| owner == Owner::Show) {
+    let sources = &scoped.outside.sources;
+    let has_bare_controls = sources.controls.iter().any(|of| of.default.is_none());
+    if is_determined(&first) && has_bare_controls {
         let known = Known {
-            as_the_start: as_the_start.clone(),
-            ..only(&outputs, fixed.iter().map(|control| control.output))
+            opens_controls: true,
+            ..only(&outputs, std::iter::empty())
         };
         if changes_with(tree, scoped, &known, &first_counts) {
             first.open = Some(TYPE_OF_A_CONTROL);
@@ -128,34 +154,30 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
             .roles
             .iter()
             .any(|role| matches!(role, Role::Merge(_)));
-    let outputs = match merged && outputs.iter().any(Option::is_none) {
-        true => outputs_beside_a_merge(tree, scoped, &outputs),
-        false => outputs,
-    };
     if is_determined(&first) && (merged || reads.any(is_untyped)) {
         let known = Known {
             merged,
             ..only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)))
         };
         if changes_with(tree, scoped, &known, &first_counts) {
-            first.open = Some(TYPE_AT_A_PORT);
+            first.open = Some(SIGNATURES);
         }
     }
-    let reads_more = merged || read(&|owner| !matches!(owner, Owner::Island(_)));
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    let is_more = |k: usize| !matches!(scoped.outside.outputs[k].owner, Owner::Island(_));
+    let reads_more = merged || reads.any(is_more);
     if !is_determined(&first) || !reads_more {
         return first;
     }
-    // An output of `main` has the type that the first view gives it: one of what `main` reads from another has none,
-    // and then nobody knows whether what stands beside a reader of it has the type of what it reads.
-    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
-    if reads.any(|k| scoped.outside.outputs[k].owner == Owner::Main && outputs[k].is_none()) {
-        first.open = Some(TYPE_AT_A_PORT);
+    let mut outputs = outputs;
+    if !types_by_starts(tree, scoped, &first_counts, merged, &mut outputs) {
+        first.open = Some(FAULT);
         return first;
     }
     let known = Known {
         floats: Some(first_counts.floats),
         outputs,
-        as_the_start,
+        opens_controls: true,
         merged,
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
@@ -182,6 +204,65 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
     }
 }
 
+/// An output of `main` has the type of the first message to it (PORT-34). Where that hangs on what `main` reads of the
+/// same output or of another one, the first view knows none: then the start value of a reader says it, as it has the
+/// type of the port (PORT-43); so it is where it hangs on a `merge`, whose first argument may say it. The model takes
+/// what is read there for any type. Whether that makes no difference: where it does, or where nothing says a type, it
+/// gives values to what the rules find wrong ([`FAULT`]).
+fn types_by_starts(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    first: &Counts,
+    merged: bool,
+    outputs: &mut [Option<Declared>],
+) -> bool {
+    let of_main = |k: &usize| scoped.outside.outputs[*k].owner == Owner::Main;
+    let whole = |outputs: &[Option<Declared>]| Known {
+        merged,
+        ..only(outputs, 0..outputs.len())
+    };
+    let reads = scoped.outside.reads.iter();
+    let reads: Vec<(usize, Option<usize>)> = reads
+        .filter_map(|read| Some((read.output.filter(of_main)?, read.init)))
+        .collect();
+    let mut is_known_late = false;
+    while reads.iter().any(|&(k, _)| outputs[k].is_none()) {
+        is_known_late = true;
+        let known = whole(outputs);
+        let checker = Checker::typed(tree, scoped, Some(&known));
+        let sent = checker.types_of_outputs();
+        let open = reads.iter().filter(|&&(k, _)| outputs[k].is_none());
+        let mut found: Vec<(usize, Declared)> = open
+            .clone()
+            .filter_map(|&(k, _)| Some((k, sent[k].clone()?)))
+            .collect();
+        if found.is_empty() {
+            let by_a_start =
+                |&(k, init): &(_, Option<_>)| Some((k, checker.type_of_a_start(init?)?));
+            found = open.filter_map(by_a_start).collect();
+        }
+        if found.is_empty() {
+            return false;
+        }
+        for (k, of) in found {
+            outputs[k] = Some(of);
+        }
+    }
+    if !is_known_late {
+        return true;
+    }
+    let known = whole(outputs);
+    let checker = Checker::typed(tree, scoped, Some(&known));
+    let sent = checker.types_of_outputs();
+    let fits = |&(k, init): &(usize, Option<usize>)| {
+        let start = init.map(|init| checker.type_of_a_start(init));
+        outputs[k].as_ref().is_some_and(Declared::is_plain)
+            && sent[k] == outputs[k]
+            && start.is_none_or(|start| start == outputs[k])
+    };
+    reads.iter().all(fits) && !changes_with(tree, scoped, &known, first)
+}
+
 /// The types of these outputs alone.
 fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known {
     let mut known = Known {
@@ -194,43 +275,32 @@ fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known 
     known
 }
 
-/// The types of the outputs, once what a `merge` gives has a type: `main` may send it on. For the model such an output
-/// has none, and it stops at a start value there.
-fn outputs_beside_a_merge(
-    tree: &Tree<'_>,
-    scoped: &Scoped,
-    first: &[Option<Declared>],
-) -> Vec<Option<Declared>> {
-    let known = Known {
-        merged: true,
-        ..only(first, std::iter::empty())
-    };
-    let mut checker = Checker::typed(tree, scoped, Some(&known));
-    checker.finish();
-    let mut outputs = checker.types_of_outputs();
-    let starts = scoped.outside.reads.iter();
-    for output in starts.filter_map(|read| read.output.filter(|_| read.init.is_some())) {
-        if first[output].is_none() {
-            outputs[output] = None;
-        }
-    }
-    outputs
-}
-
-/// Whether the checker says something else than these once it knows what the readers of some outputs read.
+/// Whether the checker says something else than these once it knows what the readers of some outputs read. That nothing
+/// fixes a type which the readers of a Control should give it changes nothing, nor which type but `Float` a number has.
 fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> bool {
     let mut checker = Checker::typed(tree, scoped, Some(known));
     checker.finish();
     let second = checker.what_counts();
     let of_types = |counts: &Counts| {
         let found = counts.found.iter().copied();
-        found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
+        let found = found.filter(|of| !is_of_a_sequence(of));
+        let found = found
+            .filter(|of| !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of));
+        found.collect::<Vec<_>>()
+    };
+    let literals = |counts: &Counts| {
+        let literals = counts.literals.iter();
+        let is_float = |of: &Option<Declared>| of.clone().filter(|of| *of == Declared::Float);
+        match known.opens_controls {
+            true => literals.map(is_float).collect(),
+            false => counts.literals.clone(),
+        }
     };
     // An own sign is meant that no node of the tree names.
     !checker.own_calls.is_empty()
         || second.open.is_some()
         || of_types(&second) != of_types(first)
-        || second.literals != first.literals
+        || literals(&second) != literals(first)
 }
 
 /// Whether an operator reads or saves a `Stored`.
@@ -243,14 +313,11 @@ fn in_bodies(scoped: &Scoped) -> bool {
     roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
 }
 
-/// The model types the bodies of the operators before it knows the types of the `Stored`: what they read
-/// or save there has none for it, and it finds nothing where such a value stands wrong. That is a fault of
-/// the model ([`FAULT`]), so the engine stops where these types make a difference.
-fn blind_in_bodies(tree: &Tree<'_>, scoped: &Scoped, with: &Counts, first: &mut Checked) {
-    let checker = Checker {
-        is_blind: true,
-        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-    };
+/// Two faults of the model ([`FAULT`]), so the engine stops where they make a difference. It types the bodies of the
+/// operators before it knows the types of the `Stored`: what they read or save there has none for it, and it finds
+/// nothing where such a value stands wrong. And what stands behind a hole has any type for it from there on, also where
+/// something else fixes the type: it finds nothing where that one is wrong, and computes with it.
+fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
     let without = checker.what_counts();
@@ -276,6 +343,7 @@ impl Checker<'_, '_> {
     /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
     /// in the GPU bodies: a field of a name may have a type only in the second one.
     fn finish(&mut self) {
+        self.what_operations_lack();
         self.find_kinds();
         self.each_by_kind();
         let following = OnceCell::new();
@@ -286,6 +354,7 @@ impl Checker<'_, '_> {
         self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
+        self.sounds();
         let Some(mut before) = self.before.take() else {
             return;
         };
@@ -487,9 +556,7 @@ impl Checker<'_, '_> {
                     todo.push(expression);
                 }
                 Role::Body { body, .. } => todo.extend(body.last()),
-                Role::If {
-                    then, otherwise, ..
-                } => todo.extend([then, otherwise]),
+                Role::If { .. } => todo.extend(self.scoped.cases(self.tree, node).values),
                 Role::Match { branches, .. } => {
                     todo.extend(branches.iter().filter_map(|&branch| {
                         match self.scoped.roles[branch] {
@@ -584,14 +651,16 @@ impl Checker<'_, '_> {
             false => HashMap::new(),
         };
         let findings = self.findings();
-        let is_a_fault = self.is_counted_twice()
-            || self.takes_two_types_for_one()
-            || self.hands_on_open && findings.iter().any(Finding::is_error);
+        // Behind a hole in a case of a `cond` the model can expect nothing of the others, against TYPE-34.
+        let mut cases = std::mem::take(&mut self.in_cases).into_iter();
+        let hole = cases.find(|&(of, _)| self.types.holds_any(of));
+        let is_a_fault = self.is_side_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {
             findings,
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
+            misread: self.scoped.misread.or(hole.map(|(_, node)| node)),
             open: self.open,
             place: self.place,
             typed: Typed {
@@ -604,7 +673,6 @@ impl Checker<'_, '_> {
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
-                functions: self.functions_of_controls(),
                 gpu_values: self.gpu_values(),
                 compared: self.all_compared(),
                 filled: self.filled(),
@@ -615,6 +683,7 @@ impl Checker<'_, '_> {
             held,
             held_on_the_gpu,
             variables,
+            zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             seen: None,
         }

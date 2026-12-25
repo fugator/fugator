@@ -177,8 +177,13 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Unit => "Unit",
                     Value::ShowTime(_) => "ShowTime",
                     Value::Duration(_) => "Duration",
+                    Value::Civil(..) => "civil time",
                     Value::Id(_) => "Id",
                     Value::Events(_) => "Events",
+                    Value::Audio(_) => "Audio",
+                    Value::ToWrite { .. } => "a file",
+                    Value::OscMessage { .. } => "a message",
+                    Value::Medium(_) => "a picture or a film",
                 };
                 assert_eq!(kind, wanted, "{text}");
             }

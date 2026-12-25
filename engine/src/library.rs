@@ -8,6 +8,7 @@
 use std::rc::Rc;
 
 use crate::Value;
+use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::reading::Edge;
 
@@ -747,6 +748,15 @@ impl Generic {
                 | Generic::GroupBy
                 | Generic::SortBy
         )
+    }
+}
+
+/// The names that the days of the week are held with (TIME-26).
+pub(crate) fn names_of_a_weekday() -> Names {
+    Names {
+        name: "Weekday".to_string(),
+        parts: WEEKDAYS.map(String::from).to_vec(),
+        of: Of::Named,
     }
 }
 

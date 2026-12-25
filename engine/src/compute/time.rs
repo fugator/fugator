@@ -56,15 +56,17 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
+            Moment::WallClock => self.wall_clock(self.tree.fields(id), &active)?,
             _ => of_a_length(moment, &self.length(instance, id), &active)?,
         };
         Ok(Column::new(data, active))
     }
 
-    /// The same where all lanes have one, in the body of this `every-when` in its lane there, if in
+    /// The same at this node where all lanes have one, in the body of this `every-when` in its lane there, if in
     /// one.
     pub(super) fn one_moment(
         &self,
+        node: usize,
         moment: Moment,
         slower: Option<(Key, usize)>,
     ) -> Result<Data, &'static str> {
@@ -74,6 +76,7 @@ impl Walk<'_, '_, '_> {
         };
         match moment {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
+            Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
             _ => of_a_length(moment, &[length()], &[true]),
         }
     }
@@ -134,7 +137,7 @@ pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Data {
 }
 
 /// One value for each lane; a lane that does not compute has one of no meaning.
-fn each<T: Clone + Default>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
+pub(super) fn each<T: Clone + Default>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
     let lanes = active.iter().enumerate();
     let of = |(lane, &active)| if active { value(lane) } else { T::default() };
     lanes.map(of).collect()

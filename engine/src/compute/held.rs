@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
+use super::outside::Type;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names};
 use crate::kernel::{Field, Scalar, Step};
@@ -718,6 +719,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     let number = of.names.parts.iter().position(|part| part == name);
                     of.fields[number.expect("the checker passes only fields of the record")].clone()
                 }
+                What::Same(of) if matches!(**of, Data::Civil(..)) => {
+                    let part = of.pick(&[0]);
+                    let names = std::iter::once(name);
+                    let part = self.walk.parts_of_a_time(part, names, &[true])?;
+                    self.held_outside(&part, 0, Type::Unknown)?
+                }
                 What::Unknown => return Ok(held),
                 _ => return Err(NO_KERNEL),
             };
@@ -1032,6 +1039,11 @@ pub(super) fn number_of(of: usize) -> Scalar {
 fn is_told(of: &Data) -> bool {
     matches!(
         of,
-        Data::ShowTime(_) | Data::Duration(_) | Data::String(_) | Data::Id(_) | Data::Size(_)
+        Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Civil(..)
+            | Data::String(_)
+            | Data::Id(_)
+            | Data::Size(_)
     )
 }
