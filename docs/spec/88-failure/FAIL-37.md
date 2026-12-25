@@ -58,6 +58,16 @@ In einem `defop` nennt er, was der Körper selbst hält. Was mit seinem Ergebnis
   (send (lies t) -> p))
 ```
 
+Unter einem zweiten Namen ist es derselbe Aufruf ([[FN-05]]):
+
+```fuga finding=W-HINWEIS-30@5 value=(),_ effects=1->p,-
+(defop lies [(i Int)] -> Int
+  (at! [1] i))
+(let [t (+ (prev t -1) 1)
+      z lies]
+  (send (z t) -> p))
+```
+
 Zwei Raster, von denen der Text nicht zeigt, dass sie gleich groß sind, können an ihrer Größe scheitern ([[RASTER-24]]). Der Port bleibt dann stehen:
 
 ```fuga finding=W-HINWEIS-30@5 value=_ effects=- size=4x2
@@ -80,6 +90,23 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
 (defop gleich [(r (Texture Float))] -> (Texture Float) r)
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (gleich r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop gleich [(r (Texture Float))] -> (Texture Float) r)
+(let [r (fill (pixels 2 1) 1.0)
+      g gleich
+      z (+ (prev z r) (g r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(defop plus [(a (Texture Float)) (b (Texture Float))] -> (Texture Float)
+  (+ a b))
+(let [r (fill (pixels 2 1) 1.0)
+      g plus
+      z (g (prev z r) r)]
   z)
 ```
 

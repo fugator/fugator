@@ -155,10 +155,10 @@ def defaults_run(call, defop):
 
 
 def computed_at(use, facts):
-    """The parts of the defop or of the methods this name leads to that are computed where it is used: a call leaves out the
+    """The parts of the defop or of the methods this name leads to, also a second name, that are computed where it is used: a call leaves out the
     defaults of what it gives."""
     call = next((call for call, head in facts.notes.get('calls', []) if head is use), None)
-    return [e.path for form in led_to(use, facts)
+    return [e.path for form in led_to(uses_behind(use, facts)[-1], facts)
             for e in ([form] if call is None or form.items[0].text != 'defop' else [*form.items[BODY_FROM['defop']:], *defaults_run(call, form)])]
 
 
@@ -207,7 +207,7 @@ def size_shown(node, facts, given=None, seen=()):
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
         return size if settled(size) else node.path
-    defop = next((defop for call, defop in operator_calls(facts) if call.path == node.path), None)
+    defop = next((defop for defop, b in facts.notes.get('defops', []) if any(call is node for call in calls_into(defop, facts))), None)
     if defop is not None:
         return more(defop.items[-1], given_to(node, defop, given, facts))
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
@@ -252,7 +252,7 @@ def givens(path, facts, seen=()):
     """What is given at this place, once for each way of calls that leads to it."""
     defop, calls = facts.top[path[0]], []
     if defop.path not in seen:
-        calls = [call for call, callee in operator_calls(facts) if callee is defop]
+        calls = calls_into(defop, facts)
     return [given_to(call, defop, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (defop.path,))] or [{}]
 
 
