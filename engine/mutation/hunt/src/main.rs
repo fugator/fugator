@@ -8,16 +8,8 @@
 //! A fault can end this whole process, as with too much memory. Then NOW still holds the faults that were on, one line
 //! for each thread, and a hunt begun anew goes on at the line of `from`, the last one of its kind in SAID.
 
-#[path = "../../../conformance/src/compare.rs"]
-mod compare;
-#[path = "../../../conformance/src/device.rs"]
-mod device;
-#[path = "../../../conformance/src/json.rs"]
-mod json;
-#[path = "../../../conformance/src/lists.rs"]
-mod lists;
-#[path = "../../../conformance/src/tally.rs"]
-mod tally;
+// The modules of the comparison (build.rs).
+include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
