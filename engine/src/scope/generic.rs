@@ -55,10 +55,15 @@ impl Walk<'_, '_> {
         self.children(node, &args, context);
     }
 
-    /// Whether more stands there than literals and lists of them.
+    /// Whether more stands there than literals and lists of them. A leaf as `1a` is an error (READ-21).
     fn may_have_a_finding(&self, node: usize) -> bool {
         let is_more = |k: usize| match &self.tree.nodes()[k].item {
-            Item::Leaf(text) => matches!(leaf::kind(text), Kind::Name | Kind::FieldPath),
+            Item::Leaf(text) => {
+                matches!(
+                    leaf::kind(text),
+                    Kind::Name | Kind::FieldPath | Kind::NoNumber
+                )
+            }
             Item::Seq { bracket, .. } => *bracket != Bracket::Square,
         };
         (node..self.out.ends[node]).any(is_more)

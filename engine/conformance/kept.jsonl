@@ -2101,3 +2101,5 @@
 ["(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))\n(defisland b :tick 60 :out [(n Int :init 0)] (send (count (port main q :read :all)) -> n))\n(for-each [w (merge (port a e) (port a e))] (send (+ w 1) -> q))\n(port b n)", "`main` sends on what a `merge` gives, and another island reads that (EACH-33, PORT-34)"]
 ["(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))\n(for-each [w (merge (port a e) (port a e))] (send w -> q))\n(port main q :init 0)", "the same with a start value, which has no type for the model there (PORT-34)"]
 ["(use core :as c)\n(let [c/sin [1 2]] (count c/sin))", "a binding with the name of what a module of the library holds, under a count (LET-08, #786)"]
+["(at [1 2] 1/2 :edge)", "an `at` whose options cannot be told apart, beside a leaf that is no number (READ-21, FIND-16)"]
+["(at [1 [2 1a]] 0 :edge)", "an `at` whose options cannot be told apart, beside a leaf that is no number (READ-21, FIND-16)"]
