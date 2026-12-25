@@ -65,11 +65,13 @@ impl<'a> Checker<'_, 'a> {
         self.fields(id, of)
     }
 
-    /// For each node whether it lies in a `fn` that nobody uses, or that only such a `fn` uses. A `fn` in the
-    /// expression of a name is used where that is.
+    /// For each node whether it lies in a `fn` with a name that nobody uses, or that only such a `fn` uses: it never
+    /// runs. What else stands in the expression of such a name may run all the same (INCR-27), and with it the `fn` in it.
     pub(super) fn in_unused_functions(&self) -> Vec<bool> {
         let scoped = self.scoped;
+        let is_named = |&(form, owner): &(usize, usize)| scoped.bindings[owner].expression == form;
         let mut fns = scoped.functions.clone();
+        fns.retain(is_named);
         fns.sort_unstable();
         // The innermost of them around each node, by its number.
         let (mut inside, mut open) = (Vec::new(), Vec::new());
@@ -87,10 +89,8 @@ impl<'a> Checker<'_, 'a> {
             }
             inside.push(open.last().copied());
         }
-        let mut named: HashMap<usize, Vec<usize>> = HashMap::new();
-        for (k, &(_, owner)) in fns.iter().enumerate() {
-            named.entry(owner).or_default().push(k);
-        }
+        let named = fns.iter().enumerate();
+        let mut named: HashMap<usize, usize> = named.map(|(k, &(_, owner))| (owner, k)).collect();
         let (mut uses, mut todo) = (vec![Vec::new(); fns.len()], Vec::new());
         for used in &scoped.uses {
             match inside[used.node] {
@@ -100,7 +100,7 @@ impl<'a> Checker<'_, 'a> {
         }
         let mut is_used = vec![false; fns.len()];
         while let Some(binding) = todo.pop() {
-            for k in named.remove(&binding).unwrap_or_default() {
+            if let Some(k) = named.remove(&binding) {
                 is_used[k] = true;
                 todo.append(&mut uses[k]);
             }
@@ -112,9 +112,6 @@ impl<'a> Checker<'_, 'a> {
     /// The type of the name before the fields.
     fn used(&mut self, id: usize, used: usize) -> Type {
         let binding = self.scoped.uses[used].binding;
-        if self.left_out.get(id) == Some(&true) {
-            return ANY;
-        }
         if self.is_like_a_hole(used) {
             self.unseen.push(binding);
             return ANY;

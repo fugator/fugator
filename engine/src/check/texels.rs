@@ -188,6 +188,9 @@ impl Checker<'_, '_> {
             }
         }
         self.shares_an_open_type |= unused.iter().any(|v| used.contains(v));
+        if self.keeps_what_is_shared {
+            unused.retain(|v| !used.contains(v));
+        }
         for v in unused {
             self.types.bind(v, ANY);
         }

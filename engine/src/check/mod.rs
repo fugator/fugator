@@ -404,10 +404,8 @@ struct Checker<'t, 'a> {
     is_side_open: bool,
     /// Whether a `fn` that nobody uses gives something to one that is used, and both leave the type of it open.
     shares_an_open_type: bool,
-    /// For each node whether a name there is no use of what it names, in a second look.
-    left_out: Vec<bool>,
-    /// What the number literals without a point are, as the first look says it to the second.
-    numbers: HashMap<usize, Type>,
+    /// What it gives stays as open as it is there, in a second look.
+    keeps_what_is_shared: bool,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -512,8 +510,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             left_open: BTreeSet::new(),
             is_side_open: false,
             shares_an_open_type: false,
-            left_out: Vec::new(),
-            numbers: HashMap::new(),
+            keeps_what_is_shared: false,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -546,8 +543,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 gives_up_at_holes: checker.gives_up_at_holes,
                 alone: checker.alone,
                 meets_again: checker.meets_again,
-                left_out: checker.left_out,
-                numbers: checker.numbers,
+                keeps_what_is_shared: checker.keeps_what_is_shared,
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
             };
             checker.round();
@@ -559,23 +555,21 @@ impl<'t, 'a> Checker<'t, 'a> {
             return checker;
         }
         let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
-        let numbers = checker.literals.iter().map(|&(id, of)| {
-            // What nothing says there, is an `Int` (NUM-08).
-            let is_float = checker.types.now(of) == FLOAT;
-            (id, if is_float { FLOAT } else { INT })
-        });
-        let numbers = numbers.collect();
+        let keeps_what_is_shared = checker.is_unknown_on_the_gpu();
         let second = Checker {
             is_blind: checker.is_blind,
             gives_up_at_holes: checker.gives_up_at_holes,
             alone: checker.alone.clone(),
             meets_again: true,
-            left_out: checker.in_unused_functions(),
-            numbers,
+            keeps_what_is_shared,
             ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
         };
         let mut second = second.rounds();
-        if second.found != checker.found || second.says_other_types(&mut checker) {
+        let is_a_fault = second.found != checker.found
+            || second.says_other_types(&mut checker)
+            // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-20).
+            || keeps_what_is_shared && second.has_a_hole_on_the_gpu();
+        if is_a_fault {
             second.unstated.get_or_insert(FAULT);
         }
         second.before = Some(Box::new(checker));
@@ -585,19 +579,30 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// Whether a use of a name in a GPU body stays open though the type of the name is known, or its type is not known
     /// because of a `fn` that nobody uses, in a program in which nothing else is wrong. The model leaves it so, for its
     /// values say what they are, and finds nothing at it, or that nothing fixes a type beside it. A tick here needs the
-    /// type of each, and gets it by looking at the program once more, without what such a `fn` names: what is wrong then
-    /// is what the rules say, and where the model says something else, that is a fault of it ([`FAULT`]).
+    /// type of each, and gets it by looking at the program once more, where such a `fn` leaves open what it shares: what is
+    /// wrong then is what the rules say, and where the model says something else, that is a fault of it ([`FAULT`]).
     fn has_open_uses(&mut self) -> bool {
         self.found.iter().all(|&(_, code)| code == "E-TYP-01")
             && self.unstated.is_none()
             && !self.scoped.findings.iter().any(Finding::is_error)
-            && (self.is_unknown_on_the_gpu() || !self.known_late().is_empty())
+            && (!self.known_late().is_empty() || self.is_unknown_on_the_gpu())
     }
 
-    /// Whether both looks know a type at one place, and not the same.
+    /// Whether both looks know a type at one place that may run, and not the same.
     fn says_other_types(&mut self, first: &mut Checker<'_, '_>) -> bool {
+        let is_unused = self.in_unused_functions();
+        // What nothing says of a number without a point is an `Int` (NUM-08).
+        let floats = |of: &Checker<'_, '_>| -> HashSet<usize> {
+            let literals = of.literals.iter().copied();
+            let literals = literals.filter(|&(node, _)| !is_unused[node]);
+            let floats = literals.filter(|&(_, number)| of.types.now(number) == FLOAT);
+            floats.map(|(node, _)| node).collect()
+        };
+        if floats(self) != floats(first) {
+            return true;
+        }
         let mut nodes = self.seen.clone();
-        nodes.retain(|&node| !self.left_out[node]);
+        nodes.retain(|&node| !is_unused[node]);
         nodes.into_iter().any(|node| {
             let (then, now) = (first.typ(node), self.typ(node));
             if first.types.has_hole(then) || self.types.has_hole(now) {
@@ -610,9 +615,11 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// Whether a type in a GPU body is not known because a `fn` that nobody uses shares it, and that body needs it.
     fn is_unknown_on_the_gpu(&mut self) -> bool {
-        if !self.shares_an_open_type || !self.found.is_empty() {
-            return false;
-        }
+        self.shares_an_open_type && self.found.is_empty() && self.has_a_hole_on_the_gpu()
+    }
+
+    /// Whether the type of a value in a GPU body that may run is not known.
+    fn has_a_hole_on_the_gpu(&mut self) -> bool {
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let inside = self.scoped.inside(&bodies);
         let is_unused = self.in_unused_functions();
@@ -1157,10 +1164,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Some(false) => INT,
                 None => {
                     // An `Int`, unless a `Float` is expected (NUM-08).
-                    let of = match self.numbers.get(&id) {
-                        Some(&of) => of,
-                        None => self.types.number(self.line(id)),
-                    };
+                    let of = self.types.number(self.line(id));
                     self.literals.push((id, of));
                     of
                 }
