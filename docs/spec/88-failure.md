@@ -201,7 +201,7 @@ def size_shown(node, facts, given=None, seen=()):
         return more(args[-1])
     if head in ('if', 'match'):
         sizes = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
-        return node.path if apart(sizes) else next((size for size in sizes if size is not None), None)
+        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     if head in ('size-of', 'generate', 'fill') and args:
         return more(args[0])
     if head == 'prev' and len(args) > 1:
@@ -225,7 +225,7 @@ def size_shown(node, facts, given=None, seen=()):
     return shown(node)
 
 
-def apart(sizes):
+def unlike(sizes):
     """Is one of these sizes another than one of the others, whatever comes into the holes in them (FIND-17)?"""
     return any(not may_agree(a, b) for a in sizes for b in sizes)
 
@@ -260,7 +260,7 @@ def loose_sizes(facts):
     """The calls that combine two rasters of which only the run says whether they have the same size (RASTER-24)."""
     return [n for n, items in typing(facts).lifts
             for rasters in [[a for a in items if shows_raster(a, facts)]] if len(rasters) > 1
-            and any(apart([size_shown(a, facts, given) for a in rasters]) for given in givens(n.path, facts))
+            and any(unlike([size_shown(a, facts, given) for a in rasters]) for given in givens(n.path, facts))
             and not any(f.line == n.line for f in sizes_differ(facts))]
 ```
 
