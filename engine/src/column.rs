@@ -1417,7 +1417,8 @@ impl Data {
 
     /// For each lane a number that is less than that of another one where its value stands before that one's, and the
     /// same where neither does: so many numbers take the place of the values that are sorted (DATA-20). The order is
-    /// that of [`Data::order`], in which NaN stands behind every other `Float`, also in a part (DATA-22).
+    /// that of [`Data::order`], but NaN, beside which neither is less there, stands behind every other `Float`, also in
+    /// a part (DATA-22).
     pub(crate) fn ranks(&self) -> Vec<usize> {
         fn ranked<K: Ord>(keys: impl Iterator<Item = K>) -> Vec<usize> {
             let keys: Vec<K> = keys.collect();
@@ -1471,7 +1472,7 @@ impl Data {
         }
         match self {
             Data::Int(of) => first(of.iter()),
-            // The two zeros are equal (NUM-17), and NaN equals nothing (NUM-18).
+            // The two zeros are equal, and NaN equals nothing (NUM-17).
             Data::Float(of) => first(of.iter().enumerate().map(|(lane, x)| match x.is_nan() {
                 true => Err(lane),
                 false => Ok((x + 0.0).to_bits()),
@@ -1499,7 +1500,8 @@ impl Data {
                     first(all.into_iter().zip(part))
                 })
             }
-            // Two lists are equal where their elements are, one after another (DATA-38).
+            // Two lists are equal where their elements are, one after another (DATA-38). Two that share their elements
+            // count as equal here also with a NaN in them; the engine stops for `non-finite` before one comes here.
             Data::List(of) => {
                 let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
                     true => of.of.first_equals(),
@@ -2246,6 +2248,21 @@ mod tests {
         assert!(!column.is_finite());
         let column = Column::new(Data::Int(vec![i32::MIN]), vec![true]);
         assert!(column.is_finite());
+    }
+
+    /// DATA-22: NaN stands behind every other `Float`, also in a part of a key, and two of them stand at one place; so do
+    /// the two zeros (NUM-17).
+    #[test]
+    fn nan_stands_behind_every_other_float() {
+        let floats = || Data::Float(vec![f32::NAN, f32::MAX, -0.0, -f32::NAN, 0.0, f32::MIN]);
+        assert_eq!(floats().ranks(), [3, 2, 1, 3, 1, 0]);
+        let names = Rc::new(Names {
+            name: String::from("Key"),
+            parts: vec![String::from("a"), String::from("b")],
+            of: Of::Named,
+        });
+        let fields = vec![Data::Int(vec![1, 1, 0, 0, 2, 2]), floats()];
+        assert_eq!(Data::record(&names, fields, 6).ranks(), [3, 2, 0, 1, 5, 4]);
     }
 
     /// PREV-03: a cell keeps what it holds in a lane that does not compute, and takes over the

@@ -89,8 +89,8 @@ lanes at once (`src/compute/elements.rs`). `sort` and `sort-by` give each key a 
 key keep their order. `contains?` and `distinct` compare by a number for each value, as maps do. `at`, `at!` and
 `drop` copy no list. In a body on the GPU `is-none`, `at` and `contains?` have a kernel (TEXT-05): `at` reads the one
 element, `contains?` is a loop over the list. The model of `engine/spec-commit` looks at nothing in an `at` whose
-options cannot be told apart, as in `(at xs i :edge)`, so the engine stops there where more than literals stands in
-it (`fault of the model`); the model of `main` looks at its arguments (FIND-16).
+options cannot be told apart, as in `(at xs i :edge)`, so the engine stops there where more than literals or a
+leaf like `1a` stands in it (`fault of the model`); the model of `main` looks at its arguments (FIND-16).
 
 **Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
 list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
