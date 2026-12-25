@@ -663,6 +663,39 @@ fn no_module_has_to_see_what_comes_in() {
     }
 }
 
+/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name:
+/// what comes in with it is lost, and the host hears of it.
+#[test]
+fn what_no_line_can_name_does_not_come_in() {
+    let devices =
+        "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort)) (n (Events Int))])";
+    let whole = |n| [Argument::Whole(n)];
+    let come = vec![
+        (1, message("/ort", &whole(3))),
+        (1, message("/n", &whole(4))),
+    ];
+    for (block, comes_in) in [
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b)\n{devices}"),
+            2,
+        ),
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b :private [Ort])\n{devices}"),
+            1,
+        ),
+        (
+            format!("(module a)\n(use b)\n{devices}\n1\n;; ---\n(module b)"),
+            2,
+        ),
+        (format!("(use b)\n{devices}\n1\n;; ---\n(module b)"), 1),
+    ] {
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), comes_in, "{text}");
+        assert_eq!(host.refused.len(), 2 - comes_in, "{text}");
+    }
+}
+
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it
 /// while it is gone the program does not hear.
 #[test]

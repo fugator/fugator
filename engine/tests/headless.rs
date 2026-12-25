@@ -206,6 +206,10 @@ fn a_program_performs_as_it_is() {
         "(module b)\n(use b)\n1",
         "(module (a b))\n(use b)\n(P 1)",
         "(use b :only [Q])\n(prev 1 1)",
+        // The name of a module that is not there stays free, so that its finding stays (MOD-46).
+        "(use b)\n(use outside)\n1",
+        "(use b)\n(use outside :only [x])\n1",
+        "(use b)\n1\n;; ---\n(module c)\n(use outside)",
         "(use c)\n(let [n (+ (prev n 0) 1)] n)\n;; ---\n(module c)\n(use b)\n;; ---\n(module outside)",
     ] {
         let (before, performing, project) = of(text, &b);
