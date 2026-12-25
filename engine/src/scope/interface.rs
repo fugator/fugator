@@ -731,6 +731,21 @@ impl Scoped {
         self.interfaces.len() - Common::ALL.len() + common as usize
     }
 
+    /// The definition of the method that mixes two values of this type, where an `instance` of `Lerp` gives it
+    /// (IFACE-28).
+    pub(crate) fn own_lerp(&self, of: &Declared) -> Option<usize> {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let method = lerp.instances.get(of)?.first().copied().flatten()?;
+        Some(self.defops[method].node)
+    }
+
+    /// Whether the program has one.
+    pub(crate) fn has_an_own_lerp(&self) -> bool {
+        let lerp = &self.interfaces[self.common(Common::Lerp)];
+        let methods = lerp.instances.values();
+        methods.flatten().any(Option::is_some)
+    }
+
     /// Whether the values of a type have what this interface of the library asks for: of themselves (IFACE-01,
     /// IFACE-21, IFACE-25, FADE-19, LIB-35, LIB-40, DATA-38), by a `derive`, or by an instance. A hole has it, and
     /// so may what a form that is no `derive` names (FIND-15).
@@ -747,7 +762,8 @@ impl Scoped {
                 true
             }
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
-            (Common::Eq, Declared::List(of)) => self.has(common, of),
+            // An `Option` is an enum that holds it (LIB-44).
+            (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             (Common::Eq, Declared::Id) => true,
             // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
             (Common::Eq, Declared::Geometry(..)) => true,
@@ -774,7 +790,7 @@ impl Scoped {
 
     /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
     /// library says. A record has its own `derive`, and the question is asked there.
-    fn holds_a_drawing(&self, of: &Declared) -> bool {
+    pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of.innermost() {
@@ -801,6 +817,7 @@ impl Scoped {
     pub(crate) fn written(&self, of: &Declared) -> String {
         match of {
             Declared::List(of) => format!("(List {})", self.written(of)),
+            Declared::Option(of) => format!("(Option {})", self.written(of)),
             Declared::Events(of) => format!("(Events {})", self.written(of)),
             Declared::Raster(raster, of) => format!("({} {})", raster.name(), self.written(of)),
             Declared::Geometry(kind, of) => format!("({} {})", kind.name(), self.written(of)),
@@ -823,6 +840,7 @@ impl Declared {
         match self {
             Declared::Variable(v) => *v == variable,
             Declared::List(of)
+            | Declared::Option(of)
             | Declared::Events(of)
             | Declared::Raster(_, of)
             | Declared::Geometry(_, of) => of.holds(variable),
@@ -834,10 +852,10 @@ impl Declared {
         }
     }
 
-    /// What lies in a list of lists in the end; of another type, itself.
+    /// What lies in a list or an `Option` of others in the end; of another type, itself.
     pub(crate) fn innermost(&self) -> &Declared {
         let mut at = self;
-        while let Declared::List(of) = at {
+        while let Declared::List(of) | Declared::Option(of) = at {
             at = of;
         }
         at
@@ -848,6 +866,7 @@ impl Declared {
         match self {
             Declared::Variable(v) if *v == variable => of.clone(),
             Declared::List(element) => Declared::List(Rc::new(element.with(variable, of))),
+            Declared::Option(value) => Declared::Option(Rc::new(value.with(variable, of))),
             Declared::Events(element) => Declared::Events(Rc::new(element.with(variable, of))),
             Declared::Raster(raster, texel) => {
                 Declared::Raster(*raster, Rc::new(texel.with(variable, of)))

@@ -6,8 +6,10 @@
 //! are, there is more than one way to compare the texts. The swap goes on where all ways lead to the same
 //! pairs.
 
+use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::hash::Hash;
+use std::ops::Range;
 
 use super::code::Codes;
 use super::forms::Version;
@@ -150,13 +152,14 @@ impl Together {
 }
 
 /// The parts of a program in which these forms lie, each once.
-fn parts(version: &Version<'_>, mut forms: Vec<usize>) -> Vec<std::ops::Range<usize>> {
-    let ends = &version.side.scoped.ends;
-    forms.sort_unstable();
-    let mut out: Vec<std::ops::Range<usize>> = Vec::new();
+fn parts(version: &Version<'_>, forms: Vec<usize>) -> Vec<Range<usize>> {
+    let forms = forms.into_iter().map(|form| version.side.nodes_of(form));
+    let mut forms: Vec<Range<usize>> = forms.collect();
+    forms.sort_unstable_by_key(|of| (of.start, Reverse(of.end)));
+    let mut out: Vec<Range<usize>> = Vec::new();
     for form in forms {
-        if out.last().is_none_or(|last| form >= last.end) {
-            out.push(form..ends[form]);
+        if out.last().is_none_or(|last| form.start >= last.end) {
+            out.push(form);
         }
     }
     out
@@ -165,6 +168,8 @@ fn parts(version: &Version<'_>, mut forms: Vec<usize>) -> Vec<std::ops::Range<us
 struct Alike<'c, 'v> {
     codes: &'c mut Codes,
     versions: [&'c Version<'v>; 2],
+    /// What is compared lies between the steps in which a sequence can stand.
+    is_between: bool,
     forms: [&'c [Unnamed]; 2],
     /// Which of them only a number may tell apart: another one of its version has the same class.
     repeated: [Vec<bool>; 2],
@@ -172,10 +177,12 @@ struct Alike<'c, 'v> {
 }
 
 /// Pairs these lists of both versions. `assign` does it by a text of each; `at_home` says whether what lies
-/// around one of each version is the same, where that may be one of a pair that is the same in every way.
+/// around one of each version is the same, where that may be one of a pair that is the same in every way. In what
+/// lies between the steps in which a sequence can stand, `is_between`, these count as they are written.
 pub(super) fn paired(
     codes: &mut Codes,
     versions: [&Version<'_>; 2],
+    is_between: bool,
     forms: [&[Unnamed]; 2],
     at_home: impl Fn(&dyn Fn([usize; 2]) -> bool, [usize; 2]) -> bool,
     assign: impl Fn([&[u32]; 2]) -> Pairs,
@@ -195,6 +202,7 @@ pub(super) fn paired(
     let mut alike = Alike {
         codes,
         versions,
+        is_between,
         forms,
         repeated: forms.map(|of| of.iter().map(is_repeated).collect()),
         together: Together::default(),
@@ -256,6 +264,44 @@ impl Alike<'_, '_> {
         }
     }
 
+    /// The steps in which a sequence can stand, where they count as they are written.
+    fn steps(&self, side: usize) -> Option<&HashSet<usize>> {
+        self.is_between.then_some(&self.versions[side].steps)
+    }
+
+    /// The literals in these forms, but not those in such a step.
+    fn literals(&self, side: usize, forms: Vec<usize>) -> Vec<usize> {
+        let version = self.versions[side];
+        let steps = self.steps(side);
+        let mut out = Vec::new();
+        for part in parts(version, forms) {
+            let mut node = part.start;
+            while node < part.end {
+                if steps.is_some_and(|steps| steps.contains(&node)) {
+                    node = version.side.scoped.ends[node];
+                    continue;
+                }
+                if version.side.is_a_literal(node) {
+                    out.push(node);
+                }
+                node += 1;
+            }
+        }
+        out
+    }
+
+    /// The codes of these forms with these for the literals in them.
+    fn codes_of(&mut self, side: usize, forms: &[usize], words: &HashMap<usize, u32>) -> Vec<u32> {
+        let version = self.versions[side];
+        let steps = self.is_between.then_some(&version.steps);
+        let word = |node: usize| {
+            let word = words.get(&node).copied();
+            word.unwrap_or(version.code.whole[node])
+        };
+        self.codes
+            .of_forms(version.side, &version.code, forms, steps, word)
+    }
+
     /// The forms of a version that are not alone in their class and fulfil this.
     fn those(&self, side: usize, wanted: impl Fn(&Unnamed) -> bool) -> Vec<usize> {
         let forms = self.forms[side].iter().zip(&self.repeated[side]);
@@ -264,21 +310,25 @@ impl Alike<'_, '_> {
     }
 
     /// Whether literals alone tell any of them apart.
-    fn differ(&self) -> bool {
+    fn differ(&mut self) -> bool {
         let mut texts = HashMap::new();
         [OLD, NEW].into_iter().any(|side| {
-            let whole = &self.versions[side].code.whole;
+            let version = self.versions[side];
             let mut forms = self.forms[side].iter().zip(&self.repeated[side]);
             forms.any(|(form, &repeated)| {
-                repeated
-                    && *texts.entry(form.masked).or_insert(whole[form.node]) != whole[form.node]
+                let whole = |node: usize| version.code.whole[node];
+                repeated && {
+                    let whole = self.codes.of_a_form(version.side, form.node, whole);
+                    *texts.entry(form.masked).or_insert(whole) != whole
+                }
             })
         })
     }
 
     /// Puts the literals together that stand at the same place of forms that are alike but for literals.
     fn join(&mut self) {
-        let trees = self.versions.map(|of| of.side.tree);
+        let sides = self.versions.map(|of| of.side);
+        let trees = sides.map(|of| of.tree);
         let mut first: HashMap<u32, (usize, usize)> = HashMap::new();
         for side in [OLD, NEW] {
             for (form, &repeated) in self.forms[side].iter().zip(&self.repeated[side]) {
@@ -289,10 +339,18 @@ impl Alike<'_, '_> {
                 let mut todo = vec![(*first.entry(form.masked).or_insert(here), here)];
                 while let Some((a, b)) = todo.pop() {
                     // The `n` of an `every` stands for the `pulse-every` that counts to it.
+                    // Where an `is` has its case, the `match` it stands for has the branch that gives `true`, so
+                    // only these `true` come together, and they are alike.
                     let is_a_leaf = |(side, node): (usize, usize)| trees[side].leaf(node).is_some();
                     let counted =
                         |(side, node): (usize, usize)| (side, trees[side].children(node)[1]);
+                    // What a `became?` or its `is` looks at is what the `match` in the `rising` does.
+                    let is_an_edge = |(side, node): (usize, usize)| {
+                        sides[side].is_of_an_edge(node).is_some() || sides[side].is_in_an_edge(node)
+                    };
+                    let looked = |(side, node): (usize, usize)| (side, sides[side].looked(node));
                     let (a, b) = match (is_a_leaf(a), is_a_leaf(b)) {
+                        _ if is_an_edge(a) || is_an_edge(b) => (looked(a), looked(b)),
                         (true, false) => (a, counted(b)),
                         (false, true) => (counted(a), b),
                         _ => (a, b),
@@ -328,13 +386,11 @@ impl Alike<'_, '_> {
         let mut out: HashMap<usize, Group> = HashMap::new();
         for (side, forms) in forms.into_iter().enumerate() {
             let version = self.versions[side];
-            for node in parts(version, forms).into_iter().flatten() {
-                if version.side.is_a_literal(node) {
-                    let words = [version.code.whole[node], self.type_of(side, node)];
-                    let root = self.together.root(self.number(side, node));
-                    let sure = version.structure()[node];
-                    out.entry(root).or_default().add(words, sure);
-                }
+            for node in self.literals(side, forms) {
+                let words = [version.code.whole[node], self.type_of(side, node)];
+                let root = self.together.root(self.number(side, node));
+                let sure = version.structure()[node];
+                out.entry(root).or_default().add(words, sure);
             }
         }
         out
@@ -350,24 +406,20 @@ impl Alike<'_, '_> {
             let version = self.versions[side];
             let nodes: Vec<usize> = self.forms[side].iter().map(|form| form.node).collect();
             let mut words = HashMap::new();
-            for node in parts(version, nodes.clone()).into_iter().flatten() {
-                if version.side.is_a_literal(node) {
-                    let sure = match version.structure()[node] {
-                        Sure::Value => " value",
-                        Sure::Open => " open",
-                        Sure::Structure => " structure",
-                    };
-                    let parts = [
-                        version.code.whole[node],
-                        self.type_of(side, node),
-                        self.codes.word(sure),
-                    ];
-                    words.insert(node, self.codes.bracket(Bracket::Square, parts.to_vec()));
-                }
+            for node in self.literals(side, nodes.clone()) {
+                let sure = match version.structure()[node] {
+                    Sure::Value => " value",
+                    Sure::Open => " open",
+                    Sure::Structure => " structure",
+                };
+                let parts = [
+                    version.code.whole[node],
+                    self.type_of(side, node),
+                    self.codes.word(sure),
+                ];
+                words.insert(node, self.codes.bracket(Bracket::Square, parts.to_vec()));
             }
-            let code = &version.code;
-            self.codes
-                .of_forms(version.side, code, &nodes, |node| words[&node])
+            self.codes_of(side, &nodes, &words)
         });
         let mut classes: HashMap<usize, [Vec<usize>; 2]> = HashMap::new();
         let mut places = [Vec::new(), Vec::new()];
@@ -419,24 +471,16 @@ impl Alike<'_, '_> {
             let version = self.versions[side];
             let forms = self.those(side, |_| true);
             let mut words = HashMap::new();
-            for node in parts(version, forms.clone()).into_iter().flatten() {
-                if version.side.is_a_literal(node) {
-                    let root = self.together.root(self.number(side, node));
-                    let counts =
-                        chosen[&root].is_some_and(|from| version.structure()[node] >= from);
-                    words.insert(
-                        node,
-                        match counts {
-                            true => version.code.whole[node],
-                            false => self.type_of(side, node),
-                        },
-                    );
-                }
+            for node in self.literals(side, forms.clone()) {
+                let root = self.together.root(self.number(side, node));
+                let counts = chosen[&root].is_some_and(|from| version.structure()[node] >= from);
+                let word = match counts {
+                    true => version.code.whole[node],
+                    false => self.type_of(side, node),
+                };
+                words.insert(node, word);
             }
-            let code = &version.code;
-            let texts = self
-                .codes
-                .of_forms(version.side, code, &forms, |node| words[&node]);
+            let texts = self.codes_of(side, &forms, &words);
             let mut out = masked[side].clone();
             let repeated = (0..out.len()).filter(|&k| self.repeated[side][k]);
             for (k, text) in repeated.zip(texts) {

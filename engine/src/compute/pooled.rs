@@ -20,6 +20,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::{Element, ElementKey, Key};
+use super::composed::Steps;
 use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
 use super::held::{Agree, Held, What};
@@ -820,6 +821,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Stateful::Rising
             | Stateful::Falling
             | Stateful::Changed
+            | Stateful::Became
             | Stateful::First
             | Stateful::Smooth => self.cell_of_each(at, "", &like)?,
             _ => return Err(NO_KERNEL),
@@ -836,8 +838,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             _ => {
                 let [was, now] = [self.number(&before)?, self.number(&like)?];
                 let (was, now) = match of {
-                    Stateful::Rising => (self.push(not(was))?, now),
-                    _ => (was, self.push(not(now))?),
+                    Stateful::Falling => (was, self.push(not(now))?),
+                    _ => (self.push(not(was))?, now),
                 };
                 self.both(Some(was), now)?
             }
@@ -856,10 +858,24 @@ impl<'t> Builder<'_, 't, '_, '_> {
         value: &Held,
         time: &Held,
     ) -> Result<Held, &'static str> {
-        let length = self.moment(at, Moment::TickDt)?;
-        // The kernels have no `exp` yet: the CPU computes how far it goes, if that is the same for all elements.
-        let times = [length, time.clone()];
-        let share = self.computed_before(&times, &mut |_, times| match times {
+        let share = self.share_of_the_way(at, time)?;
+        let time = self.number(time)?;
+        let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
+        let takes_time = self.push(Step::Call(Op::Less, vec![zero, time]))?;
+        let goes = self.both(Some(ran), takes_time)?;
+        let of = Texel::Smoothed(self.way_at(at));
+        let smoothed = self.texel(&of, &[before.clone(), value.clone(), share])?;
+        let held = self.either(goes, &smoothed, value)?;
+        let (leaves, more) = self.leaves_that_count(value)?.ok_or(NO_KERNEL)?;
+        self.with(held, leaves.into_iter().chain(more).chain([time]))
+    }
+
+    /// How much of the way the `smooth` at this place goes in this tick if it takes this time (STATE-24), as `covered`
+    /// has it. It has a meaning only where the time is above zero.
+    fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
+        // exactly.
+        let mut covers = |_: &Self, times: &[&Data]| match times {
             [Data::Duration(length), Data::Float(time)] => {
                 let share = match time[0] > 0.0 {
                     true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
@@ -868,15 +884,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 Ok(Data::Float(vec![share]))
             }
             _ => unreachable!("the checker gives it a Float"),
-        })?;
-        let time = self.number(time)?;
-        let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
-        let takes_time = self.push(Step::Call(Op::Less, vec![zero, time]))?;
-        let goes = self.both(Some(ran), takes_time)?;
-        let smoothed = self.texel(&Texel::Smoothed, &[before.clone(), value.clone(), share])?;
-        let held = self.either(goes, &smoothed, value)?;
-        let (leaves, more) = self.leaves_that_count(value)?.ok_or(NO_KERNEL)?;
-        self.with(held, leaves.into_iter().chain(more).chain([time]))
+        };
+        let once = self
+            .moment(at, Moment::TickDt)
+            .and_then(|length| self.computed_before(&[length, time.clone()], &mut covers));
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let length = Held::of_step(self.seconds_of_a_tick(at)?);
+        let back = self.call(Op::Subtract, &[&length])?;
+        let exponent = self.call(Op::Divide, &[&back, time])?;
+        let left = self.name(Head::Exp, &[&exponent])?;
+        let whole = self.float(1.0)?;
+        self.call(Op::Subtract, &[&whole, &left])
     }
 
     /// `(entered?)` in this context, and in the body of this `every-when` in it.

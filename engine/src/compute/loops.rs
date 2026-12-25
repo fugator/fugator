@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use super::held::{Among, Held, What};
-use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
+use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::kernel::{Field, Kind, Scalar, Step};
@@ -586,7 +586,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (around, made) = (self.round, self.made);
         let depth = self.rounds[around].depth + 1;
         if depth > DEEPEST {
-            return Err(STEPS);
+            return Err(self.too_large());
         }
         // It asks once more than it makes rounds.
         let times = self.rounds[around].times.saturating_mul(rounds + 1);

@@ -114,10 +114,11 @@ def type_map(node, t):
     parts = []
     for items, what in ((node.items[0::2], 'ein Schlüssel der Map'), (node.items[1::2], 'ein Wert der Map')):
         one = t.var(node.line, left=None if items else 'empty')
-        for item in items:
-            fits = t.expect(one, type_of(item, t), item, what)
+        types = [type_of(item, t) for item in items]
+        for got, whole, item in zip(types, as_one(types), items):
+            fits = t.expect(one, whole, item, what)
             if fits and what == 'ein Wert der Map':
-                no_function(one, item, t, 'E-FUNKTION-02', one)    # one as a key: E-TYP-02
+                no_function(got, item, t, 'E-FUNKTION-02', one)    # one as a key: E-TYP-02
         parts.append(one)
     key(parts[0], node, t)
     return map_of(*parts)
