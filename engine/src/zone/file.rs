@@ -19,8 +19,8 @@ impl<'b> Block<'b> {
         const PERIOD: usize = 6;
         let (header, bytes) = bytes.split_at_checked(HEADER)?;
         let mut counts = [0_usize; 6];
-        for (count, bytes) in counts.iter_mut().zip(header[20..].chunks_exact(4)) {
-            *count = usize::try_from(number(bytes)).ok()?;
+        for (count, &bytes) in counts.iter_mut().zip(header[20..].as_chunks().0) {
+            *count = usize::try_from(i32::from_be_bytes(bytes)).ok()?;
         }
         let [utc, standard, leaps, times, periods, names] = counts;
         let (from, bytes) = bytes.split_at_checked(times.checked_mul(size)?)?;
@@ -31,10 +31,8 @@ impl<'b> Block<'b> {
             .iter()
             .try_fold(0_usize, |sum, &of| sum.checked_add(of))
             .and_then(|behind| bytes.split_at_checked(behind))?;
-        let ahead: Vec<i64> = periods
-            .chunks_exact(PERIOD)
-            .map(|of| number(&of[..4]))
-            .collect();
+        let (periods, _) = periods.as_chunks::<PERIOD>();
+        let ahead: Vec<i64> = periods.iter().map(|of| number(&of[..4])).collect();
         let changes = from.chunks_exact(size).map(number).zip(which);
         let changes = changes.map(|(from, &k)| Some((from, *ahead.get(usize::from(k))?)));
         Some(Block {
