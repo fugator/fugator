@@ -7,11 +7,9 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
+use crate::part::ISLAND_RASTERS;
 use crate::reading::Filter;
 use crate::scope::{Kinds, Parts, Role};
-
-/// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
-const IN_ISLANDS: &str = "island-rasters";
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
@@ -349,7 +347,7 @@ impl Checker<'_, '_> {
         };
         let mut nodes = 0..scoped.roles.len();
         if nodes.any(|id| elsewhere[id] && !of_a_size[id] && is_there(id)) {
-            self.leave_open(IN_ISLANDS);
+            self.leave_open(ISLAND_RASTERS);
         }
     }
 }

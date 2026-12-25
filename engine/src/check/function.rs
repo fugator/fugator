@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, Left, Shape, Type};
+use super::types::{ANY, Left, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::scope::{Declared, Role};
@@ -203,8 +203,13 @@ impl Checker<'_, '_> {
         }
         self.answer_for(id, defop, &known);
         let is_a_value = |&(of, _): &(Type, usize)| self.types.shape(of) == Shape::One;
+        let all_are_values = given.iter().all(is_a_value);
         let mut signature = of.types.iter().chain([&of.result]);
-        if lifts && !given.iter().all(is_a_value) && signature.any(Declared::holds_untyped) {
+        let mut is_untyped = |of: &Declared| {
+            let of = self.declared(of);
+            self.carries(of, Types::is_any)
+        };
+        if lifts && !all_are_values && signature.any(&mut is_untyped) {
             // Whether a type that only the library knows is one of texels, the checker does not know (FIND-03).
             return ANY;
         }
@@ -220,6 +225,8 @@ impl Checker<'_, '_> {
     /// is what the signature says, but any where a type variable stands.
     pub(super) fn call_that_misses(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
         self.miscalled(id, args);
+        // What its type variables stand for stays open.
+        self.instantiate(id, defop);
         let of = &self.scoped.defops[defop];
         let result = self.declared(&of.result);
         let unknown = of.variables.clone().map(|variable| (variable, ANY));

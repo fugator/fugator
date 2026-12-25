@@ -92,17 +92,6 @@ impl Declared {
         })
     }
 
-    /// Whether something in it is no type that the checker knows.
-    pub(crate) fn holds_untyped(&self) -> bool {
-        match self {
-            Declared::Untyped => true,
-            Declared::Function(parts) => {
-                parts.0.iter().any(Declared::holds_untyped) || parts.1.holds_untyped()
-            }
-            _ => self.args().iter().any(Declared::holds_untyped),
-        }
-    }
-
     /// The types behind the head of one that is written with others, but for a function.
     pub(crate) fn args(&self) -> &[Declared] {
         match self {

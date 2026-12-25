@@ -7,6 +7,7 @@ use super::device::is_an_output;
 use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::leaf::{self, Kind};
+use crate::part::ISLAND_RASTERS;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -134,6 +135,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                     )
                 }
             };
+            let is_none = is_literal || matches!(self.tree.head(of), Some("vox" | "rel"));
+            // The model reads all of it as an expression.
+            if is_none && self.holds_a_finding_of_its_own(size) {
+                self.unstated_at(size, ISLAND_RASTERS);
+            }
             match self.tree.head(of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),
                 Some("vox") => self.found("E-TYP-09", self.line(size)),
@@ -141,6 +147,25 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => {}
             }
         }
+    }
+
+    /// Whether anything in this size of an island may have a finding of its own, beside what kind of size it is: a leaf
+    /// that is no number, or a form other than one of a size.
+    fn holds_a_finding_of_its_own(&self, size: usize) -> bool {
+        (size..self.tree.end(size)).any(|node| match self.leaf(node) {
+            Some(text) => leaf::kind(text) == Kind::NoNumber || leaf::is_beyond_a_float(text),
+            None => {
+                let is_a_list = matches!(
+                    &self.tree.nodes()[node].item,
+                    Item::Seq {
+                        bracket: Bracket::Square,
+                        ..
+                    }
+                );
+                let is_of_a_size = |head| matches!(head, "rel" | "size-of" | "fill" | "vox");
+                !is_a_list && !self.tree.head(node).is_some_and(is_of_a_size)
+            }
+        })
     }
 
     /// Each `(rel k)`, and each target that takes the size of reference: where there is none, those that `main` measures

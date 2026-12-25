@@ -267,6 +267,10 @@ impl Checker<'_, '_> {
     /// Whether a type has an interface: one of the program where there is an instance for it, also for a value of
     /// it on the GPU, or may be one.
     fn has_an_instance(&mut self, number: usize, whole: Type, node: usize) -> bool {
+        // What a hole in it stands for may have one.
+        if self.types.has_hole(whole) {
+            return true;
+        }
         let (interface, of) = (&self.scoped.interfaces[number], whole);
         if let Some(common) = interface.common {
             let before = self.interfaces_met.len();
@@ -280,9 +284,6 @@ impl Checker<'_, '_> {
             }
             // An `=` finds that an enum lacks it all the same.
             return has_it || is_unsure;
-        }
-        if self.types.has_hole(whole) {
-            return true;
         }
         let Some(of) = self.types.written(whole) else {
             return self.scoped.is_maybe_given(&interface.name, &interface.name);

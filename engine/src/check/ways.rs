@@ -34,6 +34,8 @@ struct Use {
     is_open: bool,
     /// It is a form with which the library mixes: no instance has to compute there.
     mixes: bool,
+    /// The model goes to another instance too, the one for what another type variable of the method stands for.
+    is_led_elsewhere: bool,
 }
 
 /// Where the names of methods lead in a program.
@@ -110,6 +112,10 @@ impl Ways {
     ) -> Option<Vec<usize>> {
         let mut ways = self.known(scoped, node, by_texel);
         (ways.len() < 2).then(|| ways.pop().unwrap_or_default())
+    }
+
+    pub(super) fn is_led_elsewhere(&self, node: usize) -> bool {
+        self.uses.get(&node).is_some_and(|of| of.is_led_elsewhere)
     }
 
     /// The places from which a method runs, each with the calls that give its type: by its name, and where the
@@ -207,14 +213,23 @@ impl Checker<'_, '_> {
                         });
                     } else {
                         let interface = &scoped.interfaces[interface].name;
-                        for (typ, calls) in types {
-                            let written = self.types.written(self.types.off_the_gpu(typ));
+                        let taken = |checker: &Self, typ: Type| {
+                            let written = checker.types.written(checker.types.off_the_gpu(typ));
                             let is_taken = |of: &&Instance| {
                                 Some(&of.of) == written.as_ref() && of.interface == *interface
                             };
                             let taken = instances.iter().find(is_taken).map(|of| of.form);
                             let mut forms = of.forms.clone();
                             forms.retain(|&form| Some(instance(form)) == taken);
+                            forms
+                        };
+                        for other in self.other_variables(node) {
+                            let led = taken(self, other);
+                            let is_there = |&(typ, _): &(Type, _)| taken(self, typ) == led;
+                            of.is_led_elsewhere |= !led.is_empty() && !types.iter().any(is_there);
+                        }
+                        for (typ, calls) in types {
+                            let forms = taken(self, typ);
                             if !forms.is_empty() {
                                 of.ways.push(Way {
                                     forms,
@@ -258,6 +273,25 @@ impl Checker<'_, '_> {
         self.ways = Rc::new(Ways { uses });
     }
 
+    /// What the type variables of the method that stands here are at its place, beside that of its interface.
+    fn other_variables(&mut self, node: usize) -> Vec<Type> {
+        let (Role::Call { defop, .. } | Role::Bare { defop, .. }) = self.scoped.roles[node] else {
+            return Vec::new();
+        };
+        let mut others = self.scoped.defops[defop].variables.clone();
+        others.next();
+        let fresh = self.instantiated.get(&node);
+        let others: Vec<Type> = fresh.map_or_else(Vec::new, |fresh| {
+            others.filter_map(|of| fresh.get(&of).copied()).collect()
+        });
+        let mut found = Vec::new();
+        for other in others {
+            found.push(other);
+            found.extend(self.at_calls(other, node).into_iter().map(|(of, _)| of));
+        }
+        found
+    }
+
     fn over_raster(&self, of: Type) -> bool {
         self.types.texel_of(of).is_some()
     }
@@ -268,23 +302,15 @@ impl Checker<'_, '_> {
     }
 
     fn instances_written(&self) -> Vec<Instance> {
-        let mut found = Vec::new();
-        for interface in &self.scoped.interfaces {
-            for (of, methods) in &interface.instances {
-                let method = methods.iter().flatten().next();
-                let method = method.map(|&method| self.scoped.defops[method].node);
-                found.extend(
-                    method
-                        .and_then(|method| self.tree.parent(method))
-                        .map(|form| Instance {
-                            interface: interface.name.clone(),
-                            of: of.clone(),
-                            form,
-                        }),
-                );
-            }
-        }
-        found
+        let interfaces = self.scoped.interfaces.iter();
+        let written = interfaces.flat_map(|interface| {
+            interface.forms.iter().map(|(of, &form)| Instance {
+                interface: interface.name.clone(),
+                of: of.clone(),
+                form,
+            })
+        });
+        written.collect()
     }
 
     /// The instances of `Lerp` that compute where values of this type are mixed: its own, and without one, for a raster,

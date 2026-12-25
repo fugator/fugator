@@ -14,6 +14,7 @@
 mod live;
 mod swap;
 
+use std::collections::HashMap;
 use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
@@ -100,6 +101,8 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
+    /// The clock by which the island of each name has read what was sent, in one of the versions so far.
+    read_by: HashMap<String, Clock>,
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
@@ -208,6 +211,7 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
+            read_by: HashMap::new(),
         })
     }
 

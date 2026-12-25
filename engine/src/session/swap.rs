@@ -1,11 +1,11 @@
 //! A swap in a run (`69-swap`): the islands of the new version go on where those of the old one
 //! were.
-//!
 
 use super::{Running, Session, Version};
 use crate::compute::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
+use crate::scope::Role;
 
 impl<'v> Version<'v> {
     pub(super) fn side(&'v self) -> Side<'v> {
@@ -31,6 +31,22 @@ impl<'v> Version<'v> {
             Owner::Island(k) => Some(self.scoped.outside.islands[k].node),
             _ => None,
         }
+    }
+
+    /// Whether an island beside `main` may read what was sent.
+    fn reads_messages(&self) -> bool {
+        let (scoped, main) = (&self.scoped, self.scoped.main(&self.tree));
+        let in_main = |node: usize| {
+            main.iter()
+                .any(|&root| (root..scoped.ends[root]).contains(&node))
+        };
+        let mut roles = scoped.roles.iter().enumerate();
+        roles.any(|(node, role)| {
+            matches!(
+                role,
+                Role::Read(_) | Role::Content { .. } | Role::Fired(_) | Role::Status { .. }
+            ) && !in_main(node)
+        }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
     }
 }
 
@@ -78,6 +94,21 @@ impl Session {
             doubtful |= of_island.doubtful;
             lost_as_a_match |= of_island.lost_as_a_match;
             unlike_a_match |= of_island.unlike_a_match;
+        }
+        // The model remembers in which tick of its old clock a message reaches an island.
+        session.read_by.clone_from(&self.read_by);
+        if from.reads_messages() {
+            for before in &self.running {
+                let by = session.read_by.entry(before.name.clone());
+                by.or_insert(before.clock);
+            }
+        }
+        let by_another = |island: &Running| {
+            let by = session.read_by.get(&island.name);
+            by.is_some_and(|&clock| clock != island.clock)
+        };
+        if to.reads_messages() && session.running.iter().any(by_another) {
+            return Err(FAULT);
         }
         if !confirm && lost != lost_as_a_match {
             return Err(IS_AS_A_MATCH);

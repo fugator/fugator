@@ -1,5 +1,4 @@
 default that is no literal #435
-chain beside a bound head of a rewrite #435
 value of a broken operator #435
 tick-rate beyond binary32 #452
 library #326

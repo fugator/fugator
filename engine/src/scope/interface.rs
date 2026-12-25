@@ -69,6 +69,8 @@ pub(crate) struct Interface {
     methods: Vec<Method>,
     /// For each type with an instance, the operator that defines each of these methods.
     pub(crate) instances: HashMap<Declared, Vec<Option<usize>>>,
+    /// The form of each of them.
+    pub(crate) forms: HashMap<Declared, usize>,
     /// The records and enums that have it by a `derive`, each with that.
     derived: HashMap<usize, usize>,
 }
@@ -320,6 +322,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 definition: usize::MAX,
                 methods,
                 instances: HashMap::new(),
+                forms: HashMap::new(),
                 derived: HashMap::new(),
             });
         }
@@ -402,6 +405,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             definition: written.definition,
             methods,
             instances: HashMap::new(),
+            forms: HashMap::new(),
             derived: HashMap::new(),
         });
         self.definitions.interfaces.insert(name, interface);
@@ -563,8 +567,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.of_a_type("E-TYP-16", line);
             }
             if !second && of != Declared::Untyped {
-                let instances = &mut self.out.interfaces[interface].instances;
-                instances.insert(of.clone(), defined);
+                let of_it = &mut self.out.interfaces[interface];
+                of_it.instances.insert(of.clone(), defined);
+                of_it.forms.insert(of.clone(), top);
                 self.given.insert((interface, of), top);
             }
         }
