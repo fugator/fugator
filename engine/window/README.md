@@ -84,8 +84,21 @@ pinch where the system tells it from a wheel, as macOS does; with Windows two fi
 "whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
 is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
 file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
-soon as the new version performs; a sheet that was moved stays where it is, but the nodes on it are placed anew. One
-cannot move a node yet, nor change the text there.
+soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
+
+One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
+else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
+`(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the
+first node of a region, all in it are laid out anew with each version of the text; from then on they stay where they
+are, and a new one comes beside what it belongs to. Escape takes a node out of the hand again. The button "undo", or
+Ctrl+Z over the graph, takes back the last move, up to a hundred of them until the program begins anew, and "tidy" lets
+the whole graph lay itself out again, which "undo" takes back, too.
+
+The places stand in a file beside the program, `malen.layout.json` for `malen.fuga` (`../README.md`), which the window
+reads when the program begins and writes when they change; when nothing has a place any more, it removes the file. Who
+copies a program with its order copies both. A file that cannot be read holds nothing up: the line below the graph says
+so, the graph lays itself out, and the file stays as it is until one moves a node. Whoever gives a node another name in
+an editor finds that node placed anew, and no other.
 
 **The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
@@ -144,6 +157,6 @@ window can only be pasted there.
 
 ## Not there yet
 
-Moving the nodes of the graph and changing the program there, a field for the text, which becomes an area like the
+Changing the program in its graph, a field for the text, which becomes an area like the
 others, painting with mouse or pen, a window of its own for a projector or for an area on a second screen, and a cue
 list.

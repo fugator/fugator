@@ -584,8 +584,8 @@ src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
 src/edit/             writes a gesture of the graph into the text, below
-src/graph/            the graph of a text, only to look at: its nodes and wires, where they lie, and
-                      the page, the picture and the data of it, below
+src/graph/            the graph of a text: its nodes and wires, where they lie by themselves or where one
+                      has put them, and the page, the picture and the data of it, below
 src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
@@ -1067,9 +1067,15 @@ lights its place in the text and the wires at it, and a click in the text the no
 The ending of the file says what it gets: `.html` the page, `.svg` the picture alone, `.json` the nodes,
 wires and places as data. Without it the page goes to standard output.
 
-- It shows what is written and changes nothing: the text is the truth, no place of a node is kept, and
-  the same text gives the same graph. A program with errors, holes and unknown names has one too, as
-  long as it can be read.
+- It shows what is written and changes nothing: the text is the truth, and the same text gives the same
+  graph. A program with errors, holes and unknown names has one too, as long as it can be read.
+- Nodes that one has moved in the window (`window/README.md`) lie where one has put them. Their places
+  stand in a file beside the program, `show.layout.json` for `show.fuga` (ADR-0158, `src/graph/places.rs`),
+  each by the name of its node: `bild`, `defop weich > t` for one in a definition, `licht (weich)` for a call
+  without a name that stands in the text of `licht`. As soon as one node of a region has been moved, all in
+  that region have a place. Those one has moved stay, a new one comes beside what it belongs to, and the
+  others make room only where they must. The file says nothing of the program, and where it is missing or
+  broken the graph lays itself out.
 - A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
   the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.

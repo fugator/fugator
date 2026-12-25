@@ -1,6 +1,6 @@
-//! The graph of a program, made from its text and only to look at: which nodes a text has, what
-//! goes into each, the wires between them and the regions around them, where they lie, and all of
-//! it as a picture, as a page beside the text, and as data.
+//! The graph of a program, made from its text: which nodes a text has, what goes into each, the wires
+//! between them and the regions around them, where they lie, by themselves or where someone has put
+//! them, and all of it as a picture, as a page beside the text, and as data.
 //!
 //! The text is the truth and the graph shows it, so each node and each input knows the bytes of the
 //! text it stands for. Every text that can be read has a graph, also one with errors, with holes and
@@ -22,7 +22,10 @@ mod known;
 mod layout;
 pub mod look;
 mod page;
+mod places;
+mod settle;
 mod svg;
+mod ways;
 
 use std::ops::Range;
 
@@ -31,6 +34,7 @@ pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
+pub use places::{Places, beside, names};
 pub use svg::svg;
 
 /// The graph of a text.
@@ -112,6 +116,9 @@ pub struct Node {
     pub title: String,
     /// The names that the text gives its value.
     pub names: Vec<String>,
+    /// The node of its region with which it lies, if it has no name itself: the one in whose text it stands
+    /// (ADR-0158).
+    pub with: Option<usize>,
     /// What goes in, in the order of the text; at last what a region takes from outside.
     pub inputs: Vec<Input>,
     /// What else is said of it, a line each, such as its options.
