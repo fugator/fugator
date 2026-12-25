@@ -2,8 +2,10 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
+use super::civil::civil_on;
 use super::collections::{begun, has_room};
 use super::instances::Lanes;
+use super::kernel::fields_of;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::effect::SIGNATURES;
@@ -63,13 +65,27 @@ impl Walk<'_, '_, '_> {
         needs
     }
 
-    /// What the cell of this name holds, or the fields behind it that stand there.
-    pub(super) fn held_by_name(&self, instance: usize, used: usize) -> Option<Column> {
-        let mut held = self.cell(&self.cell_of_name(instance, used))?;
-        let path = self.tree.leaf(self.scoped.uses[used].node);
-        let fields = path.expect("a name is a leaf").split('.').skip(1);
-        held.data = held.data.behind(fields).into_owned();
-        Some(held)
+    /// What the cell of this name holds, or the fields behind it that stand there. What they give of a point of the
+    /// wall clock rests on the time zone, which matters only in these lanes.
+    pub(super) fn held_by_name(
+        &self,
+        instance: usize,
+        used: usize,
+        active: &[bool],
+    ) -> Result<Option<Column>, &'static str> {
+        let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
+            return Ok(None);
+        };
+        let path = self.tree.fields(self.scoped.uses[used].node);
+        held.data = match civil_on(&held.data, path) {
+            Some((time, names)) => {
+                let lanes = held.active.iter().zip(active);
+                let lanes: Vec<bool> = lanes.map(|(&there, &on)| there && on).collect();
+                self.parts_of_a_time(time.clone(), names, &lanes)?
+            }
+            None => held.data.behind(fields_of(path)).into_owned(),
+        };
+        Ok(Some(held))
     }
 
     pub(super) fn compute_prev(
@@ -86,7 +102,7 @@ impl Walk<'_, '_, '_> {
                 if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
                     has_room(&cell.data, lanes.len())?;
                 }
-                self.held_by_name(instance, used)
+                self.held_by_name(instance, used, active)?
             }
             Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();

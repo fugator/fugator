@@ -4,6 +4,10 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
+pub(crate) mod apart;
+mod rewrite;
+mod write;
+
 use std::borrow::Cow;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -11,6 +15,8 @@ use std::ops::Range;
 use crate::leaf::{self, Kind};
 use crate::module::Unseen;
 use crate::sign::Calls;
+
+pub(crate) use rewrite::{is_of_a_hold, names_of_cells};
 
 /// The three kinds of brackets (READ-01).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -309,6 +315,14 @@ impl<'a> Tree<'a> {
             .filter(|text| leaf::kind(text) == Kind::Name)
     }
 
+    /// The fields that a field path names behind its first name (LET-07); empty where the node is none.
+    pub(crate) fn fields(&self, node: usize) -> &'a str {
+        let path = self.leaf(node);
+        let path = path.filter(|text| leaf::kind(text) == Kind::FieldPath);
+        path.and_then(|text| text.split_once('.'))
+            .map_or("", |(_, fields)| fields)
+    }
+
     /// The call that has this node as its head.
     pub(crate) fn headed_by(&self, node: usize) -> Option<usize> {
         let form = self.parent(node)?;
@@ -322,9 +336,15 @@ impl<'a> Tree<'a> {
         let form = self.parent(node).filter(|&form| {
             matches!(self.head(form), Some("match" | "xfade")) && self.call_of(form).is_some()
         });
+        let is_behind_the_options = |form| {
+            let parts = self.children(form);
+            let is_a_word = |&k: &usize| self.keyword(parts[k]).is_some();
+            let options = (2..number).step_by(2).take_while(is_a_word).count();
+            number == 2 + 2 * options || !is_a_word(&(number - 1))
+        };
         number > 1
             && self.call_of(node).is_some_and(|pair| pair.len() == 2)
-            && form.is_some_and(|form| self.keyword(self.children(form)[number - 1]).is_none())
+            && form.is_some_and(is_behind_the_options)
     }
 
     /// The text of a leaf that is a keyword.

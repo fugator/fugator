@@ -11,8 +11,8 @@ use crate::library::{Generic, NONE, SOME};
 
 /// One of them that calls a function, begun and not computed yet.
 pub(super) struct Asking {
-    active: Vec<bool>,
-    lists: Lists,
+    pub(super) active: Vec<bool>,
+    pub(super) lists: Lists,
     /// The functions of an `update-where` that give the new elements, until they are called.
     change: Option<Vec<Function>>,
     /// For each element whether the first function holds, once an `update-where` knows it.
@@ -26,11 +26,15 @@ impl Walk<'_, '_, '_> {
     pub(super) fn begin_asking(
         &mut self,
         (instance, id): Key,
+        of: Generic,
         args: &[usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
         if args.iter().any(|&arg| !self.has((instance, arg), active)) {
             return Ok(false);
+        }
+        if of.is_of_pairs() {
+            self.no_events((instance, args[0]))?;
         }
         let lists = self.elements_in((instance, args[0]));
         let calls = self.call_with_each((instance, id), &lists, (instance, args[1]), active)?;

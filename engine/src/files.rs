@@ -2,9 +2,10 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
 use std::time::{Duration, SystemTime};
 
-use crate::command::Told;
+use crate::command::{Changed, Told};
 use crate::play::{recorded, script_line, swap_line};
 use crate::project::{File, Project};
 
@@ -52,11 +53,20 @@ pub fn gathered(
 }
 
 /// These files, and in the place of each folder its files that hold Fuga; the recording of the program is
-/// none of its modules.
+/// none of its modules, and neither are those with a number behind its name, as [`Record::unused`] gives
+/// them.
 pub fn files_of(paths: &[PathBuf], record: Option<&Path>) -> Result<Vec<PathBuf>, String> {
     // It is not there before the first tick.
-    let record = record.and_then(|path| path.canonicalize().ok());
-    let is_record = |path: &PathBuf| record.is_some() && path.canonicalize().ok() == record;
+    let there = record.and_then(|path| path.canonicalize().ok());
+    let is_record = |path: &PathBuf| {
+        let Some(record) = record else {
+            return false;
+        };
+        let folder = |path: &Path| path.parent().map(Path::to_path_buf);
+        let folder = |path: &Path| folder(path).and_then(|of| of.join(".").canonicalize().ok());
+        (there.is_some() && path.canonicalize().ok() == there)
+            || (is_numbered(path, record) && folder(path) == folder(record))
+    };
     let mut files = Vec::new();
     for path in paths {
         if path.is_dir() {
@@ -67,6 +77,23 @@ pub fn files_of(paths: &[PathBuf], record: Option<&Path>) -> Result<Vec<PathBuf>
         }
     }
     Ok(files)
+}
+
+/// A name as the part in front of its ending, and the ending with its point.
+fn split(path: &Path) -> (String, String) {
+    let part = |of: Option<&std::ffi::OsStr>| of.map(|of| of.to_string_lossy().into_owned());
+    let ending = part(path.extension()).map(|of| format!(".{of}"));
+    let stem = part(path.file_stem());
+    (stem.unwrap_or_default(), ending.unwrap_or_default())
+}
+
+/// Whether the name of a file is that of this one with a number behind it, such as `evening-2.fuga`.
+fn is_numbered(path: &Path, of: &Path) -> bool {
+    let ((name, ending), (stem, its)) = (split(path), split(of));
+    let number = name
+        .strip_prefix(&stem)
+        .and_then(|rest| rest.strip_prefix('-'));
+    ending == its && number.is_some_and(|number| number.parse::<u64>().is_ok())
 }
 
 /// The files of a folder that hold Fuga, in the order of their names; a hidden one is none.
@@ -186,6 +213,30 @@ impl Watched {
         })
     }
 
+    /// Sends the program again whenever one of its files has changed, as long as someone hears it; with
+    /// `confirm` what it has no place for may get lost. Where the performance is recorded, a program that no
+    /// recording can hold comes as the reason.
+    pub fn tells(mut self, changes: Sender<Changed>, confirm: bool) {
+        if !self.can_change() {
+            return;
+        }
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Watched::PAUSE);
+                let Some(mut project) = self.look() else {
+                    continue;
+                };
+                if self.record.is_some() {
+                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
+                }
+                let changed = Changed::Version { project, confirm };
+                if changes.send(changed).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
     /// Whether the files look another way than at the last look.
     fn has_changed(&mut self) -> bool {
         let looks = self.looks();
@@ -198,7 +249,7 @@ impl Watched {
 }
 
 /// Why a file that has become empty is no other version.
-const NOTHING_IN_IT: &str = "there is nothing in it";
+pub const NOTHING_IN_IT: &str = "there is nothing in it";
 
 /// A problem with a file, as one line.
 pub fn told(path: &Path, problem: &io::Error) -> String {
@@ -227,6 +278,16 @@ impl Record {
             program,
             file: None,
         })
+    }
+
+    /// Where a recording goes that is meant for this file: there, or once a recording is there, to the next
+    /// file with a number behind its name.
+    pub fn unused(to: &Path) -> PathBuf {
+        let (stem, ending) = split(to);
+        let numbered = (2_u64..).map(|k| to.with_file_name(format!("{stem}-{k}{ending}")));
+        let mut files = [to.to_path_buf()].into_iter().chain(numbered);
+        let unused = files.find(|file| !file.exists());
+        unused.expect("there are more numbers than files")
     }
 
     /// Where it goes.

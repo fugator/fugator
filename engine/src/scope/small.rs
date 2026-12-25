@@ -9,6 +9,7 @@ use super::collections::is_of_collections;
 use super::defop::Defop;
 use super::matching::{branches_of_a_match, fading_of};
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
+use crate::civil;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -58,10 +59,11 @@ fn is_of_an_expression(head: &str) -> bool {
             | "now"
             | "tick-dt"
             | "tick-rate"
+            | "wall-clock"
     );
     module::is_given(head)
         && !is_none
-        && !head.starts_with(char::is_uppercase)
+        && (matches!(head, "Some" | "None") || !head.starts_with(char::is_uppercase))
         && !TOP_LEVEL_FORMS.contains(&head)
 }
 
@@ -98,11 +100,14 @@ fn names(tree: &Tree<'_>, out: &Scoped) -> HashMap<usize, Vec<usize>> {
     named
 }
 
+/// The names of the `defop`s where the checker looks at the first of that name.
 fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
-    let nodes = 0..out.roles.len();
+    let nodes = (0..out.roles.len()).filter(|&node| tree.head(node) == Some("defop"));
+    let mut seen = HashSet::new();
     nodes
-        .filter(|&node| tree.head(node) == Some("defop") && !matches!(out.roles[node], Role::Other))
-        .filter_map(|defop| tree.leaf(*tree.children(defop).get(1)?))
+        .filter_map(|defop| Some((defop, tree.leaf(*tree.children(defop).get(1)?)?)))
+        .filter(|&(defop, name)| seen.insert(name) && !matches!(out.roles[defop], Role::Other))
+        .map(|(_, name)| name)
         .collect()
 }
 
@@ -355,8 +360,12 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::Hole { of, .. } if *of != Hole::Builder && self.tree.leaf(id).is_none() => {
                 return Err(INSTANCES);
             }
-            // What it computes, no rule says yet.
-            _ if self.tree.head(id) == Some("event-id") => {
+            // What these compute, no rule says yet.
+            _ if self
+                .tree
+                .head(id)
+                .is_some_and(|head| head == "event-id" || civil::weekday(head).is_some()) =>
+            {
                 return Err(part::LIBRARY);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
@@ -464,7 +473,7 @@ impl<'x, 'a> Small<'x, 'a> {
         }
     }
 
-    /// Whether a node is a list, or goes over a collection, the texels of a raster or a text (INCR-17).
+    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
@@ -561,7 +570,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 ..
             } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
             // One in square brackets is not small wherever it stands (INCR-17).
-            Role::List(_) if self.tree.call_of(id).is_none() => return Ok(None),
+            Role::List(_) | Role::Map(_) if self.tree.call_of(id).is_none() => return Ok(None),
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };

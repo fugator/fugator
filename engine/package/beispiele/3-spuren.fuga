@@ -1,0 +1,41 @@
+; Zwei Lichter ziehen Spuren hinter sich her: Jedes Bild entsteht aus dem davor.
+(Control spur  :default 0.7 :range [0.0 1.0])
+(Control tempo :default 0.5 :range [0.0 2.0] :slew 0.3)
+(Trigger loeschen)
+
+; Hin und her zwischen 0 und 1, an den Enden weich
+(defop welle [(t Float)] -> Float
+  (let [d (abs (- (* 2.0 (fract t)) 1.0))]
+    (* d d (- 3.0 (* 2.0 d)))))
+
+(defop punkt [(dx Float) (dy Float)] -> Float
+  (let [a (max 0.0 (- 1.0 (/ (+ (* dx dx) (* dy dy)) 0.004)))]
+    (* a a)))
+
+(let [phase (+ (prev phase 0.0) (* (control tempo) (seconds tick-dt)))
+      ax (+ 0.15 (* 0.70 (welle (* 0.31 phase))))
+      ay (+ 0.20 (* 0.60 (welle (* 0.47 phase))))
+      bx (+ 0.15 (* 0.70 (welle (+ 0.5 (* 0.41 phase)))))
+      by (+ 0.20 (* 0.60 (welle (+ 0.25 (* 0.23 phase)))))
+      halten (mix 0.85 0.995 (control spur))
+      schwarz (generate (rel 1.0) (fn [p] 0.0))
+      bild (reset-when (fired? loeschen)
+             (let [leucht
+                   (generate (rel 1.0)
+                     (fn [p]
+                       (let [alt (prev leucht schwarz)
+                             i p.px.x
+                             j p.px.y
+                             w (- p.size.x 1)
+                             h (- p.size.y 1)
+                             weich (/ (+ (texel alt p.px)
+                                         (texel alt (ivec2 (max (- i 1) 0) j))
+                                         (texel alt (ivec2 (min (+ i 1) w) j))
+                                         (texel alt (ivec2 i (max (- j 1) 0)))
+                                         (texel alt (ivec2 i (min (+ j 1) h))))
+                                      5.0)
+                             neu (max (punkt (* 1.7778 (- p.uv.x ax)) (- p.uv.y ay))
+                                      (punkt (* 1.7778 (- p.uv.x bx)) (- p.uv.y by)))]
+                         (max neu (* halten weich)))))]
+               leucht))]
+  bild)
