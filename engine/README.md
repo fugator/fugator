@@ -1117,6 +1117,12 @@ wires and places as data. Without it the page goes to standard output.
   An `if` or a `cond` whose values are all names or stand in the text is a single node.
   A `prev` gets the value of the tick before by a dashed wire, which leads back up where it closes a
   circle.
+- A `states` has its diagram in it, made from its text alone (`src/graph/machine.rs`, `src/graph/diagram.rs`): a
+  box for each state, and for each line an arrow from the state of its group to its goal, whose words stand in
+  the box it leads away from. One pattern that stands for others is the box around them, as `(Show _)` around
+  `(Show (Intro))`, so its lines are one arrow each and not one for each state. A line for every state leads
+  away from the diagram itself, one with `back-to` is dashed, and one whose goal only shows while the program
+  runs ends beside the boxes and says it in words.
 - A call of an operator says whether state is kept in it (DEFOP-19) and what it reads from outside
   (PURE-51), and each effect has its number in the order of its definition or island (EFFECT-14). Of an
   operator that is called by a name from a `let` or a parameter it says none of this.

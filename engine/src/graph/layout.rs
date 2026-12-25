@@ -12,6 +12,7 @@
 
 use std::collections::HashMap;
 
+use super::diagram::Diagram;
 use super::face::{self, Face};
 use super::places::{Places, Spot};
 use super::settle::Lot;
@@ -363,6 +364,25 @@ impl Layout {
             Some(region) => self.points[region],
             None => *self.points.last()?,
         }
+    }
+
+    /// The diagram of a node that is open, with the place of its upper left corner.
+    pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
+        let (Point { x, y }, diagram) = self.faces[node].diagram.as_ref()?;
+        let at = self.boxes[node];
+        let (x, y) = (at.x + x, at.y + y);
+        Some((Point { x, y }, diagram))
+    }
+
+    /// Where one opens a node that has a diagram in it, and closes it again.
+    pub fn opener(&self, graph: &Graph, node: usize) -> Option<Rect> {
+        let at = self.boxes[node];
+        graph.nodes[node].opens.is_some().then_some(Rect {
+            x: at.right() - face::OPENER - 4.0,
+            y: at.y + 4.0,
+            width: face::OPENER,
+            height: face::OPENER,
+        })
     }
 
     /// Where one takes a node to move it: all of it, but of a region only its words above what lies in it.

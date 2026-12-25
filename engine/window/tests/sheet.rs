@@ -756,6 +756,47 @@ fn one_can_think_again_while_one_holds_a_node() {
     assert!(is_there(table.node("tan"), held) && table.shows("undo"));
 }
 
+/// A click on its sign opens a node, so that one sees the diagram in it, and another one closes it. The others make room
+/// for it and go back, also where one has put one of them somewhere, and the node stays where one has clicked it.
+#[test]
+fn a_node_opens_at_its_sign() {
+    let program = "\
+(let [first (states (Aus) (_ (to (Notfall) :when false)) ((Aus) (to (Standby) :after 2.0)))
+      then (sin 0.5)]
+  (list first (cos then)))";
+    for put in [None, Some("sin"), Some("cos")] {
+        let mut table = Table::new(program);
+        if let Some(put) = put {
+            table.puts(put, Vec2::new(0.0, 30.0));
+        }
+        let titles = ["states", "sin", "cos", "list"];
+        let closed = titles.map(|title| table.node(title));
+        assert!(!table.shows("Standby"));
+        let sign = table.sheet.opener_of("states").expect("a sign");
+        table.frame(vec![Event::PointerMoved(sign)]);
+        table.frame(Vec::new());
+        assert_eq!(table.cursor, CursorIcon::PointingHand);
+        table.clicks(sign);
+        let open = table.node("states");
+        assert!(open.height() > closed[0].height() + 40.0 && open.contains(sign));
+        for word in ["Aus", "Standby", "Notfall", "after 2.0", "when false"] {
+            assert!(open.contains_rect(table.word(word)), "{word}");
+        }
+        assert!(table.node("list").top() > open.bottom());
+        table.clicks(table.sheet.opener_of("states").expect("a sign"));
+        assert!(!table.shows("Standby"));
+        let again = titles.map(|title| table.node(title));
+        let shift = again[0].min - closed[0].min;
+        for (title, (was, is)) in titles.into_iter().zip(closed.into_iter().zip(again)) {
+            assert!(
+                is_there(is, was.translate(shift)),
+                "{title}, {put:?}: {was:?} {is:?}"
+            );
+        }
+        assert_eq!(table.shows("undo"), put.is_some());
+    }
+}
+
 /// Where one has put nodes somewhere, what one looks at stays where one sees it, also when something new comes above.
 #[test]
 fn what_one_looks_at_stays() {

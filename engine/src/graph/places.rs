@@ -168,6 +168,23 @@ impl Places {
         self.with(graph, layout, Some(node))
     }
 
+    /// These places, but where a change made the others of those before and they are still that, they are as before.
+    pub fn takes_back(&self, before: &Places, after: &Places) -> Places {
+        let back =
+            |now: &BTreeMap<String, [i64; 2]>, before: &BTreeMap<_, _>, after: &BTreeMap<_, _>| {
+                let places = now.iter().map(|(name, at)| {
+                    let was = before.get(name).filter(|_| after.get(name) == Some(at));
+                    (name.clone(), *was.unwrap_or(at))
+                });
+                places.collect()
+            };
+        Places {
+            moved: back(&self.moved, &before.moved, &after.moved),
+            laid: back(&self.laid, &before.laid, &after.laid),
+            gone: self.gone.clone(),
+        }
+    }
+
     fn with(&self, graph: &Graph, layout: &Layout, node: Option<usize>) -> Places {
         let mut out = Places {
             moved: self.moved.clone(),

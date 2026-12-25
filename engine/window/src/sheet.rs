@@ -2,7 +2,7 @@
 //! the text says, and how it looks says `fugator::graph::look`. One takes a node by its head and puts it somewhere else;
 //! where it lies a file beside the program keeps (ADR-0158), and the program stays as it is.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -70,6 +70,8 @@ pub struct Sheet {
     held: Option<Held>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
     stays: Option<Stays>,
+    /// The nodes that are open, by their names.
+    open: HashMap<String, Opened>,
     /// Where the nodes lie that one has put somewhere.
     places: Places,
     /// The places before that one can have back, the latest last, each with the name of the node that one has put
@@ -78,6 +80,12 @@ pub struct Sheet {
     kept: Kept,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
+}
+
+/// The places before a node was opened, and what became of them then, so that the others go back when one closes it.
+struct Opened {
+    before: Places,
+    after: Option<Places>,
 }
 
 /// The file that keeps the places.
@@ -160,13 +168,21 @@ enum Asked {
 }
 
 impl Drawn {
-    fn of(project: Project, places: &Places) -> Result<Drawn, &'static str> {
+    fn of(
+        project: Project,
+        places: &Places,
+        open: &HashSet<String>,
+    ) -> Result<Drawn, &'static str> {
         let none = "The text cannot be read, so it has no graph.";
-        let graph = of_text(project.written()).map_err(|_| none)?;
+        let mut graph = of_text(project.written()).map_err(|_| none)?;
+        let names = graph::names(&graph);
+        for (node, name) in graph.nodes.iter_mut().zip(&names) {
+            node.is_open = open.contains(name);
+        }
         let layout = Layout::with(&graph, places);
         Ok(Drawn {
             project,
-            names: graph::names(&graph),
+            names,
             steps: drawing(&graph, &layout),
             places: places.after(&graph, &layout),
             graph,
@@ -203,6 +219,15 @@ impl Drawn {
             && nodes.iter().filter(|of| of.parent.is_none()).count() == 1;
         let is_one = nodes[node].kind != Kind::Divider && !is_alone;
         (is_one && head.contains(at)).then_some(node)
+    }
+
+    /// The node that opens or closes at this place of the sheet.
+    fn opener_at(&self, at: Pos2) -> Option<usize> {
+        let is_there = |&node: &usize| {
+            let opener = self.layout.opener(&self.graph, node);
+            opener.is_some_and(|of| on_the_sheet(&of).contains(at))
+        };
+        (0..self.graph.nodes.len()).rev().find(is_there)
     }
 
     /// The name of the node in whose middle this place of the sheet nearly is.
@@ -313,6 +338,7 @@ impl Sheet {
         self.places.clone_from(&places);
         (self.kept.places, self.kept.problem) = (places, problem);
         self.before.clear();
+        self.open.clear();
         self.has(project);
     }
 
@@ -328,11 +354,12 @@ impl Sheet {
             return;
         };
         let places = self.places.clone();
+        let open: HashSet<String> = self.open.keys().cloned().collect();
         let (out, coming) = channel();
         // That of a long program takes longer than a frame.
         std::thread::spawn(move || {
             // Nobody waits for it any more where another program performs meanwhile.
-            let _ = out.send(Drawn::of(project, &places));
+            let _ = out.send(Drawn::of(project, &places, &open));
         });
         self.coming = Some(coming);
     }
@@ -366,6 +393,19 @@ impl Sheet {
         Some(Rect::from_min_size(view.of(place, corner), size))
     }
 
+    /// Where one opens the node that is the first with this title, or closes it.
+    pub fn opener_of(&self, title: &str) -> Option<Pos2> {
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        let (view, place) = (self.view?, self.place?);
+        let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
+        let at = drawn.layout.opener(&drawn.graph, node)?;
+        let x = at.x + at.width / 2.0;
+        let y = at.y + at.height / 2.0;
+        Some(view.of(place, Point { x, y }))
+    }
+
     fn takes(&mut self, ui: &Ui) {
         let Some(coming) = &self.coming else {
             return self.keeps_again(ui);
@@ -381,6 +421,9 @@ impl Sheet {
             (self.chosen, self.held, self.stays) = (None, None, None);
             return self.keeps(ui);
         };
+        for opened in self.open.values_mut() {
+            opened.after.get_or_insert_with(|| drawn.places.clone());
+        }
         // Its nodes have other numbers, but one that is called the same is the same.
         let numbers = drawn.names.iter().zip(0..);
         let numbers: HashMap<&String, usize> = numbers.collect();
@@ -465,6 +508,25 @@ impl Sheet {
         if self.before.len() > TAKEN_BACK {
             self.before.remove(0);
         }
+        self.lays_out();
+    }
+
+    /// Opens a node, so that one sees the diagram in it, or closes it.
+    fn opens(&mut self, name: String) {
+        match self.open.remove(&name) {
+            None => {
+                let before = self.places.clone();
+                let after = None;
+                self.open.insert(name.clone(), Opened { before, after });
+            }
+            // Those that have made room for it go back, but not one that has another place by now.
+            Some(Opened { before, after }) => {
+                if let Some(after) = after {
+                    self.places = self.places.takes_back(&before, &after);
+                }
+            }
+        }
+        self.stays = Some(Stays::Node(name));
         self.lays_out();
     }
 
@@ -585,7 +647,10 @@ impl Sheet {
         }
         self.view = Some(view);
         let at = hand.interact_pointer_pos();
-        if let Some(at) = at.filter(|_| hand.clicked()) {
+        let clicked = at.filter(|_| hand.clicked());
+        let opener = clicked.and_then(|at| drawn.opener_at(on_the_sheet(view, at)));
+        let opens = opener.map(|node| drawn.names[node].clone());
+        if let Some(at) = clicked.filter(|_| opens.is_none()) {
             let node = drawn.at(on_the_sheet(view, at));
             self.chosen = node.map(|node| drawn.chosen(node));
             if node.is_none() && hand.double_clicked() {
@@ -597,8 +662,11 @@ impl Sheet {
             held.goes_to(on_the_sheet(view, at), drawn);
         }
         let is_over_a_head = |at: Pos2| drawn.head_at(on_the_sheet(view, at)).is_some();
+        let is_over_an_opener = |at: Pos2| drawn.opener_at(on_the_sheet(view, at)).is_some();
         if self.held.is_some() {
             ui.ctx().set_cursor_icon(CursorIcon::Grabbing);
+        } else if hand.hover_pos().is_some_and(is_over_an_opener) {
+            ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
         } else if hand.hover_pos().is_some_and(is_over_a_head) {
             ui.ctx().set_cursor_icon(CursorIcon::Grab);
         }
@@ -611,6 +679,10 @@ impl Sheet {
         };
         brush.draws(drawn, self.held.as_ref(), self.chosen.as_ref());
         self.lets_go(&hand, ui);
+        if let Some(name) = opens {
+            self.opens(name);
+            ui.ctx().request_repaint();
+        }
         match asked {
             Some(Asked::ByItself) => self.puts(Places::default(), None),
             Some(Asked::Before) => self.takes_back(),
@@ -834,6 +906,13 @@ impl Brush {
             }
             Mark::Wire(_, way, ink) => {
                 let (points, inked) = (self.along(way), self.inked(ink, is_chosen));
+                match inked.dash {
+                    Some(dash) => self.dashed(&points, inked.stroke, dash),
+                    None => drop(self.painter.add(Shape::line(points, inked.stroke))),
+                }
+            }
+            Mark::Line(way, ink) | Mark::Opener(way, ink) => {
+                let (points, inked) = (self.along(way), self.inked(ink, false));
                 match inked.dash {
                     Some(dash) => self.dashed(&points, inked.stroke, dash),
                     None => drop(self.painter.add(Shape::line(points, inked.stroke))),

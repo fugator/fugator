@@ -52,6 +52,7 @@ const FORMS: &[&str] = &[
     "(match E E ((Some N) E))",
     "(match E [E E] ((Some N) E))",
     "(sequence (wait E) E)",
+    "(states E :events E (_ (to (A) :on (N))) ((A) (to (B N) :when N) (back-to _ :after N)))",
     "(hash E E)",
     "(match E ((Some N) E) ((None) 1) (_ E))",
     "(xfade E :time E ((Some N) E) (_ N))",
@@ -1290,8 +1291,13 @@ fn nothing_of_a_form_is_lost() {
             let graph = of_text(&text).expect("a text that can be read");
             let is_seen = graph.nodes.iter().any(|node| {
                 let written = node.inputs.iter().map(|input| &input.written);
-                let mut seen = written.chain(&node.lines).chain([&node.title]);
-                seen.any(|text| text.contains("lost"))
+                let machine = node.opens.iter();
+                let inside = machine.flat_map(|of| {
+                    let words = of.lines.iter().map(|line| &line.words);
+                    words.chain(of.states.iter().map(|state| &state.title))
+                });
+                let seen = written.chain(&node.lines).chain([&node.title]);
+                seen.chain(inside).any(|text| text.contains("lost"))
             });
             assert!(is_seen, "a value is lost in {text}");
             count += 1;
@@ -1847,6 +1853,11 @@ fn no_depth_aborts() {
         format!("{}a{}", "(fn [a] ".repeat(deep), ")".repeat(deep)),
         format!("(+ {})", "(control a) ".repeat(deep)),
         format!("(|> now {})", "(f 1) ".repeat(deep / 4)),
+        format!(
+            "(states {0}1{1} ({0}_{1} (to {0}2{1} :when {0}3{1})))",
+            "(A ".repeat(deep),
+            ")".repeat(deep)
+        ),
     ];
     for text in texts {
         let graph = of_text(&text).expect("a text that can be read");

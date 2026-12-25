@@ -87,6 +87,10 @@ is meant to be read. A click on a node lights it with the wires at it, and below
 file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
 soon as the new version performs, and a sheet that was moved stays where it is. One cannot change the text there yet.
 
+A `states` is a small node with a sign at the right of its head. A click there opens it, so that one sees its states and
+the lines between them (`../README.md`), and another click closes it. The others make room for that and go back
+afterwards, but for one that has been put somewhere meanwhile. A program begins with all of them closed.
+
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the
 `(weich ziel)` in it, too. Where it is dropped it stays, and what lies under it makes room. Until one has moved the
