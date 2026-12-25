@@ -63,7 +63,13 @@ Ist die Bedingung nicht als `fn` geschrieben, ist das `E-FORM-03` ([[FORM-01]]),
 (iterate-until 0 (fn [x i] (+ x 1)) (fn [3 x] (< 3 x)) :max 5)
 ```
 
-Ebenso eine Bedingung, die je Bildpunkt rechnet:
+Ist sie gar keine Funktion, ist das `E-TYP-09`, und auch an ihr zeigt der Text keine Schrittzahl:
+
+```fuga finding=E-TYP-09@1
+(iterate-until 0 (fn [x i] (+ x 1)) 5 :max 5)
+```
+
+Ein Fehler ist auch eine Bedingung, die je Bildpunkt rechnet:
 
 ```fuga finding=E-GPU-02@2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]

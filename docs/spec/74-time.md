@@ -105,7 +105,7 @@ SPAN_OF.append(lambda x: duration_of_int(x) if is_int(x) else duration_of_float(
 
 ## Uhrzeit und Datum
 
-Welche Zeit die Wanduhr zeigt und auf welche Zeitzone der Rechner gestellt ist, weiß das Modell nicht. Ein Beispiel stellt sie in seinem Drehbuch ([[72-sources]]) mit einer Zeile `;; @ k wall-clock t`, mit `t` in den Formen von [[TIME-41]], die einen Zeitpunkt nennen: Von Tick k von `show` an läuft die Uhr mit der Show weiter, und die Zone der Zeile ist die des Rechners, ohne Angabe UTC. Eine spätere Zeile stellt sie neu, auch zurück. Vor der ersten Zeile und ohne eine hält das Modell an:
+Welche Zeit die Wanduhr zeigt und auf welche Zeitzone der Rechner gestellt ist, weiß das Modell nicht. Ein Beispiel stellt sie in seinem Drehbuch ([[72-sources]]) mit einer Zeile `;; @ k wall-clock t`, mit `t` in den Formen von [[TIME-41]], die einen Zeitpunkt nennen: Von Tick k von `show` an läuft die Uhr mit der Show weiter, und die Zone der Zeile ist die des Rechners, ohne Angabe UTC. Hinter `t` können nach Kommas weitere Zeitpunkte stehen, die Umstellungen der Zone, jeder mit seinem Versatz `Z` oder `±hh:mm`: Ab jedem Zeitpunkt der Zeile ist der Rechner UTC so weit voraus, wie er es nennt, und vor dem frühesten so weit wie dieser. Eine spätere Zeile stellt die Uhr neu, auch zurück, und nennt die Zone neu: Von den Umstellungen der früheren gilt keine mehr. Vor der ersten Zeile und ohne eine hält das Modell an:
 
 > [!missing] wall-clock
 > Was die Wanduhr des Rechners zeigt und auf welche Zeitzone er gestellt ist, bevor eine Zeile des Drehbuchs beides nennt.
@@ -142,14 +142,20 @@ def wall_at(run, what):
 
 
 def zone_of(run):
-    return wall_at(run, 'die Zeitzone des Rechners')[1]
+    return READ[0](wall_at(run, 'die Zeitzone des Rechners')[1], run)
 
 
 def wall_line(text):
-    """(WallTime, time zone) a line of the script sets the clock to; None where it writes none."""
-    zone = fixed_zone(0)
-    moment = moment_written(text, zone)
-    return None if moment is None else (moment, zone if is_number(Atom(text, None)) else zone_behind(text, zone)[1])
+    """(WallTime, time zone) a line of the script sets the clock to, the changes of the zone behind commas; None where it
+    writes none, a change without its distance from UTC, or two distances for one point."""
+    utc = fixed_zone(0)
+    (moment, zone), *changes = [(moment_written(point, utc), zone_behind(point, None)[1]) for point in map(str.strip, text.split(','))]
+    if moment is None or any(None in change for change in changes):
+        return None
+    offsets = sorted({(at.micros, ahead.offsets[0][1]) for at, ahead in [(moment, zone or utc), *changes]})
+    if len({start for start, _ in offsets}) < len(offsets):
+        return None
+    return moment, Zone(((-math.inf, offsets[0][1]), *offsets[1:]))
 
 
 SCRIPT_WORDS['wall-clock'] = (wall_line, lambda islands, line: islands.walls.append((SHOW.time(line.k), *line.value)))
@@ -171,6 +177,43 @@ Eine zweite Zeile stellt die Uhr, hier zurück; `show` hat zwei Ticks in einem v
 wall-clock.time
 ;; @ 0 wall-clock 2026-12-22T18:00:00Z
 ;; @ 2 wall-clock 2026-12-22T17:00:00Z
+```
+
+Mit den Umstellungen von Berlin gilt für einen Tag im Sommer die Sommerzeit, auch wenn die Uhr im Winter steht ([[TIME-33]]), 2:30 gibt es am 28.03.2027 nicht und am 31.10.2027 zweimal ([[TIME-34]]). Ohne sie gilt der Versatz der Zeile das ganze Jahr:
+
+```fuga clean value=[2027-01-10T17:00:00Z|2027-04-01T16:00:00Z|2027-03-28T01:00:00Z|2027-10-31T00:30:00Z|2027-11-01T17:00:00Z]
+[(wall-time 2027-01-10 18:00) (wall-time 2027-04-01 18:00) (wall-time 2027-03-28 02:30) (wall-time 2027-10-31 02:30) (wall-time 2027-11-01 18:00)]
+;; @ 0 wall-clock 2026-12-24T18:29:50+01:00, 2027-03-28T03:00+02:00, 2027-10-31T02:00+01:00
+```
+
+```fuga clean value=2027-04-01T17:00:00Z
+(wall-time 2027-04-01 18:00)
+;; @ 0 wall-clock 2026-12-24T18:29:50+01:00
+```
+
+Kommt eine Umstellung, während die Show läuft, springt die Uhr:
+
+```fuga clean value=01:59:59.99,03:00:00.006666
+wall-clock.time
+;; @ 0 wall-clock 2027-03-28T01:59:59.99+01:00, 2027-03-28T03:00+02:00
+```
+
+Eine spätere Zeile ohne Umstellungen lässt keine übrig, hier ab dem zweiten Tick von `main`:
+
+```fuga clean value=2027-04-01T16:00:00Z,2027-04-01T17:00:00Z
+(wall-time 2027-04-01 18:00)
+;; @ 0 wall-clock 2026-12-24T18:29:50+01:00, 2027-03-28T03:00+02:00
+;; @ 2 wall-clock 2026-12-24T18:30:50+01:00
+```
+
+Auch vergangene Umstellungen können dort stehen, in beliebiger Reihenfolge. Eine Zeile, die für denselben Zeitpunkt zwei Versätze nennt oder für eine Umstellung keinen, lehnt das Werkzeug ab:
+
+```pycon
+>>> moment, zone = wall_line('2026-07-01T12:00+02:00, 2026-10-25T02:00+01:00, 2026-03-29T03:00+02:00, 2025-10-26T02:00+01:00')
+>>> str(moment), [str(WallTime(start)) for start, _ in zone.offsets[1:]], [seconds for _, seconds in zone.offsets]
+('2026-07-01T10:00:00Z', ['2026-03-29T01:00:00Z', '2026-07-01T10:00:00Z', '2026-10-25T01:00:00Z'], [3600, 7200, 7200, 3600])
+>>> [wall_line(s) is None for s in ('2026-07-01T12:00+02:00, 2026-07-01T10:00Z', '2026-07-01T12:00+02:00, 2026-07-01T12:00+02:00', '2026-07-01T12:00Z,', '2026-07-01T12:00Z, morgen', '2026-07-01T12:00, 2026-10-25T02:00', '2026-07-01T12:00, 1792890000', '2026-07-01T12:00, 2026-10-25T02:00Z')]
+[True, False, True, True, True, True, False]
 ```
 
 Über einen Swap läuft sie weiter:

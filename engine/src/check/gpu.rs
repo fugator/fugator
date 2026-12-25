@@ -6,23 +6,16 @@ use std::cell::OnceCell;
 use std::collections::BTreeSet;
 
 use super::following::{FLOW, Following, makes_a_seq};
-use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
+use super::types::{ANY, DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT};
 use crate::collection::Operation;
+use crate::leaf;
 use crate::library::Generic;
-use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
     Common, Dimensions, Geometry, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
 };
-use crate::stateful::Stateful;
-
-/// Whether a cell in a GPU body may hold a time, is an open question.
-const TIME_IN_A_CELL: &str = "NR-125";
-
-/// Whether a GPU body may compare values that hold a list in a field or a payload, is an open question.
-const LISTS_IN_WHAT_IT_COMPARES: &str = "NR-123";
 
 /// The heads of the forms with a condition, or with a value that says which branch computes (GPU-30).
 const CONDITIONS: [&str; 6] = ["if", "when", "every-when", "reset-when", "match", "is"];
@@ -74,36 +67,107 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.lists_as_texels(following);
     }
 
-    /// Where a cell in a GPU body holds a time, of a `prev` or of an operator that counts one (STATE-03).
+    /// E-TYP-09 where a GPU body keeps a time until the next tick, also in another value: in the cell of a `prev`, whose
+    /// place is that of the name it reads, as the value of an `every-when`, and of an operator with state (STATE-40).
     fn times_there(&mut self) {
-        let cells = self.scoped.roles.iter().enumerate();
-        let cells: Vec<usize> = cells
-            .filter(|(_, role)| {
-                matches!(role, Role::Prev { start: Some(start), .. }
-                    if matches!(self.types.now(self.typ(*start)), SHOW_TIME | DURATION))
-                    || role.stateful().is_some_and(Stateful::is_timed)
-            })
-            .map(|(id, _)| id)
-            .collect();
-        if !self.lines_on_the_gpu(&cells).is_empty() {
-            self.leave_open(TIME_IN_A_CELL);
+        let scoped = self.scoped;
+        // What is kept, and where its cell is; an operator that counts a time keeps one whatever it gets.
+        let mut kept: Vec<(usize, usize, bool)> = Vec::new();
+        for (id, role) in scoped.roles.iter().enumerate() {
+            match *role {
+                Role::Prev {
+                    start: Some(start),
+                    ref target,
+                    ..
+                } => match *target {
+                    Target::Name(used) => {
+                        let of = &scoped.bindings[scoped.uses[used].binding];
+                        kept.push((start, of.form(), false));
+                    }
+                    Target::Expression(_) => kept.push((start, id, false)),
+                    // What a hole or a field of something unknown stands for may come from outside (TYPE-35).
+                    Target::Unsaid(leaf) => {
+                        let kind = self.tree.leaf(leaf).map(leaf::kind);
+                        if !matches!(kind, Some(leaf::Kind::Blank | leaf::Kind::FieldPath)) {
+                            kept.push((start, id, false));
+                        }
+                    }
+                },
+                Role::EveryWhen { .. } => kept.push((id, id, false)),
+                ref role => {
+                    let first = self.tree.children(id).get(1).copied();
+                    match role.stateful() {
+                        Some(of) if of.is_timed() => kept.push((id, id, true)),
+                        Some(_) => kept.extend(first.map(|first| (first, id, false))),
+                        None => {}
+                    }
+                }
+            }
         }
+        let mut lines = BTreeSet::new();
+        for (node, place, is_timed) in kept {
+            if is_timed || self.keeps_a_time(node) {
+                let bodies = self.places.bodies.iter();
+                let is_in = |body: usize, id: usize| (body..scoped.ends[body]).contains(&id);
+                let bodies = bodies.filter(|of| is_in(of.node, node) && is_in(of.node, place));
+                lines.extend(bodies.map(|of| of.line.unwrap_or(self.line(node))));
+            }
+        }
+        lines.retain(|&line| !self.found.contains(&(line, MISFIT)));
+        self.found_in(MISFIT, lines);
     }
 
-    /// Where a GPU body compares values that hold a list or a map, and are none.
+    /// Whether what is kept there, such as the start value of a `prev`, has a time in it. Where something in a start value
+    /// has no type, that of what the `prev` looks back at says it (PREV-07).
+    fn keeps_a_time(&mut self, node: usize) -> bool {
+        let is_a_time = |types: &Types, of| matches!(types.now(of), SHOW_TIME | DURATION);
+        let own = self.of[node].unwrap_or(ANY);
+        if self.carries(own, is_a_time) {
+            return true;
+        }
+        let roles = &self.scoped.roles;
+        let nobody_knows = |id: usize| matches!(roles[id], Role::Hole { .. } | Role::Apart(_));
+        let Some(prev) = self.tree.parent(node) else {
+            return false;
+        };
+        let target = match &roles[prev] {
+            Role::Prev { target, start, .. } if *start == Some(node) => match *target {
+                Target::Name(used) => self.scoped.uses[used].node,
+                Target::Expression(of) | Target::Unsaid(of) => of,
+            },
+            _ => return false,
+        };
+        if !(node..self.scoped.ends[node]).any(nobody_knows) {
+            return false;
+        }
+        let mut todo = vec![(own, self.of[target].unwrap_or(ANY))];
+        while let Some((own, written)) = todo.pop() {
+            if self.types.is_open(own) || self.types.now(own) == ANY {
+                if self.carries(written, is_a_time) {
+                    return true;
+                }
+            } else if self.types.name(own) == self.types.name(written) {
+                let args = |of| self.types.args(of).to_vec();
+                todo.extend(args(own).into_iter().zip(args(written)));
+            }
+        }
+        false
+    }
+
+    /// E-GPU-03 where a GPU body compares values that hold a list or a map; of a list or a map itself, its elements are
+    /// asked (DATA-38).
     fn comparisons_there(&mut self) {
         let is_one = |types: &Types, of| matches!(types.name(of), Some(Name::List | Name::Map));
         let holds_one = |checker: &mut Self, mut of: Type| {
-            // Of a map the values: its keys hold neither (DATA-38).
-            while is_one(&checker.types, of) {
+            // Of a map the values: its keys hold neither.
+            if is_one(&checker.types, of) {
                 of = *checker.types.args(of).last().expect("it has elements");
             }
             checker.carries(of, is_one)
         };
-        let is_met = self.asked_there(Some(Common::Eq), &holds_one);
-        if is_met.iter().any(|(_, lines)| !lines.is_empty()) {
-            self.leave_open(LISTS_IN_WHAT_IT_COMPARES);
-        }
+        let asked = self.asked_there(Some(Common::Eq), &holds_one);
+        let lines = asked.into_iter().flat_map(|(_, lines)| lines).collect();
+        self.found_in("E-GPU-03", lines);
     }
 
     /// The lines at which a GPU body asks a type of which this holds for an interface, or for this one, each with the
@@ -124,9 +188,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             for place in places {
                 let lines = self.lines_where(met.of, met.node, place, holds);
-                if met.is_unsure && !lines.is_empty() {
-                    self.unstated.get_or_insert(FAULT);
-                }
                 found.push((place, lines));
             }
         }
@@ -135,7 +196,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
     /// sends nothing for each element (GPU-36), calls nothing that calls itself (GPU-37), and the text gives
-    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
+    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` and no `states` runs in it (STEP-36,
+    /// STATES-24).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         // Of these forms the engine has `at!` alone, so the others are like holes.
@@ -164,6 +226,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         for sequence in &scoped.sequences.all {
             for line in self.lines_on_the_gpu(&[sequence.node]) {
                 self.found_there("E-ABLAUF-01", line);
+            }
+        }
+        // The same for each `states` (STATES-24).
+        for id in scoped.all(|role| matches!(role, Role::States { .. })) {
+            for line in self.lines_on_the_gpu(&[id]) {
+                self.found_there("E-AUTOMAT-02", line);
             }
         }
     }
@@ -246,7 +314,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.makes_one(made) && !self.lines_on_the_gpu(&[made]).is_empty() {
             return true;
         }
-        let loose = self.loose();
+        let (loose, _) = self.loose();
         let of = match loose[node] && self.is_unclear(node) {
             true => self.followed(following),
             false => None,
@@ -346,12 +414,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// it on, nor at what is made there, and neither under a `bounded` nor at a field, which have their own findings
     /// (GPU-41, COLL-66 to COLL-70).
     fn lists_there(&mut self, typed: &[usize], following: &OnceCell<Following<'t, 'a>>) {
-        let mut loose = self.loose();
+        let (mut loose, may_be_loose) = self.loose();
         let is_a_list = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::List);
         for &id in typed {
             // One that only a call gives.
             let there = self.lines_by_the_calls(self.typ(id), id, id, &is_a_list);
-            loose[id] |= !there.is_empty();
+            loose[id] |= may_be_loose[id] && !there.is_empty();
         }
         let is_first = |&id: &usize| loose[id] && !self.is_a_path(id) && !self.makes_one(id);
         let first: Vec<usize> = typed.iter().copied().filter(is_first).collect();
@@ -389,9 +457,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// For each node whether it is a list whose length nothing fixes, wherever it stands, but for one of which a
-    /// `bounded` takes some elements. A `prev` without a start value is like a hole (FIND-12).
-    fn loose(&self) -> Vec<bool> {
-        let (bounded, mut lengths) = (self.bounded(), self.lengths());
+    /// `bounded` takes some elements, and one that may be a `Seq` because a hole may (TYPE-35); and whether it is one
+    /// where it is a list.
+    fn loose(&self) -> (Vec<bool>, Vec<bool>) {
+        let (bounded, mut lengths) = (self.bounded(), self.lengths(Some(u64::MAX)));
         for (id, role) in self.scoped.roles.iter().enumerate() {
             if let (Role::Prev { .. }, Some(&target)) = (role, self.args(id).first())
                 && let Some(of) = self.scoped.expression_of(self.tree, target)
@@ -399,15 +468,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 lengths[target] = lengths[of];
             }
         }
-        let is_a_hole = |id: usize| {
-            let role = &self.scoped.roles[id];
-            matches!(role, Role::Prev { start: None, .. })
+        let nodes = 0..self.scoped.roles.len();
+        let may_be = |id: usize| {
+            lengths[id].is_none() && !bounded.contains(&id) && self.kinds[id] != Kinds::NONE
         };
-        let is_loose = |id: usize| {
-            let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            is_a_list && lengths[id].is_none() && !bounded.contains(&id) && !is_a_hole(id)
-        };
-        (0..self.scoped.roles.len()).map(is_loose).collect()
+        let may_be: Vec<bool> = nodes.map(may_be).collect();
+        let is_a_list = |id: usize| self.types.name(self.typ(id)) == Some(Name::List);
+        let loose = may_be.iter().enumerate();
+        let loose = loose.map(|(id, &may_be)| may_be && is_a_list(id)).collect();
+        (loose, may_be)
     }
 
     /// Whether only the way of its values shows whether the list here is a `Seq`.
@@ -785,7 +854,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// GPU-68: a texture or a volume that the body of a `for-each` makes for each element, at every call that
-    /// gives one.
+    /// gives one, by its own type or by what a call of the `defop` around it gives (GPU-80).
     fn rasters_of_elements(&mut self) {
         let mut inside = vec![false; self.scoped.roles.len()];
         for role in &self.scoped.roles {
@@ -799,11 +868,17 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
             }
         }
-        let is_one = |&id: &usize| {
-            inside[id] && self.tree.head(id).is_some() && self.over_sides(id).is_some()
-        };
-        let calls = (0..inside.len()).filter(is_one);
-        let lines: BTreeSet<u32> = calls.map(|id| self.line(id)).collect();
+        let calls = (0..inside.len()).filter(|&id| inside[id] && self.tree.head(id).is_some());
+        let calls: Vec<usize> = calls.collect();
+        let mut lines = BTreeSet::new();
+        for id in calls {
+            let of = self.typ(id);
+            let there = self.at_calls(of, id);
+            let mut there = there.into_iter().map(|(of, _)| of).chain([of]);
+            if there.any(|of| self.types.has_sides(of)) {
+                lines.insert(self.line(id));
+            }
+        }
         self.found_in("W-KOSTEN-01", lines);
     }
 }

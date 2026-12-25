@@ -694,6 +694,10 @@ impl Medium {
                         (medium.rate, has_a_rate) = (of, true);
                     } else {
                         let units = i128::from(of[0]) * SECOND / i128::from(of[1]);
+                        // What is shorter than one of them lasts no time.
+                        if units == 0 {
+                            return Ok(None);
+                        }
                         medium.duration = i64::try_from(units).map_err(|_| LARGE)?;
                         has_a_duration = true;
                     }

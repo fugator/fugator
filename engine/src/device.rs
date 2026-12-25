@@ -24,8 +24,6 @@ pub(crate) const CONTENT: &str = ":content";
 /// The outputs that have their start value again when a device goes (DEVICE-43).
 const FALLING: [&str; 3] = [HELD, "level", SAMPLES];
 
-/// The output of an instrument, where the model lets go of each note that is held when the device goes (DEVICE-42).
-const NOTES: &str = "notes";
 /// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
 pub(crate) const HELD: &str = "held";
 pub(crate) const RELEASED: &str = "released";
@@ -398,16 +396,6 @@ impl Declaration {
     pub(crate) fn outputs_that_fall(&self) -> Vec<usize> {
         let names = FALLING.iter();
         names.filter_map(|name| self.brings(name)).collect()
-    }
-
-    /// Whether the program names an output of it like one that falls.
-    pub(crate) fn names_one_that_falls(&self) -> bool {
-        FALLING.iter().any(|name| self.entry(name).is_some())
-    }
-
-    /// The output for notes that the program names (NR-218).
-    pub(crate) fn named_notes(&self) -> Option<usize> {
-        self.entry(NOTES).and_then(|_| self.output(NOTES))
     }
 
     /// The path of the file or the folder that it names (FILE-73); none where no string stands there.

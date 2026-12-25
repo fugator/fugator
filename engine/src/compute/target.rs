@@ -117,7 +117,7 @@ impl Walk<'_, '_, '_> {
             Some(_) => unreachable!("the checker gives it the type Bool"),
             None => false,
         };
-        let drawn = &self.typed.drawn[&id];
+        let (drawn, record) = &self.typed.drawn[&id];
         let target = match given(Says::Into) {
             Some(target) => Target::with_the_content(target, lane, has_depth, drawn, blend),
             None => {
@@ -138,7 +138,8 @@ impl Walk<'_, '_, '_> {
                     None => FAR,
                 });
                 let empty = |kind| self.empty(kind);
-                Target::new(size, far, drawn, blend, empty)
+                let record = record.map(|of| &self.scoped.types[of].names);
+                Target::new(size, far, (drawn, record), blend, empty)
             }
         };
         for _ in 0..target.fields.len() + usize::from(target.depths.is_some()) {
@@ -169,7 +170,7 @@ impl Target {
     fn new(
         size: Extent,
         far: Option<f32>,
-        drawn: &[FieldDrawn],
+        (drawn, record): (&[FieldDrawn], Option<&Rc<Names>>),
         blend: Blend,
         empty: impl Fn(Kind) -> Data,
     ) -> Target {
@@ -187,9 +188,11 @@ impl Target {
         let fields: Vec<Field> = drawn.iter().map(field).collect();
         let names = fields.iter().filter_map(|field| field.name.clone());
         let names = far.map(|_| DEPTH.to_string()).into_iter().chain(names);
-        let gives = match is_a_raster {
-            true => Gives::Raster,
-            false => Gives::Rasters(Rc::new(Names {
+        let gives = match record {
+            _ if is_a_raster => Gives::Raster,
+            // LAYER-01.
+            Some(record) if far.is_none() => Gives::Records(Rc::clone(record)),
+            _ => Gives::Rasters(Rc::new(Names {
                 name: String::new(),
                 parts: names.collect(),
                 of: Of::Rasters,

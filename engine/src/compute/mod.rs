@@ -104,6 +104,7 @@ mod sequence;
 mod spatial;
 mod state;
 mod stateful;
+mod states;
 mod stored;
 mod strokes;
 mod swap;
@@ -143,7 +144,7 @@ use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
+pub(crate) use swap::{Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -516,6 +517,7 @@ impl<'t> Walk<'t, '_, '_> {
             | Role::Save { .. }
             | Role::Read(_)
             | Role::Content { .. }
+            | Role::StateTime(_)
             | Role::Call { .. } => self.frames[&instance].outward() * 2 * (EXPRESSION / 8 + lanes),
             _ => 0,
         }
@@ -530,6 +532,7 @@ impl<'t> Walk<'t, '_, '_> {
             None | Some(Loop::Long(_)) => {}
             Some(Loop::Each(_)) => return self.advance_each(at, active),
             Some(Loop::Sequence(_)) => return self.advance_sequence(at),
+            Some(Loop::States(_)) => return self.advance_states(at),
             Some(Loop::Asking(_)) => return self.advance_asking(at),
             Some(Loop::Mixing(_)) => return self.advance_the_mixing(at),
             Some(_) => return self.advance(at),
@@ -578,7 +581,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_loop(at, *of, args, options, active)?
             }
             Role::Generic { of, args } if of.has_delegate() => {
-                self.begin_asking(at, *of, args, active)?
+                self.begin_asking(at, args, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::Stateful { of, args, .. } if of.compares_lists() => {
@@ -586,6 +589,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.begin_each(at, active)?,
             Role::Sequence(_) => self.begin_sequence(at, active)?,
+            Role::States { .. } => self.begin_states(at, active)?,
             Role::Generate { size, delegate } => {
                 self.begin_generate(at, *size, *delegate, active)?
             }
@@ -667,6 +671,8 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::ForEach { .. } => self.needs_of_each(at, active),
             Role::Sequence(_) => self.needs_of_sequence(at),
+            Role::States { .. } => self.needs_of_states(at),
+            Role::StateTime(timing) => self.needs_of_a_time(instance, *timing, active),
             Role::Rel(k) => Task::each(instance, [*k], active),
             Role::Sides(sides) => Task::each(instance, sides.iter().copied(), active),
             Role::SizeOf(raster) => Task::each(instance, [*raster], active),
@@ -826,6 +832,8 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Pool { kind, .. } => self.compute_pool(at, *kind, active),
             Role::ForEach { .. } => self.compute_each(at, active)?,
             Role::Sequence(_) => self.compute_sequence(at, &active)?,
+            Role::States { .. } => self.compute_states(at, active)?,
+            Role::StateTime(timing) => self.compute_state_time(instance, *timing, active)?,
             Role::Rel(k) => self.compute_size(instance, &[*k], active)?,
             Role::Sides(sides) => self.compute_size(instance, sides, active)?,
             Role::SizeOf(raster) => self.compute_size_of((instance, *raster), active),

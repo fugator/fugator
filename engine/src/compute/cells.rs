@@ -16,7 +16,7 @@ use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use crate::Value;
-use crate::column::{Column, Names};
+use crate::column::{Column, Data, Names};
 use crate::identity::Id;
 
 /// The number of an instance and a written place in the program.
@@ -235,16 +235,29 @@ impl Standing {
     }
 }
 
+/// What a `states` holds (STATES-13, STATES-19).
+#[derive(Clone, Debug)]
+pub(super) struct Automaton {
+    /// The state that holds; the lanes that are active are those that have begun.
+    pub(super) state: Column,
+    /// For how long it does, in units of show time.
+    pub(super) time: Vec<i128>,
+    /// The events that wait in each lane.
+    pub(super) waiting: Vec<Vec<Value>>,
+    /// The states that held before it in each lane, the last one first, and for how long: of those that every
+    /// pattern fits alike only the last. Each is a value of one lane.
+    pub(super) past: Vec<Vec<(Data, i128)>>,
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
-    /// The calls that computed an operator for the texels of a raster. They have no state (GPU-31),
-    /// but the model keeps bits of them, and so a swap must know of them.
-    pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// The instances of each `for-each` over a pool on the GPU: the state of its elements lies there (SWAP-58).
+    pub(super) on_the_gpu: BTreeSet<usize>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
@@ -262,6 +275,8 @@ pub(crate) struct Cells {
     pub(super) retained: BTreeMap<Key, Retained>,
     /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
+    /// What each `states` holds.
+    pub(super) automata: BTreeMap<Key, Automaton>,
     /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
     /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
     /// inside it does not (ENTER-07).
@@ -578,8 +593,14 @@ impl Cells {
                 retained.values.grow(lanes);
                 retained.entries.resize(lanes, Vec::new());
             }
-            for (_, standing) in self.steps.range_mut(range) {
+            for (_, standing) in self.steps.range_mut(range.clone()) {
                 standing.resize(lanes, Standing::Not);
+            }
+            for (_, automaton) in self.automata.range_mut(range) {
+                automaton.state.grow(lanes);
+                automaton.time.resize(lanes, 0);
+                automaton.waiting.resize(lanes, Vec::new());
+                automaton.past.resize(lanes, Vec::new());
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -621,6 +642,11 @@ impl Cells {
             !cases.is_empty()
         });
         clear(&mut self.retained, range.clone(), |of| rest(&mut of.values));
+        clear(&mut self.automata, range.clone(), |of| {
+            off(&mut of.waiting, lanes);
+            off(&mut of.past, lanes);
+            rest(&mut of.state)
+        });
         // Where one lane goes on, the others begin with what a place without state has.
         let some_go_on = lanes.contains(&false);
         clear(&mut self.counts, range.clone(), |held| {
@@ -650,7 +676,6 @@ impl Cells {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::column::Data;
 
     fn elements(keys: &[i32]) -> Vec<Element> {
         let of = |&key: &i32| Element {

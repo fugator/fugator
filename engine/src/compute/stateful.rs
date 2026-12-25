@@ -18,19 +18,16 @@ use crate::check::{LARGE_TYPES, NON_FINITE};
 use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
-/// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
-const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
 /// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
 /// (#642).
-const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
+pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;
@@ -155,18 +152,12 @@ impl Walk<'_, '_, '_> {
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
             _ => matches!(of, Some(Declared::Raster(..))),
         };
-        // The model does not see the rasters in what a `draw` gives.
-        let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
-            Data::Record(of) => of.names().of == Of::Rasters,
-            _ => false,
-        };
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
-            _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
-            _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
+            _ if data.any_within(&lanes, None, types, &is_there) => Err(RASTER_SIGNATURES),
             // A single value on the GPU is known by its type alone.
             _ => match self.typed.compared.get(&id) {
                 _ if lanes.is_empty() => Ok(()),
@@ -182,7 +173,7 @@ impl Walk<'_, '_, '_> {
                     }
                     of if !data.any_within(&lanes, Some(&of), types, &is_there) => Ok(()),
                     _ if on_the_gpu => Err(HELD),
-                    _ => Err(HOLDS_ONE_ON_THE_GPU),
+                    _ => Err(RASTER_SIGNATURES),
                 },
             },
         }

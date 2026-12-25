@@ -109,11 +109,6 @@ impl Defined {
         matches!(self.parts, Parts::Enum(_))
     }
 
-    /// Whether its name begins like that of a type variable (TYPE-08), which is `E-NAME-04`.
-    pub(crate) fn begins_small(&self) -> bool {
-        begins_small(&self.names.name)
-    }
-
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
     /// itself. A record is none (EACH-22).
     pub(crate) fn is_a_key(&self, types: &[Defined]) -> bool {
@@ -152,14 +147,6 @@ impl Defined {
         match self.parts {
             Parts::Record(_) => self.names.parts.iter().position(|part| part == name),
             Parts::Enum(_) => None,
-        }
-    }
-
-    /// How many parts the payload of a case has; a record has no cases.
-    pub(crate) fn parts_of(&self, case: usize) -> usize {
-        match &self.parts {
-            Parts::Enum(cases) => cases[case].len(),
-            Parts::Record(_) => 0,
         }
     }
 }
@@ -224,7 +211,7 @@ impl Tree<'_> {
         let field = match self.call_of(part) {
             Some(&[field, _]) => self
                 .leaf(field)
-                .filter(|text| begins_small(text))
+                .filter(|text| leaf::begins_small(text))
                 .map(|_| field),
             _ => None,
         };
@@ -539,7 +526,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (ENUM-01, ENUM-03).
     pub(super) fn payload_part(&self, node: usize) -> usize {
         match self.call_of(node) {
-            Some(&[name, of]) if self.leaf(name).is_some_and(begins_small) => of,
+            Some(&[name, of]) if self.leaf(name).is_some_and(leaf::begins_small) => of,
             _ => node,
         }
     }
@@ -549,7 +536,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let (mut todo, mut held) = (vec![node], Vec::new());
         while let Some(node) = todo.pop() {
             match self.name(node) {
-                Some(name) if self.definitions.holes.contains(name) => {}
+                Some(name) if self.definitions.holes.contains_key(name) => {}
                 Some(name) if self.definitions.types.contains_key(name) => held.push(name),
                 None if self
                     .tree
@@ -734,9 +721,4 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.children(node, &walked, context);
     }
-}
-
-/// Whether a word begins with a small letter.
-pub(super) fn begins_small(text: &str) -> bool {
-    text.starts_with(char::is_lowercase)
 }

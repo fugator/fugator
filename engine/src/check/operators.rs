@@ -58,21 +58,8 @@ impl Checker<'_, '_> {
         args.iter().map(|&arg| (self.typ(arg), arg)).collect()
     }
 
-    /// Whether one of these types is a hole (TYPE-07).
-    pub(super) fn has_a_hole(&self, args: &[(Type, usize)]) -> bool {
-        args.iter().any(|&(of, _)| self.types.is_any(of))
-    }
-
-    /// The arguments of a call in the order in which their types say what its type variables stand for: a hole comes
-    /// last, for the others say its type (TYPE-34).
-    pub(super) fn holes_last(&self, args: &[(Type, usize)]) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..args.len()).collect();
-        order.sort_by_key(|&k| self.types.is_any(args[k].0));
-        order
-    }
-
     /// The type of a call with a finding: what the rule of its name says whatever its arguments are
-    /// (TYPE-30), but any beside a hole; `length` and `distance` give a `Float` there, too.
+    /// (TYPE-30), but any beside any type and beside a hole; `length` and `distance` give a `Float` there, too.
     fn always(&mut self, op: Op, args: &[(Type, usize)]) -> Type {
         match self.has_a_hole(args) {
             true if !matches!(op, Op::Library(Head::Length | Head::Distance)) => ANY,
@@ -186,7 +173,6 @@ impl Checker<'_, '_> {
                 self.gives(op)
             }
             Op::Library(head) => {
-                self.unknown(&args);
                 let wanted = self.wanted(head, args.len()).unwrap_or_default();
                 let mut each: Vec<(Type, (Type, usize))> =
                     wanted.into_iter().zip(args.iter().copied()).collect();
@@ -195,9 +181,7 @@ impl Checker<'_, '_> {
                     self.each_is(want, &[arg]);
                 }
                 // MATH-38.
-                if matches!(head, Head::Noise { of: Noise::Sum, .. })
-                    && !self.has_a_hole(&args[..1])
-                {
+                if matches!(head, Head::Noise { of: Noise::Sum, .. }) {
                     self.computed(Call {
                         node: id,
                         what: What::Whole(head),
@@ -269,11 +253,11 @@ impl Checker<'_, '_> {
 
     /// A call of one of the eight operators, over one texel each.
     fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
-        let has_a_hole = self.has_a_hole(args);
         if matches!(op, Op::Not | Op::Modulo) {
+            let is_known = !self.has_any_type(args);
             let want = self.gives(op);
             self.each_is(want, args);
-            return if has_a_hole { ANY } else { want };
+            return if is_known { want } else { ANY };
         }
         if self.unknown(args) {
             return ANY;
@@ -483,7 +467,10 @@ impl Checker<'_, '_> {
 
     /// The type of a call none of whose arguments is one that nothing has fixed.
     pub(super) fn typed_call(&mut self, call: &Call) -> Type {
-        let has_a_hole = self.unknown(&call.args);
+        let has_a_hole = match call.what {
+            What::Vector(_) | What::Cycle => self.has_any_type(&call.args),
+            _ => self.unknown(&call.args),
+        };
         if !has_a_hole && let Some(own) = self.own_call(call) {
             return own;
         }
@@ -597,13 +584,16 @@ impl Checker<'_, '_> {
     fn of_the_library(&mut self, id: usize, head: Head, args: Vec<(Type, usize)>) -> Type {
         let op = Op::Library(head);
         if let Some(wanted) = self.wanted(head, args.len()) {
-            let has_a_hole = self.unknown(&args);
+            // Where one is any already, `over` gives any, too; where one is wrong, it gives a colour.
+            let is_known = match head {
+                Head::Over => !self.has_any_type(&args),
+                _ => !self.unknown(&args),
+            };
             for (want, &arg) in wanted.into_iter().zip(&args) {
                 self.each_is(want, &[arg]);
             }
             return match head {
-                // A number that is wrong here is no hole.
-                Head::Over if !has_a_hole => self.gives(op),
+                Head::Over if is_known => self.gives(op),
                 _ => self.always(op, &args),
             };
         }
@@ -857,7 +847,7 @@ impl Checker<'_, '_> {
         });
         let counts: Vec<Option<usize>> = counts.collect();
         let count: usize = counts.iter().map(|count| count.unwrap_or(1)).sum();
-        let may_be_more = self.has_a_hole(&call.args) && count < of.count;
+        let may_be_more = self.has_any_type(&call.args) && count < of.count;
         if count != of.count && !(counts.len() == 1 && count == 1) && !may_be_more {
             let args: Vec<usize> = call.args.iter().map(|&(_, node)| node).collect();
             self.miscalled(call.node, &args);
