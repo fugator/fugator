@@ -103,12 +103,12 @@ Wo ein `and` oder ein `not` des Programms den Namen trägt, meint er nicht das d
 
 ```python
 def looks_back(a, b):
-    """Is a name x of a a (prev x s) in b, with an s that is not x? None where b differs from a in anything else."""
+    """Is a name x of a a (prev x s) in b, with an s that is neither x nor a hole? None where b differs from a in anything else."""
     if text_of(a) == text_of(b):
         return False
     if is_name(a):
         back = is_call(b) and [text_of(i) for i in b.items[:2]] == ['prev', a.text] and len(b.items) == 3
-        return True if back and text_of(b.items[2]) != a.text else None
+        return True if back and text_of(b.items[2]) not in (a.text, '_') else None
     if isinstance(a, Seq) and isinstance(b, Seq) and a.open == b.open and len(a.items) == len(b.items):
         found = [looks_back(x, y) for x, y in zip(a.items, b.items)]
         return None if None in found else any(found)
