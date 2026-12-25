@@ -84,6 +84,7 @@ const VALUES: &[&str] = &[
     "(silence)",
     "(Sound a :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (+ (* 0.1 (audio a)) (audio a (seconds 0.5))))\n;; @ 0 a (Sound :duration 7)",
     "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
+    "[(osc \"/7.0\") (osc \"/a\" 7 0.1 \"b|\" true (vec2 0.1 -0.0))]",
     "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
 ];
 
@@ -241,6 +242,9 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
         Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
         Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
+        Some(Value::OscMessage { address, arguments }) => {
+            message(address, arguments.iter().map(one).collect())
+        }
         Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
     }
 }
@@ -311,6 +315,14 @@ fn to_write(content: &Value, name: &str, whole: &str) -> String {
         _ => "WriteText",
     };
     format!("{kind}[{name}|{whole}]")
+}
+
+/// A message for the network as the model writes it, from the texts of its arguments.
+fn message(address: &str, arguments: Vec<String>) -> String {
+    match arguments.is_empty() {
+        true => address.to_string(),
+        false => address.to_string() + &in_a_row(arguments),
+    }
 }
 
 /// The text of a place of a pool, which can be empty.
@@ -648,6 +660,16 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.extend(with_another_part(&[(**content).clone()], |of| {
                 to_write(content, &name, &of[0])
             }));
+            others
+        }
+        Some(Value::OscMessage { address, arguments }) => {
+            let texts: Vec<String> = arguments.iter().map(one).collect();
+            let mut others = another_row(&texts, |texts| message(address, texts));
+            others.extend(with_another_part(arguments, |texts| {
+                message(address, texts.to_vec())
+            }));
+            others.push(message(&(address.clone() + "/a"), texts));
+            others.push(json(address));
             others
         }
         Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),

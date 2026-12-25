@@ -312,6 +312,13 @@ pub enum Value {
         /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
         content: Box<Value>,
     },
+    /// A message for the network (DEVICE-91): its address and its arguments, each a number, a `Bool` or a string.
+    OscMessage {
+        /// The address, such as `/cue/3/go`.
+        address: String,
+        /// What stands behind it.
+        arguments: Vec<Value>,
+    },
     /// What stands in the file of a source. No expression of a program gives it.
     Medium(Arc<Medium>),
 }
@@ -713,7 +720,7 @@ fn version<'b>(
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
     let tree = program.tree(read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let tree = tree.chains_written_out();
     let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
     scoped.versions = names.is_some();
     let (mut scoped, checked) = check::check(&tree, &program.modules, scoped);
@@ -846,7 +853,7 @@ fn value_beside(
     let read = read.with_pairs_apart(&pairs)?;
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
+    let tree = tree.chains_written_out();
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);

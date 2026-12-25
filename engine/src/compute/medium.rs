@@ -306,4 +306,33 @@ impl<'t> Walk<'t, '_, '_> {
         let made = (0..active.len()).map(made).collect();
         Ok(Column::new(Data::ToWrite(made), active))
     }
+
+    /// A message for the network (DEVICE-91): a vector gives an argument for each direction, and a colour its four
+    /// channels.
+    pub(super) fn compute_osc(
+        &mut self,
+        instance: usize,
+        args: &[usize],
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
+        let made = |lane: usize| -> Rc<(String, Vec<Value>)> {
+            let (mut address, mut arguments) = (String::new(), Vec::new());
+            if active[lane] {
+                let mut values = args.iter().map(|of| of.value(lane));
+                if let Some(Value::String(text)) = values.next() {
+                    address = text;
+                }
+                for value in values {
+                    match value {
+                        Value::Vector(components) => arguments.extend(components),
+                        value => arguments.push(value),
+                    }
+                }
+            }
+            Rc::new((address, arguments))
+        };
+        let made = (0..active.len()).map(made).collect();
+        Ok(Column::new(Data::OscMessage(made), active))
+    }
 }

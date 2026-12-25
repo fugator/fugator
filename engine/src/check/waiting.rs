@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Name, Type, Types, UNIT};
+use super::types::{About, Name, Type, Types, UNIT};
 use crate::scope::Limited;
 
 /// A check that may have to wait for a type.
@@ -130,7 +130,7 @@ pub(super) enum Later<'a> {
     /// A key (EACH-22).
     Key {
         of: Type,
-        node: usize,
+        about: About,
     },
     /// A pool holds values of a fixed size (COLL-15).
     FixedSize {
@@ -238,6 +238,11 @@ pub(super) enum Later<'a> {
     Told {
         of: Type,
         device: usize,
+        node: usize,
+    },
+    /// What stands behind the address of a message for the network (DEVICE-91).
+    Argument {
+        of: Type,
         node: usize,
     },
     /// What `texel` and `sample` read of a raster.
@@ -350,6 +355,7 @@ impl Later<'_> {
                 | Later::Events { .. }
                 | Later::Heard { .. }
                 | Later::Told { .. }
+                | Later::Argument { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -408,6 +414,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::Events { of, .. }
             | Later::Heard { of, .. }
             | Later::Told { of, .. }
+            | Later::Argument { of, .. }
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
@@ -645,7 +652,7 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 last,
             } => self.each(first, inner, element, out, node, last),
-            Later::Key { of, node } => self.key(of, node),
+            Later::Key { of, about } => self.key(of, about),
             Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
             Later::FixedSize {
                 of,
@@ -660,6 +667,7 @@ impl<'a> Checker<'_, 'a> {
             Later::Events { of, node } => self.are_events(of, node),
             Later::Heard { of, node } => self.is_heard(of, node),
             Later::Told { of, device, node } => self.is_told(of, device, node),
+            Later::Argument { of, node } => self.is_an_argument(of, node),
             Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {

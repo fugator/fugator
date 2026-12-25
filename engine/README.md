@@ -25,7 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
-- the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
+- the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -133,10 +133,10 @@ changed, has nothing to say there yet. What reads the clock or its zone where no
 and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
 through twice.
 
-**Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut`, `Pen` and `AudioOut`, with `ok?`, `ready?`
-and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
-fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a picture is
-an effect of the tick. Only `fugator play` opens a device, below.
+**Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
+`ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
+the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
+picture is an effect of the tick. Only `fugator play` opens a device, below.
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
@@ -358,8 +358,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
   (REWRITE-03);
 - `default that is no literal` (#435): a default of a parameter that is no literal;
-- `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
-  (LET-11), as the engine writes a `|>` out before it knows what is bound where;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `keyword as the value of a field` (#457): a keyword written as the value of a field of another type, where
@@ -369,24 +367,25 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   checker of the model (NR-137, NR-135). The engine types such a program a second time with the types these
   values have, and stops where that finds more, where a value comes to a reader that expects another
   type, and where `main` reads an output of its own to which it sends what it reads there;
-- `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
-  they bring, such as `TouchPoint`;
-- `device beside modules` (#606): a device in a program of several modules;
+- `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
+  `TouchPoint`;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
   `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
   over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
-- `fault of the model` (#593): the model says something else than a rule, and the issue says at which
-  programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
+- `fault of the model` (#593): the model says something else than a rule, and the issue, #734 or #752 says at
+  which programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
-  module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. For an `Option` it is so
-  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
-  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  module another place in the program or another name, or takes over the bit of a branch behind a `:key`
+  (COLL-58), and where a port is called `module` or `use`. So it is at a chain where this model does not read the
+  call that the chain writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an
+  own sign; the model of `main` reads that call everywhere. For an `Option` it is so at `(Some x)` and `(None)`
+  as an expression of the top level, a declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is
+  one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
   events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
   the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about
@@ -544,7 +543,7 @@ src/port.rs           the outputs, their messages and what a tick reads of them
 src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
-src/osc.rs            messages of OSC, out of a packet
+src/osc.rs            messages of OSC, out of a packet and into one
 src/message.rs        a message as the line of a script that delivers it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
@@ -624,7 +623,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
 | Controls, triggers, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
-| `OscIn`, `DmxOut`, `Pen`, `Venue`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |
+| the kinds of device, `Venue`, `osc`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |
 | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | `time.rs` | `time.rs` | `time.rs` |
 | `wall-clock`, days, times of day, `format-time` | `time.rs` | `civil.rs` | `civil.rs` |
 | `random`, `random2`, `random3`, `new-id`, `id-of`, `hash`, `hash-float` | `identity.rs` | `time.rs` | `identity.rs` |
@@ -764,8 +763,16 @@ engine does not yet take from the computer itself (#733).
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
   tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
-- A value is an expression over the definitions of the program, as in a script. In a program of several modules the
-  last one reads its names, as the line stands in its text in the recording (`72-sources`). A line that the engine
+- A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
+  the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
+  program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
+  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. The prefix
+  is the name of the module, with a `-` for each point in it, as a prefix is one word: `geraete-osc/x` for `x` of
+  `geraete.osc`. Where that is another name or a program names an `outside` of its own, a number stands behind it, as
+  the recording shows. A value can name nothing that a module keeps `:private` (MOD-26), and nothing of a root that has
+  no `(module …)`. The Control or trigger at the head of a line stands there without a prefix, whichever module has
+  it. No module of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of
+  several versions gets none, and `run` adds none. A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
 - A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
@@ -785,12 +792,13 @@ engine does not yet take from the computer itself (#733).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
 
-#### Messages in, light out
+#### Messages in and out, and light
 
-The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter `86-devices`):
+The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program declares (chapter `86-devices`):
 
 ```
 (OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
+(OscOut qlab :address "10.0.0.5" :port 53000)
 (DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
 ```
 
@@ -803,14 +811,23 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   sensor (ZS-10).
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
-  the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program has given a meaning of its own, or a type that the last module of the
-  text does not see, which reads the line, or lies more than 64 values deep.
+  the engine lacks, such as `TouchPoint` (#801), and where no line can write the value: it needs `vec2` or
+  another name of the library that the program gives a meaning of its own where the line is read, or a type that no
+  line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
+  type of an entry and those in it are not to be `:private`, and a root that defines one of them needs a
+  `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
   has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
   and the command says why.
+- `OscOut` sends each message in a packet of its own over UDP, in the order in which the program sends them and
+  after the tick of `show` with which it does (DEVICE-90). An `Int` goes out as `i`, a `Float` as `f`, a `String`
+  as `s` and a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is
+  no message of OSC does not go out: one with an address without a `/` in front, with a zero in a text, or longer
+  than the network takes, which is 65 507 bytes at most. The command says so once for each address. A number that
+  is not finite does not go out either (DEVICE-99), as the engine stops before that where the program computes one
+  (`non-finite`). Nobody answers a packet of UDP, so that one went out does not say that someone took it.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
@@ -836,6 +853,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
 - What a `Pen` does the engine does not see; it comes in as lines.
+- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the
+  beginning, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
+  delivers, such as `knopf pressed`. What the program sends to a `Serial` goes nowhere.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

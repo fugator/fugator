@@ -194,7 +194,8 @@ impl Checker<'_, '_> {
         let Some(value) = value else {
             return false;
         };
-        let (value, _) = self.origin(value, MISFIT);
+        let (value, _) = self.origin(value.into(), MISFIT);
+        let value = value.node();
         let makes_one = self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(

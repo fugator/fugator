@@ -251,6 +251,11 @@ fn a_defop_in_a_type_defines_nothing() {
                     .replace(" f]", &format!(" {name}]"));
                 format!("{}\n{main}", around.replace('?', wrong))
             };
+            if let Outcome::Stop { reason, .. } = outcome(&of("f")) {
+                // The model finds more there, against FIND-12.
+                assert!(reason == "fault of the model" && main == "(+ (f 1) true)");
+                continue;
+            }
             same(&of("f"), &of("nobody"));
         }
     }

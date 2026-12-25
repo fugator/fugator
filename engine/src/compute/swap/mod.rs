@@ -34,7 +34,7 @@ mod steps;
 mod structure;
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -47,7 +47,7 @@ use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, apart, is_of_a_hold};
-use crate::scope::{Declared, Role, Scoped, Target, What};
+use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -235,10 +235,12 @@ fn has_a_cell(role: &Role) -> bool {
 
 /// Whether this form has state or an `(entered?)`, in itself or in an operator that it calls: only then is
 /// the bit of its branches or of its elements something to lose (SWAP-34). A `prev` on a name that is bound
-/// outside reads the cell there.
-fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
+/// outside reads the cell there. What stands at the node `without` does not count.
+fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize, without: Option<usize>) -> bool {
     let inside = form..scoped.ends[form];
-    scoped.roles[inside.clone()].iter().any(|role| match role {
+    let without = without.map_or(0..0, |node| node..scoped.ends[node]);
+    let mut nodes = inside.clone().filter(|node| !without.contains(node));
+    nodes.any(|node| match &scoped.roles[node] {
         Role::Call { defop, .. } | Role::Bare { defop, .. } => stateful[*defop],
         Role::Prev {
             target: Target::Name(used),
@@ -317,17 +319,21 @@ impl<'v> Side<'v> {
         bound.chain(used).collect()
     }
 
-    /// The definitions of these types and of all that they name.
-    pub(crate) fn definitions(&self, of: &[usize]) -> BTreeSet<String> {
-        self.scoped.definitions(self.tree, self.modules, of)
+    /// How this version writes a type.
+    fn spelled(&self, of: &Written) -> Spelled {
+        let text = of.text.clone();
+        self.scoped
+            .spelled(self.tree, self.modules, text, &of.named)
     }
 
     /// The same for the type that stands at this node.
-    pub(crate) fn definitions_in(&self, node: usize) -> BTreeSet<String> {
+    pub(crate) fn spelled_at(&self, node: usize) -> Spelled {
         let words = (node..self.scoped.ends[node]).filter_map(|k| self.tree.leaf(k));
         let types = &self.scoped.types;
         let named = words.filter_map(|word| types.iter().position(|of| of.names.name == word));
-        self.definitions(&named.collect::<Vec<_>>())
+        let named: Vec<usize> = named.collect();
+        let text = self.tree.text(node);
+        self.scoped.spelled(self.tree, self.modules, text, &named)
     }
 }
 
@@ -391,14 +397,12 @@ pub(crate) fn same_type(
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
     }
-    let are_same = |old: &Written, new: &Written| {
-        old.text == new.text
-            && sides[OLD].definitions(&old.named) == sides[NEW].definitions(&new.named)
-    };
-    let same = are_same(old, new);
+    let are_same =
+        |old: &Written, new: &Written| sides[OLD].spelled(old).is(&sides[NEW].spelled(new));
+    let same = are_same(old, new)?;
     // What the ports give, the model does not know, and so it may compare other types.
     let as_seen = match (seen(OLD), seen(NEW)) {
-        (Some(old), Some(new)) => are_same(old, new),
+        (Some(old), Some(new)) => are_same(old, new)?,
         (old, new) => old.is_none() && new.is_none(),
     };
     if same != as_seen || same && (old.function || old.variable && varied) {
@@ -535,7 +539,7 @@ fn active(column: &Column) -> Vec<usize> {
 /// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34).
 pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
     let stateful = reaching(side.scoped, has_a_cell);
-    let holds = |form: usize| holds_state(side.scoped, &stateful, form);
+    let holds = |form: usize| holds_state(side.scoped, &stateful, form, None);
     // The bit of its top level is there once it has computed a tick.
     cells.ran && holds(island) || cells.has(side, TOP, &holds)
 }
@@ -1049,8 +1053,10 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.doubtful |= loses;
                 continue;
             }
+            let is_seen = holds(&|form| self.holds_state_in_the_text(form));
             let Some(other) = found.call(call)? else {
-                self.lost |= loses;
+                self.lost |= is_seen;
+                self.doubtful |= loses && !is_seen;
                 continue;
             };
             let codes = match (&here.roles[call], &there.roles[other]) {
@@ -1060,7 +1066,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 }
                 // An element finds no body of an operator, nor the reverse.
                 _ => {
-                    self.lost |= loses;
+                    self.lost |= is_seen;
+                    self.doubtful |= loses && !is_seen;
                     continue;
                 }
             };
@@ -1259,7 +1266,18 @@ impl<'v, 'c> Swap<'v, 'c> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        holds_state(old.side.scoped, &old.stateful, form)
+        holds_state(old.side.scoped, &old.stateful, form, None)
+    }
+
+    /// The same without what a chain hands to the form, which stands before it in the text: the model does not see
+    /// that there, against DEFOP-31.
+    fn holds_state_in_the_text(&self, form: usize) -> bool {
+        let old = &self.versions[OLD];
+        let handed = old.side.tree.value_of_a_stage(form);
+        match handed {
+            None => self.holds_state(form),
+            handed => holds_state(old.side.scoped, &old.stateful, form, handed),
+        }
     }
 
     fn is_of_a_method(&self, call: usize) -> bool {
@@ -1287,11 +1305,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         };
         let (old, new) = (written(OLD)?, written(NEW)?);
-        let defined = |side: usize, of: &Written| sides[side].definitions(&of.named);
-        Ok(old.text != new.text
-            || old.function
+        Ok(old.function
             || old.variable && pair.varied
-            || defined(OLD, old) != defined(NEW, new))
+            || sides[OLD].spelled(old) != sides[NEW].spelled(new))
     }
 
     /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of

@@ -131,7 +131,7 @@ impl Checker<'_, '_> {
     pub(super) fn one_texel(&mut self, of: Type, node: usize) -> Type {
         match self.types.shape(of) {
             Shape::Raster(Dimensions::Zero) => {
-                self.sides.push((node, MISFIT));
+                self.sides.push((node.into(), MISFIT));
                 self.types.args(of)[0]
             }
             _ => of,
@@ -148,7 +148,8 @@ impl Checker<'_, '_> {
             .filter(|defop| !defop.free)
             .filter_map(|defop| Some((*defop.body.last()?, defop.node)))
             .collect();
-        for (node, code) in std::mem::take(&mut self.sides) {
+        for (about, code) in std::mem::take(&mut self.sides) {
+            let node = about.node();
             let Some(mut runs) = self.places.runs.take() else {
                 return;
             };
@@ -177,10 +178,7 @@ impl Checker<'_, '_> {
                     self.report(MISFIT, self.line(call));
                 }
             } else if !on_top.is_empty() {
-                let (line, code) = match code {
-                    "E-TYP-10" => (self.line(node), code),
-                    _ => self.blamed(node, code),
-                };
+                let (line, code) = self.blamed(about, code);
                 self.report(code, line);
             }
         }

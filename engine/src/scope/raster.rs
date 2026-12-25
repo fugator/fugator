@@ -108,13 +108,14 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// What stands behind `:size` at the head of an island: no size with two axes (RASTER-67), or one that
     /// is measured at the size it is to say (RASTER-68). Any other one is of the box `island-rasters`. The
-    /// checker does not look at it, so what it is, its text alone says.
+    /// checker does not look at it, so what it is, its text alone says, and so a chain is any other one.
     fn sizes_of_islands(&mut self) {
         let islands = self.out.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         for size in sizes {
             let mut of = size;
-            while let Some("size-of" | "generate" | "fill") = self.tree.head(of)
+            let head = |node: usize| self.tree.head(node).filter(|_| !self.tree.is_a_chain(node));
+            while let Some("size-of" | "generate" | "fill") = head(of)
                 && let Some(&first) = self.tree.children(of).get(1)
             {
                 of = first;
@@ -135,7 +136,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     )
                 }
             };
-            match self.tree.head(of) {
+            match head(of) {
                 _ if is_literal => self.found("E-TYP-09", self.line(size)),
                 Some("vox") => self.found("E-TYP-09", self.line(size)),
                 Some("rel") => self.found("E-GROESSE-02", self.line(of)),
@@ -195,7 +196,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
             around.any(|node| self.tree.nodes()[node].chain().is_some())
         };
-        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node) || is_in_a_chain(node));
+        each.retain(|&node| {
+            rates::is_looked_at_by_the_model(self.tree, &self.out, node) || is_in_a_chain(node)
+        });
         let has_options = |&id: &usize| {
             let parts = self.tree.children(id).iter();
             parts.skip(1).any(|&part| self.keyword(part).is_some())

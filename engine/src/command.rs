@@ -464,7 +464,7 @@ struct Stage<'s, 'k, 'h> {
 }
 
 /// A message as it is told where the program takes nothing of it.
-fn in_part(mut message: String) -> String {
+pub(crate) fn in_part(mut message: String) -> String {
     if message.len() > MESSAGE {
         message.truncate(message.floor_char_boundary(MESSAGE));
         message.push('…');
@@ -622,6 +622,8 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
+        let told = self.network.sends(&sent);
+        self.tell_all(told);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
             self.tell_all(told);

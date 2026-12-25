@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::effect::top_of;
 use super::{Context, Role, Walk};
+use crate::medium::Look;
 use crate::module::{self, Why};
 use crate::part;
 
@@ -105,7 +106,7 @@ impl Walk<'_, '_> {
         for (node, unseen) in unseen {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
-                Why::Hidden | Why::Declared => "E-NAME-07",
+                Why::Hidden | Why::Declared | Why::Head => "E-NAME-07",
                 // The model looks for the pictures of a folder under a `count` (FILE-30), and says that nothing has the
                 // name, whatever the library holds.
                 Why::Library => {
@@ -141,14 +142,27 @@ impl Walk<'_, '_> {
                 continue;
             }
             if hidden[place] {
+                let mut around = std::iter::successors(Some(place), |&of| self.tree.parent(of));
+                let unread = around.find(|&of| !hidden[of]);
+                let is_in_a_format =
+                    unread.is_some_and(|form| self.tree.head(form) == Some("format-time"));
+                let word = self.leaf(node).unwrap_or("");
                 // The model looks where the word stands in the text, before a chain hands it on (DEFOP-31).
-                if !hidden_in_the_text[place] {
-                    self.unstated_at(node, part::FAULT);
+                match hidden_in_the_text[place] {
+                    // One that cannot be read binds no name, so MOD-23 holds in it all the same (FIND-10).
+                    true if is_in_a_format && module::is_prefixed(word) => {
+                        if !self.is_bound_around(node, word) {
+                            found.push((code, self.line(node)));
+                        }
+                    }
+                    true if !is_in_a_format => {}
+                    _ => self.unstated_at(node, part::FAULT),
                 }
                 continue;
             }
             let word = self.leaf(node).unwrap_or("");
             let is_meant = self.meant.contains(&node);
+            let is_unique = unseen.unique || self.is_a_folder_that_is_counted(node);
             // The model forgets the prefix, so that it takes the word for what a `let`, a parameter or a pattern
             // binds, for a variable of a type, for what the library has or for a call that nobody knows, against
             // MOD-23, and at the type of a `pool` it does not see that nobody knows it.
@@ -180,7 +194,7 @@ impl Walk<'_, '_> {
                     };
                     is_taken || is_of_a_pool || self.is_bound_around(node, name)
                 }
-                None if unseen.prefixed && !unseen.unique && !module::is_prefixed(word) => {
+                None if unseen.prefixed && !is_unique && !module::is_prefixed(word) => {
                     used.contains(&node) || small(word) && !is_meant
                 }
                 None => false,
@@ -190,15 +204,19 @@ impl Walk<'_, '_> {
                 continue;
             }
             // The model asks what a form with a name as `control` reads, also where a `let` binds that name.
-            if !unseen.unique && !is_meant && self.has_the_place_of_a_source(node) {
+            if !is_unique && !is_meant && self.has_the_place_of_a_source(node) {
+                self.unstated_at(node, part::FAULT);
+                continue;
+            }
+            if unseen.why == Why::Head && self.is_written_as_another(node) {
                 self.unstated_at(node, part::FAULT);
                 continue;
             }
             // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
-            if !unseen.unique && used.contains(&node) {
+            if !is_unique && used.contains(&node) {
                 continue;
             }
-            if !unseen.unique && !is_meant {
+            if !is_unique && !is_meant {
                 // A variable of a type (TYPE-08), a method in an instance, or a word that the
                 // checker does not read.
                 let is_one = small(word) && !module::is_prefixed(word);
@@ -209,11 +227,15 @@ impl Walk<'_, '_> {
             // What a definition that does not stand on the top level defines, nobody knows (FIND-12). The model
             // finds the name in a pattern or a type all the same. One that lost its prefix is another name (MOD-24).
             let is_itself = unseen.prefixed == module::is_prefixed(word);
-            let beside = (!unseen.unique).then(|| self.is_defined_beside_the_top(word));
+            let beside = (!is_unique).then(|| self.is_defined_beside_the_top(word));
             if let Some(is_followed) = beside.flatten() {
                 if !(is_itself && is_followed && is_meant) {
                     self.unstated_at(node, part::FAULT);
                 }
+                continue;
+            }
+            if unseen.why == Why::Head {
+                self.unstated_at(node, part::FAULT);
                 continue;
             }
             // A start value stands twice in what a `:reset` stands for, and the finding with it (PREV-15). The model
@@ -224,6 +246,34 @@ impl Walk<'_, '_> {
             found.push((code, self.line(node)));
         }
         found
+    }
+
+    /// Whether this is the name of an `Images` under a `count` (FILE-30).
+    fn is_a_folder_that_is_counted(&self, node: usize) -> bool {
+        let form = self.tree.parent(node);
+        form.is_some_and(|form| {
+            matches!(
+                self.out.roles[form],
+                Role::Look {
+                    look: Look::Count,
+                    ..
+                }
+            )
+        })
+    }
+
+    /// Whether the model takes this word, the head of a rewrite that another module defines, for another one than where
+    /// the program names the same: that of an input keeps its name where the island has it, but not in the body, and a
+    /// declaration that does not stand on the top level loses it.
+    fn is_written_as_another(&self, node: usize) -> bool {
+        let is_seen = |name: usize| self.tree.nodes()[name].unseen().is_none();
+        let uses = self.out.uses.iter().filter(|of| of.node == node);
+        let mut bindings = uses.map(|of| self.out.bindings[of.binding].name);
+        let form = self.tree.parent(node);
+        let is_declared = form.is_some_and(|form| {
+            self.tree.children(form).get(1) == Some(&node) && self.tree.head(form) == Some("Stored")
+        });
+        is_declared || bindings.any(is_seen)
     }
 
     /// Whether the word at this node stands where a form that a `let` or a `defop` does not hide has the name of an

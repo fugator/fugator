@@ -20,6 +20,7 @@ use std::ops::ControlFlow;
 use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
+use crate::device::Shows;
 use crate::effect::Goal;
 use crate::island::{Clock, MAX_DT};
 use crate::kernel::By;
@@ -380,26 +381,28 @@ fn turn(
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
-        match goal {
+        let sink = match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
-                // PORT-45.
-                if let Some(sink) = outside.outputs[output].to {
-                    lights.give((sent, leaves), outside, sink, &effect.value);
-                }
+                outside.outputs[output].to // PORT-45
             }
-            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
+            Goal::Shown(sink) | Goal::Told(sink) => Some(sink),
             Goal::Stored(stored) => {
                 let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
+                None
             }
-            Goal::Told(sink) => {
+            Goal::None => None,
+        };
+        match sink {
+            Some(sink) if matches!(outside.sinks[sink].shows, Shows::Messages(_)) => {
                 if let Some((_, out)) = &mut out {
                     out.told.push((sink, leaves, effect.value.clone()));
                 }
             }
-            Goal::None => {}
+            Some(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
+            None => {}
         }
         effects.push(effect);
     }

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
+use super::types::{ANY, About, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
@@ -289,7 +289,7 @@ impl<'t> Checker<'t, '_> {
                 node: id,
                 out,
             });
-            self.expect(value, out, id, MISFIT);
+            self.expect(value, out, About::Call(id), MISFIT);
         }
     }
 
@@ -329,7 +329,7 @@ impl<'t> Checker<'t, '_> {
             if drawing.option(says).is_none()
                 && let Some(got) = self.field_of_a_record(of, name)
             {
-                self.expect(want, got, node, MISFIT);
+                self.expect(want, got, About::Call(node), MISFIT);
             }
         }
         // What a pose there does, `79-poses` says.
@@ -356,7 +356,7 @@ impl<'t> Checker<'t, '_> {
         self.expect_option(fragment, drawing, Says::Fragment);
         if drawing.option(Says::Fragment).is_none() {
             let color = self.color();
-            self.expect(value, color, id, MISFIT);
+            self.expect(value, color, About::Call(id), MISFIT);
         } else {
             self.not_beside_an_own_type("StrokePoint");
         }

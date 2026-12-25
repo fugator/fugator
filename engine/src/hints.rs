@@ -10,9 +10,10 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::identity::Maker;
 use crate::part::FAULT;
 use crate::read::Tree;
-use crate::scope::{Defop, Role, Scoped};
+use crate::scope::{Role, Scoped};
 use crate::time::Moment;
 
 /// Where the functions of a program stand, and where their values go.
@@ -59,12 +60,12 @@ struct Called {
     elsewhere: HashSet<usize>,
 }
 
-/// The branches of an `if`, also of one with too few or too many parts, of a `match` or of an `xfade`, the body of
-/// a `for-each`, or the steps of a `sequence` (STEP-37).
+/// The branches of an `if`, also of one with too few or too many parts and of one that is a stage of a chain not
+/// written as one, of a `match` or of an `xfade`, the body of a `for-each`, or the steps of a `sequence` (STEP-37).
 fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [usize] {
     match &scoped.roles[node] {
         Role::If { .. } => &tree.children(node)[2..],
-        Role::Apart(_) if tree.head(node) == Some("if") => {
+        Role::Apart(_) | Role::Other if tree.head(node) == Some("if") => {
             tree.children(node).get(2..).unwrap_or_default()
         }
         Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
@@ -217,7 +218,7 @@ impl<'s, 'a> Program<'s, 'a> {
             let inside = function..self.scoped.ends[function];
             // A value that goes through more names than there are goes in a circle.
             for _ in inside.clone() {
-                if matches!(self.tree.head(place), Some("let" | "do")) {
+                if gives_its_last(self.tree, self.scoped, place) {
                     place = *self.tree.children(place).last().expect("the head");
                 } else if let Some(&binding) = self.used.get(&place) {
                     let of = &self.scoped.bindings[binding];
@@ -263,7 +264,7 @@ impl<'s, 'a> Program<'s, 'a> {
         let mut way = Vec::new();
         let mut seen = HashSet::new();
         while let Some((used, node)) = todo.pop() {
-            let place = value_place(self.tree, node);
+            let place = value_place(self.tree, self.scoped, node);
             if !seen.insert(place) {
                 continue;
             }
@@ -386,14 +387,24 @@ impl<'s, 'a> Program<'s, 'a> {
 }
 
 /// The place whose value the node gives: a `let` and a `do` give what stands last in them.
-pub(crate) fn value_place(tree: &Tree<'_>, mut node: usize) -> usize {
+pub(crate) fn value_place(tree: &Tree<'_>, scoped: &Scoped, mut node: usize) -> usize {
     while let Some(up) = tree.parent(node)
         && tree.children(up).last() == Some(&node)
-        && matches!(tree.head(up), Some("let" | "do"))
+        && gives_its_last(tree, scoped, up)
     {
         node = up;
     }
     node
+}
+
+/// Whether the node is a `let` or a `do`: the program's own `do` is called like any other function (LET-08,
+/// DEFOP-08).
+fn gives_its_last(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
+    match tree.head(node) {
+        Some("let") => true,
+        Some("do") => matches!(scoped.roles[node], Role::Body { .. }),
+        _ => false,
+    }
 }
 
 /// Which `defop` read something where they are called: those that do so themselves, and those that call one
@@ -473,6 +484,16 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     if !scoped.roles.iter().any(is_a_function) {
         return;
     }
+    // The model follows a function that the program's own `do` gets as if that gave it back like the form.
+    let is_an_own_do = |(node, role): (usize, &Role)| {
+        matches!(role, Role::Apply(_) | Role::Call { .. } | Role::Hole { .. })
+            && tree.head(node) == Some("do")
+            && tree.children(node).len() > 1
+    };
+    if scoped.roles.iter().enumerate().any(is_an_own_do) {
+        scoped.unstated.get_or_insert(FAULT);
+        return;
+    }
     let program = Program::new(tree, scoped);
     let count = scoped.roles.len();
     // FN-16, FN-17, FN-24.
@@ -517,24 +538,30 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         found.extend(of_the_tick);
     }
 
-    // FN-20: at each call. The model takes what stands in a type of a `defop` for something that it reads, too.
+    // FN-20: at each call. The model takes such a word at the head of any list for something that is read, also where
+    // the checker does not look: in a type, of a parameter, in a form that is written wrong, of a branch (MATCH-09).
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
     let is_a_word_for_one = |node: usize| {
-        matches!(scoped.roles[node], Role::Other)
-            && matches!(tree.head(node), Some("random" | "new-id"))
+        matches!(scoped.roles[node], Role::Other | Role::Branch { .. })
+            && tree
+                .head(node)
+                .and_then(Maker::of)
+                .is_some_and(Maker::reads_its_place)
     };
-    let in_a_type = |of: &Defop| {
-        let end = of.body.first().copied().unwrap_or(scoped.ends[of.node]);
-        (of.node..end).any(is_a_word_for_one)
+    let taken: Vec<usize> = (0..count).filter(|&node| is_a_word_for_one(node)).collect();
+    let is_taken_in = |of: usize| {
+        let mut nodes = taken.iter();
+        nodes.any(|&node| (of..scoped.ends[of]).contains(&node))
     };
-    let in_types: Vec<bool> = scoped.defops.iter().map(in_a_type).collect();
-    let is_misread = in_types.contains(&true);
+    let misread = scoped.defops.iter().map(|of| is_taken_in(of.node));
+    let misread: Vec<bool> = misread.collect();
+    let is_misread = !taken.is_empty();
     if is_misread || scoped.roles.iter().any(placed) {
         let own = counted(count, |node| placed(&scoped.roles[node]));
         let itself = |of: usize| own[scoped.ends[of]] > own[of];
         let itself_there = scoped.defops.iter().map(|of| itself(of.node));
         let itself_there: Vec<bool> = itself_there.collect();
-        let calls_of_those = |of_defops: Vec<bool>| {
+        let calls_of_those = |of_defops: Vec<bool>, for_the_model: bool| {
             let of_defops = through_calls(scoped, of_defops, |_, _| true);
             let called = counted(count, |node| {
                 pure_call(scoped, node).is_some_and(|defop| of_defops[defop])
@@ -542,7 +569,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             let functions =
                 (0..count).filter(|&node| matches!(scoped.roles[node], Role::Fn { .. }));
             let functions = functions.filter(|&function| {
-                itself(function) || called[scoped.ends[function]] > called[function]
+                itself(function)
+                    || called[scoped.ends[function]] > called[function]
+                    || for_the_model && is_taken_in(function)
             });
             let calls = functions.flat_map(|function| {
                 let way = program.way_of(&[function]);
@@ -550,10 +579,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             });
             calls.collect::<HashSet<usize>>()
         };
-        let of_the_place = calls_of_those(itself_there.clone());
+        let of_the_place = calls_of_those(itself_there.clone(), false);
         if is_misread {
-            let either = itself_there.iter().zip(&in_types).map(|(a, b)| a | b);
-            let misread = calls_of_those(either.collect());
+            let either = itself_there.iter().zip(&misread).map(|(a, b)| a | b);
+            let misread = calls_of_those(either.collect(), true);
             if !misread.is_subset(&(&found | &of_the_place)) {
                 scoped.unstated.get_or_insert(FAULT);
                 return;

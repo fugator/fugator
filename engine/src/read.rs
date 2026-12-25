@@ -13,7 +13,9 @@ use std::collections::HashSet;
 use std::ops::Range;
 
 use crate::leaf::{self, Kind};
+use crate::meaning::Meanings;
 use crate::module::Unseen;
+use crate::scope::{CORE_FORMS, KERN_FORMS};
 use crate::sign::Calls;
 
 pub(crate) use rewrite::{is_of_a_hold, names_of_cells};
@@ -133,9 +135,8 @@ pub struct Tree<'a> {
     /// The expressions behind the program that a script gives (`source.rs`).
     values: Vec<usize>,
     depth: usize,
-    /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
-    /// program may bind it, in a program with `|>`.
-    bindable: bool,
+    /// It is read as the model does where that is against a rule ([`Self::with_faults`]).
+    has_faults: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -255,10 +256,6 @@ enum Source {
 type Stages = Vec<(usize, Option<usize>)>;
 
 impl<'a> Tree<'a> {
-    pub(crate) fn bindable(&self) -> bool {
-        self.bindable
-    }
-
     /// The text of a leaf.
     pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
         match self.nodes[node].item {
@@ -523,7 +520,6 @@ impl<'a> Tree<'a> {
         for (node, sign) in signs {
             out.nodes[node].sign = Some(out.tops[sign]);
         }
-        out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
     }
 
@@ -559,6 +555,27 @@ impl<'a> Tree<'a> {
     /// into it.
     pub(crate) fn is_a_chain(&self, node: usize) -> bool {
         self.nodes[node].whole
+    }
+
+    /// The program as the model takes it, against the rules. A `defop` in a type is one that is written wrong and no
+    /// hole (FIND-12). Without the chains, each is only the call that it stands for, in the line of the last stage
+    /// (FIND-07).
+    pub(crate) fn with_faults(mut self, without_chains: bool) -> Tree<'a> {
+        self.has_faults = true;
+        for node in self.nodes.iter_mut().filter(|_| without_chains) {
+            (node.chain, node.whole) = (None, false);
+        }
+        self
+    }
+
+    pub(crate) fn has_faults(&self) -> bool {
+        self.has_faults
+    }
+
+    /// The line in which an expression begins: that of a chain is the one of its `(|>` (DEFOP-31, FIND-07).
+    pub(crate) fn first_line(&self, node: usize) -> u32 {
+        let chain = self.nodes[node].chain.filter(|_| self.is_a_chain(node));
+        chain.unwrap_or(self.nodes[node].line)
     }
 
     /// The value that a chain writes into this stage of it. In the text it stands before the stage.
@@ -598,18 +615,20 @@ impl<'a> Tree<'a> {
 
     /// The value, the stages and, of a `for-each`, the place for the value, of a chain
     /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. Every other form a stage may not
-    /// be (DEFOP-32), `forms` names them.
-    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Stages)> {
+    /// be (DEFOP-32). `is_hidden` says of a head whether the program gives its name a meaning, so
+    /// that it is no form.
+    fn chain(&self, node: usize, is_hidden: impl Fn(usize) -> bool) -> Option<(usize, Stages)> {
         let items = self.entries(node, Bracket::Round)?;
         let &[head, value, ref stages @ ..] = items else {
             return None;
         };
-        if self.leaf(head) != Some("|>") || stages.is_empty() {
+        if self.leaf(head) != Some("|>") || stages.is_empty() || is_hidden(head) {
             return None;
         }
         let stages = stages.iter().map(|&stage| {
             let parts = self.entries(stage, Bracket::Round)?;
-            let name = self.leaf(*parts.first()?)?;
+            let head = *parts.first()?;
+            let name = self.leaf(head)?;
             if leaf::kind(name) != Kind::Name {
                 return None;
             }
@@ -617,34 +636,33 @@ impl<'a> Tree<'a> {
                 let at = self.free_binder(*parts.get(1)?)?;
                 return Some((stage, Some(at)));
             }
-            (!forms.contains(&name)).then_some((stage, None))
+            // No program binds the name of a core form (LET-10).
+            let is_a_form =
+                CORE_FORMS.contains(&name) || KERN_FORMS.contains(&name) && !is_hidden(head);
+            (!is_a_form).then_some((stage, None))
         });
         Some((value, stages.collect::<Option<Vec<_>>>()?))
     }
 
+    /// Whether this is a chain where no name in sight hides `|>` or the head of a stage.
+    pub(crate) fn is_written_like_a_chain(&self, node: usize) -> bool {
+        self.chain(node, |_| false).is_some()
+    }
+
     /// The tree with every chain of `|>` written out as the calls it stands for (DEFOP-31), so
     /// that reading order, lines and places are those of the calls. A chain that is not written
-    /// as DEFOP-31 shows stays. Where `|>` or the head of a rewrite may be bound, the tree
-    /// stays as it is (LET-11).
-    pub(crate) fn pipes_written_out(mut self, forms: &[&str], core: &[&str]) -> Tree<'a> {
-        let pipes: Vec<usize> = (0..self.nodes.len())
-            .filter(|&id| self.leaf(id) == Some("|>"))
-            .collect();
-        if pipes.is_empty() {
+    /// as DEFOP-31 shows stays, and so does the call of what the program calls `|>` (LET-11).
+    pub(crate) fn chains_written_out(self) -> Tree<'a> {
+        if !(0..self.nodes.len()).any(|id| self.leaf(id) == Some("|>")) {
             return self;
         }
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
-        self.bindable = (0..self.nodes.len()).any(|id| {
-            let text = self.leaf(id);
-            let rewrite = text.is_some_and(|t| forms.contains(&t) && !core.contains(&t));
-            rewrite
-                && self.nodes[id].parent.is_none_or(|p| {
-                    self.nodes[id].number != 0 || self.entries(p, Bracket::Round).is_none()
-                })
-        });
-        if self.bindable {
-            return self;
-        }
+        let given = self.names_given_to_calls();
+        let meanings = Meanings::of(&self);
+        // DEFOP-08, LET-11.
+        let is_hidden = |head| {
+            let name = self.leaf(head).unwrap_or_default();
+            given.contains(name) || meanings.is_bound(head)
+        };
         let mut out = Tree::default();
         // The stages met so far, each with the value written into it and the line of its chain.
         let mut stages: Vec<(usize, Option<usize>, Source, u32)> = Vec::new();
@@ -664,7 +682,7 @@ impl<'a> Tree<'a> {
             };
             let mut of_a_chain = false;
             if let Source::Old(id) = source
-                && let Some((value, chain)) = self.chain(id, forms)
+                && let Some((value, chain)) = self.chain(id, is_hidden)
             {
                 let mut written = Source::Old(value);
                 for (stage, at) in chain {

@@ -37,13 +37,20 @@ impl Walk<'_, '_> {
 /// What only the whole program shows: the call sites and the hint of ID-06.
 pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
-    if !scoped.roles.iter().any(placed) {
+    let is_placed = scoped.roles.iter().any(placed);
+    let mut nodes = 0..scoped.roles.len();
+    if is_placed
+        || !scoped.handed_on.is_empty()
+        || nodes.any(|node| scoped.is_a_nested_module(tree, node))
+    {
+        without_a_salt(tree, scoped);
+    }
+    if !is_placed {
         return;
     }
     let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
     scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
-    without_a_salt(tree, scoped);
     let of_rasters = |role: &Role| match role {
         Role::Generate { delegate, .. } => Some(*delegate),
         _ => None,
@@ -182,7 +189,7 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     };
     let is_given = |node: usize| {
-        let place = value_place(tree, node);
+        let place = value_place(tree, scoped, node);
         let call = tree.parent(place);
         call.is_some_and(|call| tree.children(call)[0] != place && is_an_operator(call))
     };
@@ -194,18 +201,30 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             given.insert(binding.expression);
         }
     }
-    let mut lines = Vec::new();
+    let (mut lines, mut is_misread) = (Vec::new(), false);
+    // Where the last such function ends.
     let mut end = 0;
+    let is_one = |node: usize| tree.children(node).len() == 1;
     for (node, role) in scoped.roles.iter().enumerate() {
         match role {
-            Role::Fn { .. } if is_given(node) || given.contains(&value_place(tree, node)) => {
+            Role::Fn { .. }
+                if is_given(node) || given.contains(&value_place(tree, scoped, node)) =>
+            {
                 end = end.max(scoped.ends[node]);
             }
-            Role::Make(Maker::NewId) if node < end && tree.children(node).len() == 1 => {
+            Role::Make(Maker::NewId) if node < end && is_one(node) => {
                 lines.push(tree.nodes()[node].line);
+            }
+            // The model finds one also where the checker does not look: a chain hands it to such a form (DEFOP-31), it
+            // stands in a form that is like a hole (FIND-12), or a parameter has this name.
+            Role::Other if node < end && is_one(node) && tree.head(node) == Some("new-id") => {
+                is_misread = true;
             }
             _ => {}
         }
+    }
+    if is_misread {
+        scoped.unstated.get_or_insert(FAULT);
     }
     for line in lines {
         scoped.found("W-HINWEIS-16", line);
