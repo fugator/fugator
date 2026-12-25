@@ -174,6 +174,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     fn shown_by(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
+        if self.is_a_path(node) {
+            return Shown::Text(tree.text(node), Vec::new());
+        }
         if let Some(&binding) = self.used.get(&node) {
             let of = &scoped.bindings[binding];
             return match given.0.get(&binding) {
@@ -226,7 +229,9 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
                 _ => {
                     let names = (node..tree.end(node)).filter(|&k| {
-                        k != node && (self.used.contains_key(&k) || self.is_the_head_of_a_call(k))
+                        k != node
+                            && !self.is_a_path(k)
+                            && (self.used.contains_key(&k) || self.is_the_head_of_a_call(k))
                     });
                     let names: Vec<usize> = names.collect();
                     let names = names.into_iter().map(|k| match self.used.contains_key(&k) {
@@ -237,6 +242,11 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
             },
         }
+    }
+
+    /// Whether a field path stands here: what it leads to, no other text says.
+    fn is_a_path(&self, leaf: usize) -> bool {
+        self.used.contains_key(&leaf) && !self.checker.tree.fields(leaf).is_empty()
     }
 
     /// Whether the name of an operator stands here at the head of a call: what the call gives, the text does not say.
