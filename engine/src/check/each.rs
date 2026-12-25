@@ -331,13 +331,14 @@ impl Checker<'_, '_> {
                 Role::If { .. } if self.tree.head(id) == Some("when") => Some(false),
                 Role::If {
                     then, otherwise, ..
-                } => either([of[*then], of[*otherwise]]),
+                } => either([of[*then], of[*otherwise]])
+                    .or_else(|| self.events_by_type(id, &scoped.roles[id], &of)),
                 Role::Match { branches, .. } => {
                     let values = branches.iter().map(|&branch| match scoped.roles[branch] {
                         Role::Branch { expression, .. } => of[expression],
                         _ => Some(false),
                     });
-                    either(values)
+                    either(values).or_else(|| self.events_by_type(id, &scoped.roles[id], &of))
                 }
                 Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
                     of[*body.last().expect("a body has an expression")]
