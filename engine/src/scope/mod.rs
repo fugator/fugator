@@ -98,7 +98,7 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::{Generic, Noise, Vector};
+use crate::library::{Generic, Noise, Spatial, Vector};
 use crate::medium::Look;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -337,6 +337,8 @@ pub(crate) enum Role {
     },
     /// `(fired? t)`: this one of [`Outside::reads`].
     Fired(usize),
+    /// `(merge a b)` over these (EACH-33).
+    Merge(Vec<usize>),
     /// `(ok? g)`, `(ready? g)` or `(age g)`: this one of [`Sources::devices`](crate::source::Sources), none
     /// where the program has no such device.
     Status { of: Option<usize>, status: Status },
@@ -519,8 +521,13 @@ pub(crate) enum Role {
     /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
     Draw(Drawing),
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
-    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)). None where the call does not fit.
-    Named { op: Option<Op>, args: Vec<usize> },
+    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)).
+    Named {
+        op: Op,
+        /// Whether the name takes them. Where it does not, `op` says only what it would give.
+        fits: bool,
+        args: Vec<usize>,
+    },
     /// `paper-grain` over a picture (MATH-49).
     Grain {
         picture: usize,
@@ -648,6 +655,7 @@ impl Role {
             | Role::Operation { .. }
             | Role::Pool { .. }
             | Role::ForEach { .. }
+            | Role::Merge(_)
             | Role::Draw(_) => true,
             // The model takes what makes an animation for small, against INCR-17 (#762).
             Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
@@ -723,8 +731,10 @@ impl Use {
 pub(crate) struct Unseen {
     /// What it means.
     pub(crate) binding: usize,
-    /// Whether the form defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42).
-    pub(crate) is_in_a_definition: bool,
+    /// Whether the model does not see it there and says that nothing fixes its type, against FIND-04 and FIND-14: in a
+    /// form that defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42), and in one that reads
+    /// a source and is not written as FILE-76 has it.
+    pub(crate) is_missed: bool,
 }
 
 /// A program of which the engine lacks no part, with its names resolved.
@@ -827,7 +837,7 @@ pub(crate) struct Scoped {
     pub(crate) resizes: HashMap<usize, usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option` and `Weekday`.
+    /// The records and enums, in reading order, and behind them `Option`, `Weekday` and the records of the library.
     pub(crate) types: Vec<Defined>,
     /// Which of them `Option` and `Weekday` are.
     pub(crate) option: usize,
@@ -1284,6 +1294,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.drawing_form(node, head, children, context);
             }
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
+            "pose" | "project" => self.pose_call(node, head, children, context),
+            _ if let Some(of) = Spatial::named(head) => {
+                self.library_record(node, of, children, context);
+            }
             "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();
@@ -1300,6 +1314,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "port" => self.port_form(node, children, context),
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
+            "merge" => self.merge_form(node, &children[1..], context),
             "ok?" | "ready?" | "age" => self.status_form(node, head, children),
             "texture" | "audio" | "ended?" | "duration" | "count" | "file"
                 if self.look_form(node, head, children, context).is_some() => {}

@@ -824,6 +824,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args
             }
             Role::Generic { args, .. }
+            | Role::Merge(args)
             | Role::FormatTime { args, .. }
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
@@ -924,7 +925,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Literal => self.literal(id),
             Role::Name(used) => self.name(id, *used),
             Role::Operator(op) => self.operator(id, *op),
-            Role::Named { op, args } => self.named(id, *op, args),
+            Role::Named { op, fits, args } => self.named(id, *op, *fits, args),
             Role::Apply(used) => self.apply(id, *used),
             Role::Body { body, .. } => self.let_or_do(id, body),
             Role::If {
@@ -1052,6 +1053,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Nothing | Role::Act => UNIT,
             Role::Send { value, goal } => self.send(*value, *goal),
             Role::Read(read) => self.read(*read),
+            Role::Merge(args) => self.merge(id, args),
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
             Role::Moment(moment) => self.moment(id, *moment),
@@ -1157,6 +1159,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::OscMessage => self.types.atom(Name::OscMessage),
             Declared::Civil(of) => types::civil(*of),
             Declared::Id => types::ID,
+            Declared::StrokeId => self.types.atom(Name::StrokeId),
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),
             Declared::Variable(of) => self.types.atom(Name::Rigid(*of)),
@@ -1573,11 +1576,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = &self.scoped.under_unknown;
         let unseen = under.iter().map(|of| &of.binding).chain(&self.unseen);
         let mut free: Vec<Type> = unseen.map(|&k| self.own[k].unwrap_or(ANY)).collect();
-        // The model says at what stands in a definition beside the top level that nothing fixes its type (FIND-09,
-        // FIND-14).
+        // Of some the model says that nothing fixes their type.
         for (unseen, &of) in under.iter().zip(&free) {
             let mut open = self.types.open(of).into_iter();
-            if unseen.is_in_a_definition && open.any(|v| self.is_wrong_alone(v)) {
+            if unseen.is_missed && open.any(|v| self.is_wrong_alone(v)) {
                 self.unstated.get_or_insert(FAULT);
             }
         }

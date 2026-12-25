@@ -217,7 +217,7 @@ fn is_over_a_collection(head: &str) -> bool {
     is_of_collections(head)
         || matches!(
             head,
-            "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+            "merge" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
         )
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)
@@ -614,7 +614,7 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
-    /// `for-each`, whose body is none, a `generate`, or one over a text.
+    /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
             Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,

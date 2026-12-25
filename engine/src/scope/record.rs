@@ -13,7 +13,7 @@ use crate::check::LARGE_TYPES;
 use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
-use crate::library;
+use crate::library::{self, Spatial, Vector};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -27,9 +27,9 @@ const HOLDERS: [&str; 10] = [
     "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim", "Pair", "Map",
 ];
 
-/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
-/// which is built in (LIB-44) and of which only the cases are the same for every type in it, or `Weekday`
-/// (TIME-26).
+/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option`,
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it; `Weekday`
+/// (TIME-26); or a record that the library brings (POSE-02, POSE-05, POSE-14).
 #[derive(Debug)]
 pub(crate) struct Defined {
     /// Its definition; none for one of the library.
@@ -42,6 +42,16 @@ pub(crate) struct Defined {
 }
 
 impl Scoped {
+    /// The number of this record of the library.
+    pub(crate) fn spatial(&self, of: Spatial) -> usize {
+        self.weekday + 1 + of as usize
+    }
+
+    /// Whether the type of this number is a record of the library.
+    pub(crate) fn is_spatial(&self, of: usize) -> bool {
+        of > self.weekday
+    }
+
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
     /// every payload does, also where it holds itself (IFACE-01, IFACE-08); a record after
     /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
@@ -114,7 +124,11 @@ impl Defined {
             }
             for held in of.held() {
                 match held.behind_options() {
-                    Declared::Int | Declared::String | Declared::Id | Declared::Untyped => {}
+                    Declared::Int
+                    | Declared::String
+                    | Declared::Id
+                    | Declared::StrokeId
+                    | Declared::Untyped => {}
                     Declared::Named(of) if met.insert(*of) => todo.push(&types[*of]),
                     Declared::Named(_) => {}
                     _ => return false,
@@ -411,18 +425,33 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.type_of_a_payload(part);
             }
         }
+        let of_the_library = |names, parts| Defined {
+            node: None,
+            names,
+            parts,
+            twice: Vec::new(),
+        };
         let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
         let of_a_weekday = vec![Vec::new(); WEEKDAYS.len()];
         for (names, cases) in [
             (library::names_of_an_option(), of_an_option),
             (library::names_of_a_weekday(), of_a_weekday),
         ] {
-            self.out.types.push(Defined {
-                node: None,
-                names: Rc::new(names),
-                parts: Parts::Enum(cases),
-                twice: Vec::new(),
-            });
+            let of = of_the_library(Rc::new(names), Parts::Enum(cases));
+            self.out.types.push(of);
+        }
+        for of in Spatial::ALL {
+            let fields = match of {
+                Spatial::Quat => vec![Declared::Float; 4],
+                Spatial::Pose => vec![
+                    Declared::Vector(Vector::VEC3),
+                    Declared::Named(self.out.spatial(Spatial::Quat)),
+                    Declared::Float,
+                ],
+                Spatial::Hit => vec![Declared::Vector(Vector::VEC2), Declared::Float],
+            };
+            let of = of_the_library(of.names(), Parts::Record(fields));
+            self.out.types.push(of);
         }
         self.depth_of_types();
     }
@@ -623,6 +652,18 @@ impl<'t, 'a> Walk<'t, 'a> {
         if depth.iter().any(|&depth| depth > DEEPEST) {
             self.unstated(LARGE_TYPES);
         }
+    }
+
+    /// A call whose head is the name of a record of the library, built as one of the program's own (POSE-25).
+    pub(super) fn library_record(
+        &mut self,
+        node: usize,
+        of: Spatial,
+        children: &[usize],
+        context: Context,
+    ) {
+        let of = self.out.spatial(of);
+        self.build(node, Builder { of, case: None }, &children[1..], context);
     }
 
     /// A call whose head is the name of a record or a case: it builds a value (REC-01, ENUM-05).

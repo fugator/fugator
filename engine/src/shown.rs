@@ -95,7 +95,7 @@ fn shown(value: &Value, way: Way) -> String {
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.
-        Value::Events(values) => format!("[{}]", all(values, "|", way)),
+        Value::Events(events) => format!("[{}]", all(&events.values, "|", way)),
     }
 }
 

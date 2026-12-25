@@ -96,7 +96,8 @@ impl Scoped {
                 | Declared::Vector(_)
                 | Declared::Untyped => {}
                 Declared::Id if by != Holder::Raster => {}
-                Declared::Unit | Declared::Duration | Declared::ShowTime if by == Holder::Pool => {}
+                Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
+                    if by == Holder::Pool => {}
                 Declared::Option(_) if is_inside && !into_nested => {}
                 Declared::Option(of) if by == Holder::Pool => todo.push((of, true)),
                 Declared::Named(of) => {

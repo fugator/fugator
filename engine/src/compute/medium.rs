@@ -206,7 +206,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }) if active.get(lane) == Some(&true) => Some(sums[lane]),
                 _ => None,
             };
-            let time = |lane: usize| match events[lane].is_empty() {
+            let time = |lane: usize| match events[lane].values.is_empty() {
                 false => Some(0),
                 true => Some(before(lane)? + lengths[lane]),
             };

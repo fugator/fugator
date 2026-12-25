@@ -1008,7 +1008,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Call { args, .. } => handed_on(args),
             Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
-            Role::Vector { parts, .. } => here(parts),
+            Role::Vector { parts, .. } | Role::Merge(parts) => here(parts),
             Role::Record { values, .. } => handed_on(&values_of(values)),
             Role::With { record, values, .. } => {
                 [here(&[*record]), handed_on(&values_of(values))].concat()
@@ -1181,10 +1181,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
             Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.operator_at(at, op, args)?
-            }
+            Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => self.read(body, *used, walk.tree.fields(node))?,
             Role::Body { bound, body: last } => {
@@ -1370,6 +1367,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Look { .. } => self.looked_at(at)?,
             Role::Fired(read) => self.fired(at, *read)?,
+            Role::Merge(args) => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                self.merge(&args)?
+            }
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {

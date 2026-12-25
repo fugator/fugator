@@ -21,6 +21,7 @@ use crate::library::Vector;
 use edge::Edge;
 use tube::Tube;
 
+pub(crate) use angle::double_tangent;
 pub(crate) use curve::{
     Cuts, Point, grown, length, measured, mixed, normal, pieces, share, weights,
 };

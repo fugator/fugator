@@ -15,7 +15,6 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
-use crate::Value;
 use crate::carried;
 use crate::civil::Setting;
 use crate::column::{Column, Data};
@@ -31,6 +30,7 @@ use crate::scope::{Declared, Scoped, Spelled, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
 use crate::time;
+use crate::{Events, Value};
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -307,6 +307,16 @@ impl Outside {
         }
     }
 
+    /// Where its messages stand among those of the others: by the name (ISLAND-25).
+    fn place_of(&self, owner: Owner) -> usize {
+        let islands = (0..self.islands.len()).map(Owner::Island);
+        let devices = (0..self.sources.devices.len()).map(Owner::Device);
+        let all = [Owner::Main, Owner::Show].into_iter();
+        let all = all.chain(islands).chain(devices);
+        let name = self.name_of(owner);
+        all.filter(|&of| self.name_of(of) < name).count()
+    }
+
     /// The output of this name of this island itself.
     pub(crate) fn own(&self, island: usize, name: &str) -> Option<usize> {
         let mut outputs = self.outputs.iter();
@@ -388,9 +398,36 @@ impl Load {
     }
 }
 
+/// Where a message stands in the order in which a tick reads the messages of all islands (ISLAND-08).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct Position {
+    /// Where the island that sent it stands among all by their names (ISLAND-25).
+    sender: usize,
+    sent: i128,
+    /// The number of the message among all that were sent.
+    number: u64,
+}
+
+impl Events {
+    /// The events of all of these in the order of their messages, at one position that of the earlier one first
+    /// (EACH-33).
+    pub(crate) fn merged(all: &[&Events]) -> Events {
+        let mut events: Vec<(Position, &Value)> = all
+            .iter()
+            .flat_map(|of| of.at.iter().copied().zip(&of.values))
+            .collect();
+        events.sort_by_key(|&(at, _)| at);
+        Events {
+            values: events.iter().map(|&(_, value)| value.clone()).collect(),
+            at: events.iter().map(|&(at, _)| at).collect(),
+        }
+    }
+}
+
 /// A message on its way.
 #[derive(Clone, Debug)]
 struct Letter {
+    number: u64,
     sent: i128,
     leaves: i128,
     value: Value,
@@ -427,6 +464,8 @@ struct Opened {
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// How many were sent.
+    sent: u64,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
@@ -465,6 +504,7 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            sent: 0,
             opened: opened.collect(),
             store: Store::default(),
             pictures: RefCell::default(),
@@ -488,7 +528,9 @@ impl Post {
     ) -> Result<(), &'static str> {
         let size = carried::size(value);
         self.held.take(size)?;
+        self.sent += 1;
         self.letters[output].push_back(Letter {
+            number: self.sent,
             sent,
             leaves,
             value: value.clone(),
@@ -953,10 +995,19 @@ impl Turn<'_> {
         };
         let before = self.k.checked_sub(1).map_or(0, |k| arrived(k, offset));
         let here = letters.range(before..arrived(self.k, offset));
-        let here: Vec<Value> = here.map(|letter| letter.value.clone()).collect();
-        if !here.is_empty() && self.elements[output].is_none() {
+        if here.len() > 0 && self.elements[output].is_none() {
             return Err(TYPE_AT_A_PORT);
         }
+        let sender = scoped.outside.place_of(of.owner);
+        let position = |letter: &Letter| Position {
+            sender,
+            sent: letter.sent,
+            number: letter.number,
+        };
+        let here = Events {
+            values: here.clone().map(|letter| letter.value.clone()).collect(),
+            at: here.map(position).collect(),
+        };
         let events = Data::Events(vec![here; active.len()]);
         Ok(Some(Column::new(events, active.to_vec())))
     }
@@ -971,6 +1022,7 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        let is_a_control = scoped.outside.sources.control(output).is_some();
         let lanes: Vec<usize> = (0..start.active.len())
             .filter(|&lane| start.active[lane])
             .collect();
@@ -983,12 +1035,14 @@ impl Turn<'_> {
             !holds_none
                 && lanes.iter().all(|&lane| {
                     let value = start.value(lane);
-                    element.is_type_of(&value, &scoped.types)
-                        && match of.owner {
-                            Owner::Main => element.is_plain(),
-                            Owner::Island(_) => carried::is_carried(&value),
-                            Owner::Show | Owner::Device(_) => true,
+                    match of.owner {
+                        Owner::Main => {
+                            element.is_plain() && element.is_type_of(&value, &scoped.types)
                         }
+                        Owner::Show if is_a_control => element.is_type_of(&value, &scoped.types),
+                        // Also at an input without a `:from`, which reads from `show`.
+                        _ => element.is_carried(&value, &scoped.types),
+                    }
                 })
         };
         match &self.elements[output] {
@@ -1073,6 +1127,7 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        sent: 0,
         opened: Vec::new(),
         store: Store::default(),
         pictures: RefCell::default(),

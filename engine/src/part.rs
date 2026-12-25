@@ -9,15 +9,15 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
-//! and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and `osc`, the
-//! pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`, Controls,
+//! triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and
+//! `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
 //! lists from `first` to `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to
-//! `group-by`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
-//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators
-//! and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of drawing
-//! `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `group-by`, the operators with state, the functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and
+//! of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the
+//! aggregates over one, and the operators and `defop`s that get one, vectors, own signs, the functions over text,
+//! `format` among them, and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -33,8 +33,8 @@ pub(crate) const FAILURE: &str = "failure";
 pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// What the library brings and the engine lacks: a function of it, or what an operator does at
-/// values that are no numbers.
+/// What a name of the library is where no rule says it, though the engine has the name: one that stands where a
+/// value does, a declaration of it, or what an operator does at values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
 /// A name that nothing binds and that is no name of a part.
 pub(crate) const UNKNOWN: &str = "unknown name";
@@ -54,7 +54,8 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     })
 }
 
-/// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
+/// The part that a call with this head needs and the engine lacks; [`LIBRARY`] for a name of the library, which the
+/// engine has, and [`UNKNOWN`] for one that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "raise" | "try" | "catch" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!"

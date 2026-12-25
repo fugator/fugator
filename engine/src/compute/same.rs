@@ -17,7 +17,7 @@ use crate::op::Op;
 use crate::time::Moment;
 
 /// What the CPU computes over such values.
-type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
+type Computes<'c, B> = dyn FnMut(&mut B, &[&Data]) -> Result<Data, &'static str> + 'c;
 
 /// The same where that is no plain value, with the arguments that these came from.
 type Finds<'c, B> = dyn FnMut(&mut B, &[Held], &[&Data]) -> Result<Held, &'static str> + 'c;
@@ -68,13 +68,17 @@ impl Builder<'_, '_, '_, '_> {
             return self.with(held, steps);
         }
         let known = args.iter().map(|arg| match &arg.what {
-            What::Same(data) => Some(Data::clone(data)),
-            What::Value => self.known(arg.step?),
+            What::Same(data) => Some(Rc::clone(data)),
+            What::Value => self.known(arg.step?).map(Rc::new),
             _ => None,
         });
-        let known: Option<Vec<Data>> = known.collect();
+        let known: Option<Vec<Rc<Data>>> = known.collect();
         let known = known.ok_or(NO_KERNEL)?;
-        let held = of(self, args, &known.iter().collect::<Vec<_>>())?;
+        let held = of(
+            self,
+            args,
+            &known.iter().map(|data| &**data).collect::<Vec<_>>(),
+        )?;
         self.with(held, args.iter().filter_map(|arg| arg.step))
     }
 

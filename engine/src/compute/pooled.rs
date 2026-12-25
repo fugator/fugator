@@ -875,7 +875,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
     fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
         // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
         // exactly.
-        let mut covers = |_: &Self, times: &[&Data]| match times {
+        let mut covers = |_: &mut Self, times: &[&Data]| match times {
             [Data::Duration(length), Data::Float(time)] => {
                 let share = match time[0] > 0.0 {
                     true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
