@@ -118,7 +118,8 @@ def unify(a, b, trail, holes=True):
 def joined(a, b, trail, holes, by=None):
     by = next(filter(None, (fixed_by(x) for x in (a, b) if known_of(resolved(x)))), by)
     a, b = resolved(a), resolved(b)
-    if a is b or not holes and ANY in (a, b):
+    says = [x.texel and resolved(x.texel) for x in (a, b)] if isinstance(a, Var) and isinstance(b, Var) else [a, b]      # of one value or a raster, its texels
+    if a is b or not holes and ANY in says:
         return True
     for x, y in ((a, b), (b, a)):
         if shape(x) == 'GpuValue' and y != ANY and shape(y) not in ('GpuValue', None):
@@ -1090,7 +1091,7 @@ def still_open(path, typ, t):
     """E-TYP-01 for what nothing has fixed in the type at this place, unless it lies in a fn that nobody uses (N1)."""
     if not any(lies_in(path, place) for place in t.exempt):
         for v in open_vars(typ):
-            if not only_waits(v, t):
+            if not only_waits(v, t) and v.texel is None:     # what may be a raster is asked by its texels
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
 
 

@@ -40,6 +40,20 @@ Welches `f` gemeint ist, zeigt erst die Reparatur:
 (+ (f 1) true)
 ```
 
+Hier ist `k` für `not` ein `Bool` und für `*` eine Zahl. Was `iterate` dann gibt und ob es ein Raster ist, hängt daran, und dass es offen bleibt, ist kein `E-TYP-01`:
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [k] (pair (not k) (iterate k 3 (fn [x i] (* x 0.5)))))] (f 1))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [k] (pair (not k) (iterate-all k 3 (fn [x i] (* x 0.5)))))] (f true))
+```
+
+```fuga finding=E-TYP-09@1
+(let [f (fn [k] (pair (and k true) (iterate k 3 (fn [x i] (+ x x)))))] (f true))
+```
+
 Was nicht davon abhängt, bekommt seinen Befund:
 
 ```fuga finding=E-TYP-07@1,E-TYP-09@2
