@@ -7,6 +7,7 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 
 use super::definitions::Meaning;
 use super::interface::Variable;
@@ -33,6 +34,10 @@ pub(crate) enum Declared {
     List(Rc<Declared>),
     /// `(Option A)`: the type of what is in a `Some` (LIB-44).
     Option(Rc<Declared>),
+    /// `(Pair A B)`: the types of its parts (DATA-01).
+    Pair(Rc<[Declared; 2]>),
+    /// `(Map K V)`: the types of its keys and of its values (DATA-08).
+    Map(Rc<[Declared; 2]>),
     Unit,
     ShowTime,
     Duration,
@@ -94,26 +99,42 @@ impl Declared {
             Declared::Function(parts) => {
                 parts.0.iter().any(Declared::holds_untyped) || parts.1.holds_untyped()
             }
+            _ => self.args().iter().any(Declared::holds_untyped),
+        }
+    }
+
+    /// The types behind the head of one that is written with others, but for a function.
+    pub(crate) fn args(&self) -> &[Declared] {
+        match self {
             Declared::List(of)
             | Declared::Option(of)
             | Declared::Events(of)
             | Declared::Raster(_, of)
-            | Declared::Geometry(_, of) => of.holds_untyped(),
-            _ => false,
+            | Declared::Geometry(_, of) => slice::from_ref(of),
+            Declared::Pair(of) | Declared::Map(of) => &of[..],
+            _ => &[],
+        }
+    }
+
+    /// The type with what this gives for each of them.
+    pub(crate) fn with_args(&self, new: impl Fn(&Declared) -> Declared) -> Declared {
+        let one = |of: &Declared| Rc::new(new(of));
+        let two = |of: &[Declared; 2]| Rc::new(of.each_ref().map(&new));
+        match self {
+            Declared::List(of) => Declared::List(one(of)),
+            Declared::Option(of) => Declared::Option(one(of)),
+            Declared::Events(of) => Declared::Events(one(of)),
+            Declared::Raster(raster, of) => Declared::Raster(*raster, one(of)),
+            Declared::Geometry(kind, of) => Declared::Geometry(*kind, one(of)),
+            Declared::Pair(of) => Declared::Pair(two(of)),
+            Declared::Map(of) => Declared::Map(two(of)),
+            other => other.clone(),
         }
     }
 
     /// Whether a function lies anywhere in it.
     pub(crate) fn holds_a_function(&self) -> bool {
-        match self {
-            Declared::Function(_) => true,
-            Declared::List(of)
-            | Declared::Option(of)
-            | Declared::Events(of)
-            | Declared::Raster(_, of)
-            | Declared::Geometry(_, of) => of.holds_a_function(),
-            _ => false,
-        }
+        matches!(self, Declared::Function(_)) || self.args().iter().any(Declared::holds_a_function)
     }
 }
 
@@ -124,7 +145,7 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
+        ("Anim", _) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
@@ -148,6 +169,8 @@ pub(super) struct Reading<'a> {
     texels: Vec<(Declared, usize)>,
     /// The same of the vertices of each curve and each mesh.
     vertices: Vec<(Declared, usize)>,
+    /// The same of the keys of each map.
+    keys: Vec<(Declared, usize)>,
     /// The type of a curve or a mesh without that of its vertices.
     bare: Vec<usize>,
 }
@@ -300,14 +323,6 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
-    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
-    pub(crate) fn takes_apart(&self, node: usize) -> bool {
-        let parts = self.square(node);
-        parts.is_some_and(|parts| {
-            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
-        })
-    }
-
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -479,7 +494,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // In the order of the text, in which a named one can stand before one that is not.
         params.sort_unstable();
         let frame = self.frames.len();
-        let names = self.parameters(node, &params, frame);
+        let names = self.parameters(node, &params, node, frame);
         self.frames.push(Frame { ready: 0, names });
         self.steps.push(Step::Exit(frame));
         self.steps.push(Step::Leave(node));
@@ -593,6 +608,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         self.out.texels.extend(reading.texels.iter().cloned());
         self.out.vertices.extend(reading.vertices.iter().cloned());
+        self.out.keys.extend(reading.keys.iter().cloned());
         let is_typed = |node: &&usize| !self.untyped.iter().any(|of| of.contains(node));
         let [bare, wrong] = [&reading.bare, &reading.wrong].map(|of| {
             let typed: Vec<usize> = of.iter().filter(is_typed).copied().collect();
@@ -669,6 +685,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some((head @ ("Pair" | "Map"), &[first, second]))
+                if !self.definitions.types.contains_key(head) =>
+            {
+                let parts = [first, second].map(|of| self.declared(of, depth + 1, reading));
+                if head == "Pair" {
+                    return Declared::Pair(Rc::new(parts));
+                }
+                reading.keys.push((parts[0].clone(), node));
+                Declared::Map(Rc::new(parts))
             }
             Some((head, &[of]))
                 if let Some(raster) = Dimensions::of(head)

@@ -21,9 +21,9 @@ use crate::read::Tree;
 /// deep.
 const DEEPEST: usize = 64;
 
-/// The heads of the types that hold a value of one other type, but for a list (TYPE-11).
-const HOLDERS: [&str; 8] = [
-    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
+/// The heads of the types that hold values of other types, but for a list (TYPE-11).
+const HOLDERS: [&str; 10] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim", "Pair", "Map",
 ];
 
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
@@ -56,8 +56,8 @@ impl Scoped {
                 }
                 continue;
             }
-            for held in defined.held() {
-                match held.innermost() {
+            for held in defined.held().flat_map(Declared::innermost) {
+                match held {
                     Declared::Named(held) => holders[*held].push(of),
                     other if !self.has(Common::Eq, other) => todo.push(of),
                     _ => {}
@@ -535,11 +535,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let types = self.out.types.iter();
         let holds: Vec<Vec<usize>> = types
             .map(|of| {
-                let held = of.held().filter_map(|held| match held.behind_options() {
-                    Declared::Named(k) => Some(*k),
-                    _ => None,
-                });
-                held.collect()
+                let (mut held, mut todo) = (Vec::new(), Vec::from_iter(of.held()));
+                while let Some(of) = todo.pop() {
+                    match of {
+                        Declared::Named(k) => held.push(*k),
+                        Declared::Option(_) | Declared::Pair(_) => todo.extend(of.args()),
+                        _ => {}
+                    }
+                }
+                held
             })
             .collect();
         // Each type once all it holds are known, the way down kept apart.

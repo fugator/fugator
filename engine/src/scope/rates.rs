@@ -186,16 +186,15 @@ impl<'x, 'a> Program<'x, 'a> {
         asks
     }
 
-    /// What may not be small: a list, but not one that stands directly in another (INCR-06), a form that goes over
-    /// a collection (INCR-17) and a call of a `defop` (INCR-18).
+    /// What may not be small: a list or a map, but not one that stands directly in another (INCR-06), a form that
+    /// goes over a collection (INCR-17) and a call of a `defop` (INCR-18).
     fn is_costly(&self, node: usize) -> bool {
         let (tree, out) = (self.small.tree, self.small.out);
-        let is_a_vector = |node: usize| tree.square(node).is_some();
+        let is_written_out = |node: usize| {
+            matches!(out.roles[node], Role::List(_) | Role::Map(_)) && tree.call_of(node).is_none()
+        };
         match &out.roles[node] {
-            Role::List(_) if is_a_vector(node) => {
-                let up = tree.parent(node);
-                !up.is_some_and(|up| matches!(out.roles[up], Role::List(_)) && is_a_vector(up))
-            }
+            _ if is_written_out(node) => !tree.parent(node).is_some_and(is_written_out),
             Role::Call { defop, .. } => out.defops[*defop].method.is_none(),
             _ => self.small.is_a_loop(node) || self.is_misread_as_a_loop(node),
         }
@@ -506,7 +505,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 Some("fold") => &[&[0, 1, 2], &[1]],
                 Some(
                     "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
-                    | "removed",
+                    | "removed" | "group-by",
                 ) => &[&[0]],
                 _ => &[],
             };

@@ -10,7 +10,7 @@ use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
-use crate::read::{Item, Tree, is_of_a_hold};
+use crate::read::{Item, Tree, apart, is_of_a_hold};
 
 /// The text of a call site, or why nobody knows it.
 pub(crate) type CallSite = Result<String, &'static str>;
@@ -144,17 +144,21 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     let text = |(id, way, number): (usize, usize, usize)| {
         let mut names = Vec::new();
         let mut next = Some(way);
-        let mut is_in_a_hold = false;
+        let mut unnamed = None;
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            is_in_a_hold |= is_of_a_hold(name);
+            if is_of_a_hold(name) {
+                unnamed = Some(IN_A_HOLD);
+            } else if apart::is_a_pair(name) {
+                unnamed = unnamed.or(Some(apart::UNNAMED));
+            }
             names.push(name.as_ref());
             next = *last;
         }
         names.reverse();
-        let site = match is_in_a_hold {
-            true => Err(IN_A_HOLD),
-            false => Ok(format!("{}#{number}", names.join("/"))),
+        let site = match unnamed {
+            Some(reason) => Err(reason),
+            None => Ok(format!("{}#{number}", names.join("/"))),
         };
         (id, site)
     };

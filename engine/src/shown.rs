@@ -83,6 +83,15 @@ fn shown(value: &Value, way: Way) -> String {
             let items: Vec<String> = items.iter().map(shown_value).collect();
             format!("[{}]", items.join("|"))
         }
+        Value::Pair(parts) => {
+            let parts = parts.each_ref().map(shown_value);
+            format!("(pair {})", parts.join(" "))
+        }
+        Value::Map(entries) => {
+            let entries = entries.iter();
+            let entries = entries.map(|(k, v)| format!("{} {}", shown_value(k), shown_value(v)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(" "))
+        }
         Value::Pool { places, on_the_gpu } => {
             let empty = || "_".to_string();
             let places = places.iter();

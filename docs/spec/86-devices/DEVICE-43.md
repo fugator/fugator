@@ -34,7 +34,7 @@ Auch wenn beides vor dem ersten Tick geschieht:
 ;; @ 0 knopf :gone
 ```
 
-Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]).
+Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]). Ob der Satz auch gilt, wo ein `OscIn` oder `Serial` einen eigenen Ausgang `held`, `level` oder `audio` nennt, ist offen ([[NR-218]]).
 
 ## Modell
 
@@ -43,6 +43,8 @@ def back_to_start(islands, device):
     """(output, value) for held, level and audio: what holds before the first message."""
     out = []
     for port in ('held', 'level', 'audio'):
+        if named_by_program(islands, device, port):
+            open_question('NR-218', f'ob {device} an {port} liefert, was vor der ersten Nachricht galt')
         entry = islands.heads.outside.get((device, port))
         if entry is not None:
             out.append((port, evaluate(entry.get(':init'), defined_env(islands.trees), Run({}, {}))))

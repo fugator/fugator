@@ -50,6 +50,76 @@ L S L S  (fold 0 [1 2] plus)
 L S S S  [1 2]
 ```
 
+Dasselbe gilt, wo ein Name im `let` den Operator nennt, und bei einer Methode, wenn ein Swap die Instanz ändert, die ihr Typ dort nimmt ([[IFACE-11]]):
+
+```fuga clean value=3,3,6,6
+(defop plus [(a Int) (x Int)] -> Int (+ a x))
+(let [f plus] (fold 0 [1 2] f))
+;; === swap 2
+(defop plus [(a Int) (x Int)] -> Int (+ a (* x 2)))
+(let [f plus] (fold 0 [1 2] f))
+```
+
+```pycon
+>>> report('''(defop plus [(a Int) (x Int)] -> Int (+ a x))
+... (let [f plus] (fold 0 [1 2] f))
+... ;; === swap 2
+... (defop plus [(a Int) (x Int)] -> Int (+ a (* x 2)))
+... (let [f plus] (fold 0 [1 2] f))''')
+L S L S  (fold 0 [1 2] f)
+L S S S  [1 2]
+```
+
+```fuga clean value=3,3,6,6
+(definterface Mischen [t] (mischen [(a t) (b t)] -> t))
+(instance Mischen Int (mischen [a b] (+ a b)))
+(let [f mischen] (fold 0 [1 2] f))
+;; === swap 2
+(definterface Mischen [t] (mischen [(a t) (b t)] -> t))
+(instance Mischen Int (mischen [a b] (+ a (* b 2))))
+(let [f mischen] (fold 0 [1 2] f))
+```
+
+```pycon
+>>> report('''(definterface Mischen [t] (mischen [(a t) (b t)] -> t))
+... (instance Mischen Int (mischen [a b] (+ a b)))
+... (let [f mischen] (fold 0 [1 2] f))
+... ;; === swap 2
+... (definterface Mischen [t] (mischen [(a t) (b t)] -> t))
+... (instance Mischen Int (mischen [a b] (+ a (* b 2))))
+... (let [f mischen] (fold 0 [1 2] f))''')
+L S L S  (fold 0 [1 2] f)
+L S S S  [1 2]
+```
+
+Es zählt, welchen Code jeder Aufruf nimmt. Hier tauschen zwei Instanzen ihre Körper, und der `fold` läuft:
+
+```fuga clean value=12,12,21,21
+(definterface Stufe [t] (stufe [(x t)] -> Int))
+(instance Stufe Int (stufe [x] 1))
+(instance Stufe Bool (stufe [x] 2))
+(fold 0 [1] (fn [a x] (+ (* 10 (stufe x)) (stufe true))))
+;; === swap 2
+(definterface Stufe [t] (stufe [(x t)] -> Int))
+(instance Stufe Int (stufe [x] 2))
+(instance Stufe Bool (stufe [x] 1))
+(fold 0 [1] (fn [a x] (+ (* 10 (stufe x)) (stufe true))))
+```
+
+```pycon
+>>> report('''(definterface Stufe [t] (stufe [(x t)] -> Int))
+... (instance Stufe Int (stufe [x] 1))
+... (instance Stufe Bool (stufe [x] 2))
+... (fold 0 [1] (fn [a x] (+ (* 10 (stufe x)) (stufe true))))
+... ;; === swap 2
+... (definterface Stufe [t] (stufe [(x t)] -> Int))
+... (instance Stufe Int (stufe [x] 2))
+... (instance Stufe Bool (stufe [x] 1))
+... (fold 0 [1] (fn [a x] (+ (* 10 (stufe x)) (stufe true))))''')
+L S L S  (fold 0 [1] (fn [a x] (+ (* 10 (stufe x)) (stufe true))))
+L S S S  [1]
+```
+
 Eine Deklaration, die ein Aufruf nennt, gehört zum Code dessen, der den Aufruf rechnet: `(stored a)` nennt die Deklaration `a` und liest ihr `:else`, solange nichts gespeichert ist ([[STORE-03]]). Der Swap ändert sie für Tick 3, und der `for-each` läuft. Was `:else` rechnet, gehört nicht zu `main` ([[TICK-05]]) und steht nicht im Bericht:
 
 ```fuga clean value=[2|4],[2|4],[3|6],[3|6]

@@ -43,8 +43,8 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         for &(name, collection) in pairs {
-            let of = self.typ(collection);
-            let element = self.element_type(of, collection, self.line(name));
+            let element = self.of_a_binder(name, Left::Waits);
+            self.element_into(self.typ(collection), collection, element);
             self.bind(name, element);
         }
         if let Some(index) = *index {

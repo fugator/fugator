@@ -16,7 +16,9 @@ impl Declared {
         let mut todo = vec![self];
         while let Some(of) = todo.pop() {
             match of {
-                Declared::List(of) | Declared::Option(of) => todo.push(of),
+                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
+                    todo.extend(of.args())
+                }
                 Declared::Named(k) => {
                     if !seen.insert(*k) {
                         continue;
@@ -71,6 +73,13 @@ impl Declared {
                     _ => false,
                 }
             }
+            (Declared::Pair(of), Value::Pair(parts)) => {
+                let mut each = of.iter().zip(&parts[..]);
+                each.all(|(of, value)| of.is_type_of(value, types))
+            }
+            (Declared::Map(of), Value::Map(entries)) => entries
+                .iter()
+                .all(|(key, value)| of[0].is_type_of(key, types) && of[1].is_type_of(value, types)),
             (Declared::Named(k), Value::Record { name, fields }) => {
                 let Defined { names, parts, .. } = &types[*k];
                 let Parts::Record(of) = parts else {
@@ -105,11 +114,15 @@ pub(crate) fn is_carried(value: &Value) -> bool {
             payload: values, ..
         } => values.iter().all(is_carried),
         Value::Record { fields, .. } => fields.iter().all(|(_, value)| is_carried(value)),
+        Value::Pair(parts) => parts.iter().all(is_carried),
+        Value::Map(entries) => entries
+            .iter()
+            .all(|(key, value)| is_carried(key) && is_carried(value)),
         _ => true,
     }
 }
 
-/// How much a value holds: each number, each list and each record counts, and each character of a text.
+/// How much a value holds: each number, list, record, pair and map counts, and each character of a text.
 pub(crate) fn size(value: &Value) -> usize {
     match value {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
@@ -119,6 +132,10 @@ pub(crate) fn size(value: &Value) -> usize {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
+        Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
+        Value::Map(entries) => {
+            1 + (entries.iter().map(|(key, value)| size(key) + size(value))).sum::<usize>()
+        }
         _ => 1,
     }
 }

@@ -572,7 +572,7 @@ impl<'x, 'a> Small<'x, 'a> {
         found
     }
 
-    /// Whether a node is a list, or goes over a collection, the texels of a raster or a text (INCR-17).
+    /// Whether a node is a list or a map, or goes over a collection, the texels of a raster or a text (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
@@ -668,7 +668,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 ..
             } if args.len() > 2 && is_a_number(args[1]) && is_in_a_body() => args[2],
             // One in square brackets is not small wherever it stands (INCR-17).
-            Role::List(_) if is_a_vector => return Ok(None),
+            Role::List(_) | Role::Map(_) if is_a_vector => return Ok(None),
             _ if is_in_a_body() => return Err(GPU_WORK),
             _ => return Ok(None),
         };

@@ -1,0 +1,36 @@
+; Der Taster besucher setzt einen Fleck, der wächst und verblasst. Kommt lange niemand, spukt es.
+(defrecord Fleck (nr Int) (x Float) (y Float) (alter Float) (staerke Float))
+(Control dauer :default 4.0 :range [1.0 10.0])
+(Trigger besucher)
+
+(let [d      (control dauer)
+      dt     (seconds tick-dt)
+      besuch (fired? besucher)
+      ruhe   (if besuch 0.0 (+ (prev ruhe 2.0) dt))
+      leer   (>= ruhe 3.0)
+      takt   (if (not leer) 2.0
+               (if (>= (prev takt 2.0) 1.0) 0.0 (+ (prev takt 2.0) dt)))
+      geist  (and leer (= takt 0.0))
+      neu    (or besuch geist)
+      nr     (+ (prev nr 0) (if neu 1 0))
+      alte   (for-each [f (prev flecken (list Fleck))]
+               (with f :alter (+ f.alter dt)))
+      dazu   (if neu
+               [(Fleck :nr nr
+                       :x (mix 0.08 0.92 (hash-float nr 1))
+                       :y (mix 0.1 0.9 (hash-float nr 2))
+                       :alter 0.0
+                       :staerke (if besuch 1.0 0.3))]
+               (list Fleck))
+      flecken (filter (append alte dazu)
+                (fn [f] (and (< f.alter d) (> f.nr (- nr 30)))))]
+  (generate (rel 1.0)
+    (fn [p]
+      (max-of (for-each [f (bounded flecken 30)]
+                (let [a  (/ f.alter d)
+                      r  (+ 0.02 (* 0.15 a))
+                      dx (* 1.7778 (- p.uv.x f.x))
+                      dy (- p.uv.y f.y)
+                      q  (clamp (- 1.0 (/ (sqrt (+ (* dx dx) (* dy dy))) r)) 0.0 1.0)]
+                  (* f.staerke (- 1.0 a) (min 1.0 (* 2.0 q)))))
+              :else 0.0))))

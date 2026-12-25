@@ -57,8 +57,12 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
             ..
         } => matches!(of, Operation::Append | Operation::IterateAll),
         _ if let Some(of) = role.stateful() => of.is_over_a_collection(),
-        Role::Miscalled { gives, .. } => matches!(gives, Given::Pool { .. } | Given::Picture),
+        Role::Miscalled { gives, .. } => match gives {
+            Given::Generic(of) => of.is_made_anew(),
+            _ => matches!(gives, Given::Pool { .. } | Given::Picture),
+        },
         Role::Text(of) => of.gives_a_list(),
+        Role::Generic { of, .. } => of.is_made_anew(),
         Role::List(_) | Role::Empty(_) | Role::Pool { .. } | Role::Grain { .. } => true,
         _ => false,
     }

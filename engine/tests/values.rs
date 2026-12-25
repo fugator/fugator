@@ -168,6 +168,8 @@ fn a_value_is_of_the_kind_of_its_operator() {
                     Value::Curve(_) => "Curve",
                     Value::Mesh(_) => "Mesh",
                     Value::List(_) | Value::Pool { .. } => "a collection",
+                    Value::Pair(_) => "Pair",
+                    Value::Map(_) => "Map",
                     Value::Record { .. } => "Record",
                     Value::Vector(_) => "a vector",
                     Value::Case { .. } => "Case",

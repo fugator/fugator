@@ -34,7 +34,7 @@ use super::port::{Reader, shows_events};
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Raster};
+use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
@@ -1285,9 +1285,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
                 let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    (Generic::Pair, _) => self.record(Names::of_a_pair(), args)?,
                     _ => match of.case() {
                         Some(case) => self.case_of(walk.scoped.option, case, args)?,
-                        // The functions over lists.
+                        // The functions over lists and maps.
                         None => return Err(NO_KERNEL),
                     },
                 };
@@ -1747,12 +1748,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn stands_for(&self, mut body: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
-            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
-            Declared::Option(of) => return Declared::Option(Rc::new(self.stands_for(body, of))),
-            Declared::Raster(raster, of) => {
-                return Declared::Raster(*raster, Rc::new(self.stands_for(body, of)));
-            }
-            _ => return of.clone(),
+            _ => return of.with_args(|part| self.stands_for(body, part)),
         };
         loop {
             if let Some(of) = self.bodies[body].types.get(*variable) {

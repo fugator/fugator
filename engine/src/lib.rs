@@ -50,6 +50,7 @@ pub mod mcp;
 mod meaning;
 mod message;
 mod module;
+pub mod movable;
 mod network;
 mod nodes;
 mod noise;
@@ -79,6 +80,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -88,7 +90,7 @@ use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use port::Post;
-use read::{Item, Tree};
+use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
 
@@ -236,6 +238,10 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
+    /// The two parts of a pair (DATA-02).
+    Pair(Box<[Value; 2]>),
+    /// The entries of a map in their order, each a key with its value (DATA-14).
+    Map(Vec<(Value, Value)>),
     /// A pool.
     Pool {
         /// Its places, each with its value or empty (COLL-14).
@@ -556,6 +562,13 @@ fn of_versions(
             Err(finding) => findings.push(finding),
         }
     }
+    let pairs: Vec<apart::Names> = trees
+        .iter()
+        .map(|(_, tree)| apart::Names::of(tree))
+        .collect();
+    let trees = trees.into_iter().zip(&pairs);
+    let trees = trees.map(|((k, tree), pairs)| (k, tree.with_pairs_apart(pairs)));
+    let trees: Vec<_> = trees.collect();
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
@@ -777,6 +790,8 @@ fn value_beside(
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
     let read = module::without_chains(&behind, read, Some(module))?;
+    let pairs = apart::Names::of(&read);
+    let read = read.with_pairs_apart(&pairs);
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
     let tree = tree.with_values_behind(forms);
@@ -802,9 +817,9 @@ fn value_beside(
 /// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
 /// literal or a name with which a message is written, unless the program `hides` it where the value is read, so far
 /// as that is known.
-fn is_the_same_anywhere(value: &str, hides: Option<&Vec<&'static str>>) -> bool {
+fn is_the_same_anywhere(value: &str, hides: Option<&HashSet<String>>) -> bool {
     let of_the_library = |word: &str| {
-        let is_hidden = || hides.is_none_or(|hides| hides.contains(&word));
+        let is_hidden = || hides.is_none_or(|hides| hides.contains(word));
         matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
     };
     let is_one = |tree: Tree<'_>| {

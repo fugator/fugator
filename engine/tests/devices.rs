@@ -475,9 +475,15 @@ fn a_point_needs_the_zone_of_the_computer() {
     let clock = Incoming::Line(CLOCK.into());
     let far = [(0, clock.clone()), point("9223372036854775807000")];
     assert_eq!(played(TIMES, 4, far.to_vec()).refused.len(), 1);
+    // Only the fraction of a second is written with `seconds`.
     let own = format!("(defop seconds [(x Float)] -> Float x)\n{TIMES}");
-    let host = played(&own, 4, vec![(0, clock), point("1797965241")]);
-    assert_eq!(host.refused.len(), 1);
+    let come = [point("1797965241.5"), point("1797965241")];
+    let host = played(&own, 4, [vec![(0, clock)], come.to_vec()].concat());
+    assert_eq!((host.refused.len(), host.taken.lines().count()), (1, 2));
+    // DEVICE-12: what has an argument too many is for no entry, whether the zone is known or not.
+    let two = message("/wann", &[text("2026-12-22 18:47"), text("x")]);
+    let host = played(TIMES, 4, vec![(1, two)]);
+    assert_eq!((host.refused.len(), host.missed.len()), (0, 1));
 }
 
 /// A line writes some values with names of the library: where the program means something else by one of them, the
@@ -495,6 +501,72 @@ fn a_name_that_the_program_defines_writes_no_value() {
     assert_eq!(host.taken.lines().count(), 1);
     assert_eq!(host.refused.len(), 1);
     assert!(same(&host.ticks, &rehearsed(own, &host)));
+}
+
+/// A record or a case of the program can have the name of one of the library, which it hides (MOD-30): a line writes
+/// the program's by this name, and the library's not at all.
+#[test]
+fn a_type_with_a_name_of_the_library_comes_in() {
+    let own = "(defenum Tag (Friday) (Andere (x Float)))\n(defrecord Hit (x Int))\n\
+               (OscIn s :port 9000 :out [(tag (Events Tag)) (heute (Events Weekday)) (ort (Events Hit)) \
+                 (orte (List Hit) :init [(Hit :x 1)])])\n\
+               (send (count (port s tag)) -> a) (send (count (port s heute)) -> b) (send (port s ort) -> c)\n\
+               (port s orte)";
+    let none = [
+        message("/orte", &[]),
+        message("/tag/Friday", &[]),
+        message("/tag/Andere", &floats(&[0.5])),
+    ];
+    for (come, refused) in none.map(|of| (of, 0)).into_iter().chain([
+        (message("/heute/Monday", &[]), 0),
+        (message("/heute/Friday", &[]), 1),
+        (message("/ort", &[Argument::Whole(3)]), 0),
+    ]) {
+        let host = played(own, 3, vec![(1, come.clone())]);
+        assert_eq!(host.refused.len(), refused, "{come:?}");
+        assert!(same(&host.ticks, &rehearsed(own, &host)), "{come:?}");
+    }
+}
+
+/// The recording stands behind the last module of the text, which reads it (MOD-01, `72-sources`): a value with a
+/// type of the program comes in where that module sees the type.
+#[test]
+fn the_last_module_reads_what_comes_in() {
+    let of = |behind: &str| {
+        format!(
+            "(module haupt)\n(defrecord Ort (x Int))\n(defop rgb [(r Float) (g Float) (b Float)] -> Color \
+               (rgba b g r 1.0))\n\
+             (OscIn s :port 9000 :out [(ort (Events Ort)) (orte (List Ort) :init [(Ort :x 1)]) (n Int :init 0) \
+               (farbe (Events Color)) (v (Events Vec2))])\n\
+             (send (port s ort) -> a) (send (port s farbe) -> b) (send (port s v) -> c) (send (port s n) -> d)\n\
+             (port s orte){behind}"
+        )
+    };
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/orte", &[]),
+        message("/orte", &[Argument::Whole(4)]),
+        message("/n", &[Argument::Whole(5)]),
+        message("/v", &floats(&[0.5, 0.25])),
+        message("/farbe", &floats(&[0.5, 0.25, 0.125, 1.0])),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (behind, taken) in [
+        ("", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
+        ("\n;; ---\n(module entwurf)", 2),
+        ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
+        (
+            "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
+            1,
+        ),
+    ] {
+        let text = of(behind);
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{behind}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{behind}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{behind}");
+    }
 }
 
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it

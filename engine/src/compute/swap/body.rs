@@ -35,7 +35,7 @@ impl Branches {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Spot<'v> {
     branches: usize,
-    outer: Option<&'v str>,
+    pub(super) outer: Option<&'v str>,
     pub(super) name: &'v str,
 }
 

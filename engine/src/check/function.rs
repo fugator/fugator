@@ -15,7 +15,7 @@ impl Checker<'_, '_> {
     /// The parameters of a `fn` have the types that its body and its use give them (FN-05).
     pub(super) fn parameters(&mut self, params: &[usize]) {
         for &param in params {
-            let of = self.types.left(self.line(param), Left::Parameter);
+            let of = self.of_a_binder(param, Left::Parameter);
             self.of[param] = Some(of);
             self.bind(param, of);
         }

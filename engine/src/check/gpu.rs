@@ -80,8 +80,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.geometry_there(&typed);
         self.lists_there(&typed, following);
         self.state_there(following);
-        self.values_there("E-GPU-04", STRING, &typed);
-        self.values_there("E-GPU-17", ID, &typed);
+        let maps = self.maps_there(&typed);
+        self.values_there("E-GPU-04", STRING, &typed, maps);
+        self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
     }
@@ -102,14 +103,15 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// Where a GPU body compares values that hold a list, and are none.
+    /// Where a GPU body compares values that hold a list or a map, and are none.
     fn comparisons_there(&mut self) {
-        let is_a_list = |types: &Types, of| types.name(of) == Some(Name::List);
+        let is_one = |types: &Types, of| matches!(types.name(of), Some(Name::List | Name::Map));
         let holds_one = |checker: &mut Self, mut of: Type| {
-            while is_a_list(&checker.types, of) {
-                of = checker.types.args(of)[0];
+            // Of a map the values: its keys hold neither (DATA-38).
+            while is_one(&checker.types, of) {
+                of = *checker.types.args(of).last().expect("it has elements");
             }
-            checker.carries(of, is_a_list)
+            checker.carries(of, is_one)
         };
         let is_met = self.asked_there(Some(Common::Eq), &holds_one);
         if is_met.iter().any(|(_, lines)| !lines.is_empty()) {
@@ -311,7 +313,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_one = |types: &Types, of: Type| {
             matches!(
                 types.name(of),
-                Some(Name::List | Name::Pool | Name::Events | Name::Geometry(_))
+                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
             )
         };
         self.is_a_path(id) && self.carries(self.typ(id), is_one)
@@ -514,9 +516,30 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
+    /// The lines at which a map stands in a GPU body (GPU-41), but for one out of a field, which has its own finding
+    /// (GPU-28).
+    fn maps_there(&mut self, typed: &[usize]) -> BTreeSet<u32> {
+        let is_a_map = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::Map);
+        let mut lines = BTreeSet::new();
+        for &id in typed {
+            let here = self.lines_where(self.typ(id), id, id, &is_a_map);
+            if !here.is_empty() && !self.is_out_of_a_field(id) {
+                lines.extend(here);
+            }
+        }
+        lines
+    }
+
     /// A finding where a GPU body has a value of this type: as the value of an expression, or inside what it
-    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07).
-    fn values_there(&mut self, code: &'static str, wanted: Type, typed: &[usize]) {
+    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07). So
+    /// it does at these `others`.
+    fn values_there(
+        &mut self,
+        code: &'static str,
+        wanted: Type,
+        typed: &[usize],
+        others: BTreeSet<u32>,
+    ) {
         let is_wanted = |checker: &mut Self, of: Type| checker.types.now(of) == wanted;
         let holds_one = |checker: &mut Self, of: Type| {
             checker.types.now(of) != wanted
@@ -524,7 +547,8 @@ impl<'t, 'a> Checker<'t, 'a> {
         };
         let mut found: Vec<usize> = typed.to_vec();
         found.retain(|&id| self.types.now(self.typ(id)) == wanted);
-        let mut lines = self.lines_on_the_gpu(&found);
+        let mut lines = others;
+        lines.extend(self.lines_on_the_gpu(&found));
         for &id in typed {
             lines.extend(self.lines_by_the_calls(self.typ(id), id, id, &is_wanted));
         }

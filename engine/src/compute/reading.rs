@@ -339,6 +339,22 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             name,
             payload: all(payload, slice::from_ref(&**of)),
         },
+        (Value::Pair(parts), Declared::Pair(of)) => {
+            let [first, second] = *parts;
+            let parts = [(first, &of[0]), (second, &of[1])];
+            Value::Pair(Box::new(
+                parts.map(|(part, of)| on_the_gpu(part, of, types)),
+            ))
+        }
+        (Value::Map(entries), Declared::Map(of)) => {
+            let entries = entries.into_iter();
+            // A key is a value of the CPU (DATA-08).
+            Value::Map(
+                entries
+                    .map(|(k, v)| (k, on_the_gpu(v, &of[1], types)))
+                    .collect(),
+            )
+        }
         (Value::Record { name, fields }, &Declared::Named(number)) => {
             let Parts::Record(of) = &types[number].parts else {
                 unreachable!("the checker gives a record its type")

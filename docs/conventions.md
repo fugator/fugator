@@ -157,7 +157,8 @@ Ein Kasten `> [!missing] word` im Kapitel nennt einen Teil der Sprache, den das 
 | --- | --- |
 | `clean` | der Prüfer meldet nichts |
 | `finding=E-NAME-02@2` | genau diese Befunde, mit `@` auch die Zeile; mehrere mit Komma |
-| `value=1,2,3` | der Wert in jedem der ersten Ticks |
+| `value=1,2,3` | der Wert in jedem der ersten Ticks, `_` in einem Tick ohne Wert ([[ADR-0126]]) |
+| `unfinished=2,5` | die Zeilen, in denen `check` etwas Unfertiges aufführt, ein Loch oder einen fehlenden Fall, jede so oft, wie es dort eines gibt; hat das Programm eines und nennt das Beispiel es nicht, ist es falsch, auch neben `clean` und `finding=` ([[ADR-0126]]) |
 | `effects=1->p;2->q,-` | die Wirkungen in jedem der ersten Ticks, in ihrer Folge: Wert und Ziel, durch `;` getrennt, `-` für einen Tick ohne Wirkung ([[ADR-0057]]) |
 | `open=NR-15` | das Modell sagt "nicht bestimmt" und nennt diese Frage oder diesen fehlenden Teil; steht daneben ein Fehler unter `finding=`, hat das Programm genau diese Befunde, und der Prüfer hält zugleich dort an ([[ADR-0110]]) |
 | `ticks=3` | wie lange gerechnet wird, wenn weder `value` noch `effects` es sagt |
