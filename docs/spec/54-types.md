@@ -267,6 +267,7 @@ class Typing:
     unplaced: list = field(default_factory=list)            # the expressions whose place expects nothing (each_alone, miscalled)
     unseen: list = field(default_factory=list)              # the bindings with a use that is like a hole (of_name)
     holes: list = field(default_factory=list)               # the type of each hole and of what is like one (hole)
+    ways: dict = field(default_factory=dict)                # path of what is like a hole -> the only types it may get (hole)
     fields: dict = field(default_factory=dict)              # (the type of a hole, field) -> the type of that field (field_type_of)
     here: tuple = NOWHERE                                   # path of the expression whose type it learns now, also in a check that waited (soon)
     places: dict = field(default_factory=dict)              # (code, line) -> path of the form whose parts do not fit there (report)
@@ -282,11 +283,23 @@ class Typing:
             self.vars.append(v)
         return v
 
-    def hole(self, node):
+    def hole(self, node, ways=None):
         """The type of a hole, or of what is like one: one type nothing has fixed. The other places fix it as they do
-        any, and what is wrong with every type is a finding (TYPE-35); what is still open then, an expression there may fix (settle)."""
+        any, and what is wrong with every type is a finding (TYPE-35); what is still open then, an expression there may fix (settle).
+        ways: the only types it may get, where a word in the hole says which."""
         self.holes.append(self.var(node.line))
-        return self.holes[-1]
+        out = self.holes[-1]
+        if ways is not None:
+            self.ways[node.path] = ways
+            self.at_end.append(lambda: self.one_way(node, out, ways))
+        return out
+
+    def one_way(self, node, out, ways):
+        """Once the uses of all names have met: this expression has one of these types; fits not each of them, it is one that does,
+        and where none fits, that is wrong with the first."""
+        fitting = [typ for typ in ways if fits(typ, out, self.trail)]
+        if len(fitting) < len(ways):
+            self.becomes((fitting or ways)[0], out, node)
 
     def report(self, code, line, text, node=None):
         self.found.setdefault((code, line), Finding(code, line, text))    # one per code and line (TYPE-21)
@@ -1126,10 +1139,10 @@ def whatever_there(given_up, t):
     t.give_up(*given_up)
     later = findings_now(t)
     undo(t.trail, start)
-    for v, path in [(v, path) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) for v in open_vars(typ)]:
+    for v, path in [(v, path) for path, typ in t.types.items() if is_blank(node_at(t.facts, path)) or path in t.ways for v in open_vars(typ)]:
         found = []
         around = {('E-TYP', p[:-1]) for p, typ in t.types.items() if v in open_vars(typ)}
-        for shape in shapes(v.line, path, t):
+        for shape in t.ways.get(path) or shapes(v.line, path, t):
             if unify(v, shape, t.trail):
                 found.append({at: f for at, f in findings_now(t).items() if at not in later and (shape != NEW or at[0] not in BROUGHT)})
             undo(t.trail, start)

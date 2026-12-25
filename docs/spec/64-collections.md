@@ -527,9 +527,12 @@ def nobody_knows(node, facts):
     return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
 
 
+POOLS = {'pool', 'gpu-pool', 'either-pool'}
+
+
 def kinds_of(node, facts, seen=()):
-    """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it
-    does not, and nothing where each may come (nobody_knows)."""
+    """The kinds a collection here may have, 'list', 'seq', 'pool', 'gpu-pool' or, beside a hole behind :domain, 'either-pool', as
+    far as the text shows them; None where it does not, and nothing where each may come (nobody_knows)."""
     if node.path in seen:
         return {None}
     if nobody_knows(node, facts):
@@ -550,7 +553,7 @@ def kinds_of(node, facts, seen=()):
         return {'seq'}
     if head == 'pool':
         domain = text_of((call_parts(node) or ((), {}))[1].get(':domain', node))
-        return set() if domain == '_' else {'pool' if domain == ':cpu' else 'gpu-pool'}
+        return {{'_': 'either-pool', ':cpu': 'pool'}.get(domain, 'gpu-pool')}
     if head == 'for-each' and each_parts(node) is not None:
         if not gives_collection(node, facts):
             return {None}
@@ -577,7 +580,7 @@ def pool_domain(node, t):
     """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; where these
     lie apart, the model stops (box pool-domains). None where a hole behind a :domain may say either."""
     kind, domains = collection_kind(node, t.facts), pool_kinds(t.facts)
-    if kind is None and domains is None:
+    if 'either-pool' in ({kind} if kind else domains):
         return None
     if kind is None and len(domains) > 1:
         leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
@@ -585,40 +588,40 @@ def pool_domain(node, t):
 
 
 def pool_kinds(facts):
-    """Where the pools lie that the program makes, 'pool' or 'gpu-pool'; None where a hole behind a :domain may say either."""
-    kinds = [kinds_of(n, facts) for n in facts.notes.get('operations', []) if n.items[0].text == 'pool']
-    return None if set() in kinds else set().union(*kinds)
+    """Where the pools lie that the program makes, by their kinds."""
+    return {k for n in facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, facts)}
 
 
 POOL_KINDS.append(pool_domain)
 
 
-def fixed_length(node, facts, seen=(), unknown=None):
+def fixed_length(node, facts, seen=(), unknown=None, lone=1):
     """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68).
-    unknown: what counts as that of an expression nobody knows, for one of a fixed length may stand there (TYPE-35)."""
+    unknown: what counts as that of an expression nobody knows, for one of a fixed length may stand there (TYPE-35).
+    lone: that of a list of one hole, 1, or 0 where a type comes into it."""
     if node.path in seen:
         return None
     if nobody_knows(node, facts):
         return unknown
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
-        return written_length(node.items, facts, unknown)
+        return written_length(node.items, facts, lone)
     if is_name(node):
         e = bound_expression(node, facts)
-        return None if e is None else fixed_length(e, facts, seen, unknown)
+        return None if e is None else fixed_length(e, facts, seen, unknown, lone)
     head = built_in(node, facts)
     if head is None:
         return None
     args = node.items[1:]
     if head == 'list':
-        return written_length(args, facts, unknown)
+        return written_length(args, facts, lone)
     if head == 'range' and len(args) == 1 and is_blank(args[0]):
         return unknown
     if head == 'range' and len(args) == 1 and is_number(args[0]) and '.' not in args[0].text:
         return max(integer(args[0].text), 0)
     if head == 'for-each' and each_parts(node) is not None and gives_collection(node, facts):
         pairs, options, body = each_parts(node)
-        lengths = [fixed_length(c, facts, seen, unknown) for name, c in pairs]
+        lengths = [fixed_length(c, facts, seen, unknown, lone) for name, c in pairs]
         return None if None in lengths else lengths[0] if ':wrap' in options and all(lengths) else min(lengths)
     return None
 
@@ -628,9 +631,11 @@ def gives_collection(node, facts):
     return resolved(typing(facts).types.get(each_parts(node)[2][-1].path, ANY)) != UNIT_TYPE
 
 
-def written_length(items, facts, unknown):
-    """How many elements a list has that is written out: (list Int) and [Int] have none, and one hole may be a type."""
-    return unknown if len(items) == 1 and is_blank(items[0]) else 0 if len(items) == 1 and items[0].path in facts.notes.get('types-written', []) else len(items)
+def written_length(items, facts, lone):
+    """How many elements a list has that is written out: (list Int) and [Int] have none."""
+    if len(items) != 1:
+        return len(items)
+    return lone if is_blank(items[0]) else 0 if items[0].path in facts.notes.get('types-written', []) else 1
 
 
 def kinds_in(node, facts):
@@ -664,8 +669,8 @@ def kind_by_type(collection, node, facts):
         return None
     if typ.name == 'Pool':
         domains = pool_kinds(facts)
-        if domains is None:
-            return None
+        if 'either-pool' in domains:
+            return 'either-pool'
         if len(domains) != 1:
             not_modelled('pool-domains', f'die Sammlung des for-each in Zeile {node.line} kann ein Pool auf der CPU oder der GPU sein')
         return domains.pop()

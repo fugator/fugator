@@ -476,7 +476,7 @@ def runs_where(path, facts):
     in a function that goes on as a value ('value'), as a method of an interface does. A function computes where it is
     called (INCR-20), also by a form over a collection; one that nothing calls, as it is written, but as in an every-when
     where a hole may still call it there (FIND-17)."""
-    return called_where(path, facts, ()) or {'in' if facts.notes.get('holes') else 'out'}
+    return called_where(path, facts, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
 
 
 def called_where(path, facts, seen):

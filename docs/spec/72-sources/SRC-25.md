@@ -152,11 +152,11 @@ def declared_type(node, t):
         for b in bounds_of(bounds):
             t.expect(typ, type_of(b, t), b, 'eine Grenze von :range')
         meet_in(node.path, t)
-        if is_blank(bounds):
-            t.give_up(typ)                                # the bounds that come there may make the number a Float (FIND-17)
         if has_function(seen(typ, t)):
             leave_open(t.facts, 'signatures', f'das Control in Zeile {node.line} hat einen Funktionstyp')
             typ = ANY
+        elif is_blank(bounds):
+            t.holes.append(typ)                           # the bounds that come there may make the number a Float (FIND-17)
         elif default is not None:
             fixed_alone(typ, node.path, f'der :default {text_of(default)}', t, before)
         types[node.path] = typ

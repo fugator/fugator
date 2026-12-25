@@ -496,12 +496,23 @@ def not_chosen(path, facts):
     return path + (0,) in holes or any(call.path == path and any(head.binding is b is not None for b in names) for call, head in facts.notes.get('calls', []))
 
 
-def calling_holes(function, facts, through=()):
-    """The holes whose content may call this function (FIND-17): a defop or a method from anywhere outside of it, a fn by the name
-    that a let binds to it, in that let. A hole in one of the functions through which that call would go on calls none of them first."""
+def functions_around(path, facts):
+    """The fns and the defops that this place stands in."""
+    return [form for form in (node_at(facts, path[:i]) for i in range(1, len(path))) if is_call(form) and form.items[0].text in ('fn', 'defop')]
+
+
+def naming_holes(function, facts):
+    """The holes whose content may name this function: a defop or a method from anywhere, a fn by the name that a let binds to it,
+    in that let."""
     place = function.path
     scope = () if function.items[0].text != 'fn' else place[:-2] if let_binding(place, facts) is not None else None
-    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope) and not any(lies_in(hole.path, p) for p in (place, *through))]
+    return [hole for hole in facts.notes.get('holes', []) if scope is not None and lies_in(hole.path, scope)]
+
+
+def calling_holes(function, facts, through=()):
+    """The holes whose content may call this function (FIND-17) from outside. A hole in one of the functions through which that
+    call would go on calls none of them first."""
+    return [hole for hole in naming_holes(function, facts) if not any(lies_in(hole.path, p) for p in (function.path, *through))]
 
 
 def called_elsewhere(param, facts, between, away, seen=()):

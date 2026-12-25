@@ -66,13 +66,11 @@ def type_read(node, t):
     have the type of the port (PORT-17, PORT-43, SRC-25, SRC-29). Of main and a trigger it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
     like any expression."""
     names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
-    if is_blank(option(pairs, ':read')):                  # what stands there later says whether it is a value or events (FIND-17)
-        option(pairs, ':init') is None or type_of(option(pairs, ':init'), t)
-        return t.hole(node)
     entry = island_output(names, t) if len(names) == 2 else None
     island = names[0].text if len(names) == 2 else 'show'
     events = len(names) == 2 and events_read(node, heads_of(t))
     init = option(pairs, ':init')
+    open_way = is_blank(option(pairs, ':read'))           # what stands there later says whether it is a value or events (FIND-17)
     port = None                                           # nothing names the type
     if entry is not None:
         port = port_type(entry, t)
@@ -80,9 +78,11 @@ def type_read(node, t):
         port = CONTROL_TYPES[0](names[-1].text, t)
     if port is None:
         start = ANY if init is None else type_of(init, t)
-        return unseen_type((island, names[-1].text), start, events, t)
+        return t.hole(node) if open_way else unseen_type((island, names[-1].text), start, events, t)
     if init is not None:
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
+    if open_way and entry is not None and not of_events(port):
+        return t.hole(node, [port, Con('Events', (port,))])
     return read_type(port, pairs)
 ```
 
@@ -429,7 +429,7 @@ def main_outputs(trees, types=None):
 
 def read_of_main(trees):
     """The names behind (port main ...) and those of the inputs with :from main."""
-    reads = [n.items[2] for tree in trees for n in inside(tree) if is_call(n) and len(n.items) > 2 and [text_of(x) for x in n.items[:2]] == ['port', 'main']]
+    reads = [n.items[2] for tree in trees for n in inside(tree) if is_call(n) and len(n.items) > 2 and is_name(n.items[2]) and [text_of(x) for x in n.items[:2]] == ['port', 'main']]
     return reads + [e.name for head in map(island_head, definitions(trees, 'defisland')) if head is not None for e in entries(head, ':in') or () if e.get(':from') is not None and text_of(e.get(':from')) == 'main']
 
 

@@ -184,13 +184,15 @@ Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (k
 
 ```python
 def size_shown(node, facts, given=None, seen=()):
-    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick; None where a hole
-    has its part in it (FIND-17)."""
+    """The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick; with None where a
+    hole stands for it or for a part of it."""
     given = given or {}
     head, args = built_in(node, facts), getattr(node, 'items', ())[1:]
     more = lambda e, given=given: size_shown(e, facts, given, seen + (node.path,))
     if node.path in seen:
         return node.path
+    if is_blank(node):
+        return None
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         e = bound_expression(node, facts)
@@ -198,26 +200,46 @@ def size_shown(node, facts, given=None, seen=()):
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
-        sizes = {more(e if head == 'if' else e.items[1]) for e in args[1:]}
-        return node.path if len(sizes - {None}) > 1 else None if None in sizes else sizes.pop()
+        sizes = [more(e if head == 'if' else e.items[1]) for e in args[1:]]
+        return node.path if apart(sizes) else next((size for size in sizes if size is not None), None)
     if head in ('size-of', 'generate', 'fill') and args:
         return more(args[0])
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
-        return size if size is None or settled(size) else node.path
+        return size if settled(size) else node.path
     defop = next((defop for call, defop in operator_calls(facts) if call.path == node.path), None)
     if defop is not None:
         return more(defop.items[-1], given_to(node, defop, given, facts))
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
     if rasters:
         return more(rasters[0])
-    parts = [more(n) for n in atoms(node) if is_name(n) and bound_here(n, facts)]
-    return None if None in parts or any(map(is_blank, atoms(node))) else (text_of(node), *parts)
+    if is_call(node) and is_blank(node.items[0]):
+        return None                                       # of an operator that is not chosen yet, the text says no size
+
+    def shown(n):
+        if is_blank(n):
+            return None
+        if is_name(n) and bound_here(n, facts):
+            return text_of(n), more(n)
+        return (n.open, *map(shown, n.items)) if isinstance(n, Seq) else (text_of(n),)
+    return shown(node)
+
+
+def apart(sizes):
+    """Is one of these sizes another than one of the others, whatever comes into the holes in them (FIND-17)?"""
+    return any(not may_agree(a, b) for a in sizes for b in sizes)
+
+
+def may_agree(a, b):
+    """Are these two sizes, as size_shown gives them, the same, or may they be once the holes are filled?"""
+    if None in (a, b) or a == b:
+        return True
+    return isinstance(a, tuple) and isinstance(b, tuple) and len(a) == len(b) and all(map(may_agree, a, b))
 
 
 def settled(size):
-    """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick?"""
-    return isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
+    """Does the text alone say this size, as size_shown gives it, so that it is the same in every tick, or may it?"""
+    return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
 
 
 def given_to(call, defop, given, facts):
@@ -238,7 +260,7 @@ def loose_sizes(facts):
     """The calls that combine two rasters of which only the run says whether they have the same size (RASTER-24)."""
     return [n for n, items in typing(facts).lifts
             for rasters in [[a for a in items if shows_raster(a, facts)]] if len(rasters) > 1
-            and any(len({size_shown(a, facts, given) for a in rasters} - {None}) > 1 for given in givens(n.path, facts))
+            and any(apart([size_shown(a, facts, given) for a in rasters]) for given in givens(n.path, facts))
             and not any(f.line == n.line for f in sizes_differ(facts))]
 ```
 

@@ -595,17 +595,20 @@ def lines_unbounded(node, facts):
     """Where a list that need not be a Seq arrives at this expression in a GPU body (COLL-69): its own line in the body itself,
     else the line of each call in a GPU body on a way to it. The model stops where that hangs on what the checker does not
     follow."""
-    found = following(facts)
+    found, inside = following(facts), [place for place in bodies_only(facts) if lies_in(node.path, place)]
     ways = found.at.get(node.path, {(): UNSEEN})
+
+    def may_call(hole):                                  # what stands in the GPU body calls no function that has one
+        return not any(lies_in(hole.path, place) for place in inside)
 
     def seq(way):                                        # what the way does not tell, each longer one tells
         longer = [w for w in ways if len(w) == len(way) + 1 and w[1:] == way]
         if not longer and False not in ways[way].kinds and found.lost(node, ways[way]):
             not_modelled('fn-flow', f'ob in Zeile {node.line} eine Seq ankommt')
-        if not longer and not ways[way].kinds and facts.notes.get('holes'):
+        if not longer and not ways[way].kinds and any(may_call(hole) for form in functions_around((*way, node.path)[0], facts) for hole in naming_holes(form, facts)):
             return True                                  # nothing calls the function here yet, and what comes into a hole may (FIND-17)
         return ways[way].kinds == {True} or UNHEARD.kinds <= ways[way].kinds or longer != [] and all(seq(w) for w in longer)
-    if any(lies_in(node.path, place) for place in bodies_only(facts)):
+    if inside:
         return set() if seq(()) else {node.line}
     if any(lies_in((*way, node.path)[0], inst.path) for way in ways for inst in facts.notes.get('instance-forms', [])):
         not_modelled('fn-flow', f'was in Zeile {node.line} in einer Methode ankommt')

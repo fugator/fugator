@@ -59,12 +59,15 @@ def may_be_the_same(a, b):
 
 @rule('PREV-04')
 def two_start_values(facts):
-    cells, holes = {}, facts.notes.get('holes', [])
+    """Each start value that is another than the first, whatever comes into the holes; of those that may still be the first one, each
+    that is another than one before it, for the first is one of the two at most (FIND-17)."""
+    cells = {}
     for p in facts.notes.get('prevs', []):
-        if p.target is not None and p.target.binding is not None and p.start is not None:
-            cells.setdefault(id(p.target.binding), []).append(p)
-    for there in cells.values():
-        one = next((k for k, p in enumerate(there) if not any(lies_in(h.path, p.place) for h in holes)), 0)      # one with a hole tells the others nothing
-        for k in sorted({max(k, one) for k, p in enumerate(there) if not may_be_the_same(there[one].start, p.start)}):
-            yield Finding('W-HINWEIS-02', there[k].line, f"zwei (prev {there[k].target.name} …) mit verschiedenen Startwerten; es ist dieselbe Zelle")
+        if p.target is None or p.target.binding is None or p.start is None:
+            continue
+        same = cells.setdefault(id(p.target.binding), [])
+        if all(may_be_the_same(start, p.start) for start in same):
+            same.append(p.start)
+        else:
+            yield Finding('W-HINWEIS-02', p.line, f"zwei (prev {p.target.name} …) mit verschiedenen Startwerten; es ist dieselbe Zelle")
 ```
