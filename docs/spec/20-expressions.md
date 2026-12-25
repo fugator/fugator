@@ -406,7 +406,7 @@ Ein `Int` und ein `Float` mischen sich nie:
 Die Operatoren gehören der Bibliothek, nicht dem Kern. Damit Beispiele rechnen können, stehen hier acht Operatoren. Sie sind Gerüst und keine Regel; wie sie mit Zahlen rechnen, sagen die Regeln nach den Beispielen, wie viele Argumente sie nehmen, [[LIB-03]] und [[LIB-07]], und was sie über den Typen der Bibliothek rechnen, [[73-library]] und [[74-time]]. Mit zwei `Int` rechnen `+`, `-`, `*` und `/` und laufen um ([[NUM-03]]); `/` rundet dabei zur Null hin ([[NUM-13]]), `mod` gibt den Rest ([[NUM-14]]), und durch null ergeben beide 0 ([[NUM-15]]). Mit zwei `Float` runden `+`, `-`, `*` und `/` ([[NUM-11]]), und `=` und `<` vergleichen nach IEEE 754 ([[NUM-17]], [[NUM-18]]), auch mit NaN und Unendlich ([[NUM-22]]). Begegnen sich ein `Int` und ein `Float`, hält das Modell an ([[NUM-07]]).
 
 ```python
-def arithmetic(operation):
+def arithmetic(head, operation):                       # head only names the line in OPERATORS
     """+, - and * with two numbers of one type (NUM-05): two Int wrap (NUM-03), two Float round (NUM-11)."""
     def apply(a, b):
         if is_int(a):
@@ -430,9 +430,9 @@ def remainder(a, b):
 
 
 OPERATORS = {             # head: (number of arguments or None where chapter 73 says it, what it computes); the checker gives each its types (54-types)
-    '+': arithmetic(lambda a, b: a + b),
-    '-': arithmetic(lambda a, b: a - b),
-    '*': arithmetic(lambda a, b: a * b),
+    '+': arithmetic('+', lambda a, b: a + b),
+    '-': arithmetic('-', lambda a, b: a - b),
+    '*': arithmetic('*', lambda a, b: a * b),
     '/': (None, divide),                               # how many arguments: chapter 73 (LIB-03)
     'mod': (2, remainder),
     '<': (2, lambda a, b: a < b),     # for two Float as IEEE 754 says (NUM-17, NUM-18)
