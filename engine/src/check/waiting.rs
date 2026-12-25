@@ -148,6 +148,10 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
+    /// The parts of a pair that is mixed, or a part of an `Id`, of which some were not known then.
+    PartsOfAMix {
+        of: Type,
+    },
     /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
     Shown {
         of: Type,
@@ -439,15 +443,13 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            // One that is a number has `Hash`, whichever it is.
+            Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
             Later::Ordering { of, .. } | Later::Equality { of, .. } => {
                 match self.types.is_open(*of) || self.types.is_function(*of) {
                     true => root(&mut self.types, *of),
-                    false => {
-                        let mut open = self.types.open(*of);
-                        open.retain(|&v| self.types.is_plain(Type::Var(v)));
-                        open
-                    }
+                    false => self.types.open_but_numbers(*of),
                 }
             }
             Later::Computed { call, .. } => {
@@ -622,6 +624,7 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
             Later::Pattern { of, node } => self.fits_its_pattern(of, node),

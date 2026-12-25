@@ -134,6 +134,10 @@ pub(crate) enum Of {
     Named,
     /// A vector or a colour, with its components as fields (LIB-32, LIB-42).
     Vector,
+    /// A pair, with its parts as fields (DATA-03).
+    Pair,
+    /// A map, with the list of its entries as the only field, each of them a pair (DATA-13).
+    Map,
     /// A curve or a mesh, with the list of its vertices as the only field.
     Geometry(Geometry),
     /// What `draw` gives with more than one raster, each a field (DRAW-38).
@@ -148,7 +152,18 @@ impl Names {
             of: Of::Named,
         })
     }
+
+    pub(crate) fn of_a_pair() -> Rc<Names> {
+        Rc::new(Names {
+            name: String::from("Pair"),
+            parts: FIELDS_OF_A_PAIR.map(String::from).to_vec(),
+            of: Of::Pair,
+        })
+    }
 }
+
+/// The names of the parts of a pair (DATA-03).
+pub(crate) const FIELDS_OF_A_PAIR: [&str; 2] = ["first", "second"];
 
 /// The values of a record, for each field those of all lanes in a row.
 #[derive(Debug)]
@@ -505,6 +520,11 @@ impl Data {
             Some(&Declared::Named(number)) => Some(&types[number].parts),
             _ => None,
         };
+        // Of a map the list of its entries.
+        let entries = match of {
+            Some(Declared::Map(of)) => Some(Declared::List(Rc::new(Declared::Pair(Rc::clone(of))))),
+            _ => None,
+        };
         let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
             let mut parts = parts.iter().enumerate();
             parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
@@ -513,9 +533,10 @@ impl Data {
             Data::List(v) => in_lists(v),
             Data::Pool(v) => in_lists(&v.values),
             Data::Record(v) => {
-                let of = match parts {
-                    Some(Parts::Record(of)) => Some(&of[..]),
-                    _ => None,
+                let of = match (of, parts) {
+                    (Some(Declared::Pair(of)), _) => Some(&of[..]),
+                    (_, Some(Parts::Record(of))) => Some(&of[..]),
+                    _ => entries.as_ref().map(slice::from_ref),
                 };
                 in_parts(&v.fields, lanes, of)
             }
@@ -851,6 +872,22 @@ impl Data {
                     |values: Vec<Value>| of.names.parts.iter().cloned().zip(values).collect();
                 match of.names.of {
                     Of::Vector => Value::Vector(values),
+                    Of::Pair => {
+                        let Ok(parts) = <[Value; 2]>::try_from(values) else {
+                            unreachable!("a pair has two parts")
+                        };
+                        Value::Pair(Box::new(parts))
+                    }
+                    Of::Map => {
+                        let Some(Value::List(entries)) = values.into_iter().next() else {
+                            unreachable!("its field is the list of its entries")
+                        };
+                        let entries = entries.into_iter().map(|entry| match entry {
+                            Value::Pair(parts) => <(Value, Value)>::from(*parts),
+                            _ => unreachable!("an entry is a pair"),
+                        });
+                        Value::Map(entries.collect())
+                    }
                     Of::Geometry(geometry) => {
                         let Some(Value::List(vertices)) = values.into_iter().next() else {
                             unreachable!("its field is the list of its vertices")
@@ -968,6 +1005,14 @@ impl Data {
                     of: Rc::new(Data::joined(&pieces)),
                 })
             }
+            Value::Pair(parts) => {
+                Data::pair(parts.each_ref().map(|of| Data::of(of, lanes, types)), lanes)
+            }
+            Value::Map(entries) => {
+                let entries = entries.iter();
+                let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
+                Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
+            }
             Value::Curve(vertices) | Value::Mesh(vertices) => {
                 let of = match value {
                     Value::Curve(_) => Geometry::Curve,
@@ -992,6 +1037,29 @@ impl Data {
             fields,
             lanes,
         }))
+    }
+
+    /// The pairs in so many lanes with these parts (DATA-02).
+    pub(crate) fn pair(parts: [Data; 2], lanes: usize) -> Data {
+        Data::record(&Names::of_a_pair(), parts.into(), lanes)
+    }
+
+    /// The maps in so many lanes with these lists of entries, in which no key stands twice.
+    pub(crate) fn map(entries: Data, lanes: usize) -> Data {
+        let names = Names {
+            name: String::from("Map"),
+            parts: vec![String::from("entries")],
+            of: Of::Map,
+        };
+        Data::record(&Rc::new(names), vec![entries], lanes)
+    }
+
+    /// The lists of the entries of maps.
+    pub(crate) fn entries_of_maps(&self) -> &Lists {
+        match self.fields() {
+            [Data::List(entries)] => entries,
+            _ => unreachable!("the checker gives a map"),
+        }
     }
 
     /// The curves or meshes in so many lanes with these lists of vertices.
@@ -1200,7 +1268,9 @@ impl Data {
             | Data::Duration(_)
             | Data::Civil(..) => true,
             Data::Record(of) => match of.names.of {
-                Of::Named | Of::Vector => of.fields.iter().all(Data::has_equality),
+                Of::Named | Of::Vector | Of::Pair | Of::Map => {
+                    of.fields.iter().all(Data::has_equality)
+                }
                 // No rule says when two curves or two meshes are equal, though two lists of vertices can be.
                 Of::Geometry(_) | Of::Rasters => false,
             },

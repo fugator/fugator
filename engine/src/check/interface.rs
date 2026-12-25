@@ -48,15 +48,30 @@ impl Checker<'_, '_> {
         if !has_it && !is_known && self.is_a_list_of_such(of) {
             self.unstated.get_or_insert(FAULT);
         }
-        if has_it && interface != Common::Lerp {
-            self.interfaces_met.push(Met {
-                interface,
-                node,
-                of,
-                is_unsure: false,
-            });
+        if interface != Common::Lerp {
+            self.meets(interface, of, node, has_it);
         }
         has_it
+    }
+
+    /// Notes what has this interface where it is asked: the type, or else of a pair, whose parts are both asked
+    /// (DATA-07), the parts that have it.
+    fn meets(&mut self, interface: Common, of: Type, node: usize, has_it: bool) {
+        let mut todo = vec![(of, has_it)];
+        while let Some((of, has_it)) = todo.pop() {
+            if has_it {
+                self.interfaces_met.push(Met {
+                    interface,
+                    node,
+                    of,
+                    is_unsure: false,
+                });
+            } else if self.types.name(of) == Some(Name::Pair) {
+                for part in self.types.args(of).to_vec() {
+                    todo.push((part, self.has_inside(interface, part)));
+                }
+            }
+        }
     }
 
     /// Whether it is a type that the program defines with a small letter first (`E-NAME-04`). To the model that is a
@@ -71,19 +86,25 @@ impl Checker<'_, '_> {
         is_one
     }
 
-    /// Whether it is a list or an `Option`, also one of others, that holds values of such a type.
-    fn is_a_list_of_such(&self, mut of: Type) -> bool {
-        while let Some(Name::List | Name::Option) = self.types.name(of) {
-            of = self.types.args(of)[0];
+    /// Whether it is a list or an `Option`, also one of others, a pair or a map that holds values of such a type.
+    fn is_a_list_of_such(&self, of: Type) -> bool {
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::List | Name::Option | Name::Pair) => todo.extend(self.types.args(of)),
+                Some(Name::Map) => todo.push(self.types.args(of)[1]),
+                Some(Name::Defined(of)) if self.scoped.types[of].begins_small() => return true,
+                _ => {}
+            }
         }
-        matches!(self.types.name(of), Some(Name::Defined(of))
-            if self.scoped.types[of].begins_small())
+        false
     }
 
     fn has_inside(&mut self, interface: Common, of: Type) -> bool {
         // One that nothing has fixed is an `Int` or a `Float`.
         let is_a_number = self.types.is_number(of) && interface != Common::Lerp;
-        if is_a_number || self.types.is_any(of) {
+        self.types.visited += 1;
+        if is_a_number || self.types.is_any(of) || self.types.is_large() {
             return true;
         }
         let name = self.types.name(of);
@@ -96,12 +117,23 @@ impl Checker<'_, '_> {
         }
         let written = self.types.written(of);
         match (name, written) {
-            // DATA-38, and of an enum that holds one value (LIB-44).
-            (Some(Name::List | Name::Option), written) if interface == Common::Eq => {
+            // DATA-38, and of an enum that holds one value (LIB-44); a pair has what both of its parts have
+            // (DATA-07).
+            (Some(name @ (Name::List | Name::Option | Name::Map | Name::Pair)), written)
+                if interface == Common::Eq || name == Name::Pair =>
+            {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
+                let mut parts = match name {
+                    Name::Map => self.types.args(of)[1..].to_vec(),
+                    _ => self.types.args(of).to_vec(),
+                };
+                // One that nothing has fixed yet counts as having it ([`Checker::parts_of_a_mix`]).
+                if name == Name::Pair {
+                    parts.retain(|&part| !self.types.is_open(part));
+                }
                 self.scoped.is_maybe_given(interface.name(), &named)
-                    || self.has_inside(interface, self.types.args(of)[0])
+                    || self.each_has(interface, &parts)
             }
             // Whether two curves or two meshes compare, only the library says.
             (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
@@ -128,6 +160,39 @@ impl Checker<'_, '_> {
             }
             _ => false,
         }
+    }
+
+    /// What a part of a pair is that was not known when `hash`, `random` or an `Id` asked whether the pair has
+    /// `Hash` (DATA-07). The model asks only once and takes such a part for one that has it; it has a fault where
+    /// that is not so.
+    pub(super) fn parts_of_a_mix(&mut self, of: Type) {
+        let hash = self.scoped.common(Common::Hash);
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            self.types.visited += 1;
+            if self.types.is_large() {
+                return;
+            }
+            let has_it = match self.types.name(of) {
+                Some(Name::Pair) => {
+                    todo.extend(self.types.args(of));
+                    continue;
+                }
+                Some(Name::Rigid(variable)) => {
+                    self.scoped.variables[variable].needs.contains(&hash)
+                }
+                _ => self.has_inside(Common::Hash, of),
+            };
+            if !has_it {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
+    }
+
+    fn each_has(&mut self, interface: Common, parts: &[Type]) -> bool {
+        // Each is asked, as each may be a variable whose definition lacks the interface.
+        let has_it: Vec<bool> = (parts.iter().map(|&of| self.has_inside(interface, of))).collect();
+        has_it.into_iter().all(|has_it| has_it)
     }
 
     /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has

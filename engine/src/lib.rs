@@ -89,7 +89,7 @@ use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use port::Post;
-use read::{Item, Tree};
+use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
 
@@ -237,6 +237,10 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
+    /// The two parts of a pair (DATA-02).
+    Pair(Box<[Value; 2]>),
+    /// The entries of a map in their order, each a key with its value (DATA-14).
+    Map(Vec<(Value, Value)>),
     /// A pool.
     Pool {
         /// Its places, each with its value or empty (COLL-14).
@@ -557,6 +561,13 @@ fn of_versions(
             Err(finding) => findings.push(finding),
         }
     }
+    let pairs: Vec<apart::Names> = trees
+        .iter()
+        .map(|(_, tree)| apart::Names::of(tree))
+        .collect();
+    let trees = trees.into_iter().zip(&pairs);
+    let trees = trees.map(|((k, tree), pairs)| Ok((k, tree.with_pairs_apart(pairs)?)));
+    let trees = trees.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
@@ -780,6 +791,8 @@ fn value_beside(
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let pairs = apart::Names::of(&read);
+    let read = read.with_pairs_apart(&pairs)?;
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
     let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);

@@ -438,6 +438,8 @@ pub(crate) enum Role {
     Element,
     /// A list with its elements (COLL-05).
     List(Vec<usize>),
+    /// A map in braces: each key and behind it its value (DATA-09).
+    Map(Vec<usize>),
     /// The empty list of a type that is written (COLL-60).
     Empty(Declared),
     /// A call of an operation over collections (COLL-01): its arguments, and its options, each with
@@ -533,9 +535,8 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
-    /// A list or an `Option`, and nobody knows of what.
-    List,
-    Option,
+    /// What this name of the library gives, and nobody knows of what.
+    Generic(Generic),
     /// A camera (CAM-04).
     Camera,
     /// A picture in colour (MATH-49).
@@ -604,10 +605,11 @@ impl Role {
         }
     }
 
-    /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
+    /// Whether it is a list or a map, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         match self {
             Role::List(_)
+            | Role::Map(_)
             | Role::Empty(_)
             | Role::Operation { .. }
             | Role::Pool { .. }
@@ -752,6 +754,8 @@ pub(crate) struct Scoped {
     pub(crate) texels: Vec<(Declared, usize)>,
     /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
     pub(crate) vertices: Vec<(Declared, usize)>,
+    /// The same for the keys of maps (DATA-08).
+    pub(crate) keys: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
@@ -1113,7 +1117,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         match bracket {
             Bracket::Square => return self.list(node, children, context),
-            Bracket::Curly => return self.is_lacking(node, part::MAPS),
+            Bracket::Curly => return self.map(node, children, context),
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
@@ -1390,6 +1394,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
+                keys: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,

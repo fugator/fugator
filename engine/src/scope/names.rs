@@ -5,7 +5,6 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
 
 /// The pairs of name and expression of a `let`, and its body.
@@ -176,9 +175,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let entries = self.square(*vector)?;
         let (pairs, rest) = entries.as_chunks();
-        let is_named = |&[name, _]: &[usize; 2]| {
-            self.tree.is_name_or_blank(name) || self.tree.takes_apart(name)
-        };
+        let is_named = |&[name, _]: &[usize; 2]| self.tree.is_name_or_blank(name);
         if body.is_empty() || !rest.is_empty() || !pairs.iter().all(is_named) {
             return None;
         }
@@ -195,9 +192,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(Parts { pairs, body }) = self.parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
-            return self.is_lacking(node, part::TAKEN_APART);
-        }
         let frame = self.frames.len();
         let mut names = Vec::new();
         let mut before = HashSet::new();

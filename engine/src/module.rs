@@ -182,6 +182,10 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Events(values)
             | Value::Curve(values)
             | Value::Mesh(values) => todo.extend(values),
+            Value::Pair(parts) => todo.extend(parts.iter_mut()),
+            Value::Map(entries) => {
+                todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
+            }
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
@@ -782,12 +786,23 @@ fn in_calls(
         has_a_fault: read.words.has_a_fault || said.has_a_fault,
         ..Words::default()
     };
+    // Where a word stands in the text, with what it is: one that takes a pair apart stands where its name does. What
+    // stands several times at one place, such as the names of a pair around an expression of `:key` and around the
+    // body, does so in the same order in both.
+    let place = |of: &read::Node<'_>| (of.range().start, of.written().to_string());
+    let nodes = tree.nodes().iter().enumerate();
+    let mut words: HashMap<_, Vec<usize>> = HashMap::new();
+    for (node, of) in nodes.rev() {
+        if matches!(of.item, Item::Leaf(_)) {
+            words.entry(place(of)).or_default().push(node);
+        }
+    }
     for (node, of) in calls.nodes().iter().enumerate() {
         let Item::Leaf(text) = of.item else {
             continue;
         };
-        let nodes = tree.nodes();
-        let there = nodes.partition_point(|there| there.range().start < of.range().start);
+        let here = words.get_mut(&place(of)).and_then(Vec::pop);
+        let there = here.expect("a chain writes no word anew");
         let (word, mark) = (said.written.remove(&node), said.unseen.get(&node).copied());
         let in_the_text = (
             read.words.written.get(&there),

@@ -80,6 +80,7 @@ mod lists;
 mod literal;
 mod long;
 mod loops;
+mod maps;
 mod matching;
 mod mixing;
 mod names;
@@ -116,7 +117,7 @@ use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
-use crate::library::Head;
+use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -466,7 +467,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         let makes_one = match &self.scoped.roles[id] {
             Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
-            Role::Generic { of, .. } => of.gives_an_option(),
+            Role::Generic { of, .. } => of.gives_an_option() || *of == Generic::Pair,
             _ => false,
         };
         if makes_one {
@@ -569,7 +570,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_loop(at, *of, args, options, active)?
             }
             Role::Generic { of, args } if of.has_delegate() => {
-                self.begin_asking(at, args, active)?
+                self.begin_asking(at, *of, args, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::Stateful { of, args, .. } if of.compares_lists() => {
@@ -642,7 +643,9 @@ impl<'t> Walk<'t, '_, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
-            Role::List(items) => Task::each(instance, items.iter().copied(), active),
+            Role::List(items) | Role::Map(items) => {
+                Task::each(instance, items.iter().copied(), active)
+            }
             Role::Operation { args, options, .. } => {
                 let options = options.iter().map(|&(_, value)| value);
                 self.needs_of_operation(at, args.iter().copied().chain(options), active)
@@ -792,6 +795,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Call { .. } => self.compute_called(at, active),
             Role::Apply(_) => self.applied(at, &active),
             Role::List(items) => self.compute_list(instance, items, active)?,
+            Role::Map(items) => self.compute_map(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {
                 let column = self.compute_operation(at, *of, args, options, active)?;
