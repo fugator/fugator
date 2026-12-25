@@ -445,6 +445,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
+to compare a number with that of the tick before takes four, once for the elements that several lists share;
 an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
 or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
 a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
