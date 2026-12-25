@@ -39,7 +39,6 @@ impl Checker<'_, '_> {
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
-        self.sizes_that_may_differ();
     }
 
     /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
