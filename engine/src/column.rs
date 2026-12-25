@@ -953,6 +953,7 @@ impl Data {
                         match geometry {
                             Geometry::Curve => Value::Curve(vertices),
                             Geometry::Mesh => Value::Mesh(vertices),
+                            Geometry::Anim => Value::Anim(vertices),
                         }
                     }
                     Of::Rasters => Value::Layers(named(values)),
@@ -1081,10 +1082,11 @@ impl Data {
                 let pairs = entries.map(|(k, v)| Value::Pair(Box::new([k.clone(), v.clone()])));
                 Data::map(Data::of(&Value::List(pairs.collect()), lanes, types), lanes)
             }
-            Value::Curve(vertices) | Value::Mesh(vertices) => {
+            Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
                 let of = match value {
                     Value::Curve(_) => Geometry::Curve,
-                    _ => Geometry::Mesh,
+                    Value::Mesh(_) => Geometry::Mesh,
+                    _ => Geometry::Anim,
                 };
                 let list = Data::of(&Value::List(vertices.clone()), lanes, types);
                 Data::geometry(of, list, lanes)
@@ -1140,14 +1142,14 @@ impl Data {
         Data::record(&Rc::new(names), vec![vertices], lanes)
     }
 
-    /// The lists of the vertices of curves or meshes.
+    /// The lists of the vertices of curves or meshes, or of the keys of animations.
     pub(crate) fn vertices(&self) -> &Lists {
         match self {
             Data::Record(of) => match &of.fields[..] {
                 [Data::List(vertices)] => vertices,
                 _ => unreachable!("they have the list of their vertices"),
             },
-            _ => unreachable!("the checker gives a curve or a mesh"),
+            _ => unreachable!("the checker gives a curve, a mesh or an animation"),
         }
     }
 

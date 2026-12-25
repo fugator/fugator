@@ -192,7 +192,8 @@ pub(crate) fn as_written(value: &mut Value) {
             Value::List(values)
             | Value::Events(values)
             | Value::Curve(values)
-            | Value::Mesh(values) => todo.extend(values),
+            | Value::Mesh(values)
+            | Value::Anim(values) => todo.extend(values),
             Value::Audio(voices) => {
                 for voice in voices {
                     voice.name.truncate(written(&voice.name).len());

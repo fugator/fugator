@@ -21,7 +21,9 @@ use crate::library::Vector;
 use edge::Edge;
 use tube::Tube;
 
-pub(crate) use curve::{Cuts, Point, grown, length, measured, mixed, normal, share};
+pub(crate) use curve::{
+    Cuts, Point, grown, length, measured, mixed, normal, pieces, share, weights,
+};
 pub(crate) use fit::{Piece, fit, handles};
 pub(crate) use paint::{Band, Blend, Hit, MANY, ONE, Shape, least, mean};
 pub(crate) use steps::{Steps, Unwatched, V3, Watched};
