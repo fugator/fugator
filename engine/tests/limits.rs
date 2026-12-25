@@ -238,8 +238,9 @@ fn what_lies_in_a_message_counts() {
     }
 }
 
-/// TYPE-20, TYPE-22: what is wrong beside the uses of a name is wrong however many uses there are. The time that the
-/// check takes for each of them does not grow with their number.
+/// TYPE-20, TYPE-22: what is wrong beside the uses of a name, or at one of them, is wrong however many uses there are. The
+/// time that the check takes for each of them does not grow with their number; each one that is wrong takes the time for
+/// all of them once more.
 #[test]
 fn a_name_may_have_many_uses() {
     let findings = |bindings: &str, first: &str, one: &str, uses: usize| {
@@ -254,6 +255,7 @@ fn a_name_may_have_many_uses() {
         ("xs []", "", " (sum xs)"),
         (&format!("f (fn [x] (+ x 1)) y {wrong}"), "", " (f 1)"),
         ("f (fn [x] (+ x 1))", wrong, " (f 1)"),
+        ("f (fn [x] (+ x 1))", "(f 1) (f true)", " (f 1)"),
         (&format!("y {wrong} xs []"), "", " (sum xs)"),
     ] {
         let few = findings(bindings, first, one, 3);

@@ -24,7 +24,7 @@ use crate::device;
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
-use crate::read::{self, Item, Tree};
+use crate::read::{self, Item, Tree, apart};
 use crate::scope::{self, CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
@@ -516,15 +516,19 @@ pub(crate) fn read(
 
 /// The tree of a text with every chain of `|>` written out as the calls it stands for (DEFOP-31). What a word names
 /// hangs on its place in its call, and what is a chain on the names: so they are looked for, also in the expressions
-/// that belong to no program (MOD-25), until there is none.
+/// that belong to no program (MOD-25), until there is none. Which names a pair gives that is taken apart (DATA-04), only
+/// a tree says in which it is written out: there they are looked for.
 pub(crate) fn without_chains<'a>(
     text: &str,
     mut tree: Tree<'a>,
     value: Option<usize>,
 ) -> Result<Tree<'a>, &'static str> {
-    while (0..tree.size()).any(|node| tree.leaf(node) == Some("|>")) {
-        let read = read_with(text, &tree, value, true)?;
-        let program = read.tree(&tree);
+    let is_an_arrow = |tree: &Tree<'_>, node: usize| tree.leaf(node) == Some("|>");
+    while (0..tree.size()).any(|node| is_an_arrow(&tree, node)) {
+        let pairs = apart::Names::of(&tree);
+        let written = tree.clone().with_pairs_apart(&pairs);
+        let read = read_with(text, &written, value, true)?;
+        let program = read.tree(&written);
         let forms = read.tops.len() - usize::from(value.is_some());
         let program = program.with_values_behind(forms);
         let tops: Vec<usize> = (program.tops().iter().chain(program.values()).copied()).collect();
@@ -533,7 +537,14 @@ pub(crate) fn without_chains<'a>(
             read.tops[place] + node - tops[place]
         };
         let chains = scope::chains(&program, &read.modules);
-        let chains: HashSet<usize> = chains.into_iter().map(in_the_text).collect();
+        // Each arrow stands once in both, at its place in the text.
+        let place = |tree: &Tree<'_>, node: usize| tree.nodes()[node].range().start;
+        let heads = chains.into_iter().map(in_the_text);
+        let heads = heads.filter_map(|chain| written.children(chain).first());
+        let heads: HashSet<usize> = heads.map(|&head| place(&written, head)).collect();
+        let arrows = (0..tree.size()).filter(|&node| is_an_arrow(&tree, node));
+        let chains = arrows.filter(|&node| heads.contains(&place(&tree, node)));
+        let chains: HashSet<usize> = chains.filter_map(|node| tree.parent(node)).collect();
         if chains.is_empty() {
             break;
         }

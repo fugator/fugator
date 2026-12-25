@@ -1797,10 +1797,13 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// All uses of a name meet its type, if each of them fits and nothing is wrong with what they fix: then the checks
-    /// that waited for them have run.
+    /// that waited for them have run. Where one of them has a hole, they are only tried: what it leaves open is open
+    /// before those checks run.
     fn all_meet(&mut self, meeting: &mut Meeting, uses: &[(Type, usize)]) -> bool {
         let trial = self.try_out();
         let all_fit = self.fit(meeting.own, uses);
+        let mut types = uses.iter().map(|&(want, _)| want).chain([meeting.own]);
+        let has_a_hole = types.any(|of| self.types.has_any(of));
         if all_fit {
             self.run_waiting();
         }
@@ -1808,7 +1811,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.go_back(trial);
             return false;
         }
-        self.keep(trial);
+        if has_a_hole {
+            self.go_back(trial);
+            self.fit(meeting.own, uses);
+        } else {
+            self.keep(trial);
+        }
         meeting.hold(uses);
         true
     }

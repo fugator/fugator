@@ -337,6 +337,8 @@ struct Tried<'a> {
     /// The checks that ran, and those that no list of an open type may name any more.
     ran: Vec<(usize, (Later<'a>, Option<usize>))>,
     looked_at: Vec<usize>,
+    /// How many of the first in the list of an open type are among them already.
+    noted: HashMap<u32, usize>,
 }
 
 /// Where a trial began, with what the checker had found by then.
@@ -596,7 +598,10 @@ impl<'a> Checker<'_, 'a> {
             let Some(mut checks) = self.waiting.by_it_alone.remove(&of) else {
                 continue;
             };
-            self.note_a_look(&checks);
+            if let Some(tried) = &mut self.waiting.tried {
+                let noted = tried.noted.remove(&of).unwrap_or(0);
+                tried.looked_at.extend(&checks[noted..]);
+            }
             self.types.shorten(Type::Var(of));
             match self.types.now(Type::Var(of)) {
                 Type::Var(other) => {
@@ -604,6 +609,9 @@ impl<'a> Checker<'_, 'a> {
                     let there = self.waiting.by_it_alone.entry(other).or_default();
                     if there.len() < checks.len() {
                         std::mem::swap(there, &mut checks);
+                        if let Some(tried) = &mut self.waiting.tried {
+                            tried.noted.insert(other, there.len());
+                        }
                     }
                     there.append(&mut checks);
                 }
@@ -612,12 +620,6 @@ impl<'a> Checker<'_, 'a> {
         }
         if std::mem::take(&mut self.types.let_go) {
             self.waiting.changed.extend(self.waiting.checks.keys());
-        }
-    }
-
-    fn note_a_look(&mut self, checks: &[usize]) {
-        if let Some(tried) = &mut self.waiting.tried {
-            tried.looked_at.extend(checks);
         }
     }
 
@@ -692,7 +694,9 @@ impl<'a> Checker<'_, 'a> {
                 continue;
             };
             self.waiting.changed.remove(&number);
-            self.note_a_look(&[number]);
+            if let Some(tried) = &mut self.waiting.tried {
+                tried.looked_at.push(number);
+            }
             from = number + 1;
             let Some((check, place)) = self.waiting.checks.get(&number).cloned() else {
                 continue;

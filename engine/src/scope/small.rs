@@ -198,10 +198,8 @@ impl Within {
 
 /// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
-    matches!(
-        head,
-        "generate" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
-    ) || is_over_a_collection(head)
+    head == "generate"
+        || is_over_a_collection(head)
         || goes_over_a_text(head)
         || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
 }
@@ -209,6 +207,10 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
 /// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
 fn is_over_a_collection(head: &str) -> bool {
     is_of_collections(head)
+        || matches!(
+            head,
+            "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+        )
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)
 }
@@ -586,16 +588,10 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
-    /// `for-each`, whose body is none, a `generate`, a form that draws, or one over a text.
+    /// `for-each`, whose body is none, a `generate`, or one over a text.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
-            Role::ForEach { .. }
-            | Role::Generate { .. }
-            | Role::Geometry { .. }
-            | Role::FitCurve { .. }
-            | Role::Draw(_)
-            | Role::Text(_)
-            | Role::Format(_) => false,
+            Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,
             Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
             role => match role.stateful() {
                 Some(of) => of.compares_lists(),

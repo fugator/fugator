@@ -23,12 +23,32 @@ enum Shown {
     Bound(usize),
     /// What this name stands for that no text shows.
     Named(String),
+    /// Something in a text of which it does not say what it gives; and something of which the program says it, a
+    /// record or a case.
+    Unsaid,
+    Made,
+    /// The field to which this path leads, in what the name stands for.
+    Field(String, Box<Shown>),
 }
 
 impl Shown {
     /// Whether the text alone says it, so that it is the same in every tick.
     fn is_settled(&self) -> bool {
-        matches!(self, Shown::Text(_, names) if names.iter().all(Shown::is_settled))
+        match self {
+            Shown::Text(_, names) => names.iter().all(Shown::is_settled),
+            Shown::Field(_, of) => of.is_fixed(),
+            _ => false,
+        }
+    }
+
+    /// The same where a record or a case only holds it.
+    fn is_fixed(&self) -> bool {
+        match self {
+            Shown::Text(_, names) => names.iter().all(Shown::is_fixed),
+            Shown::Field(_, of) => of.is_fixed(),
+            Shown::Made => true,
+            _ => false,
+        }
     }
 }
 
@@ -83,11 +103,41 @@ impl Checker<'_, '_> {
 }
 
 /// Whether it may give something else at each place where its text stands: it has a state of its own, or it reads its
-/// place (RAND-02). A `prev` looks at its name, which the text shows.
+/// place (RAND-02) or whether the branch around it was just entered. A `prev` looks at its name, which the text shows.
 fn differs_by_its_place(role: &Role) -> bool {
     role.cells() > 0
-        || matches!(role, Role::EveryWhen { .. })
+        || matches!(role, Role::EveryWhen { .. } | Role::Entered { .. })
         || matches!(role, Role::Make(maker) if maker.reads_its_place())
+}
+
+/// Whether the text does not say what it gives, though that is the same everywhere in one tick: it reads something that
+/// may be another value in the next one, or an operator of the program gives it.
+fn is_unsaid(role: &Role) -> bool {
+    matches!(
+        role,
+        Role::Pulse { .. }
+            | Role::Prev { .. }
+            | Role::Read(_)
+            | Role::Source(_)
+            | Role::Content { .. }
+            | Role::Fired(_)
+            | Role::Status { .. }
+            | Role::Moment(_)
+            | Role::Call { .. }
+            | Role::Bare { .. }
+            | Role::Miscalled { .. }
+    )
+}
+
+/// Whether it names a record or a case, which the text of a size does not say either.
+fn builds_a_value(role: &Role) -> bool {
+    matches!(
+        role,
+        Role::Record { .. }
+            | Role::Case { .. }
+            | Role::BareBuilder
+            | Role::Is { case: Some(_), .. }
+    )
 }
 
 /// Whether it has a cell, is an effect or declares a port.
@@ -347,15 +397,16 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     fn shown_by(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
-        if self.is_a_path(node) {
-            return Shown::Text(tree.text(node), Vec::new());
-        }
         if let Some(&binding) = self.used.get(&node) {
             let of = &scoped.bindings[binding];
-            return match given.args.get(&binding) {
+            let value = match given.args.get(&binding) {
                 Some((arg, outer)) => self.shown(*arg, &Rc::clone(outer), seen),
                 None if scoped.roles[of.form()].is_let() => self.shown(of.expression, given, seen),
                 None => Shown::Bound(binding),
+            };
+            return match tree.fields(node).is_empty() {
+                true => value,
+                false => Shown::Field(tree.text(node), Box::new(value)),
             };
         }
         if tree.name(node).is_some() {
@@ -402,53 +453,32 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
                 _ if self.differs_by_its_place(node) => Shown::At(node, given.calls.clone()),
                 _ => {
-                    let names = (node..tree.end(node)).filter(|&k| {
-                        k != node
-                            && !self.is_a_path(k)
-                            && (self.used.contains_key(&k) || self.is_the_head_of_a_call(k))
-                    });
-                    let names: Vec<usize> = names.collect();
-                    let names = names.into_iter().map(|k| match self.used.contains_key(&k) {
-                        true => self.shown(k, given, seen),
-                        false => Shown::Named(tree.text(k)),
-                    });
-                    Shown::Text(tree.text(node), names.collect())
+                    let mut names = Vec::new();
+                    let inside = node..scoped.ends[node];
+                    for (role, k) in scoped.roles[inside.clone()].iter().zip(inside) {
+                        if k != node && self.used.contains_key(&k) {
+                            names.push(self.shown(k, given, seen));
+                        } else if is_unsaid(role) {
+                            names.push(Shown::Unsaid);
+                        } else if builds_a_value(role) {
+                            names.push(Shown::Made);
+                        }
+                    }
+                    Shown::Text(tree.text(node), names)
                 }
             },
         }
     }
 
-    /// Whether something in this text may give something else at each place where the same text stands.
+    /// Whether something in this text may give something else at each place where the same text stands. What a `fn` reads
+    /// it reads at its own place, whoever calls it (FN-20).
     fn differs_by_its_place(&mut self, node: usize) -> bool {
         let scoped = self.checker.scoped;
         let nodes = node..scoped.ends[node];
         self.looked_at += nodes.len();
         scoped.roles[nodes].iter().any(|role| match *role {
             Role::Call { defop, .. } | Role::Bare { defop, .. } => self.differing[defop],
-            Role::Apply(used) => {
-                let function = scoped.bindings[scoped.uses[used].binding].expression;
-                match scoped.roles[function] {
-                    Role::Fn { .. } => scoped.roles[function..scoped.ends[function]]
-                        .iter()
-                        .any(differs_by_its_place),
-                    _ => false,
-                }
-            }
             ref role => differs_by_its_place(role),
-        })
-    }
-
-    /// Whether a field path stands here: what it leads to, no other text says.
-    fn is_a_path(&self, leaf: usize) -> bool {
-        self.used.contains_key(&leaf) && !self.checker.tree.fields(leaf).is_empty()
-    }
-
-    /// Whether the name of an operator stands here at the head of a call: what the call gives, the text does not say.
-    fn is_the_head_of_a_call(&self, leaf: usize) -> bool {
-        let tree = self.checker.tree;
-        tree.parent(leaf).is_some_and(|call| {
-            tree.children(call).first() == Some(&leaf)
-                && matches!(self.checker.scoped.roles[call], Role::Call { .. })
         })
     }
 }

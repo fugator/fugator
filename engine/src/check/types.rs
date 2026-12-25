@@ -744,6 +744,11 @@ impl Types {
         self.find(t, |types, t| matches!(types.name(t), Some(Name::Rigid(_))))
     }
 
+    /// Whether a hole lies in it.
+    pub(super) fn has_any(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| types.is_any(t))
+    }
+
     /// Whether a hole lies in it, or something of which nothing is known.
     pub(super) fn has_hole(&mut self, t: Type) -> bool {
         self.find(t, |types, t| {
