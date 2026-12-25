@@ -29,8 +29,8 @@ Satz N60 zu W2 ([[ADR-0124]]). Der Wortlaut setzt um, was `nd-abschluss.md` (Zei
 An einer Deklaration, deren Art das Modell nicht kennt, hält es an (Kasten `library` in [[20-expressions]]). Kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet der Prüfer ihn nicht ([[MOD-52]]); ein Modul der Bibliothek bringt ohne `:as` keinen Namen ([[MOD-06]]):
 
 ```fuga open=library
-(Tracker kinect :device 1)
-(count (port kinect bodies))
+(Ndi kamera :name "REGIE")
+(port kamera image)
 ```
 ```fuga clean open=library
 (Venue Foyer (Surface boden) (Surface) (Output wand :display 1))

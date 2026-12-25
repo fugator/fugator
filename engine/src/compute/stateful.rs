@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use super::lifted::{Texel, like_lanes, same_lanes, smoothed};
+use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
@@ -198,12 +198,11 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        self.more_steps(now.text().saturating_add(now.entries(true)))?;
-        let same = same_lanes(before, now, lanes);
+        let same = self.compare(|left| like_lanes(before, now, lanes, true, left))?;
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
         if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
-            && like_lanes(before, now, lanes, false) != same
+            && self.compare(|left| like_lanes(before, now, lanes, false, left))? != same
         {
             return Err(POOLS_THAT_SHOW_THE_SAME);
         }

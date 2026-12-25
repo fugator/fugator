@@ -58,6 +58,7 @@ mod animation;
 mod blocks;
 mod branch;
 mod cells;
+mod civil;
 mod collections;
 mod components;
 mod composed;
@@ -82,6 +83,7 @@ mod long;
 mod loops;
 mod maps;
 mod matching;
+mod medium;
 mod mixing;
 mod names;
 mod operators;
@@ -614,10 +616,12 @@ impl<'t> Walk<'t, '_, '_> {
         match &self.scoped.roles[id] {
             Role::Operator(_)
             | Role::Timed(_)
+            | Role::Dated(_)
             | Role::Make(_)
             | Role::Text(_)
             | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Named { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::FormatTime { args, .. } => Task::each(instance, [args[0]], active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -700,6 +704,10 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
+            Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
+            Role::ToWrite { args, .. } | Role::Osc(args) => {
+                Task::each(instance, args.iter().copied(), active)
+            }
             _ => Vec::new(),
         }
     }
@@ -846,7 +854,20 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Status { of, status } => {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
             }
+            Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
+            Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
+            Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
+            Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
+            Role::Dated(dated) => self.compute_dated(at, *dated, active)?,
+            Role::FormatTime {
+                args,
+                pattern,
+                lang,
+            } => {
+                let pattern = pattern.as_ref().expect("the checker asks for one");
+                self.compute_format_time((instance, args[0]), pattern, lang.flatten(), active)?
+            }
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
             Role::Format(parts) => {

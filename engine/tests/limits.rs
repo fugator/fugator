@@ -85,6 +85,50 @@ fn a_tick_that_compares_many_parts_reaches_a_limit() {
     }
 }
 
+/// STATE-06, STATE-27, STATE-28: lists that share their elements show far more than the engine holds. What compares
+/// them with those of the tick before does it once for each element; else each of these would reach the limit.
+#[test]
+fn what_lists_share_is_compared_once() {
+    let definitions = "(defrecord R (xs (List (List Int)))) (instance Lerp R (lerp [a b w] b))
+      (defrecord V (xs (List (Volume Float)))) (instance Lerp V (lerp [a b w] b))";
+    let list = "(for-each [j (range 60000)] j)";
+    let pool = "(pool Int :capacity 40000 :domain :cpu :init (fn [i] i))";
+    let raster = "(generate (vox 100 20 20) (fn [p] p.uvw.x))";
+    for (of, each, body) in [
+        (list, "c", "(changed? xs)"),
+        (list, "(take c (- 60000 j))", "(changed? xs)"),
+        (list, "c", "(count (debounce xs 0.01))"),
+        (list, "c", "(changed? {1 (pair xs (Some xs))})"),
+        (list, "c", "(let [r (smooth (R :xs xs) 0.1)] (count r.xs))"),
+        (pool, "c", "(changed? xs)"),
+        (
+            raster,
+            "c",
+            "(let [v (smooth (V :xs xs) 0.1)] (count v.xs))",
+        ),
+    ] {
+        let shared = format!("[c {of} xs (for-each [j (range 40000)] {each})]");
+        let text = format!("{definitions} (let {shared} {body})");
+        assert_eq!(stop(&text, 3), None, "{text}");
+    }
+}
+
+/// Lists that lie elsewhere among their elements in each tick are compared one by one, and that has a limit.
+#[test]
+fn a_tick_that_compares_lists_that_moved_reaches_a_limit() {
+    for (count, reason) in [
+        (100, None),
+        (60_000, Some("more steps than the engine counts")),
+    ] {
+        let text = format!(
+            "(let [n (+ (prev n 0) 1) ls (for-each [j (range {count})] \"abcdefgh\")]
+               (changed? (for-each [j (range {count})] (if (= n 1) (take ls j) (take-last ls j)))))"
+        );
+        assert_eq!(stop(&text, 1), None, "{text}");
+        assert_eq!(stop(&text, 2).as_deref(), reason, "{text}");
+    }
+}
+
 /// A number and a vector have few parts: what computes with them does not count toward that limit, so that a long
 /// loop goes on. Here comparisons bring the tick close to it.
 #[test]
@@ -235,5 +279,30 @@ fn what_lies_in_a_message_counts() {
             assert_eq!(stop(&slow, 1), None, "{slow}");
             assert_eq!(stop(&slow, 8).as_deref(), Some(kept), "{slow}");
         }
+    }
+}
+
+/// TYPE-20, TYPE-22: what is wrong beside the uses of a name, or at one of them, is wrong however many uses there are. The
+/// time that the check takes for each of them does not grow with their number; each one that is wrong takes the time for
+/// all of them once more.
+#[test]
+fn a_name_may_have_many_uses() {
+    let findings = |bindings: &str, first: &str, one: &str, uses: usize| {
+        let text = format!("(let [{bindings}]\n(+ {first}{}))", one.repeat(uses));
+        match run(&Program::new(&text), &Recording::ticks(1)) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let wrong = "(or-else (Some 1) true)";
+    for (bindings, first, one) in [
+        ("xs []", "", " (sum xs)"),
+        (&format!("f (fn [x] (+ x 1)) y {wrong}"), "", " (f 1)"),
+        ("f (fn [x] (+ x 1))", wrong, " (f 1)"),
+        ("f (fn [x] (+ x 1))", "(f 1) (f true)", " (f 1)"),
+        (&format!("y {wrong} xs []"), "", " (sum xs)"),
+    ] {
+        let few = findings(bindings, first, one, 3);
+        assert_eq!(findings(bindings, first, one, 4_000), few, "{bindings}");
     }
 }

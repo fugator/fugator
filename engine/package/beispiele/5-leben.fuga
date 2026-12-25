@@ -1,0 +1,40 @@
+; Das Spiel des Lebens von Conway: Jede Zelle sieht nur ihre acht Nachbarn.
+(Control tempo :default 10.0 :range [1.0 30.0])
+(Trigger neu)
+
+(let [uhr     (+ (fract (prev uhr 0.0)) (* (control tempo) (seconds tick-dt)))
+      schritt (>= uhr 1.0)
+      saat    (+ (prev saat 0) (if (fired? neu) 1 0))
+      frisch  (fired? neu)
+      zufall  (generate (rel 0.2)
+                (fn [p] (if (< (hash-float p.px.x p.px.y saat) 0.333) 1.0 0.0)))
+      alt     (prev welt zufall)
+      welt    (generate (rel 0.2)
+                (fn [p]
+                  (let [w p.size.x
+                        h p.size.y
+                        l (mod (+ p.px.x (- w 1)) w)
+                        r (mod (+ p.px.x 1) w)
+                        o (mod (+ p.px.y (- h 1)) h)
+                        u (mod (+ p.px.y 1) h)
+                        m p.px.x
+                        c p.px.y
+                        n (+ (texel alt (ivec2 l o)) (texel alt (ivec2 m o)) (texel alt (ivec2 r o))
+                             (texel alt (ivec2 l c))                         (texel alt (ivec2 r c))
+                             (texel alt (ivec2 l u)) (texel alt (ivec2 m u)) (texel alt (ivec2 r u)))
+                        lebt (> (texel alt p.px) 0.5)]
+                    (if frisch
+                        (texel zufall p.px)
+                        (if schritt
+                            (if (or (= n 3.0) (and lebt (= n 2.0))) 1.0 0.0)
+                            (texel alt p.px))))))
+      leer    (generate (rel 0.2) (fn [p] 0.0))
+      ab      (* 0.5 (seconds tick-dt))
+      glut    (generate (rel 0.2)
+                (fn [p]
+                  (if (> (texel welt p.px) 0.5)
+                      1.0
+                      (max 0.0 (- (min 0.25 (texel (prev glut leer) p.px)) ab)))))]
+  (generate (rel 1.0)
+    (fn [p] (texel glut (ivec2 (/ p.px.x 5) (/ p.px.y 5))))))
+

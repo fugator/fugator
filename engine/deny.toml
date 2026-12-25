@@ -1,7 +1,7 @@
 # The licences every crate in Cargo.lock may carry (ADR-0083 sentence 1). A crate that offers a choice needs one of them,
 # one that demands several needs all (sentence 2); this holds for every crate in the lock file (sentence 3). The check
 # sees those that some system builds; the others in the lock file are to be read by hand when it changes.
-# Check with, in engine/gpu/: cargo deny check licenses
+# Check with, in engine/gpu/ and in engine/media/: cargo deny check licenses
 
 [graph]
 all-features = true

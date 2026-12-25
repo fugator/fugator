@@ -6,10 +6,9 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, Left, Type};
+use super::types::{ANY, Left, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::part::FAULT;
 use crate::scope::{Declared, Role};
 
 impl Checker<'_, '_> {
@@ -135,8 +134,9 @@ impl Checker<'_, '_> {
         values: Vec<Type>,
     ) -> Type {
         self.only_beside_texels(&args, values.clone());
-        let mut instances = self.scoped.interfaces[interface].instances.keys();
-        if !instances.any(|of| matches!(of, Declared::Raster(..))) {
+        let of = &self.scoped.interfaces[interface];
+        let mut instances = of.instances.keys();
+        if !of.is_like_a_hole && !instances.any(|of| matches!(of, Declared::Raster(..))) {
             return self.method_as(id, true);
         }
         let out = self.types.left(self.line(id), Left::Waits);
@@ -156,17 +156,14 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
-        let instances = &self.scoped.interfaces[interface].instances;
-        let has_one = |&of: &Type| {
-            self.types.texel_of(of).is_some()
-                && (self.types.written(of)).is_some_and(|of| instances.contains_key(&of))
+        let of = &self.scoped.interfaces[interface];
+        let has_one = |&value: &Type| match self.types.written(value) {
+            Some(value) => {
+                matches!(value, Declared::Raster(..)) && of.instances.contains_key(&value)
+                    || (self.scoped).is_maybe_given(&of.name, &self.scoped.written(&value))
+            }
+            None => self.scoped.is_maybe_given(&of.name, &of.name),
         };
-        if values
-            .iter()
-            .any(|&of| self.both_hold_a_hole(interface, of))
-        {
-            self.unstated.get_or_insert(FAULT);
-        }
         let lifts = !values.iter().any(has_one);
         let of = self.method_as(node, lifts);
         self.becomes(of, out, node);
@@ -185,14 +182,17 @@ impl Checker<'_, '_> {
         let of = &self.scoped.defops[defop];
         let fresh = self.instantiate(id, defop);
         let (mut known, mut given) = (fresh.clone(), Vec::new());
+        let mut wanted = Vec::new();
         for (&arg, declared) in args.iter().zip(&of.types) {
-            if self.scoped.is_default(arg) {
-                continue;
+            if !self.scoped.is_default(arg) {
+                given.push((self.typ(arg), arg));
+                wanted.push(declared);
             }
+        }
+        for k in self.holes_last(&given) {
+            let ((mut got, arg), declared) = (given[k], wanted[k]);
             let signed = self.declared(declared);
             let want = self.types.substituted(signed, &fresh);
-            let mut got = self.typ(arg);
-            given.push((got, arg));
             if lifts {
                 got = self.types.texel_view(got);
             }
@@ -202,6 +202,17 @@ impl Checker<'_, '_> {
             }
         }
         self.answer_for(id, defop, &known);
+        let is_a_value = |&(of, _): &(Type, usize)| self.types.shape(of) == Shape::One;
+        let all_are_values = given.iter().all(is_a_value);
+        let mut signature = of.types.iter().chain([&of.result]);
+        let mut is_untyped = |of: &Declared| {
+            let of = self.declared(of);
+            self.carries(of, Types::is_any)
+        };
+        if lifts && !all_are_values && signature.any(&mut is_untyped) {
+            // Whether a type that only the library knows is one of texels, the checker does not know (FIND-03).
+            return ANY;
+        }
         let result = self.declared(&of.result);
         let result = self.types.substituted(result, &known);
         match lifts {
@@ -214,6 +225,8 @@ impl Checker<'_, '_> {
     /// is what the signature says, but any where a type variable stands.
     pub(super) fn call_that_misses(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
         self.miscalled(id, args);
+        // What its type variables stand for stays open.
+        self.instantiate(id, defop);
         let of = &self.scoped.defops[defop];
         let result = self.declared(&of.result);
         let unknown = of.variables.clone().map(|variable| (variable, ANY));

@@ -119,8 +119,11 @@ impl Walk<'_, '_> {
             return self.out.order.push(node);
         };
         self.out.effects.acts.push(place);
-        let goal = match self.out.outside.sink(target) {
+        let outside = &self.out.outside;
+        let sink = outside.sink(target);
+        let goal = match sink.filter(|&sink| outside.sinks[sink].shows.is_an_output()) {
             Some(sink) => Goal::Shown(sink),
+            // What takes messages is no output (PORT-49).
             None => {
                 self.is_no_output(node, (at, target));
                 Goal::None
@@ -203,13 +206,15 @@ impl Walk<'_, '_> {
         let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
         let is_brought = self.may_be_brought(target);
         let outside = &self.out.outside;
-        let is_an_output = outside.sink(name).is_some();
+        let sink = outside.sink(name);
+        let is_an_output = sink.is_some_and(|sink| outside.sinks[sink].shows.is_an_output());
+        let takes_messages = sink.is_some() && !is_an_output;
         let device = name.split_once('.').map(|(device, _)| device);
         let is_declared = outside.declared.contains_key(name);
         // Each rule for itself, so that one target can give two findings. A module may bring what the program lacks
         // (MOD-52).
         let is_wrong = [
-            // What shows a picture or light takes no message (PORT-48).
+            // What shows a picture or light, or plays a sound, takes no message (PORT-48).
             is_an_output,
             // An entry that no device has (PORT-47).
             !is_an_output && !is_brought && device.is_some_and(|device| self.has_no_entry(device)),
@@ -222,10 +227,13 @@ impl Walk<'_, '_> {
                     None => outside.written.contains(name),
                 },
             // A declaration that takes none (PORT-15, PORT-33, EFFECT-20).
-            is_declared && !is_an_output && self.is_no_target(node, name),
+            is_declared && sink.is_none() && self.is_no_target(node, name),
         ];
         for _ in is_wrong.into_iter().filter(|&is_wrong| is_wrong) {
             self.found("E-PORT-04", self.line(node));
+        }
+        if let Some(sink) = sink.filter(|_| takes_messages) {
+            return Goal::Told(sink);
         }
         match self.out.outside.of_main(name) {
             Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
