@@ -312,7 +312,9 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Data, &'static str> {
         let mut rasters = vec![Raster::none(); active.len()];
-        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let values: Vec<&Column> = portions.iter().map(|of| &of.value).collect();
+        let fits = self.of_one_size(&values, active);
+        for lane in (0..active.len()).filter(|&lane| fits[lane]) {
             let here = portions.iter().filter(|of| of.lanes()[lane]);
             let (shares, values): (Vec<f32>, Vec<&Column>) =
                 here.map(|of| (of.of_the_lanes()[lane], &of.value)).unzip();

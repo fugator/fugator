@@ -12,7 +12,7 @@ use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
 use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
-use super::lifted::{one_of, texels_of};
+use super::lifted::{common_size, one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
 use crate::check::NON_FINITE;
@@ -180,7 +180,18 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         self.cells.lifted.insert(at);
-        let mut generated = self.generated.remove(&at).unwrap_or_default();
+        let mut generated = match self.generated.remove(&at) {
+            Some(generated) => generated,
+            None => {
+                let written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+                let given = written.map(|&k| self.computed((at.0, k)).clone());
+                let given: Vec<Column> = given.collect();
+                if self.of_one_size(&given.iter().collect::<Vec<_>>(), active) != active {
+                    return Ok(false);
+                }
+                Generated::default()
+            }
+        };
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
         let done = self.all_of(at, of, active, &mut generated)?;
@@ -258,7 +269,8 @@ impl<'t> Walk<'t, '_, '_> {
             },
             Texelwise::Lifted { args, .. } => {
                 let args = args.iter().filter(|&&k| !self.scoped.is_default(k));
-                self.common_size(args.map(|&k| self.computed((instance, k))), lane)
+                let args = args.map(|&k| self.computed((instance, k)));
+                Ok(common_size(&args.collect::<Vec<_>>(), lane))
             }
         }
     }

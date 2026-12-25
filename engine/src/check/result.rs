@@ -726,6 +726,7 @@ impl Checker<'_, '_> {
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
+                counted: self.counted(),
                 unfinished: self.unfinished,
             },
             elements: outputs.iter().map(element).collect(),

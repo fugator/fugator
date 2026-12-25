@@ -178,7 +178,12 @@ impl<'t> Walk<'t, '_, '_> {
             }
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
-            None => Drawings::default(),
+            None => {
+                if self.mixes_in_no_way(instance, drawing, active) {
+                    return Ok(false);
+                }
+                Drawings::default()
+            }
         };
         drawings.given.resize(active.len(), None);
         loop {

@@ -56,9 +56,6 @@ pub(super) const INSTANCES: &str = "more instances than the engine counts";
 /// How many calls of recursive operators may lie in one another (PURE-59).
 const MOST_DEEP: usize = 1000;
 
-/// The reason to stop at more.
-const DEPTH: &str = "depth";
-
 /// One instance in one tick.
 pub(super) struct Frame {
     /// How many calls of recursive operators lead to it (PURE-31).
@@ -228,6 +225,16 @@ impl Frame {
     /// Why this node has no value, in each lane in which it is computed and has none.
     pub(super) fn lacks(&self, node: usize) -> Option<&Lacks> {
         self.lacks.get(&node)
+    }
+
+    /// Whether it lies in a call of a recursive operator.
+    pub(super) fn is_in_a_recursion(&self) -> bool {
+        self.deep > 0
+    }
+
+    /// Whether it is the instance of a call that fails, as it is one more than may lie in one another (PURE-59).
+    pub(super) fn is_too_deep(&self) -> bool {
+        self.deep > MOST_DEEP
     }
 
     /// The node has no value in the lanes for which this says why.
@@ -622,7 +629,6 @@ impl<'t> Walk<'t, '_, '_> {
         // A function lies in the calls around the place where it stands, not where it is called
         // (FN-03, PURE-31).
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
-        let called = matches!(scoped.roles[base], Role::Defop(_));
         let counts = self.is_recursive(base);
         let deep = frame.deep + usize::from(counts);
         if counts && self.takes_other_types(at.0, base, &of.types) {
@@ -636,8 +642,11 @@ impl<'t> Walk<'t, '_, '_> {
         if self.frames.len() >= MOST_INSTANCES || self.places > MOST_PLACES {
             return Err(INSTANCES);
         }
-        if called && deep > MOST_DEEP {
-            return Err(DEPTH);
+        if deep > MOST_DEEP {
+            if self.typed.counted.is_unsaid() {
+                return Err(FAULT);
+            }
+            self.reaches_the_limit = true;
         }
         let callee = if stateless {
             self.stateless += 1;
@@ -671,7 +680,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// Whether the operator at this node may call itself, also through others (PURE-31).
     pub(super) fn is_recursive(&self, base: usize) -> bool {
         match self.scoped.roles[base] {
-            Role::Defop(defop) => self.scoped.defops[defop].is_counted,
+            Role::Defop(defop) => self.typed.counted.holds(defop),
             _ => false,
         }
     }

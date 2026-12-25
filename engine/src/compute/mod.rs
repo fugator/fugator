@@ -273,6 +273,8 @@ struct Walk<'t, 'a, 'r> {
     lost: BTreeMap<Key, Vec<bool>>,
     /// Whether something has no value in this tick (FAIL-01).
     lacks_any: bool,
+    /// Whether some call lies too deep (PURE-59).
+    reaches_the_limit: bool,
     /// Why what is computed just now has no value, in the lanes in which that comes out only then.
     failed: Option<Lacks>,
     /// Where a hole has left an expression without a value that stands before the last one of a body, in a program
@@ -344,6 +346,7 @@ pub(crate) fn tick(
         makers: RefCell::default(),
         lost: BTreeMap::new(),
         lacks_any: false,
+        reaches_the_limit: false,
         failed: None,
         left_open: Vec::new(),
     };
@@ -396,29 +399,45 @@ pub(crate) fn alone(
 impl<'t> Walk<'t, '_, '_> {
     /// Computes these expressions of the top level, in their order, and all they need.
     fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
-        // What is still to compute, the next on top; each needs what is put above it.
-        let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true]);
-        while let Some(task) = todo.last() {
+        // What is still to compute, the next on top; each needs what is put above it, with the place of the one that does.
+        let roots = Task::each(TOP, roots.iter().rev().copied(), &[true]);
+        let mut todo: Vec<(Task, usize)> = roots.into_iter().map(|task| (task, 0)).collect();
+        while let Some((task, by)) = todo.last() {
             let at = task.at;
             let active: Rc<[bool]> = match self.column(at) {
                 None if !self.lacks_any => Rc::clone(&task.active),
                 _ => self.missing(at, &task.active).into(),
             };
             if !active.contains(&true) {
-                todo.pop();
+                match self.reaches_the_limit && self.is_given_up(at, &task.active) {
+                    // What needs it may need nothing else.
+                    true => todo.truncate(by + 1),
+                    false => _ = todo.pop(),
+                }
                 continue;
             }
             if self.typed.unfinished.calls.contains(&at.1) {
-                self.does_not_run(at, &active);
+                self.does_not_run(at, &active, &Lack::hole());
+                continue;
+            }
+            if self.reaches_the_limit && self.frames[&at.0].is_too_deep() {
+                self.does_not_run(at, &active, &Lack::too_deep());
                 continue;
             }
             self.begin(at, &active)?;
+            if let Some(why) = self.failed.take() {
+                self.has_no_value(at, why);
+                continue;
+            }
             let needs = self.needs(at, &active).into_iter();
             let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
             needs
                 .retain(|task| task.active.contains(&true) && !self.is_done(task.at, &task.active));
             if !needs.is_empty() {
-                todo.extend(needs.into_iter().rev());
+                if !self.reaches_the_limit || !self.gives_up(at, &active) {
+                    let by = todo.len() - 1;
+                    todo.extend(needs.into_iter().rev().map(|task| (task, by)));
+                }
                 continue;
             }
             if self.lacks_any && self.passes_on(at, &active)? {
@@ -434,7 +453,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
-                todo.pop();
                 continue;
             }
             let compared = self.compared(at);
@@ -449,7 +467,6 @@ impl<'t> Walk<'t, '_, '_> {
                 }
             };
             if !active.contains(&true) {
-                todo.pop();
                 continue;
             }
             let column = match column.active[..] == active[..] {
@@ -469,7 +486,10 @@ impl<'t> Walk<'t, '_, '_> {
             let (instance, id) = at;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
-            todo.pop();
+            // Where a call lies too deep, what needs this one may need no more.
+            if !self.reaches_the_limit {
+                todo.pop();
+            }
         }
         Ok(())
     }

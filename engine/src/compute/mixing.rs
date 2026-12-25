@@ -17,7 +17,7 @@ use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
 use super::lacking::{Lacks, first_of_each};
-use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
+use super::lifted::{LERP, Texel, common_size, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::check::LARGE_TYPES;
@@ -203,6 +203,15 @@ impl Portions {
             }
         }
         Ok(self)
+    }
+
+    /// The lanes in which there is a value.
+    fn lanes(&self) -> Vec<bool> {
+        let mut lanes = Vec::new();
+        for of in &self.all {
+            add(&mut lanes, of.lanes());
+        }
+        lanes
     }
 
     /// What computes a texel from these arguments, in this lane.
@@ -448,6 +457,13 @@ impl Walk<'_, '_, '_> {
         if over_texels && self.turn.by.is_a_device() {
             return Ok(false);
         }
+        if over_texels {
+            let values: Vec<&Column> = portions.all.iter().map(|of| &of.value).collect();
+            let lanes = portions.lanes();
+            if self.of_one_size(&values, &lanes) != lanes {
+                return Ok(false);
+            }
+        }
         let mut mixing = Mixing {
             way,
             mean: Data::Unit(Vec::new()),
@@ -481,7 +497,7 @@ impl Walk<'_, '_, '_> {
                 }
                 _ => {
                     let (texel, args) = portions.texel(lane, way);
-                    let size = self.common_size(args.iter().copied(), lane)?;
+                    let size = common_size(&args, lane);
                     self.count(size)?;
                     match self.in_blocks_over(&texel, &args, lane, size)? {
                         Some(raster) => done[lane] = raster,

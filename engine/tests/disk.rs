@@ -425,6 +425,27 @@ fn a_folder_takes_texts_and_pictures() {
     assert_eq!(png[16..24], [0, 0, 0, 4, 0, 0, 0, 2]);
 }
 
+/// FILE-89, FILE-94, FAIL-17: of each file a folder says whether it is written, in a later tick, and a script says the same.
+#[test]
+fn a_folder_says_what_became_of_each_file() {
+    let folder = Folder::new("results");
+    let text = "(Folder f :folder \"f\")\n\
+        (when (entered?) (for-each [name [\"a.txt\" \"../b.txt\" \"c/d.txt\"]] (send (WriteText name \"x\") -> f)))\n\
+        (let [of (port f results)\n      \
+              said (fn [is-one] (count (filter of is-one)))]\n  \
+          [(said (fn [r] (match r ((Ok _) true) ((Err _) false))))\n   \
+           (said (fn [r] (match r ((Ok _) false) ((Err e) (not e.unfinished)))))])";
+    let told = performed(&folder.project(text), 60 * 60, true, |told, send, _| {
+        if told.last().and_then(value) == Some("[2|1]") {
+            send.send(Ok(END.to_string())).unwrap();
+        }
+    });
+    assert_eq!(values(&told).first(), Some(&"[0|0]"));
+    assert_eq!(values(&told).last(), Some(&"[2|1]"));
+    assert_eq!(missed(&told), ["../b.txt"]);
+    is_as_recorded(text, &told);
+}
+
 /// FILE-90: however many files a tick writes, all of them are.
 #[test]
 fn a_folder_takes_many_files_at_once() {

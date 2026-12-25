@@ -456,14 +456,6 @@ impl<'a> Walk<'_, 'a> {
                 self.open_at(node, SIGNATURES);
             }
         }
-        // What a `Folder` says of each file, whether it was written, is a `Result` (FILE-89).
-        let devices = &self.out.outside.sources.devices;
-        let is_a_result = devices.iter().any(|of| {
-            matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
-        });
-        if is_a_result && output.is_some() {
-            self.open_at(node, part::FAILURE);
-        }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {
             node,

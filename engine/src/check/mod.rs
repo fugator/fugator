@@ -95,7 +95,7 @@ use places::Places;
 use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{FoundIn, Later, Waiting};
-pub(crate) use ways::Ways;
+pub(crate) use ways::{Counted, Ways};
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
@@ -198,6 +198,8 @@ pub(crate) struct Typed {
     pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
     /// The calls that a hole leaves unfinished as a whole.
     pub(crate) unfinished: Unfinished,
+    /// Which operators count towards the depth of a recursion.
+    pub(crate) counted: Counted,
 }
 
 /// What a hole leaves unfinished beyond its own place, and so a form that lacks a branch for a case.

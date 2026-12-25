@@ -332,6 +332,16 @@ impl Defop {
         let named = self.named.iter().position(|name| name == word)?;
         Some(self.positional() + named)
     }
+
+    /// The number of the parameter that the argument with this number among those of a call goes to, also where they do
+    /// not fit the parameters: then there may be none.
+    pub(crate) fn takes(&self, tree: &Tree<'_>, args: &[usize], arg: usize) -> Option<usize> {
+        match arg.checked_sub(self.positional()) {
+            None => Some(arg),
+            Some(named) if named % 2 == 1 => self.number_of(tree.keyword(args[arg - 1])?),
+            Some(_) => None,
+        }
+    }
 }
 
 /// How the arguments of a call fit the parameters of the `defop` it names.

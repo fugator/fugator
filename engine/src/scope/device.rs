@@ -7,6 +7,7 @@
 //! the entries are missing ([`ENTRIES`]); and at what another package brings ([`FALLBACKS`]).
 
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 
 use super::definitions::Sort;
 use super::defop::Declared;
@@ -146,8 +147,11 @@ impl<'a> Walk<'_, 'a> {
             outside.outputs.push(output);
         };
         if let Ports::Files(port) = kind.ports {
+            // Whether a file was written (FILE-89).
+            let parts = [Declared::String, Declared::Named(self.out.error)];
             add(Output {
                 events: true,
+                declared: Some(Declared::Result(Rc::new(parts))),
                 ..Output::new(owner, port)
             });
         }

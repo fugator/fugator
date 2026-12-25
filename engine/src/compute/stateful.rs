@@ -46,7 +46,7 @@ impl Walk<'_, '_, '_> {
         of: Stateful,
         args: &[usize],
         (branch, reader): (Option<usize>, Option<usize>),
-        active: Vec<bool>,
+        mut active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         if of.compares_lists() {
             return self.compute_compared(at, of);
@@ -115,6 +115,10 @@ impl Walk<'_, '_, '_> {
             }
             Stateful::Smooth => {
                 let value = self.compute_smooth(at, args, &active)?;
+                // Where nothing comes out, its cell stays as it is (FAIL-07).
+                for (on, why) in active.iter_mut().zip(self.failed.iter().flatten()) {
+                    *on &= why.is_none();
+                }
                 // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
                 let value = self.in_its_format(at, Column::new(value, active.clone()))?;
                 (value.data.clone(), value.data)
@@ -291,6 +295,7 @@ impl Walk<'_, '_, '_> {
         let data = match &value.data {
             Data::Raster(now) => {
                 let mut rasters: Vec<Raster> = now.clone();
+                let goes = self.of_one_size(&args, &goes);
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
                     rasters[lane] = self.raster_over(&texel, &args, lane)?;
                 }

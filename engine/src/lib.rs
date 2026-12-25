@@ -468,6 +468,9 @@ pub struct Lack {
     pub text: Rc<str>,
     /// Whether that began at a hole.
     pub unfinished: bool,
+    /// Whether the limit of the depth lies in what it stands in (PURE-26): nothing there holds state or has an effect, so
+    /// what stands behind it need not be computed.
+    pub(crate) is_too_deep: bool,
 }
 
 /// What one tick gives: the value of the program and its effects in their order.

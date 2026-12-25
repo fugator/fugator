@@ -146,7 +146,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => *of == Generic::Raise || of.that_fails().is_some(),
             Role::Catch(_) => true,
             // The library has more with `!` than the engine.
-            _ => tree.head(id).is_some_and(|head| head.ends_with('!')),
+            Role::Apart(_) => tree.head(id).is_some_and(|head| head.ends_with('!')),
+            _ => false,
         };
         let sends = |id: usize, _: &Role| matches!(scoped.form_at(tree, id), Some("send" | "emit"));
         let makes = |_: usize, role: &Role| makes_a_collection(role);

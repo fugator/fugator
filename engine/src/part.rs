@@ -26,9 +26,6 @@ pub(crate) const HEADLESS: &str = "call without a name";
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (HOLE-01). What does not need it, the model computes, and the engine does not yet.
 pub(crate) const HOLES: &str = "holes";
-/// What fails and what catches it (`88-failure`): `raise`, `try`, `catch`, `Result` and the names of the library that
-/// end with `!`.
-pub(crate) const FAILURE: &str = "failure";
 /// The operators that are written in another language, `delay` among them (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).

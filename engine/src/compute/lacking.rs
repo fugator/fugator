@@ -26,6 +26,15 @@ impl Lack {
         Lack {
             text: Rc::from(text),
             unfinished: false,
+            is_too_deep: false,
+        }
+    }
+
+    /// A call that lies too deep (PURE-59).
+    pub(super) fn too_deep() -> Lack {
+        Lack {
+            is_too_deep: true,
+            ..Lack::of("depth")
         }
     }
 
@@ -84,9 +93,12 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Nothing in this call runs, as it is unfinished (HOLE-05).
-    pub(super) fn does_not_run(&mut self, (instance, node): Key, active: &[bool]) {
+    pub(super) fn does_not_run(&mut self, (instance, node): Key, active: &[bool], why: &Lack) {
         self.lacks_any = true;
-        let why: Lacks = active.iter().map(|&on| on.then(Lack::hole)).collect();
+        let why: Lacks = active
+            .iter()
+            .map(|&on| on.then(|| why.clone()))
+            .collect();
         self.leaves_open((instance, node), &why);
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.has_no_value(node, why);
@@ -152,9 +164,14 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// The node has no value in the lanes for which this says why. What runs with it runs all the same.
-    pub(super) fn has_no_value(&mut self, at: Key, why: Lacks) {
+    pub(super) fn has_no_value(&mut self, at: Key, mut why: Lacks) {
         let (instance, node) = at;
         self.lacks_any = true;
+        if self.reaches_the_limit && !self.gives_up_at(at) {
+            for lack in why.iter_mut().flatten() {
+                lack.is_too_deep = false;
+            }
+        }
         self.leaves_open(at, &why);
         let lanes: Vec<bool> = why.iter().map(Option::is_some).collect();
         let frame = self.frames.get_mut(&instance).expect("it computes");
@@ -193,6 +210,44 @@ impl<'t> Walk<'t, '_, '_> {
             }
             _ => {}
         }
+    }
+
+    /// Whether the node gives up at once where something in it lies too deep: it stands in a call of a recursive operator,
+    /// and is no name, whose value is computed elsewhere, nor a loop that computes all its elements before it looks at them.
+    fn gives_up_at(&self, (instance, node): Key) -> bool {
+        self.frames[&instance].is_in_a_recursion()
+            && !matches!(
+                self.scoped.roles[node],
+                Role::Name(_) | Role::ForEach { .. } | Role::Fade { .. }
+            )
+    }
+
+    /// Whether this node lacks a value in some of these lanes because something in it lies too deep.
+    pub(super) fn is_given_up(&self, (instance, node): Key, active: &[bool]) -> bool {
+        let lacks = self.frames[&instance].lacks(node).into_iter().flatten();
+        let mut lacks = lacks.zip(active).filter(|&(_, &on)| on);
+        lacks.any(|(lack, _)| lack.as_ref().is_some_and(|lack| lack.is_too_deep))
+    }
+
+    /// Gives up the lanes of a node in which the first thing that lacks a value lies too deep, before the others are
+    /// computed: calls that call themselves twice would have no end. Whether it did in any.
+    pub(super) fn gives_up(&mut self, at: Key, active: &[bool]) -> bool {
+        if !self.gives_up_at(at)
+            || self.loops.contains_key(&at)
+            || self.drawn.contains_key(&at)
+            || self.generated.contains_key(&at)
+        {
+            return false;
+        }
+        let mut why = self.lacks_of_the_needs(at, active);
+        for lack in &mut why {
+            lack.take_if(|lack| !lack.is_too_deep);
+        }
+        let any = why.iter().any(Option::is_some);
+        if any {
+            self.has_no_value(at, why);
+        }
+        any
     }
 
     /// Goes on with a node of which all that it needs is done, but something lacks a value: notes in which of
@@ -284,7 +339,8 @@ impl<'t> Walk<'t, '_, '_> {
         why
     }
 
-    /// Why the node has no value in each lane, by what it needs: the first of them in the text says it (FAIL-19).
+    /// Why the node has no value in each lane, by what it needs: the first of them in the text says it (FAIL-19), as far as
+    /// that is known by now.
     fn lacks_of_the_needs(&self, at: Key, active: &[bool]) -> Lacks {
         let mut needs = self.needs(at, active);
         needs.retain(|task| self.needs_the_value(at, task.at));
@@ -293,17 +349,20 @@ impl<'t> Walk<'t, '_, '_> {
         let from = usize::from(is_applied).min(needs.len());
         needs[from..].sort_by_key(|task| task.at.1);
         let mut why = vec![None; active.len()];
+        let mut is_open = active.to_vec();
         for (k, task) in needs.iter().enumerate() {
             let (instance, node) = task.at;
             let (owner, lanes) = self.owner(instance, node);
-            let Some(lacks) = self.frames[&owner].lacks(node) else {
-                continue;
-            };
-            for lane in (0..active.len()).filter(|&lane| active[lane] && task.active[lane]) {
-                let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
-                if why[lane].is_none() && (k < from || self.is_read(at, node, lane)) {
-                    why[lane].clone_from(&lacks[there]);
+            let lacks = self.frames[&owner].lacks(node);
+            let there = |lane: usize| lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+            let given = self.frames[&owner].column(node);
+            let is_given = |lane: usize| given.is_some_and(|of| of.active[there(lane)]);
+            for lane in (0..active.len()).filter(|&lane| task.active[lane]) {
+                if !is_open[lane] || is_given(lane) || k >= from && !self.is_read(at, node, lane) {
+                    continue;
                 }
+                why[lane] = lacks.and_then(|lacks| lacks[there(lane)].clone());
+                is_open[lane] = false;
             }
         }
         why

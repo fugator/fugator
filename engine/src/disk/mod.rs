@@ -21,6 +21,7 @@ use crate::leaf::string_of;
 use crate::media::{Media, Opened};
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
+use crate::shown::shown_value;
 use crate::{Size, Value};
 use media::{Reader, Shown};
 use watch::{Bytes, Look, Place, Reads, Seen, Watch};
@@ -60,6 +61,8 @@ pub(crate) struct Disk {
     /// Those that the program no longer has, as long as something of what it sent them is still to be written.
     past_logs: Vec<Written<Lines>>,
     past_folders: Vec<Written<Folder>>,
+    /// What the folders deliver of the files that nothing even tries to write (FILE-89).
+    refused: Vec<Incoming>,
     /// Writes down what was read last.
     keeper: Option<Files>,
 }
@@ -206,6 +209,7 @@ impl Disk {
             folders: Vec::new(),
             past_logs: Vec::new(),
             past_folders: Vec::new(),
+            refused: Vec::new(),
             keeper: None,
         }
     }
@@ -653,7 +657,14 @@ impl Disk {
         for log in self.logs.iter().chain(&self.past_logs) {
             told.extend(log.lost());
         }
-        for folder in self.folders.iter().chain(&self.past_folders) {
+        incoming.append(&mut self.refused);
+        for folder in &self.folders {
+            for (name, result) in folder.tried() {
+                incoming.push(delivered(&folder.of.name, &name, &result));
+                told.extend(result.err().map(|reason| folder.misses(name, &reason)));
+            }
+        }
+        for folder in &self.past_folders {
             told.extend(folder.not_written());
         }
         let is_left = |log: &Written<Lines>| log.by.iter().any(|lines| !lines.is_done());
@@ -743,15 +754,19 @@ impl Disk {
                     .iter()
                     .for_each(|lines| lines.takes(moment, message.clone()));
             } else if let Some(folder) = self.folders.iter().find(|of| of.of.name == device)
-                && let Ok((folder, files)) = &folder.by
                 && let Value::ToWrite { name, content } = message
-                && let Err(reason) = files.takes(folder, &name, Content::Value(*content))
             {
-                told.push(Told::Missed {
-                    device,
-                    message: name,
-                    reason,
-                });
+                let taken = match &folder.by {
+                    Ok((folder, files)) => files.takes(folder, &name, Content::Value(*content)),
+                    Err(reason) => Err(reason.clone()),
+                };
+                if taken.is_err() {
+                    self.refused.push(delivered(&device, &name, &taken));
+                }
+                // That a folder takes nothing was told once.
+                if let (Err(reason), Ok(_)) = (taken, &folder.by) {
+                    told.push(folder.misses(name, &reason));
+                }
             }
         }
         told
@@ -818,6 +833,16 @@ fn closed<W>(before: &[Written<W>], devices: &[&Peripheral]) -> impl Iterator<It
     closed.map(|last| is_now(&last.of.name, State::Closed))
 }
 
+/// What the `Folder` of this name delivers of a file: whether it is written, or why not (FILE-89).
+fn delivered(device: &str, name: &str, result: &Result<(), String>) -> Incoming {
+    let text = |of: &str| shown_value(&Value::String(of.to_string()));
+    let says = match result {
+        Ok(()) => format!("(Ok {})", text(name)),
+        Err(reason) => format!("(Err (Error :text {} :unfinished false))", text(reason)),
+    };
+    Incoming::Says(device.to_string(), format!("results {says}"))
+}
+
 impl Written<Lines> {
     /// Tells how many lines were lost since the last time.
     fn lost(&self) -> Option<Told> {
@@ -828,9 +853,14 @@ impl Written<Lines> {
 }
 
 impl Written<Folder> {
-    /// Tells which files could not be written, of those that were tried since the last time.
+    /// The names of the files that were tried since the last time, each with what became of it.
+    fn tried(&self) -> impl Iterator<Item = (String, Result<(), String>)> {
+        self.by.iter().flat_map(|(_, files)| files.written())
+    }
+
+    /// Tells which of them could not be written.
     fn not_written(&self) -> impl Iterator<Item = Told> {
-        let tried = self.by.iter().flat_map(|(_, files)| files.written());
+        let tried = self.tried();
         tried.filter_map(|(name, result)| Some(self.misses(name, &result.err()?)))
     }
 }

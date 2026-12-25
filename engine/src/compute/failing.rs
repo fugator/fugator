@@ -18,8 +18,8 @@ impl Walk<'_, '_, '_> {
             Data::String(texts) => Lack::of(&texts[lane]),
             error => match error.fields() {
                 [Data::String(texts), Data::Bool(unfinished)] => Lack {
-                    text: Rc::clone(&texts[lane]),
                     unfinished: unfinished[lane],
+                    ..Lack::of(&texts[lane])
                 },
                 _ => unreachable!("an Error has these fields"),
             },

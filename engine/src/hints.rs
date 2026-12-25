@@ -159,12 +159,7 @@ impl<'s, 'a> Program<'s, 'a> {
         let Role::Defop(defop) = self.scoped.roles[function] else {
             return Some(arg);
         };
-        let defop = &self.scoped.defops[defop];
-        match arg.checked_sub(defop.positional()) {
-            None => Some(arg),
-            Some(named) if named % 2 == 1 => defop.number_of(self.tree.keyword(args[arg - 1])?),
-            Some(_) => None,
-        }
+        self.scoped.defops[defop].takes(self.tree, args, arg)
     }
 
     /// The argument that a call of the function gives to this parameter.

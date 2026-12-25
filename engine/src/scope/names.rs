@@ -359,7 +359,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
 /// For each node of a graph the circle it lies on, named by one of its members; none for a node
 /// on no circle. Tarjan's way through the strongly connected parts, with a stack of its own.
-pub(super) fn circles(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
+pub(crate) fn circles(edges: &[Vec<usize>]) -> Vec<Option<usize>> {
     let count = edges.len();
     let (mut number, mut low) = (vec![usize::MAX; count], vec![0; count]);
     let (mut open, mut is_open) = (Vec::new(), vec![false; count]);

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use super::Checker;
-use crate::scope::{Fit, Hole, Role};
+use crate::scope::{Hole, Role};
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
@@ -190,20 +190,14 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
 
     /// What this call gives the parameters of its operator.
     fn given_by(&self, call: usize, outer: &Rc<Given>) -> Rc<Given> {
-        let Role::Call {
-            defop,
-            args,
-            fit: Fit::Fits,
-            ..
-        } = &self.checker.scoped.roles[call]
-        else {
+        let Role::Call { defop, .. } = self.checker.scoped.roles[call] else {
             return Rc::default();
         };
-        let params = self.checker.scoped.defops[*defop].params.iter();
-        let is_written = |arg: usize| self.checker.tree.parent(arg) == Some(call);
-        let given = params.zip(args).filter(|&(_, &arg)| is_written(arg));
-        let given = given.filter_map(|(param, &arg)| {
-            Some((*self.bindings.get(param)?, (arg, Rc::clone(outer))))
+        let (tree, defop) = (self.checker.tree, &self.checker.scoped.defops[defop]);
+        let args = &tree.children(call)[1..];
+        let given = args.iter().enumerate().filter_map(|(k, &arg)| {
+            let param = defop.params[defop.takes(tree, args, k)?];
+            Some((*self.bindings.get(&param)?, (arg, Rc::clone(outer))))
         });
         let calls = outer.calls.iter().copied().chain([call]);
         Rc::new(Given {
