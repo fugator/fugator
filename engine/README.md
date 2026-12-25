@@ -157,7 +157,8 @@ through twice.
 **Devices.** The engine has every kind of device but `MidiIn`, `MidiOut`, `Touch` and `Camera` (#801), with `ok?`,
 `ready?` and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like
 the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
-picture is an effect of the tick. Only `fugator play` opens a device, below.
+picture is an effect of the tick. Only `fugator play` opens a device, below. The `Body` that a `Tracker` delivers is a
+record as a program writes one, unlike a `Pose`: two of them compare only with a `derive` (TRACK-02).
 
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
