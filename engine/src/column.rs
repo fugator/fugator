@@ -29,6 +29,7 @@ use crate::half::in_format;
 use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
+use crate::row::Row;
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
 use crate::{Texels, Value, Voice, carried};
 
@@ -40,9 +41,9 @@ type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
 /// over values in a row.
 #[derive(Clone, Debug)]
 pub(crate) enum Data {
-    Int(Vec<i32>),
-    Float(Vec<f32>),
-    Bool(Vec<bool>),
+    Int(Row<i32>),
+    Float(Row<f32>),
+    Bool(Row<bool>),
     /// Lanes share a text and do not each hold a copy.
     String(Vec<Rc<str>>),
     Keyword(Vec<Rc<str>>),
@@ -571,7 +572,7 @@ impl Data {
 
     /// The lanes these entries name, one after the other.
     pub(crate) fn pick(&self, lanes: &[usize]) -> Data {
-        fn pick<T: Clone>(values: &[T], lanes: &[usize]) -> Vec<T> {
+        fn pick<T: Clone, V: FromIterator<T>>(values: &[T], lanes: &[usize]) -> V {
             lanes.iter().map(|&lane| values[lane].clone()).collect()
         }
         match self {
@@ -670,11 +671,11 @@ impl Data {
                     };
                     all.extend_from_slice(&values[begin..begin + length]);
                 }
-                Data::$variant(all)
+                Data::$variant(all.into())
             }};
         }
         match whole.next().map(|&(data, _, _)| data) {
-            None => Data::Int(Vec::new()),
+            None => Data::Int(Row::default()),
             Some(Data::Int(_)) => of!(Int),
             Some(Data::Float(_)) => of!(Float),
             Some(Data::Bool(_)) => of!(Bool),
@@ -988,11 +989,11 @@ impl Data {
     }
 
     /// The texels of a raster that hold these, one for each lane, as a value has them.
-    fn as_texels(&self) -> Texels {
+    pub(crate) fn as_texels(&self) -> Texels {
         match self.here() {
-            Data::Int(v) => Texels::Int(v.clone()),
-            Data::Float(v) => Texels::Float(v.clone()),
-            Data::Bool(v) => Texels::Bool(v.clone()),
+            Data::Int(v) => Texels::Int(v.to_vec()),
+            Data::Float(v) => Texels::Float(v.to_vec()),
+            Data::Bool(v) => Texels::Bool(v.to_vec()),
             Data::Record(of) if of.names.of == Of::Vector => {
                 Texels::Vector(of.fields.iter().map(Data::as_texels).collect())
             }
@@ -1003,9 +1004,9 @@ impl Data {
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
-            Texels::Int(texels) => Data::Int(texels),
-            Texels::Float(texels) => Data::Float(texels),
-            Texels::Bool(texels) => Data::Bool(texels),
+            Texels::Int(texels) => Data::Int(texels.into()),
+            Texels::Float(texels) => Data::Float(texels.into()),
+            Texels::Bool(texels) => Data::Bool(texels.into()),
             Texels::Vector(_) | Texels::Others(_) => {
                 unreachable!("a kernel gives numbers and bits alone")
             }
@@ -1015,9 +1016,9 @@ impl Data {
     /// One value in each of so many lanes. The walk is as deep as types lie in one another.
     pub(crate) fn of(value: &Value, lanes: usize, types: &[Defined]) -> Data {
         match value {
-            Value::Int(x) => Data::Int(vec![*x; lanes]),
-            Value::Float(x) => Data::Float(vec![*x; lanes]),
-            Value::Bool(x) => Data::Bool(vec![*x; lanes]),
+            Value::Int(x) => Data::Int(Row::all(*x, lanes)),
+            Value::Float(x) => Data::Float(Row::all(*x, lanes)),
+            Value::Bool(x) => Data::Bool(Row::all(*x, lanes)),
             Value::String(x) => Data::String(vec![x.as_str().into(); lanes]),
             Value::Keyword(x) => Data::Keyword(vec![x.as_str().into(); lanes]),
             Value::Unit => Data::Unit(vec![(); lanes]),
@@ -1328,14 +1329,14 @@ impl Data {
     /// field by field (IFACE-14), two lists of one length element by element (DATA-37). The walk is as
     /// deep as types lie in one another. Every kind of value has a line here, so that the compiler asks
     /// for a new one.
-    pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Vec<bool> {
-        fn each<T: PartialEq>(a: &[T], b: &[T]) -> Vec<bool> {
+    pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Row<bool> {
+        fn each<T: PartialEq>(a: &[T], b: &[T]) -> Row<bool> {
             a.iter().zip(b).map(|(a, b)| a == b).collect()
         }
-        fn all(lanes: usize, a: &[Data], b: &[Data]) -> Vec<bool> {
-            let mut equal = vec![true; lanes];
+        fn all(lanes: usize, a: &[Data], b: &[Data]) -> Row<bool> {
+            let mut equal = Row::all(true, lanes);
             for (a, b) in a.iter().zip(b) {
-                for (all, one) in equal.iter_mut().zip(a.equal(b, lanes)) {
+                for (all, one) in equal.iter_mut().zip(&a.equal(b, lanes)) {
                     *all &= one;
                 }
             }
@@ -1362,7 +1363,7 @@ impl Data {
                     let Some(y) = b.payload(*case) else {
                         continue;
                     };
-                    for (lane, same) in all(lanes, x, y).into_iter().enumerate() {
+                    for (lane, &same) in all(lanes, x, y).iter().enumerate() {
                         equal[lane] &= same || a.case[lane] != *case;
                     }
                 }
@@ -1456,7 +1457,7 @@ impl Data {
     }
 
     /// In each lane whether this value stands before the other one.
-    pub(crate) fn less(&self, other: &Data, lanes: usize) -> Vec<bool> {
+    pub(crate) fn less(&self, other: &Data, lanes: usize) -> Row<bool> {
         let order = self.order(other, lanes);
         order.into_iter().map(Ordering::is_lt).collect()
     }
@@ -1728,7 +1729,7 @@ impl Data {
     /// meaning. Where all lanes take one of the two, the parts of a value stay the shared ones they
     /// are.
     pub(crate) fn select(condition: &[bool], a: &Data, b: &Data) -> Data {
-        fn pick<T: Clone>(condition: &[bool], a: &[T], b: &[T]) -> Vec<T> {
+        fn pick<T: Clone, V: FromIterator<T>>(condition: &[bool], a: &[T], b: &[T]) -> V {
             let lanes = condition.iter().zip(a.iter().zip(b));
             lanes
                 .map(|(&c, (a, b))| if c { a } else { b }.clone())
@@ -1767,7 +1768,7 @@ impl Data {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
             (Data::Case(a), Data::Case(b)) => {
-                let case = pick(condition, &a.case, &b.case);
+                let case: Vec<usize> = pick(condition, &a.case, &b.case);
                 let mut numbers = case.clone();
                 numbers.sort_unstable();
                 numbers.dedup();
@@ -1890,9 +1891,9 @@ impl Data {
     /// The texels at these places of a raster.
     pub(crate) fn part(&self, texels: Range<usize>) -> Data {
         match self.here() {
-            Data::Int(of) => Data::Int(of[texels].to_vec()),
-            Data::Float(of) => Data::Float(of[texels].to_vec()),
-            Data::Bool(of) => Data::Bool(of[texels].to_vec()),
+            Data::Int(of) => Data::Int(Row::from(&of[texels])),
+            Data::Float(of) => Data::Float(Row::from(&of[texels])),
+            Data::Bool(of) => Data::Bool(Row::from(&of[texels])),
             Data::Record(of) => {
                 let fields = of.fields.iter().map(|field| field.part(texels.clone()));
                 Data::record(&of.names, fields.collect(), texels.len())
@@ -1905,11 +1906,11 @@ impl Data {
     /// numbers and vectors, `false` and the first case of an enum, of a record each field so (RASTER-44,
     /// RASTER-69).
     pub(crate) fn texels_at(rasters: &[&Data], at: &[Option<usize>]) -> Data {
-        fn each<T: Copy + Default>(
+        fn each<T: Copy + Default, V: FromIterator<T>>(
             rasters: &[&Data],
             at: &[Option<usize>],
             texels: impl Fn(&Data) -> &[T],
-        ) -> Vec<T> {
+        ) -> V {
             let lanes = rasters.iter().zip(at);
             let of = |(raster, at): (&&Data, &Option<usize>)| at.map(|at| texels(raster)[at]);
             lanes.map(|lane| of(lane).unwrap_or_default()).collect()
@@ -2015,7 +2016,7 @@ pub(crate) struct Raster {
 impl Raster {
     /// What stands in a lane that computes none.
     pub(crate) fn none() -> Raster {
-        Raster::new(Extent::default(), Rc::new(Data::Int(Vec::new())))
+        Raster::new(Extent::default(), Rc::new(Data::Int(Row::default())))
     }
 
     /// One that has just been computed.
@@ -2297,13 +2298,16 @@ mod tests {
     /// beyond the finite numbers, and a lane that does not compute does not count.
     #[test]
     fn a_column_has_a_mask_for_each_lane() {
-        let column = Column::new(Data::Float(vec![1.0, f32::INFINITY]), vec![true, false]);
+        let column = Column::new(
+            Data::Float(vec![1.0, f32::INFINITY].into()),
+            vec![true, false],
+        );
         assert_eq!(column.active.len(), 2);
         assert_eq!(column.finite.as_deref(), Some(&[true, false][..]));
         assert!(column.is_finite());
-        let column = Column::new(Data::Float(vec![f32::NAN]), vec![true]);
+        let column = Column::new(Data::Float(vec![f32::NAN].into()), vec![true]);
         assert!(!column.is_finite());
-        let column = Column::new(Data::Int(vec![i32::MIN]), vec![true]);
+        let column = Column::new(Data::Int(vec![i32::MIN].into()), vec![true]);
         assert!(column.is_finite());
     }
 
@@ -2314,14 +2318,14 @@ mod tests {
         let mut cell = None;
         Column::keep(
             &mut cell,
-            Column::new(Data::Int(vec![1, 2]), vec![true, false]),
+            Column::new(Data::Int(vec![1, 2].into()), vec![true, false]),
         );
         Column::keep(
             &mut cell,
-            Column::new(Data::Int(vec![3, 4]), vec![false, true]),
+            Column::new(Data::Int(vec![3, 4].into()), vec![false, true]),
         );
         let cell = cell.expect("it holds");
-        assert!(matches!(cell.data, Data::Int(held) if held == [1, 4]));
+        assert!(matches!(cell.data, Data::Int(held) if held[..] == [1, 4]));
         assert_eq!(cell.active[..], [true, true]);
     }
 

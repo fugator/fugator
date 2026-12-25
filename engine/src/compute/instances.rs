@@ -938,7 +938,7 @@ mod tests {
         };
         let fill = |frame: &mut Frame, nodes: usize| {
             for node in 0..nodes {
-                frame.set(node, Column::new(Data::Int(vec![7]), [true]));
+                frame.set(node, Column::new(Data::Int(vec![7].into()), [true]));
                 frame.calls(node, 3);
                 frame.begins(node, [true].into());
             }

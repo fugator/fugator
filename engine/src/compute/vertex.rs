@@ -8,6 +8,7 @@ use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Mask, Names, Of, Piece};
 use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
+use crate::row::Row;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
 /// The numbers of a `Float`, a vector of them or a colour, for each component those of all lanes; none for
@@ -26,7 +27,7 @@ pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
 }
 
 /// Values of the type of `of` with these numbers.
-fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize) -> Data {
+fn with_numbers(of: &Data, numbers: impl Iterator<Item = Row<f32>>, lanes: usize) -> Data {
     let mut components = numbers.map(Data::Float);
     match of.vector() {
         Some(names) => Data::record(names, components.collect(), lanes),
@@ -163,8 +164,8 @@ impl Walk<'_, '_, '_> {
             let mut given = given.iter();
             match (given.find(|(field, _)| *field == number), *name) {
                 (Some(&(_, value)), _) => self.computed((instance, value)).data.clone(),
-                (None, "near") => Data::Float(vec![draw::NEAR; active.len()]),
-                (None, _) => Data::Float(vec![draw::FAR; active.len()]),
+                (None, "near") => Data::Float(Row::all(draw::NEAR, active.len())),
+                (None, _) => Data::Float(Row::all(draw::FAR, active.len())),
             }
         };
         let fields = FIELDS_OF_A_CAMERA.iter().enumerate().map(field);
@@ -236,7 +237,7 @@ impl Walk<'_, '_, '_> {
             let (vertices, begin, count) = curves.piece(lane);
             lengths[lane] = length_of(vertices, begin, count).ok_or(NON_FINITE)?;
         }
-        Ok(Column::new(Data::Float(lengths), active))
+        Ok(Column::new(Data::Float(lengths.into()), active))
     }
 }
 

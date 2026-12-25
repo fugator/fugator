@@ -29,6 +29,7 @@ use crate::media::Played;
 use crate::module::Modules;
 use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
+use crate::row;
 use crate::scope::Scoped;
 use crate::sound::Sounds;
 use crate::source::{Halt, Happens, Show};
@@ -297,6 +298,7 @@ impl Session {
             }
         }
         post.pictures.forget(now);
+        row::a_tick_is_over();
         Ok(())
     }
 

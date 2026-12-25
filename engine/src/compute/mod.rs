@@ -128,6 +128,7 @@ use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
 use crate::reading::Reading;
+use crate::row::Row;
 use crate::scope::{Declared, Dimensions, RASTER_SIGNATURES, Role, Scoped, Target};
 use crate::stateful::Stateful;
 use crate::{Effect, Value};
@@ -948,7 +949,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let op = op.expect("the checker passes no call that does not fit");
                 self.compute_operator(at, args, op, active)?
             }
-            Role::Constant(x) => Column::new(Data::Float(vec![*x; active.len()]), active),
+            Role::Constant(x) => Column::new(Data::Float(Row::all(*x, active.len())), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
             Role::If {

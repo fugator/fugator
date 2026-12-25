@@ -3,6 +3,7 @@
 
 use crate::column::Data;
 use crate::library::Vector;
+use crate::row::Row;
 
 /// `x` rounded to the nearest number of binary16, at a tie to the one with an even last digit; None
 /// where that would be beyond the largest.
@@ -57,7 +58,7 @@ pub(crate) fn in_format(values: Data, active: &[bool]) -> Option<Data> {
                     true => half(x),
                     false => Some(0.0),
                 });
-            rounded.collect::<Option<Vec<f32>>>().map(Data::Float)
+            rounded.collect::<Option<Row<f32>>>().map(Data::Float)
         }
         other => in_format(other.clone(), active),
     });

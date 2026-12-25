@@ -5,6 +5,7 @@
 //! step by step, as each step needs the one before it; each step is an instance over all lanes that
 //! make it, which is forgotten once its value is there. The functions have no state (FN-02).
 
+use std::array;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
@@ -23,6 +24,7 @@ use crate::column::{
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
+use crate::row::Row;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -133,19 +135,34 @@ pub(super) fn count(n: i32) -> usize {
 }
 
 /// Neighbours in pairs, level by level; a last one left over goes up a level unchanged
-/// (COLL-52).
-fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T) -> Option<T> {
-    let mut level = values.to_vec();
-    while level.len() > 1 {
-        let pairs = level.chunks(2);
-        level = pairs
-            .map(|pair| match *pair {
-                [a, b] => combine(a, b),
-                _ => pair[0],
-            })
-            .collect();
+/// (COLL-52). So what comes of the first ones, as many of them as the largest power of two below all, meets
+/// what comes of the others only at the end, and each of the two can be computed by itself.
+fn tree<T: Copy>(values: &[T], combine: impl Fn(T, T) -> T + Copy) -> Option<T> {
+    match *values {
+        [] => None,
+        [one] => Some(one),
+        _ if values.len() == TOGETHER => {
+            let level = halves::<_, 32>(values, combine);
+            let level = halves::<_, 16>(&level, combine);
+            let level = halves::<_, 8>(&level, combine);
+            let level = halves::<_, 4>(&level, combine);
+            let [a, b] = halves(&level, combine);
+            Some(combine(a, b))
+        }
+        _ => {
+            let (first, others) = values.split_at(values.len().next_power_of_two() / 2);
+            Some(combine(tree(first, combine)?, tree(others, combine)?))
+        }
     }
-    level.first().copied()
+}
+
+/// So many values are combined level by level, so that the compiler makes several at once.
+const TOGETHER: usize = 64;
+
+/// The level above one of twice as many values.
+fn halves<T: Copy, const N: usize>(level: &[T], combine: impl Fn(T, T) -> T) -> [T; N] {
+    let level = &level[..2 * N];
+    array::from_fn(|k| combine(level[2 * k], level[2 * k + 1]))
 }
 
 impl Walk<'_, '_, '_> {
@@ -574,7 +591,7 @@ impl Walk<'_, '_, '_> {
             }
             (Call::Step, None) => {
                 let index = i32::try_from(steps.made).expect("far fewer steps");
-                let index = Data::Int(vec![index; running.len()]);
+                let index = Data::Int(Row::all(index, running.len()));
                 (
                     &steps.step,
                     vec![so_far, Column::new(index, running.clone())],
@@ -745,7 +762,7 @@ impl Walk<'_, '_, '_> {
             unreachable!("it has begun")
         };
         let kept = match calls {
-            0 => Vec::new(),
+            0 => Row::default(),
             _ => match self.applied(at, &vec![true; calls]).data {
                 Data::Bool(kept) => kept,
                 _ => unreachable!("the checker gives a Bool"),
@@ -777,9 +794,9 @@ impl Walk<'_, '_, '_> {
                     }
                 };
                 let lengths = (0..active.len()).map(|lane| on(lane).len()).collect();
-                let mut kept = kept.into_iter();
+                let mut kept = kept.iter();
                 let mut stays = |place: &Place| Place {
-                    filled: place.filled && kept.next().expect("one for each element"),
+                    filled: place.filled && *kept.next().expect("one for each element"),
                     ..*place
                 };
                 let places = (0..active.len()).flat_map(on).map(&mut stays).collect();

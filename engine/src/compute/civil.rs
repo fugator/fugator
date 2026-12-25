@@ -14,6 +14,7 @@ use super::time::{each, over_times};
 use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part, Zone};
 use crate::column::{Column, Data, Mask};
 use crate::op::Op;
+use crate::row::Row;
 use crate::time::LONG;
 
 /// The time on this path of fields, where one lies there, and the fields behind it.
@@ -85,7 +86,7 @@ impl Walk<'_, '_, '_> {
                     Data::Civil(kind, each(active, local))
                 }
                 _ => {
-                    let parts = each(active, |lane| field.part(values[lane]));
+                    let parts: Row<i32> = each(active, |lane| field.part(values[lane]));
                     match field {
                         Field::Weekday => self.weekdays(&parts),
                         _ => Data::Int(parts),
@@ -143,7 +144,7 @@ impl Walk<'_, '_, '_> {
                     Civil::WallTime => self.zone(&active)?,
                     _ => Zone::UTC,
                 };
-                let values = each(&active, |lane| civil::parsed(of, &texts[lane], zone));
+                let values: Vec<_> = each(&active, |lane| civil::parsed(of, &texts[lane], zone));
                 return Ok(self.numbers(&values, |values| Data::Civil(of, values), active));
             }
         };

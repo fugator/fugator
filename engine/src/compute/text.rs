@@ -74,11 +74,11 @@ impl Walk<'_, '_, '_> {
                 Ok(first(lane).starts_with(string(1, lane)))
             })?),
             Text::ParseInt => {
-                let numbers = each(&active, None, |lane| text::int_in(first(lane)))?;
+                let numbers: Vec<_> = each(&active, None, |lane| text::int_in(first(lane)))?;
                 return Ok(self.numbers(&numbers, Data::Int, active));
             }
             Text::ParseFloat => {
-                let numbers = each(&active, None, |lane| text::float_in(first(lane)))?;
+                let numbers: Vec<_> = each(&active, None, |lane| text::float_in(first(lane)))?;
                 return Ok(self.numbers(&numbers, Data::Float, active));
             }
         };
@@ -95,10 +95,10 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Each number as a `Some`, and a `None` where there is none (LIB-44).
-    pub(super) fn numbers<T: Copy + Default>(
+    pub(super) fn numbers<T: Copy + Default, V: FromIterator<T>>(
         &self,
         of: &[Option<T>],
-        data: impl Fn(Vec<T>) -> Data,
+        data: impl Fn(V) -> Data,
         active: Mask,
     ) -> Column {
         let numbers = data(of.iter().map(|of| of.unwrap_or_default()).collect());
@@ -191,11 +191,11 @@ fn text_of(of: &Data, lane: usize, zone: Zone) -> Cow<'_, str> {
 }
 
 /// What this gives in each lane that computes, and in the others something of no meaning.
-fn each<T: Clone>(
+fn each<T: Clone, V: FromIterator<T>>(
     active: &[bool],
     nothing: T,
     value: impl Fn(usize) -> Result<T, &'static str>,
-) -> Result<Vec<T>, &'static str> {
+) -> Result<V, &'static str> {
     let lanes = active.iter().enumerate();
     lanes
         .map(|(lane, &a)| match a {
@@ -216,7 +216,7 @@ fn lists<'s>(
     active: &[bool],
     parts: impl Fn(usize) -> Result<Vec<&'s str>, &'static str>,
 ) -> Result<Data, &'static str> {
-    let parts = each(active, Vec::new(), parts)?;
+    let parts: Vec<Vec<&str>> = each(active, Vec::new(), parts)?;
     let texts = parts.iter().flatten().map(|&text| text.into());
     let texts = Data::String(texts.collect());
     Ok(Data::List(Lists::of_lengths(

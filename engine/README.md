@@ -236,6 +236,14 @@ an instance computed in serves the next tick as memory (`Frames` in `src/compute
 tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
 where a tick has two reasons to stop, the engine can so name the other one.
 
+**Memory that serves the next tick.** The numbers and bits of a column lie in a `Row` (`src/row.rs`), a column for
+each field of a record. The system gives memory page by page, each of them cleared, and with long lists and
+pictures that took up to 40 % of a tick. So the memory of a row of 1024 values or more stays when the row goes, for
+the next one of about this length. After eight ticks in which none takes it, it goes back, and what the system has
+to give anew sends as much back at once: rows, with what is left of them, never hold more than they once held
+together. A sum combines first what lies close together, in the order of its tree (COLL-52), and makes no row for
+each level of it.
+
 **What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
 ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
@@ -561,6 +569,7 @@ src/exact.rs          sin, exp, pow and their like, rounded exactly
 src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
+src/row.rs            the numbers and bits of a column, in memory that a later one takes over
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel

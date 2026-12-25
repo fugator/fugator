@@ -10,6 +10,7 @@ use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
 
@@ -98,7 +99,7 @@ impl<'t> Walk<'t, '_, '_> {
             }
             Look::Count => {
                 let count = content.map_or(0, |content| content.count());
-                Data::Int(vec![i32::try_from(count).map_err(|_| LARGE)?; lanes])
+                Data::Int(Row::all(i32::try_from(count).map_err(|_| LARGE)?, lanes))
             }
             Look::Ended => {
                 let times = self.times_since(at, reads, &active)?.into_iter();

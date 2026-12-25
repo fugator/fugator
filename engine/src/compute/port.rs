@@ -9,6 +9,7 @@ use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data, Mask};
 use crate::port::Read;
+use crate::row::Row;
 use crate::scope::Status;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
@@ -122,7 +123,7 @@ pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'s
 /// How many events each lane has.
 pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
     let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
-    let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+    let counts = events.iter().map(count).collect::<Option<Row<i32>>>();
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
 }
 
@@ -226,7 +227,7 @@ impl Builder<'_, '_, '_, '_> {
             let Data::Events(events) = args[0] else {
                 unreachable!("a trigger gives events")
             };
-            Ok(Data::Bool(vec![!events[0].is_empty()]))
+            Ok(Data::Bool(vec![!events[0].is_empty()].into()))
         })
     }
 

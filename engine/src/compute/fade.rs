@@ -329,5 +329,5 @@ fn mean(portions: &[Portion], parts: &[&Data], lanes: usize) -> Data {
         }
         add(&mut begun, of.lanes());
     }
-    Data::Float(mean)
+    Data::Float(mean.into())
 }

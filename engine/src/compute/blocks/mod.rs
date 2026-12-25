@@ -12,8 +12,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use super::trace::Guesses;
-use crate::Texels;
+use crate::column::Data;
 use crate::kernel::{Kernel, Kind, Outside, Raster, Scalar, Slice, Step};
+use crate::row::Row;
 use plan::{Plan, Register};
 use registers::{Registers, Taken};
 
@@ -185,7 +186,7 @@ pub(super) fn texels(
     outside: Outside<'_>,
     how: How,
     left: &mut u64,
-) -> Result<Vec<Texels>, Refused> {
+) -> Result<Vec<Data>, Refused> {
     #[cfg(test)]
     tests::look(kernel, sides, outside);
     match sides.iter().max() {
@@ -201,7 +202,7 @@ fn in_blocks<const N: usize>(
     outside: Outside<'_>,
     how: How,
     left: &mut u64,
-) -> Result<Vec<Texels>, Refused> {
+) -> Result<Vec<Data>, Refused> {
     let (gives, notes) = kernel.gives();
     debug_assert!(notes.is_empty(), "only the elements of a pool have notes");
     let rasters = outside.rasters.iter().map(Image::of);
@@ -214,12 +215,12 @@ fn in_blocks<const N: usize>(
     };
     let plan = Plan::of(kernel, sides, outside);
     let count = sides.iter().map(|&side| side as usize).product();
-    let mut given: Vec<Texels> = gives
+    let mut given: Vec<Data> = gives
         .iter()
         .map(|&step| match plan.registers[step].kind {
-            Kind::Int => Texels::Int(vec![0; count]),
-            Kind::Float => Texels::Float(vec![0.0; count]),
-            Kind::Bool => Texels::Bool(vec![false; count]),
+            Kind::Int => Data::Int(Row::any(0, count)),
+            Kind::Float => Data::Float(Row::any(0.0, count)),
+            Kind::Bool => Data::Bool(Row::any(false, count)),
         })
         .collect();
     // What is the same in all texels is computed once, for all threads.
@@ -284,7 +285,7 @@ fn in_blocks<const N: usize>(
 }
 
 /// The parts of a raster of so many texels, the first one last, so that it is taken first.
-fn in_parts(given: &mut [Texels], count: usize) -> Vec<Part<'_>> {
+fn in_parts(given: &mut [Data], count: usize) -> Vec<Part<'_>> {
     let parts = (0..count).step_by(PART).map(|first| Part {
         first,
         texels: PART.min(count - first),
@@ -298,12 +299,10 @@ fn in_parts(given: &mut [Texels], count: usize) -> Vec<Part<'_>> {
             part.to.push(of);
         };
         match given {
-            Texels::Int(of) => of.chunks_mut(PART).for_each(|of| add(Place::Int(of))),
-            Texels::Float(of) => of.chunks_mut(PART).for_each(|of| add(Place::Float(of))),
-            Texels::Bool(of) => of.chunks_mut(PART).for_each(|of| add(Place::Bool(of))),
-            Texels::Vector(_) | Texels::Others(_) => {
-                unreachable!("a kernel gives numbers and Bool")
-            }
+            Data::Int(of) => of.chunks_mut(PART).for_each(|of| add(Place::Int(of))),
+            Data::Float(of) => of.chunks_mut(PART).for_each(|of| add(Place::Float(of))),
+            Data::Bool(of) => of.chunks_mut(PART).for_each(|of| add(Place::Bool(of))),
+            _ => unreachable!("a kernel gives numbers and Bool"),
         }
     }
     parts.reverse();

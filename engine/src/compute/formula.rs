@@ -19,6 +19,7 @@ use crate::kernel::Scalar;
 use crate::library::Head;
 use crate::op::Op;
 use crate::read::Item;
+use crate::row::Row;
 use crate::scope::{Role, Stay, Target};
 
 /// Under more lanes a column at a time is quicker.
@@ -296,9 +297,9 @@ impl Walk<'_, '_, '_> {
                 return Ok(None);
             };
             let all = all.get_or_insert_with(|| match value {
-                Scalar::Int(_) => Data::Int(Vec::new()),
-                Scalar::Float(_) => Data::Float(Vec::new()),
-                Scalar::Bool(_) => Data::Bool(Vec::new()),
+                Scalar::Int(_) => Data::Int(Row::default()),
+                Scalar::Float(_) => Data::Float(Row::default()),
+                Scalar::Bool(_) => Data::Bool(Row::default()),
             });
             match (all, value) {
                 (Data::Int(all), Scalar::Int(x)) => put(all, active.len(), lane, x),
@@ -607,9 +608,9 @@ mod tests {
 
     fn column(value: &Scalar) -> Column {
         let data = match *value {
-            Scalar::Int(n) => Data::Int(vec![n]),
-            Scalar::Float(x) => Data::Float(vec![x]),
-            Scalar::Bool(b) => Data::Bool(vec![b]),
+            Scalar::Int(n) => Data::Int(vec![n].into()),
+            Scalar::Float(x) => Data::Float(vec![x].into()),
+            Scalar::Bool(b) => Data::Bool(vec![b].into()),
         };
         Column::new(data, [true])
     }

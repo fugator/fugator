@@ -441,7 +441,7 @@ impl<'t> Walk<'t, '_, '_> {
         let left = &mut self.in_blocks;
         match blocks::texels(&ready.kernel, size.sides(), outside, how, left) {
             Ok(given) => {
-                let mut leaves = given.into_iter().map(|of| Rc::new(Data::of_a_kernel(of)));
+                let mut leaves = given.into_iter().map(Rc::new);
                 let texels = self.data_of(&of.value, &mut leaves, size.texels() as usize);
                 InBlocks::Computed(texels)
             }

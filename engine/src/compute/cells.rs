@@ -810,7 +810,7 @@ mod tests {
         let mut cells = Cells::default();
         let (first, new) = cells.elements_of(1, elements(&[5, 6, 7]), &[true]);
         assert_eq!(new, [true; 3]);
-        let state = Column::new(Data::Int(vec![1, 2, 3]), vec![true; 3]);
+        let state = Column::new(Data::Int(vec![1, 2, 3].into()), vec![true; 3]);
         cells.values.insert((1, 0), state.into());
 
         let (then, new) = cells.elements_of(1, elements(&[8, 7, 5]), &[true]);
