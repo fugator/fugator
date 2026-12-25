@@ -4,7 +4,7 @@
 //! wrong whatever stands there. What is still open at the end of a round, an expression in the hole may fix, and with
 //! it the types beside it: those of each call that waits for one of them ([`Checker::beside`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Checker;
 use super::types::{
@@ -267,9 +267,10 @@ impl Checker<'_, '_> {
         self.give_up(given_up);
         self.run_waiting();
         let later = self.go_back(trial);
+        let counts = self.counts_of_parameters();
         for (v, hole) in open {
             let mut found: Vec<(FoundIn, Tries)> = Vec::new();
-            for (shape, tries) in self.shapes(v, hole) {
+            for (shape, tries) in self.shapes(v, hole, &counts) {
                 if self.types.is_large() {
                     return;
                 }
@@ -335,9 +336,17 @@ impl Checker<'_, '_> {
         around
     }
 
-    /// One type of each kind, what stands in it open, of a function one like each there is; in a definition also those
-    /// that its type variables stand for.
-    fn shapes(&mut self, v: u32, hole: usize) -> Vec<(Type, Tries)> {
+    /// How many parameters the functions of the program take, each number once.
+    fn counts_of_parameters(&self) -> Vec<usize> {
+        let known = self.of.iter().flatten();
+        let functions = known.filter(|&&of| self.types.is_function(of));
+        let counts: BTreeSet<usize> = functions.map(|&of| self.types.args(of).len() - 1).collect();
+        counts.into_iter().collect()
+    }
+
+    /// One type of each kind, what stands in it open, of a function one for each of these numbers of parameters; in a
+    /// definition also those that its type variables stand for.
+    fn shapes(&mut self, v: u32, hole: usize, counts: &[usize]) -> Vec<(Type, Tries)> {
         let line = self.types.line(v);
         let mut heads = Vec::new();
         let rasters = [Dimensions::Zero, Dimensions::Two, Dimensions::Three].map(Name::Raster);
@@ -352,16 +361,8 @@ impl Checker<'_, '_> {
             let parts = [(); 2].map(|()| self.types.var(line));
             heads.push(self.types.made(name, &parts));
         }
-        let known = self
-            .of
-            .iter()
-            .flatten()
-            .filter(|&&of| self.types.is_function(of));
-        let mut counts: Vec<usize> = known.map(|&of| self.types.args(of).len() - 1).collect();
-        counts.sort_unstable();
-        counts.dedup();
         let mut functions = Vec::new();
-        for count in counts {
+        for &count in counts {
             let params: Vec<Type> = (0..count).map(|_| self.types.var(line)).collect();
             let result = self.types.var(line);
             let of = self.types.function(&params, result);

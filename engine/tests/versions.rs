@@ -498,6 +498,17 @@ fn a_function_that_is_handed_on_is_code_of_the_body() {
             assert_eq!(over(body, k), called, "{body}");
         }
         assert_eq!(over("(never own)", k), over("7", k));
+        // The model loses these on their way (#837): the engine stops there or says what the rule says.
+        for body in [
+            "(on (back (back own)))",
+            "(match (Some own) ((Some f) (f 1 2)) ((None) 0))",
+            "(let [some (Some own)] (match some ((Some f) (on f)) ((None) 0)))",
+        ] {
+            let [old, new] = ["+", "-"].map(|sign| version(body, sign));
+            let block = format!("{old}\n;; === swap {k}\n{new}");
+            let is_open = matches!(answer(&block), Outcome::Stop { .. });
+            assert!(is_open || numbers(&block) == called, "{body}");
+        }
     }
 }
 

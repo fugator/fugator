@@ -213,8 +213,8 @@ fn a_hold_when_gives_a_place_the_name_of_its_branch_alone() {
     assert_eq!(beside, answer("(let [x (random 1)] (= x x))"));
 }
 
-/// NR-124: which value a `hold-when` has after a swap that puts another one around it, no text says; where a swap
-/// changes nothing between them, each keeps its own (SWAP-08).
+/// SWAP-53 says which value a `hold-when` has after a swap that puts another one around it, and the engine does not
+/// follow that yet (#827); where a swap changes nothing between them, each keeps its own (SWAP-08).
 #[test]
 fn a_swap_that_puts_a_hold_when_around_another_stops() {
     let of = |body: &str| format!("(let [t (+ (prev t 0) 1)] {body})");

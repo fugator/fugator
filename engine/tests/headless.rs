@@ -648,7 +648,7 @@ const PLACES: &[(&str, &str, u32)] = &[
         ";; @ 1 b x 5",
         3,
     ),
-    // Nobody knows whether it may stand on another type than its readers give it (NR-134).
+    // Its readers give the Control its type (SRC-29); what a line of another type does there, the model leaves open.
     (
         "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
          ;; @ 0 k 0.5\n;; @ 1 j true",
