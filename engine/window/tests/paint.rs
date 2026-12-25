@@ -1,18 +1,18 @@
 //! The window drawn into a texture, by each GPU of this computer: the texels of a picture are there, and what the desk
 //! shows stands beside them. It needs a GPU, as the tests of `../gpu` do.
 
-use std::sync::mpsc::channel;
+mod gpus;
 
 use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
 use fugator::picture::Picture;
 use fugator::{Texels, Value};
-use fugator_gpu::wait;
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
 use fugator_window::paint::{Painter, Target};
 use fugator_window::performer::{Latest, News};
+use gpus::{Gpu, extent};
 
 /// The window, in pixels.
 const SIZE: [u32; 2] = [512, 256];
@@ -39,9 +39,7 @@ fn drawn(
     context.set_fonts(fugator_window::of_this_computer().unwrap());
     context.set_pixels_per_point(scale);
     if let Some(picture) = &of {
-        painter
-            .picture(picture.size().into(), &picture.rgba())
-            .unwrap();
+        painter.picture(picture).unwrap();
     }
     desk.takes(&Latest {
         number: 1,
@@ -56,7 +54,7 @@ fn drawn(
     });
     let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: None,
-        size: extent(),
+        size: extent(SIZE),
         mip_level_count: 1,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
@@ -90,68 +88,8 @@ fn drawn(
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
-fn extent() -> wgpu::Extent3d {
-    wgpu::Extent3d {
-        width: SIZE[0],
-        height: SIZE[1],
-        depth_or_array_layers: 1,
-    }
-}
-
-struct Gpu {
-    device: wgpu::Device,
-    queue: wgpu::Queue,
-}
-
-impl Gpu {
-    /// Every GPU of this computer; without one nothing was drawn, so the tests fail.
-    fn all() -> Vec<Gpu> {
-        let adapters = wgpu::Instance::default().enumerate_adapters(wgpu::Backends::PRIMARY);
-        let gpus = wait(adapters).into_iter().map(|adapter| {
-            let (device, queue) = wait(adapter.request_device(&Default::default())).unwrap();
-            Gpu { device, queue }
-        });
-        let gpus: Vec<Gpu> = gpus.collect();
-        assert!(!gpus.is_empty(), "wgpu finds no GPU, so nothing was drawn");
-        gpus
-    }
-
-    fn painter(&self) -> Painter {
-        Painter::new(self.device.clone(), self.queue.clone(), FORMAT)
-    }
-
-    /// The bytes of a texture of [`SIZE`]: its rows are a multiple of 256 bytes long, as wgpu wants them.
-    fn read(&self, texture: &wgpu::Texture) -> Vec<u8> {
-        let row = 4 * SIZE[0];
-        let buffer = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: u64::from(row * SIZE[1]),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = self.device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(row),
-                    rows_per_image: None,
-                },
-            },
-            extent(),
-        );
-        self.queue.submit([encoder.finish()]);
-        let (send, mapped) = channel();
-        let tell = move |result| send.send(result).unwrap();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, tell);
-        self.device
-            .poll(wgpu::PollType::wait_indefinitely())
-            .unwrap();
-        mapped.recv().unwrap().unwrap();
-        buffer.slice(..).get_mapped_range().unwrap().to_vec()
-    }
+fn painter(gpu: &Gpu) -> Painter {
+    Painter::new(gpu.device.clone(), gpu.queue.clone(), FORMAT)
 }
 
 /// Whether the picture lies in the window from this pixel on, each texel on a pixel of its own.
@@ -178,7 +116,7 @@ fn the_picture_is_there_texel_by_texel() {
             // As high as the window, and in the middle of it.
             let of = picture([200, SIZE[1]]);
             let mut desk = alone();
-            let window = drawn(&mut gpu.painter(), &gpu, &mut desk, Some(of.clone()), scale);
+            let window = drawn(&mut painter(&gpu), &gpu, &mut desk, Some(of.clone()), scale);
             assert!(lies_at(&window, &of, [156, 0]), "at {scale}");
             let black = [0, 0, 0, 255];
             let pixel = |x: usize| &window[4 * x..4 * x + 4];
@@ -214,7 +152,7 @@ fn alone() -> Desk {
 #[test]
 fn the_desk_stands_beside_the_picture() {
     for gpu in Gpu::all() {
-        let mut painter = gpu.painter();
+        let mut painter = painter(&gpu);
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         let program = "(Control speed :default 1.0 :range [0 4])\n(control speed)";
         desk.hears(News::Begins(program.to_string()));
@@ -238,9 +176,22 @@ fn the_desk_stands_beside_the_picture() {
 #[test]
 fn a_picture_that_is_too_large_is_refused() {
     for gpu in Gpu::all() {
-        let most = gpu.device.limits().max_texture_dimension_2d;
-        let mut painter = gpu.painter();
-        assert!(painter.picture([1, 1], &[0; 4]).is_ok());
-        assert!(painter.picture([most + 1, 1], &[]).is_err());
+        let side = gpu.device.limits().max_texture_dimension_2d;
+        let mut painter = painter(&gpu);
+        assert!(painter.picture(&picture([1, 1])).is_ok());
+        assert!(painter.picture(&picture([side + 1, 1])).is_err());
+    }
+}
+
+/// A GPU can go while a picture is on its way. The window hears of it afterwards and takes another one.
+#[test]
+fn a_picture_for_a_gpu_that_is_gone_stops_nothing() {
+    for gpu in Gpu::all() {
+        let mut painter = painter(&gpu);
+        assert!(painter.picture(&picture([200, 100])).is_ok());
+        gpu.device.destroy();
+        for size in [[200, 100], [100, 200]] {
+            assert!(painter.picture(&picture(size)).is_ok());
+        }
     }
 }

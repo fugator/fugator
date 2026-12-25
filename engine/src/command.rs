@@ -190,17 +190,17 @@ pub fn rehearse(
 /// program, or the version that performs, gave something first.
 #[derive(Default)]
 struct Screen {
-    /// The name of the output and what it shows.
-    shows: Option<(String, Value)>,
+    /// The name of the output and what it shows, or why that is no picture.
+    shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: &[Effect]) {
-        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
-            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+    fn is_given(&mut self, effects: Vec<Effect>) {
+        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
-                self.shows = Some((target.clone(), value.clone()));
+                self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
             }
         }
@@ -216,23 +216,26 @@ fn shown(
     screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
-    let (mut picture, mut no_picture) = (None, None);
+    // Before the pictures, which take the values with them: that way none is copied.
+    let mut shown = Shown {
+        value: value.as_ref().map(show),
+        effects: effects
+            .iter()
+            .map(|of| (show(&of.value), of.target.clone()))
+            .collect(),
+        picture: None,
+        no_picture: None,
+    };
     if let Some(keep) = keep {
-        screen.is_given(&effects);
-        let given = screen.shows.as_ref().map(|(_, value)| value);
+        screen.is_given(effects);
+        let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
         let nothing = || Err("the program has no value".to_string());
-        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
-            Ok(of) => picture = keep(number, of)?,
-            Err(why) => no_picture = Some(why),
+        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+            Ok(picture) => shown.picture = keep(number, picture)?,
+            Err(why) => shown.no_picture = Some(why),
         }
     }
-    let effects = effects.into_iter();
-    Ok(Shown {
-        value: value.as_ref().map(show),
-        effects: effects.map(|of| (show(&of.value), of.target)).collect(),
-        picture,
-        no_picture,
-    })
+    Ok(shown)
 }
 
 /// Each finding in its file.

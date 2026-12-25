@@ -299,9 +299,7 @@ impl Shell {
         {
             desk.takes(&latest);
             if let Some(picture) = &latest.picture
-                && let Err(problem) = drawing
-                    .painter
-                    .picture(picture.size().into(), &picture.rgba())
+                && let Err(problem) = drawing.painter.picture(picture)
             {
                 desk.trouble(problem);
             }
