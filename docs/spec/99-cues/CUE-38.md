@@ -40,6 +40,35 @@ Hinter einer Taste gilt dasselbe, und kann der Name aus einem Modul kommen, das 
 (Bindings Desk (Bind (key :a) (Send welt cmd 1)))
 ```
 
+Eine Island oder ein Gerät aus einem anderen Modul braucht `use` (P3 in [[ADR-0170]], [[MOD-14]]):
+
+```fuga finding=E-NAME-07@4,E-NAME-07@5
+(module haupt)
+(use mitte)
+(Cues M (Cue 1
+  :do [(Send welt cmd 1)]
+  :then [(Send saal (osc "/ende"))]))
+;; ---
+(module mitte)
+(use buehne)
+;; ---
+(module buehne)
+(OscOut saal :address "10.0.0.5" :port 9000)
+(defisland welt :tick 120 :in [(cmd (Events Int))] (count cmd))
+```
+
+```fuga clean
+(module haupt)
+(use buehne)
+(Cues M (Cue 1
+  :do [(Send welt cmd 1)]
+  :then [(Send saal (osc "/ende"))]))
+;; ---
+(module buehne)
+(OscOut saal :address "10.0.0.5" :port 9000)
+(defisland welt :tick 120 :in [(cmd (Events Int))] (count cmd))
+```
+
 An einen Eingang ohne `:from` und an ein Gerät, das Nachrichten nimmt:
 
 ```fuga clean

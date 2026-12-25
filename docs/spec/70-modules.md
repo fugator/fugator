@@ -666,7 +666,7 @@ def names_unique(place, facts):
     a head that something binds there it does not (LET-08), nor in brackets that are no call (no_calls)."""
     if any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])):
         return True
-    above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
+    above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 2, 3, 4) if len(place) > d]
     bound = {u.path[:-1] for u in facts.uses if u.binding is not None and u.path[-1:] == (0,)}
     no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d and path[:-d] not in bound)
     return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above if node.path not in bound and not no_call(node.path))

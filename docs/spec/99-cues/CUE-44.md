@@ -34,6 +34,20 @@ Satz N44 zu P9 ([[ADR-0170]]). Ohne `:range` weiß niemand, wo der Weg des Regle
 (Bindings Desk (Bind (midi-cc 1) wobble))
 ```
 
+Ein Control aus einem anderen Modul braucht `use` (P3 in [[ADR-0170]], [[MOD-14]]):
+
+```fuga finding=E-NAME-07@3
+(module haupt)
+(use mitte)
+(Bindings Desk (Bind (midi-cc 1) w))
+;; ---
+(module mitte)
+(use regler)
+;; ---
+(module regler)
+(Control w :default 0.0 :range [0 1])
+```
+
 Mit `:range`, auch unter null:
 
 ```fuga clean
