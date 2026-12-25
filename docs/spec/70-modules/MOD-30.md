@@ -28,6 +28,13 @@ Ebenso ein Record, der wie ein Typ der Bibliothek heißt, hier wie der eines Paa
   (= (pair p.links p.rechts) (pair 2 3)))
 ```
 
+Auch am ersten Platz einer Liste, wo sonst ein Typ stehen kann ([[COLL-05]]):
+
+```fuga clean value=1
+(defrecord Curve (a Int))
+(count (list (Curve :a 1)))
+```
+
 Die eigene `Camera` ist keine Kamera der Bibliothek ([[CAM-03]]), und die eigene `Texture` kein Raster ([[RASTER-01]]):
 
 ```fuga finding=E-TYP-09@3 size=2x2
@@ -66,4 +73,11 @@ Ohne das eigene `Eq` schreibt `derive` die Instanz von `Eq` der Bibliothek ([[IF
 (defrecord P (x Int))
 (derive Eq P)
 (= (P :x 1) (P :x 1))
+```
+
+Auch wo der eigene Name selbst falsch ist ([[REC-13]]): `sin` meint in Zeile 2 das Enum und nicht mehr die Funktion, also sagt der Prüfer nichts über deren Argument:
+
+```fuga finding=E-NAME-04@1 open=library
+(defenum sin (A))
+(sin "x")
 ```

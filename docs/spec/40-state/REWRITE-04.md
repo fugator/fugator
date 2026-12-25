@@ -47,6 +47,13 @@ Was in einem falsch geschriebenen steht, prüft der Prüfer für sich ([[FIND-09
 (hold-when (+ 1 true) 1)
 ```
 
+In der Bedingung kann ein anderes stehen. Hier hält das innere ab dem dritten Tick fest, dass `t` im zweiten 2 war:
+
+```fuga clean value=0,2,3,4
+(let [t (+ (prev t 0) 1)]
+  (hold-when (hold-when (< t 3) (= t 2) :init false) t :init 0))
+```
+
 Bindet ein `let` in ihm das Wort, meint es dort die Bindung ([[LET-11]]), gleich was dahinter steht:
 
 ```fuga finding=E-AUFRUF-01@2

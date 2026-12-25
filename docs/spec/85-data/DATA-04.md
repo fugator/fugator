@@ -83,7 +83,7 @@ Das Modell liest den Vektor als einen Namen für das ganze Paar, den kein Progra
 ['(fn [s [k v]] (let [k [k v].first v [k v].second] v))']
 ```
 
-Wie eine solche Bindung heißt, wo der Name zählt, ist offen: ihre Stelle bei `random` ([[RAND-02]]) und in einem Swap ([[SWAP-08]]). Dort hält das Modell an ([[NR-120]]).
+Wie eine solche Bindung heißt, wo der Name zählt, sagt [[DATA-45]]: in ihrer Stelle bei `random` ([[RAND-02]]) und in einem Swap ([[SWAP-08]]).
 
 ## Modell
 

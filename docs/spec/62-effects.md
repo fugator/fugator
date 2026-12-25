@@ -402,7 +402,7 @@ FITS = (':stretch', ':contain', ':cover')
 def scan_output(node, scope, owner, facts):
     items = node.items
     if len(items) not in (3, 5) or is_keyword(items[2]) or not (is_name(items[1]) or begins_with_name(items[1])) or len(items) == 5 and not (
-            items[3].text == ':fit' and text_of(items[4]) in FITS):
+            text_of(items[3]) == ':fit' and text_of(items[4]) in FITS):
         leave_open(facts, 'signatures', f'output in Zeile {node.line} ist nicht (output ziel wert) oder (output ziel wert :fit art)')
         return                                           # what stands under it is not read
     facts.note('outputs', node)
@@ -436,6 +436,10 @@ Anders geschrieben kennt das Modell `output` nicht: ohne Wert, mit einem Ausdruc
 
 ```fuga clean open=signatures
 (output 1 2)
+```
+
+```fuga clean open=signatures
+(output main 1.0 (+ 1 2) (+ 3 4))
 ```
 
 ```fuga clean open=signatures
@@ -520,7 +524,7 @@ Hinter `:key` verlangt [[COLL-58]] `E-REIN-02` am `send` in Zeile 1, im Delegate
 ```
 
 ```fuga clean open=effect-purity
-(fold 0 [1 2] (do (send 1 -> p) +))
+(fold 0 [1 2] (let [u (send 1 -> p)] +))
 ```
 
 Ebenso im Delegate am `:init` eines Pools ([[COLL-14]]), auch wo er ein `let` ist, das einen `fn` liefert ([[FN-29]]):

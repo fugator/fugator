@@ -174,7 +174,7 @@ Ein `for-each` zwischen zwei Aufrufen ist kein Aufruf und zählt nicht mit, auch
 
 ## Modell
 
-Der Lauf kennt die Aufrufe, in denen er gerade steht, jeden mit dem Ort seiner Instanz ([[PURE-30]]). Gezählt wird davon jeder, dessen `defop` oder Methode in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, vom Namen einer Methode zu der Methode der Instanz, die der Aufruf nimmt, und von dem, womit die Bibliothek mischt (`MIXING`), zu denen von `Lerp`, die dort mischen ([[IFACE-28]]). Das sagt der Typ dort ([[IFACE-11]], `TAKES`); in einem generischen `defop` kann es jede sein. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
+Der Lauf kennt die Aufrufe, in denen er gerade steht, jeden mit dem Ort seiner Instanz; sind es mehr als die Grenze, nur noch die in einem Kreis ([[PURE-30]]). Gezählt wird davon jeder, dessen `defop` oder Methode in einem Kreis liegt ([[PURE-25]]). Welche das sind, fragt es das ganze Programm (`PROGRAM` in [[53-purity]]): Von einem Namen im Körper geht es zu dem `defop`, den er nennt, vom Namen einer Methode zu der Methode der Instanz, die der Aufruf nimmt, und von dem, womit die Bibliothek mischt (`MIXING`), zu denen von `Lerp`, die dort mischen ([[IFACE-28]]). Das sagt der Typ dort ([[IFACE-11]], `TAKES`); in einem generischen `defop` kann es jede sein. Dem Aufruf eines Parameters oder eines Namens aus einem `let` folgt es nicht: Führt nur er in den Kreis zurück, zählt der Operator, der ihn aufruft, nicht mit.
 
 ```python
 TAKES = []                # functions(use, method, facts) -> may the name of a method at this use mean this one? (59-interfaces)
@@ -221,5 +221,5 @@ def in_circle(env):
 def calls_in_circle(calls, env):
     """Those of the instances at these places whose defop or method lies in a circle."""
     circle = in_circle(env)
-    return [place for place in calls if written(place) in circle]
+    return tuple(place for place in calls if written(place) in circle)
 ```

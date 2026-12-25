@@ -42,6 +42,41 @@ fn every_texel_is_the_same_on_the_gpu() {
     }
 }
 
+/// RASTER-50: a channel of a colour is rounded to binary16 on the GPU as on the CPU, whatever number it is of,
+/// and one beyond that stops the program.
+#[test]
+fn a_channel_is_rounded_the_same_on_the_gpu() {
+    let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
+    let ends = [
+        "65519.99609375",
+        "65520.0",
+        "-65520.0",
+        "300000000000000000000000000000000000000.0",
+    ];
+    let ends = ends
+        .map(|x| format!("(generate (rel 1.0) (fn [p] (rgb p.uv.x (+ {x} (* 0.0 p.uv.x)) 0.0)))"));
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for text in ends.iter().map(String::as_str).chain([rasters::ROUNDED]) {
+            let program = rasters::program(text);
+            let given = [
+                run_on(&program, &recording, &mut compared),
+                run(&program, &recording),
+            ];
+            assert!(
+                format!("{:?}", given[0]) == format!("{:?}", given[1]),
+                "{text}"
+            );
+            assert!(
+                !compared.differs() || !is_exact(compared.gpu()),
+                "{text}: {}",
+                compared.counted()
+            );
+        }
+        assert_eq!(compared.not_finite, 3);
+    }
+}
+
 /// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
 /// shader that sees both numbers can lose it.
 #[test]

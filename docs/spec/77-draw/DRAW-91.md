@@ -65,9 +65,9 @@ Ebenso, wo das Ziel aus einer Zelle kommt ([[DRAW-92]], [[DRAW-93]]):
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :into z :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
-Wo erst der Lauf sagt, ob ein `draw` `:depth true` hat, sagt kein Text, welche Felder das Ziel hat, und das Modell hält an ([[NR-150]]):
+Wo erst der Lauf sagte, ob ein `draw` `:depth true` hat, wären die Felder des Ziels offen; es ist ein Fehler ([[LAYER-03]]):
 
-```fuga clean open=NR-150 size=2x2
+```fuga finding=E-ZEICHNEN-07@3 size=2x2
 (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
       an true
       z (draw m :depth an :fragment (fn [f i] (rgb 1.0 1.0 1.0)))]

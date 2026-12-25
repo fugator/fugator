@@ -51,6 +51,7 @@ Ein eigener Record darf so heißen; für ein Programm, das ihn nicht sieht, ist 
 
 ```python
 STROKE_POINT = Con('StrokePoint{}')      # no name a program writes; written_name shows it as StrokePoint
+NEVER_WRITTEN.append(STROKE_POINT)
 STROKE_POINT_FIELDS = {'color': COLOR, 'u': FLOAT, 'normal': VEC3}
 FIELD_TYPES.append(lambda whole, name, node, t: STROKE_POINT_FIELDS.get(name) if whole == STROKE_POINT else None)
 

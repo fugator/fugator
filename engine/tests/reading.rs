@@ -38,7 +38,7 @@ fn rasters(text: &str) -> Vec<(Vec<u32>, Vec<String>)> {
             Texels::Int(of) => of.iter().map(|n| format!("{n:?}")).collect(),
             Texels::Float(of) => of.iter().map(|x| format!("{x:?}")).collect(),
             Texels::Bool(of) => of.iter().map(|b| format!("{b:?}")).collect(),
-            Texels::Others(of) => of.iter().map(|value| format!("{value:?}")).collect(),
+            of => of.values().map(|value| format!("{value:?}")).collect(),
         }
     };
     let ticks = ticks.into_iter().map(|tick| match tick.value {

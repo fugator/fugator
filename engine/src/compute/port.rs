@@ -9,6 +9,7 @@ use super::{Task, Walk};
 use crate::Value;
 use crate::column::{Column, Data};
 use crate::port::Read;
+use crate::scope::Status;
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
@@ -25,6 +26,12 @@ pub(super) struct Reader {
 }
 
 impl Walk<'_, '_, '_> {
+    /// What the tick learns of a device, one value for all lanes.
+    pub(super) fn status(&self, of: Option<usize>, status: Status) -> Result<Value, &'static str> {
+        let of = of.expect("the checker saw the device");
+        self.turn.status(self.tree, self.scoped, of, status)
+    }
+
     /// Looks what the tick reads.
     pub(super) fn begin_read(
         &mut self,
@@ -55,7 +62,10 @@ impl Walk<'_, '_, '_> {
             // The top level has one lane.
             false => vec![true],
         };
-        vec![Task { at: start, active }]
+        vec![Task {
+            at: start,
+            active: active.into(),
+        }]
     }
 
     pub(super) fn compute_read(
@@ -76,6 +86,7 @@ impl Walk<'_, '_, '_> {
                     false => of.over(&vec![0; active.len()]),
                 };
                 let start = Column { active, ..start };
+                start.bring()?;
                 self.turn.begins_with(self.scoped, read, &start)?;
                 start
             }
@@ -140,6 +151,7 @@ impl Builder<'_, '_, '_, '_> {
                 }
                 let any = self.any_of(&start)?;
                 let any = Column::new(any, vec![true]);
+                any.bring()?;
                 match self.walk.turn.begins_with(self.walk.scoped, of, &any) {
                     Ok(()) => return Ok(start),
                     Err(reason) => reason,
@@ -157,7 +169,7 @@ impl Builder<'_, '_, '_, '_> {
             mark,
             always: false,
         });
-        self.with(held, [mark])
+        self.with_its_mark(&held, mark)
     }
 
     /// A start value that stands at the reader. One that all texels have alike comes from outside, as what a
@@ -173,7 +185,7 @@ impl Builder<'_, '_, '_, '_> {
         }
     }
 
-    /// The start value that stands at the port, or [`What::Unknown`] where it must be computed before.
+    /// The start value that stands at the port, or what stands for it.
     fn start_at_the_port(&mut self, read: &Read, node: usize) -> Result<Held, &'static str> {
         let walk = self.walk;
         let start = read.start(walk.scoped, TOP);
@@ -181,8 +193,11 @@ impl Builder<'_, '_, '_, '_> {
             Some(there) => self.held_outside(&there.data.clone(), 0, self.type_of(node)),
             None => {
                 let active = vec![true];
-                self.needs.push(Task { at: start, active });
-                Ok(What::Unknown.into())
+                let task = Task {
+                    at: start,
+                    active: active.into(),
+                };
+                self.not_there(task, self.type_of(node))
             }
         }
     }

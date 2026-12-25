@@ -1,0 +1,127 @@
+//! What `draw` draws (`77-draw`): the triangles of a mesh, once for each instance (DRAW-26, DRAW-29).
+
+use super::vertex::{between, places};
+use crate::column::Data;
+use crate::draw::{self, Band, Hit, Rays, Shape, Triangle, Watched};
+use crate::scope::Says;
+
+/// The slots, in the order in which one needs what the others give; last that of a pixel.
+pub(super) const SLOTS: [Says; 3] = [Says::Order, Says::Vertex, Says::Fragment];
+
+pub(super) struct Triangles {
+    /// The instances in the order in which they are drawn, and how many they are.
+    instances: Data,
+    count: usize,
+    /// The vertices of the mesh, and after `:vertex` those of one instance after the other.
+    vertices: Data,
+    of_each: usize,
+}
+
+impl Triangles {
+    pub(super) fn new(instances: Data, count: usize, vertices: Data, of_each: usize) -> Triangles {
+        Triangles {
+            instances,
+            count,
+            vertices,
+            of_each,
+        }
+    }
+
+    /// How many vertices all instances have together.
+    pub(super) fn vertices(&self) -> usize {
+        self.count.saturating_mul(self.of_each)
+    }
+
+    /// How many plain values arise before this slot computes and of what it gives, beside that itself.
+    pub(super) fn makes(&self, says: Says) -> usize {
+        let of_an_instance = self.instances.size();
+        let (many, size) = match says {
+            Says::Vertex => (self.vertices(), self.vertices.size() + of_an_instance),
+            Says::Fragment => (self.vertices() / 3, draw::TRIANGLE),
+            _ => (self.count, of_an_instance),
+        };
+        many.saturating_mul(size)
+    }
+
+    /// How many plain values `:fragment` gets for each hit.
+    pub(super) fn of_a_hit(&self) -> usize {
+        self.vertices.size() + self.instances.size()
+    }
+
+    /// What a slot gets, and in how many lanes.
+    pub(super) fn asks(&self, says: Says) -> (Vec<Data>, usize) {
+        match says {
+            Says::Order => (vec![self.instances.clone()], self.count),
+            Says::Vertex => {
+                let instances = (0..self.count).flat_map(|instance| vec![instance; self.of_each]);
+                let instances = self.instances.pick(&instances.collect::<Vec<_>>());
+                (vec![self.of_all_instances(), instances], self.vertices())
+            }
+            _ => unreachable!("draw has no other slot"),
+        }
+    }
+
+    /// The vertices of the mesh once for each instance.
+    fn of_all_instances(&self) -> Data {
+        let vertices = (0..self.count).flat_map(|_| 0..self.of_each);
+        self.vertices.pick(&vertices.collect::<Vec<_>>())
+    }
+
+    /// Goes on with what a slot gives, or without it.
+    pub(super) fn answered(&mut self, says: Says, answer: Option<Data>) {
+        match (says, answer) {
+            (Says::Order, Some(numbers)) => {
+                self.instances = self.instances.pick(&super::draw::ascending(&numbers));
+            }
+            (Says::Vertex, vertices) => {
+                self.vertices = vertices.unwrap_or_else(|| self.of_all_instances());
+            }
+            _ => {}
+        }
+    }
+
+    /// The triangles of each instance, one instance after the other: a vertex or two that are left belong to
+    /// none (DRAW-20).
+    pub(super) fn shapes(&self, rays: &Rays, steps: &Watched) -> Vec<Shape> {
+        if self.vertices() == 0 {
+            return Vec::new();
+        }
+        let places = places(&self.vertices);
+        let instances = places.chunks(self.of_each);
+        let triangles = instances.flat_map(|of| of.as_chunks::<3>().0);
+        let triangle = |of: &[_; 3]| Shape::Triangle(Triangle::new(*of, rays, steps));
+        triangles.map(triangle).collect()
+    }
+
+    /// What `:fragment` gets for these texels: the vertex there and the instance (DRAW-34, DRAW-35).
+    pub(super) fn fragments(
+        &self,
+        band: &Band,
+        shapes: &[Shape],
+        rays: &Rays,
+        steps: &Watched,
+    ) -> Vec<Data> {
+        let of_each = self.of_each / 3;
+        let shape = |hit: &Hit| hit.shape as usize;
+        let row = |hit: &Hit| {
+            let Shape::Triangle(triangle) = &shapes[shape(hit)] else {
+                unreachable!("draw draws triangles")
+            };
+            let (instance, triangle_there) = (shape(hit) / of_each, shape(hit) % of_each);
+            let first = instance * self.of_each + 3 * triangle_there;
+            (first, triangle.shares(band.texel(hit), rays, steps))
+        };
+        let rows: Vec<_> = band.hits.iter().map(row).collect();
+        let instances: Vec<usize> = band.hits.iter().map(|hit| shape(hit) / of_each).collect();
+        vec![
+            between(&self.vertices, &rows, steps),
+            self.instances.pick(&instances),
+        ]
+    }
+
+    /// The value of a texel without `:fragment` (DRAW-39).
+    pub(super) fn without_a_slot(fragments: &[Data]) -> Data {
+        let color = fragments[0].field("color");
+        color.expect("the checker sees it (DRAW-39)").clone()
+    }
+}

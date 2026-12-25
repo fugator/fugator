@@ -15,6 +15,7 @@ needs:
   - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[77-draw]]"
 ---
 # Bibliothek, Teil 2: Operatoren mit Zustand
 
@@ -39,7 +40,9 @@ def activated(step, node, run, *values):
     """One activation of an operator with state. step(before, node, run, *values) gives its value and what its cell
     holds then, from what it held: None at the first activation and after a reset."""
     cell = (node.path, STATE)
-    value, run.fresh[cell] = step(run.cells.get(cell), node, run, *values)
+    before = run.cells.get(cell)
+    before = before and after_swap(before, cell, (), lambda: (values[0], None), node, run)       # SWAP-64
+    value, run.fresh[cell] = step(before, node, run, *values)
     return value
 
 
@@ -79,9 +82,9 @@ def kept(value, node):
     return value
 ```
 
-Events hinter einem Aufruf sieht der Prüfer des Modells nicht, wie an einem `prev` ([[PREV-13]]); an einem Operator, der seinen Wert behält, hält das Modell dort im Lauf an (Kasten `signatures` in [[20-expressions]]):
+Hinter einem Aufruf sagt der Typ, dass es Events sind, wie an einem `prev` ([[PREV-13]]):
 
-```fuga clean open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@5
 (defisland ohr :tick 60
   :out [(beat (Events Int))]
   (send 1 -> beat))
@@ -89,12 +92,28 @@ Events hinter einem Aufruf sieht der Prüfer des Modells nicht, wie an einem `pr
   (history (f (port ohr beat)) :depth 2))
 ```
 
-```fuga clean open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@5
 (defisland ohr :tick 60
   :out [(beat (Events Int))]
   (send 1 -> beat))
 (let [f (fn [x] x)]
   (changed? (f (port ohr beat))))
+```
+
+Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]); an einem Operator, der seinen Wert behält, hält das Modell dort im Lauf an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(history (merge (port ohr beat) (port ohr beat)) :depth 2)
+```
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(changed? (merge (port ohr beat) (port ohr beat)))
 ```
 
 Ebenso hält es an einem Raster unter `changed?` und `debounce` an, das nur eine Typvariable nennt (Kasten `raster-signatures` in [[67-rasters]]):
@@ -143,6 +162,8 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 ![[STATE-02]]
 
 ![[STATE-03]]
+
+![[STATE-40]]
 
 ![[NR-125]]
 
@@ -193,6 +214,8 @@ AFTER.append(same_in_branches)
 ![[STATE-06]]
 
 ![[STATE-07]]
+
+![[STATE-41]]
 
 ![[NR-121]]
 
