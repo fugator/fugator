@@ -204,6 +204,7 @@ impl Stage {
             size: self.call.size,
             ticks: None,
             lines: &self.lines,
+            writes: true,
             changes: Some(&self.changes),
         };
         let taken = RefCell::new(None);

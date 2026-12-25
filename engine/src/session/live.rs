@@ -3,14 +3,15 @@
 
 use std::ops::ControlFlow;
 
-use super::{Running, Session, Version};
-use crate::device::{Declaration, Ports};
+use super::{Given, Running, Session, Told, Version};
+use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
 use crate::kernel::By;
-use crate::play::{Change, Host, Incoming, Peripheral};
+use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::scope::Declared;
 use crate::source::Show;
-use crate::{Finding, Outcome, Stopped, Tick};
+use crate::{Finding, Outcome, Stopped};
 
 /// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
 /// says what the engine says to it.
@@ -24,6 +25,11 @@ pub(crate) type Takes<'t> = &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &Inc
 pub(crate) enum Judged {
     /// It says these lines, and each was taken or not, for this reason.
     Lines(Vec<(String, Result<(), &'static str>)>),
+    /// The same for what stands in the file of a source, and why it cannot be read, if it cannot.
+    File(
+        Vec<(String, Result<(), &'static str>)>,
+        Result<(), Unreadable>,
+    ),
     /// A message that no entry of its device takes.
     PassesBy,
 }
@@ -38,6 +44,9 @@ struct Waiting<'v> {
     version: Version<'v>,
     findings: Vec<Finding>,
     confirm: bool,
+    /// The sources that it reads anew, and what stands in their files.
+    sources: Vec<Peripheral>,
+    loaded: Vec<Incoming>,
 }
 
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
@@ -52,12 +61,15 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let session = Session::begin(&version, 0, 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
+    let mut loaded = host.loads(&version.sources(None));
     host.opens(&version.peripherals());
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
-    while let Some(incoming) = host.comes_in(k) {
+    while let Some(come) = host.comes_in(k) {
+        let mut incoming = std::mem::take(&mut loaded);
+        incoming.extend(come);
         let end = Clock::SHOW.begins(k + 1);
-        let mut take = |session: &mut Session, version: &Version<'_>| -> Vec<_> {
+        let mut take = |session: &mut Session, version: &Version<'_>, incoming: &[Incoming]| {
             if !incoming.is_empty() {
                 let islands: Vec<_> = session.running.iter().map(Running::reads).collect();
                 let room = session.post.room(&version.scoped.outside, &islands);
@@ -65,14 +77,22 @@ pub(crate) fn play<'v>(
             }
             let show = &mut session.show;
             let judged = incoming.iter().map(|of| takes(version, show, k, of));
-            judged.collect()
+            judged.collect::<Vec<Judged>>()
         };
-        let tell = |host: &mut dyn Host, judged: Vec<Judged>| {
+        let tell = |host: &mut dyn Host, incoming: &[Incoming], judged: Vec<Judged>| {
             for (of, judged) in incoming.iter().zip(judged) {
                 match (judged, of) {
                     (Judged::Lines(lines), of) => {
                         for (line, judged) in lines {
                             host.judged(k, of, &line, judged);
+                        }
+                    }
+                    (Judged::File(lines, read), of) => {
+                        for (line, judged) in lines {
+                            host.judged(k, of, &line, judged);
+                        }
+                        if let Incoming::File(source, contents) = of {
+                            host.reads(source, contents, read);
                         }
                     }
                     (Judged::PassesBy, Incoming::Message(device, message)) => {
@@ -82,9 +102,34 @@ pub(crate) fn play<'v>(
                 }
             }
         };
-        let mut ticks = None;
+        let mut given = None;
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(k);
         if let Some(new) = waiting.take_if(|_| is_with_main) {
+            // What still came of the file that a source of this name read before is none of its content, and that a
+            // device is gone says nothing of the one that is opened anew in its place.
+            let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
+            let is_opened_anew = |name: &str| {
+                let [old, now] = [&version, &new.version].map(|version| {
+                    let mut all = version.peripherals().into_iter();
+                    all.find(|of| of.name == name)
+                });
+                let is_same = |old: &Peripheral, now: &Peripheral| {
+                    old.kind == now.kind && old.options == now.options
+                };
+                !old.zip(now).is_some_and(|(old, now)| is_same(&old, &now))
+            };
+            let is_of_the_one_before = |of: &Incoming| match of {
+                Incoming::File(name, _) => is_read_anew(name),
+                Incoming::Gone(name) | Incoming::Back(name) => {
+                    is_read_anew(name) || is_opened_anew(name)
+                }
+                _ => false,
+            };
+            let come = incoming
+                .iter()
+                .filter(|of| !is_of_the_one_before(of))
+                .cloned();
+            let come: Vec<Incoming> = new.loaded.into_iter().chain(come).collect();
             let swapped = session.swapped([&version, &new.version], new.confirm);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
@@ -92,9 +137,9 @@ pub(crate) fn play<'v>(
                 let Some(mut after) = swapped else {
                     return Ok(None);
                 };
-                let judged = take(&mut after, &new.version);
-                let ticks = after.computed(&new.version, end, by.again())?;
-                Ok(Some((after, judged, ticks)))
+                let judged = take(&mut after, &new.version, &come);
+                let given = after.computed(&new.version, end, by.again())?;
+                Ok(Some((after, judged, given)))
             });
             match swapped {
                 Ok(Some((after, judged, computed))) => {
@@ -103,8 +148,8 @@ pub(crate) fn play<'v>(
                     };
                     host.changed(change, &new.findings);
                     host.opens(&new.version.peripherals());
-                    tell(host, judged);
-                    (session, version, ticks) = (after, new.version, Some(computed));
+                    tell(host, &come, judged);
+                    (session, version, given) = (after, new.version, Some(computed));
                 }
                 Ok(None) => host.changed(Change::Loses, &new.findings),
                 Err(reason) => {
@@ -114,10 +159,11 @@ pub(crate) fn play<'v>(
                 }
             }
         }
-        let ticks = match ticks {
-            Some(ticks) => ticks,
+        let Given { ticks, told } = match given {
+            Some(given) => given,
             None => {
-                tell(host, take(&mut session, &version));
+                let judged = take(&mut session, &version, &incoming);
+                tell(host, &incoming, judged);
                 let computed = session.computed(&version, end, by.again());
                 computed.map_err(|reason| version.stopped(reason))?
             }
@@ -128,15 +174,19 @@ pub(crate) fn play<'v>(
             break;
         }
         host.shines(&session.lights(&version, end - 1));
+        host.sends(version.sent(told.unwrap_or_default()));
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
             match loads(new.text, Some(&version)) {
-                Ok((version, findings)) => {
+                Ok((next, findings)) => {
+                    let sources = next.sources(Some(&version));
                     waiting = Some(Waiting {
-                        version,
+                        version: next,
                         findings,
                         confirm: new.confirm,
+                        loaded: host.loads(&sources),
+                        sources,
                     });
                 }
                 Err(Outcome::Stop {
@@ -160,13 +210,57 @@ pub(crate) fn play<'v>(
 impl Version<'_> {
     /// The devices of the program, of two with one name the first.
     fn peripherals(&self) -> Vec<Peripheral> {
-        let devices = self.devices().map(|(_, of)| Peripheral {
+        self.devices().map(|(_, of)| self.peripheral(of)).collect()
+    }
+
+    fn peripheral(&self, of: &Declaration) -> Peripheral {
+        let takes = of.file.as_ref().filter(|_| of.kind.ports == Ports::Lines);
+        let fields = takes.and_then(|entry| match entry.declared {
+            Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
+            _ => None,
+        });
+        Peripheral {
             name: of.name.clone(),
             kind: of.kind.name,
             options: of.opening(&self.tree),
             is_set_up: of.is_set_up(),
+            fields: fields.unwrap_or_default(),
+        }
+    }
+
+    /// The sources from files, but for those that go on from the version before (DEVICE-53).
+    fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
+        let stay = before.map(|before| device::stay([before.side(), self.side()]));
+        let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
+        let sources = self
+            .devices()
+            .filter(|&(number, of)| of.is_a_source() && !goes_on(number));
+        sources.map(|(_, of)| self.peripheral(of)).collect()
+    }
+
+    /// The sources from files, each with the line of its declaration.
+    pub(crate) fn sources_and_lines(&self) -> Vec<(u32, Peripheral)> {
+        let sources = self.devices().filter(|(_, of)| of.is_a_source());
+        let line = |of: &Declaration| self.tree.nodes()[of.node].line;
+        sources
+            .map(|(_, of)| (line(of), self.peripheral(of)))
+            .collect()
+    }
+
+    /// What was sent to devices that take messages, each with the name of its device.
+    fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
+        let outside = &self.scoped.outside;
+        let sent = told.into_iter().filter_map(|(sink, at, message)| {
+            let Shows::Messages(device) = outside.sinks[sink].shows else {
+                return None;
+            };
+            Some(Sent {
+                device: outside.sources.devices[device].name.clone(),
+                at: play::lasts(at),
+                message,
+            })
         });
-        devices.collect()
+        sent.collect()
     }
 
     /// The devices, each with its number, of two with one name the first.
@@ -193,19 +287,23 @@ impl Session {
         levels.collect()
     }
 
-    /// Computes every tick that begins before the end, and gives those of `main`.
+    /// Computes every tick that begins before the end, and gives those of `main` and what they all send to
+    /// devices.
     fn computed(
         &mut self,
         version: &Version<'_>,
         end: i128,
         mut by: By<'_>,
-    ) -> Result<Vec<Tick>, &'static str> {
-        let mut ticks = Vec::new();
+    ) -> Result<Given, &'static str> {
+        let mut given = Given {
+            ticks: Vec::new(),
+            told: Some(Vec::new()),
+        };
         while let Some(now) = self.next_before(end) {
-            let computed = self.compute(version, now, &mut ticks, by.again());
+            let computed = self.compute(version, now, &mut given, by.again());
             computed.map_err(|halt| halt.reason)?;
             self.forget(Some(SLOWEST));
         }
-        Ok(ticks)
+        Ok(given)
     }
 }

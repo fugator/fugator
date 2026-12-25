@@ -124,6 +124,25 @@ pub(crate) fn heard<'d>(
     heard.collect()
 }
 
+/// A value of this type as a program writes it, or why the program cannot. The computer is in this time zone, as far as
+/// that is known.
+pub(crate) fn written_as(
+    value: &Value,
+    of: &Declared,
+    version: &Version<'_>,
+    zone: Option<Zone>,
+) -> Result<String, &'static str> {
+    let mut line = String::new();
+    let mut text = Text {
+        scoped: &version.scoped,
+        zone,
+        modules: version.modules,
+        out: &mut line,
+    };
+    text.write(value, of)?;
+    Ok(line)
+}
+
 /// The names and the payloads of the cases, where the events of an entry are those of an enum (DEVICE-04).
 fn cases<'s>(scoped: &'s Scoped, entry: &Entry) -> Option<(&'s [String], &'s [Vec<Declared>])> {
     let &Declared::Named(of) = &entry.declared else {
@@ -429,7 +448,7 @@ impl Text<'_> {
 }
 
 /// A number, a truth value, a text, a day or a time of day as a program writes it.
-fn written(of: &Value) -> String {
+pub(crate) fn written(of: &Value) -> String {
     match of {
         Value::Float(x) => {
             let digits = x.to_string();

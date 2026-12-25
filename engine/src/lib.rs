@@ -29,7 +29,9 @@ mod collection;
 mod column;
 pub mod command;
 mod compute;
+mod content;
 mod device;
+mod disk;
 pub mod dmx;
 mod draw;
 pub mod edit;
@@ -75,6 +77,7 @@ mod stored;
 mod text;
 mod time;
 mod unicode;
+mod zone;
 
 pub use civil::Civil;
 pub use identity::Id;
@@ -732,10 +735,14 @@ fn renamed(versions: [&Version<'_>; 2]) -> Result<Vec<Finding>, &'static str> {
     stored::renamed(versions.map(|of| (&of.written, of.modules)))
 }
 
+fn in_order(findings: &mut [Finding]) {
+    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+}
+
 /// The findings in their order, where none is an error and the engine can compute these versions; else
 /// the outcome.
 fn passed(versions: &[Version<'_>], mut findings: Vec<Finding>) -> Result<Vec<Finding>, Outcome> {
-    findings.sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
+    in_order(&mut findings);
     if findings.iter().any(Finding::is_error) {
         return Err(Outcome::Error { findings });
     }

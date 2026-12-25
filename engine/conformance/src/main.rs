@@ -18,6 +18,7 @@
 
 mod compare;
 mod device;
+mod files;
 mod json;
 mod lists;
 mod tally;
