@@ -8,7 +8,7 @@ use super::steps::{Steps, V3};
 const STRAIGHT: usize = 16;
 
 /// (1 − t)³, 3(1 − t)²t, 3(1 − t)t² and t³ (DRAW-09).
-pub(super) fn weights(steps: &impl Steps, t: f32) -> [f32; 4] {
+pub(crate) fn weights(steps: &impl Steps, t: f32) -> [f32; 4] {
     let m = steps.sub(1.0, t);
     let (mm, tt) = (steps.mul(m, m), steps.mul(t, t));
     [
@@ -61,7 +61,7 @@ impl Cuts {
 }
 
 /// How many full pieces a curve with so many vertices has.
-fn pieces(vertices: usize) -> usize {
+pub(crate) fn pieces(vertices: usize) -> usize {
     if vertices < 4 { 0 } else { (vertices - 1) / 3 }
 }
 

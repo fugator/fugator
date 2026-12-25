@@ -56,7 +56,7 @@ def named_signs(node, owned):
     if isinstance(node, Atom):
         return node
     if own_sign(node, owned) or unread_sign(node):
-        node = named_sign(node, sign_types(node) or ())
+        node = named_sign(node, () if unread_sign(node) else sign_types(node))
     return Seq(node.open, tuple(named_signs(item, owned) for item in node.items), node.line, node.path)
 
 
@@ -109,6 +109,8 @@ BESIDE.append(signs_called)
 ![[SIGN-05]]
 
 ![[SIGN-06]]
+
+![[SIGN-09]]
 
 ![[SIGN-07]]
 

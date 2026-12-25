@@ -8,12 +8,19 @@ use fugator::{Outcome, Program, Recording, Value, run};
 
 /// The values of the ticks; a panic where there are none.
 fn values(text: &str) -> Vec<Value> {
-    let outcome = run(&Program::new(text), &Recording::of_block(text, 7));
-    let Outcome::Values { ticks, .. } = outcome else {
-        panic!("{text}\nno values: {outcome:?}");
-    };
-    let value = |t: fugator::Tick| t.value.expect("main has an expression");
-    ticks.into_iter().map(value).collect()
+    values_or_a_stop(text).unwrap_or_else(|| panic!("{text}\nit stops"))
+}
+
+/// The values of the ticks; None where the engine stops at a swap of what a cell holds on the GPU (#703).
+fn values_or_a_stop(text: &str) -> Option<Vec<Value>> {
+    match run(&Program::new(text), &Recording::of_block(text, 7)) {
+        Outcome::Values { ticks, .. } => {
+            let value = |t: fugator::Tick| t.value.expect("main has an expression");
+            Some(ticks.into_iter().map(value).collect())
+        }
+        Outcome::Stop { reason, .. } if reason == "gpu-state" => None,
+        outcome => panic!("{text}\nno values: {outcome:?}"),
+    }
 }
 
 /// By what is shown, so that 0.0 and -0.0 are two.
@@ -44,7 +51,7 @@ fn a_pool_lies_on_the_gpu_by_itself() {
 }
 
 /// GPU-04, GPU-61, GPU-62: what a pool holds, at which places, and what goes over it do not hang on
-/// the side on which it lies.
+/// the side on which it lies; at a swap that asks for state on the GPU the engine stops (SWAP-58).
 #[test]
 fn a_pool_holds_the_same_on_both_sides() {
     let mut pooled = 0;
@@ -53,7 +60,10 @@ fn a_pool_holds_the_same_on_both_sides() {
         all.chain(pools::heard(side))
     };
     for (text, there) in of("").zip(of(":domain :cpu")) {
-        let here = values(&text);
+        let Some(here) = values_or_a_stop(&text) else {
+            assert!(text.contains(";; === swap"), "{text}");
+            continue;
+        };
         for value in &here {
             match value {
                 Value::Pool { on_the_gpu, .. } => {

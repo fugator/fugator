@@ -11,7 +11,7 @@ implementation: "`sound_where` in [[86-devices]]"
 
 > In einer Island, die weder im Sample-Takt läuft noch `:block` trägt, hat `(audio q t)` den Typ `Audio`, im Sample-Takt `Stereo` und mit `:tick (block n :of f)` `(Block Stereo n)`.
 
-Satz N19 zu P8 ([[ADR-0133]]). In `main` kann man damit keine Samples rechnen, in einer Island im Takt des Tons schon; dort hält das Modell an (Kasten `sound-types` in [[86-devices]]).
+Satz N19 zu P8 ([[ADR-0133]]). In `main` kann man damit keine Samples rechnen, in einer Island im Takt des Tons schon. Dort ist der Ton im Modell still ([[ADR-0161]], T4), und an einem ganzen Block hält es an (Kasten `sound-types` in [[86-devices]]).
 
 ```fuga finding=E-TYP-09@4
 (Video film :file "wal.mp4")
@@ -20,12 +20,20 @@ Satz N19 zu P8 ([[ADR-0133]]). In `main` kann man damit keine Samples rechnen, i
 (sqrt (audio film))
 ```
 
-```fuga clean open=sound-types
+```fuga clean
 (Video film :file "wal.mp4")
 (Sound gong :file "gong.wav")
 (AudioOut boxen)
 (defisland klang :tick 48000 :block 256
   (output boxen (sqrt (audio film))))
+```
+
+```fuga clean value=0.5,0.25
+(Video film :file "wal.mp4")
+(defisland klang :tick 48000 :block 256 :out [(l Float :init 0.5)]
+  (let [x (+ 0.25 (audio film))] (send x.left -> l)))
+(port klang l)
+;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)
 ```
 
 ```fuga clean open=sound-types
@@ -44,6 +52,33 @@ Eine Island mit 120 Hz und ohne `:block` rechnet keinen Ton; dort ist es `Audio`
 (AudioOut boxen)
 (defisland bild :tick 120
   (output boxen (audio film)))
+1
+```
+
+In einem Operator, den eine Island im Sample-Takt aufruft, ist es ein `Stereo`. Ruft ihn auch `main` auf, hat es zwei Typen, und das Modell hält an (Kasten `sound-types` in [[86-devices]]):
+
+```fuga clean value=1
+(Video film :file "wal.mp4")
+(AudioOut boxen)
+(defop ton [] -> Stereo (audio film))
+(defisland klang :tick 48000 :block 256
+  (output boxen (ton)))
+1
+```
+
+```fuga clean open=sound-types
+(Video film :file "wal.mp4")
+(defop zwei [] -> Int (let [x (audio film)] 2))
+(defisland klang :tick 48000 :block 256 (zwei))
+(zwei)
+```
+
+Solange ihn keine Island aufruft, steht kein Typ fest, und der Prüfer meldet an ihm nichts:
+
+```fuga clean value=1
+(Video film :file "wal.mp4")
+(defop samples [] -> Stereo (pan (audio film) 0.5))
+(defop stimmen [] -> Audio (+ (audio film) (pan (silence) 0.5)))
 1
 ```
 

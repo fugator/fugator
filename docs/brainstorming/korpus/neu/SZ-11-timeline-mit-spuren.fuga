@@ -11,13 +11,13 @@
 (Control  fader  :default 00:00:00:00 :range [00:00:00:00 00:06:00:00])
 
 ;; das Stück: Spuren aus Clips und Keyframes; gelesen wird an einer Zeit, die das Programm gibt
-(Timeline Stueck :length 00:06:00:00
-  (Track video :kind :media
-    (Clip intro  :at 00:00:00:00 :until 00:00:30:00)
-    (Clip wellen :at 00:00:28:00 :until 00:06:00:00 :fade-in 2.0))      ; zwei Sekunden übereinander
-  (Track ton  :kind :audio (Clip song :at 00:00:20:00))
-  (Track wind (Key 00:00:20:00 0.0) (Key 00:02:00:00 1.0 :ease :out) (Key 00:05:00:00 0.2))
-  (Track licht (Key 00:00:00:00 0.4) (Key 00:00:20:00 0.0) (Key 00:05:30:00 0.0) (Key 00:06:00:00 1.0)))
+(Timeline stueck
+  (Track video
+    (Clip intro  0:00 :until 0:30)
+    (Clip wellen 0:28 :until 6:00 :fade-in 2.0))                         ; zwei Sekunden übereinander
+  (Track ton   (Clip song 0:20))
+  (Track wind  (Key 0:20 0.0) (Key 2:00 1.0 :ease :out) (Key 5:00 0.2))
+  (Track licht (Key 0:00 0.4) (Key 0:20 0.0) (Key 5:30 0.0) (Key 6:00 1.0)))
 
 (defenum Cmd (Go) (Notfall) (Entwarnung))
 (defenum Teil (Vorlauf) (Haupt) (Schleife) (Schluss) (Ende))
@@ -66,7 +66,7 @@
         (laeuft Bool :from ablauf :init true)]
   :out [(audio Stereo :to boxen)]
   (let [k (position laeuft plan)]
-    (send (if laeuft (track Stueck ton :at k :else (stereo 0.0 0.0)) (stereo 0.0 0.0)) -> audio)))
+    (send (if laeuft (audio stueck.ton k) (silence)) -> audio)))
 
 ;; das Bild: dieselbe Position, Bild für Bild; in der Probe der Fader
 (let [laeuft  (port ablauf laeuft)
@@ -75,8 +75,8 @@
       k       (if probe (control fader) lauf)
       dt      (seconds tick-dt)
       zurueck (< k (prev k (seconds 0.0)))                ; die Position ist zurückgesprungen
-      clip    (track Stueck video :at k :else (fill (rel 1.0) (rgb 0.0 0.0 0.0)))
-      wind    (track Stueck wind :at k)
+      clip    (over (fill (rel 1.0) (rgb 0.0 0.0 0.0)) (texture stueck.video k))
+      wind    (track stueck.wind k)
       ;; Funken mit Zustand auf der GPU: nach jedem Sprung beginnen sie neu
       funken  (reset-when zurueck
                 (let [fs (|> (prev fs (pool Funke :capacity 20000))
@@ -89,5 +89,5 @@
       zeigt   (xfade (teil-bei k) :time 3.0
                 ((Ende) (fill (rel 1.0) (rgb 0.0 0.0 0.0)))
                 (_      bild))]
-  (output saal.licht (if laeuft (track Stueck licht :at k) 1.0))
+  (output saal.licht (if laeuft (track stueck.licht k) 1.0))
   (output main (if (or laeuft probe) zeigt (fill (rel 1.0) (rgb 0.0 0.0 0.0)))))

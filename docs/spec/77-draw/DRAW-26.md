@@ -33,20 +33,25 @@ Ein Pool zeichnet je belegtem Platz; der dritte, leere Platz zeichnet nichts, da
 (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :instances 3 :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
 ```
 
-Events sind eine Sammlung, die der Satz nicht nennt; dort hält das Modell an:
+Auch Events nimmt `draw`, als Liste ihrer Werte ([[COLL-74]]). In Tick 0 liest `main` noch keine, und das Bild ist leer; ab Tick 1 sind es die zwei Instanzen vom Anfang:
 
-```fuga clean open=signatures size=2x2
-(defop bild [(m (Mesh Vec2)) (e (Events Float))] -> Float (let [b (draw m :instances e :fragment (fn [f i] (rgb 1.0 1.0 1.0)))] 1.0))
+```fuga clean value=2x2[0.0;0.0|0.0;0.0],2x2[1.0;1.0|0.375;0.375] size=2x2
+(defisland a :tick 60 :out [(e (Events Vec2))]
+  (send (vec2 0.0 0.0) -> e) (send (vec2 1.0 0.0) -> e))
+(draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
+  :instances (port a e) :vertex (fn [v i] (+ v i)) :fragment (fn [f i] 1.0))
+```
+
+`i` ist dann der Wert eines Events:
+
+```fuga clean size=2x2
+(defop bild [(m (Mesh Vec2)) (e (Events Float))] -> Float (let [b (draw m :instances e :fragment (fn [f i] (rgb i 1.0 1.0)))] 1.0))
 1.0
 ```
 
-Weil das Modell dort anhält, kommt kein Befund dazu, der nur daraus folgt: Den Typ von `i` ließe erst der Kasten wissen, und auch wo das Bild gebraucht wird, hier als Ziel eines zweiten `draw`, ist das kein `E-TYP-01` ([[TYPE-13]]):
-
-```fuga clean open=signatures size=2x2
+```fuga finding=E-TYP-11@2 size=2x2
 (defop bild [(m (Mesh Vec2)) (e (Events Float))] -> Float
-  (let [b (draw m :instances e :fragment (fn [f i] (rgb 1.0 1.0 1.0)))
-        c (draw m :into b :fragment (fn [f i] (rgb 1.0 0.0 0.0)))]
-    1.0))
+  (let [b (draw m :instances e :fragment (fn [f i] (rgb i.x 1.0 1.0)))] 1.0))
 1.0
 ```
 
@@ -54,20 +59,15 @@ Weil das Modell dort anhält, kommt kein Befund dazu, der nur daraus folgt: Den 
 
 ```python
 def instance_type(typed, node, t):
-    """The i of the slots: an element of the list or the pool of :instances, the texel of a raster
-    (DRAW-28), and (nothing) without (DRAW-29). Events are a collection the sentence does not
-    name; there the model stops (box signatures in 20-expressions)."""
+    """The i of the slots: an element of the list, the events (COLL-74) or the pool of :instances, the texel of a raster
+    (DRAW-28), and (nothing) without (DRAW-29)."""
     if ':instances' not in typed:
         return UNIT_TYPE
     out = t.var(node.line, left=WAITS)
 
     def check():
         whole = seen(typed[':instances'], t)
-        if whole.name == 'Events':
-            leave_open(t.facts, 'signatures', f':instances in Zeile {node.line} sind Events')
-            t.give_up(out)
-            return
-        if whole.name in ('List', 'Pool', 'Texture', 'Volume'):
+        if whole.name in ('List', 'Events', 'Pool', 'Texture', 'Volume'):
             t.becomes(whole.args[0], out, node)
             return
         if whole != ANY:

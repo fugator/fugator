@@ -23,7 +23,7 @@ Aus F5, Antwort 2 ([[ADR-0099]], ohne Karte; beantwortet [[NR-75]]): E15 nennt d
 (count (port show helligkeit :read :all))
 ```
 
-Ebenso ohne `:default`, wo der Prüfer nicht sieht, welchen Typ der Control hat:
+Ebenso ohne `:default`, wo der Control den Typ hat, den ihm seine Leser geben ([[SRC-29]]):
 
 ```fuga open=signatures
 (Control helligkeit)

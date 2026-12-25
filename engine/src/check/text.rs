@@ -12,7 +12,7 @@ impl Checker<'_, '_> {
         let gives = self.declared(&of.declared());
         if of != Text::Str {
             let takes: Vec<Type> = match of {
-                Text::Join => vec![self.types.list(STRING), STRING],
+                Text::Join => vec![self.listed(STRING, id), STRING],
                 Text::Split | Text::StartsWith => vec![STRING; 2],
                 _ => vec![STRING],
             };

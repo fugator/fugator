@@ -67,7 +67,7 @@ pub(crate) fn heard<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Vec<Heard<'d>> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
@@ -119,7 +119,7 @@ fn told(
     device: &Declaration,
     entry: &Entry,
     value: &Value,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Result<String, &'static str> {
     let line = format!("{} {}", device.name, entry.word);
     if entry.declared == Declared::Unit {
@@ -157,7 +157,7 @@ pub(crate) fn read<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     line: &str,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Vec<Heard<'d>> {
     let is_serial = device.kind.ports == Ports::Words;
     let entries = device.entries.iter().flatten().filter(|_| is_serial);
@@ -217,7 +217,7 @@ pub(crate) fn written_as(
     value: &Value,
     of: &Declared,
     version: &Version<'_>,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Result<String, &'static str> {
     let mut line = String::new();
     let mut text = Text {
@@ -266,12 +266,12 @@ struct Arguments<'a> {
 }
 
 impl<'a> Arguments<'a> {
-    fn of(scoped: &'a Scoped, zone: Option<Zone>, left: &'a [Argument]) -> Arguments<'a> {
+    fn of(scoped: &'a Scoped, zone: Option<&Zone>, left: &'a [Argument]) -> Arguments<'a> {
         Arguments {
             scoped,
             has_a_zone: zone.is_some(),
             needs_a_zone: false,
-            zone: zone.unwrap_or(Zone::UTC),
+            zone: zone.cloned().unwrap_or(Zone::utc()),
             left,
         }
     }
@@ -368,7 +368,7 @@ impl<'a> Arguments<'a> {
                 let count = match of {
                     Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
-                        Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
+                        Argument::Text(text) => civil::parsed(*of, text, &Zone::utc()),
                         _ => None,
                     },
                 };
@@ -391,14 +391,14 @@ impl<'a> Arguments<'a> {
             _ => return None,
         };
         self.needs_a_zone |= !self.has_a_zone && matches!(told, Told::Shown(..));
-        told.point(self.zone)
+        told.point(&self.zone)
     }
 }
 
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
-    zone: Option<Zone>,
+    zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
     out: &'t mut String,
