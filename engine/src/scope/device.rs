@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::definitions::Sort;
 use super::defop::Declared;
 use super::events::Paths;
 use super::{Context, Role, Step, Walk};
@@ -608,23 +609,19 @@ impl<'a> Walk<'_, 'a> {
 
     /// The types of the fields of a record of the program, as they are written.
     fn fields_of(&self, name: &str) -> Option<Vec<usize>> {
-        let of = &self.out.types[*self.definitions.types.get(name)?];
-        let node = of
-            .node
-            .filter(|&node| self.tree.head(node) == Some("defrecord"))?;
-        let written = self.tree.record_parts(self.tree.children(node))?;
-        Some(written.parts.iter().map(|(_, of)| of[0]).collect())
+        self.first_of(name, Sort::Record, |node| {
+            let written = self.tree.record_parts(self.tree.children(node))?;
+            Some(written.parts.iter().map(|(_, of)| of[0]).collect())
+        })
     }
 
     /// The types in the payloads of all the cases of an enum of the program, as they are written.
     fn payloads(&self, name: &str) -> Option<Vec<usize>> {
-        let of = &self.out.types[*self.definitions.types.get(name)?];
-        let node = of
-            .node
-            .filter(|&node| self.tree.head(node) == Some("defenum"))?;
-        let written = self.tree.enum_parts(self.tree.children(node))?;
-        let parts = written.parts.iter().flat_map(|(_, parts)| parts);
-        Some(parts.map(|&part| self.payload_part(part)).collect())
+        self.first_of(name, Sort::Enum, |node| {
+            let written = self.tree.enum_parts(self.tree.children(node))?;
+            let parts = written.parts.iter().flat_map(|(_, parts)| parts);
+            Some(parts.map(|&part| self.payload_part(part)).collect())
+        })
     }
 
     /// The types of what a program reads or gives (PORT-17): only there the checker reads them.

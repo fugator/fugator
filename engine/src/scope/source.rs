@@ -323,7 +323,8 @@ impl<'a> Walk<'_, 'a> {
         for (node, name, what) in islands.chain(stored).chain(sources) {
             by_name.entry(name).or_default().push((node, what));
         }
-        let module = |node: usize| self.modules.of(self.tree, node);
+        // An `Output` stands in its `Venue`.
+        let module = |node: usize| self.modules.of(self.tree, top_of(self.tree, node));
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
             for what in [Named::Island, Named::Stored] {

@@ -554,6 +554,7 @@ fn the_last_module_reads_what_comes_in() {
     for (behind, taken) in [
         ("", 5),
         ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 5),
         ("\n;; ---\n(module entwurf)", 2),
         ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
         (
@@ -566,6 +567,52 @@ fn the_last_module_reads_what_comes_in() {
         assert_eq!(host.taken.lines().count(), taken, "{behind}");
         assert_eq!(host.refused.len(), come.len() - taken, "{behind}");
         assert!(same(&host.ticks, &rehearsed(&text, &host)), "{behind}");
+    }
+}
+
+/// A device, its entries and their types can stand in a module of their own (MOD-13 to MOD-15): what comes in
+/// from it gives the same in the recording, where the last module sees the types, also behind a prefix (MOD-21).
+#[test]
+fn a_device_in_a_module_takes_what_comes_in() {
+    let first = |uses: &str| {
+        format!(
+            "(module haupt)\n(use technik)\n{uses}(defop s [] -> Float 0.5)\n\
+             (send (port s ort) -> a) (send (port s wahl) -> b) (send (port s orte) -> c)\n\
+             [(if (ok? s) (s) 0.0) (port s level)]"
+        )
+    };
+    let devices = "\n;; ---\n(module technik)\n(defrecord Ort (x Int))\n(defenum Wahl (An) (Zu (ort Ort)))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (wahl (Events Wahl)) (orte (Events (List Ort))) \
+                     (level Float :init 0.0)])";
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/wahl/An", &[]),
+        message("/wahl/Zu", &[Argument::Whole(4)]),
+        message("/orte", &[]),
+        message("/level", &floats(&[0.25])),
+        Incoming::Gone("s".to_string()),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (uses, last, taken) in [
+        ("", "", 6),
+        ("(use bild)\n", "\n;; ---\n(module bild)\n(use technik)", 6),
+        (
+            "(use bild)\n",
+            "\n;; ---\n(module bild)\n(use technik :as t)\n(defrecord Ort (y Int))",
+            6,
+        ),
+        (
+            "(use bild :as b)\n",
+            "\n;; ---\n(module bild)\n(use technik :only [An Zu Wahl])",
+            3,
+        ),
+        ("(use bild)\n", "\n;; ---\n(module bild)", 2),
+    ] {
+        let text = [&first(uses), devices, last].concat();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{last}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{last}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{last}");
     }
 }
 

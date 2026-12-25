@@ -361,7 +361,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   type, and where `main` reads an output of its own to which it sends what it reads there;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
-- `device beside modules` (#606): a device in a program of several modules;
 - `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
@@ -785,7 +784,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
   another name of the library that the program has given a meaning of its own, or a type that the last module of the
-  text does not see, which reads the line, or lies more than 64 values deep.
+  text does not see, which reads the line, or lies more than 64 values deep. In a program out of several files the
+  last module is the one that a `use` reaches last; a `use` of the module with the type there, also one with a prefix,
+  lets the message in (#775).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
