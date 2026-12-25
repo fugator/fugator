@@ -66,14 +66,23 @@ jobs:
         run: |
           rustup toolchain install
           rustc -vV
+      - name: Light
+        run: |
+          cd probe/plight && CARGO_TARGET_DIR=../../engine/target/window cargo build --release 2>&1 | tail -2
+          for i in 1 2; do ../../engine/target/window/release/plight.exe; done
       - name: Build
         run: |
-          for of in 682f265f 5d62adf9 8aef99a9 c93eb695 04ecd07f; do
+          for of in 04ecd07f HEAD; do
             git checkout -q $of -- engine
-            python probe/patch.py
+            python probe/patch.py $of
             touch engine/src/lib.rs engine/gpu/src/lib.rs engine/window/src/lib.rs
             (cd engine/window && cargo build --release --locked 2>&1 | tail -2)
             cp engine/target/window/release/fugator-window.exe $of.exe
           done
       - name: Probe
-        run: python probe/run.py 682f265f.exe 5d62adf9.exe 8aef99a9.exe c93eb695.exe 04ecd07f.exe
+        run: python probe/run.py 04ecd07f.exe HEAD.exe
+      - name: Trial
+        run: |
+          git checkout -q HEAD -- engine
+          python engine/package/pack.py "$RUNNER_TEMP/out"
+          for i in 1 2; do python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" || true; done
