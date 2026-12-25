@@ -21,7 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped};
+use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
 use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
@@ -81,12 +81,34 @@ fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
 }
 
 /// Checks the definitions that a Control uses together with it, but not its numbers.
-pub(super) fn alone(tree: &Tree<'_>, scoped: &Scoped) -> Checked {
-    first(tree, scoped).checked
+pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
+    with_the_zone(tree, modules, scoped, |scoped| first(tree, scoped).checked)
 }
 
 /// Checks a program of which the engine lacks no part.
-pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
+pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
+    with_the_zone(tree, modules, scoped, |scoped| look(tree, modules, scoped))
+}
+
+/// Which nodes read the time zone of the computer, only their types say (TIME-23, TIME-43, TIME-44), and what may not
+/// hold such a node the walk over the names finds: where there is one, that walks once more, and so does the check.
+fn with_the_zone(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    scoped: Scoped,
+    check: impl Fn(&Scoped) -> Checked,
+) -> (Scoped, Checked) {
+    let checked = check(&scoped);
+    if checked.zone_reads.is_empty() {
+        return (scoped, checked);
+    }
+    let mut again = resolve_with(tree, modules, scoped.size, &checked.zone_reads);
+    again.versions = scoped.versions;
+    let checked = check(&again);
+    (again, checked)
+}
+
+fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     let First {
         checked: mut first,
         counts: first_counts,
@@ -571,6 +593,7 @@ impl Checker<'_, '_> {
             held,
             held_on_the_gpu,
             variables,
+            zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),
             seen: None,
         }

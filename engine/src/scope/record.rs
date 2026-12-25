@@ -13,6 +13,7 @@ use super::interface::Common;
 use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
+use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
 use crate::library;
@@ -33,10 +34,11 @@ const HOLDERS: [&str; 10] = [
 ];
 
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
-/// which is built in (LIB-44) and of which only the cases are the same for every type in it.
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it, or `Weekday`
+/// (TIME-26).
 #[derive(Debug)]
 pub(crate) struct Defined {
-    /// Its definition; none for the `Option` of the library.
+    /// Its definition; none for one of the library.
     pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
@@ -318,6 +320,9 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Reads the types that the records and enums hold (TYPE-09).
     pub(super) fn define_types(&mut self, written: Vec<Definition<'a>>) {
+        // Those of the library stand behind them.
+        self.out.option = written.len();
+        self.out.weekday = written.len() + 1;
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
@@ -337,13 +342,19 @@ impl<'t, 'a> Walk<'t, 'a> {
                 twice,
             });
         }
-        self.out.option = self.out.types.len();
-        self.out.types.push(Defined {
-            node: None,
-            names: Rc::new(library::names_of_an_option()),
-            parts: Parts::Enum(vec![vec![Declared::Untyped], Vec::new()]),
-            twice: Vec::new(),
-        });
+        let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
+        let of_a_weekday = vec![Vec::new(); WEEKDAYS.len()];
+        for (names, cases) in [
+            (library::names_of_an_option(), of_an_option),
+            (library::names_of_a_weekday(), of_a_weekday),
+        ] {
+            self.out.types.push(Defined {
+                node: None,
+                names: Rc::new(names),
+                parts: Parts::Enum(cases),
+                twice: Vec::new(),
+            });
+        }
         self.depth_of_types();
     }
 

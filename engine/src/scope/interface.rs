@@ -789,7 +789,8 @@ impl Scoped {
                 | Declared::Float
                 | Declared::String
                 | Declared::ShowTime
-                | Declared::Duration,
+                | Declared::Duration
+                | Declared::Civil(_),
             ) => true,
             (Common::Lerp, Declared::Float) => true,
             (Common::Lerp, Declared::Vector(of)) => ["Vec2", "Vec3", "Color"].contains(&of.name()),
@@ -841,6 +842,7 @@ impl Scoped {
             }
             Declared::Map(of) => format!("(Map {} {})", self.written(&of[0]), self.written(&of[1])),
             Declared::Vector(of) => of.name().to_string(),
+            Declared::Civil(of) => of.name().to_string(),
             Declared::Function(parts) => {
                 let params: Vec<String> = parts.0.iter().map(|of| self.written(of)).collect();
                 format!("(Fn [{}] {})", params.join(" "), self.written(&parts.1))

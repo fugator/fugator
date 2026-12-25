@@ -50,6 +50,14 @@ fn a_program_says_what_one_can_move() {
     };
     assert_eq!(movable(text), Some(expected));
     assert_eq!(movable("1.0"), Some(Movable::default()));
+    // Beside a vector that takes a pair apart (DATA-04).
+    let of = |body: &str| movable(&format!("(Control speed :default 1.0)\n{body}"));
+    let own = of("(control speed)");
+    assert!(own.is_some());
+    assert_eq!(
+        of("(let [[a b] (pair 1 2)] (+ (control speed) (float a)))"),
+        own
+    );
 }
 
 /// Where nothing plays there is nothing to move.

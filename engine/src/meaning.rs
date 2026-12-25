@@ -746,7 +746,7 @@ mod tests {
         // The engine writes out what takes a pair apart. A name stands where it stood.
         let pairs = apart::Names::of(&tree);
         let written = tree.clone().with_pairs_apart(&pairs).expect("no chain");
-        let Ok(program) = module::read(text, &written, 0) else {
+        let Ok(program) = module::read(text, &written, None) else {
             return 0;
         };
         let scoped = scope::resolve(&program.tree(&written), &program.modules, Size::Unknown);

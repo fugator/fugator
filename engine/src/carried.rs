@@ -59,6 +59,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Id, Value::Id(_)) => true,
+            (Declared::Civil(of), Value::Civil(is, _)) => of == is,
             (Declared::Vector(of), Value::Vector(components)) => {
                 *of == Vector::of_these(components)
             }

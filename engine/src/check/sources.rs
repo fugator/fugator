@@ -137,7 +137,7 @@ fn beside_definitions<'c>(
         let kept = definitions.iter().chain(&nodes).copied().collect();
         let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
         let scoped = resolve(&tree, &modules, scoped.size);
-        let checked = alone(&tree, &scoped);
+        let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);
         if is_wrong && nodes.len() > 1 {
