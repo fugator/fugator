@@ -91,8 +91,8 @@ over the maps of all lanes at once and compares their keys by a number for each 
 functions has a kernel but `pair`. A vector that takes a pair apart is written out behind the reader (DATA-04,
 `src/read/apart.rs`): the pair has a name, which no program can write, and the names in the vector stand for its
 fields. So what checks and computes knows only names. By that name an error stands where the vector does, and what
-has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. What changes the text of
-a program does not know such a vector yet (#714).
+has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. Only what changes the
+text of a program (`src/meaning.rs`, `src/edit/`) sees the vector itself.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -628,6 +628,8 @@ state with it. `src/edit/mod.rs` lists the gestures and why one is refused.
   is refused.
 - A node without a name that needs one is called after its operator, with a number: `weich1`
   (`Draft::free_name` in `src/edit/draft.rs`).
+- The names in a vector that takes a pair apart go along like parameters, and the node behind the
+  vector has no name that a wire could take: such a wire is refused.
 - It takes one module at a time. It deletes no definition and no declaration, and renames no
   declaration and no port.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its
