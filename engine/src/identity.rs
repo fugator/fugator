@@ -237,6 +237,9 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Record { .. }
         | Value::Case { .. }
         | Value::Size(_)
+        | Value::Audio(_)
+        | Value::ToWrite { .. }
+        | Value::Medium(_)
         | Value::Raster { .. }
         | Value::Layers(_)
         | Value::Curve(_)

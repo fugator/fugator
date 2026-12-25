@@ -95,6 +95,8 @@ pub(crate) struct Island {
     pub(crate) clock: Clock,
     /// It computes on the sample clock (ISLAND-22).
     pub(crate) samples: bool,
+    /// It computes a block of samples at once (ISLAND-10).
+    pub(crate) blocks: bool,
     /// `:replicate :exact` (ISLAND-13).
     pub(crate) exact: bool,
     /// The longest `tick-dt` outside `:exact`: 100 ms, or what stands behind `:max-dt` (ISLAND-40).
