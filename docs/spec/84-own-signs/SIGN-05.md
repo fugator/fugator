@@ -411,6 +411,33 @@ Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=`
     true))
 ```
 
+Was ein eigenes Zeichen gibt, sagt seine Definition, auch bevor der Prüfer die Argumente kennt. Gibt es einen `Meter`, ist das keine Funktion, und falsch ist nur der Zweig daneben ([[TYPE-25]]):
+
+```fuga finding=E-TYP-09@4 unfinished=3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(if true (+ _ (Meter :wert 1.0))
+  (fn [x] 1))
+```
+
+Gibt es eine Funktion, lässt sie sich aufrufen, zwischen zwei Werten und vor einem:
+
+```fuga clean value=7.0
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b Gerade)] -> (Fn [Float] Float)
+  (fn [x] (* x (+ a.steigung b.steigung))))
+(let [summe (fn [a b] (let [f (+ a b)] (f 2.0)))]
+  (summe (Gerade :steigung 1.0) (Gerade :steigung 2.5)))
+```
+
+```fuga clean value=-2.0
+(defrecord Gerade (steigung Float))
+(defop - [(a Gerade)] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 (* x a.steigung))))
+(let [minus (fn [a] (let [f (- a)] (f 2.0)))]
+  (minus (Gerade :steigung 1.0)))
+```
+
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:
 
 ```fuga clean open=options
@@ -502,6 +529,7 @@ def own_call(head, args, node, t):
         return no_sign(head, args, node, t)
     expect_float(head, args, node, t)
     out = t.var(node.line, left=WAITS)
+    out.valued = not any(has_function(sig.result) for sig in own_signatures(head, len(args), t))
     t.facts.notes.setdefault('own-waits', []).append((args, out))
 
     def check():

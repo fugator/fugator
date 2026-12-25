@@ -73,6 +73,28 @@ Steht dort in der falschen Reihenfolge auch noch eine Liste, wo der `fn` hingeh�
   [1]))
 ```
 
+Eine Summe ist nie eine Funktion, was auch immer im Loch steht. Falsch ist also nur der Zweig, der zu ihr nicht passt ([[TYPE-25]]), und das `if` gibt keine Funktion:
+
+```fuga finding=E-TYP-09@3 unfinished=2
+(if true
+  (+ 1 _)
+  (fn [a] 1))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [x (max _ 1.0)
+      y (if true x
+          (fn [a] 1))]
+  y)
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [x (+ _ (vec2 1.0 2.0))
+      y [x
+         (fn [a] 1)]]
+  y)
+```
+
 Zwei Fehler, die beide immer da sind, stehen beide da:
 
 ```fuga finding=E-TYP-09@2,E-TYP-09@3 unfinished=2
@@ -315,6 +337,23 @@ Ruft jemand auf, was die Zelle hält, hat jeder Ausdruck im Loch einen Befund: e
 (let [x (prev x _)
       f (fn [g] (g 1))]
   (f x))
+```
+
+Schreibt ein `prev` eine Liste seiner eigenen Zelle hinein, passt sie zu keinem Startwert, und der Code ist der, den die Zelle hat ([[PREV-12]]):
+
+```fuga finding=E-TYP-05@2 unfinished=2
+(let [y (list
+          (prev y _))]
+  y)
+```
+
+Ebenso, wenn der Startwert der Parameter `a` ist und in die Zelle der `fn` selbst käme. Ein Gebrauch von `x` im Loch darunter könnte sagen, welchen Typ `a` hat, aber eine Funktion, die sich selbst nimmt, hat keinen:
+
+```fuga finding=E-TYP-05@2 unfinished=3
+(let [x (fn [a]
+          (prev x a))
+      y _]
+  1)
 ```
 
 Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):

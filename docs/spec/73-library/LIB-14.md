@@ -116,12 +116,14 @@ def number_or_vector(args, node, t, typed):
         if any(numeric(seen(a, t)) for a in args) and wrong_ones(args, node, t, takes):
             t.give_up(*args)
             return ANY
-        return typed() if open_yet() else number_or_vector(args, node, t, typed)
+        got = typed() if open_yet() else number_or_vector(args, node, t, typed)
+        return ANY if is_function(got) else got           # two functions have their finding, for neither is smaller (TYPE-30)
     if any(vector(seen(a, t)) for a in args):
         return waiting_type(node, t, args, typed, takes)
     if not open_yet():
         return typed()
     out = t.var(node.line, left=WAITS)
+    out.valued = True
     t.facts.notes.setdefault('waits', []).append((args, out))
     t.soon(lambda: t.becomes(later(), out, node), lambda: not open_yet() or not plain(seen(out, t)) and not vector(seen(out, t)))
     return out

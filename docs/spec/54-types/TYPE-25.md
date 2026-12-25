@@ -58,6 +58,26 @@ Passen die Zweige zueinander, zählt der Typ des Ganzen, und der Befund steht am
     ((B) 2)))
 ```
 
+Ein Zweig, der rechnet, gibt nie eine Funktion ([[LIB-33]]), auch wo der Typ von `a` erst am Aufruf steht. Der `fn` daneben passt also nicht zu ihm, und dass das `if` eine Funktion gäbe ([[FN-29]]), kommt nicht dazu:
+
+```fuga finding=E-TYP-09@4
+(let [f (fn [a]
+          (if true
+            (+ a 1)
+            (fn [c] 1)))]
+  (f 1))
+```
+
+Welchen Typ `y` hat, sagt der Aufruf hier nicht; ein Zweig, der zur Summe passt, sagte es. Was die leere Liste enthält, ist also kein zweiter Fehler ([[TYPE-20]]):
+
+```fuga finding=E-TYP-09@4
+(let [f (fn [y]
+          (if true
+            (+ y y)
+            (fn [a] 1)))]
+  (count [(f (at! [] 0))]))
+```
+
 Andere Fehler im Inneren bleiben daneben stehen, hier die Bedingung:
 
 ```fuga finding=E-TYP-09@1,E-TYP-09@3
