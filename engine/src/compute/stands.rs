@@ -24,7 +24,7 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::collections::EXPRESSION;
-use super::instances::{Lanes, lasts};
+use super::instances::{Lanes, TOP, lasts};
 use super::{Task, Walk, both, within};
 use crate::column::{Column, Data};
 use crate::scope::{Role, Stay};
@@ -55,9 +55,8 @@ pub(super) struct Stood {
 enum OfTheTick {
     /// How long the tick is: `tick-dt` and `tick-rate`.
     Length(i128),
-    /// This one of [`Outside::reads`](crate::port::Outside::reads), and what it found in one lane; none where that
-    /// is its start value.
-    Port(usize, Option<Column>),
+    /// This one of [`Outside::reads`](crate::port::Outside::reads).
+    Port(usize, Found),
 }
 
 /// What an expression has read.
@@ -73,6 +72,14 @@ struct Read {
     value: Rc<Column>,
     /// Whether it needed the value: a kernel looks at some that no texel needs.
     needed: bool,
+}
+
+/// What a reader of a port has found, in one lane.
+#[derive(Clone, Debug)]
+enum Found {
+    Message(Column),
+    /// Its start value, and that of the port, where that is the one.
+    Start(Option<Rc<Column>>),
 }
 
 /// What the walk reads at a place for an expression that may stand.
@@ -208,7 +215,9 @@ impl Walk<'_, '_, '_> {
                         let begins = !std::mem::replace(has_begun, true);
                         let lanes = Rc::clone(active);
                         #[cfg(test)]
-                        tests::is_computed(self.tree, at, &lanes, begins);
+                        if begins {
+                            tests::is_computed(self.tree, at, &lanes);
+                        }
                         return Ok(Next::IsComputed(lanes, open.number, begins));
                     }
                     Stage::Compares(next, stands, asked) => (*next, stands.clone(), *asked),
@@ -317,8 +326,7 @@ impl Walk<'_, '_, '_> {
         };
         let is_there = self.has(read.at, &task.active);
         // Another lane may have been the one that read it.
-        let is_sure =
-            read.sees.is_none() || !without(&read.lanes, &concerned).contains(&true);
+        let is_sure = read.sees.is_none() || !without(&read.lanes, &concerned).contains(&true);
         let has_its_value_from_a_call = matches!(
             self.scoped.roles[node],
             Role::Param | Role::Arg | Role::Element | Role::Caught
@@ -384,7 +392,7 @@ impl Walk<'_, '_, '_> {
         }
         let open = opens.last_mut().expect("it has begun");
         #[cfg(test)]
-        tests::is_computed(self.tree, at, &rest, true);
+        tests::is_computed(self.tree, at, &rest);
         open.lanes.clone_from(&rest);
         open.stage = Stage::IsComputed(true);
         Ok(Next::IsComputed(rest.into(), open.number, true))
@@ -401,11 +409,18 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What was computed now, with what stood before in other lanes; none where it does not stand.
-    fn all_that_stands(&self, at: Key, open: Open, before: Option<Stood>) -> Option<Stood> {
+    fn all_that_stands(&self, at: Key, mut open: Open, before: Option<Stood>) -> Option<Stood> {
         let (instance, id) = at;
         let value = Rc::clone(self.frames[&instance].shared(id)?);
         if open.moves || !can_stand(&value.data) {
             return None;
+        }
+        for of in &mut open.of_the_tick {
+            if let OfTheTick::Port(read, Found::Start(start)) = of {
+                let read = &self.scoped.outside.reads[*read];
+                let at_the_port = read.init.is_none().then(|| read.start(self.scoped, TOP).1);
+                *start = at_the_port.and_then(|node| self.frames[&TOP].shared(node).cloned());
+            }
         }
         let mut read = Vec::with_capacity(open.noted.len());
         for noted in open.noted {
@@ -491,7 +506,10 @@ impl Walk<'_, '_, '_> {
                 Some(OfTheTick::Length(self.turn.tick_dt()))
             }
             Role::Read(read) | Role::Fired(read) => {
-                let found = self.found_at(read);
+                let found = self.found_at(read).map(|found| match found {
+                    Some(message) => Found::Message(message),
+                    None => Found::Start(None),
+                });
                 found.ok().map(|found| OfTheTick::Port(read, found))
             }
             _ => None,
@@ -503,7 +521,11 @@ impl Walk<'_, '_, '_> {
             let open = &mut opens[k];
             match &of {
                 None => open.moves = true,
-                Some(of) if open.of_the_tick.iter().any(|other| other.is_of_the_same(of)) => {}
+                Some(of)
+                    if open
+                        .of_the_tick
+                        .iter()
+                        .any(|other| other.is_of_the_same(of)) => {}
                 Some(of) => open.of_the_tick.push(of.clone()),
             }
             number = open.around;
@@ -520,8 +542,13 @@ impl Walk<'_, '_, '_> {
         match of {
             OfTheTick::Length(length) => *length == self.turn.tick_dt(),
             OfTheTick::Port(read, then) => match (then, self.found_at(*read)) {
-                (None, Ok(None)) => true,
-                (Some(then), Ok(Some(now))) => unchanged(&then.data, &now.data, &[[0, 0]])[0],
+                (Found::Start(_), Ok(None)) => true,
+                (Found::Message(then), Ok(Some(now))) => {
+                    unchanged(&then.data, &now.data, &[[0, 0]])[0]
+                }
+                (Found::Start(Some(then)), Ok(Some(now))) => {
+                    unchanged(&then.data, &now.data, &[[0, 0]])[0]
+                }
                 _ => false,
             },
         }
@@ -529,13 +556,7 @@ impl Walk<'_, '_, '_> {
 
     /// Notes for the expression with this number and those around it that a value is read, which a node of this
     /// instance asks for, or a function. The number of the one of which that value is a part.
-    fn note_for(
-        &self,
-        mut number: usize,
-        from: Option<usize>,
-        task: &Task,
-        needed: bool,
-    ) -> usize {
+    fn note_for(&self, mut number: usize, from: Option<usize>, task: &Task, needed: bool) -> usize {
         while number != 0 {
             if self.is_a_part(from, task.at, number) {
                 return number;
@@ -583,9 +604,8 @@ impl Open {
             return;
         }
         let known = self.needed.get_mut(&task.at);
-        let is_known = |known: &Vec<bool>| {
-            known.len() == task.active.len() && within(&task.active, known)
-        };
+        let is_known =
+            |known: &Vec<bool>| known.len() == task.active.len() && within(&task.active, known);
         if known.as_deref().is_some_and(is_known) {
             return;
         }
@@ -597,8 +617,7 @@ impl Open {
         let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
         match needed {
             true => {
-                self.noted
-                    .retain(|noted| noted.needed || !is_there(noted));
+                self.noted.retain(|noted| noted.needed || !is_there(noted));
                 match known {
                     Some(known) => super::add(known, &task.active),
                     None => {
@@ -629,7 +648,9 @@ impl Stood {
         let stands = either(&self.lanes, &before.lanes);
         // What stands in the other lanes has found the same in this tick.
         let mut of_the_tick = std::mem::take(&mut self.of_the_tick);
-        before.of_the_tick.retain(|of| !of_the_tick.iter().any(|other| other.is_of_the_same(of)));
+        before
+            .of_the_tick
+            .retain(|of| !of_the_tick.iter().any(|other| other.is_of_the_same(of)));
         of_the_tick.append(&mut before.of_the_tick);
         before.read.retain_mut(|read| {
             read.lanes = of_both(&read.lanes, &before.lanes);
@@ -647,11 +668,15 @@ impl Stood {
             && self.read.len() == before.read.len()
             && self.read.iter().zip(&before.read).all(is_the_same)
         {
-            let read = self.read.into_iter().zip(before.read).map(|(now, then)| Read {
-                lanes: either(&now.lanes, &then.lanes),
-                there: either(&now.there, &then.there).into(),
-                ..now
-            });
+            let read = self
+                .read
+                .into_iter()
+                .zip(before.read)
+                .map(|(now, then)| Read {
+                    lanes: either(&now.lanes, &then.lanes),
+                    there: either(&now.there, &then.there).into(),
+                    ..now
+                });
             return Stood {
                 read: read.collect(),
                 lanes: stands,
@@ -660,7 +685,10 @@ impl Stood {
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
-            return Stood { of_the_tick, ..self };
+            return Stood {
+                of_the_tick,
+                ..self
+            };
         }
         let value = match is_in_the_column {
             true => self.value,
@@ -687,10 +715,12 @@ impl Stood {
 fn can_stand(data: &Data) -> bool {
     match data {
         Data::Raster(_) => true,
-        _ => is_told_by_its_bits(data) || {
-            let parts = parts_of(data);
-            !parts.is_empty() && parts.into_iter().all(can_stand)
-        },
+        _ => {
+            is_told_by_its_bits(data) || {
+                let parts = parts_of(data);
+                !parts.is_empty() && parts.into_iter().all(can_stand)
+            }
+        }
     }
 }
 

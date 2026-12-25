@@ -390,13 +390,7 @@ impl Cells {
     }
 
     /// The same, and whether the lanes themselves end, with what stands in them (INCR-19).
-    fn take_all_away(
-        &mut self,
-        instance: usize,
-        range: Range<usize>,
-        lanes: &[bool],
-        end: bool,
-    ) {
+    fn take_all_away(&mut self, instance: usize, range: Range<usize>, lanes: &[bool], end: bool) {
         if !lanes.contains(&true) {
             return;
         }
@@ -423,7 +417,9 @@ impl Cells {
             let range = (instance, range.start)..(instance, range.end);
             self.take_away(range.clone(), &lanes);
             if end {
-                self.stood.extract_if(range, |_, stood| stood.ends_in(&lanes)).for_each(drop);
+                self.stood
+                    .extract_if(range, |_, stood| stood.ends_in(&lanes))
+                    .for_each(drop);
             }
         }
     }

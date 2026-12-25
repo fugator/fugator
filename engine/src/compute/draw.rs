@@ -167,15 +167,13 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, _) = at;
+        // Also where another lane has drawn before.
+        let is_there = |&part: &usize| self.has((instance, part), active);
+        if !drawing.parts().iter().all(is_there) {
+            return Ok(false);
+        }
         let mut drawings = match self.drawn.remove(&at) {
             Some(drawings) => drawings,
-            None if drawing
-                .parts()
-                .iter()
-                .any(|&part| !self.has((instance, part), active)) =>
-            {
-                return Ok(false);
-            }
             // What computes on the device would stand still behind the CPU.
             None if self.turn.by.is_a_device() => return Err(NO_KERNEL),
             None => Drawings::default(),

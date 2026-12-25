@@ -552,11 +552,17 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             for (task, steps, rasters) in self.seen {
                 // A device has all of them computed before.
                 let is_needed = self.for_a_device
-                    || steps.into_iter().any(|k| always.get(place[k]) == Some(&true))
-                    || kernel.steps.iter().zip(&always).any(|(step, &always)| match step {
-                        Step::Read(read) => always && rasters.contains(&read.raster),
-                        _ => false,
-                    });
+                    || steps
+                        .into_iter()
+                        .any(|k| always.get(place[k]) == Some(&true))
+                    || kernel
+                        .steps
+                        .iter()
+                        .zip(&always)
+                        .any(|(step, &always)| match step {
+                            Step::Read(read) => always && rasters.contains(&read.raster),
+                            _ => false,
+                        });
                 self.walk.note_for_a_kernel(&task, is_needed);
             }
             let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
@@ -1864,7 +1870,8 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 if self.walk.opens.now() != 0 {
                     let steps = steps..self.steps.len();
                     let rasters = rasters..self.rasters.len();
-                    self.seen.push((self.only(instance, expression, lane), steps, rasters));
+                    self.seen
+                        .push((self.only(instance, expression, lane), steps, rasters));
                 }
                 held
             }
