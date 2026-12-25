@@ -152,6 +152,15 @@ Ebenso, wo ein weiterer Name oder ein `defop` die Funktion oder das Loch weiterr
   (y (fn [x] (if x (count ps) 0))))
 ```
 
+Oder wo ein Aufruf erst gibt, was die Funktion bekommt ([[FIND-17]]):
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(let [ps (pool Int :capacity 2)
+      z  (zeichne true)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
 ```fuga finding=E-FORM-03@1
 (defop zeichne)
 (defop weiter [(g (Fn [Bool] Int))] -> Int (zeichne g))
