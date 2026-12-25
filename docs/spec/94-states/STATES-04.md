@@ -70,6 +70,15 @@ Zeigt erst ein Aufruf oder ein `if`, dass eine darin steckt, steht er dort:
          :after 0.05)))
 ```
 
+Zeigt es erst der Gebrauch, steht er am `start`:
+
+```fuga finding=W-HINWEIS-29@1,E-FUNKTION-02@2
+(let [z (states
+          (None)
+          (_ (to (None) :after 0.05)))]
+  (match z ((Some f) (f 1)) ((None) 0)))
+```
+
 Eine Funktion selbst ist kein Enum, und das ist der einzige Fehler:
 
 ```fuga finding=E-TYP-09@1

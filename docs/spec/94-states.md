@@ -155,19 +155,21 @@ def as_in_a_match(pattern, got, place, t):
 ## Der Wert
 
 ```python
-def holding(state, typ):
-    """What the type of a state says before it meets those of the others: a function is in it (2), one may be (1), none is,
-    as in a case that holds nothing."""
-    return 2 if has_function(typ) else 1 if open_vars(typ) and not (is_call(state) and len(state.items) == 1) else 0
-
-
 @typer('states')
 def type_states(node, t):
     """The start and each target have one type, that of the states, and it is an enum (STATES-04) without a function
     in it, for a cell holds it (FN-27)."""
     start, events, groups = states_parts(node)
     value, sent, fits = type_of(start, t), t.var(node.line), True
-    held = [(start, holding(start, value))]                      # each state, and what its own type says of a function in it
+    bringing, perhaps = [], []                            # the states that bring a function, and those whose type is still open
+
+    def look_for_a_function(state, typ):
+        """Before the type of this state meets those of the others; a case without a payload brings nothing."""
+        if has_function(typ):
+            bringing.append(state)
+        elif open_vars(typ) and not (is_call(state) and len(state.items) == 1):
+            perhaps.append(state)
+    look_for_a_function(start, value)
     if events is not None:
         t.expect(Con('Events', (sent,)), type_of(events, t), events, 'was hinter :events steht')
     for group in groups:
@@ -179,7 +181,7 @@ def type_states(node, t):
                 as_in_a_match(line.aim, value, line.aim.path, t)
             else:
                 aim = type_of(line.aim, t)
-                held.append((line.aim, holding(line.aim, aim)))
+                look_for_a_function(line.aim, aim)
                 fits = t.expect(value, aim, line.aim, 'die Zustände des states') and fits
             if ':after' in line.behind:
                 t.expect(FLOAT, type_of(line.behind[':after'], t), line.behind[':after'], 'die Zeit hinter :after')
@@ -191,8 +193,7 @@ def type_states(node, t):
             t.report('E-TYP-09', start.line, f'die Zustände des states: {show_type(seen(value, t))} ist kein Enum')
 
     def no_function_held():
-        most = max(says for _, says in held)
-        for state in [state for state, says in held if says == most] if most else [start]:
+        for state in bringing or perhaps or [start]:
             t.report('E-FUNKTION-02', t.origin(state).line, f'die Zustände des states: in {show_type(seen(value, t))} steckt eine Funktion')
         t.give_up(value)
     t.known(value, enum)
