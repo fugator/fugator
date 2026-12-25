@@ -6,7 +6,7 @@ use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
 use crate::part::FAULT;
-use crate::scope::{Declared, Dimensions, Holder, Parts};
+use crate::scope::{Declared, Dimensions, Holder, Parts, Role};
 
 impl Checker<'_, '_> {
     /// A list that is written out.
@@ -158,6 +158,28 @@ impl Checker<'_, '_> {
         self.becomes(of, out, node);
     }
 
+    /// What the text of an operation lacks, whatever the types are: a value over an empty collection (COLL-49) or an end
+    /// (COLL-42).
+    pub(super) fn what_operations_lack(&mut self) {
+        let scoped = self.scoped;
+        for (id, role) in scoped.roles.iter().enumerate() {
+            let Role::Operation { of, args, options } = role else {
+                continue;
+            };
+            let has = |word| {
+                options
+                    .iter()
+                    .any(|&(k, _)| self.tree.leaf(k) == Some(word))
+            };
+            if of.needs_else() && !args.is_empty() && !has(of.options()[0]) {
+                self.found_there("E-SAMMLUNG-01", self.line(id));
+            }
+            if *of == Operation::IterateUntil && !has(of.options()[0]) {
+                self.found_there("E-SCHLEIFE-01", self.line(id));
+            }
+        }
+    }
+
     /// A call of an operation (COLL-01).
     pub(super) fn operation(
         &mut self,
@@ -166,21 +188,12 @@ impl Checker<'_, '_> {
         args: &[usize],
         options: &[(usize, usize)],
     ) -> Type {
-        let line = self.line(id);
         let given = |word: &str| {
             let of_the_word = |&&(k, _): &&(usize, usize)| self.tree.leaf(k) == Some(word);
             options.iter().find(of_the_word).map(|&(_, value)| value)
         };
         let words = of.options();
         let named: Vec<Option<usize>> = words.iter().map(|word| given(word)).collect();
-        // What the text shows: a value over an empty collection (COLL-49), an end (COLL-42), and no
-        // delegate (COLL-46).
-        if of.needs_else() && named[0].is_none() && !args.is_empty() {
-            self.found_there("E-SAMMLUNG-01", line);
-        }
-        if of == Operation::IterateUntil && named[0].is_none() {
-            self.found_there("E-SCHLEIFE-01", line);
-        }
         let more = of.is_aggregate() && args.len() == of.takes() + 1;
         let is_known = named.iter().flatten().count() == options.len();
         let lacks = of.needs_all() && named.contains(&None);

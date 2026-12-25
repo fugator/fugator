@@ -17,6 +17,7 @@ use std::ops::Range;
 use super::purity::spread;
 use super::small::Small;
 use super::{Hole, Role};
+use crate::part;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
@@ -567,7 +568,25 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             Some(&runs) => runs,
         },
     };
+    // The model takes a branch, a method, a port or a parameter of this name for a function (MATCH-09, INCR-28).
+    let is_taken_for_a_function = |node: usize| {
+        tree.head(node) == Some("fn")
+            && matches!(
+                out.roles[node],
+                Role::Other
+                    | Role::Definition
+                    | Role::Defop(_)
+                    | Role::Branch { .. }
+                    | Role::Pattern { .. }
+            )
+    };
+    let taken = (0..out.roles.len()).filter(|&of| is_taken_for_a_function(of));
+    let taken: Vec<usize> = taken.collect();
     for node in costly {
+        if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
+            found.open.push(part::FAULT);
+            continue;
+        }
         let runs = runs_of(node);
         if joined[node] == 0 || runs == IN {
             continue;

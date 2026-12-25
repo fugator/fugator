@@ -352,6 +352,9 @@ struct Checker<'t, 'a> {
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
     is_blind: bool,
+    /// Whether what stands behind a hole gets any type at once, as in the model, and whether something open stands there.
+    gives_up_at_holes: bool,
+    has_open_types_at_a_hole: bool,
     /// Whether a name whose type is known only when its uses have met it says what those are ([`Checker::known_late`]).
     meets_again: bool,
     /// The look before this one, whose findings hold ([`Checker::rounds`]).
@@ -391,6 +394,9 @@ struct Checker<'t, 'a> {
     zone_reads: ZoneReads,
     /// The names of which a GPU body left open what one of their uses is, when they met it (GPU-79).
     left_open: BTreeSet<usize>,
+    /// Whether a pool may lie on the CPU or on the GPU (box `pool-domains`). Beside an error the model takes one of
+    /// the two all the same, and what it finds then hangs on the order in which it met them ([`FAULT`]).
+    is_side_open: bool,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -469,6 +475,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             controls: Vec::new(),
             stored: Vec::new(),
             is_blind: false,
+            gives_up_at_holes: false,
+            has_open_types_at_a_hole: false,
             meets_again: false,
             before: None,
             alone: None,
@@ -488,6 +496,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             left_open: BTreeSet::new(),
+            is_side_open: false,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -516,6 +525,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let starts = std::mem::take(&mut checker.next);
             checker = Checker {
                 is_blind: checker.is_blind,
+                gives_up_at_holes: checker.gives_up_at_holes,
                 alone: checker.alone,
                 meets_again: checker.meets_again,
                 ..Checker::new(checker.tree, checker.scoped, checker.known, types, starts)
@@ -531,6 +541,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let (tree, scoped, known) = (checker.tree, checker.scoped, checker.known);
         let second = Checker {
             is_blind: checker.is_blind,
+            gives_up_at_holes: checker.gives_up_at_holes,
             alone: checker.alone.clone(),
             meets_again: true,
             ..Checker::new(tree, scoped, known, Types::new(), HashMap::new())
@@ -923,9 +934,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.no_function(of, id)
             }
             Role::Pulse { every, .. } => {
-                // The `n` of an `every` is a literal that nobody else looks at (REWRITE-02).
+                // The `n` of an `every` is a literal that nobody else looks at (REWRITE-02), and begins where it stands.
                 if self.tree.leaf(id).is_some() && i32::try_from(*every).is_err() {
-                    self.report(MISFIT, self.line(id));
+                    let alone = self.line(id) & sources::ALONE;
+                    self.report(MISFIT, self.tree.nodes()[id].line | alone);
                 }
                 BOOL
             }
@@ -960,7 +972,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Hole {
                 of: Hole::Defop, ..
             } => self.unread(id),
-            Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
+            Role::Hole { args, .. } => self.at_a_hole(args),
+            Role::Apart(parts) => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
             Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
@@ -1053,7 +1066,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The line of a node; one that no other has for each in a declaration that is typed alone.
     fn line(&self, node: usize) -> u32 {
-        let line = self.tree.nodes()[node].line;
+        let line = self.scoped.line(self.tree, node);
         match &self.alone {
             Some(alone) if alone.contains(&node) => line | sources::ALONE,
             _ => line,
@@ -1151,6 +1164,16 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn miscalled(&mut self, id: usize, args: &[usize]) {
         self.report("E-AUFRUF-01", self.line(id));
         self.unplaced.extend(args);
+    }
+
+    /// What stands behind a hole or behind a name that is like one fixes nothing there (TYPE-06, HOLE-03).
+    fn at_a_hole(&mut self, args: &[usize]) -> Type {
+        let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
+        self.has_open_types_at_a_hole |= given.iter().any(|&of| !self.types.open(of).is_empty());
+        if self.gives_up_at_holes {
+            self.give_up(&given);
+        }
+        self.apart(args)
     }
 
     /// What stands in a form that is like a hole, each for itself (FIND-09, FIND-13).

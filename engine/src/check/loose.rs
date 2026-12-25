@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use super::Checker;
 use crate::part::FAILURE;
-use crate::scope::{Fit, Role};
+use crate::scope::{Fit, Hole, Role};
 
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
@@ -137,6 +137,8 @@ fn builds_a_value(role: &Role) -> bool {
             | Role::Case { .. }
             | Role::BareBuilder
             | Role::Is { case: Some(_), .. }
+            // Of one that is written wrong the text names it all the same.
+            | Role::Hole { of: Hole::Builder, .. }
     )
 }
 

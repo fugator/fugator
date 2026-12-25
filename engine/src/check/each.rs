@@ -618,6 +618,7 @@ impl Checker<'_, '_> {
         let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
         let side = shown.or_else(|| self.side_of_all_pools());
         if side.is_none() && self.makes_a_pool() {
+            self.is_side_open = true;
             self.leave_open_at(pool, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)

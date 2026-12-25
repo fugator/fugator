@@ -7,9 +7,12 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
-use crate::part::ISLAND_RASTERS;
+use crate::part::{FAULT, ISLAND_RASTERS};
 use crate::reading::Filter;
 use crate::scope::{Kinds, Parts, Role};
+
+/// How many types the engine looks at on the ways through one.
+const MOST_STEPS: usize = 10_000;
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
@@ -201,8 +204,16 @@ impl Checker<'_, '_> {
                 continue;
             };
             let cell = self.typ(start);
-            if !is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
-                self.found_there("E-GROESSE-03", self.line(prev));
+            if is_another || self.types.is_any(cell) {
+                continue;
+            }
+            match self.holds_a_raster(cell) {
+                // The model does not look into a list in a list, an `Option` in an `Option` and so on (RASTER-73).
+                true if !self.shows_a_raster(cell, &mut Vec::new(), &mut 0) => {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                true => {}
+                false => self.found_there("E-GROESSE-03", self.line(prev)),
             }
         }
     }
@@ -214,25 +225,58 @@ impl Checker<'_, '_> {
         })
     }
 
+    /// The same on a way on which no kind of type comes twice, as far as a few steps show it.
+    fn shows_a_raster(&mut self, of: Type, met: &mut Vec<Name>, steps: &mut usize) -> bool {
+        *steps += 1;
+        let Some(name) = self.types.name(of) else {
+            return false;
+        };
+        if met.contains(&name) || *steps > MOST_STEPS {
+            return false;
+        }
+        if matches!(name, Name::Raster(_)) {
+            return true;
+        }
+        let mut parts = self.types.args(of).to_vec();
+        if let Name::Defined(_) = name {
+            parts.extend(self.parts_of(of).unwrap_or_default());
+        }
+        met.push(name);
+        let mut parts = parts.into_iter();
+        let shows = parts.any(|part| self.shows_a_raster(part, met, steps));
+        met.pop();
+        shows
+    }
+
     /// Whether this holds for a type or for one that lies in it, as what it is made of or as a part of a value.
     pub(super) fn holds_anywhere(
         &mut self,
         of: Type,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
-        self.any_within(of, true, found)
+        self.any_within(of, |_| true, found)
     }
 
     /// Whether this holds for a type or for one of which a part of a value can be: not for what a function in it
     /// takes or gives.
     pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
-        self.any_within(of, false, found)
+        self.any_within(of, |name| name != Name::Function, found)
+    }
+
+    /// The same, but not for what a raster in it is made of, nor for that of which it is a value on the GPU.
+    pub(super) fn carries_beside_rasters(
+        &mut self,
+        of: Type,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
+        let goes_on = |name| !matches!(name, Name::Function | Name::Raster(_));
+        self.any_within(of, goes_on, found)
     }
 
     fn any_within(
         &mut self,
         of: Type,
-        into_functions: bool,
+        goes_on: impl Fn(Name) -> bool,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
@@ -243,7 +287,7 @@ impl Checker<'_, '_> {
             match self.types.name(of) {
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
-                Some(Name::Function) if !into_functions => {}
+                Some(name) if !goes_on(name) => {}
                 _ => todo.extend(self.types.args(of)),
             }
         }

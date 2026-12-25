@@ -671,10 +671,15 @@ impl Checker<'_, '_> {
         let is_beside_a_number = args.any(|&(of, _)| self.types.is_number(of));
         let of = if is_beside_a_number && self.wrong_ones(&call) {
             self.refused(&call)
-        } else if self.may_become_a_vector(&call) {
-            self.typed_call(&call)
+        } else if call
+            .args
+            .iter()
+            .any(|&(of, _)| self.types.vector(of).is_some())
+        {
+            self.computed(call)
         } else {
-            self.number_or_vector(call)
+            // One that has become any type by now makes no difference to the others, unlike one that had it before.
+            self.in_bounds(&call)
         };
         self.becomes(of, out, node);
     }
@@ -708,13 +713,13 @@ impl Checker<'_, '_> {
 
     /// Two values of one type that have `<`: the type of the smaller or larger one.
     fn ordered(&mut self, id: usize, a: (Type, usize), b: (Type, usize)) -> Type {
-        let Some(of) = self.alike(a, b) else {
+        if self.alike(a, b).is_none() {
             return match self.types.is_number(a.0) && self.types.is_number(b.0) {
                 true => a.0,
                 false => ANY,
             };
-        };
-        self.soon(Later::Ordering { of, node: id });
+        }
+        self.soon(Later::Ordering { of: a.0, node: id });
         a.0
     }
 

@@ -16,7 +16,7 @@ use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Hole, Role, Scoped, resolve};
+use crate::scope::{Hole, Role, Scoped, has_the_name_of_an_island, resolve};
 use crate::source::Control;
 use crate::{compute, source};
 
@@ -76,7 +76,11 @@ pub(super) fn add_findings(
         return;
     }
     let controls = &scoped.outside.sources.controls;
-    let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
+    // One with the name of an island that every program has is open (NR-156).
+    let has_numbers = |of: &&Control| {
+        let is_open = has_the_name_of_an_island(&of.name);
+        !is_open && of.default.is_some() && (of.has_range || of.slew.is_some())
+    };
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
     let mut numbers: HashMap<usize, Found> = match is_whole {
         true => {

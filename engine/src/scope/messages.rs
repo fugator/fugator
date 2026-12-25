@@ -6,6 +6,7 @@ use super::events::Paths;
 use super::{Role, Scoped, Target};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
+use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
 
@@ -240,8 +241,41 @@ impl Scoped {
     }
 }
 
+/// Whether the program's own `port` is called here with the names of an output: the model takes it for a reader
+/// (ISLAND-37, PREV-13).
+fn is_taken_for_a_reader(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
+    let is_own = match scoped.roles[node] {
+        Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => true,
+        // Where its definition is written wrong, a call of it is like a hole.
+        Role::Hole { .. } => {
+            let mut names = (tree.tops().iter()).filter_map(|&top| tree.children(top).get(1));
+            names.any(|&name| tree.leaf(name) == Some("port"))
+        }
+        _ => false,
+    };
+    if !is_own || tree.head(node) != Some("port") {
+        return false;
+    }
+    let [_, owner, output, ..] = *tree.children(node) else {
+        return false;
+    };
+    let outside = &scoped.outside;
+    outside.outputs.iter().any(|of| {
+        let name = match of.owner {
+            Owner::Island(number) => &outside.islands[number].name,
+            Owner::Device(number) => &outside.sources.devices[number].name,
+            _ => return false,
+        };
+        tree.leaf(owner) == Some(name) && tree.leaf(output) == Some(&of.name)
+    })
+}
+
 /// Adds the hints to the findings of a program.
 pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
+    if (0..scoped.roles.len()).any(|node| is_taken_for_a_reader(tree, scoped, node)) {
+        scoped.unstated.get_or_insert(FAULT);
+        return;
+    }
     if scoped.outside.sources.devices.is_empty() {
         return;
     }

@@ -172,7 +172,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let is_one = match self.out.roles[node] {
                 Role::Operator(Op::Not) => {
-                    let &[compared, ..] = args else { continue };
+                    let &[compared] = args else { continue };
                     let parts = self.tree.children(compared);
                     // A program that defines `=` has an error (E-NAME-04).
                     self.tree.head(compared) == Some("=")

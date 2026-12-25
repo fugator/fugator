@@ -10,9 +10,12 @@ use std::rc::Rc;
 use std::slice;
 
 use super::definitions::Meaning;
+use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, LETTERS, Role, Step, Walk};
+use super::{
+    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, LETTERS, Role, Step, Walk, unknown,
+};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
@@ -598,16 +601,34 @@ impl<'t, 'a> Walk<'t, 'a> {
         first..self.out.variables.len()
     }
 
+    /// Whether the node stands in a declaration whose head the program defines, such as the name of a record or a
+    /// case (REC-15).
+    fn is_in_a_declaration_of_its_own(&self, node: usize) -> bool {
+        let top = top_of(self.tree, node);
+        let head = self.tree.head(top);
+        head.is_some_and(|head| self.definitions.meanings.contains_key(head))
+            && unknown::declares(self.tree, top)
+    }
+
     /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
-        self.out.texels.extend(reading.texels.iter().cloned());
-        self.out.vertices.extend(reading.vertices.iter().cloned());
-        self.out.keys.extend(reading.keys.iter().cloned());
-        let is_typed = |node: &&usize| !self.untyped.iter().any(|of| of.contains(node));
+        // What the declaration of a record or a case means, no rule says, and nothing of its types either (REC-15).
+        let is_looked_at = |node: usize| !self.is_in_a_declaration_of_its_own(node);
+        let [texels, vertices, keys] =
+            [&reading.texels, &reading.vertices, &reading.keys].map(|of| {
+                let of = of.iter().filter(|(_, node)| is_looked_at(*node));
+                of.cloned().collect::<Vec<(Declared, usize)>>()
+            });
+        let is_typed = |node: &&usize| {
+            !self.untyped.iter().any(|of| of.contains(node)) && is_looked_at(**node)
+        };
         let [bare, wrong] = [&reading.bare, &reading.wrong].map(|of| {
             let typed: Vec<usize> = of.iter().filter(is_typed).copied().collect();
             typed
         });
+        self.out.texels.extend(texels);
+        self.out.vertices.extend(vertices);
+        self.out.keys.extend(keys);
         for node in bare {
             self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
         }
@@ -958,17 +979,32 @@ impl<'t, 'a> Walk<'t, 'a> {
             return self.apart(node, &[], context);
         }
         let first = if children.len() > 2 { 2 } else { 1 };
-        let mut parts = children[1..first].to_vec();
+        let parts = children[1..first].iter();
+        let mut parts: Vec<(usize, Context)> = parts.map(|&part| (part, context)).collect();
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
+            if let Some([head, name, ..]) = call
+                && matches!(self.leaf(*head), Some("defop" | "defrecord"))
+                && (self.leaf(*name)).is_some_and(|name| CORE_FORMS.contains(&name))
+            {
+                // The model reports the name, against FIND-10; it does not for what else defines one.
+                self.unstated_at(step, part::FAULT);
+            }
             match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
                 Some((Some("cond"), _)) => self.unstated_at(step, part::COND),
-                Some((Some(_), call)) => parts.extend(&call[1..]),
-                _ => parts.push(step),
+                // What stands behind the first part of an `if` is a branch, also here (ENTER-02).
+                Some((Some("if"), [_, condition, branches @ ..])) => {
+                    parts.push((*condition, context));
+                    let each = branches.iter();
+                    parts.extend(each.map(|&of| (of, self.branch_of(step, of, context))));
+                }
+                Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
+                _ => parts.push((step, context)),
             }
         }
-        self.broken(node, "E-FORM-03", &parts, context);
+        self.found("E-FORM-03", self.line(node));
+        self.apart_in(node, &parts);
     }
 }
 

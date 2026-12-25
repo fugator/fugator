@@ -49,6 +49,9 @@ pub(crate) fn is_asking(head: &str) -> bool {
 /// The other forms in which a word names no definition of a module.
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
 
+/// The heads of rewrites that the model knows nothing of (kern 1.2).
+pub(crate) const NOT_KNOWN: [&str; 2] = ["frame", "try"];
+
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
 const OF_THE_LIBRARY: [(&str, &str); 16] = [
@@ -236,6 +239,9 @@ pub(crate) enum Why {
     Twice,
     /// It is another module's (MOD-13, MOD-23).
     Hidden,
+    /// It is the head of a rewrite, which every module sees (MOD-05). The model does not know this one and takes it for
+    /// what another module defines.
+    Head,
     /// It is the name of an island or of a declaration behind a prefix, which is no value (MOD-23). The word
     /// stays as it is.
     Declared,
@@ -547,6 +553,10 @@ pub(crate) fn without_chains<'a>(
         let chains: HashSet<usize> = chains.filter_map(|node| tree.parent(node)).collect();
         if chains.is_empty() {
             break;
+        }
+        let mut stages = chains.iter().flat_map(|&chain| &tree.children(chain)[2..]);
+        if stages.any(|&stage| tree.is_misread(stage)) {
+            return Err(part::FAULT);
         }
         tree = tree.chains_written_out(&chains);
     }
@@ -1683,11 +1693,13 @@ impl<'a> Within<'_, '_, 'a> {
             let why = (brought.len() > 1).then_some(Why::Twice);
             return (brought[0].clone().into(), why);
         }
-        if is_given(word) {
+        let is_a_head = NOT_KNOWN.contains(&word);
+        if is_given(word) && !is_a_head {
             return (word.into(), None);
         }
         let others = self.program.iter().filter(|u| u.index != self.module.index);
         match self.elsewhere(word, others, &sight.unique) {
+            Some(_) if is_a_head && hidden.is_some() => (word.into(), Some(Why::Head)),
             Some((name, _)) => (name.into(), hidden),
             None => (word.into(), None),
         }

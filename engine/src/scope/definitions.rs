@@ -175,24 +175,28 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the model takes this branch, whose pattern is one of these words, for the definition of the name behind
     /// it, against MATCH-02. At a `defop` it breaks off; at a `defrecord` it says something else only where the name
-    /// has a prefix, is that of a core form, or can be that of another record or a case.
+    /// has a prefix, is a word of the language, or stands somewhere else too. The name of the pattern then
+    /// is a record or a case without brackets wherever the branch uses it.
     fn is_a_branch_like_a_definition(&self, node: usize) -> bool {
         let tree = self.tree;
-        let Some(&leaf) = tree
-            .children(node)
-            .get(1)
-            .filter(|_| tree.is_a_branch(node))
-        else {
+        let &[pattern, leaf, ..] = tree.children(node) else {
             return false;
         };
+        if !tree.is_a_branch(node) {
+            return false;
+        }
+        let is_it = |of: usize| tree.leaf(of).map(module::without_fields) == tree.leaf(pattern);
+        if matches!(tree.leaf(pattern), Some("defrecord" | "defenum"))
+            && (leaf..tree.end(node)).any(is_it)
+        {
+            return true;
+        }
         let Some(name) = tree.name(leaf) else {
             return false;
         };
         let is_of_another = || {
             let mut leaves = (0..tree.size()).filter(|&other| other != leaf);
-            module::is_built_in(name)
-                || name.starts_with(char::is_uppercase)
-                    && leaves.any(|other| tree.name(other) == Some(name))
+            module::is_given(name) || leaves.any(|other| tree.name(other) == Some(name))
         };
         match tree.head(node) {
             Some("defop") => true,

@@ -405,8 +405,8 @@ impl<'s, 'a> Program<'s, 'a> {
             let is_last = children.last() == Some(&at);
             let further = if let Some(binding) = self.holder(at) {
                 self.uses[binding].clone()
-            } else if value_place(self.tree, at) != at {
-                vec![value_place(self.tree, at)]
+            } else if value_place(self.tree, self.scoped, at) != at {
+                vec![value_place(self.tree, self.scoped, at)]
             } else {
                 match &self.scoped.roles[up] {
                     Role::Fn { .. } if is_last => match known.get(&up) {
@@ -453,8 +453,8 @@ impl<'s, 'a> Program<'s, 'a> {
                 role => {
                     if let Some(binding) = self.holder(at) {
                         self.uses[binding].clone()
-                    } else if value_place(self.tree, at) != at {
-                        vec![value_place(self.tree, at)]
+                    } else if value_place(self.tree, self.scoped, at) != at {
+                        vec![value_place(self.tree, self.scoped, at)]
                     } else {
                         match role {
                             Role::Fn { .. } if is_last && !around.contains(&up) => {

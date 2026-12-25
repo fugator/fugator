@@ -110,6 +110,7 @@ fn find_kinds(
         of[id] = match &scoped.roles[id] {
             Role::Apart(_) if tree.leaf(id).is_none() => Kinds::NONE,
             Role::Prev { start: None, .. } => Kinds::NONE,
+            Role::Prev { .. } if scoped.miswritten.contains(&id) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
             Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,
@@ -216,6 +217,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let parts = self.tree.options_apart(given);
         let Some(of) = Operation::of(head) else {
             return self.pool(node, given, parts, context);
+        };
+        // The first of a `retain` is its list, whatever stands there, as with any operator that has parameters.
+        let parts = match *given {
+            [list, ref rest @ ..] if of == Operation::Retain && self.keyword(list).is_some() => {
+                let rest = self.tree.options_apart(rest);
+                let rest = rest.filter(|(others, _)| others.is_empty());
+                rest.map(|(_, options)| (vec![list], options))
+            }
+            _ => parts,
         };
         let Some((args, options)) = parts else {
             let counts = of == Operation::Retain;

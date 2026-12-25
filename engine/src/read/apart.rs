@@ -5,11 +5,12 @@
 //! …)`, and the body of a `fn` or a `for-each` stands in a `let` of the two fields. So what checks and computes knows
 //! only names; [`is_a_pair`] says which of them stand for such a vector.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::slice::Chunks;
 
 use super::write::Part;
-use super::{Bracket, Tree};
+use super::{Bracket, Item, Tree};
+use crate::scope::CORE_FORMS;
 
 /// The reason to stop where the name of a pair that is taken apart counts, which no rule gives: in a call site
 /// (RAND-02) and in the place of a cell that a swap looks for (SWAP-08).
@@ -77,6 +78,54 @@ impl Tree<'_> {
             _ => return None,
         };
         Some(self.square(vector)?.chunks(step))
+    }
+
+    /// Whether this stage of a chain is a `for-each` that puts the value before other binders that take a pair apart, or
+    /// before a `:key` that shows whether it sees the names of such a pair. The model takes the pairs apart before it
+    /// writes the chain out, and so misses them there; by DEFOP-31 the chain says the same as the call (#727).
+    pub(crate) fn is_misread(&self, form: usize) -> bool {
+        if self.head(form) != Some("for-each") || self.bound_in(form).is_none() {
+            return false;
+        }
+        let vector = self.children(form)[1];
+        let Some(free) = self.free_binder(vector) else {
+            return false;
+        };
+        let (before, behind) = self.children(vector).split_at(free + 1);
+        if behind.iter().any(|&binder| self.takes_apart(binder)) {
+            return true;
+        }
+        let vectors = before.iter().step_by(2).copied();
+        let pairs: Vec<Vec<&str>> = vectors
+            .filter(|&binder| self.takes_apart(binder))
+            .map(|vector| {
+                let leaves = self.children(vector).iter();
+                let names = leaves.filter_map(|&name| self.leaf(name));
+                names.filter(|&name| name != "_").collect()
+            })
+            .collect();
+        let mut words = behind.iter();
+        if words.all(|&word| self.leaf(word) != Some(":key")) {
+            return false;
+        }
+        // There it also misses what is wrong with the names themselves (LET-02, LET-10, MOD-24).
+        let is_wrong = |name: &str| CORE_FORMS.contains(&name) || name.contains('/');
+        let is_twice = |names: &Vec<&str>| matches!(names[..], [a, b] if a == b);
+        let names: HashSet<&str> = pairs.iter().flatten().copied().collect();
+        if names.iter().any(|name| is_wrong(name)) || pairs.iter().any(is_twice) {
+            return true;
+        }
+        let mut todo: Vec<usize> = words.copied().collect();
+        while let Some(node) = todo.pop() {
+            match &self.nodes[node].item {
+                Item::Leaf(text) if names.contains(text.split('.').next().unwrap_or(text)) => {
+                    return true;
+                }
+                Item::Leaf(_) => {}
+                Item::Seq { children, .. } => todo.extend(children),
+            }
+        }
+        false
     }
 
     /// The names that each of these binders gives with the body that begins here: itself, or those in the vector
@@ -168,7 +217,7 @@ impl<'a> Tree<'a> {
             within.push(name(of[0]));
             let behind = olds(&of[1..]);
             match self.leaf(of[0]) {
-                Some(":key") if !has_a_key => {
+                Some(":key") if !has_a_key && !behind.is_empty() => {
                     has_a_key = true;
                     within.extend(under_let(behind));
                 }

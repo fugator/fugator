@@ -182,7 +182,7 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     };
     let is_given = |node: usize| {
-        let place = value_place(tree, node);
+        let place = value_place(tree, scoped, node);
         let call = tree.parent(place);
         call.is_some_and(|call| tree.children(call)[0] != place && is_an_operator(call))
     };
@@ -198,7 +198,9 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let mut end = 0;
     for (node, role) in scoped.roles.iter().enumerate() {
         match role {
-            Role::Fn { .. } if is_given(node) || given.contains(&value_place(tree, node)) => {
+            Role::Fn { .. }
+                if is_given(node) || given.contains(&value_place(tree, scoped, node)) =>
+            {
                 end = end.max(scoped.ends[node]);
             }
             Role::Make(Maker::NewId) if node < end && tree.children(node).len() == 1 => {

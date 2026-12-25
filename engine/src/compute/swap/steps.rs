@@ -187,8 +187,9 @@ fn leaves(version: &Version<'_>, steps: &[(usize, What)]) -> Vec<usize> {
         }
         let mut todo = vec![node];
         while let Some(node) = todo.pop() {
-            match tree.head(node) {
-                Some("do") => todo.extend(tree.children(node)[1..].iter().rev()),
+            // The program's own `do` is a call like any other (LET-08, DEFOP-08).
+            match (tree.head(node), &version.side.scoped.roles[node]) {
+                (Some("do"), Role::Body { body, .. }) => todo.extend(body.iter().rev()),
                 _ => out.push(node),
             }
         }

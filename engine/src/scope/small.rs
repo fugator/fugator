@@ -196,12 +196,17 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection, the texels of a raster or a text.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text. The last ones the engine
+/// does not know yet.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
     head == "generate"
         || is_over_a_collection(head)
         || goes_over_a_text(head)
         || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+        || matches!(
+            head,
+            "contains?" | "distinct" | "drop" | "merge" | "reverse" | "set-at" | "sort" | "sort-by"
+        )
 }
 
 /// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
@@ -313,6 +318,9 @@ impl<'x, 'a> Small<'x, 'a> {
                     continue;
                 }
             };
+            if self.is_a_miswritten_chain_with_a_vector(id) {
+                return Err(part::FAULT);
+            }
             match self.size_of(id)? {
                 Size::Small => {}
                 Size::NotSmall => return Ok(true),
@@ -332,6 +340,19 @@ impl<'x, 'a> Small<'x, 'a> {
             }
         }
         Ok(false)
+    }
+
+    /// Whether this is a chain that has no form (DEFOP-01), and a list or a map is written out in it. The model takes
+    /// that one for small in the body of an operator, which INCR-17 does not say.
+    fn is_a_miswritten_chain_with_a_vector(&self, id: usize) -> bool {
+        self.tree.head(id) == Some("|>")
+            && (id..self.out.ends[id]).any(|part| self.is_a_vector(part))
+    }
+
+    /// Whether a list or a map is written out here.
+    fn is_a_vector(&self, id: usize) -> bool {
+        matches!(self.out.roles[id], Role::List(_) | Role::Map(_))
+            && self.tree.call_of(id).is_none()
     }
 
     /// What computes in this form where not all that stands in it does: a `fn` computes where it is called, and
@@ -628,8 +649,7 @@ impl<'x, 'a> Small<'x, 'a> {
             let mut bodies = self.bodies.iter();
             bodies.any(|body| (body.node..self.out.ends[body.node]).contains(&id))
         };
-        let is_a_vector =
-            matches!(self.out.roles[id], Role::List(_)) && self.tree.call_of(id).is_none();
+        let is_a_vector = self.is_a_vector(id);
         let mut parts = self.tree.children(id).iter();
         if !is_a_vector && parts.any(|&part| (self.is_from_a_hole)(part)) {
             return Ok(Some(Vec::new()));

@@ -135,9 +135,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                     )
                 }
             };
-            let is_none = is_literal || matches!(self.tree.head(of), Some("vox" | "rel"));
             // The model reads all of it as an expression.
-            if is_none && self.holds_a_finding_of_its_own(size) {
+            if self.holds_a_finding_of_its_own(size) {
                 self.unstated_at(size, ISLAND_RASTERS);
             }
             match self.tree.head(of) {
@@ -162,7 +161,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                         ..
                     }
                 );
-                let is_of_a_size = |head| matches!(head, "rel" | "size-of" | "fill" | "vox");
+                let is_of_a_size = |head| match head {
+                    "rel" | "size-of" | "fill" | "vox" => true,
+                    "pixels" => self.tree.children(node).len() == 3,
+                    _ => false,
+                };
                 !is_a_list && !self.tree.head(node).is_some_and(is_of_a_size)
             }
         })

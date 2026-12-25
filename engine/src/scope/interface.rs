@@ -85,6 +85,12 @@ impl Interface {
     pub(super) fn name_of(&self, method: usize) -> usize {
         self.methods[method].name
     }
+
+    /// Whether it declares a method of this name.
+    pub(super) fn has(&self, tree: &Tree<'_>, name: &str) -> bool {
+        let mut methods = self.methods.iter();
+        methods.any(|method| tree.leaf(method.name) == Some(name))
+    }
 }
 
 /// A method as its interface declares it.
@@ -367,6 +373,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .any(|&of| self.names_within(of).any(|name| name == parameter))
             {
                 self.found("E-FORM-03", self.line(node));
+            }
+            // A name with a capital letter is a type wherever a type stands (TYPE-08). Where the type parameter has
+            // such a name, the model takes it for the parameter instead.
+            let is_named_as = |node: usize| {
+                let is_a_head =
+                    |call| self.tree.head(call).is_some() && self.tree.children(call)[0] == node;
+                self.leaf(node) == Some(parameter) && !self.tree.parent(node).is_some_and(is_a_head)
+            };
+            if parameter.starts_with(char::is_uppercase)
+                && types
+                    .iter()
+                    .any(|&of| (of..self.tree.end(of)).any(is_named_as))
+            {
+                self.unstated(part::FAULT);
             }
             let types = types
                 .into_iter()

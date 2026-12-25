@@ -59,12 +59,13 @@ struct Called {
     elsewhere: HashSet<usize>,
 }
 
-/// The branches of an `if`, also of one with too few or too many parts, of a `match` or of an `xfade`, the body of
+/// The branches of an `if`, also of one with too few or too many parts and of one that is a stage of a chain not
+/// written as one, of a `match` or of an `xfade`, the body of
 /// a `for-each`, or the steps of a `sequence` (STEP-37).
 fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [usize] {
     match &scoped.roles[node] {
         Role::If { .. } => &tree.children(node)[2..],
-        Role::Apart(_) if tree.head(node) == Some("if") => {
+        Role::Apart(_) | Role::Other if tree.head(node) == Some("if") => {
             tree.children(node).get(2..).unwrap_or_default()
         }
         Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
@@ -223,7 +224,7 @@ impl<'s, 'a> Program<'s, 'a> {
             let inside = function..self.scoped.ends[function];
             // A value that goes through more names than there are goes in a circle.
             for _ in inside.clone() {
-                if matches!(self.tree.head(place), Some("let" | "do")) {
+                if gives_its_last(self.tree, self.scoped, place) {
                     place = *self.tree.children(place).last().expect("the head");
                 } else if let Some(&binding) = self.used.get(&place) {
                     let of = &self.scoped.bindings[binding];
@@ -269,7 +270,7 @@ impl<'s, 'a> Program<'s, 'a> {
         let mut way = Vec::new();
         let mut seen = HashSet::new();
         while let Some((used, node)) = todo.pop() {
-            let place = value_place(self.tree, node);
+            let place = value_place(self.tree, self.scoped, node);
             if !seen.insert(place) {
                 continue;
             }
@@ -387,14 +388,24 @@ impl<'s, 'a> Program<'s, 'a> {
 }
 
 /// The place whose value the node gives: a `let` and a `do` give what stands last in them.
-pub(crate) fn value_place(tree: &Tree<'_>, mut node: usize) -> usize {
+pub(crate) fn value_place(tree: &Tree<'_>, scoped: &Scoped, mut node: usize) -> usize {
     while let Some(up) = tree.parent(node)
         && tree.children(up).last() == Some(&node)
-        && matches!(tree.head(up), Some("let" | "do"))
+        && gives_its_last(tree, scoped, up)
     {
         node = up;
     }
     node
+}
+
+/// Whether the node is a `let` or a `do`: the program's own `do` is called like any other function (LET-08,
+/// DEFOP-08).
+fn gives_its_last(tree: &Tree<'_>, scoped: &Scoped, node: usize) -> bool {
+    match tree.head(node) {
+        Some("let") => true,
+        Some("do") => matches!(scoped.roles[node], Role::Body { .. }),
+        _ => false,
+    }
 }
 
 /// Which `defop` read something where they are called: those that do so themselves, and those that call one

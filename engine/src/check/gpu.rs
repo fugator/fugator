@@ -302,7 +302,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
             )
         };
-        self.is_a_path(id) && self.carries(self.typ(id), is_one)
+        self.is_a_path(id) && self.carries_beside_rasters(self.typ(id), is_one)
     }
 
     /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,

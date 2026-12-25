@@ -61,9 +61,22 @@ fn first(tree: &Tree<'_>, scoped: &Scoped) -> First {
     checker.finish();
     let counts = checker.what_counts();
     let outputs = checker.types_of_outputs();
+    let has_open_types_at_a_hole = checker.has_open_types_at_a_hole;
     let mut checked = checker.checked(&outputs);
+    let looks_otherwise = || Checker::new(tree, scoped, None, Types::new(), HashMap::new());
     if in_bodies(scoped) {
-        blind_in_bodies(tree, scoped, &counts, &mut checked);
+        let blind = Checker {
+            is_blind: true,
+            ..looks_otherwise()
+        };
+        beside_the_model(blind, &counts, &mut checked);
+    }
+    if has_open_types_at_a_hole {
+        let given_up = Checker {
+            gives_up_at_holes: true,
+            ..looks_otherwise()
+        };
+        beside_the_model(given_up, &counts, &mut checked);
     }
     First {
         checked,
@@ -144,11 +157,9 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     if !is_determined(&first) || !reads_more {
         return first;
     }
-    // An output of `main` has the type that the first view gives it: one of what `main` reads from another has none,
-    // and then nobody knows whether what stands beside a reader of it has the type of what it reads.
-    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
-    if reads.any(|k| scoped.outside.outputs[k].owner == Owner::Main && outputs[k].is_none()) {
-        first.open = Some(TYPE_AT_A_PORT);
+    let mut outputs = outputs;
+    if !types_by_starts(tree, scoped, &first_counts, &mut outputs) {
+        first.open = Some(FAULT);
         return first;
     }
     let known = Known {
@@ -173,6 +184,59 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
         },
         ..second
     }
+}
+
+/// An output of `main` has the type of the first message to it (PORT-34). Where that hangs on what `main` reads of the
+/// same output or of another one, the first view knows none: then the start value of a reader says it, as it has the
+/// type of the port (PORT-43). The model takes what is read there for any type. Whether that makes no difference: where
+/// it does, or where nothing says a type, it gives values to what the rules find wrong ([`FAULT`]).
+fn types_by_starts(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    first: &Counts,
+    outputs: &mut [Option<Declared>],
+) -> bool {
+    let of_main = |k: &usize| scoped.outside.outputs[*k].owner == Owner::Main;
+    let reads = scoped.outside.reads.iter();
+    let reads: Vec<(usize, Option<usize>)> = reads
+        .filter_map(|read| Some((read.output.filter(of_main)?, read.init)))
+        .collect();
+    let mut is_known_late = false;
+    while reads.iter().any(|&(k, _)| outputs[k].is_none()) {
+        is_known_late = true;
+        let known = only(outputs, 0..outputs.len());
+        let checker = Checker::typed(tree, scoped, Some(&known));
+        let sent = checker.types_of_outputs();
+        let open = reads.iter().filter(|&&(k, _)| outputs[k].is_none());
+        let mut found: Vec<(usize, Declared)> = open
+            .clone()
+            .filter_map(|&(k, _)| Some((k, sent[k].clone()?)))
+            .collect();
+        if found.is_empty() {
+            let by_a_start =
+                |&(k, init): &(_, Option<_>)| Some((k, checker.type_of_a_start(init?)?));
+            found = open.filter_map(by_a_start).collect();
+        }
+        if found.is_empty() {
+            return false;
+        }
+        for (k, of) in found {
+            outputs[k] = Some(of);
+        }
+    }
+    if !is_known_late {
+        return true;
+    }
+    let known = only(outputs, 0..outputs.len());
+    let checker = Checker::typed(tree, scoped, Some(&known));
+    let sent = checker.types_of_outputs();
+    let fits = |&(k, init): &(usize, Option<usize>)| {
+        let start = init.map(|init| checker.type_of_a_start(init));
+        outputs[k].as_ref().is_some_and(Declared::is_plain)
+            && sent[k] == outputs[k]
+            && start.is_none_or(|start| start == outputs[k])
+    };
+    reads.iter().all(fits) && !changes_with(tree, scoped, &known, first)
 }
 
 /// The types of these outputs alone.
@@ -225,14 +289,11 @@ fn in_bodies(scoped: &Scoped) -> bool {
     roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
 }
 
-/// The model types the bodies of the operators before it knows the types of the `Stored`: what they read
-/// or save there has none for it, and it finds nothing where such a value stands wrong. That is a fault of
-/// the model ([`FAULT`]), so the engine stops where these types make a difference.
-fn blind_in_bodies(tree: &Tree<'_>, scoped: &Scoped, with: &Counts, first: &mut Checked) {
-    let checker = Checker {
-        is_blind: true,
-        ..Checker::new(tree, scoped, None, Types::new(), HashMap::new())
-    };
+/// Two faults of the model ([`FAULT`]), so the engine stops where they make a difference. It types the bodies of the
+/// operators before it knows the types of the `Stored`: what they read or save there has none for it, and it finds
+/// nothing where such a value stands wrong. And what stands behind a hole has any type for it from there on, also where
+/// something else fixes the type: it finds nothing where that one is wrong, and computes with it.
+fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked) {
     let mut checker = checker.rounds();
     checker.finish();
     let without = checker.what_counts();
@@ -258,6 +319,7 @@ impl Checker<'_, '_> {
     /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
     /// in the GPU bodies: a field of a name may have a type only in the second one.
     fn finish(&mut self) {
+        self.what_operations_lack();
         self.find_kinds();
         self.each_by_kind();
         let following = OnceCell::new();
@@ -566,11 +628,12 @@ impl Checker<'_, '_> {
             false => HashMap::new(),
         };
         let findings = self.findings();
+        let is_a_fault = self.is_side_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {
             findings,
-            unstated: self.unstated,
+            unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
             open: self.open,
             place: self.place,
             typed: Typed {

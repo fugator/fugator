@@ -126,7 +126,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (MATCH-04).
     fn unknown_case(&mut self, node: usize, case: &str) {
         match part::of_head(case) {
-            part::DEVICES => self.unstated_at(node, part::DEVICES),
+            lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
             _ => self.open_at(node, part::LIBRARY),
         }
     }

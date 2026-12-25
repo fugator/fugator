@@ -409,6 +409,11 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The type of the start value of a reader, where it shows.
+    pub(super) fn type_of_a_start(&self, init: usize) -> Option<Declared> {
+        self.types.written(self.of[init]?)
+    }
+
     /// For each output the type of its values, where a signature can name it.
     pub(super) fn types_of_outputs(&self) -> Vec<Option<Declared>> {
         let outputs = &self.scoped.outside.outputs;

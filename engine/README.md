@@ -391,7 +391,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   call where the outermost one stands (RAND-02, IFACE-11, #794); and at a line of a script in a module that the
   program does not reach, where its value names something that only this module sees, something that it does
   not see, or something of the library where the root defines that name as well: the model takes what the
-  program has by that name (#734).
+  program has by that name (#734). So it is at a chain that writes its value into a `for-each` with a pair taken
+  apart and a `:key` or another such pair behind it, as the model does not see the names of the pair there
+  (DEFOP-31, #727), and at an output of `main` whose type hangs on what `main` reads of it, where the start value
+  of the reader does not say it: the model takes what is read there for any type (PORT-34, #800).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
