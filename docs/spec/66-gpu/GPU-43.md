@@ -11,7 +11,7 @@ decisions:
 
 > In einem GPU-Körper braucht jede Schleife eine Grenze, die beim Übersetzen feststeht: eine Zahl im Text als Schrittzahl oder als `:max`, bei einer `Seq` eine Quelle mit einer solchen Zahl; sonst ist es `E-SCHLEIFE-02`.
 
-Satz N29 zu P11 ([[ADR-0058]]). Ein Name ist keine Zahl im Text, auch wenn er an eine gebunden ist:
+Satz N29 zu P11 ([[ADR-0058]]). Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]). Ein Name ist keine Zahl im Text, auch wenn er an eine gebunden ist:
 
 ```fuga finding=E-SCHLEIFE-02@2 size=2x1
 (let [n 3]
@@ -54,14 +54,19 @@ Eine Zahl hinter `:max` genügt ([[GPU-44]]), ebenso bei `iterate`:
 
 ```python
 def literal(node):
-    """A number written in the text; that it is an Int, the checker of the types sees to (GPU-69)."""
-    return node is not None and is_number(node)
+    """A number written in the text, or a hole where one will stand; that it is an Int, the checker of the types sees to (GPU-69)."""
+    return node is not None and (is_number(node) or is_blank(node))
+
+
+def loop_bounds(node):
+    """What stands where the loop at this call takes its number: :max, and its number of steps."""
+    args, options = call_parts(node)
+    return [options.get(':max'), *(a for k, a in enumerate(args) if k == COUNTS.get(node.items[0].text))]
 
 
 def fixed_bound(node):
-    """Does the text give the loop at this call a number: its number of steps or :max?"""
-    head, (args, options) = node.items[0].text, call_parts(node)
-    return literal(options.get(':max')) or head in COUNTS and len(args) > COUNTS[head] and literal(args[COUNTS[head]])
+    """Does the text give the loop at this call a number?"""
+    return any(literal(n) for n in loop_bounds(node))
 
 
 @rule('GPU-43')

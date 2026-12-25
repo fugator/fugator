@@ -34,7 +34,7 @@ Auch wenn beides vor dem ersten Tick geschieht:
 ;; @ 0 knopf :gone
 ```
 
-Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]).
+Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]); nur `bodies` an einem `Tracker` wird leer ([[TRACK-11]]). Wo ein `OscIn` oder `Serial` einen eigenen Ausgang `held`, `level` oder `audio` nennt, gilt der Satz nicht ([[GONE-01]]).
 
 ## Modell
 
@@ -44,7 +44,7 @@ def back_to_start(islands, device):
     out = []
     for port in ('held', 'level', 'audio'):
         entry = islands.heads.outside.get((device, port))
-        if entry is not None:
+        if entry is not None and port not in written_out(islands.heads.devices[device]):       # GONE-01
             out.append((port, evaluate(entry.get(':init'), defined_env(islands.trees), Run({}, {}))))
     return out
 

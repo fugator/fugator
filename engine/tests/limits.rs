@@ -63,9 +63,8 @@ fn a_tick_that_makes_many_parts_reaches_a_limit() {
     }
 }
 
-/// `=` goes over all that lies in two values.
-#[test]
-fn a_tick_that_compares_many_parts_reaches_a_limit() {
+/// So many comparisons of two values that have many parts.
+fn compared(times: usize) -> String {
     let text = doubled(
         12,
         |n| format!("(defenum D{n} (N{n}) (C{n} D{0} D{0})) ", n - 1),
@@ -73,10 +72,112 @@ fn a_tick_that_compares_many_parts_reaches_a_limit() {
     );
     let text = text.replace("(defrecord D0 (n Int))", "(defenum D0 (C0 Int))");
     let text = text.replace("(D0 :n 1)", "(C0 1)");
-    for (times, reason) in [(10, None), (3000, Some(VALUES))] {
-        let compared = format!("(iterate true {times} (fn [b i] (= d12 d12)))");
-        let text = text.replace("] d12)", &format!("] {compared})"));
+    let compared = format!("(iterate true {times} (fn [b i] (= d12 d12)))");
+    text.replace("] d12)", &format!("] {compared})"))
+}
+
+/// `=` goes over all that lies in two values.
+#[test]
+fn a_tick_that_compares_many_parts_reaches_a_limit() {
+    for (times, reason) in [(10, None), (200, None), (3000, Some(VALUES))] {
+        let text = compared(times);
         assert_eq!(stop(&text, 1).as_deref(), reason, "{text}");
+    }
+}
+
+/// STATE-06, STATE-27, STATE-28: lists that share their elements show far more than the engine holds. What compares
+/// them with those of the tick before does it once for each element; else each of these would reach the limit.
+#[test]
+fn what_lists_share_is_compared_once() {
+    let definitions = "(defrecord R (xs (List (List Int)))) (instance Lerp R (lerp [a b w] b))
+      (defrecord V (xs (List (Volume Float)))) (instance Lerp V (lerp [a b w] b))";
+    let list = "(for-each [j (range 60000)] j)";
+    let pool = "(pool Int :capacity 40000 :domain :cpu :init (fn [i] i))";
+    let raster = "(generate (vox 100 20 20) (fn [p] p.uvw.x))";
+    for (of, each, body) in [
+        (list, "c", "(changed? xs)"),
+        (list, "(take c (- 60000 j))", "(changed? xs)"),
+        (list, "c", "(count (debounce xs 0.01))"),
+        (list, "c", "(changed? {1 (pair xs (Some xs))})"),
+        (list, "c", "(let [r (smooth (R :xs xs) 0.1)] (count r.xs))"),
+        (pool, "c", "(changed? xs)"),
+        (
+            raster,
+            "c",
+            "(let [v (smooth (V :xs xs) 0.1)] (count v.xs))",
+        ),
+    ] {
+        let shared = format!("[c {of} xs (for-each [j (range 40000)] {each})]");
+        let text = format!("{definitions} (let {shared} {body})");
+        assert_eq!(stop(&text, 3), None, "{text}");
+    }
+}
+
+/// Lists that lie elsewhere among their elements in each tick are compared one by one, and that has a limit.
+#[test]
+fn a_tick_that_compares_lists_that_moved_reaches_a_limit() {
+    for (count, reason) in [
+        (100, None),
+        (60_000, Some("more steps than the engine counts")),
+    ] {
+        let text = format!(
+            "(let [n (+ (prev n 0) 1) ls (for-each [j (range {count})] \"abcdefgh\")]
+               (changed? (for-each [j (range {count})] (if (= n 1) (take ls j) (take-last ls j)))))"
+        );
+        assert_eq!(stop(&text, 1), None, "{text}");
+        assert_eq!(stop(&text, 2).as_deref(), reason, "{text}");
+    }
+}
+
+/// A number and a vector have few parts: what computes with them does not count toward that limit, so that a long
+/// loop goes on. Here comparisons bring the tick close to it.
+#[test]
+fn what_mixes_vectors_does_not_count() {
+    let mixed = (0..14).fold(String::from("c"), |of, _| format!("(mix {of} c 0.5)"));
+    let mixes = format!("(fold 0.0 (range 2000) (fn [r i] (let [d {mixed}] (max r d.r))))");
+    let text = compared(200);
+    let compared = "(iterate true 200 (fn [b i] (= d12 d12)))";
+    // In so many lanes the loop is no kernel.
+    let mixes = format!("(count (for-each [lane (range 40)] {mixes}))");
+    let both = format!("(let [c (rgb 0.1 0.2 0.3)] [{compared} (< 0 {mixes})])");
+    let both = text.replace(compared, &both);
+    assert_eq!(stop(&both, 1), None, "{both}");
+}
+
+/// A type can have far more parts than any value the engine computes. It stops at the value, and what mixes two of
+/// them (IFACE-28) looks at each type in it once.
+#[test]
+fn what_mixes_a_value_that_doubles_reaches_a_limit() {
+    let doubled = |levels, mixed: &str| {
+        let text = doubled(
+            levels,
+            |n| {
+                format!(
+                    "(defrecord D{n} (a D{0}) (b D{0})) (derive Lerp D{n}) ",
+                    n - 1
+                )
+            },
+            |n| format!("d{n} (D{n} :a d{0} :b d{0}) ", n - 1),
+        );
+        let name = format!("d{levels}");
+        let text = text.replace(
+            &format!("] {name})"),
+            &format!("] {})", mixed.replace("VALUE", &name)),
+        );
+        format!(
+            "(defenum Look (Hell) (Matt)) (instance Lerp Int (lerp [a b w] a)) (derive Lerp D0)\n{text}"
+        )
+    };
+    for mixed in [
+        "(lerp VALUE VALUE 0.5)",
+        "(mix VALUE VALUE 0.5)",
+        "(smooth VALUE 1.0)",
+        "(xfade (Hell) :time 1.0 ((Hell) VALUE) ((Matt) VALUE))",
+    ] {
+        let small = doubled(6, mixed);
+        assert_eq!(stop(&small, 2), None, "{small}");
+        let large = doubled(40, mixed);
+        assert_eq!(stop(&large, 2).as_deref(), Some(VALUES), "{large}");
     }
 }
 
@@ -142,5 +243,41 @@ fn what_no_tick_reads_again_does_not_count() {
         let slow = format!("{writes}\n(defisland b :tick 1 1)\n{reads}");
         assert_eq!(stop(&slow, 3), None, "{slow}");
         assert_eq!(stop(&slow, 60).as_deref(), Some(KEPT), "{slow}");
+    }
+}
+
+/// What an island sends and what a `Save` writes counts with all that lies in it, whatever holds it.
+#[test]
+fn what_lies_in_a_message_counts() {
+    let long = "(let [s (iterate \"abcdefgh\" 17 (fn [s i] (str s s)))] SEND)";
+    for (of, value) in [
+        ("String", "s"),
+        ("(List String)", "[s]"),
+        ("(Pair Int String)", "(pair 1 s)"),
+        ("(Map String Int)", "{s 1}"),
+        ("(Map Int (Pair Int String))", "{1 (pair 1 s)}"),
+    ] {
+        let send = long.replace("SEND", &format!("(send {value} -> e)"));
+        let sends = format!("(defisland a :tick 60 :out [(e (Events {of}))] {send})");
+        let save = long.replace(
+            "SEND",
+            &format!("(for-each [i (range 1)] (Save x {value}))"),
+        );
+        let empty = match of {
+            "String" => "\"\"".to_string(),
+            _ if of.starts_with("(List") => "(list String)".to_string(),
+            _ if of.starts_with("(Pair") => "(pair 1 \"\")".to_string(),
+            _ => "{}".to_string(),
+        };
+        let saves = format!("(Stored x :type {of} :else {empty}) (defisland a :tick 60 {save})");
+        for (writes, reads) in [
+            (&sends, "(count (port a e))"),
+            (&saves, "(count [(stored x)])"),
+        ] {
+            let slow = format!("{writes}\n(defisland b :tick 1 1)\n{reads}");
+            let kept = "more messages than the engine keeps";
+            assert_eq!(stop(&slow, 1), None, "{slow}");
+            assert_eq!(stop(&slow, 8).as_deref(), Some(kept), "{slow}");
+        }
     }
 }

@@ -45,6 +45,6 @@ def path_not_written(facts):
     for tree in declared(facts, *FILES):
         for word in PATHS:
             written = option(read_parts(tree, 1)[1], word)
-            if written is not None and not is_string(written):
+            if written is not None and not is_string(written) and not with_hole(written):
                 yield Finding('E-FORM-03', tree.line, f'hinter {word} steht {text_of(written)}, kein String im Text')
 ```

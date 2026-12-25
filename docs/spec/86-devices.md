@@ -19,7 +19,7 @@ needs:
 ---
 # Geräte und Ausgänge
 
-Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]).
+Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]).
 
 Ein Programm liest ein Gerät wie eine Island, mit `(port g n)` oder einem Eingang `(n Typ :from g)` ([[SRC-01]], [[SRC-02]]). An einen Ausgang für Bild, Ton oder Licht gibt es mit `output` aus, an ein Gerät, das Nachrichten nimmt, sendet es mit `send`. Zwischen Kabel und Programm steht der Host. Was er aus einer Nachricht macht und was aus einem Wert am Kabel wird, zeigen Funktionen dieses Kapitels in Sitzungen; ein Drehbuch schreibt schon den fertigen Wert ([[ADR-0091]]). Was ein Host allein tut, etwa einen Port öffnen oder die Abtastrate umrechnen, rechnet das Modell nicht.
 
@@ -37,13 +37,14 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Keyboard` | `:device` | keine | `:device` |
 | `Touch` | `:device`, `:output` | keine | `:device` |
 | `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
+| `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
-| `DmxOut` | `:universe`, `:protocol`, `:address`, `:in` | `:universe` | `:universe`, `:address` |
+| `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
-Kein `:device` und `:device :default` sind dasselbe. An einen DMX-Kanal hängt man nichts, was gefährlich ist, wenn es stehen bleibt, etwa Nebel: Er hält seinen letzten Wert ([[DEVICE-63]]), bis es `:fallback` gibt.
+Kein `:device` und `:device :default` sind dasselbe. Ein DMX-Kanal hält seinen letzten Wert ([[DEVICE-63]]). Hängt daran etwas, was gefährlich ist, wenn es stehen bleibt, etwa Nebel, gehört ein `:fallback` an den Eintrag ([[FALLBACK-01]]).
 
 Was eine Angabe wie `:baud` tut, tut der Host; das Modell liest ihren Wert nicht. Drei Typen, die ein Gerät liefert, schreibt das Modell mit Namen, die kein Programm schreiben kann: das Bild einer Kamera, denn einen Rastertyp an einem Port kennt es noch nicht (Kasten `island-rasters` in [[67-rasters]]), und den Ton an `audio`, weil sein Typ vom Takt des Lesers abhängt ([[DEVICE-20]]).
 
@@ -54,7 +55,8 @@ def hidden(text):
 
 
 IMAGE, SOUND, STEREO = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}'
-LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: ANY})
+SAMPLE = Con('Stereo')    # a sample for two loudspeakers (STEREO-56)
+LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE})
 
 
 def number_option(tree, word):
@@ -72,7 +74,7 @@ def image_size(tree):
     size = option(read_parts(tree, 1)[1], ':size')
     if size is None:
         return 1920, 1080
-    numbers = [n.text for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
+    numbers = [text_of(n) for n in size.items] if isinstance(size, Seq) and size.open == '[' and len(size.items) == 2 else ['']
     return tuple(int(n) for n in numbers) if all(n.isdecimal() and int(n) > 0 for n in numbers) else None
 
 
@@ -80,10 +82,20 @@ def audio_type(tree):
     return hidden(STEREO if number_option(tree, ':channels') == 2 else SOUND)
 
 
+def no_audio(tree):
+    """The start value of the audio of an AudioIn: silence, with two channels a form no program can write."""
+    return Seq('(', (hidden(STEREO),), None) if number_option(tree, ':channels') == 2 else '0.0'
+
+
+@form(STEREO)
+def eval_no_audio(node, env, run):
+    return SILENT
+
+
 def delivered_by(**outputs):
-    """As outputs_named (72-sources), where a type may be a function of the declaration."""
+    """As outputs_named (72-sources), where a type or a start value may be a function of the declaration."""
     def delivers(tree):
-        return outputs_named(**{port: (typ(tree) if callable(typ) else typ, *start) for port, (typ, *start) in outputs.items()})(tree)
+        return outputs_named(**{port: [said(tree) if callable(said) else said for said in both] for port, both in outputs.items()})(tree)
     return delivers
 
 
@@ -105,7 +117,7 @@ EVENTS_UNIT, EVENTS_STRING = ('(Events Unit)',), ('(Events String)',)
 MORE_DEVICES = {
     'OscIn': Kind((':port', ':out', ':timeout'), (':port',), (':port',), {}, ':out', (':at', ':init'), written_out),
     'Serial': Kind((':device', ':baud', ':out', ':timeout'), (':device',), (':device',), {':baud': '9600'}, ':out', (':init',), written_out, takes('messages')),
-    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), left_out={':channels': '1', ':rate': '48000'}, delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, '0.0'))),
+    'AudioIn': Kind((':device', ':channels', ':rate', ':timeout'), left_out={':channels': '1', ':rate': '48000'}, delivers=delivered_by(level=('Float', '0.0'), audio=(audio_type, no_audio))),
     'MidiIn': Kind((':device', ':channel', ':timeout'), known_by=(':device', ':channel'),
                    delivers=outputs_named(notes=('(Events NoteEvent)',), controls=('(Events ControlChange)',))),
     'Gpio': Kind((':pin', ':invert', ':timeout'), (':pin',), (':pin',),
@@ -115,8 +127,9 @@ MORE_DEVICES = {
     'Touch': Kind((':device', ':output', ':timeout'), delivers=outputs_named(
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
+    'Tracker': Kind((':api', ':device', ':filter', ':timeout'), known_by=(':api', ':device'), delivers=outputs_named(bodies=('(List Body)', '(list Body)'))),
     'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
-    'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count'), takes=lamps),
+    'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count', ':fallback'), takes=lamps),
     'OscOut': Kind((':address', ':port'), (':address', ':port'), (':address', ':port'), takes=takes('messages')),
     'MidiOut': Kind((':device', ':channel'), (':device',), (':device', ':channel'), {':channel': '1'}, takes=takes('messages')),
 }
@@ -125,10 +138,10 @@ for name in MORE_DEVICES:
     SCANNERS[name] = scan_device
 ```
 
-Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
+Wo eine Angabe nicht so dasteht, wie das Kapitel sie liest, hält das Modell an: eine Zahl von Kanälen, die keine ist, ein `:size`, das nicht `[breite höhe]` mit zwei positiven Zahlen ist, ein `:timeout`, das keine Zahl ist, und an einem Eintrag ein `:at`, das weder Text noch ganze Zahl ist, ein `:count`, das keine positive ganze Zahl ist, und eine Angabe, die zweimal dasteht, auch an einem `Output`. Ein Eintrag, der nicht als `(name Typ angaben…)` dasteht, ist `E-FORM-03` ([[FORM-01]]) wie unter `:out` einer Island.
 
 ```python
-FALLBACK = (':fallback', ':guard', ':arm')     # what another package brings
+ELSEWHERE = (':fallback', ':guard', ':arm')     # at a device or in one of its entries, what another package brings
 
 
 def option_faults(tree):
@@ -156,11 +169,12 @@ def device_stops(facts):
         what = f'{given_name(tree)} in Zeile {tree.line}'
         vector = option(pairs, kind.entries)
         inside_ = [item for item in getattr(vector, 'items', ()) if is_call(item)]
-        if any(key.text in FALLBACK for key, value in pairs) or any(is_keyword(i) and i.text in FALLBACK for item in inside_ for i in item.items):
+        if any(key.text in ELSEWHERE for key, value in pairs) or any(
+                is_keyword(i) and i.text in ELSEWHERE and i.text not in kind.words for item in inside_ for i in item.items):
             leave_open(facts, 'fallback', what)
         elif kind.entries and vector is None:
             leave_open(facts, 'device-entries', what)
-        elif kind.entries and own_entries(tree) is None:
+        elif kind.entries and own_entries(tree) is None and not with_hole(vector):
             facts.malformed.append((vector.line, f'ein Eintrag unter {kind.entries} von {what} ist nicht als (name Typ angaben…) geschrieben'))
         for word in option_faults(tree):
             leave_open(facts, 'signatures', f'{word} an {what}')
@@ -205,6 +219,11 @@ AFTER.append(device_stops)
 ```
 
 ```fuga clean open=signatures
+(Venue Foyer (Output wand :display 1 :fallback [:last-frame 2.0 :black] :fallback [:black]))
+1
+```
+
+```fuga clean open=signatures
 (DmxOut licht :universe 1 :in [(front Float :at "eins")])
 (ok? licht)
 ```
@@ -225,10 +244,15 @@ AFTER.append(device_stops)
 ```
 
 > [!missing] fallback
-> `:fallback`, `:guard` und `:arm` an einem Gerät oder an einem Eintrag (`ne-abschluss.md` 6.3, G7): was ein Ausgang zeigt, wenn ein Programm nichts mehr ausgibt, und was ein Gerät sichert, das gefährlich werden kann. Das bringt das Paket „Löcher und Fehler“ ([[ADR-0124]], P17 und W8); das Modell hält dort an.
+> `:guard` und `:arm` an einem Gerät oder an einem Eintrag (`ne-abschluss.md` 6.3, G7), was ein Gerät sichert, das gefährlich werden kann, und `:fallback` an einem Gerät, das keine Lampe und kein Bild ist, oder am `DmxOut` selbst statt an einem Eintrag. Wo `:fallback` steht und was es tut, sagen [[FALLBACK-01]] und die Regeln danach; an anderen Geräten sagt es noch kein Satz, und das Modell hält dort an.
 
 ```fuga clean open=fallback
-(DmxOut nebel :universe 1 :in [(stoss Float :at 1 :fallback 0.0)])
+(DmxOut nebel :universe 1 :in [(stoss Float :at 1 :guard 2.0)])
+(output nebel.stoss 0.5)
+```
+
+```fuga clean open=fallback
+(DmxOut nebel :universe 1 :fallback [:hold 2.0 (value 0.0)] :in [(stoss Float :at 1)])
 (output nebel.stoss 0.5)
 ```
 
@@ -238,7 +262,7 @@ AFTER.append(device_stops)
 ```
 
 > [!missing] device-entries
-> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). Was eine Baustelle im Lauf tut, bringt das Paket „Löcher und Fehler“; bis dahin hält das Modell an.
+> Ein `OscIn` und ein `Serial` ohne `:out` und ein `DmxOut` ohne `:in`. `kern.md` 1.4 nennt das eine Baustelle, keinen Fehler: Was sie liest, wartet ([[ADR-0124]], W5). [[ADR-0125]] sagt nur, was ein Loch in einem Ausdruck tut ([[88-failure]]); welchen Typ ein Eintrag hat, den die Deklaration noch nicht nennt, sagt kein Satz, und das Modell hält an.
 
 ```fuga clean open=device-entries
 (OscIn sensor :port 9000)
@@ -311,7 +335,7 @@ Was der Host aus einer Nachricht macht, zeigt `delivered`: Aus der Adresse und d
 ![[DEVICE-22]]
 
 > [!missing] sound-types
-> `Stereo` und `Block`: die Typen, in denen eine Island zwei Kanäle oder einen ganzen Block auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt sie nicht; es rechnet Ton Sample für Sample mit einem Kanal und hält an zweien und an einer Island mit `:tick (block n :of f)` an. Sie kommen mit dem Paket zum Ton.
+> `Block`: der Typ, in dem eine Island einen ganzen Block Samples auf einmal liest und ausgibt ([[DEVICE-20]], [[DEVICE-76]]). Das Modell kennt ihn nicht; es rechnet Ton Sample für Sample und hält an einer Island mit `:tick (block n :of f)` an. Er kommt mit dem Paket zum Ton. Es hält auch an einem `audio` oder `silence` in einem Operator an, den eine Island im Sample-Takt und eine andere erreichen: Dort hat es zwei Typen ([[FILE-19]]), und der Prüfer der Typen liest einen Körper nur einmal.
 
 ### MIDI, Taster, Tasten und Finger
 
@@ -352,6 +376,34 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-35]]
 
 ![[DEVICE-36]]
+
+### Leute vor einem Sensor
+
+Ein `Tracker` verfolgt Menschen und liefert von jedem ein paar Punkte im Raum. `:api` nennt die Art des Sensors, etwa `:azure-kinect`, und `:filter (OneEuro :cutoff 2.0)` glättet jeden Punkt, bevor das Gerät liefert, wie am Stift ([[SRC-03]]); das Modell liest beide Werte nicht. Zwei Deklarationen mit derselben `:api` und demselben `:device` sind ein Gerät ([[DEVICE-59]]); nennt nur eine von beiden den Sensor, merkt es erst der Host. Was der Host aus einer Messung macht, zeigt `tracked` ([[TRACK-08]]).
+
+![[TRACK-01]]
+
+![[TRACK-02]]
+
+![[TRACK-03]]
+
+![[NR-239]]
+
+![[TRACK-04]]
+
+![[TRACK-05]]
+
+![[TRACK-06]]
+
+![[TRACK-07]]
+
+![[TRACK-08]]
+
+![[TRACK-09]]
+
+![[TRACK-10]]
+
+![[TRACK-11]]
 
 ### Vorher und danach
 
@@ -405,10 +457,10 @@ def last_arrived(turn, device, port):
 
 def since_heard(turn, device):
     """How long ago the device sent its last message, at the time of the tick; None before the first. A source from a
-    file that was loaded when the run began has sent it then (FILE-70, FILE-71)."""
+    file that was loaded when it came into the program has sent it then (FILE-70, FILE-71, MEDIA-02)."""
     last = last_arrived(turn, device, HEARD)
     if last is None:
-        return turn.clock.time(turn.k) if device in turn.islands.loaded else None
+        return turn.clock.time(turn.k) - turn.islands.since[device] if device in turn.islands.loaded else None
     return turn.clock.time(turn.k) - last.message.sent
 ```
 
@@ -447,6 +499,10 @@ def since_heard(turn, device):
 
 ![[DEVICE-43]]
 
+![[GONE-01]]
+
+![[NR-218]]
+
 ![[DEVICE-81]]
 
 ### Nach einem Swap oder Neustart
@@ -456,6 +512,8 @@ def since_heard(turn, device):
 ![[DEVICE-54]]
 
 ![[DEVICE-55]]
+
+![[NR-242]]
 
 ![[DEVICE-56]]
 
@@ -656,7 +714,7 @@ Hier gibt `a` über `:to` an die Lampe aus und `main` sendet eine Zeile; ein Aus
 
 ### Ton
 
-Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]].
+Eine Island, die Samples rechnet, gibt sie selbst aus. In `main` und in jeder anderen Island gibt ein Programm den Ton eines Films oder einer Datei als Ganzes aus: `(audio q t)` ist dort ein Wert vom Typ `Audio` ([[FILE-19]]), eine Reihe von Stimmen. Jede sagt, welcher Ton ab welcher Stelle wie laut klingt; der Host spielt sie ([[87-files]]). In einem Beispiel steht ein solcher Wert als `Ton[0.5*film@1.0|gong@0.0]`: der Film ab 1 s halb so laut und der Gong von Anfang an; Stille ist `Ton[]`. Rechnen, Stille und Lautstärke sagen [[FILE-20]] bis [[FILE-23]]. Hinter der Stelle steht in Klammern, wohin `pan` die Stimme gelegt hat ([[97-stereo]]), bei zweien hintereinander beide, die innere zuerst: `Ton[gong@1.0(0.5)(0.0)]`.
 
 ```python
 @dataclass(frozen=True)
@@ -666,9 +724,11 @@ class Voice:
     t: int                # in units since its beginning
     factor: float
     call: object
+    places: tuple = ()    # where each pan has put it, the inner first (97-stereo)
 
     def __str__(self):
-        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}'
+        return (f'{show_value(self.factor)}*' if self.factor != 1.0 else '') + f'{self.name}@{show_value(in_seconds(Duration(self.t)))}' + ''.join(
+            f'({show_value(p)})' for p in self.places)
 
 
 @dataclass(frozen=True)
@@ -685,14 +745,39 @@ LIBRARY_TYPES['Audio'] = AUDIO
 HOLDS['Audio'] = lambda value, args, holds: isinstance(value, Audio)
 
 
+def clocks_at(node, facts):
+    """How each island ticks whose ticks reach this place (sample_clocked)."""
+    return {sample_clocked(name, facts) for name, places in islands_reaching(facts) if any(lies_in(node.path, p) for p in places)}
+
+
 def sound_where(node, t):
-    """The type of audio and silence where they stand (FILE-19): Audio; where an island that computes samples reaches them,
-    a type of the box sound-types, and the model stops."""
-    for name, places in islands_reaching(t.facts):
-        if sample_clocked(name, t.facts) and any(lies_in(node.path, p) for p in places):
-            leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
-            return ANY
-    return AUDIO
+    """The type of audio and silence where they stand (FILE-19): Audio, in an island on the sample clock Stereo; on the
+    block clock, and where islands of two kinds reach them, the model stops; where none does, any type is right."""
+    clocks = clocks_at(node, t.facts)
+    if 'block' in clocks or len(clocks) > 1:
+        leave_open(t.facts, 'sound-types', f'{text_of(node)} in Zeile {node.line}')
+        return ANY
+    return SAMPLE if 'sample' in clocks else AUDIO if clocks else ANY
+```
+
+Ein Sample für zwei Lautsprecher ist ein `Stereo` ([[STEREO-56]]). Im Modell ist jedes, das eine Island liest, still ([[ADR-0124]], T3; [[ADR-0161]], T4): Kein Beispiel sagt, was in einer Datei klingt.
+
+```python
+@dataclass(frozen=True)
+class Stereo:
+    """A sample for two loudspeakers: (left, right) (STEREO-56)."""
+    components: tuple
+
+    def __str__(self):
+        return '(' + ' '.join(show_value(c) for c in self.components) + ')'
+
+
+SILENT = Stereo((0.0, 0.0))
+
+
+def reads_samples(turn):
+    """Does this island compute on the sample clock (FILE-19)?"""
+    return turn.head is not None and clock_kind(turn.head) == 'sample'
 ```
 
 ![[DEVICE-76]]
@@ -729,6 +814,28 @@ def sound_where(node, t):
 
 ![[DEVICE-99]]
 
+Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address` und, mit Art-Net, die Antworten der Geräte. `protocol_of` und `receivers` sagen es zu einer Deklaration; das Fragen und das Senden selbst rechnet das Modell nicht.
+
+![[LIGHT-01]]
+
+![[LIGHT-02]]
+
+![[LIGHT-03]]
+
+![[LIGHT-06]]
+
+![[NR-219]]
+
+![[LIGHT-04]]
+
+![[LIGHT-07]]
+
+![[NR-220]]
+
+![[NR-243]]
+
+![[LIGHT-05]]
+
 ### Nachrichten
 
 ![[DEVICE-90]]
@@ -739,8 +846,72 @@ def sound_where(node, t):
 
 ![[DEVICE-93]]
 
+![[MIDI-01]]
+
 ![[NR-155]]
 
 ![[DEVICE-94]]
 
 ![[DEVICE-75]]
+
+### Wenn nichts Neues mehr kommt
+
+Was ein Ausgang zeigt, wenn nichts Neues mehr kommt, sagt `:fallback` mit einer Kette aus Schritten. Welcher Schritt gilt, rechnet das Modell aus der Kette, den Sekunden seit dem letzten Bild oder Wert und dem Modus; das Blenden ist Sache des Hosts.
+
+```python
+STEPS = {'Output': ((':last-frame', ':black'), 'still'), 'DmxOut': ((':hold',), 'value')}
+
+
+def chain_of(written, kind):
+    """The steps of a chain behind :fallback, each with its seconds, None for one without an end (FALLBACK-02,
+    FALLBACK-03); None where it is not written so (FALLBACK-12)."""
+    words, form = STEPS[kind]
+    out = []
+    for item in written.items if isinstance(written, Seq) and written.open == '[' else ():
+        if is_number(item) and out and out[-1][1] is None and number_of(item) > 0:
+            out[-1] = out[-1][0], number_of(item)
+        elif item.text in words if is_keyword(item) else is_form(item, form) and len(item.items) == 2 and (form == 'value' or is_string(item.items[1])):
+            out.append((item, None))
+        else:
+            return None
+    return out or None
+
+
+@scanner('DmxOut')
+def scan_lamps(node, scope, owner, facts):
+    """The declaration as any device; the values in the chains of its entries are expressions."""
+    scan_device(node, scope, owner, facts)
+    if node in facts.notes.get('devices', []):
+        for e in own_entries(node) or ():
+            for step, lasts in chain_of(e.get(':fallback'), 'DmxOut') or ():
+                if is_form(step, 'value'):
+                    scan(step.items[1], scope, owner, facts)
+```
+
+![[FALLBACK-01]]
+
+![[FALLBACK-02]]
+
+![[FALLBACK-12]]
+
+![[FALLBACK-03]]
+
+![[FALLBACK-04]]
+
+![[FALLBACK-05]]
+
+![[FALLBACK-06]]
+
+![[FALLBACK-09]]
+
+![[FALLBACK-10]]
+
+![[FALLBACK-11]]
+
+![[NR-165]]
+
+![[FALLBACK-07]]
+
+![[FALLBACK-08]]
+
+![[FALLBACK-13]]

@@ -86,22 +86,72 @@ Der Zweig eines `if`, den der Ablauf nicht nahm, liegt nicht hinter ihm:
 (sequence (together (send 1 -> p) (wait 0.05)) (send 3 -> p))
 ```
 
+Ein neuer Teil, in dem ein Loch steht, ist kein geendeter; der Ablauf wartet dort, bis ein Swap es füllt ([[STEP-31]]):
+
+```fuga clean effects=1->p,-,-,2->p,-,- unfinished=3
+(sequence (send 1 -> p) (wait 0.05) (send 3 -> p))
+;; === swap 1
+(sequence (together _ (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+```
+
+```fuga clean effects=1->p,-,-,2->p,-,4->p;3->p unfinished=3
+(sequence (send 1 -> p) (wait 0.05) (send 3 -> p))
+;; === swap 1
+(sequence (together _ (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+;; === swap 5
+(sequence (together (send 4 -> p) (do (wait 0.05) (send 2 -> p))) (send 3 -> p))
+```
+
+Auch hinter einem Schritt, der dauert ([[STEP-27]]), oder vor einem, dem noch ein Wert fehlt ([[STEP-30]]), hat der Ablauf die 1 schon gesendet:
+
+```fuga clean effects=1->p,-,-,2->p,-
+(sequence (send 1 -> p) (sequence (wait 0.05)) (send 2 -> p))
+;; === swap 1
+(sequence (together (send 1 -> p) (sequence (wait 0.05))) (send 2 -> p))
+```
+
+```fuga finding=W-HINWEIS-30@4,W-HINWEIS-30@10 effects=1->p,-,-,2->p,-
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (send 1 -> p)
+    (wait (if (< n 3) (raise "still") 0.01))
+    (send 2 -> p)))
+;; === swap 2
+(let [n (+ (prev n -1) 1)]
+  (sequence
+    (together (send 1 -> p)
+              (wait (if (< n 3) (raise "still") 0.01)))
+    (send 2 -> p)))
+```
+
+Ein Teil vor einem Schritt, der dauert, hatte geendet, als der Schritt begann. Hier begann mit ihm das Warten darin, und nach dem Swap sind beide Zeiten gleich lang ([[STEP-10]]):
+
+```pycon
+>>> s = begin(read('(sequence (send 1 -> p) (sequence (wait 1.0)))'), {})
+>>> vor_dem_swap = next_instant(s.islands, s.cells, s.done)
+>>> s = SWAPS[0](s, read('(sequence (together (send 1 -> p) (sequence (wait 1.0))))'), False)
+>>> nach_dem_swap = next_instant(s.islands, s.cells, s.done)
+>>> s.cells['main'][((0, 1, 1), ENDED)] == s.cells['main'][((0, 1, 2, 1), STANDS)]
+True
+```
+
 ## Modell
 
 ```python
 def parts_done(at, ended, running, steps, before, p):
     """The parts of B, beside those the sequence stands in, that are not new, each with the time since it ended. `at` are
     the steps it stands in or behind in A, with their times, `running` their partners, `ended` the parts of A that have
-    ended, with their times, `steps` the steps of B and `before` those of A."""
+    ended, with their times, `steps` the steps of B and `before` those of A. A step that lasts, or that waits for a value,
+    has no time of its own: a part before it ended before this tick, and that one ends in a later one; no more counts (STEP-26)."""
     parts = [s.path for what, node in steps if what == 'together' and any(lies_in(r, node.path) for r in running)
              for s in node.items[1:] if not any(lies_in(r, s.path) for r in running)]
     behind = {q: ended[part] for part in ended for q in leaves(before, p.a) if lies_in(q, part)}
-    behind.update({q: at[x] for x in at for q in leaves(before, p.a) if done_before(q, x, before)})    # it ended when x began, or earlier
+    behind.update({q: 0 if isinstance(at[x], str) else at[x] for x in at for q in leaves(before, p.a) if done_before(q, x, before)})    # it ended when x began, or earlier
     done = {}
     for part in parts:
         taken = []
         for r in [r for r in leaves(steps, p.b) if lies_in(r, part)]:
-            taken += [q for q in behind if q not in taken and text_of(p.a.nodes[q]) == text_of(p.b.nodes[r])][:1] or [None]
+            taken += [q for q in behind if q not in taken and text_of(p.reads(p.a)(p.a.nodes[q])) == text_of(p.reads(p.b)(p.b.nodes[r]))][:1] or [None]
         if None not in taken:
             done[part] = min(behind.pop(q) for q in taken)
     changed = [part for part in ended if any(lies_in(q, part) for q in behind)]
@@ -110,8 +160,8 @@ def parts_done(at, ended, running, steps, before, p):
 
 
 def leaves(steps, side):
-    """The places of the actions, the waiting steps and the steps that last among these steps, each `do` taken apart."""
-    return [q for what, node in steps if what in ('waits', 'lasts', None) for q in taken_apart(side.nodes[node.path])]
+    """The places of the actions, the waiting steps, the steps that last and the holes among these steps, each `do` taken apart."""
+    return [q for what, node in steps if what in ('waits', 'lasts', 'unknown', None) for q in taken_apart(side.nodes[node.path])]
 
 
 def taken_apart(node):

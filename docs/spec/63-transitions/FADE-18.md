@@ -67,6 +67,36 @@ Schreibt das Programm eine Instanz für das Raster selbst, geht sie vor ([[RASTE
     ((Rechts) (fill (rel 1.0) 1.0))))
 ```
 
+Die Instanz bekommt die ganzen Raster und rechnet einmal, nicht je Texel. Hier gibt sie selbst ein Raster, das Gewicht mal `p.uv.x`:
+
+```fuga clean value=2x1[5.0;5.0],2x1[0.0625;0.1875],2x1[0.125;0.375] ticks=3 size=2x1
+(instance Lerp (Texture Float) (lerp [a b w] (generate (rel 1.0) (fn [p] (* w p.uv.x)))))
+(defenum Seite (Links) (Rechts))
+(let [t (+ (prev t 0) 1)
+      s (if (= t 1) (Links) (Rechts))]
+  (xfade s :time 0.06666667
+    ((Links) (fill (rel 1.0) 5.0))
+    ((Rechts) (fill (rel 1.0) 7.0))))
+```
+
+Verschieden groß dürfen die Raster dann sein, wie an jedem Aufruf einer Methode mit einer Instanz für das Raster; `E-GROESSE-01` steht nur, wo Texel für Texel gerechnet wird ([[RASTER-22]]):
+
+```fuga clean value=1x1[5.0]
+(instance Lerp (Texture Float) (lerp [a b w] a))
+(defenum Seite (Links) (Rechts))
+(xfade (Links)
+  ((Links) (fill (pixels 1 1) 5.0))
+  ((Rechts) (fill (pixels 2 1) 7.0)))
+```
+
+Eine Instanz für ein Raster mit anderen Texeln ändert daran nichts; diese hier mischt `xfade` Texel für Texel:
+
+```fuga finding=E-GROESSE-01@3 size=2x1
+(instance Lerp (Texture Int) (lerp [a b w] a))
+(defenum S (L) (R))
+(xfade (L) ((L) (fill (rel 1.0) 1.0)) ((R) (fill (rel 0.5) 2.0)))
+```
+
 ## Modell
 
 `lerp` ist ein Operator der Bibliothek mit dem Typparameter `t`, der `Lerp` braucht ([[FADE-19]], [[IFACE-03]]).
@@ -80,17 +110,21 @@ def lerp(a, b, w):
 
 
 MIX[0] = lerp
+MIXING.append('lerp')
 
 
-def mixed(values, compute, node, env, what):
+MIXED = [lambda node, typ, values, run, compute: compute()]     # what a mix as a whole computes with (the report of chapter 71)
+
+
+def mixed(values, compute, node, env, run, what):
     """compute(type, values) at the type this place has in the run (IFACE-28); over a raster for which the program
     writes no instance texel by texel, with the type of a texel (FADE-52)."""
     trees = env.values[PROGRAM]
     typ = type_at(node.path, 't', trees)
     if shape(typ) and ('Lerp', show_type(typ)) in instances_in(trees)[1]:
-        return compute(typ, values)
+        return MIXED[0](node, typ, values, run, lambda: compute(typ, values))
     texel = typ.args[0] if shape(typ) else typ
-    return OVER_TEXELS[0](values, lambda values: compute(texel, values), what)
+    return MIXED[0](node, texel, values, run, lambda: OVER_TEXELS[0](values, lambda values: compute(texel, values), what, node, run))
 
 
 @scanner('lerp')
@@ -107,5 +141,5 @@ def type_lerp(node, t):
 @form('lerp')
 def eval_lerp(node, env, run):
     values = [evaluate(item, env, run) for item in node.items[1:]]
-    return mixed(values, lambda typ, values: interpolated(typ, *values, node, env, run), node, env, 'lerp')
+    return mixed(values, lambda typ, values: interpolated(typ, *values, node, env, run), node, env, run, 'lerp')
 ```

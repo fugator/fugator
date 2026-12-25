@@ -18,6 +18,7 @@ use super::slower::Slower;
 use super::structure::{self, Origins, Sure};
 use super::{NEW, OLD, Side};
 use crate::part::FAULT;
+use crate::read::{apart, is_of_a_hold};
 use crate::scope::{Role, Target};
 use crate::stateful::Stateful;
 
@@ -34,6 +35,10 @@ const HOLDING: [&str; 9] = [
     "pulse-every",
     "retain",
 ];
+
+/// The reason to stop where a swap changes how many `hold-when` stand around another at a binding: no rule
+/// says which of them then finds its value again.
+const NESTED_HOLDS: &str = "NR-124";
 
 /// The forms with branches: these are also forms of their own where they are the whole value of a
 /// binding.
@@ -58,12 +63,13 @@ enum Bound<'v> {
     Lost,
 }
 
-/// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one. Any
-/// other is computed anew in each tick, and so it is nothing to take over (SWAP-12).
-pub(super) fn cells(side: Side<'_>) -> HashSet<usize> {
+/// Which names of a version have a cell: a `prev` reads it, or a `readback`, which looks back like one, or a
+/// sequence holds it (STEP-22). Any other is computed anew in each tick, and so it is nothing to take over
+/// (SWAP-12).
+pub(super) fn cells(side: Side<'_>, held: &HashSet<usize>) -> HashSet<usize> {
     let bindings = side.scoped.bindings.iter().enumerate();
     bindings
-        .filter(|(_, of)| of.looked)
+        .filter(|(_, of)| of.looked || held.contains(&of.name))
         .map(|(k, _)| k)
         .collect()
 }
@@ -76,6 +82,10 @@ pub(super) struct Version<'v> {
     pub(super) forms: HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
     pub(super) cells: HashSet<usize>,
+    /// The leaves of the names that a sequence holds.
+    pub(super) held: HashSet<usize>,
+    /// The steps in which a sequence can stand: those that wait and those that last.
+    pub(super) steps: HashSet<usize>,
     /// Of each operator, whether it has state or reads the context of its call.
     pub(super) stateful: Vec<bool>,
     /// What its `every-when` run.
@@ -84,6 +94,8 @@ pub(super) struct Version<'v> {
     pub(super) origins: Origins<'v>,
     /// Of each node, whether a literal there is of structure; only where it matters.
     pub(super) sure: OnceCell<Vec<Sure>>,
+    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
+    pub(super) is_as_a_match: bool,
 }
 
 impl<'v> Version<'v> {
@@ -113,6 +125,11 @@ impl<'v> Version<'v> {
     fn head(&self, node: usize) -> Option<&'v str> {
         match &self.side.scoped.roles[node] {
             Role::Pulse { .. } => Some("pulse-every"),
+            Role::Is { .. } if self.is_as_a_match => Some("match"),
+            Role::Stateful {
+                of: Stateful::Became,
+                ..
+            } if self.is_as_a_match => Some("rising"),
             _ if self.side.is_an_every(node) => Some("every-when"),
             _ => self.side.tree.head(node),
         }
@@ -137,7 +154,9 @@ impl<'v> Version<'v> {
 
     /// The form at this place whose state a spot may fail to tell.
     fn holds(&self, node: usize) -> bool {
-        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some();
+        // A `became?` is no operator with state itself: the `rising` that it stands for is one.
+        let has_state = |of| of != Stateful::Became;
+        let holds = |head| HOLDING.contains(&head) || Stateful::of(head).is_some_and(has_state);
         self.head(node).is_some_and(holds)
     }
 
@@ -160,6 +179,9 @@ impl<'v> Version<'v> {
         let mut out = Vec::new();
         if place.part == Part::Branch {
             out.push(Kind::Branch);
+        }
+        if place.is_a_step {
+            return out;
         }
         match self.sort(place.node) {
             Some("let") => {
@@ -268,7 +290,12 @@ impl<'v> Forms<'v> {
     }
 
     /// Finds the forms again (SWAP-19, SWAP-20).
-    fn pairs(&self, codes: &mut Codes, versions: [&Version<'v>; 2]) -> Result<Pairs, &'static str> {
+    fn pairs(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        is_between: bool,
+    ) -> Result<Pairs, &'static str> {
         let homes = [OLD, NEW].map(|side| {
             let all = self.all[side].iter();
             all.map(|form| self.around[side][form.place])
@@ -290,7 +317,7 @@ impl<'v> Forms<'v> {
             _ => false,
         };
         let unnamed = self.unnamed.each_ref().map(Vec::as_slice);
-        alike::paired(codes, versions, unnamed, at_home, |texts| {
+        alike::paired(codes, versions, is_between, unnamed, at_home, |texts| {
             self.by(texts, &inside)
         })
     }
@@ -342,30 +369,69 @@ pub(super) struct Found<'v> {
 }
 
 impl<'v> Found<'v> {
+    /// `is_between` where the bodies are what lies between the steps in which a sequence can stand.
     pub(super) fn new(
         codes: &mut Codes,
         versions: [&Version<'v>; 2],
         bodies: [Rc<Body<'v>>; 2],
         by_module: bool,
-    ) -> Result<Found<'v>, &'static str> {
+        is_between: bool,
+    ) -> Found<'v> {
         let mut out = Found {
             bodies,
             forms: Err(FAULT),
             calls: Err(FAULT),
             by_module,
         };
+        let forms = match out.forms_inside(codes, versions, is_between) {
+            Ok(forms) => forms,
+            Err(reason) => {
+                (out.forms, out.calls) = (Err(reason), Err(reason));
+                return out;
+            }
+        };
+        let pairs = forms.pairs(codes, versions, is_between);
+        // No instance of a call lies there: a sequence computes each expression in one of its own.
+        if !is_between {
+            out.calls = match &pairs {
+                Ok(pairs) => out.found_calls(codes, versions, &forms, pairs),
+                Err(reason) => Err(reason),
+            };
+        }
+        out.forms = pairs.map(|pairs| {
+            let pairs = forms.all[OLD].iter().zip(&pairs.to);
+            let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
+            pairs
+                .map(|(form, there)| ((form.place, form.kind), there))
+                .collect()
+        });
+        out
+    }
+
+    /// The forms of both bodies, and what tells one from another.
+    fn forms_inside(
+        &self,
+        codes: &mut Codes,
+        versions: [&Version<'v>; 2],
+        is_between: bool,
+    ) -> Result<Forms<'v>, &'static str> {
         let (mut all, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
         for side in [OLD, NEW] {
             let version = versions[side];
-            for (k, place) in out.bodies[side].inside() {
-                let kinds = version.kinds(&out.bodies[side], k, by_module);
+            for (k, place) in self.bodies[side].inside() {
+                let kinds = version.kinds(&self.bodies[side], k, self.by_module);
                 if kinds.is_empty() {
                     continue;
                 }
-                let bound = out.bound(side, place.bound)?;
+                let bound = self.bound(side, place.bound)?;
                 let node = place.node;
-                let masked = codes.of_a_form(version.side, node, version.code.masked[node]);
+                let code = &version.code;
+                let masked = match is_between && !version.steps.is_empty() {
+                    true => &code.between,
+                    false => &code.masked,
+                };
+                let masked = codes.of_a_form(version.side, node, |node| masked[node]);
                 for kind in kinds {
                     all[side].push(Form { kind, place: k });
                     unnamed[side].push(Unnamed {
@@ -376,27 +442,21 @@ impl<'v> Found<'v> {
                 }
             }
         }
-        let bodies = out.bodies.each_ref().map(|body| &**body);
-        let forms = Forms::of(versions, bodies, all, unnamed);
-        let pairs = forms.pairs(codes, versions);
-        out.calls = match &pairs {
-            Ok(pairs) => out.found_calls(codes, versions, &forms, pairs)?,
-            Err(reason) => Err(reason),
-        };
-        out.forms = pairs.map(|pairs| {
-            let pairs = forms.all[OLD].iter().zip(&pairs.to);
-            let pairs = pairs.filter_map(|(form, to)| Some((form, forms.all[NEW][(*to)?].place)));
-            pairs
-                .map(|(form, there)| ((form.place, form.kind), there))
-                .collect()
-        });
-        Ok(out)
+        let bodies = self.bodies.each_ref().map(|body| &**body);
+        Ok(Forms::of(versions, bodies, all, unnamed))
     }
 
     /// The spot in the new body of a name that the old one binds at this spot: the same, or that of the
     /// same name where each body binds it once (SWAP-08, SWAP-10). Of the names with a cell alone or of
     /// all.
     fn spot(&self, spot: Spot<'v>, of: Names) -> Result<Option<Spot<'v>>, &'static str> {
+        if [Some(spot.name), spot.outer]
+            .into_iter()
+            .flatten()
+            .any(apart::is_a_pair)
+        {
+            return Err(apart::UNNAMED);
+        }
         let [old, new] = &self.bodies;
         if !new.binders(spot, of).is_empty() {
             return Ok(Some(spot));
@@ -424,7 +484,7 @@ impl<'v> Found<'v> {
         versions: [&Version<'v>; 2],
         forms: &Forms<'v>,
         pairs: &Pairs,
-    ) -> Result<Result<HashMap<usize, usize>, &'static str>, &'static str> {
+    ) -> Result<HashMap<usize, usize>, &'static str> {
         let (mut calls, mut unnamed) = ([Vec::new(), Vec::new()], [Vec::new(), Vec::new()]);
         let mut classes = HashMap::new();
         for side in [OLD, NEW] {
@@ -454,15 +514,15 @@ impl<'v> Found<'v> {
             calls[OLD][a].around == calls[NEW][b].around
         };
         let lists = unnamed.each_ref().map(Vec::as_slice);
-        let found = alike::paired(codes, versions, lists, at_home, |texts| {
+        let found = alike::paired(codes, versions, false, lists, at_home, |texts| {
             calls_by(&calls, &unnamed, texts)
         });
-        Ok(found.map(|pairs| {
+        found.map(|pairs| {
             let found = unnamed[OLD].iter().zip(&pairs.to);
             found
                 .filter_map(|(call, to)| Some((call.node, unnamed[NEW][(*to)?].node)))
                 .collect()
-        }))
+        })
     }
 
     /// The `for-each` or the call of the new version that takes over the instance of this one.
@@ -481,11 +541,37 @@ impl<'v> Found<'v> {
         name: &'v str,
         of: Names,
     ) -> Result<Option<usize>, &'static str> {
+        let there = self.place_that_binds(versions, place, name, of)?;
+        // Another `hold-when` was put around this one, or was taken from it. The model asks only which ones stand
+        // anywhere in the binding, and so it answers the question where others lie in each other beside this one.
+        if let (Some(there), true) = (there, is_of_a_hold(name)) {
+            let [old, new] = &self.bodies;
+            let deepest = |body: &Body<'v>, version: &Version<'v>, place: usize| {
+                version.side.deepest_hold(body.places[place].node)
+            };
+            if deepest(old, versions[OLD], place) != deepest(new, versions[NEW], there) {
+                return Err(FAULT);
+            }
+        }
+        Ok(there)
+    }
+
+    fn place_that_binds(
+        &self,
+        versions: [&Version<'v>; 2],
+        place: usize,
+        name: &'v str,
+        of: Names,
+    ) -> Result<Option<usize>, &'static str> {
         let [old, new] = &self.bodies;
         let here = old.places[place];
         let spot = here.spot(name);
-        let there = self.spot(spot, of)?;
-        let there = there.map_or(&[][..], |spot| new.binders(spot, of));
+        let found = self.spot(spot, of)?;
+        let there = found.map_or(&[][..], |spot| new.binders(spot, of));
+        let nests_the_same = |found| old.held(spot, of) == new.held(found, of);
+        if !there.is_empty() && !found.is_none_or(nests_the_same) {
+            return Err(NESTED_HOLDS);
+        }
         if let ([_], &[there]) = (old.binders(spot, of), there) {
             return Ok(Some(there));
         }
@@ -507,6 +593,11 @@ impl<'v> Found<'v> {
             let place = &new.places[there];
             place.part != Part::Branch && versions[NEW].head(place.node) != Some("let")
         }))
+    }
+
+    /// Whether it is told which of the forms go together; the reason to stop where not.
+    pub(super) fn are_told(&self) -> Result<(), &'static str> {
+        self.forms.as_ref().map(|_| ()).map_err(|reason| *reason)
     }
 
     /// The place in the new body of the form or the branch at this place.

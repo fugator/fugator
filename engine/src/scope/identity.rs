@@ -10,11 +10,14 @@ use crate::hints::value_place;
 use crate::identity::Maker;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
-use crate::read::{Item, Tree};
+use crate::read::{Item, Tree, apart, is_of_a_hold};
 
-/// What stands for the name of a branch of an `xfade`: a call site names the branches around it
-/// (RAND-02), but no rule says how it names this one, and the model leaves it out.
-const FADED: &str = "1";
+/// The text of a call site, or why nobody knows it.
+pub(crate) type CallSite = Result<String, &'static str>;
+
+/// The reason to stop at a `random` or a `new-id` in a `hold-when`: its call site names the binding that the
+/// `hold-when` stands for, and no rule says what that is called (REWRITE-03, RAND-02).
+const IN_A_HOLD: &str = "random in a hold-when";
 
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
 const SALT: &str = "salt-reads";
@@ -37,6 +40,8 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     if !scoped.roles.iter().any(placed) {
         return;
     }
+    let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
+    scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
     without_a_salt(tree, scoped);
     let of_rasters = |role: &Role| match role {
@@ -55,12 +60,8 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 /// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
 /// them. A call in a method of an instance has none, and neither has one of a method (box
-/// `call-sites`).
-fn sites(
-    tree: &Tree<'_>,
-    modules: &Modules,
-    scoped: &Scoped,
-) -> Result<HashMap<usize, String>, &'static str> {
+/// `call-sites`); which one a call in a `hold-when` has, nobody knows ([`IN_A_HOLD`]).
+fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, CallSite> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -120,14 +121,7 @@ fn sites(
             at[then] = Some(way(Some(here), "then".into()));
             at[otherwise] = Some(way(Some(here), "else".into()));
         }
-        if let Role::Branch {
-            expression,
-            fade: Some(_),
-            ..
-        } = scoped.roles[id]
-        {
-            at[expression] = Some(way(Some(here), FADED.into()));
-        }
+        // A branch of an `xfade` is no part of it (RAND-09).
         if let Role::Branch {
             pattern,
             expression,
@@ -150,16 +144,23 @@ fn sites(
     let text = |(id, way, number): (usize, usize, usize)| {
         let mut names = Vec::new();
         let mut next = Some(way);
+        let mut unnamed = None;
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if name == FADED {
-                return Err(FAULT);
+            if is_of_a_hold(name) {
+                unnamed = Some(IN_A_HOLD);
+            } else if apart::is_a_pair(name) {
+                unnamed = unnamed.or(Some(apart::UNNAMED));
             }
             names.push(name.as_ref());
             next = *last;
         }
         names.reverse();
-        Ok((id, format!("{}#{number}", names.join("/"))))
+        let site = match unnamed {
+            Some(reason) => Err(reason),
+            None => Ok(format!("{}#{number}", names.join("/"))),
+        };
+        (id, site)
     };
     numbered.into_iter().map(text).collect()
 }
@@ -255,9 +256,10 @@ fn without_a_place(
             let reads: Vec<Reads> = salts
                 .map(|&salt| reads_the_first(scoped, &uses, salt, written))
                 .collect();
-            if reads.contains(&Reads::Yes) {
+            if reads.iter().any(|&reads| reads != Reads::No) {
                 // Of a chain the model asks only the stage before this one, without what a chain writes into that,
                 // against DEFOP-31.
+                let reads_it = reads.contains(&Reads::Yes);
                 let before = tree.value_of_a_stage(node);
                 let handed = before.and_then(|before| tree.value_of_a_stage(before));
                 is_beyond |= handed.is_some_and(|handed| {
@@ -267,9 +269,14 @@ fn without_a_place(
                         .filter(|&&salt| salt != before);
                     let parts = tree.children(before).iter().filter(|&&part| part != handed);
                     let mut asked = salts.chain(parts);
-                    asked.all(|&part| reads_the_first(scoped, &uses, part, written) != Reads::Yes)
+                    asked.all(|&part| {
+                        let reads = reads_the_first(scoped, &uses, part, written);
+                        reads == Reads::No || (reads_it && reads == Reads::Unknown)
+                    })
                 });
-                continue;
+                if reads_it {
+                    continue;
+                }
             }
             found.push((node, reads.contains(&Reads::Unknown)));
         }

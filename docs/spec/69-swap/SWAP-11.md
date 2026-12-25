@@ -11,7 +11,7 @@ source: "Schritt 4"
 
 > In beiden Fällen nur bei verträglichem Typ, sonst entscheidet E17.
 
-Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an:
+Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an; nur eine Zelle auf der GPU beginnt dann neu ([[SWAP-63]]):
 
 ```fuga clean open=shapes ticks=4
 (let [n (+ (prev n 0) 1)]
@@ -31,6 +31,42 @@ Ebenso die Zelle eines `every-when`, die der Bindung folgt, deren ganzer Wert es
 (let [t (+ (prev t 0) 1)
       h (every-when (= t 5) 2.5)]
   h)
+```
+
+Welchen Typ die Zelle eines Namens hat, sagt der Startwert des `prev`, das sie liest ([[PREV-07]]), auch wo ein Loch den Typ des Namens offen lässt. Wer in einem laufenden Programm etwas durch ein Loch ersetzt, verliert den Stand also nicht: Er bleibt, solange der neue Wert fehlt ([[FAIL-07]]), und von ihm geht es weiter, sobald das Loch gefüllt ist:
+
+```fuga clean value=1,2,_,_,12,22 unfinished=6
+(let [a (+ (prev a 0.0) 0.5)
+      x (+ (prev x 0) 1)]
+  x)
+;; === swap 2
+(let [a (+ (prev a 0.0) 0.5)
+      x (+ (prev x 0) _)]
+  x)
+;; === swap 4
+(let [a (+ (prev a 0.0) 0.5)
+      x (+ (prev x 0) 10)]
+  x)
+```
+
+Eine Zelle, deren Typ kein Startwert sagt, etwa die eines `every-when`, hat über einem Loch noch keinen, und das Modell hält an; ebenso, wo das `prev` nur ein Feld liest:
+
+```fuga clean open=shapes ticks=4 unfinished=6
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) t)]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      h (every-when (= t 5) _)]
+  h)
+```
+
+```fuga clean open=shapes ticks=4 unfinished=4
+(let [x (+ (prev x 0) 1)]
+  x)
+;; === swap 2
+(let [x (_ (prev x.a 0))]
+  x.a)
 ```
 
 Es zählt der Typ der Zelle, nicht der der Form, die ihren Namen bindet. Hier gibt das `let` nach dem Swap ein Float statt eines Bool, `t` bleibt ein Int und zählt weiter:
@@ -89,6 +125,20 @@ Das gilt auch, wo das `prev` nur ein Feld des Namens liest: Es liest die Zelle d
   (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
 ```
 
+Das gilt auch, wenn der Startwert selbst ein Name ist:
+
+```fuga clean open=shapes ticks=4
+(defrecord Lauf (t Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1))]
+  l.t)
+;; === swap 3
+(defrecord Lauf (t Int) (nr Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1) :nr 0)]
+  l.t)
+```
+
 Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
 
 ```fuga clean open=shapes ticks=4
@@ -120,6 +170,52 @@ Ebenso eine Nachricht an einen Ausgang von `main`, dessen Typ die Typprüfung au
 ;; === swap 2
 (defisland w :tick 60 :out [(y Int :init 0)] (send (if (< 0.0 (port main p :init 0.0)) 1 0) -> y))
 (send 1.5 -> p)
+(port w y)
+```
+
+Lässt ein Loch offen, was `main` sendet, hat der Ausgang den Typ, den das `:init` seines Lesers hat ([[TYPE-34]]). Die Nachrichten, die schon unterwegs sind, kommen an, und solange das Loch nicht gefüllt ist, bleibt der letzte Wert ([[FAIL-08]]):
+
+```fuga clean value=0,0,5,5,5,5,5,7 effects=5->q,5->q,-,-,-,7->q,7->q,7->q unfinished=6
+(defisland w :tick 60 :in [(q Int :from main :init 0)] :out [(y Int :init 0)] (send q -> y))
+(send 5 -> q)
+(port w y)
+;; === swap 2
+(defisland w :tick 60 :in [(q Int :from main :init 0)] :out [(y Int :init 0)] (send q -> y))
+(send _ -> q)
+(port w y)
+;; === swap 5
+(defisland w :tick 60 :in [(q Int :from main :init 0)] :out [(y Int :init 0)] (send q -> y))
+(send 7 -> q)
+(port w y)
+```
+
+```fuga clean open=shapes ticks=4 unfinished=6
+(defisland w :tick 60 :out [(y Int :init 0)] (send (port main q :init 0) -> y))
+(send 5 -> q)
+(port w y)
+;; === swap 2
+(defisland w :tick 60 :out [(y Float :init 0.0)] (send (port main q :init 0.0) -> y))
+(send _ -> q)
+(port w y)
+```
+
+Liest ihn niemand, ist offen, welchen Typ er hat, und es stört nicht. Liest ihn später jemand, sagt nichts, ob ihm die alten Nachrichten passen, und das Modell hält an:
+
+```fuga clean value=(),(),_,_,(),() effects=5->q,5->q,-,-,7->q,7->q unfinished=3
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 4
+(send 7 -> q)
+```
+
+```fuga clean open=shapes ticks=6 unfinished=3
+(send 5 -> q)
+;; === swap 2
+(send _ -> q)
+;; === swap 4
+(defisland w :tick 60 :out [(y Int :init 0)] (send (port main q :init 0) -> y))
+(send 7 -> q)
 (port w y)
 ```
 

@@ -9,6 +9,7 @@ needs:
   - "[[20-expressions]]"
   - "[[30-names]]"
   - "[[35-if]]"
+  - "[[36-cond]]"
   - "[[40-state]]"
   - "[[42-reset-when]]"
   - "[[44-every-when]]"
@@ -126,7 +127,7 @@ Was ein Swap als Eintritt zählt, regelt E16 Regel 6 (kern 4.4 Nr. 4); den Swap 
 
 ## Wozu
 
-Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7). `:on-enter :reset` steht für `(reset-when (entered?) k)` (kern 1.2). An welcher Form die Angabe steht, sagt kein Text, und das Modell kennt sie nicht; die ausgeschriebene Form rechnet es. Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
+Was beim Eintritt geschehen soll, schreibt man mit `(entered?)` (E7); eine Angabe dafür gibt es nicht ([[RESET-06]]). Ein Zähler, der bei jedem Eintritt in seinen Zweig von vorn beginnt; der Zweig pausiert im zweiten Tick:
 
 ```fuga clean value=1,0,1,2
 (let [t (+ (prev t 0) 1)
@@ -152,9 +153,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 ## Was das Modell noch nicht enthält
 
 ### Fehlende Werte
-
-> [!missing] missing-value-entry
-> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5); für ein Element eines `for-each` sagt es [[EACH-38]]. Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
 
 ## Kleine Programme
 

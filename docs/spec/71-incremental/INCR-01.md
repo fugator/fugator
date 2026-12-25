@@ -34,6 +34,15 @@ Braucht `main` den Namen, wird die Bindung gerechnet, und das Modell hält an, w
   (if true x 0.0))
 ```
 
+Auch ein Zweig eines `match` ist ein Kontext mit einem Bit ([[ENTER-02]]). Es läuft ab dem ersten Tick, obwohl erst der zweite `w` braucht, und dort ist `(entered?)` nicht mehr wahr:
+
+```fuga clean value=0,8,8,8
+(defenum Phase (A) (B))
+(let [t (+ (prev t 0) 1)
+      w (match (A) ((A) (if (entered?) 7 8)) ((B) 0))]
+  (if (= t 1) 0 w))
+```
+
 Eine Zelle ist ein Anfang eines Wegs: Sie läuft, auch wenn niemand ihren Wert braucht ([[INCR-27]]), und mit ihr, was in ihrer Bindung steht, ebenso eine Wirkung ([[EFFECT-08]]).
 
 ## Modell
@@ -48,38 +57,29 @@ def nodes_in(node):
         yield from nodes_in(kid)
 
 
-def reach(path, facts):
-    """Where a part of the program computes: the part itself, and the body of each defop whose name stands in it, as a
-    call or as a function value, also through those."""
+def reach(path, facts, leading=leads):
+    """Where a part of the program computes: the part itself, and the body of each defop or method whose name stands in
+    it, as a call or as a function value, also through those. leading: which ones a name leads to."""
     todo, seen = [path], []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for use, defop in operator_names(facts) if lies_in(use.path, p)]
+            todo += [form.path for use in facts.uses + mixes(facts) if lies_in(use.path, p) for form in leading(use, facts)]
     return seen
 
 
-CONTEXTS = ('if', 'when', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
-
-
-def arises(trees, top, place):
-    """Does a context arise between the part at top and the place in it: a branch, an element, the body of an
-    every-when or of a reset-when?"""
-    here = node_at(trees, top)
-    for k in place[len(top):]:
-        if is_call(here) and here.items[0].text in CONTEXTS and k >= 2:
-            return True
-        here = here.items[k]
-    return False
+def arises(trees, top, place, facts):
+    """Does a context arise between the part at top and the place in it (contexts_between in 50-fn)?"""
+    return bool(contexts_between(node_at(trees, top), node_at(trees, place), facts))
 
 
 def own_bit(path, place, reached, facts, trees, seen=()):
     """Does the (entered?) at this place, where the part computes, read the bit of a context that arises in the part?
     In the body of a defop it reads the bit around the call (ENTER-02); a circle of calls counts as arising."""
     if lies_in(place, path):
-        return arises(trees, path, place)
-    return place in seen or any(arises(trees, d.path, place) or own_bit(path, u.path, reached, facts, trees, seen + (place,))
+        return arises(trees, path, place, facts)
+    return place in seen or any(arises(trees, d.path, place, facts) or own_bit(path, u.path, reached, facts, trees, seen + (place,))
                                 for u, d in operator_names(facts) if lies_in(place, d.path) and any(lies_in(u.path, r) for r in reached))
 
 

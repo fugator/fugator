@@ -75,14 +75,18 @@ class place:
         return isinstance(stop, Unspecified)
 
 
-def apart(node, parts, scope, owner, facts):
+def apart(node, parts, scope, owner, facts, own=()):
     """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
-    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04), but
+    not of one with a name the form gives itself (own)."""
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
-    under = [resolve(n, scope, None).binding for n in atoms(node) if (is_name(n) or begins_with_name(n)) and unchecked(n, facts)]
+    leaves = [n for n in atoms(node) if unchecked(n, facts)]
+    under = [resolve(n, scope, None).binding for n in leaves if (is_name(n) or begins_with_name(n)) and n.text.split('.')[0] not in own]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
+    if any(is_blank(n) for n in leaves):
+        under_a_hole(node, scope, facts)
 
 
 def unchecked(node, facts, itself=True):
@@ -90,13 +94,6 @@ def unchecked(node, facts, itself=True):
     where the checker does not look (FIND-02, FIND-10)?"""
     return any(node.path[:len(form)] == form and (itself or form != node.path) and not any(node.path[:len(p.path)] == p.path for p in parts)
                for form, parts in facts.notes.get('apart', {}).items())
-
-
-def incomplete(node, facts):
-    """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
-    names = facts.notes.get('like-holes', ())
-    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
-            or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
 
 
 def unread(node, scope, facts, question=None, what=None):
@@ -107,20 +104,25 @@ def unread(node, scope, facts, question=None, what=None):
     apart(node, (), scope, None, facts)
 
 
-def definitions(trees, *heads):
+NO_CALLS = []             # functions(form) -> the places in a form, counted from it, of brackets that are no call, whatever their first word is (chapter 70)
+
+
+def definitions(trees, *heads, no_calls=frozenset()):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
     it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
+    for i, tree in enumerate(trees):
+        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]) and (i,) not in no_calls:
             yield tree
-        yield from definitions(getattr(tree, 'items', ()), *heads)
+        inner = {p[1:] for p in no_calls if p[:1] == (i,)} | {p for places in NO_CALLS for p in places(tree)}
+        yield from definitions(getattr(tree, 'items', ()), *heads, no_calls=inner)
 
 
-def nameless(node, facts):
+def nameless(node, scope, facts):
     """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
-    if len(node.items) > 1 and is_name(node.items[1]):
-        facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
-    apart(node, (), (), None, facts)
+    own = {node.items[1].text} if len(node.items) > 1 and is_name(node.items[1]) else set()
+    facts.notes.setdefault('like-holes', set()).update(own)
+    given = [e for v in node.items if isinstance(v, Seq) for e in (v.items if v.open == '[' else () if node.items[0].text == 'defop' else [v])]
+    apart(node, (), scope, None, facts, own | {text_of(next(atoms(e), e)) for e in given})     # and its parameters, its fields
 
 
 def atoms(node):
@@ -129,11 +131,19 @@ def atoms(node):
         yield node
     for item in getattr(node, 'items', ()):
         yield from atoms(item)
+
+
+def with_hole(node):
+    """Does a hole stand in this part of a declaration? Then nothing in it is wrong yet (kern 2 Nr. 13)."""
+    return any(is_blank(a) for a in atoms(node))
 ```
 
 Spätere Kapitel hängen sich an sechs Stellen ein: wie ein Name gefunden wird (`LOOKUPS`), in welchem Aufruf eines Namens, den nichts bindet und der keine Kernform nennt, der Prüfer nichts liest (`WAITING`, [[70-modules]]), was die oberste Ebene um jeden Baum legt (`AROUND`), was sich den ganzen Gang ansieht, wenn er fertig ist (`AFTER`), welche Klammer ohne Kopf ein Wert ist (`BRACKETS`, [[64-collections]]) und was der Prüfer an jedem Aufruf eines Operators ableitet, den das Programm definiert (`DERIVED`): ob der Operator Zustand hat und ob er an der Stelle des Aufrufs liest, jeweils mit dem Weg dorthin ([[DEFOP-19]], [[DEFOP-17]]). Die Regeln über Startwert und `fn` stehen in früheren Kapiteln als die Operatoren und fragen deshalb hier.
 
 ```python
+import functools
+
+
 LOOKUPS = []              # functions(name, scope, in_prev) -> (binding, how) or None
 WAITING = []              # functions(name, scope) -> True if nothing is read under a call of the name, where nothing binds it and it names no core form (chapter 70)
 AROUND = []               # functions(trees) -> frames the top level puts around every tree (chapter 52)
@@ -142,7 +152,7 @@ DERIVED = []              # functions(facts) -> (call, way to a cell, way to wha
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch',    # kern 1.1
-              'sequence')                                                                             # STEP-01
+              'sequence', 'states')                                                                   # STEP-01, STATES-01
 
 
 TYPINGS = []              # functions(facts) -> the findings of the types of the program (chapter 54)
@@ -171,8 +181,6 @@ def scan(node, scope, owner, facts):
             return unread(node, scope, facts)            # a declaration the model does not know: REC-15 says so, of the name of a defop DEFOP-12
         if text not in CORE_FORMS and head.binding is None and any(waits(head.name, scope) for waits in WAITING):
             return unread(node, scope, facts)            # a rule or a box says why
-        if text in CORE_FORMS and text not in SCANNERS:
-            return unread(node, scope, facts, 'library', f'Form {text} in Zeile {node.line}')
         if text in CORE_FORMS or (text in SCANNERS and head.binding is None):
             facts.note('forms', node)
             SCANNERS[text](node, scope, owner, facts)    # a core form always; any other form only where no binding hides it
@@ -188,7 +196,13 @@ def scan(node, scope, owner, facts):
         if '.' in node.text:                             # one without a point once its type is known (54-types)
             literal_finite(node, facts)
     elif is_blank(node):
-        leave_open(facts, 'holes', f'_ in Zeile {node.line}')
+        facts.note('holes', node)
+        under_a_hole(node, scope, facts)
+    elif is_call(node) and is_blank(node.items[0]):      # an operator that is not chosen yet: its arguments compute (HOLE-03)
+        facts.note('holes', node.items[0])
+        under_a_hole(node, scope, facts)
+        for item in node.items[1:]:
+            scan(item, scope, owner, facts)
     elif begins_with_digit(node) or begins_with_other_digit(node) or begins_with_other_minus(node):
         leaf_no_number(node, facts)
     elif isinstance(node, Seq) and node.open in BRACKETS:
@@ -197,7 +211,7 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
-LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54) and records (chapter 56)
+LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54), its records (chapter 56) and what a program writes into a file (FILE-88)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
 
 
@@ -207,12 +221,15 @@ def leaf_written(node):
     return next((found for found in values if found[1] is not None), None)
 
 
+LEAVES_READ = []          # the kinds of declarations whose chapter reads each such leaf that it knows itself (95-timeline)
+
+
 def leaf_no_number(node, facts):
     """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): a time of day or a day is a value; in a
     declaration, what it reads there only the library knows; anywhere else it is E-BLATT-01."""
     if leaf_written(node) is not None:
         return
-    if is_declaration(facts.top[node.path[0]]):
+    if is_declaration(facts.top[node.path[0]]) and facts.top[node.path[0]].items[0].text not in LEAVES_READ:
         leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
     else:
         facts.note('leaves-no-numbers', node)
@@ -240,6 +257,18 @@ def resolve(atom, scope, owner, in_prev=False):
     return Use(name, atom.line, None, 'ready', in_prev, owner, atom.path)
 
 
+def under_a_hole(hole, scope, facts):
+    """An expression in a hole here may fix the type of every name it can use, but not of one in whose value the hole
+    stands (TYPE-35)."""
+    facts.notes.setdefault('under-unknown', []).extend(b for b in in_sight(scope) if not lies_in(hole.path, b.place + (1, 2 * b.index + 1)))
+
+
+def in_sight(scope):
+    """The bindings an expression in this scope can use, with a prev also one that comes later in the same form."""
+    names = dict.fromkeys(b.name for frame in scope for b in frame.bindings)
+    return [next(filter(None, (lookup(name, scope, False) for lookup in LOOKUPS)))[0] for name in names]
+
+
 def scanned(trees):
     """The names of the program and their uses, before the chapters look at the whole (AFTER)."""
     facts = Facts(top=list(trees), modules=getattr(trees, 'modules', None))
@@ -249,8 +278,8 @@ def scanned(trees):
     for tree in trees:
         scan(tree, around, None, facts)
     found = {id(b) for b in facts.bindings}
-    for b in {id(use.binding): use.binding for use in facts.uses if use.binding is not None}.values():
-        if id(b) not in found and b.index is None:       # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
+    for b in [b for frame in around for b in frame.defined if b.index is None]:
+        if id(b) not in found:                           # of a definition where the checker does not look: its name is taken (FIND-11) and like a hole (FIND-12)
             facts.bindings.append(b)
             facts.notes.setdefault('like-holes', set()).add(b.name)
             facts.notes.setdefault('apart', {})[b.place] = ()
@@ -262,11 +291,17 @@ def gather(trees):
     for after in AFTER:
         after(facts)
     return facts
+
+
+@functools.lru_cache(maxsize=32)
+def facts_of(trees):
+    """What the checker gathers of the program, for the run."""
+    return gather(trees)
 ```
 
 Ein Name kann gelten, ohne dass das Programm ihn bindet: die eingebauten Operatoren und Werte, die kern 1.3 beim Namen nennt, die Fälle `Ok`, `Err`, `Some` und `None` (kern 2 Nr. 4) und die Namen der Bibliothek. Bindet ein `let` denselben Namen, verdeckt die Bindung ihn im ganzen `let` ([[LET-08]]).
 
-Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Kennt das Modell die Form nicht, liest der Prüfer nichts darunter (Kasten `library`). Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
+Am Kopf eines Aufrufs meint der Name einer der siebzehn Kernformen aus kern 1.1 immer die Form, denn kein Programm darf ihn binden ([[LET-10]]). Das Modell kennt sie alle. Jeder andere Kopf ist ein Name wie jeder andere, auch der Kopf einer Umschreibung wie `every` und ein eingebauter Name wie `entered?`, die das Modell als Form liest: Verdeckt ihn eine Bindung in Sicht, ist der Aufruf der Aufruf ihres Werts ([[LET-08]], [[LET-11]]).
 
 Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit noch ein Tag ist, wie `2/60`, meldet der Prüfer mit `E-BLATT-01` ([[READ-20]], [[READ-21]], [[READ-23]]). Steht es in einer Deklaration, liest sie es vielleicht; was sie dort liest, weiß erst die Bibliothek, und das Modell hält an (Kasten `library`).
 
@@ -277,9 +312,6 @@ Ein Blatt, das mit einer Ziffer beginnt und weder eine Zahl noch eine Uhrzeit no
 Dieses Kapitel kennt vier Arten von Werten: `Int`, `Float`, `Bool` und `Unit`. Wie breit `Int` ist, welches Format `Float` hat und welchen Typ ein Zahlliteral hat, sagen die Regeln unten ([[ADR-0017]]). `Unit` ist der Typ dessen, was nur wirkt ([[LET-05]]); er hat einen einzigen Wert, im Modell `UNIT`, den ein Beispiel `()` schreibt ([[62-effects]]).
 
 ```python
-import functools
-
-
 def digits(text):
     """The number a row of digits stands for; int() refuses rows of more than 4300 digits."""
     return functools.reduce(lambda n, d: 10 * n + int(d), text, 0)
@@ -484,7 +516,7 @@ Was `sin`, `exp` und die anderen Funktionen der Bibliothek auf der CPU ergeben, 
 ![[NR-77]]
 
 > [!missing] library
-> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]] und [[78-math]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
+> Der Korpus benutzt 558 verschiedene Köpfe (`abgleich.md` Abschnitt 1). Das Modell kennt die Formen seiner Kapitel, diese acht Operatoren und die Namen, die [[73-library]], [[74-time]], [[78-math]] und [[88-failure]] bringen. Ein Programm, das etwas anderes benutzt, ist nicht bestimmt. Unter einem Kopf, den das Modell nicht kennt, liest der Prüfer nichts, auch keinen Namen ([[ADR-0010]]).
 
 ```fuga clean open=library
 (no-such-op 3)
@@ -619,7 +651,7 @@ Ein Feldpfad findet sein Feld im Typ des Werts ([[REC-04]]); ein `Int` hat keine
 ```
 
 > [!missing] signatures
-> Den Typ dessen, was ein Leser von `main`, von einem Trigger oder von einem Gerät der Art `Pen` liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]), ebenso den eines Controls ohne `:default` ([[NR-134]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, an der eine Liste erwartet wird oder für die das Kapitel keinen Typ nennt, ist das Programm deshalb nicht bestimmt statt falsch.
+> Den Typ dessen, was ein Leser von `main`, von einem Trigger oder von einem Gerät der Art `Pen` liest, und dessen, was das Drehbuch schickt, kennt der Prüfer der Typen noch nicht ([[54-types]], [[61-ports]], [[72-sources]]); dort ist ein Wert für ihn von jedem Typ. Wo ein solcher Wert nicht den Typ hat, den sein Port nennt, wo dieser Typ einen Befund oder den Typ einer Zahl ohne Punkt ändert, wo ein Port einen Funktionstyp nennt, wo ein Leser oder ein `send` nicht so geschrieben ist, wie [[61-ports]] und [[62-effects]] es lesen, oder wo Events an eine Stelle kommen, für die kein Kapitel einen Typ nennt, wie in eine Liste oder ein Paar, ist das Programm deshalb nicht bestimmt statt falsch.
 
 > [!missing] values
 > Ein Feldpfad, vor dessen erstem Punkt kein Name steht ([[LET-07]]), kommt mit dem Kapitel seiner Form, ebenso eine Klammer ohne Namen am Kopf; was in einer solchen Klammer steht, liest der Prüfer bis dahin nicht ([[ADR-0010]]). Ein Vektor ist eine Liste ([[COLL-05]]), geschweifte Klammern sind eine Map ([[DATA-09]]).
@@ -640,25 +672,65 @@ Eine Klammer ohne Namen am Kopf liest er ebenso wenig:
 (1 2)
 ```
 
-Auch `_` am Kopf ist kein Name ([[READ-08]]):
-
-```fuga clean open=values
-(_ 1)
-```
-
 > [!missing] holes
-> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste", und "Ein Loch hat nie einen Wert und folgt damit den Regeln für fehlende Werte" (`kern.md` 2 Nr. 13). Diese Regeln kennt das Modell noch nicht. Wo `_` als Ausdruck steht, ist das Programm nicht bestimmt, auch in einem Zweig, der nie läuft. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
+> "`_` ist ein Loch, wo ein Ausdruck oder das Feld einer Deklaration stehen müsste" (`kern.md` 2 Nr. 13). Wo es als Ausdruck steht, rechnet das Modell ([[HOLE-01]] bis [[HOLE-04]]). Was in einer Deklaration gilt, der etwas fehlt, sagt `ne-abschluss.md` 6.1b G5: Fehlt eine Angabe, die nur den Host betrifft, ist das Gerät „nicht eingerichtet“ und für das Programm eines, das nicht da ist; bestimmt sie den Typ, wartet, was die Deklaration liest. Das rechnet das Modell noch nicht. Es führt das Loch als unfertig ([[HOLE-02]]), meldet dort keinen Fehler und hält an. An der Stelle eines Namens im `let` und im `fn` bindet `_` nichts ([[LET-09]]); im `defop` ebenso ([[DEFOP-36]], [[DEFOP-37]]).
 
-```fuga clean open=holes
-_
+```fuga clean open=holes unfinished=1
+(Control c :default _)
+(control c)
 ```
 
-```fuga clean open=holes
-(+ 1 _)
+Das gilt an jeder Stelle einer Deklaration, auch in einem Eintrag, für einen Typ, in einer Liste und in einer Deklaration in ihr:
+
+```fuga clean open=holes unfinished=1,1
+(OscIn s :port _ :out [(n Float :init 0.25) _])
+(port s n)
 ```
 
-```fuga clean open=holes
-(if false _ 1)
+```fuga clean open=holes unfinished=1,1
+(DmxOut b :universe 0 :in [(front _ :at 1) (nebel Float :at 2 :fallback [:hold _ (value 0.0)])])
+1
+```
+
+```fuga clean open=holes unfinished=1,1,2
+(Venue Foyer (Output wand :display _) (Output decke :display 2 :fallback _))
+(Video film :file _)
+1
+```
+
+Fehlt der Name, führt das Modell das Loch auch; anhalten muss es dort schon, weil es eine Deklaration ohne Namen nicht kennt (Kasten `library`):
+
+```fuga clean open=library unfinished=1
+(Control _ :default 0.5)
+1
+```
+
+```python
+def holes_in_declarations(facts):
+    """Every hole in a declaration the checker reads: those in its expressions the walk found; here come those in its
+    fields, its entries and its lists."""
+    read = {n.path for n in facts.notes.get('forms', [])} | {n.path for n, head in facts.notes.get('calls', [])}
+    for tree in facts.top:
+        if is_declaration(tree) and tree.path not in facts.notes.get('apart', {}):
+            parts = [n for n in tree.items[1:] if is_blank(n) or tree.items[0].text != 'Moved']    # in a Stelle a `_` is a pattern (SWAP-41)
+            for node in set(holes_beside(parts, read)) - set(facts.notes.get('holes', [])):
+                facts.note('holes', node)
+            for node in facts.notes.get('holes', []):
+                if lies_in(node.path, tree.path):
+                    leave_open(facts, 'holes', f'_ in der Deklaration in Zeile {node.line}')
+
+
+def holes_beside(items, read):
+    """The holes among these parts and in the parts of these, where no expression stands that was read; a `_` that binds
+    nothing stands only in a core form."""
+    for item in items:
+        if is_blank(item):
+            yield item
+        elif isinstance(item, Seq) and item.path not in read and not (item.items and text_of(item.items[0]) in CORE_FORMS):
+            yield from holes_beside(item.items, read)
+
+
+AFTER.append(holes_in_declarations)
 ```
 
 > [!missing] non-finite
@@ -691,6 +763,8 @@ class Run:
     slower: dict = field(default_factory=dict)    # path of an every-when that runs in this tick -> tick-dt in its body (44-every-when)
     size: tuple = None                            # the reference size of the island, where the run names one (chapter 67)
     on_gpu: bool = False                          # does a GPU body compute: then a value on the GPU is its texel (chapter 67)
+    calls: tuple = ()                             # the places of the instances around this one, the outermost first; more than PURE-30 allows, only those in a circle
+    lost: list = field(default_factory=list)      # the errors of what stands before the last expression of a body (FAIL-04; chapter 91 asks)
 
 
 def lies_in(place, part):
@@ -709,8 +783,9 @@ MEANINGS = []             # functions(value, node, called, run) -> what the valu
 TYPED = []                # functions(trees) -> {written place: name of its type} (chapter 54)
 NAMES = {}                # name -> function(node, run): the value of a name the language gives and no let binds (60-islands: tick-rate)
 FIELDS = []               # functions(value, name, run) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
-OVER_TEXELS = [lambda args, compute, what: compute(args)]    # what a lifted call computes with (chapter 67)
+OVER_TEXELS = [lambda args, compute, what, call, run: compute(args)]    # what a lifted call computes with (chapter 67)
 ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
+READ = [lambda value, run: value]                            # hands on what is read that is the value of no form and of no name: the time zone (chapter 74), which picture of a file (chapter 87); the report sees it (chapter 71)
 
 
 def types_of(trees):
@@ -725,9 +800,7 @@ AT = 'at'                 # no child has this way: an instance lies at the place
 
 def written(path):
     """The place as it is written: in an instance, what comes after the last AT."""
-    while AT in path:
-        path = path[path.index(AT) + 1:]
-    return path
+    return path[len(path) - path[::-1].index(AT):] if AT in path else path
 ```
 
 ![[TICK-01]]
@@ -746,11 +819,106 @@ def written(path):
 
 ## Auswerten
 
+Hat ein Ausdruck in diesem Tick keinen Wert ([[88-failure]]), rechnet der Tick ihn trotzdem, soweit es geht: Ein Aufruf braucht alle seine Argumente ([[INCR-03]]), also rechnen auch die, die hinter dem fehlenden stehen, und erst dann fehlt der Wert des Aufrufs. Eine Form, von der sonst etwas liefe, was nicht laufen darf, trägt ihr Kapitel in `OWN_NEEDS` ein.
+
 ```python
+@dataclass(frozen=True)
+class NoValue:
+    """What stands where a name, or main, has no value in this tick: the text of the error, and whether a hole lacks (FAIL-17)."""
+    text: str
+    unfinished: bool
+
+    def __str__(self):
+        return '_'
+
+
+HOLE = NoValue('_', True)     # what an expression a hole leaves without a value says (HOLE-01)
+
+
+class Missing(Exception):
+    """An expression has no value in this tick; node is the expression it was last seen in, on its way out. pure is the place
+    of an instance in which nothing holds state or has an effect (chapter 53)."""
+
+    def __init__(self, error, node=None, pure=None):
+        self.error, self.node, self.pure = error, node, pure
+
+
+IN_TEXT = {}              # head -> {the position, or the word before it: what} for the places of a call at which it wants a number, a text or a type written in the text (HOLE-05), or function(call) -> that
+UNWRITTEN = 'unwritten'   # the run's types name each loop over a raster at which a hole stands for its number, by its place (chapter 66)
+OWN_NEEDS = []            # the heads of the forms of which the parts behind one that lacks do not run; any other call needs all its arguments (INCR-03)
+NEEDED = []               # functions: the facts -> (an expression with which nothing stands in where it has no value, what it is) (FAIL-43)
+LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
+
+
+def failed(text):
+    """An expression fails: it has no value, and its error says this."""
+    raise Missing(NoValue(text, False))
+
+
+def tried(compute, *args):
+    """What this computes, or the NoValue where it has no value."""
+    try:
+        return compute(*args)
+    except Missing as missing:
+        return missing.error
+
+
+def all_of(values):
+    """These values, all computed by now; where one is missing, the first of them says why (FAIL-19)."""
+    for v in values:
+        if isinstance(v, NoValue):
+            raise Missing(v)
+    return values
+
+
+def kept_in(cell, value, run):
+    """The new value of a cell; where it is missing, the cell keeps the old one (FAIL-07)."""
+    if not isinstance(value, NoValue):
+        run.fresh[cell] = value
+
+
+def form_here(head, env):
+    """Is the head of a call that of a form, which no binding hides?"""
+    return head in FORMS and (head in CORE_FORMS or head not in env.places)
+
+
+def unwritten(node):
+    """{place: what} for the holes where this call wants something written in the text; the whole call is unfinished then (HOLE-05)."""
+    places = IN_TEXT.get(node.items[0].text, {})
+    places = places(node) if callable(places) else places
+    return {item.path: places[at] for k, (before, item) in enumerate(zip(node.items, node.items[1:]), 1) for at in (k, text_of(before))
+            if is_blank(item) and at in places}
+
+
 def evaluate(node, env, run):
-    """The value of one expression in one tick."""
+    """The value of one expression in one tick; where it has none, Missing."""
+    try:
+        return value_at(node, env, run)
+    except Missing as missing:
+        for told in LACKING:
+            told(run)
+        if not (missing.pure and lies_in(node.path, missing.pure)):    # there what stands behind changes nothing
+            for item in behind(missing.node, node, env):
+                if written(item.path) in run.types:       # an expression, no word and no name of a target
+                    tried(evaluate, item, env, run)
+        missing.node = node
+        raise
+
+
+def behind(part, node, env):
+    """What stands behind the part of a call that has no value; nothing at a form of which it does not run then."""
+    if not isinstance(node, Seq) or is_call(node) and node.items[0].text in OWN_NEEDS and form_here(node.items[0].text, env):
+        return ()
+    k = next((k for k, item in enumerate(node.items) if item is part), len(node.items))
+    return node.items[k + 1:]
+
+
+def value_at(node, env, run):
     if is_number(node):
-        return as_float(node) if '.' not in node.text and run.types.get(written(node.path)) == 'Float' else number_of(node)
+        if '.' in node.text:
+            return number_of(node)
+        whole = run.types.get(written(node.path)) != 'Float' and INT_MIN <= integer(node.text) <= INT_MAX    # beside a hole one that is too big for an Int is a Float (TYPE-39)
+        return number_of(node) if whole else as_float(node)
     if is_bool(node):
         return node.text == 'true'
     if is_string(node):
@@ -759,13 +927,20 @@ def evaluate(node, env, run):
         return Keyword(node.text)
     if leaf_written(node) is not None:
         return leaf_written(node)[1]
+    if is_blank(node) or is_call(node) and is_blank(node.items[0]):    # never a value (HOLE-01, HOLE-03)
+        raise Missing(HOLE, None if is_blank(node) else node.items[0])
     head = node.items[0].text if is_call(node) else ''
+    if head in IN_TEXT and head not in env.places and unwritten(node) or (UNWRITTEN, written(node.path)) in run.types:    # nothing in it runs (HOLE-05)
+        raise Missing(HOLE, node)
     if is_name(node) or begins_with_name(node):
         value = value_of_name(node, env, False, run)
-    elif head in FORMS and (head in CORE_FORMS or head not in env.places):
+    elif form_here(head, env):
         value = FORMS[head](node, env, run)
     elif head.split('.')[0] in env.places:
-        value = value_of_name(node.items[0], env, True, run)([evaluate(a, env, run) for a in node.items[1:]], run, node)
+        called = value_of_name(node.items[0], env, True, run)
+        # Python counts a call of an object among its C calls, which 1000 calls inside each other exceed (PURE-59)
+        value = called.__call__([tried(evaluate, a, env, run) if k in getattr(called, 'unread', ()) else evaluate(a, env, run)
+                                 for k, a in enumerate(node.items[1:])], run, node)
     elif head in OPERATORS:
         value = apply_operator(head, [evaluate(a, env, run) for a in node.items[1:]])
     else:
@@ -783,6 +958,8 @@ def value_of_name(node, env, called, run):
         value = NAMES[name](node, run)
     for meaning in MEANINGS:
         value = meaning(value, node, called, run)
+    if isinstance(value, NoValue):
+        raise Missing(value, node)
     for f in path:
         value = field_of(value, f, run)
     return value
@@ -794,11 +971,12 @@ def field_of(value, name, run):
 
 
 def evaluate_body(body, env, run):
-    """A body is a sequence of expressions; its value is that of the last (LET-05). That those before it are Unit, the checker sees to (LET-12)."""
-    value = None
-    for e in body:
-        value = evaluate(e, env, run)
-    return value
+    """A body is a sequence of expressions; its value is that of the last (LET-05), whatever one before it lacks (FAIL-04).
+    That those before it are Unit, the checker sees to (LET-12)."""
+    for e in body[:-1]:
+        if isinstance(lacks := tried(evaluate, e, env, run), NoValue):
+            run.lost.append(lacks)
+    return evaluate(body[-1], env, run) if body else None
 ```
 
 Der Kopf eines Aufrufs ist ein Name wie jeder andere: Bindet ein `let` oder ein Parameter ihn, wird sein Wert aufgerufen, auch wenn ein Operator oder eine Form des Modells so heißt, die keine Kernform ist ([[LET-10]]). Ebenso der Name, den ein `defop` definiert ([[52-defop]]). Was das Aufrufen heißt, sagt das Kapitel der Form, die den Wert liefert ([[50-fn]], [[52-defop]]); ist der Wert keine Funktion, meldet es der Prüfer vorher mit `E-TYP-09` ([[TYPE-04]]). Der Wert bekommt die Argumente, den Tick und den Aufruf selbst, denn an dessen Ort legt ein Operator seine Instanz.

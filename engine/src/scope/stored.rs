@@ -109,10 +109,10 @@ impl Walk<'_, '_> {
     /// from such a type is no finding.
     fn type_of_stored(&mut self, written: usize, node: usize) -> Declared {
         let tree = self.tree;
-        // The type in the lists around it.
+        // The type in the lists and the `Option` around it.
         let mut inner = written;
         while let Some(&[head, of]) = tree.call_of(inner)
-            && tree.leaf(head) == Some("List")
+            && matches!(tree.leaf(head), Some("List" | "Option"))
         {
             inner = of;
         }
@@ -164,9 +164,9 @@ impl Walk<'_, '_> {
     pub(super) fn stored(&mut self) {
         let tree = self.tree;
         let all = &self.out.outside.stored.all;
-        let named = all.iter().map(|stored| match stored.of.innermost() {
-            &Declared::Named(of) => self.out.definitions(tree, self.modules, &[of]),
-            _ => BTreeSet::new(),
+        let named = all.iter().map(|stored| match &stored.of.named()[..] {
+            [] => BTreeSet::new(),
+            named => self.out.definitions(tree, self.modules, named),
         });
         let named: Vec<BTreeSet<String>> = named.collect();
         for (stored, named) in self.out.outside.stored.all.iter_mut().zip(named) {

@@ -8,7 +8,9 @@
 //! All but `mix` and `lerp` compute over rasters as over their texels (RASTER-30, LIB-59): they see the type
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
-use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Type};
+use super::types::{
+    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::{Head, Noise, Vector};
@@ -340,16 +342,27 @@ impl Checker<'_, '_> {
         self.give_up(&dropped);
     }
 
-    /// Whether a number, a vector or a time is of this type.
+    /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
-        self.types.is_number(of) || self.is_of_the_library(of)
+        match self.types.name(of) {
+            Some(Name::Option) => false,
+            Some(Name::Civil(of)) => of.is_computed_with(),
+            _ => self.types.is_number(of) || self.is_of_the_library(of),
+        }
     }
 
     /// Whether the library gives the type.
     fn is_of_the_library(&self, of: Type) -> bool {
         matches!(
             self.types.name(of),
-            Some(Name::Vector(_) | Name::ShowTime | Name::Duration)
+            Some(
+                Name::Vector(_)
+                    | Name::ShowTime
+                    | Name::Duration
+                    | Name::Civil(_)
+                    | Name::Audio
+                    | Name::Option
+            )
         )
     }
 
@@ -473,12 +486,15 @@ impl Checker<'_, '_> {
     }
 
     /// Two vectors of one type, or a number beside one, whose type is that of its components (LIB-34); and
-    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16).
+    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16, TIME-29); or sounds (FILE-20).
     fn in_the_table(&mut self, call: &Call, op: Option<Op>) -> Type {
         let [a, b] = call.args[..] else {
             unreachable!("a pair")
         };
         let (x, y) = (self.types.now(a.0), self.types.now(b.0));
+        if let Some(of) = op.and_then(|op| self.pair_of_sounds(call.node, op, [a, b])) {
+            return of;
+        }
         if let Some(vector) = self.types.vector(x).or(self.types.vector(y)) {
             if x == y {
                 return x;
@@ -496,6 +512,11 @@ impl Checker<'_, '_> {
             (Some(Op::Subtract), SHOW_TIME, SHOW_TIME) => return DURATION,
             (Some(Op::Add | Op::Subtract), SHOW_TIME | DURATION, DURATION) => return x,
             (Some(Op::Add), DURATION, SHOW_TIME) => return SHOW_TIME,
+            // TIME-29, TIME-31, TIME-32.
+            (Some(Op::Subtract), WALL_TIME, WALL_TIME) => return DURATION,
+            (Some(Op::Subtract), TIME_OF_DAY, TIME_OF_DAY) => return DURATION,
+            (Some(Op::Add | Op::Subtract), WALL_TIME, DURATION) => return WALL_TIME,
+            (Some(Op::Add), DURATION, WALL_TIME) => return WALL_TIME,
             _ => {}
         }
         let mut wrong = false;
@@ -518,7 +539,7 @@ impl Checker<'_, '_> {
         let (of, node) = call.args[0];
         match self.types.name(of) {
             Some(Name::Vector(_) | Name::Duration) => self.types.now(of),
-            Some(Name::ShowTime) => {
+            Some(Name::ShowTime | Name::Civil(_) | Name::Option) => {
                 self.mismatched((of, node));
                 ANY
             }

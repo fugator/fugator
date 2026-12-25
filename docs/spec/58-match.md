@@ -86,28 +86,35 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]). Ein anderer Fall, den das Programm nicht definiert, wie `Ok`, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, hält das Modell an (Kasten `holes`, [[MATCH-06]]). Ein Record im Muster:
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]), `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an, denn welche Fälle die Bibliothek hat, weiß das Modell nicht; heißt ein Record oder ein Enum des Programms so, ist es keiner ([[MATCH-12]]). Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
 
-```fuga clean open=library
+```fuga finding=E-MUSTER-02@3
 (defrecord Dot (x Float))
 (let [d (Dot :x 0.5)]
   (match d ((Dot x) x) (_ 0.0)))
 ```
 
-Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
+Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; es gilt ihm wie ein Loch ([[TYPE-35]]):
 
 ```fuga clean open=library
-(match (Ok 1)
-  ((Ok v) (+ v true))
+(match (no-such-op 1)
+  ((Mitte v) (+ v 0.5))
   (_ 0))
 ```
 
-Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Ok` an:
+```fuga finding=E-TYP-09@2 open=library
+(match (no-such-op 1)
+  ((Mitte v) (+ v true))
+  (_ 0))
+```
 
-```pycon
->>> facts = gather(read('(defenum Form (Punkt))\n(match (Ok 1)\n  ((Ok (Punkt 1)) 1)\n  (_ 0))'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-MUSTER-02'], ['library: Operator Ok in Zeile 2', 'library: der Fall Ok in Zeile 3'])
+Was im Payload eines solchen Falls steht, liest der Prüfer dennoch als Muster: Hier hat `Punkt` keinen Payload (`E-MUSTER-02`, [[MATCH-04]]), und das Modell hält zugleich am Fall `Mitte` an:
+
+```fuga finding=E-MUSTER-02@3 open=library
+(defenum Form (Punkt))
+(match (no-such-op 1)
+  ((Mitte (Punkt x)) 1)
+  (_ 0))
 ```
 
 Im Payload von `Some` hat der Name den Typ, den der Wert hineingab:
@@ -134,14 +141,14 @@ def type_match(node, t):
     the top level GPU-30 names it. The branches get their type together, the one the match has (TYPE-04); a branch that
     is missing is a hole (MATCH-06)."""
     value, branches = match_parts(node)
-    got, result, fit = texel_view(type_of(value, t), t), t.var(node.line), True
+    got, given = texel_view(type_of(value, t), t), []
     for k, (pattern, expression) in enumerate(branches):
         place = branch_place(node, k)
         names = iter(range(len(pattern_names(pattern))))
         pattern_type(pattern, got, place, names, t)
-        fit = t.expect(result, type_of(expression, t), expression, 'die Zweige des match') and fit
+        given.append((type_of(expression, t), expression))
     t.known(got, lambda: covered(node, got, t))
-    return no_function(result, node, t) if fit else ANY   # where the branches do not fit, only that (TYPE-25)
+    return no_function(t.together(given, 'die Zweige des match'), node, t)
 
 
 def pattern_type(pattern, got, place, names, t):
@@ -162,10 +169,12 @@ def pattern_type(pattern, got, place, names, t):
         if enum is None and case in LIBRARY_CASES:
             whole, payload = LIBRARY_CASES[case](pattern, t)  # a case of an enum the library gives (chapter 73)
         elif enum is None:
-            # no case of the program: a case of the library the model does not know (Ok, Err, Z1.4) or none, also a record name
-            leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
+            if is_field_path(pattern.items[0]) or case in {n.text for n, *_ in type_names_of(t.facts)}:
+                t.report('E-MUSTER-02', pattern.line, f'{case} ist kein Fall')    # MATCH-12
+            else:                                         # a case of the library the model does not know (Ok, Err, Z1.4), or none
+                leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
             for p in pattern.items[1:]:
-                pattern_type(p, ANY, place, names, t)
+                pattern_type(p, t.hole(p), place, names, t)
             return
         else:
             whole, payload = Con(enum), t.facts.notes['payloads'][case]
@@ -192,31 +201,38 @@ def cases_of(typ, t):
 def covered(node, got, t):
     """Does a branch fit every value of the type? Where one is missing, the match has a hole (MATCH-06), and the
     model stops there."""
-    whole = seen(got, t)                                  # a value that depends on a hole is not checked further (TYPE-07)
-    if whole != ANY and not exhaustive([[p] for p, e in match_parts(node)[1]], [whole], t):
-        leave_open(t.facts, 'holes', f'dem match in Zeile {node.line} fehlt ein Zweig')
+    whole = seen(got, t)
+    if whole != ANY:
+        lacks_cases(node, uncovered([[p] for p, e in match_parts(node)[1]], [whole], t), t.facts)
 
 
-def exhaustive(rows, types, t, empty=()):
-    """Do the rows of patterns cover every value of the types, column by column? A column of names and _ covers every
-    value of its type; without rows, an enum met again on the way down has a value no row covers."""
+def lacks_cases(node, rows, facts):
+    """The cases a match or an xfade has no branch for, as patterns, are noted; where one of them comes, there is a hole."""
+    if rows:
+        facts.notes.setdefault('missing-cases', {})[node.path] = node, [row[0] for row in rows]
+
+
+def uncovered(rows, types, t, empty=()):
+    """The values of these types that no row of patterns covers, column by column, as patterns; none where the rows cover
+    all. A column of names and _ covers every value of its type; without rows, an enum met again on the way down has a
+    value no row covers."""
     if not types:
-        return bool(rows)
-    first = off_gpu(types[0], t)
+        return [] if rows else [[]]
+    first, out = off_gpu(types[0], t), []
     wild = [row for row in rows if not is_call(row[0])]  # a name or _ first: it covers each part of each case too
     cases = cases_of(first, t)
     if cases is None or (rows and len(wild) == len(rows)):
-        return exhaustive([row[1:] for row in wild], types[1:], t, empty)
+        return [['_'] + row for row in uncovered([row[1:] for row in wild], types[1:], t, empty)]
     if not rows and first.name in empty:
-        return False                                      # an enum that holds itself (TYPE-11)
+        return [['_'] * len(types)]                       # an enum that holds itself (TYPE-11)
     for case, payload in cases.items():
         n = len(payload)
         rows_here = [list(row[0].items[1:]) + row[1:] for row in rows if is_call(row[0]) and row[0].items[0].text == case
                      and len(row[0].items) - 1 == n]
         rows_here += [[row[0]] * n + row[1:] for row in wild]
-        if not exhaustive(rows_here, list(payload) + types[1:], t, empty + (first.name,)):
-            return False
-    return True
+        out += [[f"({' '.join([written_name(case)] + row[:n])})"] + row[n:]
+                for row in uncovered(rows_here, list(payload) + types[1:], t, empty + (first.name,))]
+    return [['_'] * len(types)] if out and not rows else out
 ```
 
 Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede Verbindung von Fällen einen Zweig hat; ein Name und `_` decken jeden Fall. Hier hat jede einen, und der Wert ist 1:
@@ -233,7 +249,7 @@ Steht ein Fall im Payload eines Falls, fragt der Prüfer Teil für Teil, ob jede
 
 Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=3
 (defenum Farbe (Rot) (Gruen))
 (defenum Ding (Ball Farbe Farbe) (Leer))
 (match (Ball (Rot) (Gruen))
@@ -244,7 +260,7 @@ Fehlt `(Ball (Gruen) (Gruen))`, fehlt ein Zweig ([[MATCH-06]]):
 
 Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 
-```fuga clean open=holes
+```fuga clean value=1 unfinished=3
 (defenum Farbe (Rot) (Gruen))
 (defenum Ding (Ball Farbe Farbe) (Leer))
 (match (Ball (Rot) (Rot))
@@ -259,6 +275,8 @@ Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 ![[MATCH-03]]
 
 ![[MATCH-04]]
+
+![[MATCH-12]]
 
 ![[MATCH-05]]
 
@@ -276,20 +294,20 @@ Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 
 ![[MATCH-08]]
 
-Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, hält das Modell dort dennoch an, wie [[56-records]] sagt. Hier fehlt `(A (A x))`:
+Ein Enum, das sich selbst enthält, ist schon ein Fehler ([[TYPE-11]]); fehlt seinem `match` ein Fall, führt `check` es dennoch als unfertig. Hier fehlt `(A (A x))`:
 
-```pycon
->>> facts = gather(read('(defenum T (A T) (B))\n(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))\n(f (B))'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```fuga finding=E-TYP-15@1 unfinished=2
+(defenum T (A T) (B))
+(defop f [(x T)] -> Int (match x ((A (B)) 2) ((B) 0)))
+(f (B))
 ```
 
 Trifft der Prüfer dabei ohne Zweig wieder auf das Enum, fehlt ein Zweig, auch wo jeder Fall es selbst hält:
 
-```pycon
->>> facts = gather(read('(defenum T (A T) (C T))\n(defop f [(x T)] -> Int (match x ((A y) 1)))\n1'))
->>> [code for code, line in typing(facts).found], facts.undetermined
-(['E-TYP-15'], ['holes: dem match in Zeile 2 fehlt ein Zweig'])
+```fuga finding=E-TYP-15@1 unfinished=2
+(defenum T (A T) (C T))
+(defop f [(x T)] -> Int (match x ((A y) 1)))
+1
 ```
 
 Ein Fall, dessen Payload keinen Wert haben kann, braucht keinen Zweig, denn kein Wert trifft ihn ([[MATCH-07]]):
@@ -341,10 +359,12 @@ def eval_match(node, env, run):
     value, branches = match_parts(node)
     v = evaluate(value, env, run)
     fitting = [(k, matched(pattern, v)) for k, (pattern, expression) in enumerate(branches)]
-    k, got = next((k, got) for k, got in fitting if got is not None)       # one fits: the checker saw to it (MATCH-06)
-    pattern, expression = branches[k]
+    k, got = next(((k, got) for k, got in fitting if got is not None), (None, None))
     for note in BRANCHING:
-        note(node, node.items[2:][k], run)              # the branch is the pair of pattern and expression (ENTER-16)
+        note(node, None if k is None else node.items[2:][k], run)     # the branch is the pair of pattern and expression (ENTER-16)
+    if k is None:                                         # the branch that is missing is a hole (MATCH-06)
+        raise Missing(HOLE)
+    pattern, expression = branches[k]
     inner = Env(dict(env.values), dict(env.places))
     place = branch_place(node, k)
     for name, w in zip(pattern_names(pattern), got):

@@ -61,6 +61,12 @@ Ein Mittelwert ist dazu keine `Option`, und das Muster passt nicht zu ihm:
 (is (mean (generate (vox 2 1 1) (fn [p] 0.5)) :else 0.0) None)
 ```
 
+Über einem Loch hat auch `is` keinen Wert ([[HOLE-01]]):
+
+```fuga clean value=_ unfinished=1
+(is _ None)
+```
+
 ## Modell
 
 ```python
@@ -79,7 +85,7 @@ def is_rewritten(node, facts):
 
 def value_alone(node):
     """What stands first in an is that is not written as one, but not a name that may be the case."""
-    return tuple(i for i in node.items[1:2] if not (is_name(i) and i.text[:1].isupper()))
+    return tuple(i for i in node.items[1:2] if not (is_name(i) and capital(i.text)))
 
 
 def case_pattern(node, case, parts):
@@ -105,6 +111,9 @@ def scan_is(node, scope, owner, facts):
 @typer('is')
 def type_is(node, t):
     return type_of(next(w for n, w in t.facts.notes['rewritten-is'] if n is node), t)
+
+
+OWN_NEEDS.append('is')    # the case behind the value is no expression
 
 
 @form('is')

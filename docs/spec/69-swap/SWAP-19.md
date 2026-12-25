@@ -252,6 +252,24 @@ Ebenso, wo die einzige solche Form in B der ganze Wert ihrer Bindung ist: Ihre Z
   x)
 ```
 
+Der Kopf meint hier, was er im Programm meint. Bindet Fassung B den Namen eines Operators der Bibliothek selbst, ist ihr `rising` eine andere Form, auch an derselben Stelle: Das `rising` der Bibliothek merkte sich seinen letzten Eingang, und dafür hat das eigene keinen Platz. Fassung A rechnet weiter, im vierten Tick noch einmal mit `true`:
+
+```fuga clean value=[false|false],[false|false],[false|false],[true|false],[false|false],[false|false]
+(let [t (+ (prev t 0) 1)] [(rising (< 3 t)) false])
+;; === swap 3
+(defop rising [(c Bool)] -> Bool (let [n (+ (prev n 0) 1)] (< n 3)))
+(let [t (+ (prev t 0) 1)] [(rising true) true])
+```
+
+Dasselbe gilt für die Form, die der ganze Wert einer Bindung ist ([[SWAP-18]]):
+
+```fuga clean value=[false|false],[false|false],[false|false],[true|false],[false|false],[false|false]
+(let [t (+ (prev t 0) 1) r (rising (< 3 t))] [r false])
+;; === swap 3
+(defop rising [(c Bool)] -> Bool (let [n (+ (prev n 0) 1)] (< n 3)))
+(let [t (+ (prev t 0) 1) r (rising true)] [r true])
+```
+
 Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber die Gewichte, die es mit `:time` hielt ([[FADE-29]]), haben dort keinen Platz:
 
 ```fuga clean value=2.0,2.0,1.8125,1.625,1.4375,1.25
@@ -266,6 +284,28 @@ Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber 
   (+ 1.0 (xfade l ((Hell) 1.0) ((Dunkel) 0.25))))
 ```
 
+Der Wert einer Bindung kann auch ein bloßes Wort sein, etwa ein Loch, eine Zahl oder ein Name. Es ist keine Form und findet keine; die Zelle ist verloren, und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=[1|1|1],[2|1|1],[3|2|1],[4|3|2] unfinished=6
+(let [t (+ (prev t 0) 1)
+      h (history t :depth 3)]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      h _]
+  h)
+```
+
+```fuga clean value=false,true,3,4
+(let [t (+ (prev t 0) 1)
+      h (changed? t)]
+  h)
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)
+      h t]
+  h)
+```
+
 ## Modell
 
 ```python
@@ -274,11 +314,13 @@ PARTING = ('if', 'match', 'xfade')    # the forms with branches
 
 
 def form_kind(s, side):
-    """The kind of a form: its head, that of an if also for the when that stands for it; None for a prev that reads the
-    cell of a name, as it holds nothing of its own."""
-    head = head_of(s.node) or s.node.open
-    if s.node.path in named_prevs(side.facts):
+    """The kind of a form: its head, that of an if also for the when that stands for it, and another where the program binds
+    the name at the head; None for a word, and for a prev that reads the cell of a name, as it holds nothing of its own."""
+    if not isinstance(s.node, Seq) or s.node.path in named_prevs(side.facts):
         return None
+    head = head_of(s.node) or s.node.open
+    if head_of(s.node) and bound_here(s.node.items[0], side.facts):
+        return 'call', head
     return 'if' if head == 'when' else head
 
 
@@ -287,20 +329,22 @@ def let_kind(name, node, side):
     return 'let', name, computed_anew((node.path, name), side)
 
 
-def kinds(s, side):
-    """The kinds a spot counts as: a branch; a let, once for each name it binds; another form as its own kind, unless
-    SWAP-18 names its cell, but the branches of an if, a match and an xfade follow it all the same."""
+def kinds(s, side, moved=()):
+    """The kinds a spot counts as: a branch; a let, once for each name it binds and no hint names; another form as its own
+    kind, unless SWAP-18 names its cell, but the branches of an if, a match and an xfade follow it all the same."""
     out = [BRANCH] if s.role == 'branch' else []
     if head_of(s.node) == 'let':
-        return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0] if not is_blank(n)]
-    kind = form_kind(s, side) if isinstance(s.node, Seq) else None
+        return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0]
+                      if not is_blank(n) and (s.node.path, n.text) not in moved]
+    kind = form_kind(s, side) if (s.node.path, None) not in moved else None
     return out + [kind] if kind and (s.role != 'value' or kind in PARTING) else out
 
 
 def twins(p):
     """The forms of a pair of bodies that the Stelle does not tell apart, by their spot, and for each form of A the form
     of B that takes over its state. A form is its kind, the branches to it and its binding, as B has it, and its spot."""
-    old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side)] for body in (p.old, p.new))
+    old, new = ([((kind, s.labels, p.bound(s, body)), s) for s in body.spots for kind in kinds(s, body.side, body.moved)]
+                for body in (p.old, p.new))
     alike = {x[0] for forms in (old, new) for x in forms if sum(x[0] == y[0] for y in forms) > 1}
     many = {x[1]: x for x in old + new if x[0] in alike and head_of(x[1].node) in HOLDING}
     return many, mated(p, old, new, lambda x, pairs: home(x[1].around, many, pairs))
@@ -308,6 +352,6 @@ def twins(p):
 
 def twin(kind, s, p):
     """The spot of B that takes over the state of this form or branch of A; None where none is left for it."""
-    x = twins(p)[1].get(((kind, s.labels, p.bound(s, p.old)), s))
+    x = p.once(twins, lambda: twins(p))[1].get(((kind, s.labels, p.bound(s, p.old)), s))
     return x and x[1]
 ```

@@ -74,6 +74,11 @@ const OF_FLOATS: &[&str] = &[
     "(= (Go 1.0) (if (< t 3) (Rest) (Go (summed 0.5))))",
     "(match (if (< t 3) (Bare) (With (if (< (ticks 99) 2) (Calm) (Up (summed x)))))
        ((With (Up y)) y) ((With m) 1.0) ((Bare) 0.0))",
+    // An `Option` in a cell, and the second argument of `or-else`, which counts in every tick.
+    "(let [o (if (< x h) (if (= (mod t 3) i) (None) (Some x)) (prev o (Some 0.5)))] (or-else o (float (ticks 9))))",
+    "(let [o (if (< (mod t 4) i) (None) (Some (if (< x h) (Go x) (Rest))))]
+       (match (prev o (Some (Go 0.5)))
+         ((Some (Go y)) (if (= o (Some (Go y))) y (- y))) ((Some (Rest)) 3.0) ((None) h)))",
     "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
     "(sum (if (< (mod t 3) i) (range 2) (range (ticks 9) :max 4)))",
     "(xfade (if (< x h) (Calm) (Up x))
@@ -83,6 +88,9 @@ const OF_FLOATS: &[&str] = &[
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
     "(rising (< x h))",
+    "(became? (if (< x h) (Calm) (Up x)) Up)",
+    "(if (became? (if (= (mod t 3) i) (Turn i (Dot :x x :n t :up true)) (Up x)) Turn) (ticks 9) i)",
+    "(reset-when (= (mod t 4) 3) (became? (if (< x h) (With (Calm)) (Bare)) With))",
     "(if (< (mod t 4) 3) (if (falling (< h (+ x 1.0))) (ticks 9) 0) 7)",
     "(changed? (Dot :x (if (< x h) x h) :n i :up (= (mod t 3) i)))",
     "(if (changed? (if (< x h) (Up x) (Turn i (Dot :x x :n t :up true)))) t i)",
@@ -90,6 +98,10 @@ const OF_FLOATS: &[&str] = &[
     "(smooth (* x h) 0.05)",
     "(let [d (smooth (vec2 (* -0.0 x) (if (< t 3) x h)) (seconds (+ tick-dt tick-dt)))] (+ d.x d.y))",
     "(if (< x h) (smooth x (- h 0.5)) 0.5)",
+    "(smooth (* x (float t)) (- h 0.5))",
+    "(every-when (= (mod t 3) i) (smooth (* x (float t)) 0.05))",
+    "(every-when (< x (float (mod t 3))) (every-when (= (mod (+ t i) 2) 0) (smooth (+ x (float t)) h)))",
+    "(let [d (smooth (vec2 (* -0.0 x) (float t)) (if (< x h) (* 0.1 h) 0.0))] (+ d.x d.y))",
     // What an operator over a whole vector gives still says that the state behind the vector was computed.
     "(let [d (- (smooth (vec2 x (float t)) 0.1))] (+ d.x d.y))",
     "(let [d (* (let [q (+ (prev q (vec2 0.0)) (vec2 x 1.0))] q) 0.5)] (+ d.x d.y))",
@@ -321,12 +333,14 @@ const HEARD: &[&str] = &[
     "(prev (int-of (port i late)) i)",
     "(fold x (range 3) (fn [a k] (float-of (+ a (* (control c) (float k))))))",
     "(int-of (port i late :init (if (< 1 2) (port i late) 5)))",
-    // The ticks of an `every-when` in another one, where a `reset-when` takes away what has passed and
-    // the weights with it.
+    // The ticks of an `every-when`, where a `reset-when` takes away what has passed, and with it the weights and what
+    // a `smooth` holds.
     "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (every-when (= (mod t 3) 0)
        (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
     "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (every-when (= (mod t 3) 0)
        (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
+    "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (smooth (+ x (float t)) 0.05)))",
+    "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (smooth (+ x (float t)) (* 0.05 (float i)))))",
 ];
 
 /// Every program whose elements read that. Each has a script.

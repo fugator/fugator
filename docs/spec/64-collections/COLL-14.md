@@ -20,7 +20,7 @@ Der sechste Satz von Z9 ([[ADR-0052]]). `:capacity` ist die Zahl der Plätze:
 (pool Int :capacity 3 :domain :cpu :init (fn [i] (* i 10)))
 ```
 
-Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring`, mit `:domain` anders als `:cpu` und `:gpu` und mit einem `:init`, das einen Wert eines anderen Typs gibt, sagen die Signaturen, was gilt, und das Modell hält an:
+Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:overflow` anders als `:ring`, mit `:domain` anders als `:cpu` und `:gpu` ([[DATA-47]]) und mit einem `:init`, das einen Wert eines anderen Typs gibt, ist ein `pool` falsch aufgerufen:
 
 ```fuga finding=E-AUFRUF-01@1
 (count (pool Int :domain :cpu))
@@ -30,15 +30,15 @@ Ohne `:capacity`, mit `:capacity` aus einer Zahl, die keine ganze ist, mit `:ove
 (count (pool Int :capacity 2.5 :domain :cpu))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain :cpu :overflow :drop))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain :disk))
 ```
 
-```fuga clean open=library
+```fuga finding=E-TYP-09@1
 (count (pool Int :capacity 2 :domain 4))
 ```
 
@@ -56,11 +56,11 @@ Mit `:init` sind die Plätze in ihrer Ordnung belegt; das ist die Ordnung des Be
 @form('pool')
 def eval_pool(node, env, run):
     options = call_parts(node)[1]
-    size = bound(evaluate(options[':capacity'], env, run))
+    given = {word: evaluate(e, env, run) for word, e in options.items()}      # in the order of the text (FAIL-19)
+    size = bound(given[':capacity'])
     ring = ':overflow' in options
     if ':init' not in options:
         return Pool((EMPTY,) * size, (), (), ring)
-    init = evaluate(options[':init'], env, run)
-    values = tuple(call(init, [i], run, node) for i in range(size))
+    values = tuple(call(given[':init'], [i], run, node) for i in range(size))
     return Pool(values, tuple(range(size)), tuple(range(size)), ring)
 ```

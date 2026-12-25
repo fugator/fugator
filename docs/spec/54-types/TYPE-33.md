@@ -46,12 +46,50 @@ Ebenso ein Fall, den zwei Enums haben ([[MOD-17]]), und eine Methode, die wie ei
 (halb true)
 ```
 
+Auch eine Methode, die zweimal in ihrem Interface steht. Welche der beiden eine Instanz schreibt, zeigt erst die Reparatur; ihren Körper prüft der Prüfer weiter:
+
+```fuga finding=E-NAME-02@1
+(definterface Halb [t] (halb [(a t)] -> Int) (halb [(a t) (b t)] -> t))
+(instance Halb Float (halb [a] a))
+(not (halb 1.0))
+```
+
+```fuga finding=E-NAME-02@1,E-TYP-09@2
+(definterface Halb [t] (halb [(a t)] -> Int) (halb [(a t) (b t)] -> t))
+(instance Halb Float (halb [a] (+ 1 true)))
+1
+```
+
+Heißt eine Methode wie ihr eigenes Interface, beginnt einer der beiden Namen mit dem falschen Buchstaben, und das ist der Fehler. Zwei Definitionen desselben Namens sind sie nicht; der Prüfer prüft die Instanz und den Aufruf weiter:
+
+```fuga finding=E-NAME-04@1,E-TYP-09@2,E-TYP-09@3
+(definterface hell [t] (hell [(a t)] -> Float))
+(instance hell Float (hell [a] true))
+(not (hell 1.0))
+```
+
 Auch ein Fall ohne seine Klammern ist ein Gebrauch. Sein `E-AUFRUF-02` ([[ENUM-05]]) ist ein Befund der Typen ([[TYPE-21]]) und kommt, sobald nur noch ein `A` dasteht:
 
 ```fuga finding=E-NAME-02@2
 (defenum E (A))
 (defenum F (A) (B))
 (let [x A] 1)
+```
+
+Ein `:where` mit einem Interface, das zwei Definitionen haben, verlangt am Aufruf nichts, und im Körper fehlt es nicht; fehlt das `:where` selbst, braucht es jede Reparatur ([[IFACE-03]]):
+
+```fuga finding=E-NAME-02@2
+(definterface N [t] (m [(x t)] -> Int))
+(definterface N [t] (k [(x t)] -> Int))
+(defop f [(x t)] -> Int :where [(N t)] (m x))
+(f true)
+```
+
+```fuga finding=E-NAME-02@2,E-TYP-13@3
+(definterface N [t] (m [(x t)] -> Int))
+(definterface N [t] (k [(x t)] -> Int))
+(defop f [(x t)] -> Int (m x))
+1
 ```
 
 Eine Bindung verdeckt beide Definitionen ([[LET-08]]), und ihr Typ steht fest:
@@ -70,4 +108,12 @@ Stehen beide Fälle in einem Enum, ist es eine Definition, und der Typ von `(A)`
 (defop f [(x Bool)] -> Bool
   (+ 1 true))
 1
+```
+
+Auch wenn eine der beiden eine Angabe hat, die das Modell nicht kennt (Kasten `options` in [[52-defop]]):
+
+```fuga finding=E-NAME-02@2 open=options
+(defop d [(x Int)] -> Int :gpu (* x 2))
+(defop d [(x Int)] -> Int (* x 2))
+(+ (d 3) true)
 ```

@@ -22,6 +22,9 @@ fn ticks(text: &str) -> Vec<Tick> {
 /// island and of an operator of another module. In one of them a source comes in, too.
 const WITH_STATE: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1) n (+ (prev n 0 :reset (= (mod t 4) 0)) t)] n)",
+    "(let [t (+ (prev t 0) 1) a (hold-when (= (mod t 3) 1) t :init 0)]\n\
+     \x20 (+ a (* 100 (hold-when (= (mod t 5) 2) (hold-when (= (mod t 2) 0) t :init 7) :init 9))))",
     "(let [a (+ (prev a 0) 1) b (+ (prev b 5) a)] (* a b))",
     "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
      (let [a (zaehler 1) b (zaehler 10)] (+ a b))",
@@ -72,19 +75,22 @@ fn a_swap_to_the_same_program_changes_nothing() {
     }
 }
 
-/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell and is not confirmed changes nothing; one
-/// that is confirmed goes on with the new version, here one without state.
+/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell, also with an island, and is not confirmed changes
+/// nothing; one that is confirmed goes on with the new version, here one without state.
 #[test]
 fn a_loss_needs_a_word_that_confirms_it() {
-    let text = "(let [n (+ (prev n 0) 1)] n)";
+    let island =
+        "(defisland a :tick 60 :out [(n Int :init 0)] (let [c (+ (prev c 0) 1)] (send c -> n)))";
     let other = "(let [m 7] (* m 6))";
-    let (plain, after) = (ticks(text), ticks(other));
-    for k in [1, 4, 8] {
-        let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
-        assert_eq!(refused, plain, "{k}");
-        let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
-        assert_eq!(confirmed[..k], plain[..k], "{k}");
-        assert_eq!(confirmed[k..], after[k..], "{k}");
+    for text in ["(let [n (+ (prev n 0) 1)] n)", &format!("{island}\n5")] {
+        let (plain, after) = (ticks(text), ticks(other));
+        for k in [1, 4, 8] {
+            let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
+            assert_eq!(refused, plain, "{k}");
+            let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
+            assert_eq!(confirmed[..k], plain[..k], "{k}");
+            assert_eq!(confirmed[k..], after[k..], "{k}");
+        }
     }
 }
 

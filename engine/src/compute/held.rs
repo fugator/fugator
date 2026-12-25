@@ -5,8 +5,9 @@
 
 use std::rc::Rc;
 
-use super::kernel::{Builder, Callee, NO_KERNEL, STEPS};
+use super::kernel::{Builder, Callee, NO_KERNEL};
 use super::loops::List;
+use super::outside::Type;
 use super::{DEEPEST_VALUE, LARGE_VALUES, MOST_IN_A_VALUE, Walk};
 use crate::column::{Data, Names};
 use crate::kernel::{Field, Scalar, Step};
@@ -515,7 +516,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
         }
         match options.len() > MOST_OPTIONS {
-            true => Err(STEPS),
+            true => Err(self.too_large()),
             false => Ok(options),
         }
     }
@@ -589,7 +590,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     }
                 }
                 if all.len() > MOST_OPTIONS {
-                    return Err(STEPS);
+                    return Err(self.too_large());
                 }
                 let changed = all.len() > of.len();
                 (What::OneOf(*number, all.into(), left - 1), changed)
@@ -717,6 +718,12 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 What::Record(of) => {
                     let number = of.names.parts.iter().position(|part| part == name);
                     of.fields[number.expect("the checker passes only fields of the record")].clone()
+                }
+                What::Same(of) if matches!(**of, Data::Civil(..)) => {
+                    let part = of.pick(&[0]);
+                    let names = std::iter::once(name);
+                    let part = self.walk.parts_of_a_time(part, names, &[true])?;
+                    self.held_outside(&part, 0, Type::Unknown)?
                 }
                 What::Unknown => return Ok(held),
                 _ => return Err(NO_KERNEL),
@@ -880,7 +887,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 let agree = self.computed_before(&of, &mut |_, of| {
                     Ok(Data::Bool(match how {
                         Agree::Equal => of[0].equal(of[1], 1),
-                        Agree::Bits => of[0].same(of[1], &[[0, 0]], true),
+                        Agree::Bits => of[0].same(of[1], &[[0, 0]], true, &mut { usize::MAX }),
                     }))
                 })?;
                 self.number(&agree)
@@ -1032,6 +1039,11 @@ pub(super) fn number_of(of: usize) -> Scalar {
 fn is_told(of: &Data) -> bool {
     matches!(
         of,
-        Data::ShowTime(_) | Data::Duration(_) | Data::String(_) | Data::Id(_) | Data::Size(_)
+        Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Civil(..)
+            | Data::String(_)
+            | Data::Id(_)
+            | Data::Size(_)
     )
 }

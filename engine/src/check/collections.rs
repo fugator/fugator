@@ -5,6 +5,7 @@ use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
+use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Holder, Parts};
 
 impl Checker<'_, '_> {
@@ -28,6 +29,31 @@ impl Checker<'_, '_> {
         self.types.list(element)
     }
 
+    /// `{k v …}` (DATA-09): its keys have one type, which is that of a key (DATA-08), and its values have one, which
+    /// is no function (FN-27).
+    pub(super) fn map_of(&mut self, id: usize, items: &[usize]) -> Type {
+        let line = self.line(id);
+        let [keys, values] = [0, 1].map(|side| {
+            let one = match items {
+                [] => self.types.left(line, Left::Empty),
+                _ => self.types.var(line),
+            };
+            for &item in items.iter().skip(side).step_by(2) {
+                let got = self.typ(item);
+                if self.expect(one, got, item, MISFIT) && side == 1 {
+                    self.soon(Later::Held {
+                        got,
+                        node: item,
+                        element: Some(one),
+                    });
+                }
+            }
+            one
+        });
+        self.soon(Later::Key { of: keys, node: id });
+        self.types.made(Name::Map, &[keys, values])
+    }
+
     /// What is an element, or held in a cell, is no function and holds none (FN-27): `E-FUNKTION-02`. The
     /// collection around an element with this finding has elements of any type, so that nothing outside of
     /// it finds the function again.
@@ -46,12 +72,17 @@ impl Checker<'_, '_> {
     /// The element type of a collection, once its type is known.
     pub(super) fn element_type(&mut self, collection: Type, node: usize, line: u32) -> Type {
         let out = self.types.left(line, Left::Waits);
+        self.element_into(collection, node, out);
+        out
+    }
+
+    /// The elements of a collection are of this type.
+    pub(super) fn element_into(&mut self, collection: Type, node: usize, out: Type) {
         self.soon(Later::Element {
             collection,
             node,
             out,
         });
-        out
     }
 
     /// The elements of a list, a pool or events; an element where a collection is expected is `E-TYP-07`
@@ -416,7 +447,7 @@ impl Checker<'_, '_> {
     }
 
     /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
-    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73).
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too.
     pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: bool) {
         let by = match on_the_gpu {
             true => Holder::PoolOnTheGpu,
@@ -424,9 +455,35 @@ impl Checker<'_, '_> {
         };
         // A `T` that is an `Id` itself has no other finding (GPU-84).
         let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
-        if is_an_id || !self.is_held(by, of) {
+        let mut held = of;
+        if by == Holder::Pool && self.types.name(of) == Some(Name::Option) {
+            held = self.types.args(of)[0];
+            if self.types.is_open(held) || self.types.name(held) == Some(Name::Option) {
+                self.fixed_size_of_the_held(held);
+                return;
+            }
+        }
+        if is_an_id || !self.is_held(by, held) {
+            let is_inside = held != of;
+            let written = self.types.written(held).filter(|_| !is_an_id);
+            let for_the_model = |of| (self.scoped).is_held_for_the_model(by, &of, is_inside);
+            if written.is_some_and(for_the_model) {
+                self.unstated.get_or_insert(FAULT);
+                return;
+            }
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
+        }
+    }
+
+    /// The same of what an `Option` in a pool on the CPU holds, where it lies in another one or was not known: there
+    /// the model does not look.
+    pub(super) fn fixed_size_of_the_held(&mut self, of: Type) {
+        let of = self.types.behind_options(of);
+        if self.types.is_open(of) {
+            self.soon(Later::FixedSizeOfTheHeld { of });
+        } else if !self.is_held(Holder::Pool, of) {
+            self.unstated.get_or_insert(FAULT);
         }
     }
 

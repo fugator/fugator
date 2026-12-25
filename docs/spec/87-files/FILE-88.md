@@ -23,7 +23,12 @@ Satz N88 zu W7 ([[ADR-0133]]). Was gesendet wird, ist ein Wert der Bibliothek, e
   (send (WriteImage (format "bild-{}.png" n) bild) -> fotos))
 ```
 
-Wie jeder Wert steht er in einem Ausdruck; auf oberster Ebene wäre die Klammer eine Deklaration ([[TICK-05]]).
+Wie jeder Wert steht er in einem Ausdruck; auf oberster Ebene wäre die Klammer eine Deklaration ([[TICK-05]]), und dort hält das Modell an ([[REC-15]]):
+
+```fuga clean open=library
+(WriteText "a.txt" "x")
+1
+```
 
 ```pycon
 >>> written({}, 'fotos/', WriteText('a.txt', 'x'))
@@ -130,6 +135,7 @@ def eval_to_write(node, env, run):
 
 WRITES = ('WriteText', 'WriteImage')
 MESSAGES['Folder'] = WRITES
+LIBRARY_VALUES.append(WRITES)
 for kind in WRITES:
     LIBRARY_TYPES[kind] = Con(kind)
     TYPERS[kind], FORMS[kind] = type_to_write, eval_to_write
@@ -141,6 +147,6 @@ def written(files, folder, message, fault=None):
     """The files after a message to a Folder, and its event in results; a fault is why the host could not write."""
     fault = not_written(message) or fault
     if fault:
-        return files, Case('Err', (fault,))
+        return files, Case('Err', (error(fault),))
     return {**files, plain_path(f'{folder}/{message.name}'): message.content}, Case('Ok', (message.name,))
 ```

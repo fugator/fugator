@@ -10,7 +10,7 @@
 //! The findings of such a program hold: an error in it is still an error.
 
 use super::device::is_an_output;
-use super::{Context, Given, Role, Step, Walk, declared_name};
+use super::{Context, Given, Role, Step, Walk, declared_name, unknown};
 use crate::collection::Operation;
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, TARGETS, head_of};
 use crate::part::FAULT;
@@ -61,7 +61,7 @@ impl Walk<'_, '_> {
                     otherwise: head,
                 };
                 self.steps.push(Step::Leave(node));
-                self.branch(effect, context);
+                self.branch(node, effect, context);
                 self.steps.push(Step::Enter(condition, context));
             }
             ("nothing" | "when", _) => {
@@ -119,8 +119,11 @@ impl Walk<'_, '_> {
             return self.out.order.push(node);
         };
         self.out.effects.acts.push(place);
-        let goal = match self.out.outside.sink(target) {
+        let outside = &self.out.outside;
+        let sink = outside.sink(target);
+        let goal = match sink.filter(|&sink| outside.sinks[sink].shows.is_an_output()) {
             Some(sink) => Goal::Shown(sink),
+            // What takes messages is no output (PORT-49).
             None => {
                 self.is_no_output(node, (at, target));
                 Goal::None
@@ -203,13 +206,15 @@ impl Walk<'_, '_> {
         let is_in_an_operator = island.is_none() && head_of(self.tree, top) == Some("defop");
         let is_brought = self.may_be_brought(target);
         let outside = &self.out.outside;
-        let is_an_output = outside.sink(name).is_some();
+        let sink = outside.sink(name);
+        let is_an_output = sink.is_some_and(|sink| outside.sinks[sink].shows.is_an_output());
+        let takes_messages = sink.is_some() && !is_an_output;
         let device = name.split_once('.').map(|(device, _)| device);
         let is_declared = outside.declared.contains_key(name);
         // Each rule for itself, so that one target can give two findings. A module may bring what the program lacks
         // (MOD-52).
         let is_wrong = [
-            // What shows a picture or light takes no message (PORT-48).
+            // What shows a picture or light, or plays a sound, takes no message (PORT-48).
             is_an_output,
             // An entry that no device has (PORT-47).
             !is_an_output && !is_brought && device.is_some_and(|device| self.has_no_entry(device)),
@@ -222,10 +227,13 @@ impl Walk<'_, '_> {
                     None => outside.written.contains(name),
                 },
             // A declaration that takes none (PORT-15, PORT-33, EFFECT-20).
-            is_declared && !is_an_output && self.is_no_target(node, name),
+            is_declared && sink.is_none() && self.is_no_target(node, name),
         ];
         for _ in is_wrong.into_iter().filter(|&is_wrong| is_wrong) {
             self.found("E-PORT-04", self.line(node));
+        }
+        if let Some(sink) = sink.filter(|_| takes_messages) {
+            return Goal::Told(sink);
         }
         match self.out.outside.of_main(name) {
             Some(output) if island.is_none() && !is_in_an_operator => Goal::Main(output),
@@ -233,21 +241,19 @@ impl Walk<'_, '_> {
         }
     }
 
-    /// Whether each declaration of this name is a Control or a Trigger, which take no message (PORT-33). What the
-    /// engine does not know of one, nobody knows.
+    /// Whether the declaration of this name is a Control, a Trigger or a `Stored`, which take no message (PORT-33),
+    /// whatever stands in it. Of two of one name (MOD-15) the first counts.
     fn takes_no_message(&self, name: &str) -> bool {
-        let controls = &self.out.outside.sources.controls;
-        let is_one = |top: usize, head: &str| match head {
-            "Control" => controls.iter().any(|of| of.node == top && of.known),
-            "Trigger" => self.tree.children(top).len() == 2,
-            _ => false,
-        };
-        let of_the_name = self.tree.tops().iter().filter_map(|&top| {
-            let (head, of) = declared_name(self.tree, top)?;
-            (of == name).then(|| is_one(top, head))
+        let mut tops = self.tree.tops().iter().copied();
+        let first = tops.find(|&top| {
+            let of = declared_name(self.tree, top).map(|(_, of)| of);
+            of == Some(name) && unknown::declares(self.tree, top)
         });
-        let mut of_the_name = of_the_name.peekable();
-        of_the_name.peek().is_some() && of_the_name.all(|is_one| is_one)
+        first.is_some_and(|top| {
+            let behind = self.tree.children(top).get(2..);
+            matches!(self.tree.head(top), Some("Control" | "Trigger" | "Stored"))
+                && behind.is_some_and(|behind| self.tree.pairs(behind).is_some())
+        })
     }
 
     /// What only the whole program shows: an effect or a `when` where no effect may stand (EFFECT-21),

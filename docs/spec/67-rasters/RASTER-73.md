@@ -114,6 +114,13 @@ Liegt in der Zelle eine Liste ohne Raster, ist es derselbe Fehler; ein Raster in
   s)
 ```
 
+Ebenso ein Raster in einer Liste in einer Liste:
+
+```fuga clean value=0 size=2x1
+(let [s (prev s (list (List (Texture Float))) :resize :nearest)]
+  (count s))
+```
+
 Ein Record, der sich selbst enthält, ist `E-TYP-15` ([[TYPE-11]]); ein Raster hat er deshalb nicht:
 
 ```fuga finding=E-TYP-15@1,E-GROESSE-03@2 size=2x1
@@ -129,11 +136,11 @@ RESIZES = (':nearest', ':reset')
 
 def values_shown(node, facts, visited=()):
     """What the text shows as the value here: the literal written, through a name a let binds, in each branch of an if
-    or a match and as the value of a let; None for a part whose value only the run gives."""
+    or a match and as the value of a let; a hole as itself, and None for a part whose value only the run gives."""
     if node.path in visited:
         return []
     visited += (node.path,)
-    if no_size(node):
+    if no_size(node) or is_blank(node):
         return [node]
     if is_name(node):
         e = bound_expression(node, facts)
@@ -151,17 +158,13 @@ def values_shown(node, facts, visited=()):
 
 
 def not_resizes(shown):
-    """Of the values behind :resize that the text shows, those that are neither :nearest nor :reset."""
-    return [v for v in shown if v is not None and not (is_keyword(v) and v.text in RESIZES)]
+    """Of the values behind :resize that the text shows, those that are neither :nearest nor :reset, nor a hole."""
+    return [v for v in shown if not (v is None or is_blank(v) or is_keyword(v) and v.text in RESIZES)]
 
 
-def holds_raster(typ, t, met=()):
+def holds_raster(typ, t):
     """Does a raster lie in a value of this type: the value itself, an element or a part of it?"""
-    typ = resolved(typ)
-    if not isinstance(typ, Con) or typ.name in met:
-        return False
-    parts = [*typ.args, *(part for of in PARTS for part in of(typ, t) or ())]
-    return bool(shape(typ)) or any(holds_raster(part, t, (*met, typ.name)) for part in parts)
+    return any(shape(inner) for inner in types_held(typ, t))
 
 
 @rule('RASTER-73')

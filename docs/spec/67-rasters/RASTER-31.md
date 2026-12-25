@@ -58,6 +58,14 @@ Ebenso bei einem Parameter oder einem Ergebnis, das kein Texel-Typ ist ([[RASTER
 (f (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
+Auch ein Schlüsselwort ist keiner; der Fehler steht am Raster, nicht an der Zahl daneben:
+
+```fuga finding=E-TYP-09@2 size=2x1
+(lerp :a
+  (generate (rel 1.0) (fn [p] 1.0))
+  0.5)
+```
+
 Ein Record aus Texel-Typen ist einer, ebenso ein Enum ohne Payload:
 
 ```fuga clean value=2x1[1.0;1.0] size=2x1
@@ -127,7 +135,12 @@ class Lifted(Operator):
     """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        there = in_gpu_body(run) if any(isinstance(a, Raster) for a in args) else run            # lifted, its body is a GPU body (GPU-05)
+        there = run
+        all_of([a for e, a in zip(call.items[1:] if is_call(call) else (), args)      # also one of a parameter _: its size is that of the call (RASTER-30)
+                if run.types.get(written(e.path), '').startswith(('(Texture ', '(Volume '))])
+        if any(isinstance(a, Raster) for a in args):     # lifted, its body is a GPU body (GPU-05)
+            whole_kernel(call, run)
+            there = in_gpu_body(run)
         return over_texels(args, lambda values: Operator.__call__(self, values, there, call), f'der Aufruf in Zeile {call.line}')
 
 

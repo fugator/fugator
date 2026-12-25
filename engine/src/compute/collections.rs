@@ -10,7 +10,10 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lists::Asking;
 use super::long::Long;
+use super::mixing::Mixing;
+use super::sequence::Running;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -65,11 +68,17 @@ pub(super) enum Loop {
         calls: usize,
     },
     Steps(Steps),
+    /// A function of the library that asks another about each element of its lists.
+    Asking(Asking),
     /// A loop that makes no steps here, as a kernel makes them, and one whose value is there.
     Long(Long),
     Given(Column),
     /// A `for-each`.
     Each(Each),
+    /// A `sequence`.
+    Sequence(Running),
+    /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
+    Mixing(Box<Mixing>),
 }
 
 /// A `fold` or a form of `iterate`.
@@ -163,14 +172,14 @@ impl Walk<'_, '_, '_> {
         }
     }
 
-    fn ints(&self, at: Key) -> &[i32] {
+    pub(super) fn ints(&self, at: Key) -> &[i32] {
         match &self.computed(at).data {
             Data::Int(values) => values,
             _ => unreachable!("the checker gives an Int"),
         }
     }
 
-    fn functions(&self, at: Key) -> Vec<Function> {
+    pub(super) fn functions(&self, at: Key) -> Vec<Function> {
         match &self.computed(at).data {
             Data::Function(values) => values.clone(),
             _ => unreachable!("the checker gives a function"),
@@ -183,6 +192,20 @@ impl Walk<'_, '_, '_> {
             true => Err(ELEMENTS),
             false => Ok(()),
         }
+    }
+
+    /// Compares values ([`Data::same`]) with as many steps as this tick may still make.
+    pub(super) fn compare<T>(
+        &mut self,
+        compare: impl FnOnce(&mut usize) -> T,
+    ) -> Result<T, &'static str> {
+        // With one step more than there is, it stops.
+        let most = MOST_STEPS.saturating_sub(self.steps) + 1;
+        let most = usize::try_from(most).unwrap_or(usize::MAX);
+        let mut left = most;
+        let compared = compare(&mut left);
+        self.more_steps(most - left)?;
+        Ok(compared)
     }
 
     pub(super) fn more_steps(&mut self, more: usize) -> Result<(), &'static str> {
@@ -231,14 +254,19 @@ impl Walk<'_, '_, '_> {
             Some(
                 Loop::Filter { calls: 0, .. }
                 | Loop::Retain { calls: 0, .. }
-                | Loop::Pool { calls: 0, .. },
+                | Loop::Pool { calls: 0, .. }
+                | Loop::Asking(Asking { calls: 0, .. }),
             ) => Vec::new(),
             Some(Loop::Steps(Steps { call: None, .. }) | Loop::Given(_)) => Vec::new(),
             Some(Loop::Long(long)) => long.needs.clone(),
-            Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
+            Some(Loop::Each(_) | Loop::Sequence(_)) => unreachable!("an operation is neither"),
+            Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
-                Loop::Filter { calls, .. } | Loop::Retain { calls, .. } | Loop::Pool { calls, .. },
+                Loop::Filter { calls, .. }
+                | Loop::Retain { calls, .. }
+                | Loop::Pool { calls, .. }
+                | Loop::Asking(Asking { calls, .. }),
             ) => self.needs_of_the_applied(at, &vec![true; *calls]),
         }
     }

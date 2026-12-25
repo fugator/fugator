@@ -1,10 +1,11 @@
 //! The body of an island, of an operator or of a `for-each`, and where in it each form stands: the
 //! branches around it (SWAP-09, SWAP-21, SWAP-22) and the binding in whose expression it is (SWAP-08).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Side;
 use crate::module;
+use crate::read::is_of_a_hold;
 use crate::scope::{Binding, Role};
 
 /// A branch around a place: an argument of an `if` or a `when` by its number, or a case of a `match`
@@ -34,7 +35,7 @@ impl Branches {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Spot<'v> {
     branches: usize,
-    outer: Option<&'v str>,
+    pub(super) outer: Option<&'v str>,
     pub(super) name: &'v str,
 }
 
@@ -72,6 +73,8 @@ pub(super) struct Place<'v> {
     pub(super) around: Option<usize>,
     /// It stands in a `fn` or behind the `:key` of a `for-each`, where nothing has state (FN-02, COLL-58).
     pub(super) is_stateless: bool,
+    /// It is a step in which a sequence can stand, in what lies between these: a body of its own (STEP-41).
+    pub(super) is_a_step: bool,
 }
 
 impl<'v> Place<'v> {
@@ -107,6 +110,8 @@ struct Bound<'v> {
     at: HashMap<Spot<'v>, Vec<usize>>,
     /// How often each name is bound, and the first spot of that.
     by_name: HashMap<&'v str, (usize, Spot<'v>)>,
+    /// The names of the cells of `hold-when` by the outermost binding in whose expression each stands.
+    held: HashMap<Option<&'v str>, BTreeSet<&'v str>>,
 }
 
 /// What a body is walked with.
@@ -116,14 +121,19 @@ pub(super) struct Walker<'v, 'c> {
     pub(super) forms: &'c HashMap<usize, Vec<usize>>,
     /// Which bindings have a cell.
     pub(super) cells: &'c HashSet<usize>,
+    /// The steps in which a sequence can stand, where the body is what lies between these.
+    pub(super) steps: Option<&'c HashSet<usize>>,
     /// Modules are told apart by their names and not by their numbers in the block.
     pub(super) by_module: bool,
+    /// An `is` is the `match` that it stands for (LIB-56), and a `became?` the `rising` over one (STATE-09).
+    pub(super) is_as_a_match: bool,
     pub(super) branches: &'c mut Branches,
 }
 
 impl<'v> Walker<'v, '_> {
-    /// The body of these expressions; `head` is the `defisland` or the `for-each` whose names they see.
-    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize]) -> Body<'v> {
+    /// The body of these expressions, each of which is this; `head` is the `defisland` or the `for-each` whose names
+    /// they see.
+    pub(super) fn walk(mut self, head: Option<usize>, roots: &[usize], part: Part) -> Body<'v> {
         let mut out = Body::default();
         let top = |node: usize| Place {
             node,
@@ -132,13 +142,27 @@ impl<'v> Walker<'v, '_> {
             part: Part::Other,
             around: None,
             is_stateless: false,
+            is_a_step: false,
         };
         if let Some(head) = head {
             let part = Part::Head;
             self.enter(&mut out, Place { part, ..top(head) });
         }
-        let mut todo: Vec<Place<'v>> = roots.iter().rev().map(|&root| top(root)).collect();
+        let roots = roots.iter().rev();
+        let roots = roots.map(|&root| Place { part, ..top(root) });
+        let mut todo: Vec<Place<'v>> = roots.collect();
         while let Some(place) = todo.pop() {
+            if self.steps.is_some_and(|steps| steps.contains(&place.node)) {
+                // The bit of a branch lies at its place.
+                if place.part == Part::Branch {
+                    out.at.insert(place.node, out.places.len());
+                    out.places.push(Place {
+                        is_a_step: true,
+                        ..place
+                    });
+                }
+                continue;
+            }
             if !self.is_told(&place) {
                 continue;
             }
@@ -154,6 +178,7 @@ impl<'v> Walker<'v, '_> {
     fn is_told(&self, place: &Place<'v>) -> bool {
         self.side.tree.leaf(place.node).is_none()
             || place.part != Part::Other
+            || self.is_as_a_match && self.side.is_in_an_edge(place.node)
             || matches!(
                 self.side.scoped.roles[place.node],
                 Role::Bare { .. } | Role::Pulse { .. }
@@ -187,13 +212,16 @@ impl<'v> Walker<'v, '_> {
             for (names, _) in out.names.iter_mut().zip(holds).filter(|(_, holds)| *holds) {
                 names.at.entry(spot).or_default().push(number);
                 names.by_name.entry(name).or_insert((0, spot)).0 += 1;
+                if is_of_a_hold(name) {
+                    names.held.entry(spot.outer).or_default().insert(name);
+                }
             }
         }
         number
     }
 
     /// The places in a form, in their order. What stands in a `for-each` behind its collections is a body
-    /// of its own.
+    /// of its own, and so is each step in which a sequence can stand, and all that lies between these.
     fn inside(
         &mut self,
         out: &mut Body<'v>,
@@ -203,6 +231,9 @@ impl<'v> Walker<'v, '_> {
     ) {
         let Side { tree, scoped, .. } = self.side;
         let (children, role) = (tree.children(place.node), &scoped.roles[place.node]);
+        if matches!(role, Role::Sequence(_)) {
+            return;
+        }
         let inside = Place {
             part: Part::Other,
             around: Some(number),
@@ -230,6 +261,30 @@ impl<'v> Walker<'v, '_> {
                 });
             }
             todo.extend(children[2..].iter().map(|&node| Place { node, ..inside }));
+            return;
+        }
+        if let (Some(is), true) = (self.side.is_of_an_edge(place.node), self.is_as_a_match) {
+            todo.push(Place { node: is, ..inside });
+            return;
+        }
+        if let (Role::Is { value, .. }, true) = (role, self.is_as_a_match) {
+            // `(match value ((F _ …) true) (_ false))`: leaves of the `is` stand for the branches.
+            let case = children.get(2).map_or(place.node, |&case| case);
+            let case = module::written(tree.leaf(case).expect("the name of a case"));
+            todo.push(Place {
+                node: *value,
+                ..inside
+            });
+            let branches = self.side.branches_of_an_is(place.node);
+            for (node, case) in branches.into_iter().zip([case, "_"]) {
+                let branch = Branch::Case(case.to_string());
+                todo.push(Place {
+                    node,
+                    branches: self.branches.with(place.branches, branch),
+                    part: Part::Branch,
+                    ..inside
+                });
+            }
             return;
         }
         let read = match head {
@@ -315,6 +370,15 @@ impl<'v> Body<'v> {
     /// The places of the forms that bind a name at this spot.
     pub(super) fn binders(&self, spot: Spot<'v>, of: Names) -> &[usize] {
         self.names(of).at.get(&spot).map_or(&[], Vec::as_slice)
+    }
+
+    /// The names of the cells of `hold-when` in the binding in which this spot stands and in that of its name:
+    /// each says how many others stand around it (REWRITE-03).
+    pub(super) fn held(&self, spot: Spot<'v>, of: Names) -> BTreeSet<&'v str> {
+        let held = &self.names(of).held;
+        let of = [spot.outer, Some(spot.name)];
+        let of = of.iter().filter_map(|binding| held.get(binding));
+        of.flatten().copied().collect()
     }
 
     /// The expression that the `let` at this node binds to this name.

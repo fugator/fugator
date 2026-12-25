@@ -114,7 +114,12 @@ Ebenso ein eigener Operator dieses Namens, auch als Glied einer Kette ([[DEFOP-3
 ## Modell
 
 ```python
-HELD = ' von hold-when'    # what the name of its cell ends with
+HELD = [' von hold-when']  # what the names of the cells of rewritings end with; chapter 88 adds that of try
+
+
+def rewriting(node, opened, *items):
+    """A tree a rewriting writes at the place of this node; a string stands for a leaf."""
+    return Seq(opened, tuple(Atom(i, node.line, node.path) if isinstance(i, str) else i for i in items), node.line, node.path)
 
 
 def held(node, around=None):
@@ -124,11 +129,8 @@ def held(node, around=None):
     if len(node.items) != 5 or text_of(node.items[3]) != ':init':
         return None
     c, k, _, start = node.items[1:]
-    v = f'{around}{HELD}'
-
-    def form(opened, *items):
-        return Seq(opened, tuple(Atom(i, node.line, node.path) if isinstance(i, str) else i for i in items), node.line, node.path)
-    return form('(', 'let', form('[', v, form('(', 'if', c, k, form('(', 'prev', v, start))), v)
+    v = f'{around}{HELD[0]}'
+    return rewriting(node, '(', 'let', rewriting(node, '[', v, rewriting(node, '(', 'if', c, k, rewriting(node, '(', 'prev', v, start))), v)
 
 
 REWRITES['hold-when'] = held

@@ -81,7 +81,7 @@ Ein `:default` muss keine Zahl sein. Hier ist er ein Fall eines Enums, und ein `
   ((Zu) 2))
 ```
 
-```fuga clean open=holes
+```fuga clean value=1,1,1 unfinished=3
 (defenum Tor (Auf) (Zu))
 (Control c :default (Auf))
 (match (control c)
@@ -133,25 +133,22 @@ Einen Port, dessen Typ eine Funktion ist, kennt das Modell nicht ([[PORT-17]]), 
 ```python
 def control_type(name, t):
     """The type of the Control of this name, which what a reader reads has (PORT-17); where two Controls have the name
-    (E-NAME-02), it says nothing. None for a Control without a :default, whose type nothing names (NR-134)."""
+    (E-NAME-02), it says nothing."""
     found = [n for n in t.facts.notes.get('controls', []) if n.items[1].text == name]
-    if len(found) != 1:
-        return ANY
-    named = option(read_parts(found[0], 1)[1], ':default') is not None or 'open-controls' in t.facts.notes
-    return declared_type(found[0], t) if named else None
+    return declared_type(found[0], t) if len(found) == 1 else ANY
 
 
 CONTROL_TYPES.append(control_type)
 
 
 def declared_type(node, t):
-    """The type of the :default, which the bounds of :range have too (SRC-10) and no reader changes; any type where
-    there is none (NR-134)."""
+    """The type of the :default, which the bounds of :range have too (SRC-10) and no reader changes; where there is
+    none, an open type, which the readers fix (SRC-29)."""
     types = t.facts.notes.setdefault('control-types', {})
     if node.path not in types:
-        types[node.path] = ANY                            # while it is read: a :default that reads its own Control is E-FREI-01
+        types[node.path], before = ANY, len(t.facts.notes.get('waits', []))    # while it is read: a :default that reads its own Control is E-FREI-01
         default, bounds = (option(read_parts(node, 1)[1], word) for word in OPTIONS[:2])
-        typ = type_of(default, t) if default is not None else t.var(node.line) if node.path in t.facts.notes.get('open-controls', ()) else ANY
+        typ = type_of(default, t) if default is not None else t.var(node.line, left=WAITS)
         for b in bounds_of(bounds):
             t.expect(typ, type_of(b, t), b, 'eine Grenze von :range')
         meet_in(node.path, t)
@@ -159,7 +156,7 @@ def declared_type(node, t):
             leave_open(t.facts, 'signatures', f'das Control in Zeile {node.line} hat einen Funktionstyp')
             typ = ANY
         elif default is not None:
-            fixed_alone(typ, node.path, f'der :default {text_of(default)}', t)
+            fixed_alone(typ, node.path, f'der :default {text_of(default)}', t, before)
         types[node.path] = typ
     return types[node.path]
 ```

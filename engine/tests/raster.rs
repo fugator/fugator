@@ -523,6 +523,40 @@ fn a_layer_of_a_volume_is_a_texture() {
     }
 }
 
+/// GPU-79: a delegate that has a name of its own first gives the same as one that stands in the call, also where the
+/// type of its place is known only at the call. The model does not see that where a function in it gives a function, nor
+/// an error that hangs on the type (#593), and there the engine stops.
+#[test]
+fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
+    for body in BODIES.iter().chain(&[
+        "(- p.uv.x p.uv.y)",
+        "(let [a p.uv] (+ a.x a.y))",
+        "(if (< p.uv.x p.uv.y) p.uv.x 0.0)",
+    ]) {
+        let delegate = format!("(fn [p] {body})");
+        for given in [
+            format!("(generate (rel 1.0) {delegate})"),
+            format!("(sum (generate (rel 1.0) {delegate}))"),
+            format!("(sample (generate (rel 1.0) {delegate}) (vec2 0.3 0.7))"),
+        ] {
+            let of = |text: &str| answer(&format!("{DEFOPS}{text}"), Size::Of(3, 2));
+            let named = given.replace(&delegate, &format!("(let [z {delegate}] z)"));
+            let around = format!("(let [z {delegate}] {})", given.replace(&delegate, "z"));
+            let there = of(&given);
+            let is_unseen =
+                body.contains("(fn [k] (fn [x]") || matches!(there, Outcome::Error { .. });
+            for text in [named, around] {
+                match of(&text) {
+                    Outcome::Stop { reason, .. } if is_unseen => {
+                        assert_eq!(reason, "fault of the model", "{text}");
+                    }
+                    outcome => assert_eq!(format!("{outcome:?}"), format!("{there:?}"), "{text}"),
+                }
+            }
+        }
+    }
+}
+
 /// GPU-13, INCR-01: what stands outside the delegate has one value in the tick, in every texel the
 /// one it has there.
 #[test]

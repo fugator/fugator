@@ -6,6 +6,7 @@ use std::hash::Hasher;
 use std::sync::Arc;
 
 use crate::Value;
+use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::Declared;
 
@@ -95,10 +96,25 @@ pub struct Id(Arc<Parts>);
 
 #[derive(PartialEq)]
 struct Parts {
-    /// Of a `new-id` the number of the run, its call site and its tick; none of an `id-of` (ID-05).
-    made: Option<(u32, String, u64)>,
+    /// Of a `new-id`; none of an `id-of` (ID-05).
+    made: Option<Made>,
     /// The arguments, each with its type.
     from: Vec<Value>,
+}
+
+/// Where and when a `new-id` made an `Id` (ID-03).
+#[derive(Clone, Debug, PartialEq, Hash)]
+pub(crate) struct Made {
+    /// The number of the run.
+    pub(crate) run: u32,
+    /// The call site.
+    pub(crate) site: String,
+    /// The number of the tick.
+    pub(crate) tick: u64,
+    /// The number of the elements of the `for-each` around the call, by their keys and their ranks (EACH-29),
+    /// among those that made one in this tick. It does not hold the keys: one of them can be an `Id`, which
+    /// would hold the one before it, and so on.
+    pub(crate) elements: usize,
 }
 
 /// No number in it is a NaN (NUM-02), so each `Id` is equal to itself.
@@ -111,7 +127,7 @@ impl std::hash::Hash for Id {
 }
 
 impl Id {
-    pub(crate) fn new(made: Option<(u32, String, u64)>, from: Vec<Value>) -> Id {
+    pub(crate) fn new(made: Option<Made>, from: Vec<Value>) -> Id {
         Id(Arc::new(Parts { made, from }))
     }
 }
@@ -202,16 +218,28 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
                 word((units >> (32 * k)) as u32);
             }
         }
+        // TIME-48.
+        Value::Civil(Civil::Date, days) => word(*days as u32),
+        Value::Civil(Civil::WallTime | Civil::TimeOfDay, micros) => {
+            for k in 0..2 {
+                word((micros >> (32 * k)) as u32);
+            }
+        }
         // A vector is its components, one after the other.
         Value::Vector(components) => components.iter().for_each(|of| words_of(of, word)),
         Value::Unit
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)
+        | Value::Pair(_)
+        | Value::Map(_)
         | Value::Pool { .. }
         | Value::Record { .. }
         | Value::Case { .. }
         | Value::Size(_)
+        | Value::Audio(_)
+        | Value::ToWrite { .. }
+        | Value::Medium(_)
         | Value::Raster { .. }
         | Value::Layers(_)
         | Value::Curve(_)
@@ -271,14 +299,22 @@ mod tests {
     /// ID-03 to ID-05: an `Id` is equal only to one of the same parts of the same types.
     #[test]
     fn an_id_is_what_it_comes_from() {
-        let site = |run, tick| Some((run, "/main#0".to_string(), tick));
+        let made = |run, tick, elements| {
+            Some(Made {
+                run,
+                site: "/main#0".to_string(),
+                tick,
+                elements,
+            })
+        };
         let ids = [
             Id::new(None, vec![Value::Int(1)]),
             Id::new(None, vec![Value::Float(1.0)]),
             Id::new(None, vec![Value::Int(1), Value::Int(1)]),
-            Id::new(site(0, 0), vec![Value::Int(1)]),
-            Id::new(site(0, 1), vec![Value::Int(1)]),
-            Id::new(site(1, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 1, 0), vec![Value::Int(1)]),
+            Id::new(made(1, 0, 0), vec![Value::Int(1)]),
+            Id::new(made(0, 0, 1), vec![Value::Int(1)]),
         ];
         for (k, a) in ids.iter().enumerate() {
             for (l, b) in ids.iter().enumerate() {

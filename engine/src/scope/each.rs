@@ -6,7 +6,6 @@
 
 use super::{Context, Frame, Role, Scoped, Step, Target, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Item;
 
 /// A `for-each` as it is written.
@@ -44,10 +43,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                     parts.pairs.push((name, value));
                     continue;
                 }
-                None if self.tree.takes_apart(name) => {
-                    parts.pairs.push((name, value));
-                    continue;
-                }
                 Some((Kind::Keyword, ":index")) => &mut parts.index,
                 Some((Kind::Keyword, ":key")) => &mut parts.key,
                 Some((Kind::Keyword, ":wrap")) => &mut parts.wrap,
@@ -69,13 +64,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(parts) = self.each_parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if parts
-            .pairs
-            .iter()
-            .any(|&(name, _)| self.leaf(name).is_none())
-        {
-            return self.is_lacking(node, part::TAKEN_APART);
-        }
         // EACH-04 knows no other value of `:wrap`.
         if parts.wrap.is_some_and(|k| self.leaf(k) != Some("true")) {
             return self.broken(node, "E-FORM-03", &[], context);
@@ -116,7 +104,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let frame = self.frames.len();
         // EACH-40: each later binder of a name has a finding.
-        let names = self.parameters(node, &binders, frame);
+        let names = self.parameters(node, &binders, body[0], frame);
         self.frames.push(Frame {
             ready: usize::MAX,
             names,
@@ -138,10 +126,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// collection (EACH-11).
     pub(super) fn hints_of_for_each(&mut self) {
         let mut roles = self.out.roles.iter();
-        if !roles.any(|role| matches!(role, Role::ForEach { .. })) {
+        if !roles.any(|role| matches!(role, Role::ForEach { .. } | Role::Sequence(_))) {
             return;
         }
-        self.out.state_of_elements = self.state_of_elements();
+        (self.out.state_of_elements, self.out.state_inside) = self.state_of_elements();
         for node in 0..self.out.roles.len() {
             if let Role::ForEach {
                 pairs, wrap: true, ..
@@ -154,8 +142,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// For each `for-each`, whether state arises for each of its elements: a cell in its body, or the bit of a
-    /// context that something in it reads (EACH-12, EACH-39).
-    fn state_of_elements(&self) -> Vec<bool> {
+    /// context that something in it reads (EACH-12, EACH-39). And for each node whether state arises in it.
+    fn state_of_elements(&self) -> (Vec<bool>, Vec<bool>) {
         let nodes = self.tree.nodes();
         let mut state = vec![false; nodes.len()];
         // For each node what state is in it: 0 for none, else one more than the innermost form
@@ -191,7 +179,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 }
             }
         }
-        state
+        let inside = most.iter().enumerate();
+        (state, inside.map(|(id, &most)| most > id).collect())
     }
 }
 

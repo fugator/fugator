@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-12
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0150]]"
 implementation: "`where_holds` und `Method` in [[59-interfaces]]; den Befund gibt [[IFACE-01]]"
 ---
 # IFACE-11 Welche Instanz ein Aufruf nimmt
@@ -69,6 +70,30 @@ Als Funktionswert nimmt der Name die Instanz für den Typ, den sein Gebrauch fes
 (zweimal halb 1.0)
 ```
 
+Legt der Gebrauch einen Typ fest, für den es keine Instanz gibt, ist das `E-TYP-12` in der Zeile des Namens, ob ein `fold` die Methode aufruft oder ein Name, an den sie gebunden ist:
+
+```fuga finding=E-TYP-12@3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(fold 0.0 [1.0 2.0] summe)
+```
+
+```fuga finding=E-TYP-12@4
+(definterface Mass [t] (mass [(x t)] -> Int))
+(instance Mass Int (mass [n] n))
+(for-each [x [1.5 2.5]]
+  (let [f mass]
+    (f x)))
+```
+
+Mit `Int` gibt es sie:
+
+```fuga clean value=3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(fold 0 [1 2] summe)
+```
+
 Im Körper eines generischen `defop` nimmt der Aufruf die Instanz für den Typ, den der Aufruf des `defop` festlegt ([[IFACE-03]]); der Wert ist 1.5:
 
 ```fuga clean value=1.5
@@ -86,6 +111,27 @@ Ebenso über zwei generische `defop`; der Wert ist 1.0:
 (defop mitte [(x t) (y t)] -> t :where [(Mischen t)] (mischen x y))
 (defop glatt [(x t)] -> t :where [(Mischen t)] (mitte x x))
 (glatt 1.0)
+```
+
+Ebenso in jedem Element eines `for-each` im Körper, auch in einem inneren und über einen zweiten generischen `defop`:
+
+```fuga clean value=[2|3]
+(definterface Hoch [s] (hoch [(x s)] -> s))
+(instance Hoch Int (hoch [x] (+ x 1)))
+(instance Hoch Float (hoch [x] (+ x 0.5)))
+(defop alle [(xs (List s))] -> (List s) :where [(Hoch s)]
+  (for-each [x xs] (hoch x)))
+(alle [1 2])
+```
+
+```fuga clean value=[1.5|2.5]
+(definterface Hoch [s] (hoch [(x s)] -> s))
+(instance Hoch Int (hoch [x] (+ x 1)))
+(instance Hoch Float (hoch [x] (+ x 0.5)))
+(defop einmal [(y t)] -> t :where [(Hoch t)] (hoch y))
+(defop alle [(xs (List s))] -> (List s) :where [(Hoch s)]
+  (for-each [x xs] (fold x (for-each [y [1]] (einmal x)) (fn [a b] b))))
+(alle [1.0 2.0])
 ```
 
 Fehlt die Instanz für den Typ, den der Aufruf eines solchen `defop` festlegt, fehlt sie seiner Methode; das ist ebenso `E-TYP-12`, am Aufruf:
@@ -115,4 +161,16 @@ Legt der Gebrauch `Int` fest, fehlt die Instanz; das ist `E-TYP-12` in der Zeile
 (defop mitte [(x t)] -> t :where [(Mischen t)] (mischen x x))
 (defop zweimal [(f (Fn [Int] Int)) (x Int)] -> Int (f (f x)))
 (zweimal mitte 1)
+```
+
+Auch neben einem Loch, wenn es für keinen Inhalt eine gibt (N10 in [[ADR-0150]], [[TYPE-35]]). Für ein `(Option …)` gibt es kein `Lerp`, was auch darin steht:
+
+```fuga finding=E-TYP-12@1 unfinished=1
+(let [a (Some _)] (mix a a 0.5))
+```
+
+Steht das Loch für den ganzen Wert, kann es eine geben:
+
+```fuga clean unfinished=1
+(let [a _] (mix a a 0.5))
 ```

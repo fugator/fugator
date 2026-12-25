@@ -104,6 +104,114 @@ L S - -  (count xs)  (im Aufruf (f))
 - - L S  (count xs)  (im Aufruf (g))
 ```
 
+Auch was sie dabei liest, liest sie und nicht der Ausdruck, der sie als erster braucht; für ihn ist nur ihr Wert ein Eingang ([[INCR-09]]). Hier ändert sich die Zeit in jedem Tick, der Wert von `a` aber nicht, also bleibt die Liste stehen:
+
+```pycon
+>>> report('''(let [t (seconds now)
+...       a (if (> t 100.0) 1 2)]
+...   (sum [a a]))''')
+L S S S  (sum [a a])
+L S S S  [a a]
+```
+
+Mischt die Bibliothek mit einer Instanz von `Lerp` ([[IFACE-28]]), ruft sie deren Methode für jeden Teil auf, dessen Typ die Instanz nennt, und ein `xfade` ruft sie für jeden weiteren Zweig auf, der läuft. Jeder dieser Aufrufe ist ein Kontext für sich und hat im Bericht eine Zeile. Gezählt wird in ihrer Folge, und die Zeile des zweiten nennt den Aufruf `zum 2. Mal`; läuft ein Zweig nicht mehr, rücken die hinter ihm nach. Hier ändert sich nur der zweite Teil des Paares, und der erste bleibt stehen:
+
+```pycon
+>>> S = """(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... """
+>>> paar = """(let [k (+ (prev k 0.0) 1.0)
+...       a (pair (S :n 1.0) (S :n k))
+...       m (mix a a 0.5)]
+...   (+ m.first.n m.second.n))"""
+>>> report(S + paar)
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a 0.5))
+L L L L  (sum [a.n b.n])  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L S S S  [a.n b.n]  (im Aufruf (mix a a 0.5))
+L L L L  [a.n b.n]  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L L L L  (mix a a 0.5)
+>>> both_runs(S + paar)
+([(4.0, []), (6.0, []), (8.0, []), (10.0, [])], [(4.0, []), (6.0, []), (8.0, []), (10.0, [])])
+```
+
+Ebenso bei einem Record mit zwei Feldern desselben Typs, auch wo sich nur das Gewicht ändert, das diese Instanz nicht liest:
+
+```pycon
+>>> S = """(defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... """
+>>> record = """(defrecord P (x S) (y S))
+... (derive Lerp P)
+... (let [k (+ (prev k 0.0) 0.25)
+...       a (P :x (S :n 1.0) :y (S :n 3.0))
+...       m (mix a a k)]
+...   (+ m.x.n m.y.n))"""
+>>> report(S + record)
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a k))
+L S S S  (sum [a.n b.n])  (im Aufruf (mix a a k) zum 2. Mal)
+L S S S  [a.n b.n]  (im Aufruf (mix a a k))
+L S S S  [a.n b.n]  (im Aufruf (mix a a k) zum 2. Mal)
+L L L L  (mix a a k)
+>>> both_runs(S + record)
+([(8.0, []), (8.0, []), (8.0, []), (8.0, [])], [(8.0, []), (8.0, []), (8.0, []), (8.0, [])])
+```
+
+Hier wechselt der `xfade` im zweiten und im vierten Tick. Im vierten laufen drei Zweige: `A` und `B` mischt der erste Aufruf wie zuvor, das Ergebnis mit `C` der zweite. Im fünften ist `B` fort, und der erste mischt `A` mit `C`:
+
+```pycon
+>>> report("""(defenum E (A) (B) (C))
+... (defrecord S (n Float))
+... (instance Lerp S (lerp [a b w] (S :n (sum [a.n b.n]))))
+... (let [k (+ (prev k 0.0) 1.0)
+...       e (if (< k 2.0) (A) (if (< k 4.0) (B) (C)))
+...       m (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k)))]
+...   m.n)""", ticks=6)
+- L S S L L  (sum [a.n b.n])  (im Aufruf (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k))))
+- - - L - -  (sum [a.n b.n])  (im Aufruf (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k))) zum 2. Mal)
+- L S S L L  [a.n b.n]  (im Aufruf (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k))))
+- - - L - -  [a.n b.n]  (im Aufruf (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k))) zum 2. Mal)
+L L L L L L  (xfade e :time 0.2 ((A) (S :n 1.0)) ((B) (S :n 2.0)) ((C) (S :n k)))
+```
+
+Mischt eine Instanz selbst, zählt jeder `mix` für sich:
+
+```pycon
+>>> report("""(defrecord T (m Float))
+... (defrecord S (n Float))
+... (instance Lerp T (lerp [a b w] (T :m (sum [b.m]))))
+... (instance Lerp S (lerp [a b w] (let [x (pair (T :m 1.0) (T :m b.n)) q (mix x x w)] (S :n q.second.m))))
+... (let [k (+ (prev k 0.0) 1.0)
+...       a (pair (S :n 1.0) (S :n k))
+...       m (mix a a 0.5)]
+...   m.second.n)""")
+L S S S  (sum [b.m])  (im Aufruf (mix a a 0.5), im Aufruf (mix x x w))
+L S S S  (sum [b.m])  (im Aufruf (mix a a 0.5), im Aufruf (mix x x w) zum 2. Mal)
+L S S S  (sum [b.m])  (im Aufruf (mix a a 0.5) zum 2. Mal, im Aufruf (mix x x w))
+L L L L  (sum [b.m])  (im Aufruf (mix a a 0.5) zum 2. Mal, im Aufruf (mix x x w) zum 2. Mal)
+L S S S  [b.m]  (im Aufruf (mix a a 0.5), im Aufruf (mix x x w))
+L S S S  [b.m]  (im Aufruf (mix a a 0.5), im Aufruf (mix x x w) zum 2. Mal)
+L S S S  [b.m]  (im Aufruf (mix a a 0.5) zum 2. Mal, im Aufruf (mix x x w))
+L L L L  [b.m]  (im Aufruf (mix a a 0.5) zum 2. Mal, im Aufruf (mix x x w) zum 2. Mal)
+L S S S  (mix x x w)  (im Aufruf (mix a a 0.5))
+L L L L  (mix x x w)  (im Aufruf (mix a a 0.5) zum 2. Mal)
+L L L L  (mix a a 0.5)
+```
+
+Steht nach einem Swap an der Stelle eines `mix` der Aufruf einer Methode, ist er einer wie jeder andere:
+
+```pycon
+>>> report("""(definterface M [t] (hell [(a t)] -> t))
+... (instance M Float (hell [a] (sum [a])))
+... (mix 1.0 2.0 0.5)
+... ;; === swap 2
+... (definterface M [t] (hell [(a t)] -> t))
+... (instance M Float (hell [a] (sum [a])))
+... (hell 1.0)""")
+- - L S  (sum [a])  (im Aufruf (hell 1.0))
+- - L S  [a]  (im Aufruf (hell 1.0))
+- - L S  (hell 1.0)
+```
+
 ## Modell
 
 Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.

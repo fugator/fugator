@@ -101,6 +101,8 @@ FIELD_TYPES.append(type_of_layer)
 
 ![[DRAW-97]]
 
+![[LAYER-05]]
+
 ![[NR-195]]
 
 ### Die Form
@@ -141,19 +143,30 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ## `draw`
 
-`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Welche Raster ein Aufruf gibt, weiß der Prüfer aus dem Typ des Werts von `:fragment`, bei einem Record je Feld ein Raster ([[DRAW-38]]), und aus dem Ziel von `:into` ([[DRAW-22]]); daran prüft er, ob der Wert zu dem Ziel passt ([[DRAW-92]], [[DRAW-93]]) und ob Größe und Ziel zwei Achsen haben ([[DRAW-94]]). Ob ein `draw` eine Tiefe gibt, sieht er nur, wo `:depth true` oder `:depth false` dasteht; steht es erst im Lauf fest, hält das Modell an ([[NR-150]]).
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Welche Raster ein Aufruf gibt, weiß der Prüfer aus dem Typ des Werts von `:fragment`, bei einem Record je Feld ein Raster ([[DRAW-38]]), und aus dem Ziel von `:into` ([[DRAW-22]]); daran prüft er, ob der Wert zu dem Ziel passt ([[DRAW-92]], [[DRAW-93]]) und ob Größe und Ziel zwei Achsen haben ([[DRAW-94]]). Ob ein `draw` eine Tiefe gibt, steht im Text: Hinter `:depth` steht `true` oder `false` ([[LAYER-03]]).
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
 STROKE_OPTIONS = [':size', ':into', ':blend', ':order', ':camera', ':depth', ':curve', ':width', ':color', ':id',
                   ':grow', ':offset', ':fragment']      # a later chapter adds the slots it gives draw-strokes (79-poses)
+TARGET_OPTIONS = (':size', ':into', ':blend', ':depth')
+DRAWS = {'draw': TARGET_OPTIONS, 'draw-strokes': TARGET_OPTIONS}      # head of a form that draws -> those of its options that say into what and how (chapter 96 adds its own)
 STROKE_READS = []         # functions(typed, element, node, typing): what a later chapter lets draw-strokes read of an element (79-poses)
 PLACING = []              # functions(points, element, options, run, node): the points of a stroke in the world, after :grow and :offset (79-poses)
 
 
 def draw_options(node, env, run):
     """The values of the options of a call of draw or draw-strokes, by keyword."""
-    return {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+    values = {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+    whole_kernel(node, run)
+    return values
+
+
+def with_target(facts):
+    """Each call of a form that draws, with those of its options that say into what and how."""
+    for node in calls_of(facts, lambda head: head in DRAWS):
+        if call_parts(node) is not None:
+            yield node, {word: value for word, value in call_parts(node)[1].items() if word in DRAWS[node.items[0].text]}
 
 
 def slot_value(options, word, args, run, node):
@@ -234,7 +247,15 @@ def slot_value(options, word, args, run, node):
 
 ![[NR-105]]
 
+![[LAYER-01]]
+
+![[LAYER-02]]
+
+![[LAYER-03]]
+
 ![[NR-150]]
+
+![[LAYER-04]]
 
 ![[NR-151]]
 

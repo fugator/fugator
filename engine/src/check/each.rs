@@ -11,7 +11,7 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, Target, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -44,8 +44,8 @@ impl Checker<'_, '_> {
         };
         for &(name, collection) in pairs {
             if self.bound.contains_key(&name) {
-                let of = self.typ(collection);
-                let element = self.element_type(of, collection, self.line(name));
+                let element = self.of_a_binder(name, Left::Waits);
+                self.element_into(self.typ(collection), collection, element);
                 self.bind(name, element);
             }
         }
@@ -172,6 +172,7 @@ impl Checker<'_, '_> {
         }
         let lengths = self.lengths();
         let events = self.shown_events();
+        let wrong = self.events_in_a_wrong_form(&events);
         self.state_over_events(&events);
         for (id, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
@@ -225,10 +226,20 @@ impl Checker<'_, '_> {
             if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
                 self.unstated.get_or_insert(FAULT);
             }
+            if pairs.iter().any(|&(_, k)| wrong[k]) {
+                self.unstated.get_or_insert(FAULT);
+            }
             // Events stand alone (COLL-21), and beside a pool stands no list.
             let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
             let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
             if are_apart && !is_unsure {
+                // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
+                let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
+                let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
+                let is_unseen = pairs.iter().any(|&(_, k)| self.holds_an_unseen_call(k));
+                if pools + on_the_gpu > 0 && (is_unseen || within.any(is_a_module)) {
+                    self.unstated.get_or_insert(FAULT);
+                }
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
@@ -241,14 +252,26 @@ impl Checker<'_, '_> {
             }
             // The state hangs on the index of the element (COLL-57).
             let is_a_list = matches!(known[0], Some(Kinds::LIST | Kinds::SEQ));
-            if key.is_none()
+            if !is_unsure
+                && key.is_none()
                 && fixed.contains(&None)
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
+                if self.holds_an_unseen_call(first) {
+                    self.unstated.get_or_insert(FAULT);
+                }
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
+    }
+
+    /// Whether a chain in this collection calls what nobody knows: the model does not see that it is a call (DEFOP-31).
+    fn holds_an_unseen_call(&self, collection: usize) -> bool {
+        (collection..self.scoped.ends[collection]).any(|k| {
+            matches!(self.scoped.roles[k], Role::Hole { .. } | Role::Apart(_))
+                && self.tree.nodes()[k].chain().is_some()
+        })
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
@@ -259,6 +282,8 @@ impl Checker<'_, '_> {
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
+                // What a `when` gives is `Unit` (IF-07).
+                Role::If { .. } if self.tree.head(id) == Some("when") => Some(false),
                 Role::If {
                     then, otherwise, ..
                 } => either([of[*then], of[*otherwise]]),
@@ -277,6 +302,39 @@ impl Checker<'_, '_> {
             };
         }
         of
+    }
+
+    /// For each expression whether its value would be events if an `if` or a `let` that is not written as one gave what
+    /// stands in it: it is like a hole (FIND-03), but the model reads it all the same.
+    fn events_in_a_wrong_form(&self, events: &[Option<bool>]) -> Vec<bool> {
+        let (tree, scoped) = (self.tree, self.scoped);
+        let mut wrong = vec![false; events.len()];
+        for &id in &scoped.order {
+            wrong[id] = match (&scoped.roles[id], tree.head(id)) {
+                (Role::Apart(_), Some("if")) => {
+                    let mut branches = tree.children(id).iter().skip(2);
+                    branches.any(|&k| events[k] == Some(true) || wrong[k])
+                }
+                // What stands in such a `let` is not read here.
+                (Role::Apart(_), Some("let")) => {
+                    let last = *tree.children(id).last().expect("its head");
+                    (last..scoped.ends[last]).any(|k| tree.head(k) == Some("port"))
+                }
+                (
+                    Role::If {
+                        then, otherwise, ..
+                    },
+                    _,
+                ) => wrong[*then] || wrong[*otherwise],
+                (Role::Body { body, .. }, _) => body.last().is_some_and(|&k| wrong[k]),
+                (Role::ForEach { pairs, .. }, _) => wrong[pairs[0].1],
+                (Role::Name(used), _) => {
+                    wrong[scoped.bindings[scoped.uses[*used].binding].expression]
+                }
+                _ => false,
+            };
+        }
+        wrong
     }
 
     /// The same of a name, and of what only its type shows.
@@ -554,6 +612,19 @@ impl Checker<'_, '_> {
                 }
                 _ => None,
             };
+        }
+        // A name that a `prev` looks back at may be bound behind it.
+        for role in &scoped.roles {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = *role
+            {
+                let used = &scoped.uses[used];
+                if !self.is_a_path(used.node) {
+                    of[used.node] = of[scoped.bindings[used.binding].expression];
+                }
+            }
         }
         of
     }

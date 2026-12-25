@@ -1,4 +1,5 @@
-"""damage.py: copies of a program with one thing broken, for the source `damaged` of model.py.
+"""damage.py: copies of a program with one thing broken, for the source `damaged` of model.py, and of what stands in a
+file, for its source `files`.
 
 A text half written is the normal case in live coding, and hardly an example is one. So each program is copied
 once per kind of damage in KINDS, with one thing gone, changed, doubled or swapped. The model and the engine must
@@ -13,6 +14,7 @@ import re
 
 SEED = 1                        # the copies every run of the comparison sees; another seed gives others, for a hunt
 ROUNDS = 1                      # copies per kind of damage and program
+ROUNDS_OF_A_FILE = 20           # the same for what stands in a file, for each of the ROUNDS
 
 OPENING, CLOSING = '([{', ')]}'
 BLANK = ' \t\r\n'               # what stands between tokens; written out, as Python's isspace grows with Unicode
@@ -110,6 +112,26 @@ def character_added(text, found, draw):
     return text[:at] + draw(CHARACTERS) + text[at:]
 
 
+def a_stretch(text, draw):
+    """(where a short stretch of the text begins, where it ends)."""
+    start = draw(range(len(text)))
+    return start, min(len(text), start + 1 + draw(range(8)))
+
+
+def stretch_doubled(text, found, draw):
+    start, end = a_stretch(text, draw)
+    return text[:end] + text[start:end] + text[end:]
+
+
+def stretch_gone(text, found, draw):
+    start, end = a_stretch(text, draw)
+    return text[:start] + text[end:]
+
+
+def any_changed(text, found, draw):
+    return changed(text, draw(range(len(text))), draw)
+
+
 KINDS = (bracket_gone, bracket_changed, literal_changed, leaf_changed, leaf_gone, leaf_doubled, neighbours_swapped,
          two_swapped, character_gone, character_added)
 
@@ -132,13 +154,25 @@ def copies(program, seed=SEED, rounds=ROUNDS):
     text, rest = breakable(program)
     if not text:
         return                                         # a script, say: not even a character in front of it
-    found = tokens(text)
+    for copy in broken(text, tokens(text), KINDS, f'{seed}', program, rounds):
+        yield copy + rest
+
+
+def copies_of_a_file(content, seed=SEED, rounds=ROUNDS):
+    """The same of what stands in a file that a program reads; it is no Fuga, so any character of it may break."""
+    kinds = (character_gone, character_added, any_changed, stretch_doubled, stretch_gone)
+    for copy in broken(content, [], kinds, f'{seed}', content, ROUNDS_OF_A_FILE * rounds):
+        if not re.search('[eE][-+]?[0-9]{4}', copy):   # the model writes out all the digits of such a number
+            yield copy
+
+
+def broken(text, found, kinds, seed, name, rounds):
     for k in range(rounds):
-        for kind in KINDS:
-            rnd = random.Random(f'{seed} {k} {kind.__name__} {program}')
+        for kind in kinds:
+            rnd = random.Random(f'{seed} {k} {kind.__name__} {name}')
             try:
                 copy = kind(text, found, lambda things, rnd=rnd: things[rnd.randrange(len(things))])
             except ValueError:                         # nothing there to draw from: a program without a literal
                 continue
             if copy != text:
-                yield copy + rest
+                yield copy

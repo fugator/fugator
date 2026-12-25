@@ -9,38 +9,25 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
-//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
-//! ids, `hash` and `random`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
-//! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
+//! and the devices `Pen`, `OscIn`, `DmxOut` and `AudioOut` with `ok?`, `ready?` and `age`, the pictures, films,
+//! sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
+//! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
+//! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
+//! `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one,
+//! vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
+//! `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
 pub(crate) const HEADLESS: &str = "call without a name";
-/// A map (`85-data`, from DATA-08 on).
-pub(crate) const MAPS: &str = "maps";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (box `holes` of `20-expressions`).
 pub(crate) const HOLES: &str = "holes";
-/// `hold-when`, and `prev` with `:reset` (PREV-15, REWRITE-03).
-pub(crate) const REWRITES: &str = "rewrites";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// A source from a file, or a file that a program writes (`87-files`).
-pub(crate) const FILES: &str = "file";
-/// A time of day, a day or the wall clock (`74-time`, from TIME-21 on).
-pub(crate) const CALENDAR: &str = "time of day";
-/// A name that a vector of two gives to a part of a pair (DATA-04).
-pub(crate) const TAKEN_APART: &str = "names in a vector";
-/// The value of a line of a script that names something, where one stands in the text of a module that is
-/// not the root (`72-sources`).
-pub(crate) const SCRIPTS: &str = "script of a module";
-/// What `derive` writes beside `Eq` for a record, and what `Eq`, `Ord` and `Hash` are at the other types
-/// (IFACE-20 to IFACE-35, DATA-38).
-pub(crate) const INTERFACES: &str = "interfaces of the library";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -53,9 +40,8 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
-        | "OscOut" | "MidiOut" => DEVICES,
-        "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "OscOut"
+        | "MidiOut" => DEVICES,
         _ => return None,
     })
 }
@@ -63,14 +49,8 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
-        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
-        | "WriteImage" => FILES,
-        "hold-when" => REWRITES,
-        "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
-        | "Sunday" => CALENDAR,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -83,10 +63,9 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
-        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "parse-int"
-        | "parse-float" | "became?" => LIBRARY,
-        "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
-        | "days-between" | "time-between?" => CALENDAR,
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
+        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
+        "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,
     }
 }

@@ -10,20 +10,24 @@ use std::rc::Rc;
 use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use super::lifted::{Texel, like_lanes, same_lanes, smoothed};
+use super::lifted::{Texel, like_lanes, smoothed};
+use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
-use crate::check::NON_FINITE;
+use crate::check::{LARGE_TYPES, NON_FINITE};
 use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
 use crate::part::FAULT;
-use crate::scope::RASTER_SIGNATURES;
+use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
 /// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
 const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
+/// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
+/// body has read it as its number (GPU-79, #694).
+const HELD: &str = "what a compared value holds";
 /// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
 /// (#642).
 const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
@@ -51,7 +55,7 @@ impl Walk<'_, '_, '_> {
         let given = args.iter().map(|&k| self.computed((instance, k)).clone());
         let given: Vec<Column> = given.collect();
         if of.keeps_any_value() {
-            self.can_be_kept(of, &given[0].data, &active)?;
+            self.can_be_kept(of, (instance, args[0]), &given[0].data, &active)?;
         }
         let before = self.cells.values.get(&at).cloned();
         let ran = |lane: usize| before.as_ref().is_some_and(|cell| cell.active[lane]);
@@ -59,11 +63,11 @@ impl Walk<'_, '_, '_> {
         let before = before.map(|cell| cell.data);
         let lanes = || 0..active.len();
         let (data, held) = match of {
-            Stateful::Rising | Stateful::Falling => {
+            Stateful::Rising | Stateful::Falling | Stateful::Became => {
                 let now = bools(&given[0].data);
                 let is_an_edge = |lane: usize| {
                     let was = before.as_ref().map(|before| bools(before)[lane]);
-                    ran[lane] && was != Some(now[lane]) && now[lane] == (of == Stateful::Rising)
+                    ran[lane] && was != Some(now[lane]) && now[lane] == (of != Stateful::Falling)
                 };
                 (
                     Data::Bool(lanes().map(is_an_edge).collect()),
@@ -110,8 +114,10 @@ impl Walk<'_, '_, '_> {
                 (Data::Bool(beats.collect()), Data::Duration(spans))
             }
             Stateful::Smooth => {
-                let value = self.compute_smooth(at, before, &ran, &given, &active)?;
-                (value.clone(), value)
+                let value = self.compute_smooth(at, args, &active)?;
+                // The next tick goes on from what this one gives, and so from a value of the GPU in its format.
+                let value = self.in_its_format(at, Column::new(value, active.clone()))?;
+                (value.data.clone(), value.data)
             }
             Stateful::Debounce => self.compute_debounce(at, before, &ran, &given, &active)?,
             Stateful::History => {
@@ -134,26 +140,51 @@ impl Walk<'_, '_, '_> {
     }
 
     /// What a cell keeps for a later tick holds no events (STATE-29); and what is compared then, nothing on the GPU.
-    fn can_be_kept(&self, of: Stateful, data: &Data, active: &[bool]) -> Result<(), &'static str> {
+    fn can_be_kept(
+        &self,
+        of: Stateful,
+        (instance, id): Key,
+        data: &Data,
+        active: &[bool],
+    ) -> Result<(), &'static str> {
         let lanes: Vec<usize> = (0..active.len()).filter(|&lane| active[lane]).collect();
         let types = &self.scoped.types;
-        let is_there = |data: &Data, lanes: &[usize], _: Option<&_>| match data {
+        let on_the_gpu = self.is_on_the_gpu((instance, id));
+        let is_there = |data: &Data, lanes: &[usize], of: Option<&Declared>| match data {
             Data::Raster(_) => true,
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
-            _ => false,
+            _ => matches!(of, Some(Declared::Raster(..))),
         };
         // The model does not see the rasters in what a `draw` gives.
         let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
             Data::Record(of) => of.names().of == Of::Rasters,
             _ => false,
         };
+        let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
             _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
             _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
-            _ => Ok(()),
+            // A single value on the GPU is known by its type alone.
+            _ => match self.typed.compared.get(&id) {
+                _ if lanes.is_empty() => Ok(()),
+                None => Ok(()),
+                Some(compared) if on_the_gpu && compared.made_there => Ok(()),
+                Some(compared) => match self.stands_for(instance, &compared.of) {
+                    Declared::Raster(..) if on_the_gpu => Ok(()),
+                    Declared::Raster(..) => Err(RASTER_SIGNATURES),
+                    // The type here, or what a call gives a type variable, was too deep to be written, or has a
+                    // pool in it, which says itself where it lies.
+                    Declared::Untyped if !data.any_within(&lanes, None, types, &is_a_pool) => {
+                        Err(LARGE_TYPES)
+                    }
+                    of if !data.any_within(&lanes, Some(&of), types, &is_there) => Ok(()),
+                    _ if on_the_gpu => Err(HELD),
+                    _ => Err(HOLDS_ONE_ON_THE_GPU),
+                },
+            },
         }
     }
 
@@ -167,12 +198,11 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        self.more_steps(now.text().saturating_add(now.entries(true)))?;
-        let same = same_lanes(before, now, lanes);
+        let same = self.compare(|left| like_lanes(before, now, lanes, true, left))?;
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
         if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
-            && like_lanes(before, now, lanes, false) != same
+            && self.compare(|left| like_lanes(before, now, lanes, false, left))? != same
         {
             return Err(POOLS_THAT_SHOW_THE_SAME);
         }
@@ -205,35 +235,64 @@ impl Walk<'_, '_, '_> {
         Ok(spans)
     }
 
-    /// `(smooth x t)` (STATE-24 to STATE-27).
-    fn compute_smooth(
-        &mut self,
+    /// The value before of a `smooth` that takes the time of this node, in the lanes in which it goes on from there,
+    /// and how much of the way it goes (STATE-24 to STATE-26); none where no lane does.
+    pub(super) fn on_the_way(
+        &self,
         at: Key,
-        before: Option<Data>,
-        ran: &[bool],
-        given: &[Column],
+        time: usize,
         active: &[bool],
-    ) -> Result<Data, &'static str> {
+    ) -> Result<Option<[Column; 2]>, &'static str> {
         let (instance, id) = at;
-        let (value, time) = (&given[0], floats(&given[1].data));
-        let goes = (0..active.len()).map(|lane| active[lane] && ran[lane] && time[lane] > 0.0);
-        let goes: Vec<bool> = goes.collect();
-        let Some(before) = before.filter(|_| goes.contains(&true)) else {
-            return Ok(value.data.clone());
+        let time = floats(&self.computed((instance, time)).data);
+        let Some(before) = self.cells.values.get(&at) else {
+            return Ok(None);
         };
+        let goes = both(&before.active, active).into_iter().zip(time);
+        let goes: Vec<bool> = goes.map(|(ran, &time)| ran && time > 0.0).collect();
+        if !goes.contains(&true) {
+            return Ok(None);
+        }
         let length = self.length(instance, id);
         let mut share = vec![1.0; active.len()];
         for lane in (0..active.len()).filter(|&lane| goes[lane]) {
             share[lane] = covered(length[lane], time[lane]).ok_or(NON_FINITE)?;
         }
-        let before = Column::new(before, goes.clone());
         let share = Column::new(Data::Float(share), goes.clone());
-        let args = [&before, value, &share];
+        Ok(Some([Column::new(before.data.clone(), goes), share]))
+    }
+
+    /// `(smooth x t)` (STATE-24 to STATE-27).
+    fn compute_smooth(
+        &mut self,
+        at: Key,
+        args: &[usize],
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let value = self.computed((at.0, args[0])).clone();
+        let mixed = self.all_mixed(at);
+        let mixer = self.mixer_at(at);
+        let (texel, mixed) = match (mixed, mixer) {
+            // A method that mixes whole rasters leaves the texels that are there (STATE-27).
+            (Some(mixed), Some(Mixer { of_rasters, .. })) if of_rasters => {
+                (Texel::ThereOr, Some(Column::new(mixed, active.to_vec())))
+            }
+            (Some(mixed), _) => return Ok(mixed),
+            (None, mixer) => {
+                let way = mixer.map_or(Way::Library, |mixer| mixer.way);
+                (Texel::Smoothed(way), None)
+            }
+        };
+        let Some([before, share]) = self.on_the_way(at, args[1], active)? else {
+            return Ok(value.data);
+        };
+        let goes = before.active.clone();
+        let args = [&before, &value, mixed.as_ref().unwrap_or(&share)];
         let data = match &value.data {
             Data::Raster(now) => {
                 let mut rasters: Vec<Raster> = now.clone();
                 for lane in (0..active.len()).filter(|&lane| goes[lane]) {
-                    rasters[lane] = self.raster_over(&Texel::Smoothed, &args, lane)?;
+                    rasters[lane] = self.raster_over(&texel, &args, lane)?;
                 }
                 Data::Raster(rasters)
             }

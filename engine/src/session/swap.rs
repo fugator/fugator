@@ -7,13 +7,13 @@
 //! another clock and reads what was sent before.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, Roots, Side, carried, ended};
+use crate::compute::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
 
 impl<'v> Version<'v> {
-    pub(super) fn side(&'v self) -> Side<'v> {
+    pub(crate) fn side(&'v self) -> Side<'v> {
         Side {
             tree: &self.tree,
             modules: self.modules,
@@ -53,7 +53,11 @@ impl<'v> Version<'v> {
             || others.any(|(_, role)| {
                 matches!(
                     role,
-                    Role::Read(_) | Role::Content { .. } | Role::Fired(_) | Role::Status { .. }
+                    Role::Read(_)
+                        | Role::Content { .. }
+                        | Role::Fired(_)
+                        | Role::Status { .. }
+                        | Role::Look { .. }
                 )
             })
             || !(scoped.outside.islands.iter()).all(|island| island.inputs.is_empty())
@@ -74,6 +78,7 @@ impl Session {
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
         let (mut lost, mut doubtful) = (false, false);
+        let (mut lost_as_a_match, mut unlike_a_match) = (false, false);
         session.gone.clone_from(&self.gone);
         for before in &self.running {
             let mut islands = session.running.iter_mut();
@@ -82,7 +87,9 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                lost |= ended(sides[0], node, &before.cells);
+                let is_lost = ended(sides[0], node, &before.cells);
+                lost |= is_lost;
+                lost_as_a_match |= is_lost;
                 session.gone.insert(before.name.clone());
                 continue;
             };
@@ -103,13 +110,21 @@ impl Session {
             (island.cells, island.first) = (cells, before.first);
             lost |= of_island.lost;
             doubtful |= of_island.doubtful;
+            lost_as_a_match |= of_island.lost_as_a_match;
+            unlike_a_match |= of_island.unlike_a_match;
         }
         let is_back = |island: &Running| self.gone.contains(&island.name);
         if session.running.iter().any(is_back) {
             return Err(FAULT);
         }
+        if !confirm && lost != lost_as_a_match {
+            return Err(IS_AS_A_MATCH);
+        }
         if !confirm && lost {
             return Ok(None);
+        }
+        if unlike_a_match {
+            return Err(IS_AS_A_MATCH);
         }
         // The model takes for state what is none, and so it may see a loss.
         if !confirm && doubtful {
@@ -119,6 +134,7 @@ impl Session {
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
+        session.sounds = self.sounds.of_another_version();
         Ok(Some(session))
     }
 }

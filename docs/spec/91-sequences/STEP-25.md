@@ -107,21 +107,21 @@ Wo der Prüfer einen Schritt nicht kennt, wo einer falsch geschrieben ist oder e
 (sequence (repeat (punkte 1)))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_,_,_ effects=1->p,-,- unfinished=1
 (sequence (repeat (send 1 -> p) _))
 ```
 
 Ein Loch kann die Zahl, die Bedingung oder der Ausdruck sein, der noch wartet:
 
-```fuga clean open=holes
+```fuga clean value=() unfinished=1
 (sequence (repeat (repeat :times _ (wait 0.0))))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_ effects=- unfinished=1
 (sequence (repeat (when _ (send 1 -> p))))
 ```
 
-```fuga clean open=holes
+```fuga clean value=() effects=- unfinished=1,1
 (sequence (repeat (let [_ _] (if (stay (nothing) :until _ :timeout 0.0) (send 1 -> p) (nothing)))))
 ```
 
@@ -140,6 +140,14 @@ Das gilt auch durch einen Zweig, ein `let` und einen Aufruf hindurch, und für d
 ```fuga finding=E-FORM-03@1
 (defop pause)
 (sequence (repeat (send 1 -> p) (pause)))
+```
+
+Ebenso, wenn die falsch geschriebene Definition erst nach der richtigen kommt:
+
+```fuga finding=E-FORM-03@2,E-NAME-02@2
+(defop pause [] -> Unit (nothing))
+(defop pause)
+(sequence (repeat (pause)))
 ```
 
 Was in einer Handlung nicht bekannt ist, macht aus ihr keinen Warteschritt:

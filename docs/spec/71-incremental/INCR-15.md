@@ -93,6 +93,20 @@ Ein `for-each`, der nicht so geschrieben ist, wie ihn [[48-for-each]] verlangt, 
 (for-each [x [5 6] (new-id x)] x)
 ```
 
+Ein Loch macht nichts teuer: Was seinen Wert daraus bekommt, rechnet nie ([[FAIL-03]]):
+
+```fuga clean value=_ unfinished=1
+(for-each [x _] (* x (seconds now)))
+```
+
+Ebenso im Körper einer Methode, die der GPU-Körper aufruft:
+
+```fuga clean size=2x1 value=2x1[0.03125;0.09375]
+(definterface Hell [t] (hell [(x t)] -> t))
+(instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
+(generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell p.uv.x))))
+```
+
 Steht in einem GPU-Körper anderes, das sonst nicht klein ist, weiß das Modell nicht, ob seine Arbeit fest ist, und hält am Kasten `gpu-work` in [[71-incremental]] an.
 
 Ein Aufruf eines rekursiven Operators ist nicht klein ([[INCR-07]]); nativer Code nur mit `:small` ([[NATIVE-30]]), `delay` also nicht ([[89-native]]). Ob eine Rechnung auf `Bool` klein ist, sagt [[INCR-34]].
@@ -104,7 +118,10 @@ def fixed_work(node, facts, seen=()):
     """Is the work of this form fixed per texel or per element on the GPU, and so small? The delegate of a generate,
     the body of a for-each over a pool there, without state, the delegate of a filter over one, and that of an iterate
     in a GPU body with its number of steps written down, where all they compute is small."""
-    head = node.items[0].text
+    head, t = node.items[0].text, typing(facts)
+    faulty = [u.path for u in facts.uses if u.binding is not None and like_a_hole(u, t)]      # E-KAUSAL-01 and others say so
+    if any(a.path in t.types and final_type(a, t) == ANY and a.path not in faulty for a in node.items):
+        return True                                       # what gets its value from a hole never runs (FAIL-03)
     in_body = any(lies_in(node.path, place) for place, line in gpu_bodies(facts))
     if head == 'generate' and len(node.items) > 2 or head == 'filter' and len(node.items) > 2 and over_gpu_pool(node, facts):
         computed = delegate_body(node.items[2], facts)

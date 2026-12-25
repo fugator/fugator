@@ -65,7 +65,7 @@ Tasten, Finger und Taster ebenso; ein Taster, der nicht gehalten ist, liefert ni
 ;; @ 3 knopf :gone
 ```
 
-Wer ein Loslassen, das niemand getan hat, unterscheiden will, liest `ok?`. Ein `:timeout` allein lässt nichts los ([[DEVICE-45]]).
+Wer ein Loslassen, das niemand getan hat, unterscheiden will, liest `ok?`. Ein `:timeout` allein lässt nichts los ([[DEVICE-45]]). Wo ein `OscIn` oder `Serial` einen eigenen Ausgang `notes` oder `held` nennt, gilt der Satz nicht ([[GONE-01]]).
 
 ## Modell
 
@@ -78,6 +78,8 @@ def sent_by(islands, device, port):
 def letting_go(islands, device):
     """(output, value) for what a device still holds when it disappears: a NoteOff for each note, a released for each
     thing in held."""
+    if own_entries(islands.heads.devices[device]):
+        return []                                         # it names its outputs itself (GONE-01)
     notes = []
     for e in sent_by(islands, device, 'notes'):
         notes = [n for n in notes if n != e.payload[0]] + ([e.payload[0]] if e.name == 'NoteOn' else [])

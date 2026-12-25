@@ -12,19 +12,21 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
+use std::slice;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
 use super::{Walk, loops};
 use crate::check::FromOutside;
-use crate::column::{Data, Extent, Lists, Names, Raster};
+use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
+use crate::{Texels, Value};
 
 /// How deep the types lie in one another whose values stand for a case that is not there.
 const DEEPEST: usize = 8;
@@ -506,25 +508,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// The types of the fields of a record of this type.
+    /// The types of the fields of a record or a pair of this type.
     fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
-        if let Type::Of(&Declared::Named(of)) = of
-            && let Parts::Record(fields) = &self.walk.scoped.types[of].parts
-        {
-            return fields;
+        match of {
+            Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
+                Parts::Record(fields) => fields,
+                Parts::Enum(_) => &[],
+            },
+            Type::Of(Declared::Pair(parts)) => &parts[..],
+            _ => &[],
         }
-        &[]
     }
 
     /// The type that this field path leads to from a value of this type.
     pub(super) fn type_at(&self, mut of: Type<'t>, path: &str) -> Type<'t> {
         for name in path.split('.').filter(|name| !name.is_empty()) {
-            let Type::Of(&Declared::Named(number)) = of else {
-                return Type::Unknown;
+            let field = match of {
+                Type::Of(&Declared::Named(number)) => {
+                    let mut names = self.walk.scoped.types[number].names.parts.iter();
+                    names.position(|part| part == name)
+                }
+                Type::Of(Declared::Pair(_)) => {
+                    FIELDS_OF_A_PAIR.iter().position(|part| *part == name)
+                }
+                _ => return Type::Unknown,
             };
-            let mut names = self.walk.scoped.types[number].names.parts.iter();
             let fields = self.types_of_fields(of);
-            let field = names.position(|part| part == name);
             of = field.map_or(Type::Unknown, |k| Type::one_of(fields, k));
         }
         of
@@ -547,15 +556,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 types.position(|of| Rc::ptr_eq(&of.names, names))
             }),
         };
-        let cases = match known.map(|of| &types[of].parts) {
-            Some(Parts::Enum(cases)) => &cases[..],
-            _ => &[],
+        let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
+            (Type::Of(Declared::Option(held)), _) => vec![slice::from_ref(held), &[]],
+            (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
+            _ => Vec::new(),
         };
         let last = there.iter().max().map_or(0, |&last| last + 1);
         let every_lane = vec![0; data.len()];
         let mut payloads = Vec::new();
         for number in 0..last.max(cases.len()) {
-            let types = cases.get(number).map_or(&[][..], |types| types);
+            let types = cases.get(number).copied().unwrap_or(&[]);
             if there.contains(&number) {
                 payloads.push((number, data.payload(number).1.to_vec(), types));
                 continue;
@@ -591,6 +601,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
+            Declared::Audio => Data::Audio(vec![Rc::new([])]),
+            &Declared::ToWrite { is_a_picture } => {
+                let content = match is_a_picture {
+                    true => Value::Raster {
+                        size: vec![1, 1],
+                        texels: Texels::Float(vec![0.0]),
+                    },
+                    false => Value::String(String::new()),
+                };
+                Data::ToWrite(vec![Rc::new((String::new(), content))])
+            }
+            Declared::Civil(of) => Data::Civil(*of, vec![0]),
             Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
@@ -606,6 +628,18 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }),
                 None => return Ok(None),
             },
+            Declared::Pair(parts) => match self.all_of_anything(&parts[..], depth + 1)? {
+                Some(parts) => Data::record(&Names::of_a_pair(), parts, 1),
+                None => return Ok(None),
+            },
+            Declared::Map(_) => Data::map(Data::List(Lists::of_lengths([0], Data::joined(&[]))), 1),
+            Declared::Option(held) => {
+                let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+                match self.anything(held, depth + 1)? {
+                    Some(held) => Data::case(names, SOME, vec![held], 1),
+                    None => Data::case(names, NONE, Vec::new(), 1),
+                }
+            }
             &Declared::Named(of) => {
                 let of = &self.walk.scoped.types[of];
                 let parts = match &of.parts {

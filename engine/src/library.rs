@@ -1,12 +1,14 @@
 //! The names of the library (`docs/spec/73-library.md`, `78-math.md`) that compute with numbers, `Bool`, vectors
 //! and colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
 //! are in `check/operators.rs`, what they give in `compute/library.rs`, over all the components of a vector in
-//! `compute/components.rs`, and where one is made of several others in `compute/composed.rs`. What the names
-//! give over a list or an `Option` is still among the reasons to stop.
+//! `compute/components.rs`, and where one is made of several others in `compute/composed.rs`. Beside these it has
+//! the names over values of any type of [`Generic`]: an `Option` (LIB-44) with `or-else`, and the functions over
+//! lists (LIB-46 to LIB-55).
 
 use std::rc::Rc;
 
 use crate::Value;
+use crate::civil::WEEKDAYS;
 use crate::column::{Names, Of};
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
@@ -413,5 +415,208 @@ impl Head {
                     | Head::Rgba
                     | Head::Over
             )
+    }
+}
+
+/// A name of the library that takes values of any type: its signature has a type variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Generic {
+    /// `(Some x)` and `(None)`, the cases of `(Option T)` (LIB-44).
+    Some,
+    None,
+    /// `(or-else o x)` (LIB-45).
+    OrElse,
+    /// `(first xs)` and `(last xs)` (LIB-46).
+    First,
+    Last,
+    /// `(remove-where xs p)` (LIB-47).
+    RemoveWhere,
+    /// `(update-where xs p f)` (LIB-48).
+    UpdateWhere,
+    /// `(flatten xss)` (LIB-49).
+    Flatten,
+    /// `(take xs n)` and `(take-last xs n)` (LIB-50, LIB-51).
+    Take,
+    TakeLast,
+    /// `(drop-last xs)` (LIB-52, LIB-53).
+    DropLast,
+    /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
+    Find,
+    FindLast,
+    /// `(pair a b)` (DATA-02).
+    Pair,
+    /// `(get m k)` (DATA-12).
+    Get,
+    /// `(entries m)`, `(keys m)` and `(values m)` (DATA-13, DATA-17, DATA-18).
+    Entries,
+    Keys,
+    Values,
+    /// `(put m k v)` and `(remove m k)` (DATA-41, DATA-42).
+    Put,
+    Remove,
+    /// `(from-entries ps)` (DATA-43).
+    FromEntries,
+    /// `(group-by xs f)` (DATA-15).
+    GroupBy,
+    /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
+    Points,
+    LengthOf,
+}
+
+/// The number of the case `Some` of an `Option`, and that of `None`.
+pub(crate) const SOME: usize = 0;
+pub(crate) const NONE: usize = 1;
+
+impl Generic {
+    /// What this name calls, where nothing of the program hides it.
+    pub(crate) fn of(name: &str) -> Option<Generic> {
+        Some(match name {
+            "Some" => Generic::Some,
+            "None" => Generic::None,
+            "or-else" => Generic::OrElse,
+            "first" => Generic::First,
+            "last" => Generic::Last,
+            "remove-where" => Generic::RemoveWhere,
+            "update-where" => Generic::UpdateWhere,
+            "flatten" => Generic::Flatten,
+            "take" => Generic::Take,
+            "take-last" => Generic::TakeLast,
+            "drop-last" => Generic::DropLast,
+            "find" => Generic::Find,
+            "find-last" => Generic::FindLast,
+            "pair" => Generic::Pair,
+            "get" => Generic::Get,
+            "entries" => Generic::Entries,
+            "keys" => Generic::Keys,
+            "values" => Generic::Values,
+            "put" => Generic::Put,
+            "remove" => Generic::Remove,
+            "from-entries" => Generic::FromEntries,
+            "group-by" => Generic::GroupBy,
+            "points" => Generic::Points,
+            "length-of" => Generic::LengthOf,
+            _ => return None,
+        })
+    }
+
+    /// The number of the case that it builds.
+    pub(crate) fn case(self) -> Option<usize> {
+        match self {
+            Generic::Some => Some(SOME),
+            Generic::None => Some(NONE),
+            _ => None,
+        }
+    }
+
+    /// How many arguments it takes.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            Generic::None => 0,
+            Generic::Some
+            | Generic::First
+            | Generic::Last
+            | Generic::Flatten
+            | Generic::DropLast
+            | Generic::Entries
+            | Generic::Keys
+            | Generic::Values
+            | Generic::FromEntries
+            | Generic::Points
+            | Generic::LengthOf => 1,
+            Generic::OrElse
+            | Generic::RemoveWhere
+            | Generic::Take
+            | Generic::TakeLast
+            | Generic::Find
+            | Generic::FindLast
+            | Generic::Pair
+            | Generic::Get
+            | Generic::Remove
+            | Generic::GroupBy => 2,
+            Generic::UpdateWhere | Generic::Put => 3,
+        }
+    }
+
+    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
+    pub(crate) fn gives_an_option(self) -> bool {
+        matches!(
+            self,
+            Generic::Some
+                | Generic::None
+                | Generic::First
+                | Generic::Last
+                | Generic::Find
+                | Generic::FindLast
+                | Generic::Get
+        )
+    }
+
+    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
+    /// else.
+    pub(crate) fn is_of_pairs(self) -> bool {
+        self == Generic::Pair || self == Generic::Get || self.is_made_anew()
+    }
+
+    /// Whether it makes a collection, as `entries` does and `take`, which gives a part of one, does not (GPU-29).
+    pub(crate) fn is_made_anew(self) -> bool {
+        matches!(
+            self,
+            Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::FromEntries
+                | Generic::GroupBy
+        )
+    }
+
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// element, `get` one entry.
+    pub(crate) fn goes_over_a_collection(self) -> bool {
+        self.is_made_anew()
+            || matches!(
+                self,
+                Generic::RemoveWhere
+                    | Generic::UpdateWhere
+                    | Generic::Flatten
+                    | Generic::Take
+                    | Generic::TakeLast
+                    | Generic::DropLast
+                    | Generic::Find
+                    | Generic::FindLast
+                    | Generic::Points
+                    | Generic::LengthOf
+            )
+    }
+
+    /// Whether it calls a function with each element of its list.
+    pub(crate) fn has_delegate(self) -> bool {
+        matches!(
+            self,
+            Generic::RemoveWhere
+                | Generic::UpdateWhere
+                | Generic::Find
+                | Generic::FindLast
+                | Generic::GroupBy
+        )
+    }
+}
+
+/// The names that the days of the week are held with (TIME-26).
+pub(crate) fn names_of_a_weekday() -> Names {
+    Names {
+        name: "Weekday".to_string(),
+        parts: WEEKDAYS.map(String::from).to_vec(),
+        of: Of::Named,
+    }
+}
+
+/// The names that the values of an `Option` are held with, the cases in the order of their numbers.
+pub(crate) fn names_of_an_option() -> Names {
+    Names {
+        name: "Option".to_string(),
+        parts: vec!["Some".to_string(), "None".to_string()],
+        of: Of::Named,
     }
 }

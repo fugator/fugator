@@ -76,6 +76,24 @@ An einem Feld gilt die Instanz seines Typs, auch eine eigene:
 (let [m (lerp (B :s (Stufe :n 1)) (B :s (Stufe :n 2)) 0.5)] m.s.n)
 ```
 
+Ebenso in einem Element eines `for-each` in einem generischen `defop` ([[IFACE-11]]); die Instanz gibt den zweiten Wert:
+
+```fuga clean value=[3|3]
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] b))
+(defop mitten [(xs (List s)) (y s)] -> (List s) :where [(Lerp s)]
+  (for-each [x xs] (mix x y 0.5)))
+(for-each [p (mitten [(Stufe :n 1) (Stufe :n 2)] (Stufe :n 3))] p.n)
+```
+
+Ein Record, der sich selbst enthält, hat seinen eigenen Fehler ([[TYPE-11]]); in seinen Feldern sucht der Prüfer keine Instanz ohne Ende:
+
+```fuga finding=E-TYP-15@1,E-TYP-09@3,W-HINWEIS-01@3
+(defrecord R (r R))
+(derive Lerp R)
+(for-each [x [1 2] :key x] (mix (R :r 1) (R :r 1) 0.5))
+```
+
 ## Modell
 
 ```python
@@ -90,7 +108,7 @@ def fields_in(trees):
 
 def interpolated(typ, a, b, w, node, env, run):
     """(lerp a b w) at a type: as an instance the program writes computes it; a record with (derive Lerp …) field by
-    field, a pair part by part (DATA-07); anything else as the library mixes it (FADE-18)."""
+    field, a pair part by part (DATA-07), a raster in a field texel by texel; anything else as the library mixes it (FADE-18)."""
     trees = env.values[PROGRAM]
     inst = instances_in(trees)[1].get(('Lerp', show_type(typ)))
     if inst is not None:
@@ -98,7 +116,9 @@ def interpolated(typ, a, b, w, node, env, run):
         for define in DEFINED:
             define(trees, own)
         method = instance_parts(inst)[2][0][0]
-        return Bound(method, own, trees)([a, b, w], run, node)
+        return Bound(method, own, trees).__call__([a, b, w], run, node)    # .__call__: calling the object counts three times in Python 3.13, too often on Windows for 1000 calls
+    if shape(typ):                                        # IFACE-37
+        return OVER_TEXELS[0]([a, b], lambda texels: interpolated(typ.args[0], *texels, w, node, env, run), 'lerp', node, run)
     if isinstance(a, Record):
         return Record(a.name, tuple((f, interpolated(fields_in(trees)[a.name][f], x, y, w, node, env, run))
                                     for (f, x), (_, y) in zip(a.fields, b.fields)))

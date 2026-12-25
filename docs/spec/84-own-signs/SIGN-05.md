@@ -208,7 +208,7 @@ Ein eigenes Rechenzeichen darf andere rufen, auch in einem `fold`. 0 plus 1/2 pl
 
 Ruft ein Rechenzeichen sich selbst, läuft es bis zur Grenze der Tiefe, wie jeder Operator ([[PURE-29]], Z2):
 
-```fuga clean open=depth
+```fuga clean value=_
 (defrecord Meter (wert Float))
 (defop + [(a Meter) (b Meter)] -> Meter (+ a b))
 (let [m (+ (Meter :wert 1.0) (Meter :wert 2.0))]
@@ -380,9 +380,9 @@ Auch eine Funktion darf neben dem Wert stehen. Der Prüfer muss ihren Typ kennen
 (* (Meter :wert 3.0) (fn [x] (* x x)))
 ```
 
-Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegungen, nimmt er keine von beiden an:
+Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegungen, nimmt er keine von beiden an, und der Ausdruck hat keinen Wert:
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=4
 (defrecord Meter (wert Float))
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
@@ -391,7 +391,17 @@ Was hinter einem Loch steht, weiß der Prüfer nicht. Passen dazu zwei Festlegun
 
 Auch was der Aufruf ergibt, weiß er dann nicht, so wenig wie bei einem Namen, den nur die Bibliothek kennt ([[TYPE-06]]):
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=4
+(defrecord Meter (wert Float))
+(defop * [(m Meter) (ms (List Meter))] -> Meter m)
+(defop * [(m Meter) (ks (List Float))] -> Float m.wert)
+(let [x (* (Meter :wert 1.0) [_])]
+  (= x 1.0))
+```
+
+Eine `Float` und ein `Meter` zugleich ist es aber nie ([[TYPE-35]]), und ein `=` hat `Meter` hier auch nicht:
+
+```fuga finding=E-TYP-10@6,E-TYP-12@6 unfinished=4
 (defrecord Meter (wert Float))
 (defop * [(m Meter) (ms (List Meter))] -> Meter m)
 (defop * [(m Meter) (ks (List Float))] -> Float m.wert)
@@ -458,6 +468,17 @@ Fehlt das Zeichen für zwei Typen, ist das ein Fehler, und er hat einen Befund. 
      2.0))
 ```
 
+Legen zwei Definitionen dieselben Typen fest, ist nur das der Fehler ([[SIGN-03]]). Was der Aufruf ergibt, weiß der Prüfer dann nicht und meldet dort nichts:
+
+```fuga finding=E-NAME-02@3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(defop + [(a Meter) (b Meter)] -> Float 1.0)
+(let [m (Meter :wert 1.0)
+      x (list (+ m m))]
+  (= x []))
+```
+
 Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon
@@ -481,7 +502,8 @@ def own_call(head, args, node, t):
     the rest becomes (FN-09). None where no argument has such a type."""
     if not any(is_record(seen(a, t), t) or is_enum(seen(a, t), t) for a in args):
         return None
-    if any(b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+    if any(b.name == f'{head}()' or b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+        t.facts.note('unread-signs', node.path)
         return ANY                                        # one with :gpu, which the checker does not read (box options), or one that is not written as it must be (FIND-12)
 
     def fitting():

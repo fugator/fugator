@@ -334,6 +334,18 @@ const WHOLE: &[&str] = &[
      ((A x) x) (_ (/ 1.0 (- p.uvw.x 0.1))))))",
     "(defenum E (A) (B)) (defenum F (O E Float) (N)) (generate (vox 5 1 1) (fn [p] \
      (match (O (if (< p.px.x 2) (A) (B)) p.uvw.x) ((O (A) y) y) ((O e y) (- y)) ((N) 0.0))))",
+    // An `is` over a value of any case, of one alone, from outside with another case from tick to tick, of another
+    // raster, and as the value so far.
+    "(defenum E (A Float) (B) (C)) (generate (vox 5 1 1) (fn [p] (let [e (if (< p.px.x 2) (A p.uvw.x) (B))] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is e C) 100 0)))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (let [e (A p.uvw.x)] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is (Some e) Some) 100 0)))))",
+    "(defenum E (A Float) (B)) (let [t (+ (prev t 0) 1) e (if (= (mod t 2) 0) (A 2.0) (B))] \
+     (generate (vox 5 1 1) (fn [p] (if (is e A) p.uvw.x 9.0))))",
+    "(defenum E (A) (B)) (let [r (generate (vox 5 1 1) (fn [p] (if (< p.px.x 2) (A) (B))))] \
+     (generate (vox 5 1 1) (fn [p] (is (texel r p.px) B))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (fold (B) (range 4) (fn [e i] \
+     (if (and (is e B) (= i p.px.x)) (A 0.5) (B)))) ((A x) x) ((B) p.uvw.x))))",
     // Records and enums as the value so far, whose cases come up in different rounds.
     "(defrecord S (a Float) (b Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :a p.uvw.x :b 0) \
      (range 3) (fn [s i] (with s :b (+ s.b p.px.x) :a (* s.a 0.7))))] (+ s.a (float s.b)))))",
@@ -347,6 +359,23 @@ const WHOLE: &[&str] = &[
     "(defenum E (N) (A Float) (B Int (List Int))) (let [t (+ (prev t 0) 1) m (mod t 3) \
      e (if (= m 0) (N) (if (= m 1) (A 0.3) (B t [t 5])))] (generate (vox 3 1 1) (fn [p] \
      (match e ((N) p.uvw.x) ((A x) (* x p.uvw.x)) ((B n xs) (float (+ n (sum (bounded xs 3)))))))))",
+    // An `Option`: from outside with another case from tick to tick, made of each texel, in another one and in a
+    // record, compared, and as the value so far.
+    "(let [t (+ (prev t 0) 1) o (if (= (mod t 2) 0) (Some (float t)) (None))] (generate (vox 5 1 1) (fn [p] \
+     (+ (or-else o p.uvw.x) (or-else (if (< p.px.x 2) (Some p.uvw.x) o) 0.3)))))",
+    "(let [t (+ (prev t 0) 1) m (mod t 3) o (if (= m 0) (None) (if (= m 1) (Some (None)) (Some (Some 0.7))))] \
+     (generate (vox 5 1 1) (fn [p] (let [q (or-else o (Some p.uvw.x))] \
+     (match (if (< p.px.x 3) o (Some q)) ((Some (Some x)) (- x p.uvw.x)) ((Some (None)) 2.0) ((None) 3.0))))))",
+    "(generate (vox 5 1 1) (fn [p] (let [a (if (< p.px.x 2) (None) (Some p.px.x)) \
+     b (if (< p.px.x 3) (None) (Some 4))] (if (= a b) 1.0 (/ 1.0 (float (+ 1 (or-else a (or-else b 0)))))))))",
+    "(defrecord S (o (Option Float)) (n Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :o (None) :n 0) \
+     (range 3) (fn [s i] (if (< i p.px.x) (with s :o (Some (+ (or-else s.o p.uvw.y) p.uvw.x))) (with s :n i))))] \
+     (+ (or-else s.o -1.0) (float s.n)))))",
+    "(generate (vox 5 1 1) (fn [p] (match (iterate (None) 3 (fn [o i] (if (< p.px.x 1) (None) \
+     (Some (/ 1.0 (float p.px.x)))))) ((Some x) x) ((None) 0.5))))",
+    "(let [t (+ (prev t 0) 1) os (if (= (mod t 2) 0) [(Some 0.5) (None) (Some 0.25)] [(None)])] \
+     (generate (vox 5 1 1) (fn [p] (fold p.uvw.x (bounded os 3) \
+     (fn [a o] (* 0.7 (+ a (or-else o (float p.px.x)))))))))",
     "(defrecord S (a Float) (b Int)) (let [t (+ (prev t 0) 1) \
      xs (if (= (mod t 2) 0) [(S :a 0.3 :b t) (S :a 0.5 :b 2)] (list S))] (generate (vox 3 1 1) \
      (fn [p] (fold p.uvw.x (bounded xs 2) (fn [s x] (+ (* x.a s) (float x.b)))))))",
@@ -465,6 +494,9 @@ const WHOLE: &[&str] = &[
      (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
     "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
      (select (< r w) (* r t) w)))",
+    // A picture that a folder writes and nobody else reads (FILE-88).
+    "(Folder out :folder \"out/\") (let [t (+ (prev t 0) 1) r (generate (rel 1.0) (fn [p] (* p.uv.x (float t))))] \
+     (send (WriteImage \"a.png\" r) -> out))",
 ];
 
 /// What the bodies of [`HEARD`] read: ports of an island that sends in every tick, from its fifth one on

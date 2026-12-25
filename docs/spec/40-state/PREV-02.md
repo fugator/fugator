@@ -73,7 +73,7 @@ def eval_prev(node, env, run):
     target, start = node.items[1:]
     cell = cell_of(node, env)
     if cell[1] is None:                                   # no name: this prev keeps the value itself
-        run.fresh[cell] = evaluate(target, env, run)
+        kept_in(cell, tried(evaluate, target, env, run), run)
     if cell not in run.cells:
         return evaluate(start, env, run)
     return read_from_cell(node, cell, run.cells[cell], run)

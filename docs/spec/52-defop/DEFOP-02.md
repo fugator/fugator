@@ -123,7 +123,7 @@ Was gilt, wo der Name eines `defop` noch eine andere Bedeutung hat, sagen [[LET-
 
 ## Modell
 
-Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion.
+Jeder `defop` auf oberster Ebene gibt seinem Namen einen Wert, bevor der Tick rechnet ([[TICK-01]]): einen Operator. Er kennt die Operatoren auf oberster Ebene, nicht den Ort seines Aufrufs. Wo er rechnet, sagt [[DEFOP-03]]. Gerechnet wird der Körper nach den Angaben ([[52-defop]]); bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, in welchem Lauf sie das tut (`CALLING` in [[52-defop]]): [[53-purity]] zählt dort die Tiefe der Rekursion. Ein Parameter `_` braucht keinen Wert (`unread`, [[DEFOP-36]]).
 
 ```python
 @dataclass
@@ -131,11 +131,16 @@ class Operator:
     node: object          # the defop as it is written
     env: object           # the operators on the top level
 
+    @property
+    def unread(self):
+        """The places of the arguments it needs no value of: those of its parameters _ (DEFOP-36)."""
+        return [k for k, p in enumerate(param_parts(defop_parts(self.node)[1])[0]) if is_blank(p.items[0])]
+
     def __call__(self, args, run, call):
         inst = instance(self.node, call)
         name, params, result, written = defop_parts(inst)
         for before in CALLING:
-            before(inst, self.env)
+            run = before(inst, self.env, run)
         return evaluate_body(split_options(written)[1], parameters(inst, arguments(inst, args, self.env, run), self.env, run), run)
 
 

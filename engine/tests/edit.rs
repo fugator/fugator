@@ -692,6 +692,31 @@ fn comments_and_lines_go_with_their_node() {
     holds(DESK, table);
 }
 
+/// The name of a step is none of a node, also where one has the same (STEP-33).
+#[test]
+fn the_name_of_a_step_stays() {
+    let steps = "\
+(let [x 2]
+  (sequence
+    (wait (float x) :step x) ; warten
+    (wait-for (= x 3) :timeout 1.0 :step y)
+    (stay (send x -> p) :until (> x 4) :step x)
+    (stay (send 1 -> p))))
+";
+    let table = vec![case(
+        "a node gets another name",
+        &[
+            ("[x 2]", "[zwei 2]"),
+            ("(float x)", "(float zwei)"),
+            ("(= x 3)", "(= zwei 3)"),
+            ("(send x", "(send zwei"),
+            ("(> x 4)", "(> zwei 4)"),
+        ],
+        vec![named("[«x» 2]", "zwei")],
+    )];
+    holds(steps, table);
+}
+
 /// A program with a chain and with effects.
 const WALL: &str = "\
 (let [bild (|> (noise 3) (blur 2.0) (sharpen 0.5))
@@ -929,7 +954,46 @@ fn nothing_is_lost_at_the_edges() {
         types: Vec::new(),
         result: "Int".into(),
     };
+    let with_two_behind = |node: Place| Gesture::Group {
+        nodes: vec![node, vec![0, 1, 3], vec![0, 1, 5]],
+        name: "davor".into(),
+        types: Vec::new(),
+        result: "Int".into(),
+    };
+    let to_the_first = |from| Gesture::Connect {
+        from,
+        to: Input::At(vec![0, 1, 1, 1]),
+    };
     let table: &[(&str, On, &str)] = &[
+        // Several of the last bindings of a `let` at once.
+        (
+            "(let [c (max _ 1) b 2 «d» (+ b 1)] (+ c b))",
+            &to_the_first,
+            "(let [b 2 d (+ b 1) c (max d 1)] (+ c b))",
+        ),
+        (
+            "(let [c (max _ 1)\n      b 2 ; zwei\n      «d» (+ b 1)] ; drei\n  (+ c b))",
+            &to_the_first,
+            "(let [b 2 ; zwei\n      d (+ b 1)\n      c (max d 1)] ; drei\n  (+ c b))",
+        ),
+        // A comment that stands by itself between them stays.
+        (
+            "(let [c (max _ 1)\n      b 2\n      ; frei\n\n      «d» (+ b 1)]\n  (+ c b))",
+            &to_the_first,
+            "(let [b 2\n      d (+ b 1)\n      c (max d 1)\n      ; frei\n      ]\n  (+ c b))",
+        ),
+        (
+            "(let [a «(+ 1 1)»\n      b (* 2 2)\n      ; frei\n\n      c (* 3 3)]\n  a)",
+            &with_two_behind,
+            "(defop davor [] -> Int\n  (let [a (+ 1 1)\n        b (* 2 2)\n        c (* 3 3)]\n    a))\n\n\
+             (let [a (davor)\n      ; frei\n      ]\n  a)",
+        ),
+        (
+            "(let [a «(+ 1 1)» b (* 2 2) c (* 3 3)] a)",
+            &with_two_behind,
+            "(defop davor [] -> Int\n  (let [a (+ 1 1)\n        b (* 2 2)\n        c (* 3 3)]\n    a))\n\n\
+             (let [a (davor)] a)",
+        ),
         // The last binding of a `let`, and its only one.
         (
             "(let [a 1 b «(+ a (max 2 3))»] a)",
@@ -1025,6 +1089,162 @@ fn nothing_is_lost_at_the_edges() {
     }
 }
 
+/// DATA-04 to DATA-06: a name in a vector that takes a pair apart goes along like any other, in a
+/// `let`, a `fn` and a `for-each`.
+#[test]
+fn what_takes_a_pair_apart_goes_along() {
+    let name = |node| Gesture::Name {
+        node,
+        name: "neu".into(),
+    };
+    let delete = |node| Gesture::Delete {
+        node,
+        through: None,
+    };
+    let copy = |node| Gesture::Copy { node };
+    let unname = |node| Gesture::Unname { node };
+    let dissolve = |call| Gesture::Dissolve { call };
+    let group = |node| Gesture::Group {
+        nodes: vec![node],
+        name: "teil".into(),
+        types: ["a", "b", "k", "v"]
+            .map(|of| (of.into(), "Int".into()))
+            .into(),
+        result: "Int".into(),
+    };
+    // The first binding of the `let`, or the whole body, reads what is marked.
+    let to_the_first = |from| Gesture::Connect {
+        from,
+        to: Input::At(vec![0, 1, 1, 1]),
+    };
+    let to_the_body = |from| Gesture::Connect {
+        from,
+        to: Input::At(vec![0, 2, 1]),
+    };
+    let written: &[(&str, On, &str)] = &[
+        (
+            "(let [[«a» b] (pair 1 2) c a] (+ a b c))",
+            &name,
+            "(let [[neu b] (pair 1 2) c neu] (+ neu b c))",
+        ),
+        (
+            "(let [f (fn [[a «b»] c] (+ a b c))] (f (pair 1 2) 3))",
+            &name,
+            "(let [f (fn [[a neu] c] (+ a neu c))] (f (pair 1 2) 3))",
+        ),
+        (
+            "(for-each [[«k» v] (entries {1 2}) :key k] (+ k v))",
+            &name,
+            "(for-each [[neu v] (entries {1 2}) :key neu] (+ neu v))",
+        ),
+        // The name behind hides the one before (DATA-06).
+        (
+            "(let [a 1 f (fn [a [«a» _]] a)] (f a (pair 1 2)))",
+            &name,
+            "(let [a 1 f (fn [a [neu _]] neu)] (f a (pair 1 2)))",
+        ),
+        // A node that is taken apart takes both of its names with it, and its copy has one.
+        (
+            "(let [[a b] «(pair 1 (max 2 3))» c 3] (+ a b c))",
+            &delete,
+            "(let [max1 (max 2 3) c 3] (+ _ _ c))",
+        ),
+        (
+            "(let [[a b] «(pair 1 2)»] (+ a b))",
+            &copy,
+            "(let [[a b] (pair 1 2) pair1 (pair 1 2)] (+ a b))",
+        ),
+        // A wire from one of its names, also to what stood before it.
+        (
+            "(let [c (max _ 1) [a «b»] (pair 1 2)] (+ c a))",
+            &to_the_first,
+            "(let [[a b] (pair 1 2) c (max b 1)] (+ c a))",
+        ),
+        (
+            "(for-each [[k «v»] (entries {1 2})] (+ _ k))",
+            &to_the_body,
+            "(for-each [[k v] (entries {1 2})] (+ v k))",
+        ),
+        // What needs such a name goes with the binding that gives it.
+        (
+            "(let [c (max _ 1) [a b] (pair 1 2) «d» (+ b 1)] (+ c a))",
+            &to_the_first,
+            "(let [[a b] (pair 1 2) d (+ b 1) c (max d 1)] (+ c a))",
+        ),
+        // Into the place of its one reader, also into a pair that is taken apart.
+        (
+            "(let [«x» (max 1 2) [a b] (pair x 3)] (+ a b))",
+            &unname,
+            "(let [[a b] (pair (max 1 2) 3)] (+ a b))",
+        ),
+        // The names in such a vector become parameters of a definition.
+        (
+            "(let [[a b] (pair 1 2)] «(+ a b)»)",
+            &group,
+            "(defop teil [(a Int) (b Int)] -> Int (+ a b))\n\n(let [[a b] (pair 1 2)] (teil a b))",
+        ),
+        (
+            "(for-each [[k v] (entries {1 2})] «(+ k v)»)",
+            &group,
+            "(defop teil [(k Int) (v Int)] -> Int (+ k v))\n\n\
+             (for-each [[k v] (entries {1 2})] (teil k v))",
+        ),
+        // A method of an `instance` takes no pair apart.
+        (
+            "(defop «a» [] -> Int 1)\n(instance Mass P (mass [[a b]] (a)))\n(a)",
+            &name,
+            "(defop neu [] -> Int 1)\n(instance Mass P (mass [[a b]] (neu)))\n(neu)",
+        ),
+        // In a definition that is dissolved they get other names where theirs are taken.
+        (
+            "(defop f [(p (Pair Int Int))] -> Int (let [[a b] p] (+ a b)))\n\
+             (let [a 1] «(f (pair a 2))»)",
+            &dissolve,
+            "(defop f [(p (Pair Int Int))] -> Int (let [[a b] p] (+ a b)))\n\
+             (let [a 1 [a2 b] (pair a 2)] (+ a2 b))",
+        ),
+        (
+            "(defop f [(m (Map Int Int))] -> (List Int) (for-each [[a b] (entries m) :key a] b))\n\
+             (let [a 1] «(f {a 2})»)",
+            &dissolve,
+            "(defop f [(m (Map Int Int))] -> (List Int) (for-each [[a b] (entries m) :key a] b))\n\
+             (let [a 1] (for-each [[a2 b] (entries {a 2}) :key a2] b))",
+        ),
+    ];
+    for &(before, gesture, wanted) in written {
+        let (text, place) = marked(before);
+        assert_eq!(changed(&text, &gesture(place)).text, wanted, "{before}");
+    }
+    let taken = Refusal::Taken("neu".into());
+    let refused: &[(&str, On, Refusal)] = &[
+        ("(let [[«a» neu] (pair 1 2)] a)", &name, taken.clone()),
+        ("(let [neu 1 [«a» b] (pair 1 2)] a)", &name, taken.clone()),
+        ("(let [«a» 1 [b neu] (pair 1 2)] a)", &name, taken.clone()),
+        ("(for-each [[«k» v] m neu l] k)", &name, taken),
+        // The pair has two names and no third, and no expression of its own for one of them.
+        ("(let [[a b] «(pair 1 2)»] a)", &name, Refusal::Place),
+        ("(let [[«a» b] (pair 1 2)] a)", &unname, Refusal::Place),
+        ("(let [[a b] «(pair 1 2)»] a)", &unname, Refusal::Place),
+        ("(let [[«a» b] (pair 1 2)] a)", &delete, Refusal::Place),
+        ("(let [«[a b]» (pair 1 2)] a)", &delete, Refusal::Place),
+        (
+            "(let [c (max _ 1) [a b] «(pair 1 2)»] c)",
+            &to_the_first,
+            Refusal::Place,
+        ),
+        // Its copy would look back at what has no name there.
+        (
+            "(let [[a b] «(pair (+ (prev a 0) 1) 2)»] a)",
+            &copy,
+            Refusal::Place,
+        ),
+    ];
+    for (before, gesture, why) in refused {
+        let (text, place) = marked(before);
+        assert_eq!(change(&text, &gesture(place)), Err(why.clone()), "{before}");
+    }
+}
+
 /// Where its place does not say which expression was which, the change does, so that a swap can
 /// leave its state with it: the calls from outside inwards, and last the expression.
 #[test]
@@ -1075,6 +1295,12 @@ fn what_moves_is_named() {
     assert_eq!(
         moved(whole, named("«(+ (sqrt 1.0) 2.0)»", "neu")),
         ["(+ (sqrt 1.0) 2.0) => (+ (sqrt 1.0) 2.0)"]
+    );
+    // The place of a node that is taken apart is its vector, and one of its names is a part of it.
+    let pairs = "(let [[a b] (pair 1 2) [c d] (pair (+ a 1) b)] (+ c d))";
+    assert_eq!(
+        moved(pairs, named("[«c» d]", "neu")),
+        ["(pair (+ a 1) b) => (pair (+ a 1) b)"]
     );
     // What stays where it was, and a copy, are named nowhere.
     for step in [
@@ -1420,6 +1646,23 @@ const COUNTERS: &str = "\
                                           (prev a 7))))
 ";
 
+/// A program that takes pairs apart in a `let`, a `fn` and a `for-each`, with state in one part of
+/// a pair and over the elements.
+const PAIRS: &str = "\
+(defop beide [(p (Pair Int Int)) :mal (mal Int :default 2)] -> Int
+  (let [[a b] p] (+ (* a mal) b)))
+
+(let [t       (+ (prev t 0) 1)
+      paar    (pair t (* t 2))
+      [u v]   (pair (+ (prev u 3) 1) (mod t 4))
+      tabelle {t 1 (+ t v 1) u}
+      laengen (for-each [[k w] (entries tabelle) :key k] (+ (* k 10) (let [n (+ (prev n 0) w)] n)))
+      um      (fn [[l r] n] (pair r (+ l n)))
+      [_ r]   (um paar u)
+      summe   (fold 0 (keys tabelle) (fn [s k] (+ s k)))]
+  (+ (beide paar) (beide (pair v r) :mal 3) (fold 0 laengen (fn [s k] (+ s k))) summe u))
+";
+
 /// What a program gives in its first ticks.
 fn values(text: &str) -> Vec<Option<Value>> {
     match run(&Program::new(text), &Recording::ticks(7)) {
@@ -1433,10 +1676,11 @@ fn values(text: &str) -> Vec<Option<Value>> {
 #[test]
 fn what_only_changes_the_text_changes_no_value() {
     let mut chance = Chance(2);
-    let before = values(COUNTERS);
     let mut written = 0;
-    for _ in 0..60 {
-        let mut text = COUNTERS.to_string();
+    for k in 0..90 {
+        let program = [COUNTERS, COUNTERS, PAIRS][k % 3];
+        let before = values(program);
+        let mut text = program.to_string();
         for _ in 0..60 {
             let gesture = any(&text, &mut chance);
             if !matches!(
@@ -1460,23 +1704,29 @@ fn what_only_changes_the_text_changes_no_value() {
     assert!(written > 300, "{written} gestures were written");
 }
 
-/// Nodes put into a definition give what they gave (DEFOP-02, DEFOP-03).
-#[test]
-fn a_definition_gives_what_its_nodes_gave() {
-    let before = values(COUNTERS);
-    let tree = tree(COUNTERS);
+/// Puts each node of a program into a definition of its own, and says how often that was written.
+/// Every other name than these is an `Int`, and the node gives one of the results.
+fn put_into_definitions(program: &str, types: &[(&str, &str)], results: &[&str]) -> usize {
+    let before = values(program);
+    let tree = tree(program);
+    let names = tree.nodes().iter().filter_map(|node| match node.item {
+        Item::Leaf(name) => Some(name),
+        _ => None,
+    });
+    let of = |name: &str| types.iter().find(|(of, _)| *of == name);
+    let types: Vec<(String, String)> = names
+        .map(|name| (name.into(), of(name).map_or("Int", |(_, of)| of).into()))
+        .collect();
     let mut written = 0;
     for node in 0..tree.size() {
         let same = |result: &&str| {
-            let of = |name: &str| if name == "drei" { "Bool" } else { "Int" };
-            let names = ["t", "drei", "a", "b", "k", "l", "um", "ab", "n", "x"];
             let gesture = Gesture::Group {
                 nodes: vec![tree.place(node)],
                 name: "teil".into(),
-                types: names.map(|name| (name.into(), of(name).into())).into(),
+                types: types.clone(),
                 result: result.to_string(),
             };
-            let Ok(change) = change(COUNTERS, &gesture) else {
+            let Ok(change) = change(program, &gesture) else {
                 return None;
             };
             match run(&Program::new(&change.text), &Recording::ticks(7)) {
@@ -1488,7 +1738,7 @@ fn a_definition_gives_what_its_nodes_gave() {
             }
         };
         // The one type fits or the other.
-        let given: Vec<bool> = ["Int", "Bool"].iter().filter_map(same).collect();
+        let given: Vec<bool> = results.iter().filter_map(same).collect();
         assert!(
             given.is_empty() || given.contains(&true),
             "{}",
@@ -1496,5 +1746,33 @@ fn a_definition_gives_what_its_nodes_gave() {
         );
         written += usize::from(!given.is_empty());
     }
+    written
+}
+
+/// Nodes put into a definition give what they gave (DEFOP-02, DEFOP-03).
+#[test]
+fn a_definition_gives_what_its_nodes_gave() {
+    let written = put_into_definitions(COUNTERS, &[("drei", "Bool")], &["Int", "Bool"]);
+    assert!(written > 30, "{written} definitions were written");
+    let (pair, map, list) = ("(Pair Int Int)", "(Map Int Int)", "(List Int)");
+    let of_a_pair = "(Fn [(Pair Int Int) Int] (Pair Int Int))";
+    let names = [
+        ("paar", pair),
+        ("p", pair),
+        ("tabelle", map),
+        ("laengen", list),
+    ];
+    let types = [&names[..], &[("um", of_a_pair)]].concat();
+    let of_two = "(Fn [Int Int] Int)";
+    let results = [
+        "Int",
+        pair,
+        map,
+        list,
+        of_a_pair,
+        of_two,
+        "(List (Pair Int Int))",
+    ];
+    let written = put_into_definitions(PAIRS, &types, &results);
     assert!(written > 30, "{written} definitions were written");
 }

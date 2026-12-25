@@ -35,3 +35,17 @@ Auch was ein `every-when` sich von den Eintritten seines Kontexts merkt ([[ENTER
     (every-when true (if (entered?) 1 0))
     5))
 ```
+
+Das gilt auch, wenn das `every-when` nicht mehr der ganze Zweig ist. Der Zweig ist derselbe, und in Tick 4 sieht der Körper keinen Eintritt:
+
+```fuga clean value=1,0,0,100,100
+(let [t (+ (prev t 0) 1)]
+  (if (> t 0)
+    (every-when (= (mod t 2) 0) (if (entered?) t 0))
+    0))
+;; === swap 3
+(let [t (+ (prev t 0) 1)]
+  (if (> t 0)
+    (+ 100 (every-when (= (mod t 2) 0) (if (entered?) t 0)))
+    0))
+```

@@ -93,6 +93,40 @@ fn an_edge_is_a_condition_that_was_not_so_before() {
     }
 }
 
+/// An enum with payloads, and values of it that change over the ticks.
+const MODES: &str = "(defenum Mode (Off) (On Int) (Mix Float Bool))\n";
+const OF_MODES: &[&str] = &[
+    "(Off)",
+    "(On t)",
+    "(if (< t 4) (Off) (On t))",
+    "(if (= (mod t 3) 0) (Mix 0.5 (< t 5)) (On t))",
+    "(let [m (if (= (mod t 2) 0) (Off) (match (prev m (Off)) ((Off) (On t)) (_ (Mix 1.0 true))))] m)",
+];
+
+/// STATE-09: a `became?` is the `rising` over the `is`, and that over the `match` of LIB-56.
+#[test]
+fn a_became_is_the_edge_of_its_case() {
+    for value in OF_MODES {
+        for (case, pattern) in [("Off", "(Off)"), ("On", "(On _)"), ("Mix", "(Mix _ _)")] {
+            for place in PLACES {
+                let of = |edge: &str| {
+                    let text = over_ticks(&place.replace("HERE", edge));
+                    shown(&values(&format!("{MODES}{text}")))
+                };
+                let became = of(&format!("(became? {value} {case})"));
+                let is = of(&format!("(rising (is {value} {case}))"));
+                let written = format!("(match {value} ({pattern} true) (_ false))");
+                assert_eq!(became, is, "{value} {case} {place}");
+                assert_eq!(
+                    became,
+                    of(&format!("(rising {written})")),
+                    "{value} {case} {place}"
+                );
+            }
+        }
+    }
+}
+
 /// STATE-06: a `Bool` changes at both of its edges, and a value that stays does not change.
 #[test]
 fn a_condition_changes_at_its_edges() {
@@ -104,6 +138,40 @@ fn a_condition_changes_at_its_edges() {
     }
     for still in ["1", "-0.0", "(vec2 0.5)", "[:a :b]", "\"a\""] {
         same_everywhere(&format!("(changed? {still})"), "(changed? 0)");
+    }
+}
+
+/// STATE-06: `changed?` over a list is what `=` says of it and the one before, wherever they differ, also where
+/// several lists share their elements, begin elsewhere in each tick, or have more than are compared in one go.
+#[test]
+fn a_list_changes_with_each_of_its_elements() {
+    let all = |count: usize, at: usize| {
+        format!("(for-each [j (range {count})] (if (= j {at}) (/ t 2) j))")
+    };
+    let long = [0, 65_535, 65_536, 139_999].map(|at| all(140_000, at));
+    let short = [0, 3, 5, 6].map(|at| format!("(flatten (list {0} {0}))", all(4, at)));
+    let lengths = "(list 0 1 3 4 7 8 65536 65537 139999 140000)";
+    for of in long.iter().chain(&short) {
+        for (part, other) in [
+            ("(take c n)", "(take c 0)"),
+            ("(take-last c n)", "(take c 0)"),
+            (
+                "(if (= (mod t 2) 0) (take c n) (take-last c n))",
+                "(take c 0)",
+            ),
+            (
+                "(for-each [m (range 3)] (take c (+ n m)))",
+                "(list (take c 0))",
+            ),
+        ] {
+            let each = |says: &str| {
+                let text =
+                    format!("(let [c {of}] (for-each [n {lengths}] (let [x {part}] {says})))");
+                shown(&values(&over_ticks(&text)))
+            };
+            let before = format!("(if (= t 1) false (if (= x (prev x {other})) false true))");
+            assert_eq!(each("(changed? x)"), each(&before), "{part} of {of}");
+        }
     }
 }
 
@@ -317,6 +385,7 @@ const HELD: &[&str] = &[
     "(rising (= (mod t 3) 0))",
     "(falling (= (mod t 3) 0))",
     "(changed? [(/ t 2)])",
+    "(became? (if (= (mod t 3) 0) (Some t) (None)) Some)",
     "(first?)",
     "(time-true (< (mod t 7) 5))",
     "(since-enter)",
@@ -339,6 +408,103 @@ fn a_swap_to_the_same_program_changes_nothing() {
             assert_eq!(shown(&values(&text)), shown(&values(&swapped)), "{swapped}");
         }
     }
+}
+
+/// STATE-09, REWRITE-02: over a swap a `became?` holds what the `rising` over its `match` holds, or the engine stops,
+/// because no rule says whether it is one to a swap as well. It does not stop where it cannot matter.
+#[test]
+fn a_became_over_a_swap_is_the_edge_of_its_case() {
+    let modes = OF_MODES
+        .iter()
+        .map(|value| (*value, value.contains("prev")));
+    let modes: Vec<(&str, bool)> = modes.collect();
+    let program = |edge: &str| format!("{MODES}{}", over_ticks(&format!("[{edge}]")));
+    let mut stops = 0;
+    for &(old, one_holds) in &modes {
+        for &(new, other_holds) in &modes {
+            for (from, to) in [("Off", "Off"), ("Off", "On"), ("On", "Off")] {
+                for line in [";; === swap 4", ";; === swap 4 confirm"] {
+                    let over = |edge: &dyn Fn(&str, &str) -> String| {
+                        let [old, new] = [edge(old, from), edge(new, to)];
+                        answer(&format!("{}\n{line}\n{}", program(&old), program(&new)))
+                    };
+                    let became = over(&|value, case| format!("(became? {value} {case})"));
+                    let written = over(&|value, case| {
+                        let pattern = if case == "On" { "(On _)" } else { "(Off)" };
+                        format!("(rising (match {value} ({pattern} true) (_ false)))")
+                    });
+                    if let Outcome::Stop { .. } = became {
+                        // Of these values only the one with state in it has a `match` as well.
+                        assert!(
+                            one_holds || other_holds,
+                            "{old} {from} {new} {to}: {became:?}"
+                        );
+                        stops += 1;
+                    } else {
+                        assert_eq!(became, written, "{old} {from} {new} {to} {line}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(stops > 0);
+}
+
+/// The same where several forms with state stand beside one another, and a swap may take one of them for another one.
+#[test]
+fn a_became_beside_others_over_a_swap_is_the_edge_of_its_case() {
+    const BODIES: &[&str] = &[
+        "(let [a EDGE] [a])",
+        "(let [a (rising LOW) b EDGE] [a b])",
+        "(let [a EDGE b (rising LOW)] [a b])",
+        "(let [a HOLDS b OTHER] [a b])",
+        "(let [a OTHER b HOLDS] [a b])",
+        "[EDGE (rising LOW)]",
+        "[EDGE (rising (not LOW))]",
+        "[OTHER HOLDS]",
+        "[AGAIN OTHER HOLDS]",
+        "[EDGE (every-when LOW OTHER) (match VALUE ((On n) (+ (prev n 0) n)) (_ 0))]",
+        "[EDGE (every-when LOW EDGE) (match VALUE ((On n) (+ (prev n 0) n)) (_ 1))]",
+    ];
+    let held = |low: &str| format!("(let [m (if {low} (prev m (Off)) (On t))] m)");
+    let (low, value) = ("(< (mod t 4) 2)", "(if (< (mod t 4) 2) (Off) (On t))");
+    let edges = [
+        ("EDGE", value.to_string(), "On", "(On _)"),
+        ("OTHER", value.to_string(), "Off", "(Off)"),
+        ("HOLDS", held(low), "On", "(On _)"),
+        ("AGAIN", held("(< (mod t 3) 1)"), "Off", "(Off)"),
+    ];
+    let program = |body: &str, is_short: bool| {
+        let mut text = body.to_string();
+        for (word, value, case, pattern) in &edges {
+            let edge = match is_short {
+                true => format!("(became? {value} {case})"),
+                false => format!("(rising (match {value} ({pattern} true) (_ false)))"),
+            };
+            text = text.replace(word, &edge);
+        }
+        let text = text.replace("VALUE", value).replace("LOW", low);
+        format!("{MODES}{}", over_ticks(&text))
+    };
+    let mut stops = Vec::new();
+    for (from, old) in BODIES.iter().enumerate() {
+        for (to, new) in BODIES.iter().enumerate() {
+            for swap in ["2", "3 confirm", "4", "5 confirm"] {
+                let over = |is_short: bool| {
+                    let [old, new] = [old, new].map(|body| program(body, is_short));
+                    answer(&format!("{old}\n;; === swap {swap}\n{new}"))
+                };
+                match over(true) {
+                    Outcome::Stop { .. } => stops.push([from, to]),
+                    became => assert_eq!(became, over(false), "{old} {new} {swap}"),
+                }
+            }
+        }
+    }
+    let stays = |of: [usize; 2]| !stops.contains(&of);
+    assert!((0..BODIES.len()).all(|of| stays([of, of])), "{stops:?}");
+    assert!(stays([5, 6]) && stays([9, 10]), "{stops:?}");
+    assert!(!stays([1, 0]) && !stays([3, 4]), "{stops:?}");
 }
 
 /// STATE-30: after a swap to another depth a `history` gives as much of what it held as there is place for.

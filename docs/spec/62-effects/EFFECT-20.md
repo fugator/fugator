@@ -86,6 +86,17 @@ Ein Modul der Bibliothek ([[LIB-01]]) bringt ohne `:as` keinen Namen ([[MOD-06]]
 (melde 1)
 ```
 
+Trägt ein anderes Modul einen `defop` `x`, den dieses hier nicht sieht, meldet der Prüfer das Ziel `x` wie jedes andere; das erste `x` ist der Parameter ([[MOD-13]]):
+
+```fuga finding=E-PORT-04@2
+(use m :as teile)
+(defop melde [(x Int)] -> Unit (send x -> x))
+(melde 1)
+;; ---
+(module m)
+(defop x [] -> Int 2)
+```
+
 ## Modell
 
 Der Prüfer kennt die Ziele eines `send` aus [[62-effects]]: `show` und `system` und die Deklarationen auf oberster Ebene. Benutzt das Modul des Operators ein Modul, das nicht im Programm steht, kann eine Deklaration, die Nachrichten annimmt, auch von dort kommen, und der Prüfer meldet das Ziel nicht ([[MOD-52]]), wie im Körper einer Island (`island_target` und `from_outside` in [[61-ports]]).
