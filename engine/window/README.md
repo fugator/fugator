@@ -89,7 +89,8 @@ nothing else in the window: a space does not press the button that was used last
 the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
 window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
 `"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
-or the key of the system. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
+or the key of the system. A key that was down before the window came to the front counts from when it is pressed anew.
+What of this holds asks #823. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button

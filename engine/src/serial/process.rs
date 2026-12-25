@@ -27,7 +27,8 @@ const OUT: u8 = 3;
 
 /// The process, once the port is open.
 pub(crate) struct Process {
-    child: Child,
+    /// None once it is to end.
+    child: Option<Child>,
     /// Without it the process closes the port.
     asks: Option<ChildStdin>,
     parts: Receiver<Vec<u8>>,
@@ -60,7 +61,7 @@ pub(super) fn open(
 
 #[cfg(windows)]
 pub(super) fn closes(process: Process) {
-    std::thread::spawn(move || drop(process));
+    drop(process);
 }
 
 impl Process {
@@ -83,7 +84,7 @@ impl Process {
         let is_going_out = Arc::new(AtomicBool::new(false));
         let is_out = Arc::clone(&is_going_out);
         let mut process = Process {
-            child,
+            child: Some(child),
             asks,
             parts,
             came: VecDeque::new(),
@@ -102,7 +103,8 @@ impl Process {
                 Err(problem) => {
                     // What it wrote on standard error says more, if it is over.
                     process.asks = None;
-                    ends_well(&mut process.child, PATIENCE)?;
+                    let mut child = process.child.take().expect("it has not ended");
+                    ends_well(&mut child, PATIENCE)?;
                     return Err(problem);
                 }
             }
@@ -165,8 +167,10 @@ impl Write for Process {
 impl Drop for Process {
     fn drop(&mut self) {
         self.asks = None;
-        // One that does not end by itself is ended.
-        let _ = ends_well(&mut self.child, PATIENCE);
+        if let Some(mut child) = self.child.take() {
+            // One that does not end by itself is ended; nobody waits for that.
+            std::thread::spawn(move || ends_well(&mut child, PATIENCE));
+        }
     }
 }
 
@@ -220,7 +224,7 @@ mod tests {
         writes(b"abcde\n");
         assert_eq!(read(&mut process, 10), b"12345abcde");
         // Without the process there is no port.
-        process.child.kill().unwrap();
+        process.child.as_mut().unwrap().kill().unwrap();
         assert_eq!(read(&mut process, 1), b"");
         assert_eq!(process.read(&mut [0]).unwrap(), 0);
     }

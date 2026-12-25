@@ -35,11 +35,18 @@ pub(super) fn open(
         Ok(()) | Err(TryLockError::Error(_)) => {}
     }
     let words = "raw -echo -iexten cs8 -parenb -cstopb -crtscts clocal cread";
+    // By its name and not as the standard input, so that `stty` never sets the terminal of whoever performs.
+    let port = if cfg!(target_vendor = "apple") {
+        "-f"
+    } else {
+        "-F"
+    };
     let stty = Command::new("stty")
+        .args([port, name])
         .arg(baud.to_string())
         .args(words.split(' '))
         .env("LC_ALL", "C")
-        .stdin(file.try_clone()?)
+        .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
         .spawn();

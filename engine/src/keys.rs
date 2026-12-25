@@ -4,10 +4,11 @@
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::Value;
+use crate::play::Incoming;
 use crate::shown::shown_value;
 use crate::unicode::normal::composed;
 
-/// How many strokes wait at most for a program that takes none.
+/// How many strokes wait at most for a program that takes none; behind them no more keys go down.
 const WAITING: usize = 1000;
 
 /// What happens to a key.
@@ -54,7 +55,9 @@ impl Keyboard {
     /// A stroke for the program that performs. Says whether one hears it.
     pub fn is_struck(&self, stroke: Stroke) -> bool {
         let mut waiting = self.waiting();
-        if waiting.is_heard && waiting.strokes.len() < WAITING {
+        // One that lets go always gets through, so that no key hangs.
+        let has_room = waiting.strokes.len() < WAITING || !matches!(stroke, Stroke::Down { .. });
+        if waiting.is_heard && has_room {
             waiting.strokes.push(stroke);
         }
         waiting.is_heard
@@ -100,15 +103,18 @@ impl Drop for Ears {
     }
 }
 
-/// The keys that are held for a `Keyboard`, each with its place and its name as it is written, in the order in which they
-/// were pressed.
+/// The keys that are held for a `Keyboard`, each with its place and its name, in the order in which they were pressed.
 #[derive(Debug, Default)]
 pub(crate) struct Held(Vec<(String, String)>);
 
 impl Held {
-    /// What the `Keyboard` of this name delivers for a stroke, as the lines of a script.
-    pub(crate) fn hears(&mut self, device: &str, stroke: &Stroke) -> Vec<String> {
-        let mut lines = Vec::new();
+    /// What the `Keyboard` of this name delivers for a stroke.
+    pub(crate) fn hears(&mut self, device: &str, stroke: &Stroke) -> Vec<Incoming> {
+        let mut come = Vec::new();
+        let says = |output: &str, text: &str| {
+            let text = shown_value(&Value::String(text.to_string()));
+            Incoming::Says(format!("{device} {output} {text}"))
+        };
         match stroke {
             Stroke::Down {
                 place,
@@ -119,47 +125,38 @@ impl Held {
                 let is_held = self.0.iter().any(|(held, _)| held == place);
                 if !is_held && *is_again {
                     // It was pressed before this one heard it, and is held for others.
-                    return lines;
+                    return come;
                 }
                 if !is_held {
                     // A key that is held presses once (DEVICE-31).
-                    let name = written(name);
-                    lines.push(format!("{device} pressed {name}"));
+                    let name = composed(name).into_owned();
+                    come.push(says("pressed", &name));
                     self.0.push((place.clone(), name));
-                    lines.push(self.line(device));
+                    come.push(self.all(device));
                 }
                 if !text.is_empty() {
-                    lines.push(format!("{device} text {}", written(text)));
+                    come.push(says("text", &composed(text)));
                 }
             }
             Stroke::Up { place } => {
                 if let Some(k) = self.0.iter().position(|(held, _)| held == place) {
                     // By the name it was pressed with (DEVICE-30).
                     let (_, name) = self.0.remove(k);
-                    lines.push(format!("{device} released {name}"));
-                    lines.push(self.line(device));
+                    come.push(says("released", &name));
+                    come.push(self.all(device));
                 }
             }
             Stroke::Away => {
                 while let Some((place, _)) = self.0.first().cloned() {
-                    lines.extend(self.hears(device, &Stroke::Up { place }));
+                    come.extend(self.hears(device, &Stroke::Up { place }));
                 }
             }
         }
-        lines
+        come
     }
 
-    fn line(&self, device: &str) -> String {
-        if self.0.is_empty() {
-            // Of `[]` a script does not know what it is a list of.
-            return format!("{device} held (list String)");
-        }
-        let names: Vec<_> = self.0.iter().map(|(_, name)| name.as_str()).collect();
-        format!("{device} held [{}]", names.join(" "))
+    fn all(&self, device: &str) -> Incoming {
+        let names = self.0.iter().map(|(_, name)| name.clone());
+        Incoming::Held(device.to_string(), names.collect())
     }
-}
-
-/// A text as a script has it, in the form that every text of a device has (DEVICE-61).
-fn written(text: &str) -> String {
-    shown_value(&Value::String(composed(text).into_owned()))
 }

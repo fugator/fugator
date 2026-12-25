@@ -10,7 +10,6 @@ use std::collections::{BTreeMap, HashSet};
 use std::hash::{BuildHasher, RandomState};
 use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
 use crate::Value;
@@ -22,7 +21,7 @@ use crate::message::written;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Argument, Message};
 use crate::play::{Incoming, Peripheral, Sent};
-use crate::serial::{self, Port};
+use crate::serial::{Opening, Port};
 
 /// How long the engine waits before it tries again to open a device.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -79,8 +78,8 @@ struct Open {
 enum Link {
     Socket(UdpSocket),
     Port(Box<Port>),
-    /// Nothing yet: a serial port takes a while to open, and from here it comes, or why it does not yet.
-    Opening(Receiver<io::Result<Port>>),
+    /// Nothing yet: a serial port takes a while to open.
+    Opening(Opening),
     /// The keys that are held.
     Keys(Held),
 }
@@ -256,6 +255,8 @@ impl Network {
             while let Some(state) = open.is_opened(Duration::ZERO) {
                 told.extend(open.tells(state));
             }
+            // What came in while it was opened stands behind that it is there.
+            incoming.extend(open.turns(&mut self.gone));
             let name = &open.of.name;
             let came = match (&mut open.link, &open.plan) {
                 (Some(Link::Port(port)), _) => Some(port.lines().map(|(lines, reason)| {
@@ -272,13 +273,12 @@ impl Network {
                     }))
                 }
                 (Some(Link::Keys(held)), _) => {
-                    let lines = strokes.iter().flat_map(|stroke| held.hears(name, stroke));
-                    Some(Ok((lines.map(Incoming::Says).collect(), None)))
+                    let come = strokes.iter().flat_map(|stroke| held.hears(name, stroke));
+                    Some(Ok((come.collect(), None)))
                 }
                 _ => None,
             };
             match came {
-                Some(Ok(_)) if !open.is_there => {}
                 Some(Ok((come, other))) => {
                     incoming.extend(come);
                     let is_new = other.is_some() && self.missed.insert((name.clone(), None));
@@ -299,17 +299,7 @@ impl Network {
                 }
                 None => {}
             }
-            if open.is_open() != open.is_there {
-                open.is_there = !open.is_there;
-                let name = open.of.name.clone();
-                incoming.push(match open.is_there {
-                    true => Incoming::Back(name),
-                    false => {
-                        self.gone.push(name.clone());
-                        Incoming::Gone(name)
-                    }
-                });
-            }
+            incoming.extend(open.turns(&mut self.gone));
         }
         (incoming, told)
     }
@@ -454,12 +444,28 @@ impl Open {
         )
     }
 
+    /// What the program hears if it was opened or closed since it heard that last; `gone` gets its name if it was closed.
+    fn turns(&mut self, gone: &mut Vec<String>) -> Option<Incoming> {
+        if self.is_open() == self.is_there {
+            return None;
+        }
+        self.is_there = !self.is_there;
+        let name = self.of.name.clone();
+        Some(match self.is_there {
+            true => Incoming::Back(name),
+            false => {
+                gone.push(name.clone());
+                Incoming::Gone(name)
+            }
+        })
+    }
+
     /// How it is now, if it is one that takes a while to open and there is something new; waits so long for that.
     fn is_opened(&mut self, patience: Duration) -> Option<State> {
         let Some(Link::Opening(opening)) = &self.link else {
             return None;
         };
-        let opened = opening.recv_timeout(patience).ok()?;
+        let opened = opening.hears(patience)?;
         let says = self.plan.as_ref().map(Plan::says).unwrap_or_default();
         Some(match opened {
             Ok(port) => {
@@ -610,7 +616,7 @@ impl Plan {
                 socket.set_nonblocking(true)?;
                 socket
             }
-            Plan::Serial(name, baud) => return Ok(Link::Opening(serial::opens(name, *baud))),
+            Plan::Serial(name, baud) => return Ok(Link::Opening(Opening::begin(name, *baud))),
             Plan::Keys => return Ok(Link::Keys(Held::default())),
             Plan::Light(_, To::Answering(..)) => {
                 let nodes = match nodes {

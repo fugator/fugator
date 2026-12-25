@@ -129,6 +129,22 @@ fn told(
     Ok(format!("{line} {value}"))
 }
 
+/// The line of a script that says which keys are held at the `Keyboard` of this name (DEVICE-28).
+pub(crate) fn held(version: &Version<'_>, device: &str, keys: &[String]) -> String {
+    let hides = |name: &str| version.modules.hides.contains(name);
+    let keys: Vec<String> = keys
+        .iter()
+        .map(|key| shown_value(&Value::String(key.clone())))
+        .collect();
+    // Of `[]` alone a script does not know what it is a list of.
+    let keys = match keys.is_empty() {
+        false => format!("[{}]", keys.join(" ")),
+        true if hides("list") || hides("String") => r#"(if true [] [""])"#.to_string(),
+        true => "(list String)".to_string(),
+    };
+    format!("{device} held {keys}")
+}
+
 /// The words of a line from a serial port (DEVICE-06).
 pub(crate) fn words(line: &str) -> impl Iterator<Item = &str> {
     line.split([',', ';', '\t', ' '])

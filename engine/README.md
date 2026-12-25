@@ -876,7 +876,7 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   no parity and one stop bit. A line ends with LF or CR LF when it comes in, and with LF when it goes out. On Linux and
   macOS the engine opens the port as a file, such as `"/dev/ttyACM0"` or `"/dev/cu.usbmodem101"`, and has the command
   `stty` set it; on Windows a process of PowerShell holds it, such as `"COM3"`. That takes a while: a program that begins
-  waits for it at most ten seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
+  waits for it at most five seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
   one of those that lock it, as the engine does.
 
   A line whose words do not fit the entries does nothing (DEVICE-07), and the command says so once for each number of

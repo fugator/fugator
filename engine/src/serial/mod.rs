@@ -3,7 +3,7 @@
 
 use std::io::{self, ErrorKind, Read, Write};
 use std::process::Child;
-use std::sync::mpsc::{Receiver, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant};
 
 #[cfg(not(windows))]
@@ -54,31 +54,44 @@ pub(crate) struct Port<F = system::Cable> {
     goes: Vec<u8>,
 }
 
-/// Opens the port of this name at so many bits a second, and says why it does not each time that it cannot, until it can
-/// or nobody hears it any more. That takes a while, so it is done beside the program.
-pub(crate) fn opens(name: &str, baud: u32) -> Receiver<io::Result<Port>> {
-    let (send, hear) = channel();
-    let name = name.to_string();
-    std::thread::spawn(move || {
-        let mut says = |why| send.send(Err(why)).is_ok();
-        loop {
-            let port = system::open(&name, baud, &mut says).map(Port::over);
-            match port.and_then(|port| port.settled(SETTLES)) {
-                Ok(port) => {
-                    // If nobody hears it, it closes with this thread.
-                    let _ = send.send(Ok(port));
-                    return;
-                }
-                Err(why) => {
-                    if !says(why) {
+/// A port that is being opened. When it is dropped, nobody tries any longer.
+pub(crate) struct Opening {
+    hear: Receiver<io::Result<Port>>,
+    _asks: Sender<()>,
+}
+
+impl Opening {
+    /// Opens the port of this name at so many bits a second, again and again until it can. That takes a while, so it is
+    /// done beside the program.
+    pub(crate) fn begin(name: &str, baud: u32) -> Opening {
+        let (send, hear) = channel();
+        let (asks, is_asked) = channel();
+        let name = name.to_string();
+        std::thread::spawn(move || {
+            let mut says = |why| send.send(Err(why)).is_ok();
+            loop {
+                let port = system::open(&name, baud, &mut says).map(Port::over);
+                match port.and_then(|port| port.settled(SETTLES)) {
+                    Ok(port) => {
+                        // If nobody hears it, it closes with this thread.
+                        let _ = send.send(Ok(port));
                         return;
                     }
-                    std::thread::sleep(AGAIN);
+                    Err(why) => drop(says(why)),
+                }
+                // Else it would take the port for a moment from whoever opens it next.
+                if is_asked.recv_timeout(AGAIN) != Err(RecvTimeoutError::Timeout) {
+                    return;
                 }
             }
-        }
-    });
-    hear
+        });
+        Opening { hear, _asks: asks }
+    }
+
+    /// The port, or why it cannot be opened yet, if there is something new; waits so long for that.
+    pub(crate) fn hears(&self, patience: Duration) -> Option<io::Result<Port>> {
+        self.hear.recv_timeout(patience).ok()
+    }
 }
 
 impl Port {
@@ -206,6 +219,7 @@ impl<F: Read + Write> Port<F> {
     fn goes_out(&mut self) -> io::Result<()> {
         while !self.goes.is_empty() {
             match self.cable.write(&self.goes) {
+                Ok(0) => return Err(ErrorKind::WriteZero.into()),
                 Ok(length) => drop(self.goes.drain(..length)),
                 Err(problem) if problem.kind() == ErrorKind::WouldBlock => break,
                 Err(problem) if problem.kind() == ErrorKind::Interrupted => {}

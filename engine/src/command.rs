@@ -430,7 +430,7 @@ pub fn perform(
 const LINES: usize = 1000;
 
 /// How long the program waits before it begins for the devices that take a while to open.
-const PATIENCE: Duration = Duration::from_secs(10);
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How much of a message is told where the program takes nothing of it.
 const MESSAGE: usize = 200;

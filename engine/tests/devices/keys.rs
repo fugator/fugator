@@ -52,6 +52,11 @@ fn struck(text: &str, ticks: usize, strokes: Vec<(usize, Stroke)>) -> Vec<Told> 
     told
 }
 
+/// How many keys are held in the last tick and whether the device is there, as [`COUNTS`] says it.
+fn in_the_end(told: &[Told]) -> Vec<&str> {
+    last(told).rsplit('|').take(2).collect()
+}
+
 /// The values of the last tick.
 fn last(told: &[Told]) -> &str {
     let mut shown = told.iter().rev().filter_map(|of| match of {
@@ -88,7 +93,8 @@ fn a_key_is_let_go_as_it_was_pressed() {
     assert_eq!(of("t released "), of("t pressed "));
     assert_eq!(of("t text ").len(), 3);
     assert_eq!(of("t held ").len(), 4);
-    assert!(last(&told).ends_with("|0|1]"), "{}", last(&told));
+    let untouched = struck(&text, 12, Vec::new());
+    assert_eq!(in_the_end(&told), in_the_end(&untouched));
     // The same evening, as its recording gives it (ZS-10).
     let lines = told.iter().filter_map(|of| match of {
         Told::Heard { at, line, .. } => Some(script_line(*at, line)? + "\n"),
@@ -107,7 +113,7 @@ fn a_key_is_let_go_as_it_was_pressed() {
     );
 }
 
-/// DEVICE-30: whoever leaves the window lets every key go.
+/// Whoever leaves the window lets every key go (#823), each as DEVICE-30 says.
 #[test]
 fn whoever_leaves_lets_go() {
     let text = format!("(Keyboard t)\n{COUNTS}");
@@ -122,7 +128,29 @@ fn whoever_leaves_lets_go() {
     let heard = heard(&told);
     let released = heard.iter().filter(|line| line.starts_with("t released"));
     assert_eq!(released.count(), 2, "{heard:?}");
-    assert!(last(&told).ends_with("|0|1]"), "{}", last(&told));
+    let untouched = struck(&text, 10, Vec::new());
+    assert_eq!(in_the_end(&told), in_the_end(&untouched));
+}
+
+/// DEVICE-30: a key hangs neither where the program calls something of its own `list`, nor where more strokes wait than
+/// it takes.
+#[test]
+fn no_key_hangs() {
+    let text = format!("(defop list [(n Int)] -> Int n)\n(Keyboard t)\n{COUNTS}");
+    let mut strokes = vec![(2, down("KeyA", "a", "a"))];
+    strokes.extend((0..2000).map(|_| (2, again("KeyA", "a", "a"))));
+    strokes.extend([
+        (2, down("KeyB", "b", "b")),
+        (2, up("KeyB")),
+        (2, up("KeyA")),
+    ]);
+    let told = struck(&text, 10, strokes);
+    let refused = told.iter().any(|of| matches!(of, Told::Refused { .. }));
+    assert!(!refused, "{told:?}");
+    let released = heard(&told).contains(&"t released \"a\"");
+    assert!(released);
+    let untouched = struck(&text, 10, Vec::new());
+    assert_eq!(in_the_end(&told), in_the_end(&untouched));
 }
 
 /// DEVICE-61: a text comes in the same however its signs are put together.

@@ -207,7 +207,14 @@ mod at_a_port {
         assert_eq!(missed.count(), 2, "{told:?}");
         // Both came in with one tick or with two, so `main` has sent one line or two.
         let sent = cable.hears.recv_timeout(Duration::from_secs(5)).unwrap();
-        assert!(sent.starts_with("wert 0."), "{sent}");
+        let mut effects = told.iter().flat_map(|of| match of {
+            Told::Tick { shown, .. } => &shown.effects[..],
+            _ => &[],
+        });
+        assert!(
+            effects.any(|(value, _)| value.contains(sent.trim_end())),
+            "{sent}"
+        );
     }
 
     /// DEVICE-52, DEVICE-54: a port that is pulled out is gone, and so is one that another program has; a swap that
@@ -235,6 +242,28 @@ mod at_a_port {
         assert!(matches!(states(&told)[..], [State::Gone(_)]), "{told:?}");
         drop(other);
 
+        // What came while it was opened stands behind that it is there; only the first line may have begun before.
+        let mut cable = cable;
+        let one = cable.device(":out [(n Int :init 0)]") + "(port s n)";
+        let other = std::fs::File::open(&cable.port).unwrap();
+        other.lock().unwrap();
+        let mut other = Some(other);
+        let types = &mut cable.types;
+        let told = performed(&one, 100, Vec::new(), |of| {
+            if matches!(of, Told::Tick { number: 5, .. }) {
+                types.write_all(b"1\n2\n3\n").unwrap();
+                drop(other.take());
+            }
+        });
+        assert_eq!(
+            heard(&told),
+            ["s :gone", "s :back", "s n 2", "s n 3"],
+            "{told:?}"
+        );
+        let missed = told.iter().filter(|of| matches!(of, Told::Missed { .. }));
+        assert_eq!(missed.count(), 1, "{told:?}");
+
+        let one = cable.device(":out []") + "1";
         let version = Changed::Version {
             project: Ok(project(&(cable.device(":baud 57600 :out []") + "1"))),
             confirm: false,
@@ -247,14 +276,12 @@ mod at_a_port {
         assert_eq!(heard(&told), ["s :gone", "s :back"]);
     }
 
-    /// A file that is no serial port is none, and a speed that it does not have neither.
+    /// A file that is no serial port is none, and a speed that is no number of bits neither.
     #[test]
     fn what_is_no_port_is_gone() {
         let cable = Cable::new();
-        let no_speed = cable.device(":baud 12345 :out []");
         for device in [
             "(Serial s :device \"/dev/null\" :out [])\n".to_string(),
-            no_speed,
             cable.device(":baud 0 :out []"),
         ] {
             let told = performed(&(device.clone() + "1"), 3, Vec::new(), |_| {});

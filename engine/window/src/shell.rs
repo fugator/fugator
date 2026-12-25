@@ -1,5 +1,6 @@
 //! The window itself, as the system gives it: it hands on what happens there to the desk, and draws what the desk shows.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -10,7 +11,7 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{Key, ModifiersState, NamedKey};
+use winit::keyboard::{Key, ModifiersState, NamedKey, PhysicalKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
@@ -85,6 +86,7 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
         kept,
         dropped: Vec::new(),
         modifiers: ModifiersState::empty(),
+        held_before: HashSet::new(),
         fonts,
         window: None,
         drawing: None,
@@ -126,6 +128,8 @@ struct Shell {
     dropped: Vec<PathBuf>,
     /// Which of Control, Alt and their like are held.
     modifiers: ModifiersState,
+    /// The keys that were held already when the window came to the front, and are still.
+    held_before: HashSet<PhysicalKey>,
     fonts: FontDefinitions,
     /// None before the system has given one.
     window: Option<Arc<Window>>,
@@ -448,6 +452,22 @@ impl Shell {
         if let WindowEvent::ModifiersChanged(now) = event {
             self.modifiers = now.state();
         }
+        // Here an X server says of the first repeat of such a key that it is pressed.
+        let is_held_before = match event {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => match (event.state.is_pressed(), is_synthetic) {
+                (true, true) => {
+                    self.held_before.insert(event.physical_key);
+                    true
+                }
+                (true, false) => self.held_before.contains(&event.physical_key),
+                (false, _) => self.held_before.remove(&event.physical_key),
+            },
+            _ => false,
+        };
         let Some(Stage { desk, performer }) = &self.stage else {
             return false;
         };
@@ -457,11 +477,7 @@ impl Shell {
                 performer.is_struck(Stroke::Away);
                 false
             }
-            WindowEvent::KeyboardInput {
-                event,
-                is_synthetic,
-                ..
-            } => {
+            WindowEvent::KeyboardInput { event, .. } => {
                 let stroke = keys::stroke(event, self.modifiers);
                 if !event.state.is_pressed() {
                     performer.is_struck(stroke);
@@ -474,8 +490,8 @@ impl Shell {
                 };
                 let drawing = self.drawing.as_ref();
                 let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
-                // One that was pressed when the window came to the front was not pressed for it.
-                !(*is_synthetic || is_for_the_window || is_typed) && performer.is_struck(stroke)
+                // One that was held before was not pressed for this window.
+                !(is_held_before || is_for_the_window || is_typed) && performer.is_struck(stroke)
             }
             _ => false,
         }

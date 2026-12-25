@@ -39,8 +39,10 @@ while ($true) {
     # Either the next part is asked for or the last one goes out, never both.
     $other = if ($written) { $written } else { $asked }
     if ([Threading.Tasks.Task]::WaitAny([Threading.Tasks.Task[]]@($heard, $other)) -eq 0) {
-        if ($heard.Result -eq 0) { exit }
-        Say 2 $comes $heard.Result
+        # Without the port this fails, and with it all of this ends. The property Result would only be empty then.
+        $length = $heard.GetAwaiter().GetResult()
+        if ($length -eq 0) { exit }
+        Say 2 $comes $length
         $heard = $line.ReadAsync($comes, 0, $comes.Length)
     } elseif ($written) {
         $written.Wait()
@@ -48,8 +50,9 @@ while ($true) {
         Say 3 @() 0
         $asked = $from.ReadAsync($goes, 0, $goes.Length)
     } else {
-        if ($asked.Result -eq 0) { break }
-        $written = $line.WriteAsync($goes, 0, $asked.Result)
+        $length = $asked.GetAwaiter().GetResult()
+        if ($length -eq 0) { break }
+        $written = $line.WriteAsync($goes, 0, $length)
     }
 }
 $port.Close()
