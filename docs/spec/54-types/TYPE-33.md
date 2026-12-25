@@ -54,6 +54,22 @@ Auch ein Fall ohne seine Klammern ist ein Gebrauch. Sein `E-AUFRUF-02` ([[ENUM-0
 (let [x A] 1)
 ```
 
+Ein `:where` mit einem Interface, das zwei Definitionen haben, verlangt am Aufruf nichts, und im Körper fehlt es nicht; fehlt das `:where` selbst, braucht es jede Reparatur ([[IFACE-03]]):
+
+```fuga finding=E-NAME-02@2
+(definterface N [t] (m [(x t)] -> Int))
+(definterface N [t] (k [(x t)] -> Int))
+(defop f [(x t)] -> Int :where [(N t)] (m x))
+(f true)
+```
+
+```fuga finding=E-NAME-02@2,E-TYP-13@3
+(definterface N [t] (m [(x t)] -> Int))
+(definterface N [t] (k [(x t)] -> Int))
+(defop f [(x t)] -> Int (m x))
+1
+```
+
 Eine Bindung verdeckt beide Definitionen ([[LET-08]]), und ihr Typ steht fest:
 
 ```fuga finding=E-NAME-02@2,E-TYP-09@4
@@ -70,4 +86,12 @@ Stehen beide Fälle in einem Enum, ist es eine Definition, und der Typ von `(A)`
 (defop f [(x Bool)] -> Bool
   (+ 1 true))
 1
+```
+
+Auch wenn eine der beiden eine Angabe hat, die das Modell nicht kennt (Kasten `options` in [[52-defop]]):
+
+```fuga finding=E-NAME-02@2 open=options
+(defop d [(x Int)] -> Int :gpu (* x 2))
+(defop d [(x Int)] -> Int (* x 2))
+(+ (d 3) true)
 ```

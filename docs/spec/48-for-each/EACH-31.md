@@ -182,3 +182,13 @@ Ebenso ein `prev` außerhalb des Körpers:
 ```
 
 Ob der Satz auch ein `prev` im Körper auf einen Namen von außerhalb meint, das dort keinen Zustand anlegt, ist offen ([[NR-201]]).
+
+Über einem Loch hält das Modell nicht an: Es sagt nicht, ob es Events sind, und das ist kein Fehler ([[TYPE-07]]):
+
+```fuga clean value=_ unfinished=1
+(for-each [x _] (entered?))
+```
+
+```fuga clean value=_ unfinished=1
+(for-each [x (filter _ (fn [y] true)) :key x] (prev x 0))
+```

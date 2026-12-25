@@ -41,6 +41,8 @@ pub(super) enum Name {
     Function,
     List,
     Pool,
+    /// What is in a `Some` (LIB-44).
+    Option,
     /// The events of a port (PORT-05).
     Events,
     /// An element of what `retain` gives (FADE-42): the type of its value.
@@ -498,6 +500,15 @@ impl Types {
         }
     }
 
+    /// What an `Option` holds in the end, of another type itself.
+    pub(super) fn behind_options(&self, t: Type) -> Type {
+        let mut at = t;
+        while self.name(at) == Some(Name::Option) {
+            at = self.args(at)[0];
+        }
+        at
+    }
+
     /// Whether it is a hole.
     pub(super) fn is_any(&self, t: Type) -> bool {
         self.now(t) == ANY
@@ -709,6 +720,16 @@ impl Types {
         self.written_in(t, 0)
     }
 
+    /// Whether a type is too deep to be written.
+    pub(super) fn is_too_deep(&self, t: Type) -> bool {
+        self.is_deeper(t, DEEPEST_WRITTEN)
+    }
+
+    fn is_deeper(&self, t: Type, than: usize) -> bool {
+        let deeper = |&of: &Type| than == 0 || self.is_deeper(of, than - 1);
+        self.args(t).iter().any(deeper)
+    }
+
     fn written_in(&self, t: Type, depth: usize) -> Option<Declared> {
         if depth > DEEPEST_WRITTEN {
             return None;
@@ -729,6 +750,7 @@ impl Types {
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
+            Name::Option => Declared::Option(Rc::new(part(0)?)),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
             Name::Geometry(of) => Declared::Geometry(of, Rc::new(part(0)?)),
             Name::Camera => Declared::Camera,

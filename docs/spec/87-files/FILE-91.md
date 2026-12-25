@@ -13,8 +13,8 @@ decisions:
 Satz N91 zu P17 ([[ADR-0133]]). Wie bei den Pfaden der Quellen ([[FILE-74]]):
 
 ```pycon
->>> written({}, 'fotos', WriteText('../a.txt', 'x'))
-({}, Case(name='Err', payload=('../a.txt liegt nicht im Ordner',)))
+>>> [show_value(part) for part in written({}, 'fotos', WriteText('../a.txt', 'x'))]
+['{}', '(Err (Error :text "../a.txt liegt nicht im Ordner" :unfinished false))']
 >>> [written({}, 'fotos', WriteText(name, 'x'))[0] for name in ('/a.txt', 'C:/a.txt', 'b/../../a.txt')]
 [{}, {}, {}]
 ```
@@ -22,8 +22,8 @@ Satz N91 zu P17 ([[ADR-0133]]). Wie bei den Pfaden der Quellen ([[FILE-74]]):
 Auch ein Name, der keine Datei nennt, sondern einen Ordner, ist es:
 
 ```pycon
->>> written({}, 'fotos', WriteText('', 'x'))
-({}, Case(name='Err', payload=('"" nennt keine Datei',)))
+>>> written({}, 'fotos', WriteText('', 'x'))[1].payload[0].fields[0]
+('text', '"" nennt keine Datei')
 >>> [written({}, 'fotos', WriteText(name, 'x'))[0] for name in ('.', 'unter/', 'unter\\', 'unter/.', 'a/b')]
 [{}, {}, {}, {}, {'fotos/a/b': 'x'}]
 ```

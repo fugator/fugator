@@ -64,6 +64,40 @@ Für einen Record ohne `=` ist `(derive Eq Dot)` die erste Instanz und gültig:
 (= (Dot :id 1) (Dot :id 1))
 ```
 
+Wo der Typ keiner ist, steht nicht fest, dass beide für denselben sind. Die Körper beider prüft der Prüfer trotzdem:
+
+```fuga finding=E-TYP-03@2,E-TYP-09@2,E-TYP-03@3
+(definterface N [t] (m [(x t)] -> Int))
+(instance N (List) (m [x] (+ 1 true)))
+(instance N (List) (m [x] 1))
+1
+```
+
+Einen Namen, den nur die Bibliothek kennen kann, nennen beide für denselben Typ, zwei Namen nicht:
+
+```fuga finding=E-TYP-14@3 open=library
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Punkt (m [x] 1))
+(instance N Punkt (m [x] 1))
+1
+```
+
+```fuga open=library
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Punkt (m [x] 1))
+(instance N Linie (m [x] 1))
+1
+```
+
+Auch den Körper einer zweiten Instanz prüft er:
+
+```fuga finding=E-TYP-14@3,E-TYP-09@3
+(definterface N [t] (m [(x t)] -> Int))
+(instance N Int (m [x] 1))
+(instance N Int (m [x] (+ x true)))
+1
+```
+
 ## Modell
 
 Der Prüfer der Typen findet die zweite Instanz in `declare_instances` und das zweite `derive` in `declare_derives` ([[59-interfaces]]).

@@ -59,8 +59,8 @@ struct Called {
     elsewhere: HashSet<usize>,
 }
 
-/// The branches of an `if`, also of one with too few or too many parts, of a `match` or of an `xfade`, or the
-/// body of a `for-each`.
+/// The branches of an `if`, also of one with too few or too many parts, of a `match` or of an `xfade`, the body of
+/// a `for-each`, or the steps of a `sequence` (STEP-37).
 fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [usize] {
     match &scoped.roles[node] {
         Role::If { .. } => &tree.children(node)[2..],
@@ -69,6 +69,7 @@ fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [
         }
         Role::Match { branches, .. } | Role::Fade { branches, .. } => branches,
         Role::ForEach { body, .. } => body,
+        Role::Sequence(steps) => steps,
         _ => &[],
     }
 }

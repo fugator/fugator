@@ -9,12 +9,13 @@
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `defisland`, `port`, Controls, triggers and the devices
-//! `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time,
-//! ids, `hash` and `random`, the operators with state but for `became?`, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`,
-//! `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
+//! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
+//! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
+//! `find-last`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
+//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
@@ -38,9 +39,6 @@ pub(crate) const TAKEN_APART: &str = "names in a vector";
 /// The value of a line of a script that names something, where one stands in the text of a module that is
 /// not the root (`72-sources`).
 pub(crate) const SCRIPTS: &str = "script of a module";
-/// What `derive` writes beside `Eq` for a record, and what `Eq`, `Ord` and `Hash` are at the other types
-/// (IFACE-20 to IFACE-35, DATA-38).
-pub(crate) const INTERFACES: &str = "interfaces of the library";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -63,7 +61,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
         "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
@@ -83,8 +80,7 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
-        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" | "parse-int"
-        | "parse-float" | "became?" => LIBRARY,
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
         "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
         | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,
