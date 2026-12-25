@@ -68,6 +68,7 @@ pub mod project;
 pub mod read;
 pub mod reading;
 mod scope;
+mod serial;
 mod session;
 mod shelf;
 pub mod shown;

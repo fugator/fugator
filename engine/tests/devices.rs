@@ -5,6 +5,8 @@
 
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/serial.rs"]
+mod serial;
 
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
@@ -36,6 +38,8 @@ struct Rehearsed {
     refused: Vec<(String, &'static str)>,
     /// The addresses of the messages that no entry took.
     missed: Vec<String>,
+    /// The lines that the entries of a `Serial` did not take.
+    left_out: Vec<String>,
     opened: Vec<Vec<Peripheral>>,
     /// For each tick of `show` where the lamps stand.
     lights: Vec<Vec<(String, Levels)>>,
@@ -66,6 +70,10 @@ impl Host for Rehearsed {
 
     fn passes_by(&mut self, _: &str, message: &Message) {
         self.missed.push(message.address.clone());
+    }
+
+    fn leaves_out(&mut self, _: &str, line: &str) {
+        self.left_out.push(line.to_string());
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {

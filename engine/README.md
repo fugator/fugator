@@ -559,10 +559,11 @@ src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
 src/osc.rs            messages of OSC, out of a packet and into one
-src/message.rs        a message as the line of a script that delivers it
+src/message.rs        a message, or a line of words, as the lines of a script that deliver it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
-src/network.rs        the devices that a program opens on the network while it plays
+src/network.rs        the devices that a program opens on the network and at a serial port while it plays
+src/serial/           a serial port: lines of text come in and go out; how each system opens one
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -810,12 +811,14 @@ engine does not yet take from the computer itself (#733).
 
 #### Messages in and out, and light
 
-The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program declares (chapter `86-devices`):
+The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` that a program declares (chapter
+`86-devices`):
 
 ```
 (OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
+(Serial arduino :device "/dev/ttyACM0" :baud 115200 :out [(wert Float :init 0.0) (taste Bool :init false)])
 ```
 
 - `OscIn` listens on its port on every network of the computer, for messages and bundles of OSC 1.0 over UDP.
@@ -868,10 +871,23 @@ The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program de
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
+- `Serial` reads and writes lines of UTF-8 at a serial port, as an Arduino has one (DEVICE-06, DEVICE-94), with 8 bits,
+  no parity and one stop bit. A line ends with LF or CR LF when it comes in, and with LF when it goes out. On Linux and
+  macOS the engine opens the port as a file, such as `"/dev/ttyACM0"` or `"/dev/cu.usbmodem101"`, and has the command
+  `stty` set it; on Windows a process of PowerShell holds it, such as `"COM3"`. That takes a while: a program that begins
+  waits for it at most ten seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
+  one of those that lock it, as the engine does.
+
+  A line whose words do not fit the entries does nothing (DEVICE-07), and the command says so once for each number of
+  words. The first line does not count either if it comes within 50 milliseconds after the port is open: it may have begun
+  before, and `0.25` without its beginning is `25`. So a board that says once how it is, and then only what changes, waits
+  that long before it does. Whether that is right, and which words are numbers, such as `1e5`, asks #823. What the port
+  does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
+  than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
-- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the
-  beginning, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
-  delivers, such as `knopf pressed`. What the program sends to a `Serial` goes nowhere.
+- A `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the beginning, and
+  the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
+  `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

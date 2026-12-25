@@ -99,6 +99,9 @@ pub(crate) fn play<'v>(
                     (Judged::PassesBy, Incoming::Message(device, message)) => {
                         host.passes_by(device, message);
                     }
+                    (Judged::PassesBy, Incoming::Words(device, line)) => {
+                        host.leaves_out(device, line);
+                    }
                     (Judged::PassesBy, _) => {}
                 }
             }
