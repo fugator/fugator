@@ -21,7 +21,7 @@ _
 (port a m)
 ```
 
-Auch im Körper eines `defop` macht ein `send` keinen Ausgang von `main` ([[PORT-32]]), ebenso wenig der Operator, der am Kopf eines Aufrufs fehlt, oder die Zahl, die hinter `:depth` im Text stehen muss ([[STATE-31]]):
+Auch im Körper eines `defop` macht ein `send` keinen Ausgang von `main` ([[PORT-32]]), ebenso wenig der Operator, der am Kopf eines Aufrufs fehlt, auch als ganzer Schritt einer Kette ([[HOLE-03]]), oder die Zahl, die hinter `:depth` im Text stehen muss ([[STATE-31]]):
 
 ```fuga finding=E-PORT-03@2 unfinished=1
 (defop f [(x Int)] -> Unit _)
@@ -39,6 +39,11 @@ Auch im Körper eines `defop` macht ein `send` keinen Ausgang von `main` ([[PORT
 (port main p :init 0)
 ```
 
+```fuga finding=E-PORT-03@2 unfinished=1
+(|> 1 _)
+(port main p :init 0)
+```
+
 ```fuga finding=E-PORT-03@3 unfinished=1,2
 (defop f [(x Int)] -> Unit _)
 (send (_ 2) -> q)
@@ -48,6 +53,38 @@ Auch im Körper eines `defop` macht ein `send` keinen Ausgang von `main` ([[PORT
 ```fuga finding=E-PORT-03@2 unfinished=1
 (let [xs (history 1 :depth _)] (send (count xs) -> q))
 (port main p :init 0)
+```
+
+Am Kopf eines Aufrufs steht auch kein `prev`, das einen späteren Namen lesen dürfte, und kein `readback` ([[LET-03]], [[CYCLE-01]]):
+
+```fuga finding=E-NAME-01@1 unfinished=1
+(let [h (_ m 0.5)
+      m (+ 0.25 0.25)]
+  h)
+```
+
+```fuga finding=E-KAUSAL-01@1 unfinished=1
+(let [a (_ a 0)] a)
+```
+
+Der Ausgang, den das Loch in der `Venue` noch bringt, macht aus `q` keinen Ausgang für ein Bild:
+
+```fuga finding=E-PORT-04@3 open=holes unfinished=1
+(Venue Foyer _)
+(OscOut q :address "10.0.0.5" :port 53000)
+(output q 0.5)
+```
+
+Was hinter `:read` auch steht, es kommt ein `Int` heraus oder Ereignisse mit einem, nie ein `Bool`; und `bpm` ist mit jedem `:range` ein `Int` oder ein `Float`:
+
+```fuga finding=E-TYP-09@2 unfinished=2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(not (port a n :read _))
+```
+
+```fuga finding=E-TYP-09@2 open=holes unfinished=1
+(Control bpm :default 120 :range _)
+(not (control bpm))
 ```
 
 Der Typ von `n` steht da, und `:latest` gibt eine Zahl, kein Ereignis:
@@ -129,6 +166,14 @@ _
   z)
 ```
 
+Was im selben GPU-Körper steht, ruft `summe` nicht, denn dort gibt es kein `generate`:
+
+```fuga finding=E-GPU-04@2 unfinished=2 size=2x1
+(defop summe [(xs (List Float))] -> (GpuValue Float)
+  (mean (generate (rel 1.0) (fn [p] (+ (sum xs) _))) :else 0.0))
+1
+```
+
 Mit einem Argument kann `(_ quellen)` nicht `bounded` werden, denn das braucht zwei:
 
 ```fuga finding=E-GPU-04@2 unfinished=2 size=2x1
@@ -177,7 +222,7 @@ Ein Hinweis, den es auch mit dem gefüllten Loch gäbe, steht ebenso da:
   (prev n (+ 2 3)))
 ```
 
-```fuga finding=W-HINWEIS-02@3 unfinished=1,2
+```fuga finding=W-HINWEIS-02@2,W-HINWEIS-02@3 unfinished=1,2
 (let [n (+ (prev n (+ _ 1)) 1)]
   (+ (prev n (- _ 1))
      (prev n 2)))
@@ -267,6 +312,16 @@ Wo der Inhalt des Lochs selbst nur in einer Schleife rechnet, bleibt auch nach s
   (+ x y))
 ```
 
+```fuga finding=W-HINWEIS-05@1 unfinished=1
+(for-each [x (list _) y [1 2]]
+  (+ x y))
+```
+
+```fuga finding=W-HINWEIS-05@1 unfinished=1
+(for-each [x [_] y [1 2]]
+  (+ x y))
+```
+
 Zwei der drei Zweige sind schon verschieden groß, und `+` braucht jedes Argument:
 
 ```fuga finding=W-HINWEIS-30@2 unfinished=6 size=2x1 effects=2x1[1.5;1.5]->main
@@ -276,6 +331,18 @@ Zwei der drei Zweige sind schon verschieden groß, und `+` braucht jedes Argumen
                   ((A) (fill (pixels 2 1) 1.0))
                   ((B) (fill (rel 1.0) 1.0))
                   ((C) (fill _ 1.0)))))
+```
+
+Eine Größe in Pixeln und `(rel 1.0)` sind nie dieselbe, was `n` auch ist ([[FAIL-37]]):
+
+```fuga finding=W-HINWEIS-30@2 unfinished=1 size=2x1
+(let [n (+ _ 1)]
+  (output main (+ (fill (rel 1.0) 0.5) (fill (pixels n 1) 1.0))))
+```
+
+```fuga finding=W-HINWEIS-30@2 unfinished=1 size=2x1
+(let [b (prev b (fill (pixels _ 1) 1.0))]
+  (output main (+ (fill (rel 1.0) 0.5) b)))
 ```
 
 ```fuga finding=W-HINWEIS-30@1 unfinished=1 size=2x1

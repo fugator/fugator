@@ -446,6 +446,11 @@ def in_venues(trees):
     return [e for t in trees if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:] if is_declaration(e) and len(e.items) > 1]
 
 
+def venue_unfinished(facts):
+    """Is there a hole where a Venue names its outputs? It may be the Output of any name (FIND-17)."""
+    return any(is_blank(e) for t in facts.top if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:])
+
+
 def declared_names(trees):
     """The names the declarations among these trees declare."""
     return {t.items[1].text for t in declaring(trees) if is_name(t.items[1])}

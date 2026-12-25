@@ -607,6 +607,7 @@ def pool_bodies(facts):
 
 GPU_BODIES.append(pool_bodies)
 IN_GPU_BODY.append(lambda node, facts: any(lies_in(node.path, body) for body in bodies_written(facts)))
+IN_GPU_BODY.append(lambda node, facts: any(form.items[0].text == 'fn' and not_chosen(form.path[:-1], facts) for form in functions_around(node.path, facts)))      # a hole may make one of it (FIND-17)
 ```
 
 ![[GPU-06]]

@@ -5,13 +5,13 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there` und `type_read` in [[61-ports]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `calling_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
 > Was das Loch noch heilen kann, wird nicht gemeldet.
 
-Der zweite Satz der Antwort zu Karte 2 („Die, die auf jeden Fall bleiben“, [[ADR-0150]]). [[TYPE-35]] sagt es für die Befunde der Typen; dieser Satz gilt für alle. In ein Loch passt jeder Ausdruck, der dort stehen darf, am Kopf eines Aufrufs jeder Operator, aber keine Form ([[HOLE-03]]). Was auch dann falsch bleibt, meldet der Prüfer ([[FIND-18]]).
+Der zweite Satz der Antwort zu Karte 2 („Die, die auf jeden Fall bleiben“, [[ADR-0150]]). [[TYPE-35]] sagt es für die Befunde der Typen; dieser Satz gilt für alle. In ein Loch passt jeder Ausdruck, der dort stehen darf, am Kopf eines Aufrufs jeder Operator, auch einer, den das Programm erst noch definiert, aber keine Form, also auch nicht `prev` und `readback` ([[HOLE-03]]). Was auch dann falsch bleibt, meldet der Prüfer ([[FIND-18]]).
 
 In der ersten Zeile kann noch `(send 1 -> p)` stehen. Bis dahin gibt es den Ausgang nicht, und wer ihn liest, bekommt seinen Startwert:
 
@@ -40,11 +40,28 @@ Ein Loch in einer Deklaration kann der Typ `(Events Int)` werden, und dann brauc
 (count (port s n))
 ```
 
-Hinter `:read` kann `:all` stehen, und dann kommen Ereignisse heraus, keine Zahl:
+In einer `Venue` kann das Loch noch der Ausgang `wand` werden ([[PORT-49]], [[DEVICE-49]]):
+
+```fuga clean open=holes unfinished=1
+(Venue Foyer _)
+(output wand 0.5)
+```
+
+```fuga clean open=holes unfinished=1
+(Venue Foyer _)
+(ok? wand)
+```
+
+Hinter `:read` kann `:all` stehen, und dann kommen Ereignisse heraus, keine Zahl; ebenso `:latest`, und dann ist es eine:
 
 ```fuga clean value=_,_ unfinished=2
 (AudioIn mic)
 (count (port mic level :read _))
+```
+
+```fuga clean value=_,_ unfinished=2
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(+ (port a n :read _) 1)
 ```
 
 Mit zwei Kanälen kommt aus `mic` ein `Stereo`. Den kennt das Modell nicht und hält an; dass es kein `Vec2` ist, sagt es deshalb erst mit einem Kanal ([[FIND-18]]):
@@ -119,7 +136,7 @@ Was `p` ist, sagt die Größe, und mit ihr liegt fest, was `eins` und `+` bekomm
 (generate _ (fn [p] (+ (eins p.px) p.uv.x)))
 ```
 
-Wer `summe` einmal ruft, kann eine Liste fester Länge geben ([[GPU-41]]):
+Wer `summe` einmal ruft, kann ihr eine `Seq` geben, etwa `(summe (bounded [1.0 2.0] 2))` ([[GPU-41]]):
 
 ```fuga clean value=_ unfinished=3 size=2x1
 (defop summe [(xs (List Float))] -> (GpuValue Float)
@@ -139,6 +156,12 @@ Oder `generate`, und dann rechnet der `fn` je Texel ([[GPU-79]]):
 ```fuga clean value=_ unfinished=2 size=2x1
 (let [a (generate (rel 1.0) (fn [p] p.uv.x))]
   (_ (rel 1.0) (fn [p] (if (< (texel a p.px) 0.5) 1.0 2.0))))
+```
+
+```fuga clean value=0.5 unfinished=2 size=2x1
+(let [f (fn [m r]
+          (let [a (_ (rel 1.0) (fn [p] (if true m (texel r p.px))))] m))]
+  (f 0.5 (fill (rel 1.0) 0.5)))
 ```
 
 Oder ein Name, der einen Typ oder einen Fall ohne Klammern nimmt, wie `list`, `is` und `became?`:
@@ -221,12 +244,17 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
 Eine Länge, die im Loch steht, kann passen: `(list Int)` hat kein Element, `(list 1)` eines, und `(range 8)` hat eine feste Zahl davon ([[COLL-54]], [[COLL-57]]):
 
 ```fuga clean value=_ unfinished=1
-(for-each [x (list _) y [1 2]]
+(for-each [x (list _) y [1]]
   (+ x y))
 ```
 
 ```fuga clean value=_ unfinished=1
-(for-each [x [_] y [1 2]]
+(for-each [x (list _) y (list Int)]
+  (+ x y))
+```
+
+```fuga clean value=_ unfinished=1
+(for-each [x [_] y [1]]
   (+ x y))
 ```
 
@@ -274,9 +302,9 @@ Welche Instanz `(hell _)` nimmt, sagt erst der Inhalt des Lochs. Rechnet sie auf
 (generate (rel 1.0) (fn [p] (+ (* 0.0 (seconds now)) (hell _))))
 ```
 
-Steht die Instanz fest und ruft kein GPU-Körper sie auf, sind sie es nicht. Ob sie dann in jedem Tick neu rechnen, weiß das Modell nicht:
+Steht die Instanz fest und ruft kein GPU-Körper sie auf, sind sie es nicht, und der Aufruf bekommt den Hinweis. Ob das `iterate` selbst in jedem Tick neu rechnet, weiß das Modell nicht:
 
-```fuga clean open=rates
+```fuga finding=W-KOSTEN-02@3 open=rates
 (definterface Hell [t] (hell [(x t)] -> t))
 (instance Hell Float (hell [x] (iterate x 3 (fn [y i] (* y 0.5)))))
 (hell (seconds now))
@@ -294,19 +322,9 @@ Zwei Raster können gleich groß werden ([[FAIL-37]]), und ein Operator, der noc
 (output main (+ (fill (rel 1.0) 0.5) (fill (_ 1.0) 1.0)))
 ```
 
-```fuga clean value=_,_ unfinished=1 size=2x1
-(let [n (+ _ 1)]
-  (output main (+ (fill (rel 1.0) 0.5) (fill (pixels n 1) 1.0))))
-```
-
 ```fuga clean value=(),() effects=2x1[1.5;1.5]->main,2x1[1.5;1.5]->main unfinished=2 size=2x1
 (output main (+ (fill (rel 1.0) 0.5)
                 (if (< 1 2) (fill (rel 1.0) 1.0) (fill _ 1.0))))
-```
-
-```fuga clean value=_ unfinished=1 size=2x1
-(let [b (prev b (fill (pixels _ 1) 1.0))]
-  (output main (+ (fill (rel 1.0) 0.5) b)))
 ```
 
 ```fuga clean value=0,0 unfinished=1
