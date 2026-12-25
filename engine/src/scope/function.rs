@@ -1,9 +1,32 @@
 //! `fn` (`50-fn`): the form and its parameters (FN-01, FN-07).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use super::{Binding, Context, Frame, Role, Step, Walk};
+use super::{Binding, Context, Frame, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
+
+/// For each `fn` of a program in which something can have no value the expressions of the names from outside that
+/// it reads.
+pub(super) fn captures(scoped: &Scoped) -> HashMap<usize, Vec<usize>> {
+    if !scoped.can_lack() {
+        return HashMap::new();
+    }
+    let read = scoped.uses.iter();
+    let read = read.map(|used| (used.node, scoped.bindings[used.binding].expression));
+    let mut read: Vec<(usize, usize)> = read.collect();
+    read.sort_unstable();
+    let functions = scoped.all(|role| matches!(role, Role::Fn { .. })).into_iter();
+    let captured = |function: usize| {
+        let inside = function..scoped.ends[function];
+        let first = read.partition_point(|&(node, _)| node < inside.start);
+        let here = read[first..].iter().take_while(|&&(node, _)| inside.contains(&node));
+        let mut met = HashSet::new();
+        let outside = here.map(|&(_, expression)| expression);
+        let outside = outside.filter(|expression| !inside.contains(expression) && met.insert(*expression));
+        (function, outside.collect())
+    };
+    functions.map(captured).collect()
+}
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.

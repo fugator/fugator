@@ -27,7 +27,7 @@ const FROM_THE_GPU: &str = "NR-204";
 
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
-type Place = Vec<(usize, Reverse<usize>, usize)>;
+pub(super) type Place = Vec<(usize, Reverse<usize>, usize)>;
 
 /// What stands around a node.
 enum Outside<'e> {
@@ -44,6 +44,13 @@ pub(super) struct Act {
     place: Place,
     goal: Goal,
     effect: Effect,
+}
+
+impl Act {
+    /// Whether it stands behind this beginning of its place.
+    pub(super) fn is_around(&self, around: &[(usize, Reverse<usize>, usize)]) -> bool {
+        self.place.starts_with(around)
+    }
 }
 
 /// The reason to stop where this is a value on the GPU without sides, or a pool there, or has one in it.
@@ -74,7 +81,7 @@ pub(super) fn in_order(mut acts: Vec<Act>) -> Vec<(Goal, Effect)> {
 
 impl Walk<'_, '_, '_> {
     /// The place of the effect of this node in each lane.
-    fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
+    pub(super) fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
         let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);
         let mut places = vec![vec![step(id, 0)]; lanes];
         self.go_outward(instance, lanes, |outside, there| {

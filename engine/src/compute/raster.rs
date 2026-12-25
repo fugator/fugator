@@ -11,7 +11,7 @@ use super::blocks::{How, Refused};
 use super::cells::Key;
 use super::function::APPLIED;
 use super::instances::Callee;
-use super::kernel::{Built, OfATexel, Ready};
+use super::kernel::{Built, NO_KERNEL, OfATexel, Ready};
 use super::lifted::{one_of, texels_of};
 use super::{Task, Walk, blocks, port};
 use crate::Size;
@@ -611,6 +611,39 @@ impl<'t> Walk<'t, '_, '_> {
         self.calls_on_the_gpu(at);
         current.lanes = lanes;
         Ok(Some(current))
+    }
+
+    /// Goes on with a raster of which all that it needs is done, but something lacks a value: it is computed without
+    /// blocks, or has no value in its lane. Whether it did.
+    pub(super) fn passes_on_in_a_raster(&mut self, at: Key) -> Result<bool, &'static str> {
+        let generated = &self.generated[&at];
+        let lanes = generated.rasters.len();
+        if !generated.outside.is_empty() {
+            if self.are_all_there(&generated.outside) {
+                return Ok(false);
+            }
+            let generated = self.generated.get_mut(&at).expect("it is there");
+            let current = generated.current.as_mut().ok_or(NO_KERNEL)?;
+            current.in_blocks = false;
+            generated.outside.clear();
+            return Ok(true);
+        }
+        let Some(current) = &generated.current else {
+            return Ok(false);
+        };
+        let lane = current.lane;
+        let (callee, node) = self.result_of(self.called[&at]);
+        let lacks = self.frames[&callee].lacks(node).into_iter().flatten();
+        let Some(first) = lacks.flatten().next().cloned() else {
+            return Ok(false);
+        };
+        let generated = self.generated.get_mut(&at).expect("it is there");
+        generated.current = None;
+        self.leave(at);
+        let mut why = vec![None; lanes];
+        why[lane] = Some(first);
+        self.has_no_value(at, why);
+        Ok(true)
     }
 
     /// What a `generate`, or a call that lifts a `defop`, needs for the texels it computes now.

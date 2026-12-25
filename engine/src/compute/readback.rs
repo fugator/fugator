@@ -127,8 +127,9 @@ impl Walk<'_, '_, '_> {
         let read = match target {
             Target::Name(used) => self.held_by_name(instance, used, active)?,
             Target::Expression(k) | Target::Unsaid(k) => {
-                let written = self.computed((instance, k)).clone();
-                self.written.push((at, written));
+                // Where it has no value, the cell keeps what it holds (FAIL-07).
+                let written = self.column((instance, k)).cloned();
+                self.written.extend(written.map(|written| (at, written)));
                 self.cells.values.get(&at).cloned()
             }
         };

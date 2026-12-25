@@ -21,6 +21,7 @@
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
+//! - [`unfinished`]: what a hole leaves without a value beyond its own place (`88-failure`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
 //! - [`waiting`]: the checks that need a type which is not known yet;
@@ -69,6 +70,7 @@ mod texels;
 mod text;
 mod time;
 mod types;
+mod unfinished;
 mod waiting;
 mod ways;
 
@@ -163,8 +165,11 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
-    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20).
-    pub(crate) valued: HashSet<usize>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20); each with
+    /// whether that is known.
+    pub(crate) valued: HashMap<usize, bool>,
+    /// The waiting steps whose answer is an `Option` (STEP-14).
+    pub(crate) options: HashSet<usize>,
     /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
     /// the type of the values that it mixes (IFACE-28), as in `fixed`.
     pub(crate) mixed: HashMap<usize, Declared>,
@@ -188,6 +193,17 @@ pub(crate) struct Typed {
     pub(crate) outside: HashMap<usize, FromOutside>,
     /// What each `draw` and each `draw-strokes` gives its target.
     pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
+    /// The calls that a hole leaves unfinished as a whole.
+    pub(crate) unfinished: Unfinished,
+}
+
+/// What a hole leaves unfinished beyond its own place, and so a form that lacks a branch for a case.
+#[derive(Default, PartialEq)]
+pub(crate) struct Unfinished {
+    /// The calls of which nothing runs, as they lack what must stand in the text (HOLE-05).
+    pub(crate) calls: HashSet<usize>,
+    /// The calls of a kernel, in which nothing fails alone: their arguments run, and they have no value (GPU-20).
+    pub(crate) kernels: HashSet<usize>,
 }
 
 /// What the walk does next.
@@ -393,6 +409,10 @@ struct Checker<'t, 'a> {
     holes_there: HashSet<usize>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
+    /// The forms with patterns that lack a branch for a case (HOLE-02).
+    lacking: BTreeSet<usize>,
+    /// The calls that a hole leaves unfinished as a whole ([`unfinished`]).
+    unfinished: Unfinished,
     /// The names whose uses have still to meet, in the end of a round.
     unmet: Unmet,
     /// The nodes that read the time zone of the computer, as their types say (TIME-23, TIME-43, TIME-44).
@@ -501,6 +521,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             sides: Vec::new(),
             holes_there: HashSet::new(),
             places: Places::default(),
+            lacking: BTreeSet::new(),
+            unfinished: Unfinished::default(),
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             left_open: BTreeSet::new(),
@@ -579,6 +601,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn at_last(&mut self) {
         self.find_ways();
         self.find_places();
+        self.find_what_is_unfinished();
         self.two_types();
         self.of_sequences();
         let is_wrong = !self.found.is_empty();

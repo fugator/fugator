@@ -14,7 +14,7 @@ use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Raster};
 use crate::part::FAULT;
-use crate::time;
+use crate::{Lack, time};
 
 /// The box of the model for what the show has to say on an `xfade`: here an effect in a branch beside
 /// another that runs (FADE-39).
@@ -62,8 +62,14 @@ impl Walk<'_, '_, '_> {
         let mut shares = self.shares.remove(&at).unwrap_or_default();
         let mut taking = vec![vec![false; active.len()]; branches.len()];
         for entry in entries {
-            for (branch, lanes) in self.branches_of(instance, &entry.value, branches, &entry.lanes)
-            {
+            let taken = self.branches_of(instance, &entry.value, branches, &entry.lanes);
+            let fits = |lane: usize| taken.iter().any(|(_, lanes)| lanes[lane]);
+            let lost = (0..active.len()).map(|lane| entry.lanes[lane] && !fits(lane));
+            let lost: Vec<bool> = lost.collect();
+            if lost.contains(&true) {
+                add(self.lost.entry(at).or_default(), &lost);
+            }
+            for (branch, lanes) in taken {
                 let k = branches.iter().position(|&of| of == branch);
                 let takes = &mut taking[k.expect("one of them")];
                 let share = match shares.iter_mut().position(|of| of.branch == branch) {
@@ -211,12 +217,19 @@ impl Walk<'_, '_, '_> {
             .collect()
     }
 
+    /// The branches of an `xfade` that run, each with its lanes.
+    pub(super) fn running(&self, at: Key) -> impl Iterator<Item = (usize, &Vec<bool>)> {
+        let shares = self.shares.get(&at).into_iter().flatten();
+        shares.map(|share| (share.branch, &share.lanes))
+    }
+
     /// The mean of the branches that run, in the order of the text: the first, and with each further
-    /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is.
+    /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is. It has none where an entry of the
+    /// weights fits no branch (FADE-12).
     pub(super) fn compute_fade(
         &mut self,
         at: Key,
-        active: Vec<bool>,
+        mut active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let lanes = active.len();
@@ -234,6 +247,19 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
+        for (branch, _) in running {
+            self.write_the_names(instance, branch);
+        }
+        if let Some(lost) = self.lost.get(&at) {
+            let lost = both(lost, &active);
+            for lane in 0..lanes {
+                active[lane] &= !lost[lane];
+            }
+            let none = self.fails(&lost, &Lack::hole());
+            if !active.contains(&true) {
+                return Ok(none);
+            }
+        }
         let portions = self.portions_of_the_branches(at, &active);
         let portions = portions.expect("the branches that run are computed");
         let mean = match self.all_mixed(at) {
@@ -246,9 +272,6 @@ impl Walk<'_, '_, '_> {
                 mean(&portions, &parts, lanes)
             }
         };
-        for (branch, _) in running {
-            self.write_the_names(instance, branch);
-        }
         Ok(Column::new(mean, active))
     }
 

@@ -305,6 +305,8 @@ pub(super) enum Later<'a> {
     LeftOpen(Vec<Type>),
     /// What nothing else has fixed in this type, a hole leaves open.
     GivenUp(Type),
+    /// The same in the answer of a step that waits for a hole, where no use sees it with a type (STEP-57).
+    AnswerToAHole(Type),
     /// The same in the type of a form where one of what it chooses between, each of a type of these, has a
     /// hole (TYPE-34).
     BesideHoles {
@@ -574,6 +576,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::LeftOpen(_)
             | Later::EndOfAnEach(_)
             | Later::GivenUp(_)
+            | Later::AnswerToAHole(_)
             | Later::BesideHoles { .. }
             | Later::CellOfAHole { .. } => Vec::new(),
         }
@@ -788,6 +791,12 @@ impl<'a> Checker<'_, 'a> {
             Later::OrElse { node, out, .. } => self.or_else(node, out),
             Later::LeftOpen(types) => self.left_to_a_hole(&types),
             Later::GivenUp(of) => self.give_up(&[of]),
+            Later::AnswerToAHole(of) => {
+                for v in self.types.open(of) {
+                    let seen = self.types.open_texel(Type::Var(v));
+                    self.give_up(&[seen.unwrap_or(Type::Var(v))]);
+                }
+            }
             Later::BesideHoles { whole, given } => {
                 for of in given {
                     let open = self.types.beside_holes(whole, of);

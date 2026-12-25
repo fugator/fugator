@@ -173,7 +173,11 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     // A Control whose first reader starts with what it reads of another has its type only now.
-    let outputs = checker.types_of_outputs();
+    let mut outputs = checker.types_of_outputs();
+    // Behind a hole its type is the one that the readers give it.
+    for (of, known) in outputs.iter_mut().zip(&known.outputs) {
+        *of = of.take().or_else(|| known.clone());
+    }
     let second = checker.checked(&outputs);
     Checked {
         findings: first.findings,
@@ -233,7 +237,7 @@ fn types_by_starts(
     let fits = |&(k, init): &(usize, Option<usize>)| {
         let start = init.map(|init| checker.type_of_a_start(init));
         outputs[k].as_ref().is_some_and(Declared::is_plain)
-            && sent[k] == outputs[k]
+            && (sent[k] == outputs[k] || checker.sends_a_hole(k))
             && start.is_none_or(|start| start == outputs[k])
     };
     reads.iter().all(fits) && !changes_with(tree, scoped, &known, first)
@@ -645,6 +649,7 @@ impl Checker<'_, '_> {
                 sums_of_anything: self.sums_of_anything(),
                 fixed: self.instances(),
                 valued: std::mem::take(&mut self.sequences.valued),
+                options: std::mem::take(&mut self.sequences.options),
                 mixed: self.mixed_types(),
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
@@ -654,6 +659,7 @@ impl Checker<'_, '_> {
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
+                unfinished: self.unfinished,
             },
             elements: outputs.iter().map(element).collect(),
             held,

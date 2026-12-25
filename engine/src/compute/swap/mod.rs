@@ -394,8 +394,9 @@ pub(crate) fn same_type(
         Some(seen) => seen.get(&nodes[side]),
         None => held(side),
     };
+    // A hole leaves the type open, and what then holds is not said yet.
     let (Some(old), Some(new)) = (held(OLD), held(NEW)) else {
-        return Err(FAULT);
+        return Err(SHAPES);
     };
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
@@ -1226,7 +1227,9 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let (mut steps, mut ended) = (Vec::new(), Vec::new());
                 for &(step, of) in &held {
                     match of[lane] {
-                        Standing::Since(_) | Standing::Lasting => steps.push((step, of[lane])),
+                        Standing::Since(_) | Standing::Lasting | Standing::Before => {
+                            steps.push((step, of[lane]));
+                        }
                         Standing::Over(_) => ended.push((step, of[lane])),
                         Standing::Not | Standing::Rounds(_) => {}
                     }

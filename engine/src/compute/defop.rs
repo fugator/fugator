@@ -5,8 +5,9 @@
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
-use crate::column::Data;
-use crate::part::FAULT;
+use crate::Lack;
+use crate::column::{Column, Data};
+use crate::part::HOLES;
 use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
@@ -19,6 +20,19 @@ impl<'t> Walk<'t, '_, '_> {
         defop: usize,
     ) -> Result<(usize, Types), &'static str> {
         self.operator_of(node, defop, |of| self.stands_for(instance, of))
+    }
+
+    /// Whether it is a call of a method of which no type says yet which instance is meant: a hole leaves it open, and
+    /// the call has no value (HOLE-01).
+    fn lacks_its_instance(&self, at: Key, defop: usize) -> bool {
+        self.scoped.defops[defop].method.is_some() && self.operator_at(at, defop).is_err()
+    }
+
+    pub(super) fn compute_call(&mut self, at: Key, active: Vec<bool>) -> Column {
+        match self.called.contains_key(&at) {
+            true => self.compute_called(at, active),
+            false => self.fails(&active, &Lack::hole()),
+        }
     }
 
     /// The same where this says what the types stand for that the call fixed.
@@ -37,9 +51,9 @@ impl<'t> Walk<'t, '_, '_> {
         if of.method.is_none() {
             return Ok((of.node, types));
         }
-        // Without an instance the checker has a finding or knows no type.
+        // Without an instance the checker has a finding, or a hole leaves the type open.
         let method = self.scoped.method_at(defop, types.of.first());
-        let method = method.ok_or(FAULT)?;
+        let method = method.ok_or(HOLES)?;
         Ok((self.scoped.defops[method].node, types))
     }
 
@@ -72,15 +86,27 @@ impl<'t> Walk<'t, '_, '_> {
         active: &[bool],
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
-        let missing = |k: usize| !self.scoped.is_default(k) && !self.has((instance, k), active);
-        if args.iter().any(|&k| missing(k)) {
+        let missing = |(k, &arg): (usize, &usize)| {
+            let is_there = match self.lacks_any && !self.reads_the_argument(id, defop, k) {
+                true => self.is_done((instance, arg), active),
+                false => self.has((instance, arg), active),
+            };
+            !is_there && !self.scoped.is_default(arg)
+        };
+        if args.iter().enumerate().any(missing) {
             return Ok(false);
         }
-        let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
+        let raster = |k: usize| {
+            let column = self.column((instance, k));
+            column.is_some_and(|column| matches!(column.data, Data::Raster(_)))
+        };
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
         // One whose parameters take rasters takes them whole (RASTER-31, RASTER-87).
         if self.typed.lifted.contains(&id) && written.any(|&k| raster(k)) {
             return self.begin_lifted(at, defop, args, active);
+        }
+        if self.lacks_its_instance(at, defop) {
+            return Ok(false);
         }
         let (branch, reader) = self.context(instance, branch, reader);
         let (base, types) = self.operator_at(at, defop)?;

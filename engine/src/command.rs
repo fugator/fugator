@@ -223,7 +223,11 @@ fn shown(
     keep: &mut Option<Keep<'_>>,
     screen: &mut Screen,
 ) -> Result<Shown, String> {
-    let Tick { value, effects } = tick;
+    let Tick {
+        value,
+        lack,
+        effects,
+    } = tick;
     let (mut picture, mut no_picture) = (None, None);
     if let Some(keep) = keep {
         screen.is_given(&effects);
@@ -236,7 +240,10 @@ fn shown(
     }
     let effects = effects.into_iter();
     Ok(Shown {
-        value: value.as_ref().map(show),
+        value: match lack {
+            Some(_) => Some("_".to_string()),
+            None => value.as_ref().map(show),
+        },
         effects: effects.map(|of| (show(&of.value), of.target)).collect(),
         picture,
         no_picture,

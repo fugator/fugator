@@ -4,7 +4,7 @@
 //! A form through which a sequence goes is no expression, and so it has no type: the steps in it have theirs, one
 //! after the other in the order of the text.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
@@ -18,8 +18,11 @@ pub(super) struct Sequences {
     given: Vec<Vec<(Type, usize)>>,
     /// The steps behind which nothing comes (STEP-20).
     pub(super) never_ending: HashSet<usize>,
-    /// The sequences that give other values than `()`, or of which nobody knows what they give.
-    pub(super) valued: HashSet<usize>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give; each with whether that is
+    /// known.
+    pub(super) valued: HashMap<usize, bool>,
+    /// The waiting steps whose answer is an `Option`.
+    pub(super) options: HashSet<usize>,
 }
 
 /// What is to do in a sequence; the number says which of [`Sequences`] a step gives its value to.
@@ -229,6 +232,11 @@ impl Checker<'_, '_> {
         if !is_an_option {
             self.expect(BOOL, of, until, MISFIT);
         }
+        if limited == Limited::Timeout && self.types.is_any(of) {
+            // What uses the answer may say which of the two it is (STEP-57).
+            self.at_end.push(Later::AnswerToAHole(out));
+            return;
+        }
         let answer = match limited {
             Limited::For => UNIT,
             Limited::Timeout => of,
@@ -256,7 +264,7 @@ impl Checker<'_, '_> {
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
         let [never, maybe_never] =
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
-        let (mut found, mut valued) = (Vec::new(), HashSet::new());
+        let (mut found, mut valued, mut options) = (Vec::new(), HashMap::new(), HashSet::new());
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -268,18 +276,25 @@ impl Checker<'_, '_> {
             if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
                 found.push(("E-ABLAUF-03", sequence.node));
             }
-            if self.types.now(self.typ(sequence.node)) != UNIT {
-                valued.insert(sequence.node);
+            if !is_unit(sequence.node) {
+                valued.insert(sequence.node, gives_values(sequence.node));
             }
             let mut series = vec![items.clone()];
             for &(node, what) in &sequence.steps {
-                match what {
-                    What::Lasts(_) if gives_values(node) => found.push(("E-ABLAUF-01", node)),
-                    What::Through | What::Unknown => {
-                        series.extend(scoped.ways(tree, node).into_iter().flat_map(|of| of.on));
-                    }
-                    _ => {}
+                if matches!(what, What::Lasts(_)) && gives_values(node) {
+                    found.push(("E-ABLAUF-01", node));
                 }
+                let ways = match what {
+                    What::Through | What::Unknown => scoped.ways(tree, node),
+                    _ => None,
+                };
+                let (asked, on) = ways.map(|of| (of.asked, of.on)).unwrap_or_default();
+                let waiting = asked.into_iter().chain([node]);
+                options.extend(waiting.filter(|&node| {
+                    matches!(scoped.roles[node], Role::Waits(_))
+                        && self.types.name(self.typ(node)) == Some(Name::Option)
+                }));
+                series.extend(on);
             }
             for steps in &series {
                 for pair in steps.windows(2) {
@@ -294,7 +309,7 @@ impl Checker<'_, '_> {
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();
-        self.sequences.valued = valued;
+        (self.sequences.valued, self.sequences.options) = (valued, options);
     }
 }
 

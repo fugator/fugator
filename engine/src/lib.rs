@@ -442,11 +442,23 @@ pub struct Effect {
     pub is_shown: bool,
 }
 
+/// Why an expression has no value in a tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Lack {
+    /// The text of its `Error` (FAIL-17), `_` at a hole (FAIL-18).
+    pub text: Rc<str>,
+    /// Whether that began at a hole.
+    pub unfinished: bool,
+}
+
 /// What one tick gives: the value of the program and its effects in their order.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Tick {
-    /// The value of the program in this tick; none where `main` has no expression (TICK-04).
+    /// The value of the program in this tick; none where `main` has no expression (TICK-04), and where the last one
+    /// lacks a value.
     pub value: Option<Value>,
+    /// Why that lacks one (FAIL-05).
+    pub lack: Option<Lack>,
     /// The effects of this tick, in their order.
     pub effects: Vec<Effect>,
 }
@@ -736,6 +748,9 @@ fn version<'b>(
         if misread.unstated.is_some() || misread.findings != found.findings {
             scoped.stops_at(node, part::FAULT);
             found.unstated = Some(part::FAULT);
+        } else if misread.typed != found.typed {
+            scoped.stops_at(node, part::FAULT);
+            found.open.get_or_insert(part::FAULT);
         }
     }
     let checked = found;
@@ -883,7 +898,8 @@ fn value_beside(
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
     post.clock = clock;
-    compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
+    let value = compute::alone(&tree, &scoped, &checked.typed, node, &mut post)?;
+    value.map_err(|_| source::NO_LINE)
 }
 
 /// Whether no word of a value means something of the program, so that it is the same beside every other: each is a

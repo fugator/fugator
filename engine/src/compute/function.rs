@@ -50,14 +50,24 @@ impl Walk<'_, '_, '_> {
     ) -> Result<bool, &'static str> {
         let (instance, id) = at;
         let args = self.arguments(id);
-        if !self.has_name(instance, used, active)
-            || args.iter().any(|&k| !self.has((instance, k), active))
-        {
+        if !self.has_name(instance, used, active) {
             return Ok(false);
         }
         let Data::Function(functions) = self.read(instance, used).data else {
             unreachable!("the checker calls only functions")
         };
+        let is_missing = |(k, &arg): (usize, &usize)| {
+            let at = (instance, arg);
+            if self.has(at, active) || !self.lacks_any {
+                return !self.has(at, active);
+            }
+            let reads = functions.iter().zip(active);
+            let reads = reads.map(|(&of, &on)| on && self.reads_as(of, k));
+            !self.is_done(at, active) || !self.has(at, &reads.collect::<Vec<_>>())
+        };
+        if args.iter().enumerate().any(is_missing) {
+            return Ok(false);
+        }
         let given = self.given(instance, args, active);
         self.apply(at, &functions, given, active)?;
         Ok(true)

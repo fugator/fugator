@@ -617,6 +617,7 @@ impl Post {
             let Some(to) = to.filter(|_| !letters.is_empty()) else {
                 continue;
             };
+            let is_read = new.reads.iter().any(|read| read.output == Some(to));
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
@@ -642,6 +643,14 @@ impl Post {
                 }
                 _ => None,
             };
+            // Where a hole leaves the type open, that does no harm as long as nobody reads it (SWAP-11).
+            let is_open = |side: usize, node: &usize| !sides[side].checked.held.contains_key(node);
+            if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new)) {
+                match is_read {
+                    true => return Err(SHAPES),
+                    false => continue,
+                }
+            }
             // Here the model does not say what the type is, or not that it is another one.
             match types.map(|types| compute::same_type(sides, types, false)) {
                 Some(same) if from.events == to.events => match same? {

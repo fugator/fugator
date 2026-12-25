@@ -223,6 +223,8 @@ pub(super) enum Standing {
     Over(i128),
     /// It is in a `repeat` that has so many rounds behind this one (STEP-24).
     Rounds(i32),
+    /// It stands before this one, or before what a form asks there, for lack of a value (STEP-30, STEP-31).
+    Before,
 }
 
 impl Standing {
@@ -230,7 +232,7 @@ impl Standing {
     pub(super) fn ago(self) -> Option<i128> {
         match self {
             Standing::Since(ago) | Standing::Over(ago) => Some(ago),
-            Standing::Not | Standing::Lasting | Standing::Rounds(_) => None,
+            Standing::Not | Standing::Lasting | Standing::Rounds(_) | Standing::Before => None,
         }
     }
 }

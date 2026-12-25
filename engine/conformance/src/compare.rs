@@ -229,11 +229,12 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
             }
             for (k, (tick, value)) in ticks.iter().zip(values).enumerate() {
                 // Where `main` is empty, the model's tick has no value either, and it shows
-                // that as `None` (TICK-04).
-                let shown = tick
-                    .value
-                    .as_ref()
-                    .map_or_else(|| "None".to_string(), shown_value);
+                // that as `None` (TICK-04), and one that has none as `_` (FAIL-05).
+                let shown = match (&tick.value, &tick.lack) {
+                    (_, Some(_)) => "_".to_string(),
+                    (Some(value), None) => shown_value(value),
+                    (None, None) => "None".to_string(),
+                };
                 if !same_shown(value, &shown) {
                     return Judgement::Deviation(format!(
                         "tick {}: the model gives {value}, the engine {shown}",
@@ -625,6 +626,7 @@ mod tests {
             findings: vec![],
             ticks: vec![fugator::Tick {
                 value,
+                lack: None,
                 effects: vec![],
             }],
         };

@@ -79,10 +79,15 @@ impl Walk<'_, '_> {
         text.is_some_and(|text| leaf::kind(text) == Leaf::Blank)
     }
 
-    /// The holes in the fields, the entries and the lists of a declaration, where no expression stands that the walk
-    /// read. A `_` that binds nothing stands only in a core form.
+    /// The holes in a declaration: those in its expressions that the walk read, and those in its fields, its entries
+    /// and its lists. A `_` that binds nothing stands only in a core form.
     pub(super) fn holes_in_declarations(&mut self) {
         let tree = self.tree;
+        for blank in self.out.blanks.clone() {
+            if self.in_a_declaration(blank) {
+                self.open_at(blank, part::HOLES);
+            }
+        }
         for &top in tree.tops() {
             if !declares(tree, top) || matches!(self.out.roles[top], Role::Apart(_)) {
                 continue;
@@ -109,6 +114,11 @@ impl Walk<'_, '_> {
     /// A leaf, or a declaration, of which nobody knows what it gives.
     pub(super) fn hole(&mut self, node: usize, reason: &'static str) {
         self.open_at(node, reason);
+        self.no_value(node);
+    }
+
+    /// Nothing gives a value here.
+    pub(super) fn no_value(&mut self, node: usize) {
         self.out.roles[node] = Role::Hole {
             args: Vec::new(),
             of: Hole::Anything,

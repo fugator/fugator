@@ -57,6 +57,7 @@ impl<'a> Walk<'_, 'a> {
                 _ => return self.nobody_knows(node, SIGNATURES),
             }
         }
+        args.get(1).map(|&pattern| self.is_to_come(pattern));
         let string = |of: usize| {
             let text = self.leaf(of);
             let text = text.filter(|text| leaf::kind(text) == Kind::String);

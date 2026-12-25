@@ -18,6 +18,7 @@ use super::cells::{CaseName, Element, ElementKey, Key, Quick};
 use super::collections::Loop;
 use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
+use super::lacking::{Lacks, first_of_each};
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
 use crate::Step;
@@ -145,7 +146,7 @@ fn elements_of(around: &[usize], keys: &[ElementKey], can_be_twice: bool) -> Vec
 
 impl<'t> Walk<'t, '_, '_> {
     /// Whether nothing asks for the elements of this `for-each` in a later tick; a swap does.
-    fn is_stateless(&self, (instance, id): Key) -> bool {
+    pub(super) fn is_stateless(&self, (instance, id): Key) -> bool {
         !self.scoped.state_of_elements[id] && !self.cells.keeps
             || self.frames[&instance].is_stateless()
     }
@@ -283,9 +284,11 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(());
         };
         let place = (instance, key);
-        let Some(keys) = self.column((self.called[&place], key)) else {
+        let callee = self.called[&place];
+        if !self.has((callee, key), &vec![true; self.frames[&callee].lanes()]) {
             return Ok(());
-        };
+        }
+        let keys = self.computed((callee, key));
         let text = keys.data.text();
         let keys = keys_of(&keys.data);
         self.more_steps(text)?;
@@ -412,6 +415,48 @@ impl<'t> Walk<'t, '_, '_> {
         Ok(())
     }
 
+    /// Why this `for-each` has no value in each lane in which it has begun, where a key or what the body gives for an
+    /// element lacks one: by the first of its elements that does (FAIL-20, EACH-37). Where a key does, no body runs.
+    pub(super) fn lacks_in_each(
+        &mut self,
+        at: Key,
+        active: &[bool],
+    ) -> Result<Lacks, &'static str> {
+        let (instance, id) = at;
+        let Some(Loop::Each(each)) = self.loops.get(&at) else {
+            unreachable!("it has begun")
+        };
+        let lanes = active.len();
+        if let Some(device) = &each.device {
+            return match self.are_all_there(&device.outside) {
+                true => Ok(vec![None; lanes]),
+                false => Err(NO_KERNEL),
+            };
+        }
+        let Some(of_the_elements) = &each.lanes else {
+            let key = self.each(id).key.expect("only a key is still to compute");
+            let place = (instance, key);
+            let why = self.frames[&self.called[&place]].lacks(key);
+            let why = why.map_or_else(|| vec![None; lanes], |why| {
+                first_of_each(why.clone(), &each.around, lanes)
+            });
+            if why.iter().any(Option::is_some) {
+                self.leave(place);
+                self.begins_anew(at);
+            }
+            return Ok(why);
+        };
+        let body = self.called.get(&at).map(|&callee| self.result_of(callee));
+        let lacks = body.and_then(|(callee, node)| self.frames[&callee].lacks(node));
+        let Some(lacks) = lacks else {
+            return Ok(vec![None; lanes]);
+        };
+        // Those of a lane that has no value already say nothing more.
+        let why = of_the_elements.iter().zip(&each.around);
+        let why = why.map(|(&element, &lane)| lacks[element].clone().filter(|_| active[lane]));
+        Ok(first_of_each(why.collect(), &each.around, lanes))
+    }
+
     pub(super) fn needs_of_each(&self, at: Key, active: &[bool]) -> Vec<Task> {
         let (instance, id) = at;
         let parts = self.each(id);
@@ -452,10 +497,18 @@ impl<'t> Walk<'t, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (_, id) = at;
-        let Some(Loop::Each(each)) = self.loops.remove(&at) else {
+        let Some(Loop::Each(mut each)) = self.loops.remove(&at) else {
             unreachable!("it has begun")
         };
-        let lanes = each.lanes.expect("the elements have their lanes");
+        let mut lanes = each.lanes.take().expect("the elements have their lanes");
+        // The elements of a lane that has no value (EACH-37).
+        if self.lacks_any {
+            let mut around = each.around.iter();
+            lanes.retain(|_| around.next().is_some_and(|&lane| active[lane]));
+            for (length, _) in each.lengths.iter_mut().zip(&active).filter(|(_, on)| !**on) {
+                *length = 0;
+            }
+        }
         let of = match &each.device {
             Some(device) => device.values(),
             None if lanes.is_empty() => Data::joined(&[]),

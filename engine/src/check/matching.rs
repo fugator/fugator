@@ -10,7 +10,6 @@ use crate::scope::{Common, Declared, Parts, Role};
 use std::rc::Rc;
 
 /// The reason to stop where a value may fit no branch (box `holes` of `20-expressions`).
-const HOLES: &str = "holes";
 
 /// How many patterns the engine looks at to tell whether every value fits a branch.
 const MOST_LOOKED_AT: usize = 1 << 22;
@@ -225,7 +224,7 @@ impl Checker<'_, '_> {
         };
         match self.every_value_fits(rows) {
             Some(true) => {}
-            Some(false) => self.leave_open(HOLES),
+            Some(false) => _ = self.lacking.insert(id),
             None => _ = self.unstated.get_or_insert(super::LARGE_TYPES),
         }
     }

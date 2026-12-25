@@ -258,7 +258,10 @@ fn codes_of_numbers(
             NON_FINITE => Stop::Open(reason),
             _ => Stop::Unstated(reason),
         });
-        computed.insert(node, of?);
+        match of? {
+            Ok(value) => computed.insert(node, value),
+            Err(_) => return Ok(Vec::new()),
+        };
     }
     let of = |node: usize| &computed[&node];
     let bounds = control

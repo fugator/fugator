@@ -19,6 +19,8 @@ const MOST_STEPS: usize = 10_000;
 pub(super) struct ShownBehind {
     /// In one branch nobody sees it.
     is_unseen: bool,
+    /// In one branch it will still come: a hole stands there (HOLE-05).
+    pub(super) is_to_come: bool,
     /// What stands there in the others.
     pub(super) literals: Vec<usize>,
 }
@@ -312,8 +314,7 @@ impl Checker<'_, '_> {
                     Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
                         shown.literals.push(id);
                     }
-                    // What will stand there, nobody knows yet (HOLE-05).
-                    Kind::Blank => {}
+                    Kind::Blank => shown.is_to_come = true,
                     _ => shown.is_unseen = true,
                 }
                 continue;

@@ -16,6 +16,7 @@ use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
+use super::lacking::{Lacks, first_of_each};
 use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
@@ -596,10 +597,25 @@ impl Walk<'_, '_, '_> {
         Some(now.map_or(Vec::new(), |now| self.needs_of_the_applied(at, now.lanes())))
     }
 
+    /// Why what is mixed gives no value in each of so many lanes, where a method gives none.
+    pub(super) fn lacks_in_the_mixing(&self, at: Key, lanes: usize) -> Lacks {
+        let Some(Loop::Mixing(mixing)) = self.loops.get(&at) else {
+            unreachable!("it mixes")
+        };
+        let Some(now) = &mixing.now else {
+            return vec![None; lanes];
+        };
+        let why = self.lacks_of_the_applied(at, now.lanes());
+        match mixing.over.as_ref().and_then(|over| over.left.last()) {
+            Some(&(lane, _)) => first_of_each(why, &vec![lane; now.lanes().len()], lanes),
+            None => why,
+        }
+    }
+
     /// Goes on with the next value once the methods have computed for this one.
     pub(super) fn advance_the_mixing(&mut self, at: Key) -> Result<(), &'static str> {
         let needed = self.needs_of_the_methods(at).unwrap_or_default();
-        if needed.is_empty() || needed.iter().any(|task| !self.has(task.at, &task.active)) {
+        if needed.is_empty() || !self.are_there(&needed) {
             return Ok(());
         }
         let Some(Loop::Mixing(mixing)) = self.loops.remove(&at) else {

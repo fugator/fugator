@@ -23,7 +23,7 @@ use crate::read::{self, Tree, is_space};
 use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
-use crate::{Input, Recording, Value, compute};
+use crate::{Input, Lack, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
@@ -458,11 +458,11 @@ struct Delivering {
 /// A Control in a run.
 struct Fader {
     output: usize,
-    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where that is a function.
-    start: Option<Value>,
-    bounds: Option<[Value; 2]>,
+    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where it has none.
+    start: Option<Result<Value, Lack>>,
+    bounds: Option<Result<[Value; 2], Lack>>,
     /// The step of a `:slew` (SRC-14).
-    step: Option<f32>,
+    step: Option<Result<f32, Lack>>,
     /// From which tick on it stands on which value: the last one before the next tick, and those to
     /// come.
     moves: VecDeque<Move>,
@@ -498,7 +498,10 @@ impl Show {
                 let of = &scoped.outside.outputs[output];
                 match &of.before {
                     Some(before) => Ok((output, before.clone())),
-                    None => Ok((output, computed(of.init.ok_or(FAULT)?)?)),
+                    None => {
+                        let value = computed(of.init.ok_or(FAULT)?)?;
+                        Ok((output, value.map_err(|_| FAULT)?))
+                    }
                 }
             });
             devices.push(Delivering {
@@ -517,14 +520,18 @@ impl Show {
         for control in &scoped.outside.sources.controls {
             let start = control.default.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
-                Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
+                Some([lo, hi]) => Some(match (computed(lo)?, computed(hi)?) {
+                    (Ok(lo), Ok(hi)) => Ok([lo, hi]),
+                    (Err(lack), _) | (_, Err(lack)) => Err(lack),
+                }),
                 None => None,
             };
             let slew = control.slew.map(&mut computed).transpose()?;
             let step = match (&bounds, slew) {
-                (Some([Value::Float(lo), Value::Float(hi)]), Some(Value::Float(t))) => {
-                    Some(step_of(*lo, *hi, t)?)
+                (Some(Ok([Value::Float(lo), Value::Float(hi)])), Some(Ok(Value::Float(t)))) => {
+                    Some(Ok(step_of(*lo, *hi, t)?))
                 }
+                (_, Some(Err(lack))) => Some(Err(lack)),
                 _ => None,
             };
             faders.push(Fader {
@@ -826,7 +833,7 @@ impl Show {
                 }
                 post.send(fader.output, at, at, value)?;
             }
-            fader.shown = value;
+            fader.shown = value.or(fader.shown.take());
             fader.forget(k);
         }
         while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
@@ -855,14 +862,14 @@ impl Fader {
         moved.map(|k| &self.moves[k])
     }
 
-    /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
+    /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09), also as it has nothing to send
+    /// (FAIL-02).
     fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
         let moved = self.moved(k);
-        let stands = moved.map(|of| &of.value).or(self.start.as_ref());
-        let Some(stands) = stands else {
+        let start = self.start.as_ref().and_then(|start| start.as_ref().ok());
+        let Some(stands) = moved.map(|of| &of.value).or(start) else {
             return Ok(None);
         };
-        let start = self.start.as_ref();
         if start.is_some_and(|s| std::mem::discriminant(s) != std::mem::discriminant(stands)) {
             // It is another one than the start value, so a line has moved it there.
             return Err(Halt {
@@ -870,8 +877,10 @@ impl Fader {
                 line: moved.map(|of| of.line),
             });
         }
-        let Some([lo, hi]) = &self.bounds else {
-            return Ok(Some(stands.clone()));
+        let [lo, hi] = match &self.bounds {
+            Some(Ok(bounds)) => bounds.each_ref(),
+            Some(Err(_)) => return Ok(None),
+            None => return Ok(Some(stands.clone())),
         };
         // SRC-11.
         let value = match (stands, lo, hi) {
@@ -881,14 +890,16 @@ impl Fader {
             (Value::Float(f), Value::Float(lo), Value::Float(hi)) => clamped(*f, *lo, *hi),
             _ => return Err(SIGNATURES.into()),
         };
-        let Some(step) = self.step else {
-            return Ok(Some(Value::Float(value)));
+        let step = match self.step {
+            Some(Ok(step)) => step,
+            Some(Err(_)) => return Ok(None),
+            None => return Ok(Some(Value::Float(value))),
         };
-        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
-        let Some(&Value::Float(before)) = before else {
-            return Err(SIGNATURES.into());
-        };
-        Ok(Some(Value::Float(slewed(before, value, step)?)))
+        match self.shown.as_ref().or(self.sent.as_ref()).or(start) {
+            Some(&Value::Float(before)) => Ok(Some(Value::Float(slewed(before, value, step)?))),
+            Some(_) => Err(SIGNATURES.into()),
+            None => Ok(None),
+        }
     }
 }
 

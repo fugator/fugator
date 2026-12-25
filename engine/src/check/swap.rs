@@ -4,7 +4,8 @@ use std::collections::HashMap;
 
 use super::Checker;
 use super::types::{Name, Type};
-use crate::scope::{Declared, Role, Scoped};
+use crate::port::Owner;
+use crate::scope::{Declared, Role, Scoped, Target};
 
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
@@ -134,9 +135,14 @@ impl Checker<'_, '_> {
                 false => (node, of),
             }
         });
-        let types: Vec<(usize, Type)> = names.chain(others).chain(too).collect();
+        // Where a hole leaves the type of a name or of an output open, the start value of a reader says it (SWAP-11).
+        let starts = self.starts_of_the_readers();
+        let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(starts).collect();
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
         for (node, of) in types {
+            if out.contains_key(&node) {
+                continue;
+            }
             if self.holds_a_raster(of) {
                 on_the_gpu.insert(node, self.types.written(of));
             }
@@ -146,6 +152,33 @@ impl Checker<'_, '_> {
             }
         }
         (out, on_the_gpu)
+    }
+
+    /// The type of the start value of each reader of a name or of an output of `main`, by what the name stands for or
+    /// what is sent first.
+    fn starts_of_the_readers(&self) -> Vec<(usize, Type)> {
+        let scoped = self.scoped;
+        let roles = scoped.roles.iter();
+        let looked_at = roles.filter_map(|role| match role {
+            Role::Prev {
+                target: Target::Name(used),
+                start: Some(start),
+                ..
+            } => {
+                let used = &scoped.uses[*used];
+                let is_a_path = !self.tree.fields(used.node).is_empty();
+                (!is_a_path).then(|| (scoped.bindings[used.binding].expression, *start))
+            }
+            _ => None,
+        });
+        let outside = &scoped.outside;
+        let read = outside.reads.iter().filter_map(|read| {
+            let output = &outside.outputs[read.output?];
+            let is_of_main = output.owner == Owner::Main;
+            output.first.filter(|_| is_of_main).zip(read.init)
+        });
+        let nodes = looked_at.chain(read);
+        nodes.map(|(node, start)| (node, self.typ(start))).collect()
     }
 
     fn write(&mut self, of: Type, deep: usize, out: &mut Written) -> Option<()> {

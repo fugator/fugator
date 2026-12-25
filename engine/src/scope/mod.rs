@@ -85,7 +85,7 @@ mod text;
 mod time;
 mod unknown;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -749,6 +749,9 @@ pub(crate) struct Scoped {
     pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
+    /// For each `fn` the expressions of the names from outside that it reads (FN-03), where something in the program
+    /// can have no value: what a `fn` reads from outside it needs like an argument (FAIL-02).
+    captures: HashMap<usize, Vec<usize>>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
@@ -817,6 +820,11 @@ pub(crate) struct Scoped {
     pub(crate) scales: HashMap<usize, usize>,
     /// For each `prev` with a `:resize`, what stands behind it.
     pub(crate) resizes: HashMap<usize, usize>,
+    /// The holes: each `_` where an expression may stand, or where a call wants something written in the text
+    /// (HOLE-03, HOLE-05).
+    pub(crate) blanks: BTreeSet<usize>,
+    /// The calls that lack what they want written in the text: nothing in them runs (HOLE-05).
+    pub(crate) unfinished: HashSet<usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
     /// The records and enums, in reading order, and behind them `Option` and `Weekday`.
@@ -912,6 +920,17 @@ impl Scoped {
             module::is_a_definition(tree, top, names_derive) || unknown::declares(tree, top)
         };
         tops.filter(|&top| !is_none(top)).collect()
+    }
+
+    /// What the `fn` at this node reads from outside ([`Scoped::captures`]).
+    pub(crate) fn captures(&self, function: usize) -> impl Iterator<Item = usize> {
+        self.captures.get(&function).into_iter().flatten().copied()
+    }
+
+    /// Whether an expression of the program can have no value in some tick (FAIL-02).
+    pub(crate) fn can_lack(&self) -> bool {
+        let is_deep = self.defops.iter().any(|defop| defop.is_counted);
+        is_deep || self.roles.iter().any(|role| matches!(role, Role::Hole { .. }))
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
@@ -1193,7 +1212,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             // What stands behind a hole is read for itself (HOLE-03).
             Kind::Blank => {
                 let args = children[1..].to_vec();
-                self.open_at(node, part::HOLES);
+                self.out.blanks.insert(children[0]);
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Hole {
                     args,
@@ -1365,7 +1384,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(name) => name,
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
-            Kind::Blank => return self.hole(node, part::HOLES),
+            Kind::Blank => {
+                self.out.blanks.insert(node);
+                return self.no_value(node);
+            }
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {
@@ -1495,6 +1517,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 places: Vec::new(),
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
+                captures: HashMap::new(),
                 defined: Vec::new(),
                 holes: HashSet::new(),
                 rewrites: HashSet::new(),
@@ -1521,6 +1544,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 in_written_bodies: Vec::new(),
                 scales: HashMap::new(),
                 resizes: HashMap::new(),
+                blanks: BTreeSet::new(),
+                unfinished: HashSet::new(),
                 miswritten: HashSet::new(),
                 unbound: HashSet::new(),
                 types: Vec::new(),
@@ -1599,6 +1624,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);
+        out.captures = function::captures(&out);
         for binding in out.bindings.iter().filter(|binding| binding.looked) {
             out.cell_names[binding.expression] = Some(binding.name);
         }

@@ -1,0 +1,373 @@
+//! Expressions without a value (`88-failure`). In a tick an expression has a value or none (FAIL-01), and
+//! one that needs the value of another has none either where that one has none (FAIL-02).
+//!
+//! Beside the column of a node its instance keeps in which lanes it is computed and has no value, with the
+//! reason. The walk computes all that a node needs before it looks for a value that is missing, so what
+//! stands beside one that fails is computed too (FAIL-19). A node of which a lane lacks something gets no
+//! further there: no branch is taken, no call begins, and no cell is written (FAIL-03, FAIL-06, FAIL-07).
+//! A loop is left there, and without state it begins anew for the lanes that go on.
+
+use std::rc::Rc;
+
+use super::cells::Key;
+use super::collections::Loop;
+use super::{Task, Walk, both};
+use crate::column::{Column, Data, Function};
+use crate::part::HOLES;
+use crate::scope::{Role, Target};
+use crate::{Lack, leaf};
+
+/// For each lane of an instance why a node has no value there; none where it has one or is not computed.
+pub(super) type Lacks = Vec<Option<Lack>>;
+
+impl Lack {
+    /// What fails with this text (FAIL-14, FAIL-18).
+    pub(super) fn of(text: &str) -> Lack {
+        Lack {
+            text: Rc::from(text),
+            unfinished: false,
+        }
+    }
+
+    /// A hole (HOLE-01).
+    pub(super) fn hole() -> Lack {
+        Lack {
+            unfinished: true,
+            ..Lack::of("_")
+        }
+    }
+}
+
+impl<'t> Walk<'t, '_, '_> {
+    /// Why this node of the code of the instance has no value in this lane, where it has none.
+    pub(super) fn lack(&self, (instance, node): Key, lane: usize) -> Option<Lack> {
+        let lacks = self.frames[&instance].lacks(node)?;
+        lacks[lane].clone()
+    }
+
+    /// Whether the node is computed in all of these lanes, with a value or without.
+    pub(super) fn is_done(&self, at: Key, active: &[bool]) -> bool {
+        self.has(at, active) || self.lacks_any && !self.missing(at, active).contains(&true)
+    }
+
+    /// Whether what a call computes is there to go on with: each expression of its body is done, and the last
+    /// one, which gives its value, has one (FAIL-04).
+    pub(super) fn are_there(&self, needed: &[Task]) -> bool {
+        needed.iter().all(|task| match self.gives_the_value(task.at) {
+            true => self.has(task.at, &task.active),
+            false => self.is_done(task.at, &task.active),
+        })
+    }
+
+    /// Whether it is the last expression in the code of its instance.
+    fn gives_the_value(&self, (instance, node): Key) -> bool {
+        self.last_of(self.frames[&instance].base()) == node
+    }
+
+    /// What is computed just now has no value in these lanes: a column that has none in any.
+    pub(super) fn fails(&mut self, lanes: &[bool], why: &Lack) -> Column {
+        if lanes.contains(&true) {
+            let failed = self.failed.get_or_insert_with(|| vec![None; lanes.len()]);
+            for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
+                failed[lane].get_or_insert_with(|| why.clone());
+            }
+        }
+        Column::new(Data::Unit(vec![(); lanes.len()]), vec![false; lanes.len()])
+    }
+
+    /// Nothing in this call runs, as it is unfinished (HOLE-05).
+    pub(super) fn does_not_run(&mut self, (instance, node): Key, active: &[bool]) {
+        self.lacks_any = true;
+        let why: Lacks = active.iter().map(|&on| on.then(Lack::hole)).collect();
+        self.leaves_open((instance, node), &why);
+        let frame = self.frames.get_mut(&instance).expect("it computes");
+        frame.has_no_value(node, why);
+    }
+
+    /// Notes where a hole leaves an expression without a value that nobody takes: the step of a `sequence` in which it
+    /// stands is not over (STEP-31).
+    fn leaves_open(&mut self, at: Key, why: &Lacks) {
+        let is_open = |lack: &Option<Lack>| lack.as_ref().is_some_and(|lack| lack.unfinished);
+        if self.scoped.sequences.is_empty()
+            || !why.iter().any(is_open)
+            || !self.is_before_the_last(at.1)
+        {
+            return;
+        }
+        let places = self.places(at, why.len()).into_iter().zip(why);
+        let open = places.filter(|(_, lack)| is_open(lack));
+        self.left_open.extend(open.map(|(place, _)| place));
+    }
+
+    /// Whether it stands in a body before the last expression of that (FAIL-04).
+    fn is_before_the_last(&self, node: usize) -> bool {
+        let Some(form) = self.tree.parent(node) else {
+            return false;
+        };
+        let body = match &self.scoped.roles[form] {
+            Role::Body { body, .. }
+            | Role::ResetWhen { body, .. }
+            | Role::EveryWhen { body, .. }
+            | Role::Fn { body, .. }
+            | Role::ForEach { body, .. } => body,
+            Role::Defop(defop) => &self.scoped.defops[*defop].body,
+            _ => return false,
+        };
+        body.contains(&node) && body.last() != Some(&node)
+    }
+
+    /// Whether the call has a kernel in which a hole stands: it computes only what stands beside that (GPU-20).
+    pub(super) fn is_an_unfinished_kernel(&self, node: usize) -> bool {
+        self.typed.unfinished.kernels.contains(&node)
+            // One that mixes the values of its branches runs those.
+            && !matches!(self.scoped.roles[node], Role::Fade { .. })
+    }
+
+    /// What such a call computes outside its kernel.
+    pub(super) fn beside_the_kernel(&self, node: usize) -> Vec<usize> {
+        match &self.scoped.roles[node] {
+            Role::Generate { size, .. } => vec![*size],
+            Role::Draw(drawing) => {
+                let bodies: Vec<usize> = drawing.bodies().collect();
+                let mut parts = drawing.parts();
+                parts.retain(|part| !bodies.contains(part));
+                parts
+            }
+            Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, collection)| collection).collect(),
+            Role::Call { args, .. } | Role::Generic { args, .. } | Role::Stateful { args, .. } => {
+                args.clone()
+            }
+            _ => self.arguments(node).to_vec(),
+        }
+    }
+
+    /// The node has no value in the lanes for which this says why. What runs with it runs all the same.
+    pub(super) fn has_no_value(&mut self, at: Key, why: Lacks) {
+        let (instance, node) = at;
+        self.lacks_any = true;
+        self.leaves_open(at, &why);
+        let lanes: Vec<bool> = why.iter().map(Option::is_some).collect();
+        let frame = self.frames.get_mut(&instance).expect("it computes");
+        frame.has_no_value(node, why);
+        match &self.scoped.roles[node] {
+            Role::Body { bound, .. } => self.write_bound(instance, bound),
+            Role::Match { .. } | Role::Fade { .. } => {
+                let taken = self.taken.get(&at).into_iter().flatten();
+                let taken = taken.map(|(branch, taking)| (*branch, taking));
+                let ran = taken.chain(self.running(at));
+                let ran = ran.filter(|(_, taking)| both(taking, &lanes).contains(&true));
+                let ran: Vec<usize> = ran.map(|(branch, _)| branch).collect();
+                for branch in ran {
+                    self.write_the_names(instance, branch);
+                }
+            }
+            // What it looks back on is there for the next tick (FAIL-09).
+            Role::Prev {
+                target: Target::Expression(k) | Target::Unsaid(k),
+                ..
+            } => {
+                if let Some(written) = self.column((instance, *k)).cloned() {
+                    self.written.push((at, written));
+                }
+            }
+            // The time goes on where its condition lacks a value (EVERY-07).
+            Role::EveryWhen { .. } => {
+                let has_begun = |lane: usize| {
+                    let begun = self.begun.get(&at);
+                    begun.is_some_and(|begun| begun[lane])
+                };
+                let waits = (0..lanes.len()).map(|lane| lanes[lane] && !has_begun(lane));
+                let waits: Vec<bool> = waits.collect();
+                let around = self.length(instance, node);
+                self.add_up(at, &around, &waits, &vec![false; waits.len()]);
+            }
+            _ => {}
+        }
+    }
+
+    /// Goes on with a node of which all that it needs is done, but something lacks a value: notes in which of
+    /// these lanes it has none either, or takes another way. Whether it did.
+    pub(super) fn passes_on(&mut self, at: Key, active: &[bool]) -> Result<bool, &'static str> {
+        let why = match self.loops.get(&at) {
+            Some(Loop::Long(_)) => {
+                let needs = self.needs(at, active);
+                if self.are_all_there(&needs) {
+                    return Ok(false);
+                }
+                // The rounds that the walk makes need only what they read.
+                self.without_a_kernel.insert(at.1, u128::MAX);
+                self.loops.remove(&at);
+                return Ok(true);
+            }
+            Some(Loop::Each(_)) => self.lacks_in_each(at, active)?,
+            Some(Loop::Steps(_)) => self.lacks_in_the_steps(at),
+            Some(Loop::Mixing(_)) => self.lacks_in_the_mixing(at, active.len()),
+            // It stands there and goes on later (STEP-30, STEP-31).
+            Some(Loop::Sequence(_)) => return Ok(false),
+            Some(of) => match of.lanes_of_the_calls() {
+                None => return Ok(false),
+                Some(around) => {
+                    let why = self.lacks_of_the_applied(at, &vec![true; around.len()]);
+                    first_of_each(why, &around, active.len())
+                }
+            },
+            None if self.drawn.contains_key(&at) => {
+                let needs = self.needs(at, active);
+                return match self.are_all_there(&needs) {
+                    true => Ok(false),
+                    false => Err(HOLES),
+                };
+            }
+            None if self.generated.contains_key(&at) => return self.passes_on_in_a_raster(at),
+            None => self.lacks_of_the_needs(at, active),
+        };
+        if why.iter().all(Option::is_none) {
+            return Ok(false);
+        }
+        self.has_no_value(at, why);
+        let goes_on = self.missing(at, active).contains(&true);
+        match self.loops.get(&at) {
+            None => {}
+            // Its lanes go on side by side, and what the elements have computed stays.
+            Some(Loop::Steps(_) | Loop::Each(_)) if goes_on => {}
+            Some(Loop::Each(_)) => {
+                self.loops.remove(&at);
+                if self.is_stateless(at) {
+                    self.leave(at);
+                }
+            }
+            Some(_) => self.begins_anew(at),
+        }
+        Ok(true)
+    }
+
+    /// Takes away what the loop at this node has computed. It begins again for the lanes that are not done.
+    pub(super) fn begins_anew(&mut self, at: Key) {
+        self.loops.remove(&at);
+        self.leave(at);
+        // An `xfade` has its branches, whose values are mixed anew.
+        if !matches!(self.scoped.roles[at.1], Role::Fade { .. }) {
+            self.begun.remove(&at);
+        }
+    }
+
+    pub(super) fn are_all_there(&self, needed: &[Task]) -> bool {
+        needed.iter().all(|task| self.has(task.at, &task.active))
+    }
+
+    /// Why what this place calls gives no value in each of these lanes, where it gives none: of several calls in a
+    /// lane by the first that does not.
+    pub(super) fn lacks_of_the_applied(&self, at: Key, lanes: &[bool]) -> Lacks {
+        let mut why = vec![None; lanes.len()];
+        for part in self.applied.get(&at).into_iter().flatten() {
+            let (callee, node) = self.result_of(part.callee);
+            let Some(lacks) = self.frames[&callee].lacks(node) else {
+                continue;
+            };
+            let here = both(lanes, &part.lanes);
+            for lane in (0..lanes.len()).filter(|&lane| here[lane]) {
+                if why[lane].is_none() {
+                    why[lane].clone_from(&lacks[lane]);
+                }
+            }
+        }
+        why
+    }
+
+    /// Why the node has no value in each lane, by what it needs: the first of them in the text says it (FAIL-19).
+    fn lacks_of_the_needs(&self, at: Key, active: &[bool]) -> Lacks {
+        let mut needs = self.needs(at, active);
+        needs.retain(|task| self.needs_the_value(at, task.at));
+        // At a call of the value of a name that name comes first, wherever it is bound.
+        let is_applied = matches!(self.scoped.roles[at.1], Role::Apply(_));
+        let from = usize::from(is_applied).min(needs.len());
+        needs[from..].sort_by_key(|task| task.at.1);
+        let mut why = vec![None; active.len()];
+        for (k, task) in needs.iter().enumerate() {
+            let (instance, node) = task.at;
+            let (owner, lanes) = self.owner(instance, node);
+            let Some(lacks) = self.frames[&owner].lacks(node) else {
+                continue;
+            };
+            for lane in (0..active.len()).filter(|&lane| active[lane] && task.active[lane]) {
+                let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+                if why[lane].is_none() && (k < from || self.is_read(at, node, lane)) {
+                    why[lane].clone_from(&lacks[there]);
+                }
+            }
+        }
+        why
+    }
+
+    /// Whether the node has no value where this one, which is computed before it, has none.
+    fn needs_the_value(&self, (instance, node): Key, needed: Key) -> bool {
+        let is_last = |body: &[usize]| body.last() == Some(&needed.1);
+        match &self.scoped.roles[node] {
+            // FAIL-04.
+            Role::Body { body, .. } => is_last(body),
+            Role::ResetWhen { condition, body }
+            | Role::EveryWhen {
+                condition, body, ..
+            } => needed.1 == *condition || is_last(body),
+            // FAIL-07.
+            Role::Prev {
+                target: Target::Expression(k) | Target::Unsaid(k),
+                ..
+            } => needed.1 != *k,
+            Role::Hole { .. } => false,
+            Role::Call { .. } | Role::Apply(_) if needed.0 != instance => {
+                self.gives_the_value(needed)
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether what this call calls in this lane reads the argument at this node (DEFOP-36, LET-09).
+    fn is_read(&self, (instance, node): Key, arg: usize, lane: usize) -> bool {
+        match &self.scoped.roles[node] {
+            Role::Call { defop, args, .. } => {
+                let k = args.iter().position(|&of| of == arg);
+                k.is_none_or(|k| self.reads_the_argument(node, *defop, k))
+            }
+            Role::Apply(used) => {
+                let k = self.arguments(node).iter().position(|&of| of == arg);
+                k.is_none_or(|k| match &self.read(instance, *used).data {
+                    Data::Function(functions) => self.reads_as(functions[lane], k),
+                    _ => unreachable!("the checker calls only functions"),
+                })
+            }
+            _ => true,
+        }
+    }
+
+    /// Whether a call at this node of this operator needs the value of its argument with this number. One that
+    /// computes texel by texel takes the size of its raster from it (RASTER-30).
+    pub(super) fn reads_the_argument(&self, node: usize, defop: usize, k: usize) -> bool {
+        self.is_named(self.scoped.defops[defop].params[k]) || self.typed.lifted.contains(&node)
+    }
+
+    /// The same of a function.
+    pub(super) fn reads_as(&self, function: Function, k: usize) -> bool {
+        self.is_named(match &self.scoped.roles[function.origin.node] {
+            Role::Fn { params, .. } => params[k],
+            Role::Bare { defop, .. } => self.scoped.defops[*defop].params[k],
+            _ => unreachable!("a function is one of these"),
+        })
+    }
+
+    /// Whether this parameter is a name, and not `_`.
+    pub(super) fn is_named(&self, param: usize) -> bool {
+        self.tree.leaf(param).map(leaf::kind) != Some(leaf::Kind::Blank)
+    }
+}
+
+/// For each of so many lanes the first reason among those of these others, each of which belongs to one of them.
+pub(super) fn first_of_each(why: Lacks, around: &[usize], lanes: usize) -> Lacks {
+    let mut first = vec![None; lanes];
+    for (why, &lane) in why.into_iter().zip(around) {
+        if first[lane].is_none() {
+            first[lane] = why;
+        }
+    }
+    first
+}

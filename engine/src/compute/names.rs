@@ -127,9 +127,10 @@ impl Walk<'_, '_, '_> {
     /// Writes down what the names of these bindings hold once the tick has ended.
     pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
-            if let Some(name) = self.scoped.cell_of(expression) {
-                let written = self.computed((instance, expression)).clone();
-                self.written.push(((instance, name), written));
+            let name = self.scoped.cell_of(expression);
+            // Without a value the cell keeps the one it has (FAIL-07).
+            if let (Some(name), Some(written)) = (name, self.column((instance, expression))) {
+                self.written.push(((instance, name), written.clone()));
             }
         }
     }

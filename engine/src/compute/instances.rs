@@ -23,9 +23,10 @@ use std::rc::Rc;
 use super::cells::{Element, Key};
 use super::collections::EXPRESSION;
 use super::function::Applied;
+use super::lacking::Lacks;
 use super::literal::literal;
 use super::{Task, Walk};
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
@@ -80,6 +81,8 @@ pub(super) struct Frame {
     outward: usize,
     /// A column for each node of its code that has been computed.
     columns: Vec<Option<Rc<Column>>>,
+    /// For a node that is computed and has no value in some lanes, why (FAIL-01).
+    lacks: BTreeMap<usize, Lacks>,
     /// How many of the elements of the tick are parts of the values in these.
     pub(super) elements: usize,
     /// The branch of an `if` that is the context of `(entered?)` around the call, none on the top
@@ -111,6 +114,7 @@ impl Frame {
             around: None,
             outward: 0,
             columns: vec![None; nodes],
+            lacks: BTreeMap::new(),
             elements: 0,
             branch: None,
             reader: None,
@@ -193,6 +197,9 @@ impl Frame {
         for column in self.columns.iter_mut().flatten() {
             Rc::make_mut(column).grow(lanes);
         }
+        for lacks in self.lacks.values_mut() {
+            lacks.resize(lanes, None);
+        }
         self.lanes = lanes;
     }
 
@@ -216,6 +223,19 @@ impl Frame {
     /// A node that has not been computed takes the column of another one.
     pub(super) fn share(&mut self, node: usize, column: Rc<Column>) {
         self.columns[node - self.base] = Some(column);
+    }
+
+    /// Why this node has no value, in each lane in which it is computed and has none.
+    pub(super) fn lacks(&self, node: usize) -> Option<&Lacks> {
+        self.lacks.get(&node)
+    }
+
+    /// The node has no value in the lanes for which this says why.
+    pub(super) fn has_no_value(&mut self, node: usize, why: Lacks) {
+        let lacks = self.lacks.entry(node).or_insert_with(|| vec![None; why.len()]);
+        for (lack, why) in lacks.iter_mut().zip(why) {
+            *lack = why.or(lack.take());
+        }
     }
 
     /// What more lanes of a call see around them.
@@ -396,9 +416,13 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn given(&self, instance: usize, args: &[usize], active: &[bool]) -> Vec<Column> {
         let given = args.iter().map(|&arg| match self.default(arg, active) {
             Some(default) => default,
-            None => Column {
-                active: active.to_vec(),
-                ..self.computed((instance, arg)).clone()
+            None => match self.column((instance, arg)) {
+                Some(column) => Column {
+                    active: active.to_vec(),
+                    ..column.clone()
+                },
+                // That of a parameter `_` needs no value.
+                None => Column::new(Data::Unit(vec![(); active.len()]), active.to_vec()),
             },
         });
         given.collect()
@@ -452,8 +476,12 @@ impl<'t> Walk<'t, '_, '_> {
     /// Gives an instance the values of its parameters.
     pub(super) fn give(&mut self, callee: usize, given: Vec<Column>) {
         let params = self.params(self.frames[&callee].base);
+        // Nobody reads that of a `_`.
+        let is_unread = |param| self.lacks_any && !self.is_named(param);
+        let unread: Vec<bool> = params.iter().map(|&param| is_unread(param)).collect();
         let frame = self.frames.get_mut(&callee).expect("it computes");
-        for (column, param) in given.into_iter().zip(params) {
+        let params = params.into_iter().zip(unread);
+        for (column, (param, _)) in given.into_iter().zip(params).filter(|(_, of)| !of.1) {
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
@@ -504,6 +532,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.generated, instance);
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
+            clear(&mut self.lost, instance);
             clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
@@ -623,6 +652,7 @@ impl<'t> Walk<'t, '_, '_> {
             around: of.around,
             outward,
             columns,
+            lacks: BTreeMap::new(),
             elements: 0,
             branch: of.branch,
             reader: of.reader,

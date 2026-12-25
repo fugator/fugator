@@ -431,6 +431,11 @@ impl Checker<'_, '_> {
         self.types.written(self.of[init]?)
     }
 
+    /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
+    pub(super) fn sends_a_hole(&self, output: usize) -> bool {
+        self.sent.get(&output).is_some_and(|&of| self.types.is_any(of))
+    }
+
     /// For each output the type of its values, where a signature can name it.
     pub(super) fn types_of_outputs(&self) -> Vec<Option<Declared>> {
         let outputs = &self.scoped.outside.outputs;

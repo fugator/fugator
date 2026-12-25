@@ -407,5 +407,13 @@ fn turn(
         }
         effects.push(effect);
     }
-    Ok(Tick { value, effects })
+    let (value, lack) = match value {
+        Some(Err(lack)) => (None, Some(lack)),
+        value => (value.and_then(Result::ok), None),
+    };
+    Ok(Tick {
+        value,
+        lack,
+        effects,
+    })
 }
