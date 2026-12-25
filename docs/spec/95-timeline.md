@@ -6,6 +6,7 @@ date: 2026-12-24
 needs:
   - "[[83-state-operators]]"
   - "[[87-files]]"
+  - "[[91-sequences]]"
 ---
 # Timeline
 
@@ -64,7 +65,7 @@ def piece(node):
     if len(args) < len(places) or 2 * len(behind) != len(rest):
         return None
     found = [*zip(places, args), *((options[w], v) for w, v in behind.items())]
-    return Piece(node, args, behind) if all(FITS[what](x) for what, x in found) else None
+    return Piece(node, args, behind) if all(is_blank(x) or FITS[what](x) for what, x in found) else None
 
 
 def at(p):
@@ -112,6 +113,18 @@ NO_PAIRS.append('Timeline')
 LEAVES_READ.append('Timeline')
 
 
+def way_from_a_key(node, k, facts):
+    """The value of a Key goes to what reads its Track (FAIL-37)."""
+    if len(node.path) != 3 or not noted(facts.top[node.path[0]], 'timelines', facts):
+        return None
+    track = facts.top[node.path[0]].items[node.path[1]]
+    return [n.path for n in facts.notes.get('timeline-reads', []) if n.items[0].text in READS_TRACK and named_part(n, facts)
+            and track_named(n, facts) is track], [], []
+
+
+WAYS.append(way_from_a_key)
+
+
 def said_of(facts, rule, code='E-TIMELINE-01'):
     """The findings of one rule about how each Timeline is written."""
     return [Finding(code, line, text) for tree in facts.notes.get('timelines', []) for found, line, text in timeline_faults(tree) if found == rule]
@@ -120,32 +133,34 @@ def said_of(facts, rule, code='E-TIMELINE-01'):
 def timeline_faults(tree):
     """(rule, line, text) for each thing in a Timeline that is not written as the rules say."""
     out = []
-    for part in tree.items[2:]:
+    for part in [p for p in tree.items[2:] if not is_blank(p)]:      # what a hole leaves open is no fault (HOLE-02)
         head = next((h for h in ('Track', 'Loop', 'Marker') if is_form(part, h)), None)
         if head != 'Track':
             out += piece_faults(part, head)
             continue
-        entries = part.items[2:]
+        entries = [e for e in part.items[2:] if not is_blank(e)]
         kinds = {next((h for h in ('Key', 'Clip') if is_form(e, h)), None) for e in entries}
-        if len(part.items) < 2 or not is_name(part.items[1]):
+        if len(part.items) < 2 or not (is_name(part.items[1]) or is_blank(part.items[1])):
             out.append(('LINE-29', part.line, f'{text_of(part)} ist nicht als (Track name …) geschrieben'))
-        elif len(kinds) != 1 or None in kinds:
+        elif len(kinds) > 1 or None in kinds or len(part.items) == 2:
             out.append(('LINE-05', part.line, f'die Spur {part.items[1].text} besteht nicht aus Keys oder aus Clips'))
         else:
-            for e in entries:
-                out += piece_faults(e, *kinds)
-            out += order_faults(pieces_in(part, *kinds))
+            for kind in kinds:
+                out += [fault for e in entries for fault in piece_faults(e, kind)] + order_faults(pieces_in(part, kind))
             out += endless(pieces_in(part, 'Clip')) + fades_below_zero(pieces_in(part, 'Clip'))
     return out + loop_faults([p for p in map(piece, named_parts(tree, 'Loop')) if p is not None])
 
 
 def piece_faults(node, head):
     p = None if head is None else piece(node)
+    if p is None and any(map(is_blank, getattr(node, 'items', ()))):
+        return []
     if p is None:
         return [('LINE-29', node.line, f'{text_of(node)} kennt eine Timeline nicht')]
     places, options = SHAPES[head]
     times = [x for what, x in zip(places, p.args) if what == 'time'] + [x for w, x in p.options.items() if options[w] == 'time']
-    return [('LINE-04', x.line, f'{x.text} ist keine Zeit in einer Timeline: m:ss, h:mm:ss oder eine Zahl in Sekunden') for x in times if time_on(x) is None]
+    return [('LINE-04', x.line, f'{x.text} ist keine Zeit in einer Timeline: m:ss, h:mm:ss oder eine Zahl in Sekunden') for x in times
+            if time_on(x) is None and not is_blank(x)]
 ```
 
 ![[LINE-01]]
@@ -203,6 +218,9 @@ def timeline_named(name, trees):
 
 def scan_timeline_read(node, scope, owner, facts):
     facts.note('timeline-reads', node)
+    if len(node.items) > 1 and is_blank(node.items[1]):   # it names a part once the hole is filled
+        facts.note('holes', node.items[1])
+        leave_open(facts, 'library', f'Operator {node.items[0].text} an einem Loch in Zeile {node.line}')
     for x in node.items[2:]:
         if not is_keyword(x):
             scan(x, scope, owner, facts)
@@ -244,8 +262,9 @@ def track_typed(result, before=None):
     def type_track(node, t):
         if not reads_a_timeline(node, t.facts):
             return before(node, t)
-        gives = result(node, t) if named_part(node, t.facts) else ANY
-        return gives if len(node.items) == 2 else rest_typed(Signature(node.items[0].text, [DURATION], {}, gives, {}), node, t)    # LINE-10
+        if len(node.items) != 2:                          # LINE-10
+            rest_typed(Signature(node.items[0].text, [DURATION], {}, DURATION, {}), node, t)
+        return result(node, t) if named_part(node, t.facts) else ANY
     return type_track
 
 

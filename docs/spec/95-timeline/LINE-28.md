@@ -88,6 +88,13 @@ Ebenso, wo der Name schon `E-NAME-07` ist, weil ihn das Modul so nicht sieht:
   1)
 ```
 
+Steht dort noch ein Loch, ist das kein Fehler ([[HOLE-02]]); das Modell hält an, wie an jeder Form, die noch keine Quelle nennt:
+
+```fuga clean open=library unfinished=2
+(Timeline stueck (Track wind (Key 0:00 0.0)))
+(track _ (seconds 0.0))
+```
+
 Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
 
 ```fuga finding=E-TIMELINE-02@2
@@ -135,7 +142,7 @@ def named_part(node, facts):
 def no_part_to_read(facts):
     for node in facts.notes.get('timeline-reads', []):
         head, said = node.items[0].text, text_of(node.items[1]) if len(node.items) > 1 else 'nichts'
-        if not named_part(node, facts) and not from_outside(node, said, facts):
+        if said != '_' and not named_part(node, facts) and not from_outside(node, said, facts):
             there = ', '.join(readable(head, facts))
             yield Finding('E-TIMELINE-02', node.line, f'{said} ist kein Teil, den {head} lesen kann' + (f'; das geht mit {there}' if there else ''))
 

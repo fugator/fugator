@@ -51,6 +51,24 @@ Im ersten Tick steht er auf 0, auch wenn er nicht läuft oder schon wieder laufe
 (every-when (pulse-every 2) (tick (playhead stueck)))
 ```
 
+Fehlt ihm in einem Tick ein Wert, steht er in diesem Tick wie jeder Operator mit Zustand ([[FAIL-03]]):
+
+```fuga finding=W-HINWEIS-30@3 value=0,1,_,2,3
+(defop tick [(k Duration)] -> Int (round-int (* 60.0 (seconds k))))
+(Timeline stueck)
+(let [n (+ (prev n -1) 1)] (tick (playhead stueck :run (if (= n 2) (raise "still") true))))
+```
+
+Ein `playhead` und ein `passed?` halten eine Zeit, und das geht in einem GPU-Körper nicht ([[STATE-40]]):
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4
+(Timeline stueck (Marker m 0:01))
+(let [ps (pool Float :capacity 2 :init (fn [i] 0.5))
+      a  (for-each [p ps] (seconds (playhead stueck)))
+      b  (for-each [p ps] (if (passed? stueck.m (seconds p)) 1.0 0.0))]
+  1)
+```
+
 Ein `playhead` und ein `passed?` lesen `tick-dt`, auch wo es nicht dasteht ([[ISLAND-34]]):
 
 ```pycon

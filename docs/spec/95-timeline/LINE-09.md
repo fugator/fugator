@@ -55,6 +55,17 @@ L S L S  (count [(track stueck.wind (seconds 1.0))])
 L S L S  [(track stueck.wind (seconds 1.0))]
 ```
 
+Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]); hier bis vor den dritten `Key`. `check` nennt, was dann stehen bleibt ([[FAIL-37]]):
+
+```fuga finding=W-HINWEIS-30@3 effects=9.0->q,9.0->q,9.0->q,9.0->q,9.0->q;2.0->p,9.0->q;3.0->p
+(Timeline stueck
+  (Track licht (Key 0:00 9.0))
+  (Track wind (Key 0:00 0.0) (Key 0:01 (raise "leer")) (Key 0:02 2.0) (Key 0:03 4.0)))
+(let [s (+ (prev s -0.5) 0.5)]
+  (send (track stueck.licht (seconds s)) -> q)
+  (send (track stueck.wind (seconds s)) -> p))
+```
+
 ## Modell
 
 ```python

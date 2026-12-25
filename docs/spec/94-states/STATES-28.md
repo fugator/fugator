@@ -59,6 +59,24 @@ Fehlt eine Gruppe mit Zustand in der neuen Fassung, geht er verloren, und der Sw
 (match (states (A) ((B) (to (B) :when false))) ((A) 1) ((B) 2))
 ```
 
+Auch ein Zuordnungshinweis nennt sie so ([[SWAP-41]]). Aus zwei Zählern in `(A)` werden zwei mit neuen Namen und neuem Schritt; `m` zählt von den zwölf weiter, bei denen `l` stand, und `o` von den zwei von `k`:
+
+```fuga clean value=1,1,1,1 effects=-,-,17->p;9->q,22->p;16->q
+(defenum Z (A) (B))
+(let [s (states (A)
+          ((A) (to (B) :when (let [k (+ (prev k 0) 1) l (+ (prev l 10) 1)] (> (+ k l) 99)))))]
+  (match s ((A) 1) ((B) 2)))
+;; === swap 2
+(Moved [main s (A) l] [main s (A) m])
+(Moved [main s (A) k] [main s (A) o])
+(defenum Z (A) (B))
+(let [s (states (A)
+          ((A) (to (B) :when (let [m (+ (prev m 0) 5)
+                                   o (+ (prev o 0) 7)]
+                               (do (send m -> p) (send o -> q) false)))))]
+  (match s ((A) 1) ((B) 2)))
+```
+
 Stehen zwei `states` ohne Namen nebeneinander, behält jedes, was in ihm steht, auch wenn im ersten ein `prev` dazukommt ([[SWAP-20]]). Das neue liest seinen Startwert null, und das zweite `states` liest nach dem Swap seine 20 weiter:
 
 ```fuga finding=W-ZUSTAND-03@4,W-ZUSTAND-03@5,W-ZUSTAND-03@10,W-ZUSTAND-03@10,W-ZUSTAND-03@11 value=0,0,0,0 effects=0->p;0->q,1->p;10->q,2->p;20->q,9006->p;60->q

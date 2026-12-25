@@ -50,6 +50,29 @@ So ist es geschrieben, wie die Sätze es sagen; die Angaben stehen, wie sie woll
 1
 ```
 
+Ein Loch ist kein Fehler ([[HOLE-02]]); wer einen Teil noch schreibt, bekommt nur gemeldet, was auch danach falsch wäre. Rechnen kann das Modell ein Programm mit einem Loch in einer Deklaration noch nicht:
+
+```fuga clean open=holes unfinished=3,3,4,4,5,6,7,8
+(Image titel :file "titel.png")
+(Timeline stueck
+  (Track a (Key _ 0.0) (Key 0:01 _))
+  (Track _ (Key 0:00 1.0 :ease _))
+  (Track b _)
+  (Track c (Clip _ 0:00))
+  (Track d (Clip titel 0:00 _ 0:10))
+  _)
+1
+```
+
+```fuga finding=E-TIMELINE-01@3,E-TIMELINE-01@4,E-TIMELINE-01@5 open=holes unfinished=3,4,5
+(Image titel :file "titel.png")
+(Timeline stueck
+  (Track a (Key 1h _))
+  (Track b (Key 0:02 _) (Key 0:01 1.0))
+  (Track c (Key 0:00 1.0) _ (Clip titel 0:00)))
+1
+```
+
 ## Modell
 
 ```python

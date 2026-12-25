@@ -23,6 +23,7 @@ needs:
   - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[88-failure]]"
   - "[[91-sequences]]"
 ---
 # Zustände
@@ -229,12 +230,13 @@ class Tick:
 
     def value(self):
         run, cell, effects = self.run, (self.node.path, IN_STATE), len(self.run.effects)
-        new = () if self.events is None else tuple(self.compute(self.events, self.env, run))
+        came = () if self.events is None else self.compute(self.events, self.env, run)
+        new = () if isinstance(came, NoValue) else tuple(came)       # STATES-32
         if cell in run.cells:
             was = run.cells[cell]
             now = self.goes_on(Holds(was.state, was.time + self.dt, was.waiting + new, was.past))
         else:                                             # the first tick: the events in it are used up (STATES-05)
-            now = Holds(self.compute(self.start, self.env, run), 0)
+            now = Holds(*all_of([self.compute(self.start, self.env, run)]), 0)    # STATES-33
             self.ask(now)
         run.fresh[cell] = replace(now, past=((now.state, now.time), *[p for p in now.past if not alike(p[0], now.state)]))
         run.effects[effects:] = [effect for place, said in sorted(self.said, key=lambda s: s[0]) for effect in said]
@@ -242,7 +244,7 @@ class Tick:
 
     def compute(self, e, env, run):
         before = len(run.effects)
-        v = evaluate(e, env, run)
+        v = tried(evaluate, e, env, run)
         self.said.append((e.path, run.effects[before:]))
         return v
 
@@ -267,7 +269,7 @@ class Tick:
                 got = matched(line.behind[':on'], event)
                 if got is not None:
                     env = naming(line.behind[':on'], got, line.node.path, self.inside(group, holds))
-                    if ':when' not in line.behind or self.compute(line.behind[':when'], env, self.run):
+                    if ':when' not in line.behind or self.compute(line.behind[':when'], env, self.run) is True:
                         to = self.leads(line, holds, 0, env)
                         if to is not None:
                             return to
@@ -275,7 +277,7 @@ class Tick:
 
     def leads(self, line, holds, time, env):
         """What the states holds behind a line that is true, with this time in the new state; None where the line does
-        not count (STATES-16, STATES-19)."""
+        not count (STATES-16, STATES-19, STATES-31)."""
         if line.head == 'back-to':
             last = next((p for p in holds.past if matched(line.aim, p[0]) is not None), None)
             if last is None or matched(line.aim, holds.state) is not None:
@@ -283,7 +285,7 @@ class Tick:
             state, time = last[0], last[1] + self.dt
         else:
             state = self.compute(line.aim, env, self.run)
-            if state == holds.state and not {':on', ':after'} & set(line.behind):
+            if isinstance(state, NoValue) or state == holds.state and not {':on', ':after'} & set(line.behind):
                 return None
         to = Holds(state, time, past=holds.past)
         self.ask(to, line.head == 'back-to')
@@ -302,9 +304,9 @@ class Tick:
             for name in pattern_names(group.pattern):    # a prev on the name reads its cell (PREV-02)
                 run.fresh[(group.node.path, name.text)] = env.values[name.text]
             for line in [line for line in group.lines if ':on' not in line.behind]:
-                after, when = line.behind.get(':after'), line.behind.get(':when')
-                out.append((line, None if after is None else duration_of_float(self.compute(after, env, run)).units,
-                            True if when is None else self.compute(when, env, run), env))
+                after, when = [self.compute(line.behind[w], env, run) if w in line.behind else None for w in (':after', ':when')]
+                lacks = isinstance(after, NoValue) or isinstance(when, NoValue)      # STATES-31
+                out.append((line, None if after is None or lacks else duration_of_float(after).units, not lacks and when is not False, env))
         return out
 
     def fitting(self, state):
@@ -326,6 +328,13 @@ def naming(pattern, got, place, env):
     return inner
 
 
+def way_in_states(node, k, facts):
+    """Without start a states has no value; what lacks anywhere else in it only leaves its state as it is."""
+    return ([node.path] if k == 1 else [], [node.path], []) if noted(node, 'states', facts) else None
+
+
+WAYS.append(way_in_states)
+OWN_NEEDS.append('states')                                # it computes each of its parts itself
 CELLS.append(lambda facts: [(node, 'der Zustand eines states') for node in facts.notes.get('states', [])])    # STATES-05
 AT_TICK_DT.append(lambda facts: facts.notes.get('states', []))                        # it counts how long its state holds
 ```
@@ -395,6 +404,7 @@ def eval_state_time(node, env, run):
     """The time of the state that holds here, or of that of x (STATES-20, STATES-21), never below zero (STATES-29)."""
     if len(node.items) == 1:
         return Duration(max(0, env.values[STATE_TIME]))
+    evaluate(node.items[1], env, run)                     # it needs x (FAIL-02)
     at = env.places[node.items[1].text] + (1, 2 * run.types[('state-time', written(node.path))] + 1)
     return Duration(max(0, run.fresh[(at, IN_STATE)].time))
 
@@ -409,6 +419,16 @@ READING.append('state-time')                              # what stands does not
 ![[STATES-22]]
 
 ![[STATES-29]]
+
+## Wenn ein Wert fehlt
+
+Eine Bedingung kann scheitern, und beim Schreiben steht an ihrer Stelle oft noch ein Loch ([[88-failure]]). Ein `states` braucht nur seinen `start`; was sonst in ihm fehlt, hält es nicht an. Der Hinweis auf eine Stelle, die scheitern kann ([[FAIL-37]]), nennt den Zustand trotzdem, denn er bleibt dann womöglich, wo er wechseln sollte (`way_in_states`).
+
+![[STATES-31]]
+
+![[STATES-32]]
+
+![[STATES-33]]
 
 ## Ein Zustand ohne Weg
 

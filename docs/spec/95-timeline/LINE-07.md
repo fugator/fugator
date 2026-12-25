@@ -72,7 +72,7 @@ def track_type(part, t):
     """The type of the values of a Track, which nothing that reads it changes (SRC-25)."""
     types, keys = t.facts.notes.setdefault('track-types', {}), pieces_in(part, 'Key')
     if part.path not in types:
-        types[part.path] = ANY                            # while it is read: a value that reads its own Track is E-FREI-01 (LINE-37)
+        types[part.path], before = ANY, len(t.facts.notes.get('waits', []))    # while it is read: a value that reads its own Track is E-FREI-01 (LINE-37)
         typ = t.var(part.line) if keys else ANY
         for key in keys:
             t.expect(typ, type_of(key.args[1], t), key.args[1], f'die Werte der Spur {text_of(part.items[1])}')
@@ -81,7 +81,7 @@ def track_type(part, t):
             leave_open(t.facts, 'signatures', f'die Spur in Zeile {part.line} hat einen Funktionstyp')
             typ = ANY
         elif keys:
-            fixed_alone(typ, part.path, f'die Spur {text_of(part.items[1])}', t)
+            fixed_alone(typ, part.path, f'die Spur {text_of(part.items[1])}', t, before)
         types[part.path] = typ
     return types[part.path]
 
