@@ -10,8 +10,28 @@ impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         match of {
             Generic::Some | Generic::None => self.case_of_an_option(id, of, args),
+            // Its first argument says over what it goes.
+            Generic::OrElse => {
+                let out = self.types.left(self.line(id), Left::Waits);
+                self.soon(Later::OrElse {
+                    of: self.typ(args[0]),
+                    node: id,
+                    out,
+                });
+                out
+            }
             _ => self.with_its_signature(id, of, args),
         }
+    }
+
+    pub(super) fn or_else(&mut self, node: usize, out: Type) {
+        let args = self.args(node);
+        let given = self.given(args);
+        let of = match self.types.is_any(given[0].0) && self.unknown(&given) {
+            true => ANY,
+            false => self.with_its_signature(node, Generic::OrElse, args),
+        };
+        self.becomes(of, out, node);
     }
 
     pub(super) fn option(&mut self, of: Type) -> Type {
@@ -58,9 +78,11 @@ impl Checker<'_, '_> {
             Generic::Take | Generic::TakeLast => vec![list, INT],
         };
         let mut known = each;
-        for (want, &arg) in wants.into_iter().zip(args) {
+        let given = self.given(args);
+        for k in self.holes_last(&given) {
+            let (want, (got, arg)) = (wants[k], given[k]);
             // An argument that does not fit says nothing of the variable in its type.
-            if !self.expect(want, self.typ(arg), arg, MISFIT) && want != INT {
+            if !self.expect(want, got, arg, MISFIT) && want != INT {
                 known = ANY;
             }
         }
@@ -68,10 +90,9 @@ impl Checker<'_, '_> {
             of: known,
             node: id,
         });
-        let is_any = |&arg: &usize| self.types.is_any(self.typ(arg));
         match of {
             Generic::OrElse => known,
-            _ if args.iter().any(is_any) => ANY,
+            _ if self.unknown(&given) => ANY,
             _ if of.gives_an_option() => self.option(known),
             _ => self.types.list(known),
         }

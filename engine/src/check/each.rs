@@ -4,7 +4,7 @@
 
 use std::collections::HashSet;
 
-use super::types::{INT, Left, Name, Type, UNIT};
+use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, Step};
 use crate::collection::Operation;
@@ -43,11 +43,9 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         for &(name, collection) in pairs {
-            if self.bound.contains_key(&name) {
-                let of = self.typ(collection);
-                let element = self.element_type(of, collection, self.line(name));
-                self.bind(name, element);
-            }
+            let of = self.typ(collection);
+            let element = self.element_type(of, collection, self.line(name));
+            self.bind(name, element);
         }
         if let Some(index) = *index {
             self.bind(index, INT);
@@ -72,6 +70,11 @@ impl Checker<'_, '_> {
         let last = *body.last().expect("a body has an expression");
         let element = self.types.var(line);
         let out = self.types.left(line, Left::Waits);
+        if self.gives_an_element(pairs, inner) {
+            self.ended.insert(id);
+        } else {
+            self.at_end.push(Later::EndOfAnEach(id));
+        }
         self.soon(Later::Each {
             first: self.typ(pairs[0].1),
             inner,
@@ -86,6 +89,36 @@ impl Checker<'_, '_> {
             element: Some(element),
         });
         out
+    }
+
+    /// Whether a `for-each` over these gives an element as it is, of a type that no other name may still fix: that is no
+    /// `Unit`.
+    fn gives_an_element(&mut self, pairs: &[(usize, usize)], inner: Type) -> bool {
+        let places = pairs.iter().filter_map(|(name, _)| self.bound.get(name));
+        let places: Vec<usize> = places.copied().collect();
+        for &place in &places {
+            let mut uses = self.wanted[place].iter().flatten();
+            if !uses.any(|&(of, _)| self.types.now(of) == self.types.now(inner)) {
+                continue;
+            }
+            let own = self.own[place].expect("it has a type of its own");
+            let open = self.types.open(own);
+            let is_open = |types: &mut Types, of| types.open(of).iter().any(|v| open.contains(v));
+            let is_fixed_elsewhere = !open.is_empty()
+                && (0..self.own.len()).any(|other| {
+                    let own = self.own[other];
+                    let uses = self.wanted[other].iter().flatten();
+                    !places.contains(&other)
+                        && own
+                            .into_iter()
+                            .chain(uses.map(|&(of, _)| of))
+                            .any(|of| is_open(&mut self.types, of))
+                });
+            if !is_fixed_elsewhere {
+                return true;
+            }
+        }
+        false
     }
 
     /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
@@ -118,9 +151,8 @@ impl Checker<'_, '_> {
         let of = match kind {
             Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
             Some(Name::Events) => self.types.made(Name::Events, &[element]),
-            // What a hole gives is a list.
-            Some(Name::Any | Name::List) => self.types.list(element),
-            // It has its finding (COLL-61), and the result has no kind (TYPE-30).
+            Some(Name::List) => self.types.list(element),
+            // It has its finding (COLL-61) or is a hole, and the result has no kind (TYPE-30).
             _ => {
                 self.give_up(&[out]);
                 return;

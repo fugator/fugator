@@ -173,8 +173,7 @@ impl Checker<'_, '_> {
         let of = match entry.is_of_a_pen {
             true => self.events_of(ANY),
             false => {
-                let named =
-                    self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
+                let named = self.type_of_a_port(&entry.declared, entry.events, entry.is_unread);
                 let output = self.scoped.outside.reads[read].output;
                 let output = output.filter(|_| entry.from.is_some());
                 match output.is_none_or(|output| self.names_the_type_of(output, named, entry)) {
@@ -200,7 +199,10 @@ impl Checker<'_, '_> {
         let node = entry.node;
         let of = match (&of.declared, of.owner) {
             (_, Owner::Main) => {
-                self.named_of_main.entry(output).or_default().push((named, node));
+                self.named_of_main
+                    .entry(output)
+                    .or_default()
+                    .push((named, node));
                 return true;
             }
             _ if of.is_double => return true,
@@ -212,10 +214,11 @@ impl Checker<'_, '_> {
             (Some(declared), _) => self.type_of_a_port(declared, of.events, of.is_unread),
             // What a pen delivers is of no type of the program (SRC-03).
             (None, _) => {
-                let fits = named == ANY || self.types.name(named) == Some(Name::Events) && {
-                    let of = self.types.args(named)[0];
-                    self.types.now(of) == ANY
-                };
+                let fits = named == ANY
+                    || self.types.name(named) == Some(Name::Events) && {
+                        let of = self.types.args(named)[0];
+                        self.types.now(of) == ANY
+                    };
                 if !fits {
                     self.report("E-TYP-09", self.line(node));
                 }
@@ -327,8 +330,13 @@ impl Checker<'_, '_> {
                     Some(&want) => want,
                     None => {
                         self.sent.insert(output, got);
-                        for (named, node) in self.named_of_main.remove(&output).unwrap_or_default() {
-                            self.soon(Later::Named { of: got, named, node });
+                        for (named, node) in self.named_of_main.remove(&output).unwrap_or_default()
+                        {
+                            self.soon(Later::Named {
+                                of: got,
+                                named,
+                                node,
+                            });
                         }
                         got
                     }

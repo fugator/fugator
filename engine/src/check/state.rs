@@ -12,12 +12,9 @@ impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
     pub(super) fn choice(&mut self, id: usize, [condition, then, otherwise]: [usize; 3]) -> Type {
         self.condition(condition);
-        let of = self.typ(then);
-        // Only that, and not also that the `if` does not fit its place (TYPE-25).
-        match self.expect(of, self.typ(otherwise), otherwise, MISFIT) {
-            true => self.no_function(of, id),
-            false => ANY,
-        }
+        let given = [then, otherwise].map(|branch| (self.typ(branch), branch));
+        let of = self.together(&given);
+        self.no_function(of, id)
     }
 
     /// The start value comes before what the `prev` looks back at.
@@ -108,6 +105,9 @@ impl Checker<'_, '_> {
         let start = start.expect("it has one");
         let own = self.typ(start);
         self.meet_since(names);
+        if self.types.holds_any(own) {
+            self.begun_with_a_hole.insert(id);
+        }
         if !self.names_from_outside(start) {
             self.fixed_alone(own, literals);
         }
@@ -147,6 +147,9 @@ impl Checker<'_, '_> {
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
+        if self.begun_with_a_hole.remove(&id) {
+            return self.beside_a_hole(own, written, id, target);
+        }
         if !self.is_whole(own) {
             self.cells.push(Cell {
                 prev: id,
@@ -171,6 +174,54 @@ impl Checker<'_, '_> {
             self.fits_cell(cell, written, target);
         }
         cell
+    }
+
+    /// The type of a cell whose start value has a hole: there it is the type of what the `prev` writes (TYPE-34), now or,
+    /// where that is still open, at the end of the round.
+    fn beside_a_hole(&mut self, own: Type, written: Type, prev: usize, target: usize) -> Type {
+        let open = self.types.open(written);
+        let is_known = !open.iter().any(|&v| self.types.is_plain(Type::Var(v)));
+        let of = match is_known {
+            true => self.of_the_written(own, written, target),
+            false => self.types.var(self.line(target)),
+        };
+        self.soon(Later::Held {
+            got: of,
+            node: target,
+            element: None,
+        });
+        if !is_known {
+            self.at_end.push(Later::CellOfAHole {
+                own,
+                written,
+                out: of,
+                prev,
+                target,
+            });
+        }
+        of
+    }
+
+    fn of_the_written(&mut self, own: Type, written: Type, target: usize) -> Type {
+        let cell = self.types.completed(own, written);
+        let written = self.types.completed(written, own);
+        self.fits_cell(cell, written, target);
+        cell
+    }
+
+    pub(super) fn cell_of_a_hole(
+        &mut self,
+        own: Type,
+        written: Type,
+        out: Type,
+        prev: usize,
+        target: usize,
+    ) {
+        let cell = self.of_the_written(own, written, target);
+        self.becomes(cell, out, prev);
+        if self.types.is_plain(out) {
+            self.give_up(&[out]); // nothing says it: it never has a value
+        }
     }
 
     /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and

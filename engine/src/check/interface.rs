@@ -273,7 +273,8 @@ impl Checker<'_, '_> {
         };
         let fresh = self.types.left(self.line(id), Left::Call);
         let mut known = fresh;
-        for (&want, (got, arg)) in [fresh, fresh, FLOAT].iter().zip(args) {
+        for k in self.holes_last(&whole) {
+            let (want, (got, arg)) = ([fresh, fresh, FLOAT][k], args[k]);
             if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
                 known = ANY;
             }

@@ -1127,6 +1127,66 @@ impl Types {
         }
     }
 
+    /// This type with what the other one says where it has a hole (TYPE-34).
+    pub(super) fn completed(&mut self, t: Type, other: Type) -> Type {
+        self.completed_in(t, other, 0)
+    }
+
+    fn completed_in(&mut self, t: Type, other: Type, depth: usize) -> Type {
+        self.visited += 1;
+        self.deep |= depth > DEEPEST;
+        let (t, other) = (self.now(t), self.now(other));
+        if self.is_large() || t == other {
+            return t;
+        }
+        if t == ANY {
+            return other;
+        }
+        let others = self.args(other).to_vec();
+        if self.name(t).is_none()
+            || self.name(t) != self.name(other)
+            || self.args(t).len() != others.len()
+        {
+            return t;
+        }
+        let mut others = others.into_iter();
+        self.with_args(t, |types, arg| {
+            let other = others.next().expect("it has as many");
+            types.completed_in(arg, other, depth + 1)
+        })
+    }
+
+    /// What is open in this type where the other one, which must be the same, has a hole (TYPE-34).
+    pub(super) fn beside_holes(&mut self, t: Type, other: Type) -> Vec<u32> {
+        let (mut open, mut todo) = (Vec::new(), vec![(t, other)]);
+        while let Some((t, other)) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() {
+                break;
+            }
+            if self.is_any(other) {
+                open.extend(self.open(t));
+            } else {
+                let (args, others) = (self.args(t).iter(), self.args(other).iter());
+                todo.extend(args.copied().zip(others.copied()));
+            }
+        }
+        open
+    }
+
+    /// Whether a hole lies in it.
+    pub(super) fn holds_any(&mut self, t: Type) -> bool {
+        let mut todo = vec![t];
+        while let Some(t) = todo.pop() {
+            self.visited += 1;
+            if self.is_large() || self.is_any(t) {
+                return !self.is_large();
+            }
+            todo.extend(self.args(t));
+        }
+        false
+    }
+
     /// Whether two types without anything open in them are the same.
     pub(super) fn are_same(&mut self, a: Type, b: Type) -> bool {
         let mut todo = vec![(a, b)];

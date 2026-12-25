@@ -91,6 +91,22 @@ impl Declared {
         })
     }
 
+    /// Whether something in it is no type that the checker knows.
+    pub(crate) fn holds_untyped(&self) -> bool {
+        match self {
+            Declared::Untyped => true,
+            Declared::Function(parts) => {
+                parts.0.iter().any(Declared::holds_untyped) || parts.1.holds_untyped()
+            }
+            Declared::List(of)
+            | Declared::Option(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of)
+            | Declared::Geometry(_, of) => of.holds_untyped(),
+            _ => false,
+        }
+    }
+
     /// Whether a function lies anywhere in it.
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {

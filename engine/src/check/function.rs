@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, Left, Type};
+use super::types::{ANY, Left, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::part::FAULT;
@@ -185,14 +185,17 @@ impl Checker<'_, '_> {
         let of = &self.scoped.defops[defop];
         let fresh = self.instantiate(id, defop);
         let (mut known, mut given) = (fresh.clone(), Vec::new());
+        let mut wanted = Vec::new();
         for (&arg, declared) in args.iter().zip(&of.types) {
-            if self.scoped.is_default(arg) {
-                continue;
+            if !self.scoped.is_default(arg) {
+                given.push((self.typ(arg), arg));
+                wanted.push(declared);
             }
+        }
+        for k in self.holes_last(&given) {
+            let ((mut got, arg), declared) = (given[k], wanted[k]);
             let signed = self.declared(declared);
             let want = self.types.substituted(signed, &fresh);
-            let mut got = self.typ(arg);
-            given.push((got, arg));
             if lifts {
                 got = self.types.texel_view(got);
             }
@@ -202,6 +205,12 @@ impl Checker<'_, '_> {
             }
         }
         self.answer_for(id, defop, &known);
+        let is_a_value = |&(of, _): &(Type, usize)| self.types.shape(of) == Shape::One;
+        let mut signature = of.types.iter().chain([&of.result]);
+        if lifts && !given.iter().all(is_a_value) && signature.any(Declared::holds_untyped) {
+            // Whether a type that only the library knows is one of texels, the checker does not know (FIND-03).
+            return ANY;
+        }
         let result = self.declared(&of.result);
         let result = self.types.substituted(result, &known);
         match lifts {

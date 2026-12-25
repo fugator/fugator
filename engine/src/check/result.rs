@@ -196,9 +196,8 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
     let of_types = |counts: &Counts| {
         let found = counts.found.iter().copied();
         let found = found.filter(|of| !is_of_a_sequence(of));
-        let found = found.filter(|of| {
-            !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of)
-        });
+        let found = found
+            .filter(|of| !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of));
         found.collect::<Vec<_>>()
     };
     let literals = |counts: &Counts| {

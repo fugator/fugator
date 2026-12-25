@@ -16,9 +16,13 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
-        for &item in items {
-            let got = self.typ(item);
-            if self.expect(element, got, item, MISFIT) {
+        // Beside the others a hole has their type (TYPE-34).
+        let types: Vec<Type> = items.iter().map(|&item| self.typ(item)).collect();
+        let whole = types.iter();
+        let whole = whole.fold(ANY, |whole, &of| self.types.completed(whole, of));
+        for (&item, got) in items.iter().zip(types) {
+            let of = self.types.completed(got, whole);
+            if self.expect(element, of, item, MISFIT) {
                 self.soon(Later::Held {
                     got,
                     node: item,
@@ -237,7 +241,17 @@ impl Checker<'_, '_> {
                 self.takes_and_gives(&[start, INT], start, delegate, args[2]);
                 self.are_steps(option);
                 match of {
-                    Operation::IterateAll => self.types.list(start),
+                    Operation::IterateAll => {
+                        // A function is no element of a list (FN-27).
+                        let stage = self.types.var(line);
+                        self.types.unify(stage, start);
+                        self.soon(Later::Held {
+                            got: start,
+                            node: args[0],
+                            element: Some(stage),
+                        });
+                        self.types.list(stage)
+                    }
                     _ => start,
                 }
             }
@@ -344,6 +358,11 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
+        if self.types.is_any(collection) {
+            // It may be on the GPU: what takes the value may say so.
+            self.at_end.push(Later::GivenUp(out));
+            return;
+        }
         let on_the_gpu = self.types.has_sides(collection)
             || self.types.name(collection) == Some(Name::Pool) && self.is_on_the_gpu(over);
         let of = match on_the_gpu {

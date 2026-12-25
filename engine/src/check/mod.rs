@@ -70,6 +70,7 @@ mod types;
 mod waiting;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::iter::Peekable;
 use std::ops::Range;
 
 use crate::Finding;
@@ -86,7 +87,7 @@ use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
-use waiting::{Later, Waiting};
+use waiting::{FoundIn, Later, Waiting};
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
@@ -200,8 +201,6 @@ enum Step {
     Expect(Type, usize),
     /// The pattern of a branch of this form gets the type of the value.
     Pattern(usize, usize),
-    /// The expression of a branch of this form has its type.
-    Branch(usize, usize),
     /// The parameters of a definition get the types of its signature.
     Begin(usize),
     /// The body of a definition has its type.
@@ -234,6 +233,23 @@ struct Met {
     /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
     /// model does not see there that values of the type are compared, against ID-08.
     is_unsure: bool,
+}
+
+/// The uses of one name while they meet its type.
+struct Meeting {
+    binding: usize,
+    own: Type,
+    /// Where the types stood before.
+    start: usize,
+    is_one_of_many: bool,
+    /// The pairs of types that are one, and the types of which nothing more is fixed after a finding.
+    held: Vec<(Type, Type)>,
+    dropped: Vec<Type>,
+    /// A use made something wrong at its own place.
+    is_spoiled: bool,
+    all_join: bool,
+    /// What is wrong without the use that comes.
+    before: FoundIn,
 }
 
 /// Names whose uses have still to meet, by the order in which they got their types.
@@ -287,6 +303,10 @@ struct Checker<'t, 'a> {
     /// place.
     found: BTreeSet<(u32, &'static str)>,
     there: Vec<(u32, &'static str)>,
+    /// For each finding of the types the form whose parts do not fit there; and the expression whose type the
+    /// checker learns now, also in a check that waited.
+    found_in: HashMap<(u32, &'static str), Option<usize>>,
+    here: Option<usize>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
     /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
@@ -296,10 +316,11 @@ struct Checker<'t, 'a> {
     next: HashMap<usize, Type>,
     cells: Vec<Cell>,
     /// The type of a cell between its start value and what is written into it, and of what the delegate of a
-    /// `generate` gets between the size and the delegate.
+    /// `generate` gets between the size and the delegate. And the cells whose start value has a hole.
     begun: HashMap<usize, Type>,
-    /// The type of the branches of a form with patterns, and whether they fit so far.
-    shared: HashMap<usize, (Type, bool)>,
+    begun_with_a_hole: HashSet<usize>,
+    /// The `for-each` that give a collection, whatever type its elements still get.
+    ended: HashSet<usize>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
     /// The sequences around, and what their waiting steps give so far.
@@ -415,13 +436,16 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .map(|&(code, line)| (line, code))
                 .collect(),
             there: Vec::new(),
+            found_in: HashMap::new(),
+            here: None,
             interfaces_met: Vec::new(),
             mixed: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
             begun: HashMap::new(),
-            shared: HashMap::new(),
+            begun_with_a_hole: HashSet::new(),
+            ended: HashSet::new(),
             cases: HashMap::new(),
             sequences: Sequences::default(),
             unplaced: Vec::new(),
@@ -606,6 +630,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.steps.clear();
                 return;
             }
+            self.here = self.place_of(&step);
             match step {
                 Step::Enter(id) => self.enter(id),
                 Step::Leave(id) => {
@@ -627,13 +652,28 @@ impl<'t, 'a> Checker<'t, 'a> {
                 }
                 Step::Started(id, literals, names) => self.started(id, literals, names),
                 Step::Pattern(form, branch) => self.pattern_of(form, branch),
-                Step::Branch(form, expression) => self.branch_of(form, expression),
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
                 Step::InSequence(task) => self.in_sequence(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
+        }
+    }
+
+    /// The expression whose type this step learns.
+    fn place_of(&self, step: &Step) -> Option<usize> {
+        match *step {
+            Step::Enter(id)
+            | Step::Leave(id)
+            | Step::Named(id, _)
+            | Step::Started(id, ..)
+            | Step::Pattern(id, _)
+            | Step::Elements(id)
+            | Step::Sized(id, _) => Some(id),
+            Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
+            Step::InSequence(_) => self.here,
+            Step::Begin(_) | Step::End(_) => None,
         }
     }
 
@@ -837,9 +877,11 @@ impl<'t, 'a> Checker<'t, 'a> {
                 then,
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
-            Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Match { value, branches } => self.leave_match(id, *value, branches),
             Role::Is { value, case } => self.is_of_a_case(id, *value, *case),
-            Role::Fade { value, .. } => self.leave_fade(id, *value),
+            Role::Fade {
+                value, branches, ..
+            } => self.leave_fade(id, *value, branches),
             Role::Prev {
                 target,
                 start,
@@ -1049,7 +1091,13 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// A finding of the types: one for each code and line (TYPE-21).
     fn report(&mut self, code: &'static str, line: u32) {
-        self.found.insert((line, code));
+        self.find_in((line, code), self.here);
+    }
+
+    /// The same, in this form.
+    fn find_in(&mut self, at: (u32, &'static str), form: Option<usize>) {
+        self.found.insert(at);
+        self.found_in.entry(at).or_insert(form);
     }
 
     /// The program is not determined where it has no error.
@@ -1132,13 +1180,14 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     fn misplaced(&mut self, want: Type, got: Type, node: usize, code: &'static str) {
         let (line, code) = self.blamed(node, code);
+        let (node, _) = self.origin(node, code);
         if self.are_events_beside_a_list(want, got) {
             self.leave_open_at(node, SIGNATURES);
         } else if self.may_be_records(want, got) || self.may_be_records(got, want) {
             self.leave_open_at(node, RECORD_OF_RASTERS);
         } else {
             let code = self.mismatch(want, got, code);
-            self.report(code, line);
+            self.find_in((line, code), self.tree.parent(node));
         }
     }
 
@@ -1351,6 +1400,45 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.typ(last)
     }
 
+    /// The type of a form that gives the value of one of these expressions, each with its type: they get it together
+    /// (TYPE-04), and beside the others a hole has their type (TYPE-34). Where they do not fit, only that is a finding,
+    /// and the form fits every place (TYPE-25).
+    fn together(&mut self, given: &[(Type, usize)]) -> Type {
+        let (mut whole, mut fit) = (given[0].0, true);
+        for &(got, node) in &given[1..] {
+            let one = self.types.completed(whole, got);
+            let other = self.types.completed(got, whole);
+            match self.expect(one, other, node, MISFIT) {
+                true => whole = one,
+                false => fit = false,
+            }
+        }
+        let given = given.iter().map(|&(got, _)| got).collect();
+        self.at_end.push(Later::BesideHoles { whole, given });
+        if fit { whole } else { ANY }
+    }
+
+    /// Whether one of these types is a hole: then the call is not checked further (TYPE-07), and an argument whose type
+    /// nothing else fixes stays open, for the hole may fix it.
+    fn unknown(&mut self, args: &[(Type, usize)]) -> bool {
+        if !self.has_a_hole(args) {
+            return false;
+        }
+        let args = args.iter().map(|&(of, _)| of).collect();
+        self.at_end.push(Later::LeftOpen(args));
+        true
+    }
+
+    fn left_to_a_hole(&mut self, types: &[Type]) {
+        for &of in types {
+            for v in self.types.open(of) {
+                if self.types.is_plain(Type::Var(v)) {
+                    self.types.unify(Type::Var(v), ANY);
+                }
+            }
+        }
+    }
+
     /// What `if`, `match` and the other forms that choose a value give is no function (FN-29): the check
     /// waits until the type is known.
     fn no_function(&mut self, got: Type, node: usize) -> Type {
@@ -1517,22 +1605,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         // What is known by now holds for both, and is asked for once.
         self.run_waiting();
-        let mark = self.types.mark();
-        let (waiting, found, open) = (self.waiting.clone(), self.found.clone(), self.open);
-        let sides = self.sides.len();
-        let mut wrong = [INT, FLOAT].map(|number| {
-            self.waiting = waiting.clone();
+        let [ints, floats] = [INT, FLOAT].map(|number| {
+            let trial = self.try_out();
             for &v in &numbers {
                 self.types.unify(Type::Var(v), number);
             }
             self.run_waiting();
-            self.types.undo(mark);
-            self.sides.truncate(sides);
-            std::mem::replace(&mut self.found, found.clone())
+            self.go_back(trial)
         });
-        (self.waiting, self.open) = (waiting, open);
-        let other = std::mem::take(&mut wrong[1]);
-        self.found.extend(wrong[0].intersection(&other));
+        for (at, form) in ints {
+            if floats.contains_key(&at) {
+                self.find_in(at, form);
+            }
+        }
     }
 
     /// The uses of the names meet, first those of each whose own type is known: it says what they are; then
@@ -1647,69 +1732,189 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits that
     /// type alone but not together with an earlier one is `E-TYP-10` (TYPE-03, TYPE-22, FN-10); one that
     /// does not fit because the type of the name has become another is a finding of the place that fixed
-    /// it. A use at a hole fixes nothing (TYPE-06). Where a value on the GPU and one of the CPU meet, the GPU
+    /// it. A use that makes something wrong at its own place or in the expression of the name fixes nothing after that
+    /// finding (TYPE-20); one that makes something wrong elsewhere, such as at a later use, holds (TYPE-22). A use at a
+    /// hole fixes nothing (TYPE-06). Where a value on the GPU and one of the CPU meet, the GPU
     /// bodies say whether that is one (GPU-79). Whether each joins the others is what it gives.
     fn meet(&mut self, binding: usize) -> bool {
-        let own = self.own[binding].expect("it has a type of its own");
         let mut uses = self.wanted[binding].clone().unwrap_or_default();
         uses.sort_by_key(|&(_, node)| node);
-        let is_one_of_many = uses.len() > 1;
-        let start = self.types.mark();
-        let (mut held, mut dropped) = (Vec::new(), Vec::new());
-        let mut all_join = true;
-        for (want, node) in uses {
-            if self.is_handed_to_itself(node) {
-                // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
-                // not find.
-                self.unstated.get_or_insert(FAULT);
-            }
-            let may_be_either = is_one_of_many
-                && self.scoped.is_in_a_written_body(node)
-                && self.types.has_open(own);
-            if may_be_either && self.types.has_open(want) {
-                self.left_open.insert(binding);
-            }
-            let want = match may_be_either {
-                true => self.on_either_side(want, node),
-                false => want,
-            };
-            let met = self.types.met();
-            let joins = self.types.unify_without_holes(own, want);
-            if joins {
-                held.push((own, want));
-                if self.types.met() == met {
-                    continue;
-                }
-            }
-            all_join &= joins;
-            let by = self.types.fixed_by(want);
-            self.types.undo(start);
-            let met = self.types.met();
-            let alone = self.types.unify(own, want);
-            let meets = self.types.met() != met;
-            self.types.undo(start);
-            for &(a, b) in &held {
-                self.types.unify_without_holes(a, b);
-            }
-            if joins && meets {
-                self.sides
-                    .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
-            } else if joins {
-                self.sides.push((node, "E-TYP-10"));
-            } else if alone {
-                self.report("E-TYP-10", self.line(node));
-                dropped.push(want);
-            } else {
-                let (more, gone) = self.against(own, want, node);
-                held.extend(more);
-                dropped.extend(gone);
-            }
-            self.give_up(&dropped);
+        if uses.iter().any(|&(_, node)| self.is_handed_to_itself(node)) {
+            // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
+            // not find.
+            self.unstated.get_or_insert(FAULT);
         }
-        for (a, b) in held {
+        let own = self.own[binding].expect("it has a type of its own");
+        let here = self.here;
+        let mut meeting = Meeting {
+            binding,
+            own,
+            start: self.types.mark(),
+            is_one_of_many: uses.len() > 1,
+            held: Vec::new(),
+            dropped: Vec::new(),
+            is_spoiled: false,
+            all_join: true,
+            before: FoundIn::new(),
+        };
+        let is_there = |&(_, node): &(Type, usize)| self.scoped.is_in_a_written_body(node);
+        let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
+        let mut uses = uses.into_iter().peekable();
+        let mut is_first = true;
+        while uses.peek().is_some() {
+            // Where nothing is wrong, all of them meet at once.
+            if meeting.is_one_of_many
+                && !may_be_either
+                && meeting.before.is_empty()
+                && self.meet_at_once(&mut meeting, &mut uses)
+            {
+                break;
+            }
+            if std::mem::take(&mut is_first) && meeting.is_one_of_many {
+                // What is wrong without this name is no fault of a use.
+                meeting.before = self.findings_now();
+            }
+            if let Some((want, node)) = uses.next() {
+                self.here = Some(node);
+                self.meet_one(&mut meeting, want, node);
+            }
+        }
+        self.here = here;
+        for (a, b) in meeting.held {
             self.types.unify(a, b);
         }
-        all_join
+        if meeting.is_spoiled {
+            // What the other uses leave open in it, the one with the finding might have fixed. Whether it is a raster or
+            // one value, its texels say.
+            for v in self.types.open(own) {
+                if self.types.open_texel(Type::Var(v)).is_none() {
+                    self.types.unify(Type::Var(v), ANY);
+                }
+            }
+        }
+        meeting.all_join
+    }
+
+    /// The next uses of a name meet its type, as long as each fits and nothing is wrong with what they fix. Whether these
+    /// were all of them: then the checks that waited for them have run.
+    fn meet_at_once(
+        &mut self,
+        meeting: &mut Meeting,
+        uses: &mut Peekable<impl Iterator<Item = (Type, usize)>>,
+    ) -> bool {
+        let trial = self.try_out();
+        self.run_waiting();
+        let mut all_fit = self.found.is_empty();
+        let first = meeting.held.len();
+        while all_fit && let Some(&(want, node)) = uses.peek() {
+            self.here = Some(node);
+            let met = self.types.met();
+            all_fit = self.types.unify_without_holes(meeting.own, want) && self.types.met() == met;
+            if all_fit {
+                self.run_waiting();
+                all_fit = self.found.is_empty();
+            }
+            if all_fit {
+                meeting.held.push((meeting.own, want));
+                uses.next();
+            }
+        }
+        if all_fit && !meeting.is_spoiled && !self.types.is_large() {
+            self.keep(trial);
+            return true;
+        }
+        self.go_back(trial);
+        for &(a, b) in &meeting.held[first..] {
+            self.types.unify_without_holes(a, b);
+        }
+        false
+    }
+
+    /// One use of a name meets its type.
+    fn meet_one(&mut self, meeting: &mut Meeting, want: Type, node: usize) {
+        let own = meeting.own;
+        let may_be_either = meeting.is_one_of_many
+            && self.scoped.is_in_a_written_body(node)
+            && self.types.has_open(own);
+        if may_be_either && self.types.has_open(want) {
+            self.left_open.insert(meeting.binding);
+        }
+        let want = match may_be_either {
+            true => self.on_either_side(want, node),
+            false => want,
+        };
+        let (mark, met) = (self.types.mark(), self.types.met());
+        let joins = self.types.unify_without_holes(own, want);
+        let meets = self.types.met() != met;
+        if joins && meeting.is_one_of_many {
+            let now = self.findings_now();
+            let more = now
+                .iter()
+                .filter(|(at, _)| !meeting.before.contains_key(at));
+            let more: Vec<_> = more.map(|(&at, &form)| (at, form)).collect();
+            let value = self.value_of(meeting.binding);
+            let is_its_own = |&(_, form): &(_, Option<usize>)| {
+                form.is_some_and(|form| {
+                    self.lies_in(node, form) || value.is_some_and(|value| self.lies_in(form, value))
+                })
+            };
+            if more.iter().any(is_its_own) {
+                for (at, form) in more {
+                    self.find_in(at, form);
+                }
+                self.types.undo(mark);
+                meeting.dropped.push(want);
+                meeting.is_spoiled = true;
+                meeting.all_join = false;
+                self.give_up(&[want]);
+                return;
+            }
+            meeting.before = now;
+        }
+        if joins {
+            meeting.held.push((own, want));
+            if !meets {
+                return;
+            }
+        }
+        meeting.all_join &= joins;
+        let by = self.types.fixed_by(want);
+        self.types.undo(meeting.start);
+        let met = self.types.met();
+        let alone = self.types.unify(own, want);
+        let meets = self.types.met() != met;
+        self.types.undo(meeting.start);
+        for &(a, b) in &meeting.held {
+            self.types.unify_without_holes(a, b);
+        }
+        if joins && meets {
+            self.sides
+                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+        } else if joins {
+            self.sides.push((node, "E-TYP-10"));
+        } else if alone {
+            self.report("E-TYP-10", self.line(node));
+            meeting.dropped.push(want);
+        } else {
+            let (more, gone) = self.against(own, want, node);
+            meeting.held.extend(more);
+            meeting.dropped.extend(gone);
+        }
+        self.give_up(&meeting.dropped);
+    }
+
+    /// The expression that gives a name its value.
+    fn value_of(&self, binding: usize) -> Option<usize> {
+        let of = &self.scoped.bindings[binding];
+        match &self.scoped.roles[of.form()] {
+            Role::Body { .. } => Some(of.expression),
+            Role::ForEach { pairs, .. } => {
+                let mut pairs = pairs.iter();
+                let pair = pairs.find(|&&(name, _)| name == of.name);
+                pair.map(|&(_, collection)| collection)
+            }
+            _ => None,
+        }
     }
 
     /// Whether a line has a finding of its types twice in the model: that of RASTER-67 and that of MOD-50 it
