@@ -28,7 +28,7 @@ const NOTCH: f32 = 1.2;
 const IN_SIGHT: f32 = 40.0;
 
 /// How many letters of the text of a node are shown.
-const LONGEST: usize = 60;
+const LONGEST: usize = 200;
 
 /// How wide a letter is at least that is drawn at all, in points.
 const LEGIBLE: f32 = 2.0;
@@ -46,11 +46,24 @@ pub struct Sheet {
     drawn: Option<Drawn>,
     /// Where the graph of the text comes from that performs now, as long as that is not laid out.
     coming: Option<Receiver<Option<Drawn>>>,
-    /// None before the graph is seen for the first time.
+    /// The view of the last frame; none before the graph is seen for the first time.
     view: Option<View>,
+    /// How large the graph or the area gets changes the view only as long as nobody has moved it.
+    fits: Fits,
     chosen: Option<Chosen>,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
+}
+
+/// How the graph fits into its area.
+#[derive(Clone, Copy, Default)]
+enum Fits {
+    #[default]
+    AsAtFirst,
+    /// All of it is seen, however small it gets.
+    Whole,
+    /// It stays where someone has moved it.
+    Not,
 }
 
 /// A graph, laid out and ready to be drawn.
@@ -74,8 +87,12 @@ struct View {
     at: Vec2,
 }
 
-/// A view for a graph of this size in an area of this size.
-type Asked = fn(Vec2, Vec2) -> View;
+/// What one asks for with a button.
+enum Asked {
+    Whole,
+    /// As large as it is meant to be read.
+    OwnSize,
+}
 
 impl Drawn {
     fn of(text: String) -> Option<Drawn> {
@@ -110,8 +127,8 @@ impl Drawn {
         node.map(|from_behind| self.graph.nodes.len() - 1 - from_behind)
     }
 
-    /// What there is to say about a node, first where it begins and what stands there: in a program of several modules that line counts from
-    /// the beginning of its own, as the file does that holds it.
+    /// What there is to say about a node, first where it begins and last what stands there. In a program of several modules
+    /// the line counts from the beginning of its own, as in the file that holds it.
     fn says(&self, node: usize) -> String {
         let (nodes, of) = (&self.graph.nodes, &self.graph.nodes[node]);
         let divider = nodes[..node]
@@ -135,7 +152,9 @@ impl Drawn {
             words.push('…');
         }
         let says = self.graph.says(node).join(", ");
-        format!("line {line}{module}:  {words}  {says}")
+        let says = [format!("line {line}{module}:"), says, words];
+        let says = says.into_iter().filter(|says| !says.is_empty());
+        says.collect::<Vec<_>>().join("  ")
     }
 }
 
@@ -250,16 +269,16 @@ impl Sheet {
 
     /// The line below the graph. It gives the view that one asks for there.
     fn says(&self, ui: &mut Ui) -> Option<Asked> {
-        let mut asked: Option<Asked> = None;
+        let mut asked = None;
         let drawn = self.drawn.as_ref()?;
         ui.horizontal(|ui| {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
                 if ui.small_button("whole").clicked() {
-                    asked = Some(View::whole);
+                    asked = Some(Asked::Whole);
                 }
                 if ui.small_button("100%").clicked() {
-                    asked = Some(|graph, area| View::in_the_middle(1.0, graph, area));
+                    asked = Some(Asked::OwnSize);
                 }
                 let left = egui::Layout::left_to_right(egui::Align::Center);
                 ui.with_layout(left, |ui| match self.chosen.as_ref() {
@@ -289,15 +308,26 @@ impl Sheet {
             return;
         };
         let (graph, area) = (drawn.size(), place.size());
-        let mut view = self.view.unwrap_or_else(|| View::at_first(graph, area));
-        if let Some(asked) = asked {
-            view = asked(graph, area);
+        if let Some(Asked::Whole) = asked {
+            self.fits = Fits::Whole;
         }
+        let shown = match (self.fits, self.view) {
+            (Fits::Not, Some(view)) => view,
+            (Fits::Whole, _) => View::whole(graph, area),
+            _ => View::at_first(graph, area),
+        };
+        let mut view = match asked {
+            Some(Asked::OwnSize) => View::in_the_middle(1.0, graph, area),
+            _ => shown,
+        };
         if hand.dragged_by(PointerButton::Primary) || hand.dragged_by(PointerButton::Middle) {
             view.at += hand.drag_delta();
         }
         if let Some(at) = hand.hover_pos() {
             view = turned(view, at - place.min, ui);
+        }
+        if view != shown {
+            self.fits = Fits::Not;
         }
         view = view.in_sight(graph, area);
         self.view = Some(view);
@@ -310,7 +340,8 @@ impl Sheet {
                 wires: drawn.graph.wires_of(node),
             });
             if node.is_none() && hand.double_clicked() {
-                self.view = Some(View::whole(graph, area));
+                self.fits = Fits::Whole;
+                ui.ctx().request_repaint();
             }
         }
         let brush = Brush {

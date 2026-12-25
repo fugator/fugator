@@ -200,6 +200,28 @@ fn the_sheet_is_dragged() {
     }
 }
 
+/// As long as nobody has moved it, all of it is seen, also in a smaller area; then it stays where one has put it.
+#[test]
+fn it_fits_until_it_is_moved() {
+    let small = Vec2::new(600.0, 300.0);
+    let mut table = Table::new(PROGRAM);
+    table.area = small;
+    table.frame(Vec::new());
+    let fits = Table::on(PROGRAM, small);
+    assert!(is_near(table.node("main"), fits.node("main")));
+    table.drags(Pos2::new(5.0, 100.0), Pos2::new(15.0, 105.0));
+    let moved = table.node("main");
+    table.area = Vec2::new(900.0, 700.0);
+    table.frame(Vec::new());
+    assert!(is_near(table.node("main"), moved));
+    // Whoever has asked for the whole gets it of the next version, too.
+    table.clicks(table.word("whole").center());
+    let longer = PROGRAM.replace("(tan 0.5)", "(tan (exp (abs (sqrt (floor 0.5)))))");
+    table.has(&longer);
+    let whole = Table::on(&longer, table.area);
+    assert!(is_near(table.node("main"), whole.node("main")));
+}
+
 /// The wheel enlarges it where the pointer is, and turned back it stands as before; it ends at a size at which one still
 /// sees something.
 #[test]
@@ -241,7 +263,7 @@ fn a_click_chooses_a_node() {
     let mut table = Table::new(PROGRAM);
     assert!(table.shows("keeps state") && table.lit == 0);
     table.clicks(table.node("sin").center());
-    assert!(table.shows("line 3:  (sin first)  named then") && !table.shows("keeps state"));
+    assert!(table.shows("line 3:  named then  (sin first)") && !table.shows("keeps state"));
     // Its box, and a wire on each side of it.
     assert_eq!(table.lit, 3);
     table.clicks(table.node("tan").center());

@@ -666,7 +666,11 @@ fn the_graph_is_an_area() {
     let node = table.desk.sheet().place_of("fired?").unwrap();
     assert_eq!(table.clicks(node.center()), []);
     table.frame(Vec::new());
-    assert!(table.shows("line 6:  (fired? flash)"), "{:?}", table.texts);
+    assert!(
+        table.shows("line 6:  (fired? flash)"),
+        "{:?}",
+        table.texts
+    );
     let from = table.desk.sheet().place().unwrap().left_bottom() + Vec2::new(5.0, -5.0);
     assert_eq!(table.drags(from, from + Vec2::new(30.0, -20.0)), []);
     let moved = table.desk.sheet().place_of("fired?").unwrap();

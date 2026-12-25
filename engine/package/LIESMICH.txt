@@ -11,7 +11,9 @@ STARTEN
 
 SPIELEN
   Auf der ersten Seite stehen die Programme aus dem Ordner beispiele. Eins anklicken, und es läuft.
-  Rechts liegen seine Regler und Taster. F11 zeigt nur das Bild, F11 oder Esc holt alles zurück.
+  Rechts steht sein Bild, darunter liegen seine Regler und Taster. F11 zeigt nur das Bild, F11 oder Esc holt alles
+  zurück. Links steht sein Graph, nur zum Ansehen: Ziehen bewegt ihn, das Mausrad vergrößert ihn, und ein Klick auf
+  einen Knoten sagt, wo er im Text steht. Jeder Bereich lässt sich an seinem Reiter an eine andere Stelle ziehen.
   „programs“ unten rechts führt zur ersten Seite zurück.
 
 ÄNDERN
