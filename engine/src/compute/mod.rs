@@ -208,6 +208,8 @@ struct Walk<'t, 'a, 'r> {
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
     /// For an `xfade`, each branch that runs, in the order of the text.
     shares: BTreeMap<Key, Vec<Share>>,
+    /// For the `if` of a later case of a `cond`, the lanes that took a case before it and have not been told to it yet.
+    served: BTreeMap<Key, Vec<bool>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -299,6 +301,7 @@ pub(crate) fn tick(
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
         shares: BTreeMap::new(),
+        served: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -701,7 +704,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
-            Role::ToWrite { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::ToWrite { args, .. } | Role::Osc(args) => {
+                Task::each(instance, args.iter().copied(), active)
+            }
             _ => Vec::new(),
         }
     }
@@ -846,6 +851,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
+            Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Dated(dated) => self.compute_dated(at, *dated, active)?,
             Role::FormatTime {

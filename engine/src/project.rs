@@ -9,17 +9,23 @@
 //! The program may itself be a block of several modules. In the other files a line that would divide a
 //! block is the comment that it is for Fuga (READ-02).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
+use crate::leaf::{self, Kind};
 use crate::media::Media;
 use crate::module::{self, Named};
 use crate::read::{self, is_space};
 
 /// The line between two files, as between two modules of a block.
 const BETWEEN: &str = "\n;; ---\n";
+
+const BRACKETS: [char; 6] = ['(', ')', '[', ']', '{', '}'];
+
+/// The module that reads what comes in, unless one of the program has this name.
+const OUTSIDE: &str = "outside";
 
 /// A file: what it is called, and its text.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -127,6 +133,44 @@ impl Project {
         Ok(project)
     }
 
+    /// The project as it performs. What comes in is read by the last module of a text, behind which it stands in a
+    /// recording (`72-sources`). Which one that is says only the order in which a `use` reaches them, and it does not
+    /// see what another defines. So a program of several modules gets one more, which none of them uses: it sees each
+    /// of the others that has a name behind that, `technik/Person`.
+    pub fn performing(mut self) -> Project {
+        let text = &self.text;
+        if block::separators(text).is_empty() || !matches!(block::versions(text), Ok(None)) {
+            return self;
+        }
+        // One that cannot be read stays as it is, so that the error stands where it stood.
+        let Some(modules) = module::named(text) else {
+            return self;
+        };
+        let names = reached(&modules).into_iter();
+        let names = names.filter_map(|k| modules[k].name.as_deref());
+        // What is written in the place of a name and is none, such as a bracket, has a finding (MOD-36).
+        let is_name = |part: &str| !part.contains(BRACKETS) && leaf::kind(part) == Kind::Name;
+        let mut names: Vec<&str> = names.filter(|name| name.split('.').all(is_name)).collect();
+        // The prefix of a name without a point is that name, whatever the others are called.
+        names.sort_by_key(|name| name.contains('.'));
+        // A module that a `use` names and the program lacks has a finding, too (MOD-46).
+        let named = modules.iter().flat_map(|of| of.name.iter().chain(&of.uses));
+        let named: HashSet<&str> = named.map(String::as_str).collect();
+        let is_taken = |name: &str| named.contains(name);
+        let mut reader = format!("(module {})", unused(OUTSIDE, is_taken));
+        let mut prefixes: Vec<String> = Vec::new();
+        for name in names {
+            // A prefix is one word, and what stands behind a point in it is a field (LET-07).
+            let is_taken = |prefix: &str| prefixes.iter().any(|of| of == prefix);
+            let prefix = unused(&name.replace('.', "-"), is_taken);
+            reader += &format!("\n(use {name} :as {prefix})");
+            prefixes.push(prefix);
+        }
+        self.text += BETWEEN;
+        self.text += &reader;
+        self
+    }
+
     /// The project of this folder: from it on count the paths in the program (FILE-74).
     pub fn in_folder(self, folder: &Path) -> Project {
         let here = folder.as_os_str().is_empty();
@@ -191,6 +235,33 @@ impl Project {
     }
 }
 
+/// This name, or with the first number behind it that makes it one that is not taken.
+fn unused(name: &str, is_taken: impl Fn(&str) -> bool) -> String {
+    let numbered = (2_u64..).map(|k| format!("{name}{k}"));
+    let mut names = [name.to_string()].into_iter().chain(numbered);
+    names
+        .find(|name| !is_taken(name))
+        .expect("there are more numbers than names")
+}
+
+/// The first module, which is the root, and those that a `use` reaches from it (MOD-33), in the order of the text.
+fn reached(modules: &[Named]) -> Vec<usize> {
+    let mut found = vec![false; modules.len()];
+    let mut next: Vec<usize> = (0..modules.len().min(1)).collect();
+    while let Some(k) = next.pop() {
+        if std::mem::replace(&mut found[k], true) {
+            continue;
+        }
+        let uses = &modules[k].uses;
+        let is_used = |of: &usize| {
+            let name = modules[*of].name.as_ref();
+            name.is_some_and(|name| uses.contains(name))
+        };
+        next.extend((0..modules.len()).filter(is_used));
+    }
+    (0..modules.len()).filter(|&k| found[k]).collect()
+}
+
 /// The file as one module: each of its lines that would divide a block is an empty comment. The
 /// error names a string that has such a line in it.
 fn one_module(file: File) -> Result<File, String> {
@@ -207,7 +278,7 @@ fn one_module(file: File) -> Result<File, String> {
 /// Whether a text that cannot be read has the word `module` with this name behind it, not in a
 /// comment.
 fn says(text: &str, name: &str) -> bool {
-    let between = |c: char| is_space(c) || "()[]{}".contains(c);
+    let between = |c: char| is_space(c) || BRACKETS.contains(&c);
     let words = || {
         let lines = text.lines().filter_map(|line| line.split(';').next());
         lines

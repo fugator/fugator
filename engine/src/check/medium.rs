@@ -87,6 +87,31 @@ impl Checker<'_, '_> {
         self.types.atom(Name::ToWrite { is_a_picture })
     }
 
+    /// `(osc address x…)` (DEVICE-91).
+    pub(super) fn osc_message(&mut self, id: usize, args: &[usize]) -> Type {
+        match args {
+            [address, arguments @ ..] => {
+                self.expect(STRING, self.typ(*address), *address, MISFIT);
+                for &node in arguments {
+                    let of = self.typ(node);
+                    self.soon(Later::Argument { of, node });
+                }
+            }
+            [] => self.miscalled(id, args),
+        }
+        self.types.atom(Name::OscMessage)
+    }
+
+    /// What goes into a message for the network: a number, a `Bool`, a string, a vector or a colour (DEVICE-91).
+    pub(super) fn is_an_argument(&mut self, of: Type, node: usize) {
+        let of = self.types.now(of);
+        let is_one = [INT, FLOAT, BOOL, STRING].contains(&of)
+            || matches!(self.types.name(of), Some(Name::Vector(_)));
+        if !is_one && !self.types.is_any(of) {
+            self.does_not_fit(node);
+        }
+    }
+
     /// `(texture bs i)`: a place in the folder or the name of a file in it (FILE-34, FILE-35).
     pub(super) fn is_a_place(&mut self, of: Type, node: usize) {
         if self.types.now(of) != STRING {
@@ -108,9 +133,12 @@ impl Checker<'_, '_> {
 
     /// What an output for sound gets: an `Audio` or a sample (DEVICE-76).
     pub(super) fn is_heard(&mut self, of: Type, node: usize) {
-        if self.types.now(of) == AUDIO {
-            self.heard.push(node);
-        } else {
+        let is_whole = self.types.now(of) == AUDIO;
+        // Of a hole nobody knows it.
+        if !self.types.is_any(of) {
+            self.heard.push((node, is_whole));
+        }
+        if !is_whole {
             self.expect(FLOAT, of, node, MISFIT);
         }
     }
@@ -125,6 +153,8 @@ impl Checker<'_, '_> {
             }
             // Its declaration has a finding.
             (Ports::Lines, None) => true,
+            (Ports::Words, _) => self.types.now(of) == STRING,
+            (Ports::Osc, _) => self.types.name(of) == Some(Name::OscMessage),
             _ => matches!(self.types.name(of), Some(Name::ToWrite { .. })),
         };
         if !fits && !self.types.is_any(of) {
@@ -136,21 +166,36 @@ impl Checker<'_, '_> {
     /// `Audio`.
     pub(super) fn sounds(&mut self) {
         let scoped = self.scoped;
-        let mut wrong = Vec::new();
-        for of in &scoped.outside.sounds {
-            let is_whole = self.heard.iter().any(|&node| self.lies_in(node, of.node));
-            let place = (self.line(of.node), of.sink);
-            if of.is_whole != is_whole && !wrong.contains(&place) {
-                // The model reports it a second time where something else does not fit in that line (TYPE-21).
-                if self.found.contains(&(place.0, MISFIT))
-                    || self.there.contains(&(place.0, MISFIT))
-                {
-                    self.unstated.get_or_insert(FAULT);
-                }
-                wrong.push(place);
-                self.there.push((place.0, MISFIT));
+        // DEVICE-21.
+        let mut lines = Vec::new();
+        for &node in &scoped.outside.misheard {
+            let line = self.line(node);
+            if !lines.contains(&line) {
+                lines.push(line);
+                self.finds_beside_the_types(line);
             }
         }
+        let mut wrong = Vec::new();
+        for of in &scoped.outside.sounds {
+            let mut heard = self.heard.iter();
+            let fits_not = heard
+                .any(|&(node, is_whole)| is_whole != of.is_whole && self.lies_in(node, of.node));
+            let place = (self.line(of.node), of.sink);
+            if fits_not && !wrong.contains(&place) {
+                wrong.push(place);
+                self.finds_beside_the_types(place.0);
+            }
+        }
+    }
+
+    /// A type that does not fit in this line, which not the types of its parts say. The model reports it a second time
+    /// where something else does not fit in that line (TYPE-21).
+    fn finds_beside_the_types(&mut self, line: u32) {
+        let found = (line, MISFIT);
+        if self.found.contains(&found) || self.there.contains(&found) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        self.there.push(found);
     }
 
     /// Two sounds at once, or one that a number makes louder (FILE-20); none of another pair.

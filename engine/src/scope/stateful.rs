@@ -64,12 +64,15 @@ impl Walk<'_, '_> {
             Stateful::History => {
                 let pairs = given.windows(2);
                 let depths = pairs.filter(|pair| self.leaf(pair[0]) == Some(":depth"));
-                depths
-                    .filter(|pair| self.counted(pair[1]).is_none())
-                    .count()
+                let depths: Vec<usize> = depths.map(|pair| pair[1]).collect();
+                let wrong = |&k: &usize| self.counted_or_to_come(k).is_none();
+                depths.into_iter().filter(wrong).count()
             }
             Stateful::PulseRate => match given.first() {
-                Some(&rate) => usize::from(!self.leaf(rate).is_some_and(leaf::is_above_zero)),
+                Some(&rate) => {
+                    let is_one = self.leaf(rate).is_some_and(leaf::is_above_zero);
+                    usize::from(!is_one && !self.is_to_come(rate))
+                }
                 None => 0,
             },
             _ => 0,

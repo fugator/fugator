@@ -15,10 +15,9 @@ use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
 use super::purity::spread;
-use super::small::{Small, is_a_word_for_a_loop};
-use super::{Hole, Role, Scoped};
+use super::small::Small;
+use super::{Hole, Role};
 use crate::part;
-use crate::read::Tree;
 use crate::time::Moment;
 
 /// The box of the model where only an instance knows whether something runs in every tick.
@@ -110,8 +109,6 @@ impl Rates {
 /// What is read of the program for the rates.
 struct Program<'x, 'a> {
     small: &'x Small<'x, 'a>,
-    /// The brackets to take for calls, though they are none.
-    misread: &'x [usize],
     /// For each node whether it stands in a start value.
     starts: Vec<bool>,
     /// For each node the innermost `fn` or `defop` around it.
@@ -125,7 +122,7 @@ struct Program<'x, 'a> {
 }
 
 impl<'x, 'a> Program<'x, 'a> {
-    fn new(small: &'x Small<'x, 'a>, misread: &'x [usize]) -> Program<'x, 'a> {
+    fn new(small: &'x Small<'x, 'a>) -> Program<'x, 'a> {
         let (tree, out) = (small.tree, small.out);
         let count = tree.nodes().len();
         let mut starts = vec![false; count];
@@ -158,7 +155,6 @@ impl<'x, 'a> Program<'x, 'a> {
         let bindings = out.uses.iter().map(|used| (used.node, used.binding));
         let mut program = Program {
             small,
-            misread,
             starts,
             functions,
             bindings: bindings.collect(),
@@ -196,13 +192,8 @@ impl<'x, 'a> Program<'x, 'a> {
         match &out.roles[node] {
             _ if is_written_out(node) => !tree.parent(node).is_some_and(is_written_out),
             Role::Call { defop, .. } => out.defops[*defop].method.is_none(),
-            _ => self.small.is_a_loop(node) || self.is_misread_as_a_loop(node),
+            _ => self.small.is_a_loop(node),
         }
-    }
-
-    fn is_misread_as_a_loop(&self, node: usize) -> bool {
-        let is_one = self.small.tree.head(node).is_some_and(goes_over_something);
-        is_one && self.misread.binary_search(&node).is_ok()
     }
 
     /// The call that runs the function named at this place, and whether the name stands at its head: else a form
@@ -254,8 +245,9 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// The rates of the nodes. `joined`, a parameter has those that its arguments have at any call; else it has
-    /// none, nor has what only a call decides.
-    fn rates(&self, joined: bool) -> Vec<Rate> {
+    /// none, nor has what only a call decides. `sharing`, the conditions before that of a `cond` decide where the model
+    /// lets them ([`every_tick`]).
+    fn rates(&self, joined: bool, sharing: bool) -> Vec<Rate> {
         let (tree, out) = (self.small.tree, self.small.out);
         let count = out.roles.len();
         let mut rates = Rates {
@@ -266,18 +258,19 @@ impl<'x, 'a> Program<'x, 'a> {
         let (tick, instance) = (rates.cell(), rates.cell());
         rates.cells[tick] = TICK;
         rates.cells[instance] = if joined { INSTANCE } else { 0 };
-        // What a bracket that is no call reads, without the names that it binds itself.
-        let misread = self.misread.iter().copied();
-        let misread: Vec<(usize, Cell)> = misread.map(|node| (node, rates.cell())).collect();
 
-        // For each node what decides whether its contexts run, and what begins its state anew.
+        // For each node what decides whether its contexts run, whether the innermost of them begins, which is the bit
+        // that an `(entered?)` reads there, and what begins its state anew. For that bit the conditions of a `cond`
+        // before the one in which the node stands decide nothing: its context is the one around the `cond` (COND-03).
         let nothing = rates.cell();
         let (mut deciding, mut renewing) = (vec![nothing; count], vec![nothing; count]);
+        let mut entering = vec![nothing; count];
         for node in 0..count {
             let head = tree.head(node);
             let is_a_defop = matches!(out.roles[node], Role::Defop(_)) && head == Some("defop");
             if is_a_defop && joined {
                 (deciding[node], renewing[node]) = (rates.cell(), rates.cell());
+                entering[node] = rates.cell();
             }
             let children = tree.children(node);
             let is_a_context = head.is_some_and(|head| CONTEXTS.contains(&head));
@@ -289,8 +282,12 @@ impl<'x, 'a> Program<'x, 'a> {
             });
             for (k, &child) in children.iter().enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
+                entering[child] = entering[node];
                 if let Some(inside) = inside.filter(|_| k >= 2) {
                     deciding[child] = inside;
+                    if !tree.goes_on(child) {
+                        entering[child] = inside;
+                    }
                 }
             }
             let begins_anew = match &out.roles[node] {
@@ -319,8 +316,15 @@ impl<'x, 'a> Program<'x, 'a> {
                 .iter()
                 .filter(|defop| tree.head(defop.node) == Some("defop"))
             {
-                for &place in self.small.named(defop.node) {
+                let places = self.small.named(defop.node);
+                let in_a_context = |&place: &usize| self.is_in_a_context(place, &entering, nothing);
+                let in_one = places.iter().filter(|place| sharing && in_a_context(place));
+                let in_one: Vec<usize> = in_one.copied().collect();
+                for &place in places {
                     rates.give(deciding[place], deciding[defop.node]);
+                    let is_shared = in_one.iter().any(|&other| other != place);
+                    let entering_there = if is_shared { &deciding } else { &entering };
+                    rates.give(entering_there[place], entering[defop.node]);
                     rates.give(renewing[place], renewing[defop.node]);
                 }
             }
@@ -364,15 +368,8 @@ impl<'x, 'a> Program<'x, 'a> {
             }
             let items = tree.children(node);
             let word = |k: usize| items.get(k).and_then(|&item| tree.leaf(item));
-            let is_misread = self.misread.binary_search(&node).is_ok();
             let mut read = |from: Cell, bound_by: Option<usize>, is_a_site: bool| {
                 rates.give(from, node);
-                for &(form, cell) in &misread {
-                    let inside = form..out.ends[form];
-                    if inside.contains(&node) && !bound_by.is_some_and(|by| inside.contains(&by)) {
-                        rates.give(from, cell);
-                    }
-                }
                 let mut function = self.functions[node];
                 while let Some(of) = function {
                     let is_inside = bound_by.is_some_and(|form| of <= form && form < out.ends[of]);
@@ -388,7 +385,7 @@ impl<'x, 'a> Program<'x, 'a> {
             if let Some(&of) = self.bindings.get(&node) {
                 read(binding(of), Some(out.bindings[of].form()), false);
             }
-            if ticks(self.small, self.misread, node) {
+            if ticks(self.small, node) {
                 read(tick, None, false);
             }
             match role {
@@ -400,25 +397,21 @@ impl<'x, 'a> Program<'x, 'a> {
                         None => read(defop.node, None, false),
                     }
                     if self.asks[index] {
-                        read(deciding[node], None, true);
+                        read(entering[node], None, true);
                     }
                     if defop.stateful {
                         read(renewing[node], None, true);
                     }
                 }
-                Role::Entered { .. } => read(deciding[node], None, true),
+                Role::Entered { .. } => read(entering[node], None, true),
                 Role::Prev { .. } | Role::EveryWhen { .. } => read(renewing[node], None, true),
-                role if (matches!(role, Role::Read(_)) || is_misread)
-                    && word(0) == Some("port") =>
-                {
+                Role::Read(_) if word(0) == Some("port") => {
                     let from = word(1).zip(word(2));
                     if let Some(&cell) = from.and_then(|from| ports.get(&from)) {
                         read(cell, None, false);
                     }
                 }
-                role if matches!(role, Role::Content { .. })
-                    || is_misread && word(0) == Some("stored") =>
-                {
+                Role::Content { .. } => {
                     if let Some(&cell) = word(1).and_then(|name| stored.get(name)) {
                         read(cell, None, false);
                     }
@@ -466,11 +459,27 @@ impl<'x, 'a> Program<'x, 'a> {
                 _ => rates.give(instance, to),
             }
         }
-        let mut rates = rates.settle();
-        for (form, cell) in misread {
-            rates[form] = rates[cell];
+        rates.settle()
+    }
+
+    /// Whether a context stands around this place, or around one that names the `defop` in which it lies, but for the
+    /// `cond` whose condition it is; `nothing` says of a place that none does.
+    fn is_in_a_context(&self, place: usize, entering: &[Cell], nothing: Cell) -> bool {
+        let (mut todo, mut seen) = (vec![place], HashSet::new());
+        while let Some(place) = todo.pop() {
+            if entering[place] == nothing {
+                continue;
+            }
+            // The operator that hands it what stands around those places.
+            let mut defops = self.small.out.defops.iter();
+            let Some(defop) = defops.find(|defop| entering[defop.node] == entering[place]) else {
+                return true;
+            };
+            if seen.insert(defop.node) {
+                todo.extend(self.small.named(defop.node));
+            }
         }
-        rates
+        false
     }
 
     /// Gives a parameter of a function, the one with this number, the rates of what the calls of it pass there.
@@ -547,8 +556,8 @@ pub(super) fn is_rated(word: Option<&str>) -> bool {
     word.is_some_and(|word| RATED.contains(&word))
 }
 
-/// Whether the value here is another in every tick (INCR-13), where these brackets count as calls.
-fn ticks(small: &Small<'_, '_>, misread: &[usize], node: usize) -> bool {
+/// Whether the value here is another in every tick (INCR-13).
+fn ticks(small: &Small<'_, '_>, node: usize) -> bool {
     let tree = small.tree;
     match &small.out.roles[node] {
         Role::Moment(Moment::Now) => true,
@@ -557,7 +566,7 @@ fn ticks(small: &Small<'_, '_>, misread: &[usize], node: usize) -> bool {
             of: Hole::Anything | Hole::Method,
             ..
         } if tree.leaf(node).is_some() => is_rated(tree.leaf(node)),
-        _ => is_rated(tree.head(node)) && misread.binary_search(&node).is_ok(),
+        _ => false,
     }
 }
 
@@ -570,108 +579,24 @@ pub(crate) struct EveryTick {
     pub(crate) open: Vec<&'static str>,
 }
 
-/// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30); none
-/// where the model finds something else because it takes the bracket of a branch, a parameter or a method for a call
-/// (`part::FAULT`): one of `count` for a loop, one of `random` for a value that is another in every tick, one of
-/// `draw` with something random in it for a picture that is another one (DRAW-71).
-pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
-    let mut found = every_tick_beside(small, &[]);
-    let (tree, out) = (small.tree, small.out);
-    let is_a_module = |&node: &usize| out.is_a_nested_module(tree, node);
-    let modules: Vec<usize> = (0..out.roles.len()).filter(is_a_module).collect();
-    // The model looks, too, where a chain hands something to a form that the checker does not read (DEFOP-31).
-    let is_looked_at = |&node: &usize| {
-        let mut around = modules
-            .iter()
-            .filter(|&&of| of < node && node < out.ends[of]);
-        is_looked_at(tree, out, *around.next().unwrap_or(&node))
-            || out.handed_on.binary_search(&node).is_ok()
-    };
-    let mut draws = misread(tree, out, is_a_drawing);
-    draws.retain(is_looked_at);
-    let is_random = |id: usize| tree.head(id).is_some_and(|head| RATED.contains(&head));
-    let mut drawn = draws.iter().flat_map(|&id| id..out.ends[id]);
-    if drawn.any(is_random) {
-        return None;
-    }
-    let mut misread = misread(tree, out, |head| {
-        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
-    });
-    misread.retain(is_looked_at);
-    if !misread.is_empty() {
-        let other = every_tick_beside(small, &misread);
-        if other.lines != found.lines {
-            return None;
-        }
-        if found.open.is_empty() && !other.open.is_empty() {
-            found.open.push(part::FAULT);
-        }
-    }
-    Some(found)
-}
-
-pub(super) fn is_a_drawing(head: &str) -> bool {
-    matches!(head, "draw" | "draw-strokes")
-}
-
-/// Whether a form with this head goes over a collection, the texels of a raster or a text, `for-each` among them.
-fn goes_over_something(head: &str) -> bool {
-    head == "for-each" || is_a_word_for_a_loop(head)
-}
-
-/// The brackets that are no calls but begin with such a word, for instance one for a loop, for what is another value
-/// in every tick or for what an island gives or saves: they compute nothing by themselves (MATCH-02, FADE-22,
-/// FIND-10), and the model takes them for calls.
-pub(super) fn misread(tree: &Tree<'_>, out: &Scoped, is_word: impl Fn(&str) -> bool) -> Vec<usize> {
-    let is_bound = |call: usize| {
-        let head = tree.children(call).first();
-        out.uses.iter().any(|used| Some(&used.node) == head)
-    };
-    let is_one = |&node: &usize| {
-        let is_no_call = match out.roles[node] {
-            Role::Other | Role::Definition | Role::Branch { .. } | Role::Pattern { .. } => true,
-            // The pattern of a case that nobody knows.
-            Role::Hole { of, .. } => matches!(of, Hole::Anything | Hole::Method) && !is_bound(node),
-            Role::Defop(_) => tree.head(node) != Some("defop"),
-            _ => false,
-        };
-        is_no_call && tree.head(node).is_some_and(&is_word)
-    };
-    (0..out.roles.len()).filter(is_one).collect()
-}
-
-/// Whether the checker looks at the place where this bracket stands (FIND-02, FIND-10).
-pub(super) fn is_looked_at(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
-    let mut top = node;
-    while let Some(up) = tree.parent(top) {
-        top = up;
-        if let Role::Apart(parts) = &out.roles[up]
-            && !parts
-                .iter()
-                .any(|&part| (part..out.ends[part]).contains(&node))
-        {
-            return false;
-        }
-    }
-    !matches!(out.roles[top], Role::Other)
-}
-
-/// The same where these brackets count as calls.
-fn every_tick_beside(small: &Small<'_, '_>, misread: &[usize]) -> EveryTick {
+/// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30).
+pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     let (tree, out) = (small.tree, small.out);
     let mut found = EveryTick::default();
-    let ticks = |node: usize| ticks(small, misread, node);
+    let ticks = |node: usize| ticks(small, node);
     let mut nodes = 0..out.roles.len();
     if !nodes.clone().any(ticks) {
         return found;
     }
-    let program = Program::new(small, misread);
+    let program = Program::new(small);
     let costly = nodes.clone().filter(|&node| program.is_costly(node));
     let costly: Vec<usize> = costly.collect();
     if costly.is_empty() || !nodes.any(|node| ticks(node) && !program.starts[node]) {
         return found;
     }
-    let (joined, alone) = (program.rates(true), program.rates(false));
+    let (joined, alone) = (program.rates(true, false), program.rates(false, false));
+    let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
+    let shared = has_a_cond.then(|| program.rates(true, true));
     let runs = program.runs();
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
@@ -681,9 +606,39 @@ fn every_tick_beside(small: &Small<'_, '_>, misread: &[usize]) -> EveryTick {
             Some(&runs) => runs,
         },
     };
+    // The model takes a branch, a method, a port or a parameter of this name for a function (MATCH-09, INCR-28).
+    let is_taken_for_a_function = |node: usize| {
+        tree.head(node) == Some("fn")
+            && matches!(
+                out.roles[node],
+                Role::Other
+                    | Role::Definition
+                    | Role::Defop(_)
+                    | Role::Branch { .. }
+                    | Role::Pattern { .. }
+            )
+    };
+    let taken = (0..out.roles.len()).filter(|&of| is_taken_for_a_function(of));
+    let taken: Vec<usize> = taken.collect();
     for node in costly {
+        if taken.iter().any(|&of| (of..out.ends[of]).contains(&node)) {
+            found.open.push(part::FAULT);
+            continue;
+        }
         let runs = runs_of(node);
-        if joined[node] == 0 || runs == IN {
+        let is_over = |joined: &[Rate]| {
+            let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
+            alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact
+        };
+        let is_sure = is_over(&joined);
+        // Where the calls of an operator with an `(entered?)` stand in several places, the model lets the conditions
+        // before that of a `cond` decide at one of them, too, as soon as a context stands around another (INCR-38,
+        // COND-03).
+        let is_told = |joined: &[Rate]| joined[node] != 0 && runs != IN;
+        let differs = shared.as_ref().is_some_and(|shared| {
+            is_told(shared) != is_told(&joined) || is_over(shared) != is_sure
+        });
+        if !is_told(&joined) && !differs {
             continue;
         }
         match small.is_one_not_small(node) {
@@ -694,10 +649,8 @@ fn every_tick_beside(small: &Small<'_, '_>, misread: &[usize]) -> EveryTick {
                 continue;
             }
         }
-        let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
-        let is_sure =
-            alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact;
         match is_sure {
+            _ if differs => found.open.push(part::FAULT),
             true => found.lines.push(tree.nodes()[node].line),
             false => found.open.push(RATES),
         }

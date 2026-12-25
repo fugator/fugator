@@ -313,6 +313,13 @@ pub enum Value {
         /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
         content: Box<Value>,
     },
+    /// A message for the network (DEVICE-91): its address and its arguments, each a number, a `Bool` or a string.
+    OscMessage {
+        /// The address, such as `/cue/3/go`.
+        address: String,
+        /// What stands behind it.
+        arguments: Vec<Value>,
+    },
     /// What stands in the file of a source. No expression of a program gives it.
     Medium(Arc<Medium>),
 }
@@ -549,7 +556,7 @@ fn run_by(
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
                 let version = &versions[0];
-                let script = script.happens(None, |value, clock| {
+                let script = script.happens(version, None, |value, clock| {
                     value_beside(version, size, value, clock)
                 });
                 script
@@ -614,8 +621,8 @@ fn of_versions(
         .map(|(_, tree)| apart::Names::of(tree))
         .collect();
     let trees = trees.into_iter().zip(&pairs);
-    let trees = trees.map(|((k, tree), pairs)| Ok((k, tree.with_pairs_apart(pairs)?)));
-    let trees = trees.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
+    let trees = trees.map(|((k, tree), pairs)| (k, tree.with_pairs_apart(pairs)));
+    let trees: Vec<_> = trees.collect();
     let programs = trees
         .iter()
         .map(|(k, tree)| module::read(texts[*k], tree, None));
@@ -694,10 +701,11 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
     }
 }
 
-/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
+/// The tree of a text with the calls in the place of its chains, or the finding of one that cannot be read; or the
+/// reason to stop.
 fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => Ok(Ok(tree)),
+        Ok(tree) => module::without_chains(text, tree, None).map(Ok),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
@@ -713,11 +721,22 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let tree = program.tree(read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
-    scoped.versions = names.is_some();
-    let (mut scoped, checked) = check::check(&tree, &program.modules, scoped);
+    let checked = |tree| -> Result<_, &'static str> {
+        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+        scoped.versions = names.is_some();
+        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
+        Ok((tree, scoped, checked))
+    };
+    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
+    if let (Some(node), None) = (found.misread, found.unstated) {
+        // It matters only where the model finds something else.
+        let (.., misread) = checked(program.tree(read).misread())?;
+        if misread.unstated.is_some() || misread.findings != found.findings {
+            scoped.stops_at(node, part::FAULT);
+            found.unstated = Some(part::FAULT);
+        }
+    }
+    let checked = found;
     if let Some(names) = names {
         scoped.name_as(names);
     }
@@ -803,9 +822,6 @@ fn resolved<'a>(
     }
     loop {
         let scoped = scope::resolve(&tree, modules, size);
-        if scoped.is_a_rewrite_called {
-            return Err(part::FAULT);
-        }
         if !scoped.rewrites.is_empty() {
             let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
             tree = written.ok_or(LARGE_REWRITES)?;
@@ -843,11 +859,11 @@ fn value_beside(
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
+    let read = module::without_chains(&behind, read, Some(module))?;
     let pairs = apart::Names::of(&read);
-    let read = read.with_pairs_apart(&pairs)?;
+    let read = read.with_pairs_apart(&pairs);
     let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
