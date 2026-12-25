@@ -457,6 +457,9 @@ pub(crate) enum Generic {
     FromEntries,
     /// `(group-by xs f)` (DATA-15).
     GroupBy,
+    /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
+    Points,
+    LengthOf,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -489,6 +492,8 @@ impl Generic {
             "remove" => Generic::Remove,
             "from-entries" => Generic::FromEntries,
             "group-by" => Generic::GroupBy,
+            "points" => Generic::Points,
+            "length-of" => Generic::LengthOf,
             _ => return None,
         })
     }
@@ -514,7 +519,9 @@ impl Generic {
             | Generic::Entries
             | Generic::Keys
             | Generic::Values
-            | Generic::FromEntries => 1,
+            | Generic::FromEntries
+            | Generic::Points
+            | Generic::LengthOf => 1,
             Generic::OrElse
             | Generic::RemoveWhere
             | Generic::Take
@@ -543,7 +550,8 @@ impl Generic {
         )
     }
 
-    /// Whether it is one of `85-data`: these take no events in the place of a list, nor anywhere else.
+    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
+    /// else.
     pub(crate) fn is_of_pairs(self) -> bool {
         self == Generic::Pair || self == Generic::Get || self.is_made_anew()
     }
@@ -562,7 +570,8 @@ impl Generic {
         )
     }
 
-    /// Whether it goes over a collection (INCR-17): `first` and `last` take one element, `get` one entry.
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// element, `get` one entry.
     pub(crate) fn goes_over_a_collection(self) -> bool {
         self.is_made_anew()
             || matches!(
@@ -575,6 +584,8 @@ impl Generic {
                     | Generic::DropLast
                     | Generic::Find
                     | Generic::FindLast
+                    | Generic::Points
+                    | Generic::LengthOf
             )
     }
 

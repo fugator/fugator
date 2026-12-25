@@ -68,6 +68,22 @@ Mit einem Interface des Programms rechnet das Modell es. `mitte` ruft `mischen` 
 (mitte 1.0 2.0)
 ```
 
+Auch wo der Körper die Methode nur als Funktion weitergibt, hier an `fold`, braucht der Operator ihr Interface ([[IFACE-11]]):
+
+```fuga finding=E-TYP-13@3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(defop alles [(z s) (xs (List s))] -> s (fold z xs summe))
+(alles 0 [1 2])
+```
+
+```fuga clean value=3
+(definterface Summe [t] (summe [(x t) (y t)] -> t))
+(instance Summe Int (summe [n m] (+ n m)))
+(defop alles [(z s) (xs (List s))] -> s :where [(Summe s)] (fold z xs summe))
+(alles 0 [1 2])
+```
+
 Mit `:where` ist der Wert 1.5:
 
 ```fuga clean value=1.5

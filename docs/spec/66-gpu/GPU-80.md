@@ -87,6 +87,14 @@ Ein Operator, den nichts ruft, läuft an keiner Stelle; ob er auf oberster Ebene
 1
 ```
 
+Ein `fn` darin, den niemand benutzt, lässt seinen Typ offen ([[TYPE-13]]), auch wo der Operator im GPU-Körper läuft:
+
+```fuga clean value=2x1[0.5;0.5] size=2x1
+(defop hell [(a t)] -> Float
+  (let [f (fn [x] x)] 0.5))
+(generate (rel 1.0) (fn [p] (hell p.uv.x)))
+```
+
 So ruft derselbe `fn` auch oben mit einem Wert auf der GPU und im Körper mit einer Zahl aus `p`, in welcher Reihenfolge sie auch stehen; oder er liest ein Raster an beiden Stellen:
 
 ```fuga clean value=2x1[0.5;1.5] size=2x1

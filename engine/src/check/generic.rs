@@ -1,10 +1,11 @@
 //! What the library gives for values of any type: `Option` with its cases `Some` and `None`, `or-else` and the
-//! functions over lists (`73-library`), and those of pairs and maps (`85-data`).
+//! functions over lists (`73-library`), and those of curves, pairs and maps (`85-data`).
 
-use super::types::{ANY, BOOL, INT, Left, Name, Type};
+use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::Generic;
+use crate::scope::Geometry;
 
 impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
@@ -39,7 +40,7 @@ impl Checker<'_, '_> {
     }
 
     /// A call with the signature that the library gives this name, whose variables stand for no function
-    /// (E-FUNKTION-03). A function over lists may give anything where nobody knows the type of an argument.
+    /// (E-FUNKTION-03). One over lists or a curve may give anything where nobody knows the type of an argument.
     fn with_its_signature(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         let line = self.line(id);
         let a = self.types.left(line, Left::Call);
@@ -109,6 +110,9 @@ impl Checker<'_, '_> {
                 vec![types.list(list)]
             }
             Generic::Take | Generic::TakeLast => vec![types.list(a), INT],
+            Generic::Points | Generic::LengthOf => {
+                vec![types.made(Name::Geometry(Geometry::Curve), &[a])]
+            }
             Generic::Pair => vec![a, b],
             Generic::Entries | Generic::Keys | Generic::Values => {
                 vec![types.made(Name::Map, &[a, b])]
@@ -140,7 +144,9 @@ impl Checker<'_, '_> {
             | Generic::Take
             | Generic::TakeLast
             | Generic::DropLast
+            | Generic::Points
             | Generic::Keys => types.list(a),
+            Generic::LengthOf => FLOAT,
             Generic::Pair => types.made(Name::Pair, &[a, b]),
             Generic::Get => types.made(Name::Option, &[b]),
             Generic::Entries => {

@@ -43,6 +43,7 @@ Der Prüfer hält schon an, wo er das Raster sieht, auch wo niemand den Wert bra
 ```python
 MIX = Signature('mix', [Con('t'), Con('t'), FLOAT], {}, Con('t'), {'t': Con('t')}, [('Lerp', 't')])
 library_calls('mix')
+MIXING.append('mix')
 
 
 @typer('mix')

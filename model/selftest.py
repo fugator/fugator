@@ -462,6 +462,21 @@ def value_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value='), rf'^({FENCE}fuga[^\n]*value=\S+)', r'\g<1>9')
 
 
+def value_expected_to_lack(root):
+    """An example whose first value= says that the program has none in that tick (ADR-0126), where it has one."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean value=1\b'), rf'^({FENCE}fuga clean value=)1\b', r'\g<1>_')
+
+
+def hole_not_named(root):
+    """An example with a hole that names no unfinished= (ADR-0126)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga clean value=1\n(let [a 1 b (+ a _)] a)\n{FENCE}')
+
+
+def hole_named_too_often(root):
+    """An example that names a hole where the program has none (ADR-0126)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga clean value=1 unfinished=1\n1\n{FENCE}')
+
+
 def effects_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*effects='), rf'^({FENCE}fuga[^\n]*effects=)\S+', r'\g<1>9->p')
 
@@ -1005,7 +1020,7 @@ def islands_driver_crashes(root):
 
 def round_too_many(root):
     # a repeat with a number goes one round more than it says; the same steps without a sequence do not
-    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left, ago = end\.answer) - 1, ', r'\g<1>, ')
 
 
 def islands_stop_planted(root):
@@ -1044,6 +1059,9 @@ DEFECTS = [
     ('a wrong value expected', value_wrong, ['FAIL'], False),
     ('an example whose second module has no (module …)', module_head_dropped, ['CRASH', 'kein (module …)'], False),
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
+    ('an example says that a program has no value where it has one', value_expected_to_lack, ['expected the values _', 'got 1'], False),
+    ('an example does not name the hole of its program', hole_not_named, ['expected unfinished=, got unfinished=1'], False),
+    ('an example names a hole where its program has none', hole_named_too_often, ['expected unfinished=1, got unfinished='], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
     ('an example with an error and a stop, and the checker does not stop', error_without_its_stop,
@@ -2339,13 +2357,22 @@ def run(api):
 
 
 def model_answers(root):
-    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
-    tick as its value and as many effects as that number; and it prints, which is no message of a server."""
+    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, which is also
+    unfinished and has an operator that can fail, the number of a tick as its value and as many effects as that number; and
+    it prints, which is no message of a server."""
     append(planted(root, 'SELFTEST-01'), f'''
 {FENCE}python
 def check_text(text):
     print('selftest')
     return [Finding('W-SELBST-01', 2, 'ein Hinweis')] + [Finding('E-SELBST-01', 3, 'ein Fehler')] * ('falsch' in text), []
+
+
+def unfinished_text(text):
+    return [(4, 'offen')] * ('falsch' in text)
+
+
+def can_fail_text(text):
+    return [(5, 'wacklig')] * ('falsch' in text)
 
 
 def run_text(text, ticks):
@@ -2439,20 +2466,24 @@ CALLS = [
     ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
      'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
      model_answers),
+    ('run prints what is unfinished and what can fail', ['run', 'falsch'],
+     'finding  E-SELBST-01 line 3: ein Fehler\nunfinished  line 4: offen\ncan fail  line 5: wacklig', model_answers),
     ('mcp_server.py gives as data what run prints',
      ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
       calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
-     {1: gives({'findings': [HINT], 'not_determined': [], 'ticks': [
+     {1: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': [], 'ticks': [
          {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
          {'value': 'Wert 2', 'effects': ['Wirkung 0', 'Wirkung 1']}]}),
       2: {'result': {'structuredContent': {'ticks': [{'value': f'Wert {tick}'} for tick in range(4)]}}},
-      3: gives({'findings': [HINT], 'not_determined': []}), 4: gives({'findings': [HINT, FAULT], 'not_determined': []}),
+      3: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': []}), 4: gives({
+          'findings': [HINT, FAULT], 'unfinished': [{'line': 4, 'text': 'offen'}], 'can_fail': [{'line': 5, 'text': 'wacklig'}],
+          'not_determined': []}),
       5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
       6: gives('check needs "program", a text that is not empty')}, model_answers),
     ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
      ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
       calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
-     {1: gives({'findings': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
+     {1: gives({'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
       2: {'result': {'structuredContent': {
           'name': 'NR-98', 'type': 'question', 'title': 'Eine Frage, die nur der Selbsttest stellt', 'status': 'open', 'next': None,
           'text': '# NR-98 Eine Frage, die nur der Selbsttest stellt\n\n> Was der Selbsttest fragt, beantwortet keine Entscheidung.'}}},
