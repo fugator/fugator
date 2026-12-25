@@ -2,10 +2,7 @@
 //! functions over lists, those of a curve, and pairs and maps.
 
 use super::{Context, Given, Role, Walk};
-use crate::leaf::{self, Kind};
 use crate::library::Generic;
-use crate::part;
-use crate::read::{Bracket, Item};
 use crate::reading::Edge;
 
 impl Walk<'_, '_> {
@@ -27,12 +24,7 @@ impl Walk<'_, '_> {
 
     /// `(at xs i)`, and with `:edge` and one of the two rules that it has (DATA-26 to DATA-29).
     fn element_at(&mut self, node: usize, given: &[usize], context: Context) {
-        let parts = self.tree.options_apart(given);
-        if parts.is_none() && given.iter().any(|&k| self.may_have_a_finding(k)) {
-            // The model of `engine/spec-commit` looks at nothing in such a call, that of `main` does (FIND-16).
-            self.unstated_at(node, part::FAULT);
-        }
-        let (mut args, options) = parts.unwrap_or_default();
+        let (mut args, options) = self.tree.options_apart(given).unwrap_or_default();
         let rule = match options[..] {
             _ if args.len() != 2 => None,
             [] => Some(None),
@@ -53,19 +45,5 @@ impl Walk<'_, '_> {
             args: args.clone(),
         };
         self.children(node, &args, context);
-    }
-
-    /// Whether more stands there than literals and lists of them. A leaf as `1a` is an error (READ-21).
-    fn may_have_a_finding(&self, node: usize) -> bool {
-        let is_more = |k: usize| match &self.tree.nodes()[k].item {
-            Item::Leaf(text) => {
-                matches!(
-                    leaf::kind(text),
-                    Kind::Name | Kind::FieldPath | Kind::NoNumber
-                )
-            }
-            Item::Seq { bracket, .. } => *bracket != Bracket::Square,
-        };
-        (node..self.out.ends[node]).any(is_more)
     }
 }

@@ -99,9 +99,7 @@ lanes at once (`src/compute/elements.rs`). `sort` and `sort-by` give each key a 
 (`Data::ranks`), NaN behind every other `Float` (DATA-22), and sort by these numbers, so that elements of the same
 key keep their order. `contains?` and `distinct` compare by a number for each value, as maps do. `at`, `at!` and
 `drop` copy no list. In a body on the GPU `is-none`, `at` and `contains?` have a kernel (TEXT-05): `at` reads the one
-element, `contains?` is a loop over the list. The model of `engine/spec-commit` looks at nothing in an `at` whose
-options cannot be told apart, as in `(at xs i :edge)`, so the engine stops there where more than literals or a
-leaf like `1a` stands in it (`fault of the model`); the model of `main` looks at its arguments (FIND-16).
+element, `contains?` is a loop over the list.
 
 **Poses.** `Quat`, `Pose` and `Hit` are records of the library beside those of the program (POSE-02, POSE-05,
 POSE-14), numbered behind them, so that a field path, a `with` and a pattern need nothing of their own. What `turn`,
