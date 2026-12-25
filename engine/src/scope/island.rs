@@ -99,6 +99,7 @@ impl Walk<'_, '_> {
             name: name.to_string(),
             clock,
             samples: of(":block").is_some(),
+            blocks: rate.is_none() && text(tick) != Some(":display"),
             exact,
             longest,
             boxes,

@@ -28,9 +28,11 @@ pub(crate) const WORDS: [&str; 9] = [
 ];
 /// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
-/// Why there is no line for a value with a record or a case that the last module of the block does not see: in its
-/// text the line stands (MOD-01).
-const UNSEEN: &str = "the last module, which reads the lines, does not see a type of the value";
+/// Why there is no line for a value with a record or a case that the last module of the text does not see: in its
+/// text the line stands (MOD-01). What performs has one that sees all that a module does not keep to itself, if it has a
+/// name ([`crate::project::Project::performing`]).
+const UNSEEN: &str =
+    "no line can name a type of the value, as its module keeps it :private or has no name";
 /// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -122,6 +124,25 @@ pub(crate) fn heard<'d>(
         Some(Heard::Value { entry, value, line })
     });
     heard.collect()
+}
+
+/// A value of this type as a program writes it, or why the program cannot. The computer is in this time zone, as far as
+/// that is known.
+pub(crate) fn written_as(
+    value: &Value,
+    of: &Declared,
+    version: &Version<'_>,
+    zone: Option<Zone>,
+) -> Result<String, &'static str> {
+    let mut line = String::new();
+    let mut text = Text {
+        scoped: &version.scoped,
+        zone,
+        modules: version.modules,
+        out: &mut line,
+    };
+    text.write(value, of)?;
+    Ok(line)
 }
 
 /// The names and the payloads of the cases, where the events of an entry are those of an enum (DEVICE-04).
@@ -392,15 +413,14 @@ impl Text<'_> {
         }
     }
 
-    /// The name of a type, or of one of its cases, as the line writes it, if it means that type there.
-    fn defined<'n>(&self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
-        let written = module::written(name);
-        match of.node {
-            None => self.of_the_library(name)?,
-            Some(_) if self.modules.lacks.contains(written) => return Err(UNSEEN),
-            Some(_) => {}
+    /// The word for a type, or for one of its cases, that means it where the line is read.
+    fn defined<'n>(&'n self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
+        if of.node.is_none() {
+            self.of_the_library(name)?;
+            return Ok(name);
         }
-        Ok(written)
+        let word = self.modules.types.get(name).map(String::as_str);
+        word.ok_or(UNSEEN)
     }
 
     /// The name of a type that a message can have.
@@ -429,7 +449,7 @@ impl Text<'_> {
 }
 
 /// A number, a truth value, a text, a day or a time of day as a program writes it.
-fn written(of: &Value) -> String {
+pub(crate) fn written(of: &Value) -> String {
     match of {
         Value::Float(x) => {
             let digits = x.to_string();

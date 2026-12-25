@@ -612,6 +612,25 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// What the first definition of this sort says that has the name and is written as one. Beside a record an enum
+    /// may have the name as well (E-NAME-02): then an entry with one value means the record, and one with events the
+    /// enum.
+    pub(super) fn first_of<T>(
+        &self,
+        name: &str,
+        sort: Sort,
+        read: impl Fn(usize) -> Option<T>,
+    ) -> Option<T> {
+        if !self.definitions.types.contains_key(name) {
+            return None;
+        }
+        let mut all = self.definitions.all.iter();
+        all.find_map(|of| {
+            let is_it = of.sort == sort && of.node == of.top && self.leaf(of.name) == Some(name);
+            is_it.then(|| read(of.node)).flatten()
+        })
+    }
+
     /// Whether the program defines no value and no function of this name but a record: then it stands as a
     /// type (COLL-60).
     pub(super) fn is_no_value(&self, name: &str) -> bool {

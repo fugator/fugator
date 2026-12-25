@@ -330,6 +330,7 @@ impl Checker<'_, '_> {
         self.what_is_drawn();
         self.what_stands();
         self.no_function_is_sent();
+        self.sounds();
         let Some(mut before) = self.before.take() else {
             return;
         };

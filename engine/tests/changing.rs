@@ -456,6 +456,7 @@ fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec
         size: fugator::Size::Unknown,
         ticks: Some(20),
         lines: &lines,
+        writes: false,
         changes: Some(&changes),
     };
     let mut then = then.into_iter();

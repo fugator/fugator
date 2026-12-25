@@ -351,7 +351,7 @@ impl Checker<'_, '_> {
         self.give_up(&dropped);
     }
 
-    /// Whether a number, a vector or a time is of this type.
+    /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
         match self.types.name(of) {
             Some(Name::Option) => false,
@@ -364,7 +364,14 @@ impl Checker<'_, '_> {
     fn is_of_the_library(&self, of: Type) -> bool {
         matches!(
             self.types.name(of),
-            Some(Name::Vector(_) | Name::ShowTime | Name::Duration | Name::Civil(_) | Name::Option)
+            Some(
+                Name::Vector(_)
+                    | Name::ShowTime
+                    | Name::Duration
+                    | Name::Civil(_)
+                    | Name::Audio
+                    | Name::Option
+            )
         )
     }
 
@@ -468,7 +475,11 @@ impl Checker<'_, '_> {
             unreachable!("a pair")
         };
         if self.is_of_the_library(a.0) || self.is_of_the_library(b.0) {
-            return self.in_the_table(a, b, Some(op));
+            // FILE-20: or sounds.
+            return match self.pair_of_sounds(call.node, op, [a, b]) {
+                Some(of) => of,
+                None => self.in_the_table(a, b, Some(op)),
+            };
         }
         let mut fit = true;
         for (of, node) in [a, b] {

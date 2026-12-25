@@ -232,6 +232,32 @@ pub(super) enum Later<'a> {
         of: Type,
         node: usize,
     },
+    /// Which picture of a folder a `texture` names (FILE-34, FILE-35).
+    Place {
+        of: Type,
+        node: usize,
+    },
+    /// What stands behind `:on` at a film or a sound (FILE-17).
+    Events {
+        of: Type,
+        node: usize,
+    },
+    /// What is given to an output for sound (DEVICE-76).
+    Heard {
+        of: Type,
+        node: usize,
+    },
+    /// What this device gets as a message (DEVICE-90).
+    Told {
+        of: Type,
+        device: usize,
+        node: usize,
+    },
+    /// What stands behind the address of a message for the network (DEVICE-91).
+    Argument {
+        of: Type,
+        node: usize,
+    },
     /// What `texel` and `sample` read of a raster.
     TexelOf {
         got: Type,
@@ -387,6 +413,11 @@ impl Later<'_> {
             self,
             Later::Field { .. }
                 | Later::Presented { .. }
+                | Later::Place { .. }
+                | Later::Events { .. }
+                | Later::Heard { .. }
+                | Later::Told { .. }
+                | Later::Argument { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -442,6 +473,11 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Place { of, .. }
+            | Later::Events { of, .. }
+            | Later::Heard { of, .. }
+            | Later::Told { of, .. }
+            | Later::Argument { of, .. }
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
@@ -805,6 +841,11 @@ impl<'a> Checker<'_, 'a> {
             Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
+            Later::Place { of, node } => self.is_a_place(of, node),
+            Later::Events { of, node } => self.are_events(of, node),
+            Later::Heard { of, node } => self.is_heard(of, node),
+            Later::Told { of, device, node } => self.is_told(of, device, node),
+            Later::Argument { of, node } => self.is_an_argument(of, node),
             Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {

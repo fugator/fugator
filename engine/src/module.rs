@@ -17,10 +17,9 @@
 //! - [`part::FAULT`]: where the model does what a rule of the modules contradicts.
 
 use std::borrow::Cow;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
-use crate::device;
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
@@ -28,9 +27,6 @@ use crate::read::{self, Item, Tree, apart};
 use crate::scope::{self, CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
-/// The reason to stop at a program of several modules with a device or an output for a picture: which of them
-/// sees its name (MOD-13, MOD-14) the engine does not know yet.
-const IN_MODULES: &str = "device beside modules";
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
 
@@ -197,6 +193,11 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Events(values)
             | Value::Curve(values)
             | Value::Mesh(values) => todo.extend(values),
+            Value::Audio(voices) => {
+                for voice in voices {
+                    voice.name.truncate(written(&voice.name).len());
+                }
+            }
             Value::Pair(parts) => todo.extend(parts.iter_mut()),
             Value::Map(entries) => {
                 todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
@@ -217,7 +218,10 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Civil(..)
             | Value::Id(_)
             | Value::Vector(_)
-            | Value::Size(_) => {}
+            | Value::Size(_)
+            | Value::ToWrite { .. }
+            | Value::OscMessage { .. }
+            | Value::Medium(_) => {}
         }
     }
 }
@@ -389,8 +393,9 @@ pub(crate) struct Modules {
     /// The names that mean something of the program in the last module of the block, behind which stands what a run
     /// takes ([`crate::Input::Script`]): there none of them says what the library calls so.
     pub(crate) hides: HashSet<String>,
-    /// The names of the definitions of the root that mean nothing or something else there.
-    pub(crate) lacks: HashSet<String>,
+    /// The words that mean a type of the program or one of its cases there, by its name in the program; none for
+    /// one that this module does not see.
+    pub(crate) types: HashMap<String, String>,
     /// What the checker finds on the modules, `module` and `use`.
     pub(crate) findings: Vec<Finding>,
     /// Why these are not known.
@@ -405,6 +410,13 @@ impl Modules {
         let place = tree.tops().binary_search(&top).ok();
         let of = place.and_then(|k| self.of.get(k).copied());
         of.unwrap_or(self.of_a_value)
+    }
+
+    /// The number in the block of the module in which this node stands.
+    pub(crate) fn in_the_block(&self, tree: &Tree<'_>, node: usize) -> usize {
+        let after = tree.tops().partition_point(|&top| top <= node);
+        let top = tree.tops()[after - 1];
+        self.modules[self.of(tree, top)].number
     }
 
     /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
@@ -616,7 +628,7 @@ fn read_with(
             }
             out.tops.push(form);
             out.modules.of.push(number);
-            within.write(form, &unique, &mut out.words);
+            within.write(form, Some(&unique), &mut out.words);
         }
         out.modules.modules.push(Known {
             number: m.index,
@@ -625,7 +637,8 @@ fn read_with(
         });
     }
     let last = Reader::new(&view, &block[block.len() - 1], &block, &program);
-    (out.modules.hides, out.modules.lacks) = last.hides_and_lacks();
+    out.modules.hides = last.hides();
+    out.modules.types = last.types();
     // The module that reads the value, and what it sees.
     let reader = value.map(|number| {
         let module = &block[number];
@@ -642,7 +655,7 @@ fn read_with(
             program: &program,
             many,
         };
-        (behind.iter()).for_each(|&form| within.write(form, &HashSet::new(), &mut out.words));
+        (behind.iter()).for_each(|&form| within.write(form, None, &mut out.words));
         let place = program.iter().position(|m| m.index == module.index);
         out.modules.of_a_value = place.unwrap_or(program.len());
         if place.is_none() {
@@ -750,7 +763,7 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
         let tree = self.view.tree;
         let mut said = Words::default();
         for &form in forms {
-            self.within().write(form, &HashSet::new(), &mut said);
+            self.within().write(form, None, &mut said);
         }
         // The name of a definition ends with the number of its module.
         let number_in = |word: &String| {
@@ -771,25 +784,48 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
             })
     }
 
-    /// The names that mean something of the program in the module, also only to the model, and those of the
-    /// definitions of the root that do not mean these there.
-    fn hides_and_lacks(&self) -> (HashSet<String>, HashSet<String>) {
-        let root = self.program[0];
-        let of_the_root = || root.carried.iter().filter(|of| !of.sort.is_unique());
+    /// The names that mean something of the program in the module, also only to the model.
+    fn hides(&self) -> HashSet<String> {
         let seen = self.sights.iter();
         let seen = seen.flat_map(|sight| sight.own.keys().chain(sight.brought.keys()));
-        let taken = of_the_root().map(|of| &of.name);
+        let of_the_root = self.program[0].carried.iter();
+        let taken = of_the_root.filter(|of| !of.sort.is_unique());
+        let taken = taken.map(|of| &of.name);
         let taken = taken.filter(|name| self.is_taken_for_the_roots(name));
-        let hides = seen.chain(taken).map(|name| name.to_string()).collect();
-        if self.module.index == root.index {
-            return (hides, HashSet::new());
+        seen.chain(taken).map(|name| name.to_string()).collect()
+    }
+
+    /// The words that mean the types of the program and their cases in the module, by their names in the program:
+    /// the name alone, or behind the prefix of its module.
+    fn types(&self) -> HashMap<String, String> {
+        let [_, by_the_rules] = &self.sights;
+        if by_the_rules.unsure && !self.is_reached(self.module.index) {
+            // The engine reads no such word there ([`Reader::is_misread`]).
+            return HashMap::new();
         }
-        let is_lacked = |of: &&Carried<'a>| {
-            let name = in_program(root, of.name, of.sort, self.all.len() > 1);
-            self.within().meaning(of.name) != (name.into(), None)
-        };
-        let lacks = of_the_root().filter(is_lacked);
-        (hides, lacks.map(|of| of.name.to_string()).collect())
+        let within = self.within();
+        let prefixes: BTreeMap<_, _> = within.sight.prefixed.iter().collect();
+        let mut words = HashMap::new();
+        for u in self.program {
+            let types = u.carried.iter();
+            for of in types.filter(|of| matches!(of.sort, Sort::Type | Sort::Case)) {
+                let meant = in_program(u, of.name, of.sort, within.many);
+                let prefix = || {
+                    let mut prefixes = prefixes.iter().filter(|of| **of.1 == Some(u.index));
+                    let brings = |prefix: &str| within.sight.chooses(prefix, of.name);
+                    let is_public = u.public(of.name).is_some();
+                    prefixes
+                        .find_map(|(&&prefix, _)| (is_public && brings(prefix)).then_some(prefix))
+                };
+                let word = match within.meaning(of.name) == (meant.into(), None) {
+                    true => Some(of.name.to_string()),
+                    false => prefix().map(|prefix| format!("{prefix}/{}", of.name)),
+                };
+                let name = in_program(u, of.name, of.sort, self.program.len() > 1);
+                words.extend(word.map(|word| (name, word)));
+            }
+        }
+        words
     }
 }
 
@@ -1365,24 +1401,9 @@ impl<'t, 'a> View<'t, 'a> {
                 }
             }
         }
-        if program.len() > 1 && program.iter().any(|m| self.has_a_device(m)) {
-            unstated = Some(IN_MODULES);
-        }
         // MOD-25.
         dropped.iter().for_each(|&form| at("E-MODUL-03", form));
         (out, unstated)
-    }
-
-    /// Whether a device, a `Venue` or what a program does with one stands in a module.
-    fn has_a_device(&self, m: &Module<'a>) -> bool {
-        let nodes = m.forms.iter().flat_map(|&form| form..self.tree.end(form));
-        nodes.into_iter().any(|node| match self.tree.leaf(node) {
-            Some(word) => word == ":to",
-            None => self.tree.head(node).is_some_and(|head| {
-                matches!(head, "Venue" | "output" | "ok?" | "ready?" | "age")
-                    || device::Kind::of(head).is_some()
-            }),
-        })
     }
 
     /// MOD-39, MOD-40: an option that stands twice, and a name that stands twice in its vector.
@@ -1458,8 +1479,9 @@ struct Place<'a> {
 
 impl<'a> Within<'_, '_, 'a> {
     /// Notes the words of a form that are called otherwise in the program, and those that mean what
-    /// the module does not see. The program has these islands and declarations.
-    fn write(&self, form: usize, unique: &HashSet<&str>, out: &mut Words) {
+    /// the module does not see. The program has these islands and declarations; without them the form is the value of a
+    /// script, which declares nothing.
+    fn write(&self, form: usize, unique: Option<&HashSet<&str>>, out: &mut Words) {
         let tree = self.view.tree;
         let mut todo = vec![Place {
             node: form,
@@ -1468,7 +1490,7 @@ impl<'a> Within<'_, '_, 'a> {
             stays: false,
         }];
         // To the model a bracket in the vector of a Control or of a `Stored` is an entry, whose name is its own.
-        if is_a_declaration(tree, form) && !self.view.has_entries(form) {
+        if unique.is_some() && is_a_declaration(tree, form) && !self.view.has_entries(form) {
             let entries = self.view.entries(tree.children(form)).into_iter();
             let names = entries.filter_map(|entry| tree.children(entry).first().copied());
             let mut words =
@@ -1478,7 +1500,8 @@ impl<'a> Within<'_, '_, 'a> {
             }
         }
         // What names no definition of a module.
-        let mut kept: HashSet<usize> = self.view.named_by_itself(form).into_iter().collect();
+        let named = unique.map(|_| self.view.named_by_itself(form));
+        let mut kept: HashSet<usize> = named.into_iter().flatten().collect();
         while let Some(place) = todo.pop() {
             let (node, stays) = (place.node, place.stays || kept.contains(&place.node));
             let children = match &tree.nodes()[node].item {
@@ -1530,18 +1553,24 @@ impl<'a> Within<'_, '_, 'a> {
                     // Maybe the pictures of a folder.
                     if let ("count", Some(&of)) = (head, children.get(1))
                         && !self.is_taken(head, bound.as_deref())
-                        && self.seen(of).is_some()
+                        && self.prefixed(of).is_some()
                     {
-                        self.unique(of, true, out);
-                        kept.insert(of);
+                        if self.seen(of).is_some() {
+                            self.unique(of, true, out);
+                            kept.insert(of);
+                        }
+                        // The model takes a text with a `/` in it for a name with a prefix, too.
+                        out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                     }
                 }
                 names.extend(self.view.names_from_show(children));
                 let others = goals.into_iter();
                 names.extend(others.filter(|&goal| !own.contains(self.view.text(goal))));
-                names
-                    .into_iter()
-                    .for_each(|name| self.is_seen(name, unique, out));
+                if let Some(unique) = unique {
+                    names
+                        .iter()
+                        .for_each(|&name| self.is_seen(name, unique, out));
+                }
             }
             todo.extend(children.iter().map(|&node| Place {
                 node,
