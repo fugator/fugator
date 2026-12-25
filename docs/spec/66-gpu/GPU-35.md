@@ -64,7 +64,7 @@ Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je 
 
 Für den Delegate hinter `:init` gilt dasselbe ([[GPU-88]]).
 
-Auch wo die Funktion von woanders kommt, ist es der Fehler: als Argument eines Operators, an dem Aufruf, der sie ihm gibt, und wo ein Aufruf sie zurückgibt, in ihrem Körper:
+Auch wo die Funktion von woanders kommt, ist es der Fehler. Kommt sie als Argument, steht er in der Zeile, in der dort ihr Name steht; gibt ein Aufruf sie zurück, steht er in ihrem Körper:
 
 ```fuga finding=E-GPU-07@6 open=native-code
 (defnative hell [(x Float)] -> Bool
@@ -110,6 +110,16 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 1
 ```
 
+Dasselbe gilt in einem Körper auf der GPU. Hier läuft `hell` nie, denn der Aufruf gibt etwas anderes:
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop pruef [(x Float) :f (f (Fn [Float] Bool) :default hell)] -> Bool (f x))
+(let [ps (filter (pool Float :capacity 2) (fn [x] (pruef x :f (fn [y] true))))]
+  1)
+```
+
 Ruft der Körper einen Parameter, steht der Fehler an diesem Aufruf:
 
 ```fuga finding=E-GPU-07@4 open=native-code
@@ -140,6 +150,42 @@ Welcher Aufruf die Funktion gibt, hält der Prüfer auseinander. `zu` macht aus 
   (fn [x] (f x)))
 (let [ps (filter (pool Float :capacity 2) (zu hell))]
   (count (filter [1.0] (zu klein))))
+```
+
+Auch ein zweiter Name für `zu` ändert daran nichts:
+
+```fuga finding=E-GPU-07@4 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop zu [(f (Fn [Float] Bool))] -> (Fn [Float] Bool)
+  (fn [x] (f x)))
+(let [macht zu
+      ps (filter (pool Float :capacity 2) (macht hell))]
+  1)
+```
+
+Nimmt eine Methode die Funktion, zählt die Instanz, die der Aufruf nimmt, auch durch einen generischen Operator hindurch. Über einen Pool läuft hier `klein`, und `hell` läuft über eine Liste:
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(definterface Sieb [t] (sieb [(x t) (f (Fn [Float] Bool))] -> Float))
+(instance Sieb Float (sieb [x f] (let [a (filter (pool Float :capacity 2) f)] 1.0)))
+(instance Sieb Int (sieb [x f] (let [a (filter [1.0] f)] 1.0)))
+(defop um [(x t) (f (Fn [Float] Bool))] -> Float :where [(Sieb t)] (sieb x f))
+(+ (um 1.0 klein) (um 1 hell))
+```
+
+```fuga finding=E-GPU-07@8 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(definterface Sieb [t] (sieb [(x t) (f (Fn [Float] Bool))] -> Float))
+(instance Sieb Float (sieb [x f] (let [a (filter (pool Float :capacity 2) f)] 1.0)))
+(instance Sieb Int (sieb [x f] (let [a (filter [1.0] f)] 1.0)))
+(defop um [(x t) (f (Fn [Float] Bool))] -> Float :where [(Sieb t)] (sieb x f))
+(+ (um 1.0 hell) (um 1 klein))
 ```
 
 Was neben der Funktion steht, rechnet einmal und nicht je Element. Hier läuft `schwelle` einmal auf der CPU:
@@ -191,7 +237,8 @@ def filtering(facts):
 
 @rule('GPU-35')
 def native_per_element(facts):
-    bodies = bodies_followed([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, bodies_lifted(facts))
-    for line in sorted({line for places in NATIVE for node in places(facts) for line in reported(node, bodies)}):
+    natives = [node for places in NATIVE for node in places(facts)]
+    bodies = bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, True) if natives else []
+    for line in sorted({line for node in natives for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Element auf der GPU; nimm einen über die ganze Sammlung')
 ```

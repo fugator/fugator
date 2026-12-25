@@ -359,13 +359,10 @@ def gpu_bodies(facts, beside=None):
     which it is reached, None in a GPU body itself). A call that lifts a defop or a method computes its body per texel (GPU-05),
     and so does an instance of Lerp with which the library mixes texel by texel (FADE-52).
     beside: the place of a defop whose calls are not followed."""
-    return with_called(bodies_at([node for hook in GPU_BODIES for node in hook(facts)], facts) + bodies_lifted(facts), facts, beside)
-
-
-def bodies_lifted(facts):
-    """The bodies that compute texel by texel because a call is lifted, or because the library mixes so, each with the line of the call."""
-    return ([(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
-            + [(form.path, use.line) for use in mixes(facts) for form in one_way(use, facts, True)])
+    found = bodies_at([node for hook in GPU_BODIES for node in hook(facts)], facts)
+    found += [(form.path, call.line) for call, head in facts.notes.get('calls', []) if lifts(call.path, facts) for form in one_way(head, facts)]
+    found += [(form.path, use.line) for use in mixes(facts) for form in one_way(use, facts, True)]
+    return with_called(found, facts, beside)
 
 
 def bodies_at(nodes, facts):
@@ -404,19 +401,26 @@ def behind_names(node, facts, seen=()):
     return node if e is None else behind_names(e, facts, seen + (node.path,))
 
 
-def types_at_use(use, facts):
-    """The types the place of this use fixes for the type variables of what it names, in a defop also through what its
-    calls give, each with these calls (at_calls)."""
+def types_fixed(use, facts):
+    """For each type variable of what this use names the type its place fixes."""
     given = typing(facts).facts.notes.get('instantiated', {})
-    return [there for typ in given.get(use.path, given.get(use.path[:-1], {})).values() for there in ((typ, ()), *at_calls(typ, use.path, facts))]
+    return given.get(use.path, given.get(use.path[:-1], {}))
 
 
-def ways_and_calls(use, facts, texels=None):
+def types_at_use(use, facts, worth=None):
+    """The types the place of this use fixes for the type variables of what it names, in a defop also through what its
+    calls give, each with these calls (at_calls); or only what they are in one call of it (worth, from bodies_computed)."""
+    types = types_fixed(use, facts).values()
+    return ([there for typ in types for there in ((typ, ()), *at_calls(typ, use.path, facts))] if worth is None
+            else [(substituted(typ, dict(worth)), ()) for typ in types])
+
+
+def ways_and_calls(use, facts, texels=None, worth=None):
     """The ways the name at this use may go, each as the forms it leads to (led_to in PURE-31): the defop; of several
     methods each whose instance is for a type the place has (IFACE-11); where the library mixes, for each type the place
     has the methods of all the instances that compute there, which may be none (instances_at). Each with the calls that give
-    the type. texels: only for the types it mixes texel by texel, or only for the others."""
-    forms, types, found = led_to(use, facts), types_at_use(use, facts), []
+    the type. texels: only for the types it mixes texel by texel, or only for the others. worth: see types_at_use."""
+    forms, types, found = led_to(use, facts), types_at_use(use, facts, worth), []
     if use.binding is not None and len(forms) < 2:
         return [([form], ()) for form in forms]
     table, derived = facts.notes['instance-of'], facts.notes['derived']['Lerp']
@@ -435,9 +439,9 @@ def ways_and_calls(use, facts, texels=None):
     return found
 
 
-def ways_of(use, facts, texels=None):
+def ways_of(use, facts, texels=None, worth=None):
     """These ways, each once."""
-    ways = [way for way, calls in ways_and_calls(use, facts, texels)]
+    ways = [way for way, calls in ways_and_calls(use, facts, texels, worth)]
     return [way for i, way in enumerate(ways) if way not in ways[:i]]
 
 
@@ -456,13 +460,17 @@ def leads(use, facts):
     return [form for way in all_ways(use, facts) for form in way]
 
 
+def sure(use, facts):
+    """Does no hole leave open where the name at this use leads? A defop is what it is, whatever a hole gives it."""
+    return use.binding is not None and len(led_to(use, facts)) < 2 or not left_open(use, facts)
+
+
 def one_way(use, facts, texels=None):
     """What the name at this use leads to where there is one way, nothing where there is none; where there are several, the model stops."""
     ways, stop = ways_of(use, facts, texels), f'welche Instanz {use.name} in Zeile {use.line} nimmt'
     if len(ways) > 1 and f'signatures: {stop}' not in facts.undetermined:
         leave_open(facts, 'signatures', stop)
-    sure = use.binding is not None and len(led_to(use, facts)) < 2 or not left_open(use, facts)      # a defop is what it is, whatever a hole gives it
-    return ways[0] if len(ways) == 1 and sure else []
+    return ways[0] if len(ways) == 1 and sure(use, facts) else []
 
 
 def called_from(place, facts, leading=one_way):
@@ -479,71 +487,115 @@ def called_from(place, facts, leading=one_way):
             + [(form.path, line) for path, line in named if path in bare for form in leading(bare[path], facts)])
 
 
-def given(facts):
-    """For each parameter, by its id, what comes there: (the place of a call, what this call gives it, or its default where the
-    call gives nothing), and the default alone where no call is."""
-    if 'given' not in facts.notes:
-        facts.notes['given'] = table = {}
-        for call, head in facts.notes.get('calls', []):
-            for e in call.items[1:]:
-                for param in parameters_given(e.path, facts)[1]:
-                    table.setdefault(id(param), []).append((call.path, e))
-        for defop, own in facts.notes.get('defops', []):
-            calls = [call.path for call, called in operator_calls(facts) if called is defop] or [None]
-            named = [p for word, p in (param_parts(defop_parts(defop)[1]) or ((), ()))[1] if len(p.items) == 4]
-            for param, default in [(b, p.items[3]) for p in named for b in facts.bindings if b.place == defop.path and b.name == p.items[0].text]:
-                ways = table.setdefault(id(param), [])
-                ways += [(call, default) for call in calls if call not in [way[0] for way in ways]]
-    return facts.notes['given']
+def functions_from(place, worth, facts):
+    """The functions that the expression at this place gives, each as the place of the fn, the defop or the method, what the
+    names are worth in its body, and the line where a name gives it, None for a fn.
+    worth: pairs of a parameter, by its id, and the functions that come there, or of a type variable and its type."""
+    known = facts.notes.setdefault('functions', {})      # asked once
+    if (place, worth) not in known:
+        known[place, worth] = ()                         # a call that must first be computed itself gives none
+        known[place, worth] = tuple(dict.fromkeys(functions_given(place, worth, facts)))
+    return known[place, worth]
 
 
-def functions_coming(node, facts, calls=(), seen=()):
-    """The functions that the expression at this node may give, each as its fn or as the bare name that stands for it, with
-    the calls on the way there: through the names of a let, through what a call gives a parameter, and through what a call
-    gives back. calls: the calls on the way here; where one of them gives the parameter something, only that counts."""
-    if (node.path, calls) in seen:
-        return []
-    seen += ((node.path, calls),)
+def functions_given(place, worth, facts):
+    """The same, worked out: only a let, a fn, a name and the call of what gives a function give one (FN-29)."""
+    node = node_at(facts, place)
     if isinstance(node, Seq):
+        call = next(((call, head) for call, head in facts.notes.get('calls', []) if call.path == place), None)
+        if call is not None:
+            return [found for function in functions_from(call[1].path, worth, facts)
+                    for found in functions_from(*body_begun(function, facts, call[0], worth), facts)]
         if built_in(node, facts) == 'fn':
-            return [(node, calls)]
-        if built_in(node, facts) in ('let', 'do', '|>') and len(node.items) > 1:
-            return functions_coming(node.items[-1], facts, calls, seen)
-        if any(call.path == node.path for call, head in facts.notes.get('calls', [])):
-            return [found for form, through in functions_coming(node.items[0], facts, calls, seen) for body in bodies_of(form, facts)
-                    for found in functions_coming(body.items[-1], facts, tuple(dict.fromkeys((node.path, *calls, *through))), seen)]
+            return [f for f in functions_within(worth) if f[0] == place] or [(place, worth, None)]      # one that comes to itself is there once
+        return functions_from(node.items[-1].path, worth, facts) if built_in(node, facts) in ('let', 'do', '|>') else []
+    use = next((use for use in facts.uses if use.path == place and use.binding is not None), None)
+    if use is None:
         return []
-    name = next((use.binding for use in facts.uses if use.path == node.path), None)
-    if name is None or name.index is None or any(form.path == name.place for form in facts.notes.get('interfaces', [])):
-        return [(node, calls)] if name is not None else []
-    if bound_by_let(name, facts):
-        return functions_coming(bound_expression(node, facts), facts, calls, seen)
-    ways = given(facts).get(id(name), [])
-    return [found for call, e in [way for way in ways if way[0] in calls] or ways for found in functions_coming(e, facts, calls, seen)]
+    if bound_by_let(use.binding, facts):
+        return functions_from(bound_expression(node, facts).path, worth, facts)
+    if use.binding.index is not None and all(form.path != use.binding.place for form in facts.notes.get('interfaces', [])):
+        return dict(worth).get(id(use.binding), ())
+    types = {name: substituted(typ, dict(worth)) for name, typ in types_fixed(use, facts).items() if use.binding.index is None}
+    fixed = frozenset((name, typ) for name, typ in types.items() if nesting(typ) < 6)      # in a circle a type may grow for ever
+    return [(form.path, fixed, use.line) for form in ways_led(use, worth, facts)]
 
 
-def bodies_of(function, facts):
-    """The forms whose body such a function computes: the fn itself, or the defops and methods its bare name leads to."""
-    if isinstance(function, Seq):
-        return [function]
-    return [form for use in facts.uses if use.path == function.path for form in one_way(use, facts)]
+def nesting(typ):
+    """How deep the types in this type lie in each other."""
+    return 1 + max((nesting(a) for a in getattr(resolved(typ), 'args', ())), default=0)
 
 
-def bodies_followed(nodes, facts, also=()):
-    """The bodies behind these nodes, each a body or what gives the function that has it, and those also given, with the bodies
-    that the calls there reach, each as in with_called; but each function counts that may come there (functions_coming), and of the
-    expression that gives one, nothing else."""
-    heads = {head.path: call for call, head in facts.notes.get('calls', [])}
-    known = [(place, None, calls) for node in nodes for place, calls in [(f.path, calls) for f, calls in functions_coming(node, facts)] or [(node.path, ())]]
-    known += [(place, line, ()) for place, line in also]
-    for place, line, calls in known:                         # it grows while it is read
-        reached = [(form.path, use.line, calls) for use in mixes(facts) if lies_in(use.path, place) for form in one_way(use, facts)]
-        for use in [use for use in facts.uses if lies_in(use.path, place)]:
-            call = [heads[use.path]] if use.path in heads else []
-            reached += [(form.path, (call or [use])[0].line, tuple(dict.fromkeys((*(c.path for c in call), *calls, *through))))
-                        for f, through in functions_coming(node_at(facts, use.path), facts, calls) for form in bodies_of(f, facts)]
-        known += [entry for body, at, through in reached for entry in [(body, line or at, through)] if entry not in known]
-    return [(place, line) for place, line, calls in known]
+def functions_within(worth):
+    """The functions that come to the parameters there, and those that come to theirs."""
+    return [f for name, functions in worth if isinstance(functions, tuple) for function in functions for f in (function, *functions_within(function[1]))]
+
+
+def ways_led(use, worth, facts, texels=None):
+    """The defops and the methods the name at this use leads to in one call of the operator it stands in, on all its ways there."""
+    return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
+
+
+def body_begun(function, facts, call=None, worth=frozenset()):
+    """The place of the body of this function (functions_from), and what the names are worth in it when this call calls it,
+    where the names are worth that; without a call the library calls it."""
+    place, there, line = function
+    form = node_at(facts, place)
+    params, given = [b for b in facts.bindings if b.place == place and b.index is not None], {}
+    if any(form is defop for defop, own in facts.notes.get('defops', [])):
+        positional, named = param_parts(defop_parts(form)[1]) or ((), ())
+        given = {p.items[0].text: (p.items[3], frozenset()) for word, p in named if len(p.items) == 4}
+        given |= {name: (e, worth) for name, e in passed(call, form)} if call is not None and (positional or named) else {}
+    elif call is not None:
+        given = {b.name: (e, worth) for b in params for e in call.items[1 + b.index:][:1]}
+    come = {id(b): functions_from(given[b.name][0].path, given[b.name][1], facts) for b in params if b.name in given}
+    return form.items[-1].path, frozenset({**dict(there), **{param: functions for param, functions in come.items() if functions}}.items())
+
+
+def bodies_begun(place, worth, facts, texels=None):
+    """The bodies that what stands at this place computes: of the functions called there, of those named there without a call,
+    and of the instances with which the library mixes there. Each with what the names are worth in it, and with the line there.
+    texels: only what is lifted there, or mixed texel by texel."""
+    calls, heads = facts.notes.get('calls', []), {head.path for call, head in facts.notes.get('calls', [])}
+    found = [(function, call, call.line) for call, head in calls if lies_in(call.path, place) and (texels is None or lifts(call.path, facts))
+             for function in functions_from(head.path, worth, facts)]
+    found += [(function, None, use.line) for use in facts.uses if texels is None and lies_in(use.path, place) and use.path not in heads
+              for function in functions_from(use.path, worth, facts)]
+    found += [((form.path, frozenset(), None), None, use.line) for use in mixes(facts) if lies_in(use.path, place) for form in ways_led(use, worth, facts, texels)]
+    return [(*body_begun(function, facts, call, worth), line) for function, call, line in found]
+
+
+def bodies_reached(found, facts):
+    """These bodies, each with what the names are worth there and with a line or None, and those they reach, each with its line
+    or with that of the first call."""
+    for place, worth, line in found:                      # it grows while it is read
+        begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts)]
+        found += [entry for entry in dict.fromkeys(begun) if entry not in found]
+    return found
+
+
+def bodies_computed(facts):
+    """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
+    parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
+    if 'computed' not in facts.notes:
+        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 0) for form in facts.top], facts)
+        for defop, own in facts.notes.get('defops', []):
+            if all(place != defop.items[-1].path for place, worth, line in found):
+                found.append((*body_begun((defop.path, frozenset(), None), facts), 0))
+                bodies_reached(found, facts)
+    return [(place, worth) for place, worth, line in facts.notes['computed']]
+
+
+def bodies_per_element(nodes, facts, texels=False):
+    """The bodies that compute per element, and those they reach, each as in with_called: of the function that comes to each of
+    these nodes, whoever gives it, or the node itself where it is a body; and with texels those that a call lifts."""
+    found = []
+    for node in nodes:
+        there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
+        begun = [(*body_begun(function, facts), function[2]) for worth in there for function in functions_from(node.path, worth, facts)]
+        found += begun or [(node.path, worth, None) for worth in there]
+    found += [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, True)] if texels else []
+    return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts)]
 
 
 def calls_of(facts, wanted):

@@ -36,7 +36,7 @@ Auch durch einen Operator hindurch, in der Zeile des Aufrufs, der ihn erreicht, 
   :init wuerfle)
 ```
 
-Ebenso, wo ein Aufruf die Funktion gibt ([[GPU-35]]):
+Ebenso, wo die Funktion als Argument kommt ([[GPU-35]]):
 
 ```fuga finding=E-GPU-07@6 open=native-code
 (defnative wuerfle [(i Int)] -> Float
@@ -84,7 +84,7 @@ An einem Pool auf der CPU läuft fremder Code je Platz, wie in einem `for-each`:
 @rule('GPU-88')
 def native_in_init(facts):
     inits = [i for i in facts.notes.get('inits', []) if shown(node_at(facts, i.path[:-1]), facts) == 'pool']
-    bodies = bodies_followed(inits, facts)
+    bodies = bodies_per_element(inits, facts)
     for line in sorted({line for node in facts.notes.get('native-codes', []) for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Platz eines Pools auf der GPU; rechne die Startwerte vorher als Liste')
 ```
