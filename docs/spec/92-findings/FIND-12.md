@@ -117,6 +117,40 @@ Hat ein Operator noch eine zweite Definition, geht der Prüfer von einem Gebrauc
 (g 1)
 ```
 
+Wer eine Funktion bekommt, kann sie im GPU-Körper rufen, und dort ist `(count ps)` richtig, wie bei dem `zeichne` in [[GPU-80]]. Ob ein falsch geschriebenes `zeichne` das nach der Reparatur tut, weiß der Prüfer nicht:
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(let [ps (pool Int :capacity 2)]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-FORM-03@1
+(defop zeichne)
+(zeichne (fn [p] (if (< (count (pool Int :capacity 2)) 1) 1 0)))
+```
+
+```fuga finding=E-FORM-04@3
+(let [ps (pool Int :capacity 2)]
+  (+ (zeichne (fn [x] (if x (count ps) 0)))
+     (let [y 1] (defop zeichne [(g (Fn [Bool] Int))] -> Int 1) y)))
+```
+
+```fuga finding=E-FORM-02@1
+(let [z (if true)
+      ps (pool Int :capacity 2)]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+Hier meint `zeichne` nicht die falsch geschriebene Definition, sondern das `fn` aus dem `let`, und das ruft `g` auf der CPU:
+
+```fuga finding=E-FORM-03@1,E-TYP-09@4
+(defop zeichne)
+(let [ps (pool Int :capacity 2)
+      zeichne (fn [g] (g true))]
+  (zeichne (fn [x] (if x (count ps) 0))))
+```
+
 Auch was für eine Sammlung sie ist, sagt eine falsch geschriebene Form nicht ([[COLL-65]], [[COLL-13]]):
 
 ```fuga finding=E-FORM-02@1
