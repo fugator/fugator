@@ -72,8 +72,8 @@ is saved with another text begins anew, and so does the program as its files are
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
 after it opens the card again. The window looks for a card by itself, twice a second.
 
-Below stand the findings, the effects of the last tick, how many pictures were shown within the last second, and how
-many ticks have been late.
+Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
+of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
 
 ## How it is built
 
@@ -82,8 +82,9 @@ that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 
 where someone does something there.
 
 A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. What that costs at a large size is not measured, and neither is
-whether a program and its window hinder each other on one card. That needs a computer with a graphics card.
+engine gives values, and keeps the device to itself. On that way the CPU makes the numbers of a screen out of light,
+which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
+whether a program and its window hinder each other on one card, needs a computer with a graphics card.
 
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the

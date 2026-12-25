@@ -24,7 +24,7 @@ Folgerung Z3 ([[ADR-0058]]): je Texel der Texel von `a`, wo die Bedingung wahr i
 
 Beide Seiten werden gerechnet, auch wo keiner ihrer Texel genommen wird: Hier hat die zweite Seite verschiedene Größen und scheitert ([[RASTER-24]]), obwohl die Bedingung überall wahr ist:
 
-```fuga clean open=failure size=4x2
+```fuga clean value=_ size=4x2
 (let [k 0.25
       c (generate (rel 0.5) (fn [p] true))]
   (select c (generate (rel 0.5) (fn [p] 1.0)) (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0)))))

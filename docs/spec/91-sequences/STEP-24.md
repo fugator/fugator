@@ -57,7 +57,14 @@ def go_repeat(node, ago, env, run):
     cell = (node.path, LEFT)
     left = run.cells.get(cell)
     if times is not None and left is None:                # it comes to the repeat now, or a swap wrote it around the step (STEP-35)
-        left = go(times, ago, env, run).answer - 1
+        written_around = ago is None and not still_in(times, run)
+        end = go(times, ago, env, run)
+        if isinstance(end, Stands) and written_around:   # how many rounds, nobody knows yet: it stays in this one
+            left_behind(times.path, run)
+            return through(steps, None, env, run)
+        if isinstance(end, Stands):
+            return end
+        left, ago = end.answer - 1, None if written_around else end.ago
         if left < 0 and ago is not None:
             return Past(ago)
     while True:

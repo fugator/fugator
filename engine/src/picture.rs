@@ -1,36 +1,58 @@
 //! A value as a picture, and a picture as a PNG.
 //!
-//! A picture is a raster of `Float` with two axes, each texel a grey: the value is linear light, as a
-//! `Color` holds it (RASTER-53), 0.0 black and 1.0 white, and what lies outside is cut off. The file
-//! says that it holds sRGB (its chunk `sRGB`), so the curve of sRGB makes one of 256 greys of it, and
-//! whoever reads the file gets the light back. The README names the sentences this follows.
+//! A picture is a raster of `Float` or of `Color` with two axes. Of `Float` each texel is a grey: the value is
+//! linear light, as a `Color` holds it (RASTER-53), 0.0 black and 1.0 white, and what lies outside is cut
+//! off. The file says that it holds sRGB (its chunk `sRGB`), so the curve of sRGB makes one of 256 greys of
+//! it, and whoever reads the file gets the light back. A `Color` holds its channels multiplied with its
+//! opacity (LIB-42), and a PNG holds them beside it as they are without. The README names the sentences
+//! this follows.
 
 use std::sync::LazyLock;
 
 use crate::{Texels, Value};
 
-/// A picture in greys, the first row on top.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// A picture in greys or in colours, the first row on top.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Picture {
     width: u32,
     height: u32,
-    /// Row by row, as sRGB.
-    greys: Vec<u8>,
+    /// The light of each texel, row by row, as the raster holds it: the greys, or the reds, the greens, the
+    /// blues and the opacities.
+    channels: Vec<Vec<f32>>,
 }
 
+/// Why a value is no picture that is no raster, which the value shows by itself.
+pub(crate) const NO_RASTER: &str = "the value is no raster";
+
 impl Picture {
-    /// The picture that a value is; none where it is no raster of `Float` with two axes and a texel.
-    pub fn of(value: &Value) -> Option<Picture> {
-        let Value::Raster { size, texels } = value else {
-            return None;
+    /// The picture that a value is: a raster of `Float` or `Color` with two axes and a texel. The error says
+    /// what another value lacks.
+    pub fn of(value: &Value) -> Result<Picture, String> {
+        let (size, texels) = match value {
+            Value::Raster { size, texels } if !size.is_empty() => (size.as_slice(), texels),
+            _ => return Err(NO_RASTER.to_string()),
         };
-        let (&[width, height], Texels::Float(texels)) = (size.as_slice(), texels) else {
-            return None;
+        let &[width, height] = size else {
+            let axes = size.len();
+            return Err(format!("the raster has {axes} axes, and a picture has two"));
         };
-        (width > 0 && height > 0).then(|| Picture {
+        if width == 0 || height == 0 {
+            return Err("the raster has no texel".to_string());
+        }
+        let channels = match texels {
+            Texels::Float(greys) => Ok(vec![greys.clone()]),
+            Texels::Int(_) => Err("Int"),
+            Texels::Bool(_) => Err("Bool"),
+            Texels::Vector(channels) => colours(channels).ok_or("of another type"),
+            Texels::Others(_) => Err("of another type"),
+        };
+        let channels = channels.map_err(|of| {
+            format!("the texels are {of}, and those of a picture are Float or Color")
+        })?;
+        Ok(Picture {
             width,
             height,
-            greys: texels.iter().map(|&light| grey(light)).collect(),
+            channels,
         })
     }
 
@@ -39,33 +61,62 @@ impl Picture {
         (self.width, self.height)
     }
 
-    /// Its texels as a screen takes them, row by row: red, green, blue and an opacity, each of 8 bits, the
-    /// first three in sRGB.
+    /// What an output shows of it, row by row: red, green and blue in sRGB and an opacity of 255, each of 8
+    /// bits. A grey is as bright in all three (DEVICE-68), and what is transparent stands on black (DEVICE-70).
     pub fn rgba(&self) -> Vec<u8> {
-        let texel = |&grey: &u8| [grey, grey, grey, 255];
-        self.greys.iter().flat_map(texel).collect()
+        let greys = |light| {
+            let grey = grey(light);
+            [grey, grey, grey, 255]
+        };
+        self.numbers(greys, on_screen)
     }
 
-    /// The file: a PNG with one channel of 8 bits.
+    /// The file: a PNG with 8 bits for each channel.
     pub fn png(&self) -> Vec<u8> {
-        let mut rows = Vec::with_capacity(self.greys.len() + self.height as usize);
-        for row in self.greys.chunks(self.width as usize) {
+        let numbers = in_file(self);
+        let mut rows = Vec::with_capacity(numbers.len() + self.height as usize);
+        for row in numbers.chunks(numbers.len() / self.height as usize) {
             // Each row begins with its filter; 0 is none.
             rows.push(0);
             rows.extend_from_slice(row);
         }
         let [width, height] = [self.width, self.height].map(u32::to_be_bytes);
         let mut out = b"\x89PNG\r\n\x1a\n".to_vec();
-        // 8 bits for each texel, colour type 0 (grey), and no other way than the only ones there are.
+        // 8 bits for each channel, colour type 0 (grey) or 6 (colours with their opacity), and no other way
+        // than the only ones there are.
+        let kind = if self.channels.len() == 1 { 0 } else { 6 };
         chunk(
             b"IHDR",
-            &[&width[..], &height, &[8, 0, 0, 0, 0]].concat(),
+            &[&width[..], &height, &[8, kind, 0, 0, 0]].concat(),
             &mut out,
         );
         chunk(b"sRGB", &[0], &mut out);
         chunk(b"IDAT", &stored(&rows), &mut out);
         chunk(b"IEND", &[], &mut out);
         out
+    }
+
+    /// Texel by texel the numbers that `greys` makes of a grey or `colours` of a colour.
+    fn numbers<const N: usize>(
+        &self,
+        greys: impl Fn(f32) -> [u8; N],
+        colours: impl Fn([f32; 4]) -> [u8; 4],
+    ) -> Vec<u8> {
+        let mut numbers = Vec::new();
+        match self.channels.as_slice() {
+            [red, green, blue, opacity] => {
+                numbers.reserve_exact(4 * red.len());
+                let texels = red.iter().zip(green).zip(blue).zip(opacity);
+                for (((&red, &green), &blue), &opacity) in texels {
+                    numbers.extend_from_slice(&colours([red, green, blue, opacity]));
+                }
+            }
+            channels => {
+                let texels = channels.iter().flatten();
+                numbers.extend(texels.flat_map(|&light| greys(light)));
+            }
+        }
+        numbers
     }
 }
 
@@ -81,9 +132,57 @@ static BEGINS: LazyLock<[f64; 255]> = LazyLock::new(|| {
     })
 });
 
-/// The grey of sRGB for this much light; what is no number is black.
+/// The grey of sRGB for this much light; what is no finite number is black.
 fn grey(light: f32) -> u8 {
-    BEGINS.partition_point(|&begin| begin <= f64::from(light)) as u8
+    curved(f64::from(light))
+}
+
+fn curved(light: f64) -> u8 {
+    match light.is_finite() {
+        true => BEGINS.partition_point(|&begin| begin <= light) as u8,
+        false => 0,
+    }
+}
+
+/// The numbers of the texels of a picture in its file, one for a grey and four for a colour.
+fn in_file(picture: &Picture) -> Vec<u8> {
+    picture.numbers(|light| [grey(light)], colour)
+}
+
+/// The channels of colours; none where these are no such channels.
+fn colours(channels: &[Texels]) -> Option<Vec<Vec<f32>>> {
+    let float = |channel: &Texels| match channel {
+        Texels::Float(of) => Some(of.clone()),
+        _ => None,
+    };
+    match channels.len() {
+        4 => channels.iter().map(float).collect(),
+        _ => None,
+    }
+}
+
+/// The four numbers of a colour: its light as it is without its opacity, and that as a share of 255.
+fn colour(channels: [f32; 4]) -> [u8; 4] {
+    let [red, green, blue, opacity] = channels.map(f64::from);
+    let opacity = opacity.clamp(0.0, 1.0);
+    let light = |channel: f64| match opacity > 0.0 {
+        true => curved(channel / opacity),
+        false => 0,
+    };
+    let share = (255.0 * opacity).round() as u8;
+    [light(red), light(green), light(blue), share]
+}
+
+/// The four numbers of a colour on a screen: a raster holds its light multiplied with the opacity already
+/// (RASTER-53), so it stands on black as it is. One that is not finite is black.
+fn on_screen(channels: [f32; 4]) -> [u8; 4] {
+    match channels.iter().all(|of| of.is_finite()) {
+        true => {
+            let [red, green, blue, _] = channels.map(grey);
+            [red, green, blue, 255]
+        }
+        false => [0, 0, 0, 255],
+    }
 }
 
 /// A part of the file: its length, its name, its data and the check sum of the last two.
@@ -191,24 +290,69 @@ mod tests {
         assert_eq!(grey(0.002), 7);
         assert_eq!(
             [f32::NAN, f32::INFINITY, f32::NEG_INFINITY].map(grey),
-            [0, 255, 0]
+            [0; 3]
         );
+    }
+
+    /// LIB-42: what is seen through is as bright in the file as the same colour that covers all.
+    #[test]
+    fn a_colour_lies_in_the_file_without_its_opacity() {
+        for opacity in [1.0, 0.5, 0.25, 0.125] {
+            let lights = [0.5, 0.0, 0.75].map(|light| light * opacity);
+            let [red, green, blue, share] = colour([lights[0], lights[1], lights[2], opacity]);
+            assert_eq!([red, green, blue], [0.5, 0.0, 0.75].map(grey));
+            assert!((f32::from(share) - 255.0 * opacity).abs() <= 0.5);
+        }
+        assert_eq!(colour([0.0; 4]), [0; 4]);
+        assert_eq!(colour([0.5, -1.0, 2.0, 3.0]), [188, 0, 255, 255]);
+        assert_eq!(colour([0.5, 0.5, 0.5, -1.0]), [0; 4]);
+        let places = Texels::Vector(vec![Texels::Float(vec![0.5]); 3]);
+        assert!(Picture::of(&raster(&[1, 1], places)).is_err());
+        let numbers = Texels::Vector(vec![Texels::Int(vec![1]); 4]);
+        assert!(Picture::of(&raster(&[1, 1], numbers)).is_err());
+        let channels = [0.0, 0.5, 1.0, 1.0].map(|light| Texels::Float(vec![light; 6]));
+        let file = Picture::of(&raster(&[3, 2], Texels::Vector(channels.to_vec()))).unwrap();
+        assert_eq!(file.size(), (3, 2));
+        assert_eq!(in_file(&file), [0, 188, 255, 255].repeat(6));
+        assert_eq!(file.png()[24..26], [8, 6]);
+    }
+
+    /// DEVICE-68, DEVICE-70: a grey is like a colour with that light in all channels, and a colour that is
+    /// transparent stands on black, so its opacity changes nothing any more.
+    #[test]
+    fn a_screen_shows_light_on_black() {
+        let light = [0.0, 0.2, 0.5, 1.0, 2.0, -1.0, f32::NAN, f32::INFINITY];
+        let of = |texels| Picture::of(&raster(&[4, 2], texels)).unwrap().rgba();
+        let colour = |[red, green, blue, opacity]: [[f32; 8]; 4]| {
+            let channels = [red, green, blue, opacity].map(|of| Texels::Float(of.to_vec()));
+            of(Texels::Vector(channels.to_vec()))
+        };
+        let greys = of(Texels::Float(light.to_vec()));
+        for opacity in [0.0, 0.5, 1.0] {
+            assert_eq!(colour([light, light, light, [opacity; 8]]), greys);
+        }
+        assert_eq!(greys[8..12], [188, 188, 188, 255]);
+        let dark = [[0.0; 8], light, [0.2; 8], [0.5; 8]];
+        assert_eq!(colour(dark)[8..12], [0, 188, 124, 255]);
+        // Where one number is not finite, nothing of the texel is seen.
+        assert_eq!(colour(dark)[24..], [0, 0, 0, 255].repeat(2));
     }
 
     #[test]
     fn only_a_raster_of_floats_with_two_axes_is_a_picture() {
         let floats = |count| Texels::Float(vec![0.5; count]);
-        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_some());
-        for value in [
-            Value::Float(0.5),
-            raster(&[], floats(1)),
-            raster(&[3, 2, 1], floats(6)),
-            raster(&[0, 2], floats(0)),
-            raster(&[2, 0], floats(0)),
-            raster(&[3, 2], Texels::Int(vec![1; 6])),
-            raster(&[3, 2], Texels::Bool(vec![true; 6])),
+        assert!(Picture::of(&raster(&[3, 2], floats(6))).is_ok());
+        for (value, why) in [
+            (Value::Float(0.5), "no raster"),
+            (raster(&[], floats(1)), "no raster"),
+            (raster(&[3, 2, 1], floats(6)), "3 axes"),
+            (raster(&[0, 2], floats(0)), "no texel"),
+            (raster(&[2, 0], floats(0)), "no texel"),
+            (raster(&[3, 2], Texels::Int(vec![1; 6])), "Int"),
+            (raster(&[3, 2], Texels::Bool(vec![true; 6])), "Bool"),
         ] {
-            assert_eq!(Picture::of(&value), None, "{value:?}");
+            let said = Picture::of(&value).unwrap_err();
+            assert!(said.contains(why), "{value:?}: {said}");
         }
     }
 
@@ -252,7 +396,7 @@ mod tests {
                 assert_eq!(row[0], 0);
                 &row[1..]
             });
-            assert!(greys.eq(&picture.greys));
+            assert!(greys.eq(&in_file(&picture)));
         }
     }
 }

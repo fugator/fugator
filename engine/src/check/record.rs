@@ -2,6 +2,7 @@
 
 use super::types::{ANY, Name, Type};
 use super::{Checker, MISFIT};
+use crate::library::SOME;
 use crate::scope::{Declared, KEYWORD_AS_VALUE, Parts};
 
 impl<'t> Checker<'t, '_> {
@@ -119,7 +120,7 @@ impl<'t> Checker<'t, '_> {
         };
         let Some((number, fields)) = defined else {
             let (line, _) = self.blamed(*record, MISFIT);
-            self.report(MISFIT, line);
+            self.unfit(of, MISFIT, line);
             self.give_up(&[of]);
             return;
         };
@@ -146,7 +147,12 @@ impl<'t> Checker<'t, '_> {
     }
 
     /// The type of a case that a pattern names, and those of its payload.
-    pub(super) fn payload(&mut self, of: usize, case: usize) -> (Type, Vec<Type>) {
+    pub(super) fn payload(&mut self, of: usize, case: usize, line: u32) -> (Type, Vec<Type>) {
+        if of == self.scoped.option {
+            let held = self.types.var(line);
+            let payload = Vec::from_iter((case == SOME).then_some(held));
+            return (self.option(held), payload);
+        }
         let Parts::Enum(cases) = &self.scoped.types[of].parts else {
             return (ANY, Vec::new());
         };

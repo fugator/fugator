@@ -9,11 +9,13 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::defop::Reading;
+use super::interface::Common;
 use super::names::circles;
 use super::{Context, Declared, Role, Scoped, Walk};
 use crate::check::LARGE_TYPES;
-use crate::column::Names;
+use crate::column::{Names, Of};
 use crate::leaf::{self, Initial};
+use crate::library;
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::Tree;
@@ -30,103 +32,46 @@ const HOLDERS: [&str; 8] = [
     "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim",
 ];
 
-/// A record or an enum that the program defines. Its name holds in the whole program (REC-14).
+/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it.
 #[derive(Debug)]
 pub(crate) struct Defined {
-    pub(crate) node: usize,
+    /// Its definition; none for the `Option` of the library.
+    pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
-    /// What `derive` says of its `=` (IFACE-01, IFACE-14).
-    pub(super) derived: Derived,
-    /// A `derive` of several interfaces names it: whether it has `=`, the library says.
-    pub(super) is_in_a_long_derive: bool,
-}
-
-/// Whether the program gives a record `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Derived {
-    Not,
-    /// The first `(derive Eq …)` for it.
-    At(usize),
-    /// A form that is no `derive` may be one for it (FIND-15).
-    Maybe,
-}
-
-/// Whether a type has `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Equality {
-    Has,
-    Lacks,
-    /// It holds a list, and what two lists are to each other only the library says.
-    OfTheLibrary,
-    /// It holds what is no type (TYPE-09).
-    Unknown,
+    /// Each type that stands behind a name that two fields of a record have, with the number of the field.
+    pub(crate) twice: Vec<(usize, Declared)>,
 }
 
 impl Scoped {
-    /// Whether the values of a type compare with `=` (IFACE-01).
-    pub(crate) fn has_equality(&self, of: &Declared) -> Equality {
-        match of {
-            Declared::Int
-            | Declared::Float
-            | Declared::Bool
-            | Declared::String
-            | Declared::Keyword
-            | Declared::ShowTime
-            | Declared::Duration
-            | Declared::Id
-            | Declared::Vector(_) => Equality::Has,
-            Declared::Named(of) => self.equalities[*of],
-            // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) | Declared::Events(_) | Declared::Raster(..) => {
-                Equality::Lacks
-            }
-            // What `=` does at a type variable, NR-95 asks.
-            Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
-            Declared::List(_) => Equality::OfTheLibrary,
-        }
-    }
-
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
     /// every payload does, also where it holds itself (IFACE-01, IFACE-08); a record after
     /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
     pub(super) fn find_equalities(&mut self) {
-        self.equalities = vec![Equality::Has; self.types.len()];
-        // For each type the enums that hold it.
+        self.equalities = vec![true; self.types.len()];
+        // For each type the enums that hold it, also in a list.
         let mut holders = vec![Vec::new(); self.types.len()];
-        let mut found = Vec::new();
+        let mut todo = Vec::new();
         for (of, defined) in self.types.iter().enumerate() {
-            match &defined.parts {
-                Parts::Record(_) if defined.is_in_a_long_derive => {
-                    found.push((of, Equality::OfTheLibrary));
+            if !defined.is_an_enum() {
+                if !self.has(Common::Eq, &Declared::Named(of)) {
+                    todo.push(of);
                 }
-                Parts::Record(_) => {
-                    if defined.derived == Derived::Not {
-                        found.push((of, Equality::Lacks));
-                    }
-                }
-                Parts::Enum(cases) => {
-                    for held in cases.iter().flatten() {
-                        match held {
-                            Declared::Named(held) => holders[*held].push(of),
-                            other => found.push((of, self.has_equality(other))),
-                        }
-                    }
+                continue;
+            }
+            for held in defined.held() {
+                match held.innermost() {
+                    Declared::Named(held) => holders[*held].push(of),
+                    other if !self.has(Common::Eq, other) => todo.push(of),
+                    _ => {}
                 }
             }
         }
-        // One part that lacks it counts more than one that is unknown.
-        for equality in [Equality::Unknown, Equality::OfTheLibrary, Equality::Lacks] {
-            let mut todo: Vec<usize> = found
-                .iter()
-                .filter_map(|&(of, found)| (found == equality).then_some(of))
-                .collect();
-            while let Some(of) = todo.pop() {
-                if self.equalities[of] != equality {
-                    self.equalities[of] = equality;
-                    todo.extend(&holders[of]);
-                }
+        while let Some(of) = todo.pop() {
+            if std::mem::replace(&mut self.equalities[of], false) {
+                todo.extend(&holders[of]);
             }
         }
     }
@@ -141,9 +86,26 @@ pub(crate) enum Parts {
     Enum(Vec<Vec<Declared>>),
 }
 
+impl Declared {
+    /// What an `Option` holds in the end, of another type itself: an `Option` is an enum that holds it, and
+    /// has `=` and is a key where that is so of it (IFACE-01, EACH-24).
+    fn behind_options(&self) -> &Declared {
+        let mut at = self;
+        while let Declared::Option(of) = at {
+            at = of;
+        }
+        at
+    }
+}
+
 impl Defined {
     pub(crate) fn is_an_enum(&self) -> bool {
         matches!(self.parts, Parts::Enum(_))
+    }
+
+    /// Whether its name begins like that of a type variable (TYPE-08), which is `E-NAME-04`.
+    pub(crate) fn begins_small(&self) -> bool {
+        begins_small(&self.names.name)
     }
 
     /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
@@ -155,7 +117,7 @@ impl Defined {
                 return false;
             }
             for held in of.held() {
-                match held {
+                match held.behind_options() {
                     Declared::Int | Declared::String | Declared::Id | Declared::Untyped => {}
                     Declared::Named(of) if met.insert(*of) => todo.push(&types[*of]),
                     Declared::Named(_) => {}
@@ -180,6 +142,14 @@ impl Defined {
         match self.parts {
             Parts::Record(_) => self.names.parts.iter().position(|part| part == name),
             Parts::Enum(_) => None,
+        }
+    }
+
+    /// How many parts the payload of a case has; a record has no cases.
+    pub(crate) fn parts_of(&self, case: usize) -> usize {
+        match &self.parts {
+            Parts::Enum(cases) => cases[case].len(),
+            Parts::Record(_) => 0,
         }
     }
 }
@@ -265,7 +235,9 @@ impl Scoped {
             if !seen.insert(of) {
                 continue;
             }
-            let node = self.types[of].node;
+            let Some(node) = self.types[of].node else {
+                continue;
+            };
             out.insert(self.types[of].names.name.clone());
             // A type variable is none of the names that a module defines.
             out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
@@ -315,7 +287,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let children = tree.children(top);
             // The model does not write out a `|>` that stands for a case (DEFOP-31).
             if !is_record && children.iter().any(|&item| tree.is_a_chain(item)) {
-                self.unstated(FAULT);
+                self.unstated_at(top, FAULT);
             }
             let written = match is_record {
                 true => tree.record_parts(children),
@@ -346,28 +318,39 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
+            let mut twice = Vec::new();
             let (names, parts) = match of.is_record {
-                true => self.fields(&of.written),
+                true => self.fields(&of.written, &mut twice),
                 false => self.cases(number, &of.written),
             };
             self.out.types.push(Defined {
-                node: of.top,
+                node: Some(of.top),
                 names: Rc::new(Names {
                     name: of.name.to_string(),
                     parts: names.into_iter().map(str::to_string).collect(),
-                    of_a_vector: false,
+                    of: Of::Named,
                 }),
                 parts,
-                derived: Derived::Not,
-                is_in_a_long_derive: false,
+                twice,
             });
         }
+        self.out.option = self.out.types.len();
+        self.out.types.push(Defined {
+            node: None,
+            names: Rc::new(library::names_of_an_option()),
+            parts: Parts::Enum(vec![vec![Declared::Untyped], Vec::new()]),
+            twice: Vec::new(),
+        });
         self.depth_of_types();
     }
 
     /// The fields of a record: what a name means that two of them have, only the repair shows (REC-17,
     /// TYPE-33).
-    fn fields(&mut self, written: &Written) -> (Vec<&'a str>, Parts) {
+    fn fields(
+        &mut self,
+        written: &Written,
+        twice: &mut Vec<(usize, Declared)>,
+    ) -> (Vec<&'a str>, Parts) {
         let mut names: Vec<&'a str> = Vec::new();
         let mut types = Vec::new();
         for (field, of) in &written.parts {
@@ -375,7 +358,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let of = self.type_at(of[0]);
             match names.iter().position(|&other| other == name) {
                 Some(first) => {
-                    types[first] = Declared::Untyped;
+                    let before = std::mem::replace(&mut types[first], Declared::Untyped);
+                    twice.extend([(first, before), (first, of)]);
                     self.found("E-NAME-02", self.line(*field));
                 }
                 None => {
@@ -428,7 +412,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The type of a part of a payload: `(id StrokeId)` names its field, a type alone does not
     /// (ENUM-01, ENUM-03).
-    fn payload_part(&self, node: usize) -> usize {
+    pub(super) fn payload_part(&self, node: usize) -> usize {
         match self.part_of(node) {
             Some(&[name, of]) if self.leaf(name).is_some_and(begins_small) => of,
             _ => node,
@@ -463,8 +447,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let mut later = of.written.parts[part + 1..].iter();
             of.is_record || later.all(|later| name(later) != name(&of.written.parts[part]))
         });
-        if circles != last {
-            self.unstated(FAULT);
+        let mut both = circles.iter().zip(&last);
+        if let Some(unlike) = both.position(|(circle, last)| circle != last) {
+            self.unstated_at(written[unlike].top, FAULT);
         }
         for (of, _) in written.iter().zip(circles).filter(|&(_, circle)| circle) {
             self.of_a_type("E-TYP-15", self.line(of.top));
@@ -509,7 +494,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let types = self.out.types.iter();
         let holds: Vec<Vec<usize>> = types
             .map(|of| {
-                let held = of.held().filter_map(|held| match held {
+                let held = of.held().filter_map(|held| match held.behind_options() {
                     Declared::Named(k) => Some(*k),
                     _ => None,
                 });
@@ -556,7 +541,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 && cases[case].len() == parts.len()
                 && cases[case].iter().any(is_a_word)
             {
-                self.unstated(KEYWORD_AS_VALUE);
+                self.unstated_at(node, KEYWORD_AS_VALUE);
             }
             self.out.roles[node] = Role::Case { of, case, parts };
             return self.children(node, args, context);
@@ -583,7 +568,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.keyword(value).is_some() && !fits
             };
             if values.iter().any(is_unseen) {
-                self.unstated(KEYWORD_AS_VALUE);
+                self.unstated_at(node, KEYWORD_AS_VALUE);
             }
             values.sort_unstable();
         }

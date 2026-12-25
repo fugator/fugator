@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::definitions::Meaning;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{Context, Frame, Hole, LETTERS, Role, Step, Walk};
+use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
@@ -34,16 +34,21 @@ pub(crate) enum Declared {
     Keyword,
     /// `(List A)`: the type of the elements.
     List(Rc<Declared>),
+    /// `(Option A)`: the type of what is in a `Some` (LIB-44).
+    Option(Rc<Declared>),
     Unit,
     ShowTime,
     Duration,
     Id,
-    /// A vector (LIB-30).
+    /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
     Events(Rc<Declared>),
     /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
     Raster(Dimensions, Rc<Declared>),
+    /// `(Curve A)` or `(Mesh A)`: the type of the vertices (DRAW-01, DRAW-16).
+    Geometry(Geometry, Rc<Declared>),
+    Camera,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
     Function(Rc<(Vec<Declared>, Declared)>),
     /// A record or an enum: this one of [`super::Scoped::types`].
@@ -77,8 +82,8 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
-            "Vec2" | "Vec3" | "IVec2" | "IVec3" => Declared::Vector(Vector::named(name)?),
-            _ => return None,
+            "Camera" => Declared::Camera,
+            _ => Declared::Vector(Vector::named(name)?),
         })
     }
 
@@ -86,9 +91,11 @@ impl Declared {
     pub(crate) fn holds_a_function(&self) -> bool {
         match self {
             Declared::Function(_) => true,
-            Declared::List(of) | Declared::Events(of) | Declared::Raster(_, of) => {
-                of.holds_a_function()
-            }
+            Declared::List(of)
+            | Declared::Option(of)
+            | Declared::Events(of)
+            | Declared::Raster(_, of)
+            | Declared::Geometry(_, of) => of.holds_a_function(),
             _ => false,
         }
     }
@@ -98,13 +105,13 @@ impl Declared {
 const DEFAULTS: &str = "default that is no literal";
 
 /// The part that a type of the library brings which the engine lacks: one that its name alone names, or one
-/// that is written with another type. None for a name that nobody knows.
-fn lacking_type(name: &str, has_one: bool) -> Option<&'static str> {
-    Some(match (name, has_one) {
-        ("Option", true) | ("Anim", _) => part::LIBRARY,
-        ("Camera", false) => part::of_head("camera"),
-        ("Curve" | "Mesh", _) => part::of_head("draw"),
-        ("Color" | "StrokeId" | "Hit" | "Pose" | "Quat", false) => part::LIBRARY,
+/// that is written with so many types. None for a name that nobody knows.
+fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
+    Some(match (name, count) {
+        ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
+        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
+        ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })
 }
@@ -117,15 +124,24 @@ pub(super) struct Reading<'a> {
     variables: Option<Vec<&'a str>>,
     /// Where no type stands (TYPE-09, TYPE-14, FN-30).
     wrong: Vec<usize>,
-    /// A name of a type that nobody knows.
-    is_open: bool,
-    /// Why the engine cannot read a type that the model knows.
-    lacks: Option<&'static str>,
+    /// Where a name of a type stands that nobody knows.
+    unknown: Option<usize>,
+    /// Where a type stands that the model knows and the engine cannot read, and why.
+    lacks: Option<(usize, &'static str)>,
     /// What each raster is written to be one of, with the node of its type.
     texels: Vec<(Declared, usize)>,
+    /// The same of the vertices of each curve and each mesh.
+    vertices: Vec<(Declared, usize)>,
+    /// The type of a curve or a mesh without that of its vertices.
+    bare: Vec<usize>,
 }
 
 impl<'a> Reading<'a> {
+    /// Whether it is a type that the program and the engine know.
+    pub(super) fn is_understood(&self) -> bool {
+        self.wrong.is_empty() && self.unknown.is_none() && self.lacks.is_none()
+    }
+
     /// Of a signature that has these variables from the start.
     pub(super) fn signature(variables: impl IntoIterator<Item = &'a str>) -> Reading<'a> {
         Reading {
@@ -205,8 +221,8 @@ pub(crate) struct Defop {
     /// Its calls count for the depth (PURE-31): it lies on such a circle, or on one through a method,
     /// which leads to that of each instance.
     pub(crate) is_counted: bool,
-    /// A call of it stands in a branch, which may rest.
-    pub(super) rests: bool,
+    /// A call of it that stands in a branch, which may rest.
+    pub(super) resting: Option<usize>,
     /// A call of it computes over rasters texel by texel (RASTER-31, IFACE-36).
     pub(crate) is_lifted: bool,
 }
@@ -239,7 +255,7 @@ impl Defop {
             reads: false,
             circle: None,
             is_counted: false,
-            rests: false,
+            resting: None,
             is_lifted: false,
         }
     }
@@ -268,6 +284,14 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
+    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
+    pub(crate) fn takes_apart(&self, node: usize) -> bool {
+        let parts = self.square(node);
+        parts.is_some_and(|parts| {
+            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
+        })
+    }
+
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -351,7 +375,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         };
         self.name_of_defop(node, context);
-        self.out.defops[defop].rests |= context.rests;
+        if context.rests {
+            self.out.defops[defop].resting.get_or_insert(node);
+        }
         self.out.roles[node] = Role::Call {
             defop,
             args,
@@ -443,8 +469,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         for &default in defaults.iter().rev() {
             self.steps.push(Step::Enter(default, Context::default()));
         }
-        if defaults.iter().any(|&k| !self.is_a_literal(k)) {
-            self.open(DEFAULTS);
+        if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
+            self.open_at(default, DEFAULTS);
         }
     }
 
@@ -483,7 +509,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (types, self.declared(children[4], 0, &mut reading))
             }
             false => {
-                self.open(OPTIONS);
+                self.open_at(top, OPTIONS);
                 (vec![Declared::Untyped; parameters.len()], Declared::Untyped)
             }
         };
@@ -536,14 +562,18 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The findings on the types of a definition (TYPE-09), and whether it names one that nobody knows.
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         self.out.texels.extend(reading.texels.iter().cloned());
+        self.out.vertices.extend(reading.vertices.iter().cloned());
+        for &node in &reading.bare {
+            self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
+        }
         for &node in &reading.wrong {
             self.of_a_type("E-TYP-03", self.line(node));
         }
-        if reading.is_open {
-            self.open(part::LIBRARY);
+        if let Some(node) = reading.unknown {
+            self.open_at(node, part::LIBRARY);
         }
-        if let Some(part) = reading.lacks {
-            self.unstated(part);
+        if let Some((node, part)) = reading.lacks {
+            self.unstated_at(node, part);
         }
     }
 
@@ -557,11 +587,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     ) -> Declared {
         // The model does not write out a `|>` that stands for a type (DEFOP-31).
         if self.tree.nodes()[node].chain().is_some() {
-            reading.lacks.get_or_insert(part::FAULT);
+            reading.lacks.get_or_insert((node, part::FAULT));
             return Declared::Untyped;
         }
         if depth > DEEPEST_TYPE {
-            reading.lacks.get_or_insert(LARGE_TYPES);
+            reading.lacks.get_or_insert((node, LARGE_TYPES));
             return Declared::Untyped;
         }
         if let Some(name) = self.name(node) {
@@ -575,6 +605,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
                 Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
             }
+            Some(("Option", &[of])) if !self.definitions.types.contains_key("Option") => {
+                Declared::Option(Rc::new(self.declared(of, depth + 1, reading)))
+            }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
             }
@@ -586,6 +619,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 reading.texels.push((texel.clone(), node));
                 Declared::Raster(raster, Rc::new(texel))
             }
+            Some((head, args @ ([] | [_])))
+                if let Some(geometry) = Geometry::of(head)
+                    && !self.definitions.types.contains_key(head) =>
+            {
+                let Some(&of) = args.first() else {
+                    reading.bare.push(node);
+                    return Declared::Untyped;
+                };
+                let vertex = self.declared(of, depth + 1, reading);
+                reading.vertices.push((vertex.clone(), node));
+                Declared::Geometry(geometry, Rc::new(vertex))
+            }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
                 let entries = self.square(arguments).expect("a vector").iter();
                 let arguments = entries.map(|&k| self.declared(k, depth + 1, reading));
@@ -593,7 +638,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 let result = self.declared(result, depth + 1, reading);
                 Declared::Function(Rc::new((arguments, result)))
             }
-            Some((head, args)) if self.may_be_a_type(head, args.len(), reading) => {
+            Some((head, args)) if self.may_be_a_type(node, head, args.len(), reading) => {
                 Declared::Untyped
             }
             _ => {
@@ -614,7 +659,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let initial = leaf::initial(name);
         if initial == Initial::Unsaid {
-            reading.lacks.get_or_insert(LETTERS);
+            reading.lacks.get_or_insert((node, LETTERS));
             return Declared::Untyped;
         }
         // TYPE-08: in a signature a small name is a variable of a type.
@@ -634,10 +679,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
-        if let Some(part) = lacking_type(name, false) {
-            reading.lacks.get_or_insert(part);
+        if Geometry::of(name).is_some() {
+            reading.bare.push(node);
+            return Declared::Untyped;
+        }
+        if let Some(part) = lacking_type(name, 0) {
+            reading.lacks.get_or_insert((node, part));
         } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
-            reading.is_open = true;
+            reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
         }
@@ -646,22 +695,28 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether a call with this head at the place of a type is one that the library may know; otherwise no
     /// type stands there (TYPE-09, TYPE-14).
-    fn may_be_a_type(&self, head: &str, args: usize, reading: &mut Reading<'a>) -> bool {
+    fn may_be_a_type(
+        &self,
+        node: usize,
+        head: &str,
+        args: usize,
+        reading: &mut Reading<'a>,
+    ) -> bool {
         let is_defined = self.definitions.types.contains_key(head);
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
         }
-        let of_one = ["Curve", "Mesh", "Anim"].contains(&head) && args == 0;
-        if let Some(part) = lacking_type(head, true)
-            && (args == 1 || of_one)
+        let of_one = head == "Anim" && args == 0;
+        if let Some(part) = lacking_type(head, args)
+            && (args > 0 || of_one)
         {
-            reading.lacks.get_or_insert(part);
+            reading.lacks.get_or_insert((node, part));
             return true;
         }
         match leaf::initial(head) {
-            Initial::Capital => reading.is_open = true,
-            Initial::Unsaid => _ = reading.lacks.get_or_insert(LETTERS),
+            Initial::Capital => _ = reading.unknown.get_or_insert(node),
+            Initial::Unsaid => _ = reading.lacks.get_or_insert((node, LETTERS)),
             Initial::Small | Initial::Neither => return false,
         }
         true
@@ -760,9 +815,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             reader: context.reader,
         };
         self.out.order.push(node);
-        if let Some(owner) = context.owner {
-            self.out.bare_names.push((node, owner));
-        }
         self.name_of_defop(node, context);
     }
 
@@ -780,23 +832,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         {
             // Of two definitions the model takes the first for one that nothing is wrong with, where that has an
             // option that no rule explains (TYPE-33).
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
         match (meaning, children) {
             (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
             (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
             (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
-            (Meaning::Builder(_), []) => {
+            (Meaning::Builder(_) | Meaning::OfASecond, []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::Unread, _) => {
+            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
-                    Meaning::Unbuilt => Hole::Builder,
+                    Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
                     _ => Hole::Anything,
                 };
@@ -814,6 +866,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
+        if children[first..]
+            .iter()
+            .any(|&step| self.tree.is_a_chain(step))
+        {
+            // The model reads the steps of such a chain without the value that it hands to them, against DEFOP-31.
+            self.unstated_at(node, part::FAULT);
+        }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {

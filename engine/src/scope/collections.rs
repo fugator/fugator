@@ -9,9 +9,9 @@ use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
-const TYPE_HEADS: [&str; 12] = [
+const TYPE_HEADS: [&str; 14] = [
     "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
-    "Mesh", "Anim",
+    "Mesh", "Anim", "Pair", "Map",
 ];
 
 /// The words that name an option of a pool (COLL-14).
@@ -27,6 +27,7 @@ pub(crate) struct Kinds(u8);
 impl Kinds {
     pub(crate) const LIST: Kinds = Kinds(1);
     pub(crate) const SEQ: Kinds = Kinds(2);
+    pub(crate) const LIST_OR_SEQ: Kinds = Kinds(3);
     /// A pool on the CPU.
     pub(crate) const POOL: Kinds = Kinds(4);
     /// A pool on the GPU (GPU-03).
@@ -72,7 +73,8 @@ pub(crate) fn kinds(
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
-            Role::Apart(_) => Kinds::NONE,
+            Role::Apart(_) if tree.leaf(id).is_none() => Kinds::NONE,
+            Role::Prev { start: None, .. } => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
             Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,
@@ -305,7 +307,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
             && matches!(overflow, None | Some(Some(":ring")));
         if !is_known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut walked: Vec<usize> = [capacity]
             .into_iter()
@@ -327,7 +329,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-/// Whether the head of a call is that of a list, a pool or an operation over collections.
+/// Whether the head of a call is that of a list, a pool or an operation over collections (`64-collections`).
 pub(super) fn is_of_collections(head: &str) -> bool {
     matches!(head, "list" | "pool") || Operation::of(head).is_some()
 }

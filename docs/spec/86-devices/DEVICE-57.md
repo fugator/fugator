@@ -27,7 +27,7 @@ Satz N57 zu P17 ([[ADR-0124]]). Welche Angaben eine Art kennt, sagt die Tabelle 
 (ok? boxen)
 ```
 
-`:fallback`, `:guard` und `:arm` bringt ein anderes Paket; dort hält das Modell an (Kasten `fallback` in [[86-devices]]).
+`:guard` und `:arm` bringt ein anderes Paket, und was `:fallback` an einem Gerät heißt, sagt noch kein Satz ([[FALLBACK-01]]); dort hält das Modell an (Kasten `fallback` in [[86-devices]]).
 
 ## Modell
 
@@ -37,6 +37,6 @@ def unknown_option(facts):
     for d in facts.notes.get('devices', []):
         kind = d.items[0].text
         for key, value in read_parts(d, 1)[1]:
-            if key.text not in DEVICES[kind].options + FALLBACK:
+            if key.text not in DEVICES[kind].options + ELSEWHERE:
                 yield Finding('E-GERAET-01', key.line, f'{kind} kennt keine Angabe {key.text}; es gibt {", ".join(DEVICES[kind].options)}')
 ```
