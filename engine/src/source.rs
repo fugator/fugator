@@ -25,6 +25,8 @@ use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+/// The question whether a Control without a `:default` may stand on a value of another type than its readers give it.
+const OF_ITS_READERS: &str = "NR-134";
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
@@ -659,11 +661,15 @@ impl Show {
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                // It has the type of its `:default`, whether somebody reads it or not (SRC-25).
+                // It has the type of its `:default`, whether somebody reads it or not (SRC-25). Without one nobody knows
+                // whether it may have another than its readers give it.
                 let element = checked.elements[fader.output].as_ref();
                 if element.is_some_and(|of| !of.is_type_of(value, &scoped.types)) {
                     return Err(Halt {
-                        reason: SIGNATURES,
+                        reason: match fader.start {
+                            Some(_) => SIGNATURES,
+                            None => OF_ITS_READERS,
+                        },
                         line: fader.moved(k).map(|of| of.line),
                     });
                 }

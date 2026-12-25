@@ -616,6 +616,13 @@ const PLACES: &[(&str, &str, u32)] = &[
         ";; @ 1 b x 5",
         3,
     ),
+    // Nobody knows whether it may stand on another type than its readers give it (NR-134).
+    (
+        "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
+         ;; @ 0 k 0.5\n;; @ 1 j true",
+        ";; @ 1 j true",
+        6,
+    ),
     (
         "(Pen stift)\n1\n;; @ 1 stift pen 3",
         ";; @ 1 stift pen 3",
@@ -626,14 +633,12 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; @ 0 k 1\n;; === swap 2\n2", ";; @ 0 k 1", 2),
 ];
 
-/// Programs that stop, but at none of their lines alone: in a tick, at a value that a line of the script
-/// brings whose tick has not come, and at one of which only the reader knows that it does not take it.
+/// Programs that stop, but at none of their lines alone: in a tick, also where a line of the script brings a value
+/// that does not fit in one that has not come.
 const NO_PLACES: &[&str] = &[
     "(sqrt -1.0)",
     "(Trigger f)\n(Control k :default 0)\n(+ (control k) (count (append (port show f) [])))\n\
      ;; @ 90000 k true",
-    "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
-     ;; @ 0 k 0.5\n;; @ 1 j true",
 ];
 
 /// Where a stop comes from one place, it says the word and the line there.
