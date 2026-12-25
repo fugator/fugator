@@ -513,8 +513,13 @@ impl<'a> Walk<'_, 'a> {
             // PORT-44.
             !is_known && !self.may_be_brought(named),
         ];
+        let mut devices = outside.sources.devices.iter();
+        let is_unsaid = has_none && devices.any(|of| of.name == source && of.entries.is_none());
         if source == "system" {
             self.open_at(at, TARGETS);
+        } else if is_unsaid {
+            // What it brings a hole leaves open, and the model fails there.
+            self.open_at(at, FAULT);
         } else if declared == Some(false) {
             // The model stops at a declaration that it does not know, but not at the name of a `Venue`.
             self.open_at(at, FAULT);

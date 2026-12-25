@@ -570,9 +570,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         first.extend(&scoped.blanks);
         let mut from = From::new();
         let (mut unsaid, mut circles) = (Vec::new(), Vec::new());
-        // The model takes a case that the program defines for what a parameter calls.
+        // The model takes a case that the program defines for what a parameter calls, and so a method without an instance.
         let is_built = |role: &Role| matches!(*role, Role::Case { of, .. } if of < scoped.option);
-        let built = scoped.all(is_built);
+        let mut called: Vec<usize> = scoped.all(is_built);
         for (node, role) in scoped.roles.iter().enumerate() {
             let blends = |pair: &[usize]| {
                 tree.leaf(pair[0]) == Some(":blend") && tree.keyword(pair[1]).is_none()
@@ -585,6 +585,9 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
                     let form = scoped.bindings[scoped.uses[*used].binding].form();
                     !scoped.roles[form].is_let()
                 }
+                // Written wrong it is like a hole (FIND-12, PREV-16).
+                Role::Prev { start: None, .. } => tree.head(node) == Some("prev"),
+                _ if scoped.miswritten.contains(&node) => true,
                 role => fails(role) || tree.children(node).windows(2).any(blends),
             };
             if lacks {
@@ -592,6 +595,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             }
             let parts = self.computed_at(node);
             if parts.is_empty() {
+                let is_a_method = |defop: usize| scoped.defops[defop].method.is_some();
+                if matches!(*role, Role::Call { defop, .. } if is_a_method(defop)) {
+                    called.push(node);
+                }
                 continue;
             }
             if !matches!(role, Role::Call { .. } | Role::Bare { .. }) {
@@ -617,11 +624,11 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             }
         }
         self.first_values(&mut from, &mut unsaid);
-        let of_the_model = self.spread(first.iter().chain(&built).copied(), &from);
+        let of_the_model = self.spread(first.iter().chain(&called).copied(), &from);
         for &(part, node) in &unsaid {
             from.entry(part).or_default().push(node);
         }
-        let of_the_rules = match unsaid.is_empty() && circles.is_empty() && built.is_empty() {
+        let of_the_rules = match unsaid.is_empty() && circles.is_empty() && called.is_empty() {
             true => of_the_model.clone(),
             false => self.spread(first.into_iter().chain(circles), &from),
         };

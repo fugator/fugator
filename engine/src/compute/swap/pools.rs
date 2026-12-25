@@ -210,6 +210,8 @@ impl Ways {
             let head = version.origins.built_in(node);
             changes |= head.is_some_and(|head| CHANGING.contains(&head));
             let from: Option<Vec<In>> = match scoped.roles[node] {
+                // A hole gives no pool (HOLE-01).
+                _ if scoped.blanks.contains(&node) => Some(Vec::new()),
                 _ if tree.name(node).is_some() => {
                     self.given(&version.origins, of).map(|given| vec![given])
                 }
