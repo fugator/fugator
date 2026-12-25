@@ -71,10 +71,10 @@ def scan_interface(node, scope, owner, facts):
         facts.note('interface-names', node)
     if len(node.path) > 1:
         facts.note('nested-definitions', node)           # E-FORM-04 (REC-12)
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if interface_parts(node) is None:
         facts.malformed.append((node.line, 'definterface ist nicht als (definterface Name [t] (methode [(p Typ) …] -> Typ) …) geschrieben'))
-        return nameless(node, facts)
+        return nameless(node, scope, facts)
     if not one_parameter(node):
         facts.malformed.append((node.line, f'das Interface {node.items[1].text} hat nicht genau einen Typparameter; für jeden anderen Typ schreibe einen Operator mit Namen'))
         return
@@ -311,7 +311,7 @@ def call_method(sig, node, t):
         at_variable = [got for p, got in given if p == Con(variable)]
         if not texels:
             return fit(False)
-        only_beside_texels([got for p, got in given], at_variable, node, t)
+        only_beside_texels(zip([got for p, got in given], node.items[1:]), at_variable, node, t)    # a method has no named parameter
         if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
@@ -323,13 +323,15 @@ def call_method(sig, node, t):
 
 def only_beside_texels(args, values, node, t):
     """A call is lifted only where it takes and gives texel types alone (RASTER-31): a raster beside a value of another
-    type is E-TYP-09."""
+    type is E-TYP-09. args: (its type, the argument) for each."""
+    args = list(args)
+
     def check():
         other = [part for part in (no_texel_at(texel_view(got, t), node, t) for got in values) if part is not None]
-        for got, a in zip(args, [a for a in node.items[1:] if not is_keyword(a)]):
+        for got, a in args:
             if other and shape(got):
                 t.report('E-TYP-09', a.line, f'{node.items[0].text} wird mit {show_type(other[0])} nicht geliftet und nimmt dort kein Raster, ist {show_type(got)}')
-    t.soon(check, lambda: all(shape(got) is not None for got in args))
+    t.soon(check, lambda: all(shape(got) is not None for got, a in args))
 
 
 def declare_where(t):
@@ -489,11 +491,16 @@ def named_in_where(interface, whole, node, t):
                for d, b in t.facts.notes.get('defops', []))
 
 
+def stands_for_any(typ, t):
+    """A type variable (TYPE-08), and not a type of the program with such a name (REC-13)."""
+    return is_variable(typ) and not any(named(typ.name, t) for named in NAMED)
+
+
 def variable_has(interface):
     """A type variable has the interface where the :where of its defop names it (IFACE-15, IFACE-16); without it,
     E-TYP-13 at the defop (IFACE-03)."""
     def answer(whole, node, t):
-        if not is_variable(whole):
+        if not stands_for_any(whole, t):
             return None
         if not named_in_where(interface, whole, node, t):
             wants_where(interface, whole, node, t)
@@ -550,11 +557,11 @@ def where_holds(interface, typ, node, t):
     :where not written so has its finding already (IFACE-06)."""
     def ready():
         whole = seen(typ, t)                              # (List ?) waits: which instance, once the literal is a type (NUM-08)
-        return not isinstance(whole, Var) and (is_variable(whole) or not open_vars(whole))
+        return not isinstance(whole, Var) and (stands_for_any(whole, t) or not open_vars(whole))
 
     def check():
         whole = seen(typ, t)
-        if is_variable(whole):
+        if stands_for_any(whole, t):
             note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
                 if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
@@ -573,12 +580,13 @@ def where_holds(interface, typ, node, t):
     def has_instance(whole):
         """None where only the library knows."""
         both = (whole, Con('GpuValue', (whole,)))         # IFACE-38: such an instance is reported at itself
-        if whole == ANY or any(may_give(interface, typ, t.facts) for typ in both):
-            return True
         written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
         for form, typ in t.facts.notes.get('instances-typed', []) if not says_all(whole) else ():
             written = written or instance_parts(form)[0].text == interface and fits(typ, whole, t.trail)     # with a hole in it, it may be this one
-        return written or interface in HAS and has(interface, whole, node, t)
+        if whole == ANY or written:
+            return True
+        answer = interface in HAS and has(interface, whole, node, t)     # it notes what is compared, also where the derive is wrong
+        return any(may_give(interface, typ, t.facts) for typ in both) or answer
     t.soon(check, ready)
     t.facts.note('asks', (node, interface, typ))          # whose instance the run takes there (instances_taken)
 

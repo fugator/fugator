@@ -15,6 +15,7 @@ needs:
   - "[[71-incremental]]"
   - "[[73-library]]"
   - "[[74-time]]"
+  - "[[77-draw]]"
 ---
 # Bibliothek, Teil 2: Operatoren mit Zustand
 

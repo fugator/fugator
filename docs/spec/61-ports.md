@@ -425,7 +425,7 @@ def in_venues(trees):
 
 def declared_names(trees):
     """The names the declarations among these trees declare."""
-    return {text_of(t.items[1]) for t in declaring(trees)}
+    return {t.items[1].text for t in declaring(trees) if is_name(t.items[1])}
 
 
 def with_main(trees, heads):
@@ -626,9 +626,12 @@ def island_target(node, target, head, facts):
 
 def from_outside(node, name, facts):
     """Is it no finding of its own that the program does not declare the name this form has in it: a use of its module
-    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules)."""
+    names a module that is not in the program (MOD-52), or the finding is E-NAME-07 already (70-modules), at the name itself
+    and not at a value beside it: (Save h h), (send h -> h)."""
+    words = [text_of(x) for x in node.items]
+    here = next(((*node.path, i) for i, w in enumerate(words) if i and w == name and ('->' not in words or words[i - 1] == '->')), None)
     return facts.modules is not None and (any(node.path[:1] in m.places for m in facts.modules.outside)
-                                          or any(place[:-1] == node.path and word == name for code, place, word, m in facts.modules.forced))
+                                          or any(place == here for code, place, word, m in facts.modules.forced))
 ```
 
 Im Körper der Island, auch im Körper eines `for-each` dort, darf das `send` stehen; das Modell rechnet es, in der Folge der Elemente ([[EFFECT-16]]):

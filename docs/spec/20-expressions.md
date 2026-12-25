@@ -75,14 +75,15 @@ class place:
         return isinstance(stop, Unspecified)
 
 
-def apart(node, parts, scope, owner, facts):
+def apart(node, parts, scope, owner, facts, own=()):
     """A form that is not written as it must be: the checker looks at these parts of it, each for itself (FIND-09,
-    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04)."""
+    FIND-10), and the form is like a hole (FIND-12). What stands in it elsewhere may fix the type of a name (FIND-04), but
+    not of one with a name the form gives itself (own)."""
     facts.notes.setdefault('apart', {})[node.path] = parts
     for part in parts:
         scan(part, scope, owner, facts)
     leaves = [n for n in atoms(node) if unchecked(n, facts)]
-    under = [resolve(n, scope, None).binding for n in leaves if is_name(n) or begins_with_name(n)]
+    under = [resolve(n, scope, None).binding for n in leaves if (is_name(n) or begins_with_name(n)) and n.text.split('.')[0] not in own]
     facts.notes.setdefault('under-unknown', []).extend(b for b in under if b is not None)
     if any(is_blank(n) for n in leaves):
         under_a_hole(node, scope, facts)
@@ -98,7 +99,7 @@ def unchecked(node, facts, itself=True):
 def incomplete(node, facts):
     """Does something stand in this node that is like a hole (FIND-03, FIND-12)? Then nothing can be missing in it."""
     names = facts.notes.get('like-holes', ())
-    return (any(lies_in(form, node.path) for form in facts.notes.get('apart', {}))
+    return (any(lies_in(form, node.path) for form in [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ())])    # a call of an own sign (84-own-signs)
             or any(u.name in names and lies_in(u.path, node.path) for u in facts.uses))
 
 
@@ -110,20 +111,25 @@ def unread(node, scope, facts, question=None, what=None):
     apart(node, (), scope, None, facts)
 
 
-def definitions(trees, *heads):
+NO_CALLS = []             # functions(form) -> the places in a form, counted from it, of brackets that are no call, whatever their first word is (chapter 70)
+
+
+def definitions(trees, *heads, no_calls=frozenset()):
     """Each form with one of these heads that names something, in the order of the text, also one that is not written as
     it must be or does not stand on the top level: its name is taken all the same (FIND-11)."""
-    for tree in trees:
-        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]):
+    for i, tree in enumerate(trees):
+        if is_call(tree) and tree.items[0].text in heads and len(tree.items) > 1 and is_name(tree.items[1]) and (i,) not in no_calls:
             yield tree
-        yield from definitions(getattr(tree, 'items', ()), *heads)
+        inner = {p[1:] for p in no_calls if p[:1] == (i,)} | {p for places in NO_CALLS for p in places(tree)}
+        yield from definitions(getattr(tree, 'items', ()), *heads, no_calls=inner)
 
 
-def nameless(node, facts):
+def nameless(node, scope, facts):
     """A definition the checker does not look at: whatever its name means is like a hole (FIND-12)."""
-    if len(node.items) > 1 and is_name(node.items[1]):
-        facts.notes.setdefault('like-holes', set()).add(node.items[1].text)
-    apart(node, (), (), None, facts)
+    own = {node.items[1].text} if len(node.items) > 1 and is_name(node.items[1]) else set()
+    facts.notes.setdefault('like-holes', set()).update(own)
+    given = [e for v in node.items if isinstance(v, Seq) for e in (v.items if v.open == '[' else () if node.items[0].text == 'defop' else [v])]
+    apart(node, (), scope, None, facts, own | {text_of(next(atoms(e), e)) for e in given})     # and its parameters, its fields
 
 
 def atoms(node):
@@ -212,7 +218,7 @@ def scan(node, scope, owner, facts):
         unread(node, scope, facts, 'values', f'Klammer {node.open} in Zeile {node.line}')
 
 
-LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54) and records (chapter 56)
+LIBRARY_VALUES = []       # the names with a capital letter first that give a value of the library, not a declaration it knows: its cases (chapter 54), its records (chapter 56) and what a program writes into a file (FILE-88)
 LEAVES = {}               # name of a type of the library -> function(text): the value a leaf writes that begins with a digit and is no number, such as 18:30, or None (74-time)
 
 
