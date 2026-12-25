@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::Tree;
 
 /// The pairs of name and expression of a `let`, and its body.
@@ -110,6 +111,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if ambiguous {
             self.found("E-NAME-03", self.line(node));
         }
+        if self.is_like_a_type(form) {
+            self.unstated(part::FAULT);
+        }
         self.out.uses.push(Use {
             node,
             binding,
@@ -119,6 +123,17 @@ impl<'t, 'a> Walk<'t, 'a> {
             owner: context.owner,
         });
         Some(self.out.uses.len() - 1)
+    }
+
+    /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that is not
+    /// written as it must be. The model takes a parameter of it for the name of a case or a record (REC-16).
+    fn is_like_a_type(&self, form: usize) -> bool {
+        let tree = self.tree;
+        let is_one = matches!(tree.head(form), Some("defenum" | "defrecord"));
+        let interface = tree.parent(form).filter(|_| is_one);
+        let name = interface.and_then(|instance| tree.children(instance).get(1));
+        let name = name.and_then(|&name| tree.leaf(name));
+        name.is_some_and(|name| self.definitions.holes.contains(name))
     }
 
     /// Which binding a name means: from the inside out the first that has its value, in one form the first

@@ -49,7 +49,13 @@ impl<'a> Walk<'_, 'a> {
     /// names mean, which goes well only where they have none.
     pub(super) fn format_time_form(&mut self, node: usize, children: &[usize], context: Context) {
         let Some((args, options)) = self.tree.options_apart(&children[1..]) else {
-            return self.nobody_knows(node, SIGNATURES);
+            // The model looks at the prefixes of the names in it all the same (MOD-23), though it cannot read the
+            // form (FIND-03).
+            let mut inside = self.tree.nodes()[node..self.out.ends[node]].iter();
+            return match inside.any(|of| of.unseen().is_some()) {
+                true => self.is_lacking(node, part::FAULT),
+                false => self.nobody_knows(node, SIGNATURES),
+            };
         };
         let mut lang = None;
         for (word, value) in options {

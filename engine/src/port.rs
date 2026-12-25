@@ -792,12 +792,17 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
-        // The place of a texel holds in its delegate alone, and no port carries it.
-        let is_a_place = matches!(start.data, Data::TexelPlace(_));
+        let lanes: Vec<usize> = (0..start.active.len())
+            .filter(|&lane| start.active[lane])
+            .collect();
+        // The place of a texel holds in its delegate alone, and no port carries it, nor a function (FN-27).
+        let is_none = |data: &Data, _: &[usize], _: Option<&_>| {
+            matches!(data, Data::TexelPlace(_) | Data::Function(_))
+        };
+        let holds_none = start.data.any_within(&lanes, None, &scoped.types, &is_none);
         let takes = |element: &Declared| {
-            let mut lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
-            !is_a_place
-                && lanes.all(|lane| {
+            !holds_none
+                && lanes.iter().all(|&lane| {
                     let value = start.value(lane);
                     element.is_type_of(&value, &scoped.types)
                         && match of.owner {

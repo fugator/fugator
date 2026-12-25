@@ -233,11 +233,10 @@ impl Checker<'_, '_> {
             let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
             let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
             if are_apart && !is_unsure {
-                // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
-                let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
-                let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
-                let is_unseen = pairs.iter().any(|&(_, k)| self.holds_an_unseen_call(k));
-                if pools + on_the_gpu > 0 && (is_unseen || within.any(is_a_module)) {
+                let is_unseen = |&(_, k): &(usize, usize)| {
+                    self.holds_an_unseen_call(k) || self.holds_a_module(k)
+                };
+                if pools + on_the_gpu > 0 && pairs.iter().any(is_unseen) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("E-SAMMLUNG-05", line);
@@ -258,7 +257,7 @@ impl Checker<'_, '_> {
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
-                if self.holds_an_unseen_call(first) {
+                if self.holds_an_unseen_call(first) || self.holds_a_module(first) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("W-ZUSTAND-02", line);
@@ -272,6 +271,13 @@ impl Checker<'_, '_> {
             matches!(self.scoped.roles[k], Role::Hole { .. } | Role::Apart(_))
                 && self.tree.nodes()[k].chain().is_some()
         })
+    }
+
+    /// Whether a `use` or a `module` stands in this collection: the model takes it for something else than a hole
+    /// (FIND-12).
+    fn holds_a_module(&self, collection: usize) -> bool {
+        let mut within = collection..self.scoped.ends[collection];
+        within.any(|k| self.scoped.is_a_nested_module(self.tree, k))
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
@@ -505,16 +511,20 @@ impl Checker<'_, '_> {
                 continue;
             };
             let mut inside = each..scoped.ends[each];
-            let holds_a_module = inside.clone().any(is_of_a_module);
+            // What a chain writes into the call stands in it (DEFOP-31), but not for the model.
+            let value = tree.value_of_a_stage(each);
+            let mut value = value.map_or(each..each, |value| value..scoped.ends[value]);
+            let is_a_hole = |k: usize| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k);
             // What a part that is like a hole holds, the checker does not know (FIND-03).
             if scoped.state_of_elements[each]
-                || inside.any(|k| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k))
+                || inside.clone().any(|k| is_a_hole(k) && !value.contains(&k))
             {
                 continue;
             }
+            let holds_what_the_model_misses = inside.any(is_of_a_module) || value.any(is_a_hole);
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
-                Ok(false) if holds_a_module => is_misread = true,
+                Ok(false) if holds_what_the_model_misses => is_misread = true,
                 Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),

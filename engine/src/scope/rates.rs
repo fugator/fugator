@@ -363,6 +363,11 @@ impl<'x, 'a> Program<'x, 'a> {
                 rates.give(node, up);
             }
             let items = tree.children(node);
+            // In a chain that is not written as DEFOP-31 shows it, too, a stage reads what stands before it.
+            if tree.head(node) == Some("|>") {
+                let stages = items[1..].windows(2);
+                stages.for_each(|of| rates.give(of[0], of[1]));
+            }
             let word = |k: usize| items.get(k).and_then(|&item| tree.leaf(item));
             let is_misread = self.misread.binary_search(&node).is_ok();
             let mut read = |from: Cell, bound_by: Option<usize>, is_a_site: bool| {
@@ -573,7 +578,8 @@ pub(crate) struct EveryTick {
 /// What is not small and runs in every tick by the rates, outside of the body of an `every-when` (INCR-30); none
 /// where the model finds something else because it takes the bracket of a branch, a parameter or a method for a call
 /// (`part::FAULT`): one of `count` for a loop, one of `random` for a value that is another in every tick, one of
-/// `draw` with something random in it for a picture that is another one (DRAW-71).
+/// `fn` for a function that nobody calls, one of `draw` with something random in it for a picture that is another
+/// one (DRAW-71).
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let mut found = every_tick_beside(small, &[]);
     let (tree, out) = (small.tree, small.out);
@@ -595,7 +601,9 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
         return None;
     }
     let mut misread = misread(tree, out, |head| {
-        goes_over_something(head) || RATED.contains(&head) || matches!(head, "port" | "stored")
+        goes_over_something(head)
+            || RATED.contains(&head)
+            || matches!(head, "port" | "stored" | "fn")
     });
     misread.retain(is_looked_at);
     if !misread.is_empty() {
@@ -676,6 +684,7 @@ fn every_tick_beside(small: &Small<'_, '_>, misread: &[usize]) -> EveryTick {
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
         Around::Function(of) => match runs.get(&of) {
+            None if misread.binary_search(&of).is_ok() => VALUE,
             // One that only calls itself.
             None | Some(0) => OUT,
             Some(&runs) => runs,

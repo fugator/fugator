@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use super::effect::top_of;
 use super::purity::Site;
 use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
@@ -282,7 +283,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         // and goes the way to an `(entered?)` there in the chain as it is written.
         let mut at_fault = None;
         let holding = out.holding_sequences(tree);
-        let waits = out.surely_waiting(tree);
+        let waits = out.surely_waiting(tree, true);
+        // One that a hole may bring counts for the model, too, but not one that a `use` or a `module` may (FIND-12).
+        let modules = (0..out.roles.len()).filter(|&node| out.is_a_nested_module(tree, node));
+        let modules: Vec<usize> = modules.collect();
+        let without = (!modules.is_empty()).then(|| out.surely_waiting(tree, false));
         for sequence in &out.sequences.all {
             let mut names = HashSet::new();
             // Where each expression stands that a step-wise `let` binds, and where such a `let` binds a name last: the
@@ -303,6 +308,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                         // STEP-25.
                         if !steps.iter().any(|step| waits[step]) {
                             found.push(("E-ABLAUF-02", node));
+                        } else if let Some(without) = &without
+                            && !steps.iter().any(|step| without[step])
+                            && modules.iter().any(|&of| {
+                                let inside = node..out.ends[node];
+                                inside.contains(&of) || self.is_in_an_operator(of)
+                            })
+                        {
+                            at_fault.get_or_insert(node);
                         }
                     }
                     (Role::Body { bound: of, .. }, What::Through) if !of.is_empty() => {
@@ -351,6 +364,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (code, node) in found {
             self.found(code, self.line(node));
         }
+    }
+
+    /// Whether the node stands in a `defop`.
+    fn is_in_an_operator(&self, node: usize) -> bool {
+        matches!(self.out.roles[top_of(self.tree, node)], Role::Defop(_))
     }
 
     /// Whether state stands in an expression that a sequence computes only once: a cell of its own, or that of a
@@ -687,12 +705,14 @@ impl Scoped {
         holding
     }
 
-    /// For each step whether a waiting step stands on every way through it (STEP-25).
-    fn surely_waiting(&self, tree: &Tree<'_>) -> HashMap<usize, bool> {
+    /// For each step whether a waiting step stands on every way through it (STEP-25); one that is like a hole gives
+    /// `hole`.
+    fn surely_waiting(&self, tree: &Tree<'_>, hole: bool) -> HashMap<usize, bool> {
         // Where the checker cannot say it, nothing is missing; and a sequence that is met again on the way brings
         // nothing that is missing either.
         self.on_every_way(tree, true, |node, what, of_sequence| match what {
-            What::Waits | What::Unknown => Some(true),
+            What::Waits => Some(true),
+            What::Unknown => Some(hole),
             What::Lasts(sequence) => Some(of_sequence(sequence)),
             What::Acts => Some(false),
             _ if self.is_asked_like_a_step(tree, node, what) => Some(true),

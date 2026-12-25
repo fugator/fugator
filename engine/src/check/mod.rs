@@ -1657,7 +1657,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet(&mut self, binding: usize) -> bool {
         let own = self.own[binding].expect("it has a type of its own");
         let mut uses = self.wanted[binding].clone().unwrap_or_default();
-        uses.sort_by_key(|&(_, node)| node);
+        uses.sort_by_key(|&(_, node)| self.tree.nodes()[node].range().start);
         let is_one_of_many = uses.len() > 1;
         let start = self.types.mark();
         let (mut held, mut dropped) = (Vec::new(), Vec::new());

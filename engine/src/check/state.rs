@@ -140,6 +140,12 @@ impl Checker<'_, '_> {
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
+        if !self.types.is_any(own)
+            && self.types.has_hole(own)
+            && self.names_a_defop_in_a_type(start)
+        {
+            self.unstated.get_or_insert(FAULT);
+        }
         if !self.is_whole(own) {
             self.cells.push(Cell {
                 prev: id,
@@ -169,16 +175,14 @@ impl Checker<'_, '_> {
     /// What a `prev` writes has the type of its cell (PREV-07); of events PREV-13 says what holds, and
     /// their type nothing more.
     pub(super) fn fits_cell(&mut self, cell: Type, written: Type, target: usize) {
-        if self.types.name(written) != Some(Name::Events)
-            && !self.expect(cell, written, target, "E-TYP-05")
-            && (self.tree.parent(target)).is_some_and(|prev| self.names_a_defop_in_a_type(prev))
-        {
-            self.unstated.get_or_insert(FAULT);
+        if self.types.name(written) != Some(Name::Events) {
+            self.expect(cell, written, target, "E-TYP-05");
         }
     }
 
     /// Whether this expression names a `defop` that stands in the definition of a type. What such a name gives is like a
-    /// hole (FIND-12), but with one in a start value the model finds nothing wrong with what does not fit it (PREV-07).
+    /// hole (FIND-12), but with one in the parts of a start value the model does not say what the cell is, and finds
+    /// nothing wrong with what does not fit it (PREV-07) nor with where the `prev` stands.
     fn names_a_defop_in_a_type(&self, expression: usize) -> bool {
         let tree = self.tree;
         let is_a_type = |&top: &usize| {

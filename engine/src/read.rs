@@ -633,13 +633,19 @@ impl<'a> Tree<'a> {
         if pipes.is_empty() {
             return self;
         }
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be, also by the pattern of a case.
+        let is_a_case = |id: usize| {
+            self.nodes[id].number >= 2
+                && (self.nodes[id].parent).is_some_and(|p| self.head(p) == Some("match"))
+        };
         self.bindable = (0..self.nodes.len()).any(|id| {
             let text = self.leaf(id);
             let rewrite = text.is_some_and(|t| forms.contains(&t) && !core.contains(&t));
             rewrite
                 && self.nodes[id].parent.is_none_or(|p| {
-                    self.nodes[id].number != 0 || self.entries(p, Bracket::Round).is_none()
+                    self.nodes[id].number != 0
+                        || self.entries(p, Bracket::Round).is_none()
+                        || is_a_case(p)
                 })
         });
         if self.bindable {

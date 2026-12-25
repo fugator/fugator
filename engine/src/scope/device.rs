@@ -231,6 +231,10 @@ impl<'a> Walk<'_, 'a> {
     /// `(Venue name (Output n :display …) …)` where the walk meets it: of a second one no text says what its
     /// outputs are.
     pub(super) fn venue_form(&mut self, node: usize, children: &[usize]) {
+        // The model does not write out a `|>` that stands for an output (DEFOP-31).
+        if children.iter().any(|&child| self.tree.is_a_chain(child)) {
+            self.unstated(part::FAULT);
+        }
         let name = children.get(1).filter(|&&name| self.name(name).is_some());
         let outputs = children.get(2..).unwrap_or_default();
         let is_written = |output: &usize| {
@@ -275,6 +279,9 @@ impl<'a> Walk<'_, 'a> {
         let unfit: Vec<_> = unfit.map(|init| init..self.out.ends[init]).collect();
         let starts: Vec<usize> = starts.filter_map(|entry| entry.init).collect();
         let has_faults = self.is_unread(of);
+        let entries = of.entries.clone().unwrap_or_default();
+        self.chains_in_entries(entries.iter());
+        let of = &self.out.outside.sources.devices[device];
         let named = of.kind.ports.entries();
         let vector = named.and_then(|(word, _)| of.option(word));
         let is_missing = named.is_some() && vector.is_none();
@@ -313,6 +320,18 @@ impl<'a> Walk<'_, 'a> {
         self.steps.push(Step::Leave(node));
         for &start in starts.iter().rev() {
             self.steps.push(Step::Enter(start, context));
+        }
+    }
+
+    /// The model does not write out a `|>` that stands for a port or an output, or for a type of one (DEFOP-31).
+    pub(super) fn chains_in_entries<'e>(&mut self, mut entries: impl Iterator<Item = &'e Entry>) {
+        let has_one = entries.any(|entry| {
+            let init = entry.init.map_or(0..0, |init| init..self.out.ends[init]);
+            let mut inside = entry.node..self.out.ends[entry.node];
+            inside.any(|k| self.tree.is_a_chain(k) && !init.contains(&k))
+        });
+        if has_one {
+            self.unstated(part::FAULT);
         }
     }
 
