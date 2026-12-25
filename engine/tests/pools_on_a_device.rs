@@ -36,21 +36,6 @@ fn without(text: &str, ticks: usize) -> String {
     shown(&outcome)
 }
 
-/// The same without a device for a program with a swap, which can also stop at what a cell holds on the GPU (SWAP-58,
-/// #703).
-fn swapped_without(text: &str, ticks: usize) -> String {
-    let outcome = run(&Program::new(text), &Recording::of_block(text, ticks));
-    assert!(
-        matches!(outcome, Outcome::Values { .. }) || is_a_stop_at_the_gpu(&outcome),
-        "{text}: {outcome:?}"
-    );
-    shown(&outcome)
-}
-
-fn is_a_stop_at_the_gpu(outcome: &Outcome) -> bool {
-    matches!(outcome, Outcome::Stop { reason, .. } if *reason == "gpu-state")
-}
-
 fn all_programs() -> impl Iterator<Item = String> {
     let side = ":domain :gpu";
     pools::programs(side)
@@ -109,18 +94,18 @@ fn a_swap_finds_the_state_of_a_kernel() {
 }
 
 /// IF-02, ENTER-01, SWAP-08 to SWAP-10: what an element computed on the way is known after a kernel too,
-/// and nothing else, so that a changed body goes on, or the engine stops, as without a device.
+/// and nothing else, so that a changed body goes on as without a device.
 #[test]
 fn a_swap_finds_what_the_elements_computed() {
     for text in pools::swapped(":domain :gpu") {
         let (outcome, kernels) = on_a_device(&text, 6);
-        assert_eq!(outcome, swapped_without(&text, 6), "{text}");
+        assert_eq!(outcome, without(&text, 6), "{text}");
         assert!(!kernels.is_empty(), "{text}");
     }
 }
 
 /// The same for what was computed on the way to a start value that an element read (PORT-05), so that
-/// the changed body goes on, or the engine stops, as without a device; and nothing of it where a branch
+/// the changed body goes on as without a device; and nothing of it where a branch
 /// that no element takes reads the port.
 #[test]
 fn a_swap_finds_what_a_start_value_computed() {
@@ -149,7 +134,7 @@ fn a_swap_finds_what_a_start_value_computed() {
             let before = version(&body.replace("START", start));
             let text = format!("{before}\n;; === swap 4\n{}", version("(+ x 7)"));
             let (with, kernels) = on_a_device(&text, 6);
-            assert_eq!(with, swapped_without(&text, 6), "{text}");
+            assert_eq!(with, without(&text, 6), "{text}");
             assert!(!kernels.is_empty(), "{text}");
         }
     }
@@ -336,8 +321,7 @@ fn what_has_no_kernel_stops() {
 }
 
 /// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body:
-/// to which branches its elements came, and which of them the CPU goes on with. As long as the engine stops at a swap
-/// of what a cell holds on the GPU (#703), it says that instead.
+/// to which branches its elements came, and which of them the CPU goes on with.
 #[test]
 fn what_a_kernel_has_not_told_stops_a_swap() {
     let version = |side: &str, element: &str| {
@@ -354,10 +338,9 @@ fn what_a_kernel_has_not_told_stops_a_swap() {
         ],
     ] {
         let text = format!("{before}\n;; === swap 2\n{after}");
-        swapped_without(&text, 4);
+        without(&text, 4);
         let (outcome, _) = on_a_device(&text, 4);
-        let why = ["GPU body without a kernel", "gpu-state"];
-        assert!(why.iter().any(|why| outcome.contains(why)), "{outcome}");
+        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
     }
 }
 
@@ -379,7 +362,7 @@ fn the_hash_of_a_keyword_goes_on_after_another_went() {
             let text = version(name, hash);
             assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
             let text = format!("{text}\n;; === swap 2\n{}", version(":deep", hash));
-            assert_eq!(on_a_device(&text, 6).0, swapped_without(&text, 6), "{text}");
+            assert_eq!(on_a_device(&text, 6).0, without(&text, 6), "{text}");
         }
     }
 }

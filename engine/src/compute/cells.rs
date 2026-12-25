@@ -7,7 +7,7 @@
 //! in a part of the program is a range of numbers, and the state of each kind is kept in that
 //! order.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
@@ -242,8 +242,6 @@ pub(crate) struct Cells {
     ways: BTreeMap<Way, usize>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
-    /// The instances of each `for-each` over a pool on the GPU: the state of its elements lies there (SWAP-58).
-    pub(super) on_the_gpu: BTreeSet<usize>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
@@ -305,15 +303,26 @@ impl Cells {
         self.ticks > 0
     }
 
-    /// Whether a `readback` has read something.
-    pub(super) fn holds_a_readback(&self) -> bool {
-        !self.readbacks.is_empty()
-    }
-
     /// The calls and the `for-each` that have an instance in this one, each with its number.
     pub(super) fn calls(&self, instance: usize) -> impl Iterator<Item = (usize, usize)> {
         let calls = self.ways.range((instance, 0)..=(instance, usize::MAX));
         calls.map(|(&(_, call), &callee)| (call, callee))
+    }
+
+    /// Of each instance the one around it, and the call or the `for-each` there that leads to it.
+    pub(super) fn around(&self) -> HashMap<usize, Way> {
+        self.ways
+            .iter()
+            .map(|(&way, &callee)| (callee, way))
+            .collect()
+    }
+
+    /// Whether a form or a name holds something at this place.
+    pub(super) fn holds_at(&self, place: Key) -> bool {
+        self.values.contains_key(&place)
+            || self.counts.contains_key(&place)
+            || self.retained.contains_key(&place)
+            || self.fades.contains_key(&place)
     }
 
     /// The node of this instance in which the place lies: that of the place, or the call that leads there.

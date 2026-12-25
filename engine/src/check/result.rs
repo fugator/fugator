@@ -660,8 +660,8 @@ impl Checker<'_, '_> {
 
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
-        let (held, held_on_the_gpu) = match self.scoped.versions {
-            true => self.held_types(),
+        let (held, lies_there) = match self.scoped.versions {
+            true => (self.held_types(), self.what_lies_there()),
             false => Default::default(),
         };
         let variables = match self.scoped.versions {
@@ -695,7 +695,7 @@ impl Checker<'_, '_> {
             },
             elements: outputs.iter().map(element).collect(),
             held,
-            held_on_the_gpu,
+            lies_there,
             variables,
             zone_reads: std::mem::take(&mut self.zone_reads),
             never_ending: std::mem::take(&mut self.sequences.never_ending),

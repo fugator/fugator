@@ -3,7 +3,7 @@
 //! there when its time has come, so no deadline is missed (GPU-50). `:scale` stands at a texture alone
 //! (RASTER-80), of which the checker does not know yet what it gives (GPU-51).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::cells::Key;
 use super::{Task, Walk};
@@ -59,6 +59,55 @@ impl Written {
 impl Held {
     pub(super) fn columns(&mut self) -> impl Iterator<Item = &mut Column> {
         self.start.iter_mut().chain(self.older.iter_mut().flatten())
+    }
+
+    /// How many values it holds.
+    pub(super) fn count(&self) -> usize {
+        let columns = self.start.iter().chain(self.older.iter().flatten());
+        let held = columns.map(|of| of.active.iter().filter(|&&on| on).count());
+        held.sum()
+    }
+
+    /// From now on it looks so many ticks back instead of `before` (GPU-57); whether something falls away with that.
+    pub(super) fn looks_back(&mut self, before: usize, now: usize) -> bool {
+        if before == now {
+            return false;
+        }
+        let (had, has) = (before - 1, now - 1);
+        let (older, next) = (
+            std::mem::take(&mut self.older),
+            std::mem::take(&mut self.next),
+        );
+        let mut falls = false;
+        self.older.resize_with(has, || None);
+        for (place, column) in older.into_iter().enumerate() {
+            let Some(column) = column else {
+                continue;
+            };
+            // How many ticks ago it was read, in each lane: the one that comes back next is the oldest.
+            let ago = |lane: usize| {
+                let next = next.get(lane).copied().unwrap_or(0);
+                before - (place + had - next) % had
+            };
+            let mut at: Vec<usize> = (0..column.active.len()).map(ago).collect();
+            for (lane, at) in at.iter_mut().enumerate() {
+                *at = match column.active[lane] {
+                    true if *at <= now => now - *at,
+                    is_there => {
+                        falls |= is_there;
+                        has
+                    }
+                };
+            }
+            for place in at.iter().copied().collect::<HashSet<_>>() {
+                if place < has {
+                    let mut column = column.clone();
+                    column.active = at.iter().map(|&at| at == place).collect();
+                    Column::keep(&mut self.older[place], column);
+                }
+            }
+        }
+        falls
     }
 
     /// Takes over what a tick wrote.
