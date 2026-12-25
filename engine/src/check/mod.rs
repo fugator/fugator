@@ -596,8 +596,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             let of = self.declared(of);
             self.key(of, *node);
         }
-        if self.alone.is_none() {
-            self.types_of_controls();
+        match self.alone {
+            None => self.types_of_controls(),
+            // Beside the definitions alone no other Control says anything of its type.
+            Some(_) => {
+                self.controls = vec![None; self.scoped.outside.sources.controls.len()];
+            }
         }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();

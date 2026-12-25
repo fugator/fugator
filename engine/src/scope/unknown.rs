@@ -96,7 +96,10 @@ impl Walk<'_, '_> {
                 if self.is_a_hole(node) {
                     self.open_at(node, part::HOLES);
                 }
-                let head = tree.children(node).first().and_then(|&head| self.leaf(head));
+                let head = tree
+                    .children(node)
+                    .first()
+                    .and_then(|&head| self.leaf(head));
                 if !head.is_some_and(|head| CORE_FORMS.contains(&head)) {
                     todo.extend(tree.children(node));
                 }
