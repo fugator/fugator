@@ -581,15 +581,19 @@ def bodies_computed(facts):
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 
 
-def bodies_per_element(nodes, facts, texels=False):
+def bodies_lifted(facts):
+    """The bodies that compute texel by texel because a call is lifted, or because the library mixes so."""
+    return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, True)]
+
+
+def bodies_per_element(nodes, facts, also=()):
     """The bodies that compute per element, and those they reach, each as in with_called: of the function that comes to each of
-    these nodes, whoever gives it, or the node itself where it is a body; and with texels those that a call lifts."""
-    found = []
+    these nodes, whoever gives it, or the node itself where it is a body; and these also."""
+    found = list(also)
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
         begun = [(*body_begun(function, facts), function[2]) for worth in there for function in functions_from(node.path, worth, facts)]
         found += begun or [(node.path, worth, None) for worth in there]
-    found += [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, True)] if texels else []
     return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts)]
 
 

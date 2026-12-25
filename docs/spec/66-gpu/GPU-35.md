@@ -267,7 +267,7 @@ def filtering(facts):
 @rule('GPU-35')
 def native_per_element(facts):
     natives = [node for places in NATIVE for node in places(facts)]
-    bodies = bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, True) if natives else []
+    bodies = bodies_per_element([node for hook in GPU_BODIES for node in hook(facts)] + filtering(facts), facts, bodies_lifted(facts)) if natives else []
     for line in sorted({line for node in natives for line in reported(node, bodies)}):
         yield Finding('E-GPU-07', line, 'ein nativer Operator je Element auf der GPU; nimm einen über die ganze Sammlung')
 ```
