@@ -594,3 +594,16 @@ Dazu drei Folgen der Sätze, die oben nicht ausgeschrieben sind:
 - [[PREV-06]] rechnet den Startwert nur, „wenn ein Leser keinen vorigen Wert findet“. Fehlt der Zelle nur ein Teil, findet der Leser für diesen Teil keinen, und der Startwert wird gerechnet (W2, N4).
 - Was nach N15 als nie angenommen zählt, kommt auch dann nicht wieder, wenn ein späterer Swap den Schutz von neuem abschaltet ([[SWAP-68]]).
 - Auch ein Paar, eine `pose` und eine `camera` haben Felder; ein unendliches Literal darin ist als Startwert `E-ZUSTAND-03` (N39, [[FINITE-19]]).
+
+## Nachtrag vom 25.12.2026, 18:40 UTC: Was dazukam, als das neue `main` hereinkam
+
+Seit der Entscheidung sind andere Pakete auf `main` angekommen, vor allem die Zustände ([[ADR-0145]]), der Text im Bild ([[ADR-0161]]) und die Bilder in einer Zelle nach einem Swap ([[SWAP-64]]). An den Sätzen von [[ADR-0162]] ändert das nichts. Dazu kommen zwei Auslegungen und eine Frage:
+
+- **Ein `states` hält seinen Zustand über den Tick, und nach N51 muss er endlich sein.** Der alte Wert eines Teils ist der aus demselben Fall des Enums (N35). Gibt es keinen, gilt vom nächsten Tick an der neutrale Wert, wie in einem Ablauf (N53): `(states (Zu) ((Zu) (to (Auf (/ 1.0 0.0)) :after 0.0)) …)` ist im Tick des Wechsels `(Auf inf)`, danach `(Auf 0.0)`. Das ist [[FINITE-28]], eine Auslegung.
+- **Auch ein Event, das in einem `states` wartet, überdauert den Tick.** Ist eine Zahl darin nicht endlich, geht es verloren, wie bei `gather` (N38). Das ist [[FINITE-27]], eine Auslegung.
+- **Was ein Text ist, dessen `:size` oder `:line` Unendlich ist, sagt kein Satz.** Das ist die Frage [[NR-227]]; bis zur Antwort hält das Modell dort an. Die Nummer war oben für das zu große Raster vorgesehen und dann frei geblieben. Bei `:size` NaN gibt es keine Frage: NaN ist nicht größer als 0, und der Text zeichnet nichts ([[LETTER-28]]).
+
+Zwei Folgen der Sätze, die oben nicht ausgeschrieben sind:
+
+- Ein `readback` hält seinen Wert zusammen mit dem Faktor hinter `:scale`. Wo das Modell ihn neben der Zelle aufhebt, steht er als Text, denn ein Faktor, der nicht endlich ist, ist kein Wert, der bleibt ([[GPU-86]]).
+- Ändert ein Swap die Größe eines Bildes in einer Zelle, gilt dasselbe wie ohne Swap (Lesart 5): Ein Texel, in den einer eingeht, der nie endlich war, kommt aus dem Startwert ([[SWAP-64]]).

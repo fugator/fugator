@@ -47,6 +47,22 @@ Zahlen in einer Liste in einem Record in einer Liste zählen jede für sich:
   (for-each [l ls] l.xs))
 ```
 
+Ebenso die beiden Hälften eines Paars, und was an den Plätzen eines Pools steht:
+
+```fuga clean value="1.0/1.0","1.0/2.0","3.0/3.0"
+(let [t (+ (prev t 0) 1)
+      p (pair (if (= t 2) (/ 0.0 0.0) (float t)) (float t))
+      d (prev p (pair 0.0 0.0))]
+  (str p.first "/" p.second))
+```
+
+```fuga clean value=gpu<1.0|2.0>,gpu<2.0|2.0>,gpu<3.0|3.0>,gpu<4.0|4.0>
+(let [t (+ (prev t 0) 1)
+      ps (for-each [p (prev ps (pool Float :capacity 2 :init (fn [i] (float i))))]
+           (if (and (= t 2) (= p 2.0)) (/ 0.0 0.0) (+ p 1.0)))]
+  ps)
+```
+
 ## Modell
 
 ```python

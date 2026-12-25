@@ -46,7 +46,7 @@ Dieses Kapitel sagt, wie ein Programm nach solchen Zahlen fragt, was eine Zelle 
 
 ## Was eine Zelle annimmt
 
-Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `prev` zurückblickt, das `prev` selbst, wo es keinen Namen liest, ein `every-when`, ein `readback`, ein Name in einem Ablauf und was ein Operator mit Zustand sich merkt.
+Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `prev` zurückblickt, das `prev` selbst, wo es keinen Namen liest, ein `every-when`, ein `readback`, ein Name in einem Ablauf, der Zustand eines `states` und was ein Operator mit Zustand sich merkt.
 
 ![[FINITE-05]]
 
@@ -75,6 +75,10 @@ Eine Zelle ist, was etwas in den nächsten Tick trägt: ein Name, auf den ein `p
 ![[FINITE-18]]
 
 ![[FINITE-19]]
+
+![[FINITE-28]]
+
+![[FINITE-27]]
 
 ## Was man im selben Tick sieht
 
@@ -121,7 +125,7 @@ GUARD['sent'] = sent_on
 
 ## Was einen Tick überdauert
 
-Nach jedem Tick ist endlich, was in den Zellen steht ([[ZS-32]]). `held_over` gibt dafür jede Zahl, jeden Vektor und jede Farbe, die in ihnen stehen, ohne das, was noch nie da war, und ohne den Wert, mit dem `changed?` und `debounce` nur vergleichen ([[STATE-43]]). Einen Vektor nimmt eine Zelle ganz oder gar nicht ([[FINITE-06]]), eine Liste Element für Element, das `True` steht für `(entered?)`, und ein `xfade` mit `:time` hält je Fall den Wert und sein Gewicht ([[FADE-29]]):
+Nach jedem Tick ist endlich, was in den Zellen steht ([[ZS-32]]). `held_over` gibt dafür jede Zahl, jeden Vektor und jede Farbe, die in ihnen stehen, ohne das, was noch nie da war, und ohne den Wert, mit dem `changed?` und `debounce` nur vergleichen ([[STATE-43]]). Einen Vektor nimmt eine Zelle ganz oder gar nicht ([[FINITE-06]]), eine Liste Element für Element, das `True` steht für `(entered?)`, ein `xfade` mit `:time` hält je Fall den Wert und sein Gewicht ([[FADE-29]]), und ein `states` hält den Zustand, die Events, die warten, und die Zustände davor ([[FINITE-27]], [[FINITE-28]]):
 
 ```pycon
 >>> trees = read('(let [x (vec2 (/ 1.0 0.0) 2.0) xs [3.0 (/ 0.0 0.0)] a (prev x x) b (prev xs xs)] 1)')
@@ -145,6 +149,12 @@ Nach jedem Tick ist endlich, was in den Zellen steht ([[ZS-32]]). `held_over` gi
 {((0,), 'dt'): 0, ((), ('(entered?)', (0,))): (), ((0, 2), '(state)'): (nan, Duration(units=0), Unheld(neutral=0.0)), ((0,), None): Unheld(neutral=0.0)}
 >>> list(held_over(trees, tick(trees, {})[1]))
 [0, Duration(units=0)]
+>>> trees = read('(defenum L (A Float)) (states (A 1.0) ((A _) (to (A 2.0) :when false)))')
+>>> held = tick(trees, {})[1][(1,), '(states)']
+>>> held
+Holds(state=Case(name='A', payload=(1.0,)), time=0, waiting=(), past=((Case(name='A', payload=(1.0,)), 0),))
+>>> list(held_over(trees, {((1,), '(states)'): replace(held, state=Case('A', (math.nan,)), waiting=(math.inf,))}))
+[nan, inf, 1.0, 0]
 ```
 
 ```python
@@ -157,6 +167,8 @@ def is_cell(cell, trees):
 
 def one_by_one(held):
     """What a cell holds, one value after the other: an operator keeps several, side by side or by their cases (FADE-29)."""
+    if type(held) in KEEPERS:
+        held = KEEPERS[type(held)][0](held)
     if type(held) in (tuple, dict):
         for part in held.values() if type(held) is dict else held:
             yield from one_by_one(part)
@@ -192,6 +204,8 @@ Nach einem Swap rechnet eine Island mit Schutz nur mit Zellen weiter, die auch e
 ```python
 def never_taken(held):
     """What a cell holds, where a part that is not finite was never taken."""
+    if type(held) in KEEPERS:
+        return KEEPERS[type(held)][1](held, lambda value: from_cell(never_taken(value)), is_finite)
     if type(held) is dict:
         return {case: never_taken(part) for case, part in held.items()}
     return tuple(never_taken(part) for part in held) if type(held) is tuple else cell_takes(held, None)

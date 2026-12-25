@@ -887,6 +887,7 @@ class Unheld:
 
 
 GUARD = {}                # what a cell takes where a number is not finite, and what it gives then: name -> function (98-finite)
+KEEPERS = {}              # class of what a form keeps besides values -> (the values in it, itself with what a guarded cell takes of them) (98-finite)
 
 
 def into_cell(new, old, run):
