@@ -26,7 +26,7 @@ use crate::{fonts, report};
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// How long it waits before it looks for a GPU again after one went.
+/// How long it waits before it looks for a GPU again after one went, or for the screen after that took no frame.
 const PAUSE: Duration = Duration::from_millis(500);
 
 /// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
@@ -354,6 +354,12 @@ impl Shell {
         let Some(drawing) = &mut self.drawing else {
             return;
         };
+        // First it waits for the screen. Where that takes no frame yet, what one did with the mouse waits for the next
+        // one, and a GPU that is slow gets no more to do than it can show.
+        let Some(frame) = drawing.frame() else {
+            self.next = Instant::now().checked_add(PAUSE);
+            return;
+        };
         if let Some(Stage { desk, performer }) = &mut self.stage
             && let Some(latest) = performer.latest()
         {
@@ -373,7 +379,7 @@ impl Shell {
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
-        if let Some(Stage { desk, performer }) = &mut self.stage {
+        if let Some(Stage { performer, .. }) = &mut self.stage {
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
@@ -381,10 +387,6 @@ impl Shell {
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
                 }
-            }
-            if self.is_alone != desk.is_alone() {
-                self.is_alone = desk.is_alone();
-                window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
             }
         }
         drawing
@@ -395,18 +397,23 @@ impl Shell {
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
         drawing.painter.take(&mut output.textures_delta);
-        if let Some(frame) = drawing.frame() {
-            let view = frame.texture.create_view(&Default::default());
-            let target = Target {
-                view: &view,
-                size: [frame.texture.width(), frame.texture.height()],
-                pixels_per_point,
-            };
-            drawing.painter.paint(target, &primitives);
-            window.pre_present_notify();
-            drawing.painter.present(frame);
-        }
+        let view = frame.texture.create_view(&Default::default());
+        let target = Target {
+            view: &view,
+            size: [frame.texture.width(), frame.texture.height()],
+            pixels_per_point,
+        };
+        drawing.painter.paint(target, &primitives);
+        window.pre_present_notify();
+        drawing.painter.present(frame);
         drawing.painter.let_go(&mut output.textures_delta);
+        // The frame has the size that the window had until now.
+        if let Some(Stage { desk, .. }) = &self.stage
+            && self.is_alone != desk.is_alone()
+        {
+            self.is_alone = desk.is_alone();
+            window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
+        }
         if leaves {
             self.stage = None;
             self.is_named();
