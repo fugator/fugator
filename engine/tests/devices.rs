@@ -871,6 +871,41 @@ fn a_device_in_a_module_goes_on_in_another_version() {
     }
 }
 
+/// DEVICE-53, PORT-05: events that every island has read hold up no other version, wherever it has the module of
+/// their type, or whatever that is called there.
+#[test]
+fn events_that_all_have_read_do_not_hold_up_a_version() {
+    let devices = "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort))])";
+    let of = |[first, second]: [&str; 2], [one, other]: [&str; 2]| {
+        format!(
+            "(module haupt)\n(use {first} {second})\n(let [n (+ (prev n 0) (count (port s ort)))] n)\n\
+             ;; ---\n(module {first})\n{one}\n;; ---\n(module {second})\n{other}"
+        )
+    };
+    let first = of(["technik", "bild"], [devices, "(use technik)"]);
+    let come = vec![(1, message("/ort", &[Argument::Whole(3)]))];
+    let without = played(&first, 7, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for text in [
+        of(["bild", "technik"], ["(use technik)", devices]),
+        of(["geraete", "bild"], [devices, "(use geraete)"]),
+    ] {
+        let new = New {
+            text: text.clone(),
+            confirm: false,
+        };
+        let mut host = Rehearsed {
+            incoming: come.clone(),
+            ends: 14,
+            versions: vec![(3, new)],
+            ..Rehearsed::default()
+        };
+        let played = play(&program(&first), None, &mut host);
+        assert!(matches!(played, Outcome::Values { .. }), "{text}");
+        assert!(same(&host.ticks, &without.ticks), "{text}");
+    }
+}
+
 /// DEVICE-63, DEVICE-87, DEVICE-88: a lamp stands at the last number that was given to it, before that at 0.
 #[test]
 fn a_lamp_stands_at_what_was_given_to_it() {

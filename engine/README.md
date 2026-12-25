@@ -797,7 +797,7 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
   another name of the library that the module that reads the line gives a meaning of its own, or a type that this
   module does not see, or lies more than 64 values deep. In a program of several modules that module is `outside`,
-  which sees them all and defines nothing itself.
+  which defines nothing itself and sees all that the others do not keep `:private`.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
