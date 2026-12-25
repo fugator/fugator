@@ -2,6 +2,7 @@
 //! `with` (REC-01 to REC-17, ENUM-01 to ENUM-05, TYPE-09 to TYPE-11).
 
 use std::borrow::Cow;
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -37,6 +38,9 @@ pub(crate) struct Defined {
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
+    /// The cases of an enum whose name means that of an enum before it: what they hold counts where the text of the
+    /// definition does, but no value has it.
+    pub(crate) meant_elsewhere: HashSet<usize>,
     /// Each type that stands behind a name that two fields of a record have, with the number of the field.
     pub(crate) twice: Vec<(usize, Declared)>,
 }
@@ -144,7 +148,9 @@ impl Defined {
             Parts::Record(fields) => (&fields[..], &[][..]),
             Parts::Enum(cases) => (&[][..], &cases[..]),
         };
-        fields.iter().chain(cases.iter().flatten())
+        let cases = cases.iter().enumerate();
+        let own = cases.filter(|(case, _)| !self.meant_elsewhere.contains(case));
+        fields.iter().chain(own.flat_map(|(_, payload)| payload))
     }
 
     /// The number of the field of this name; none for an enum, which has cases and no fields.
@@ -404,10 +410,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_in_types(&written);
         for of in written {
             let number = self.out.types.len();
-            let mut twice = Vec::new();
+            let (mut twice, mut meant_elsewhere) = (Vec::new(), HashSet::new());
             let (names, parts) = match of.is_record {
                 true => self.fields(&of.written, &mut twice),
-                false => self.cases(number, &of.written),
+                false => self.cases(number, &of.written, &mut meant_elsewhere),
             };
             self.out.types.push(Defined {
                 node: Some(of.top),
@@ -417,6 +423,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     of: Of::Named,
                 }),
                 parts,
+                meant_elsewhere,
                 twice,
             });
         }
@@ -429,6 +436,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             node: None,
             names,
             parts,
+            meant_elsewhere: HashSet::new(),
             twice: Vec::new(),
         };
         let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
@@ -492,26 +500,42 @@ impl<'t, 'a> Walk<'t, 'a> {
         (names, Parts::Record(types))
     }
 
-    /// The cases of an enum. The name of a case that another enum has, too, means that one, and what stands behind it
-    /// here counts for nothing; of two of one name the later one counts.
-    fn cases(&mut self, number: usize, written: &Written) -> (Vec<&'a str>, Parts) {
+    /// The cases of an enum, each with what stands behind it; of two of one name the first with what stands behind the
+    /// later one, and the later one with nothing.
+    fn cases(
+        &mut self,
+        number: usize,
+        written: &Written,
+        meant_elsewhere: &mut HashSet<usize>,
+    ) -> (Vec<&'a str>, Parts) {
         let names = written.parts.iter().map(|&(case, _)| self.leaf(case));
         let names: Vec<&'a str> = names.map(|name| name.expect("a leaf")).collect();
-        let mut payloads = vec![Vec::new(); names.len()];
-        for (case, (_, payload)) in written.parts.iter().enumerate() {
-            let name = names[case];
+        let read = written.parts.iter().map(|(_, payload)| {
             let read = payload.iter().map(|&part| self.type_of_a_payload(part));
-            let read: Vec<Declared> = read.collect();
-            if names[case + 1..].contains(&name) {
+            Vec::from_iter(read)
+        });
+        let mut read: Vec<Vec<Declared>> = read.collect();
+        let mut last = self.last_of_each_name(written);
+        let mut payloads = vec![Vec::new(); names.len()];
+        for (case, &name) in names.iter().enumerate() {
+            let Some(last) = last.remove(name) else {
                 continue;
+            };
+            payloads[case] = std::mem::take(&mut read[last]);
+            match self.definitions.cases.entry(name) {
+                Entry::Vacant(free) => _ = free.insert((number, case)),
+                Entry::Occupied(_) => _ = meant_elsewhere.insert(case),
             }
-            if self.definitions.cases.contains_key(name) {
-                continue;
-            }
-            payloads[case] = read;
-            self.definitions.cases.insert(name, (number, case));
         }
         (names, Parts::Enum(payloads))
+    }
+
+    /// The last case of each name in a definition: of two of one name only that one counts.
+    pub(super) fn last_of_each_name(&self, written: &Written) -> HashMap<&'a str, usize> {
+        let cases = written.parts.iter().enumerate();
+        cases
+            .filter_map(|(case, &(name, _))| Some((self.leaf(name)?, case)))
+            .collect()
     }
 
     /// The type of a part of a payload, which is no field of a declaration (FN-27).

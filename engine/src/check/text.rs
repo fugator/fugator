@@ -3,7 +3,6 @@
 use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::scope::Parts;
 use crate::text::{self, Part, Place, Text};
 
 impl Checker<'_, '_> {
@@ -60,10 +59,10 @@ impl Checker<'_, '_> {
     pub(super) fn has_a_text(&mut self, of: Type, node: usize) {
         let has_one = match self.types.name(of) {
             Some(Name::Civil(_)) => true,
-            Some(Name::Defined(number)) => match &self.scoped.types[number].parts {
-                Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
-                Parts::Record(_) => false,
-            },
+            Some(Name::Defined(number)) => {
+                let of = &self.scoped.types[number];
+                of.is_an_enum() && of.held().next().is_none()
+            }
             _ => {
                 self.types.is_number(of)
                     || matches!(
