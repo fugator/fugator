@@ -1,0 +1,43 @@
+;; Korpus 03: Installation im Foyer
+;; Zweck: laeuft Monate unbeaufsichtigt, reagiert auf Besucher, folgt Oeffnungszeiten.
+;; Trifft: Schedule, states mit Zeit und Bedingungen, Tracking, for-each :key mit prev im Koerper, retain.
+;; Form:   nach Gruppe 1.
+;; Heutige Fassung von korpus/03-foyer.fuga (24.12.2026): ein eigener Modulname; seit ADR-0145 states statt StateMachine, mit dem Licht und dem Tempo jedes Zustands im Programm statt als Preset.
+(module neu.foyer)
+(use core input stage show)
+
+(Venue Foyer (Output wand :display 1))
+
+(Tracker kinect :api :azure-kinect :filter (OneEuro :cutoff 2.0))   ; liefert (List Body)
+
+(Schedule betrieb
+  (Rule :days [:mon :tue :wed :thu :fri] :from 08:00 :to 20:00 :value :open)
+  (Rule :days [:sat :sun]                :from 10:00 :to 18:00 :value :open)
+  (Exception 2026-12-24 :value :closed)
+  :else :closed)
+
+(defenum Foyer (Aus) (Ruhe) (Locken) (Spiel))
+
+(defisland welt :tick 60
+  :in [(bodies (List Body) :from kinect)]
+  (let [offen   (= (current betrieb) :open)
+        leer    (= (count bodies) 0)
+        modus   (states (Aus)
+                  (_        (to (Aus)    :when (not offen)))
+                  ((Aus)    (to (Ruhe)   :when offen))
+                  ((Ruhe)   (to (Spiel)  :when (not leer)) (to (Locken) :after 60.0))
+                  ((Locken) (to (Spiel)  :when (not leer)) (to (Ruhe) :after 20.0))
+                  ((Spiel)  (to (Ruhe)   :when (>= (time-true leer) (seconds 10.0)))))   ; zehn Sekunden niemand da
+        blende  (match modus ((Aus) 5.0) ((Ruhe) 4.0) (_ 1.0))
+        licht   (smooth (match modus ((Aus) 0.0) ((Ruhe) 0.2) ((Locken) 0.6) ((Spiel) 0.1)) blende)
+        tempo   (smooth (match modus ((Aus) 0.0) ((Ruhe) 0.3) ((Locken) 1.0) ((Spiel) 1.4)) blende)
+        ;; retain fuehrt verschwundene Besucher noch 2 s weiter; es liefert (List (Retained Body)) mit .value und .alive.
+        seen    (retain bodies :key (fn [b] b.id) :for 2.0)
+        blobs   (for-each [r seen :key r.value.id]
+                  (let [glow (approach (prev glow 0.0) (if r.alive 1.0 0.0)
+                                       (* 2.0 (seconds tick-dt)))]
+                    (Blob :pos r.value.pos :glow glow)))]
+    (output wand
+      (|> (flow-field :speed tempo)
+          (light-up licht)
+          (add (draw-blobs blobs))))))

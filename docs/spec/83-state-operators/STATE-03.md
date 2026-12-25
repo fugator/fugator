@@ -91,5 +91,5 @@ Jede solche Liste ist ein Fehler für sich, auch eine in einer anderen:
 
 ```python
 MADE.extend(('history', 'gather', 'added', 'removed'))
-TIMED = ('time-true', 'since-enter', 'debounce', 'pulse-rate')      # what counts in Duration
+TIMED = ['time-true', 'since-enter', 'debounce', 'pulse-rate']      # what counts in Duration; chapter 95 adds its own
 ```
