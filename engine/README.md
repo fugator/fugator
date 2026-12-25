@@ -218,6 +218,18 @@ where the kernel would take longer than the rounds: where the delegate is too la
 name that is not computed yet. What the paragraph before says of the bits, of what no round needs and of the
 engine's stops holds here, too.
 
+**What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
+it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
+ports, also in the functions that it calls. In the next tick it looks at these in the same order, and if each is
+bit for bit what it was, the old value stands and no part of the expression is visited; a raster stays where it
+lies, on a device, too. Which expressions can stand says the text (`src/scope/stay.rs`): none that has state, acts, or asks
+for the time or a random number. Each call of an operator, each branch and each element of a `for-each` has its
+own (INCR-19), in the rounds of a loop and in the calls that an operator makes of itself there is none (INCR-21).
+What was found changed four times in a row is computed without a look for 4 to 32 ticks, as that costs time,
+too. A `for-each` with state whose keys are those of the tick before does not look for the lanes of its elements
+(`src/compute/each.rs`). A swap begins with nothing that stands: that it stays over one (INCR-40) is not built. All
+of this changes no value, only how often the engine computes it.
+
 ## On the GPU
 
 With `fugator::run_on` a device computes the texels in the place of the CPU, and the body of a

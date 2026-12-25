@@ -587,8 +587,9 @@ pub trait Device {
 }
 
 /// Which rasters the CPU computes as kernels, too, many texels at once, in place of going through the
-/// program for them, and whether it computes again what has not changed. Both ways give the same bits. Only a tick that reaches a limit of the engine may get further
-/// with them, as a step costs less there; and one that stops for more than one reason may tell another.
+/// program for them, and whether it computes again what has not changed. Both ways give the same bits. Only a
+/// tick that reaches a limit of the engine may get further with them, as it costs fewer steps; and one that
+/// stops for more than one reason may tell another.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Blocks {
     /// How many texels such a raster has at least: for fewer the kernel is not worth its making.

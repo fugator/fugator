@@ -549,20 +549,22 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let (mut readers, mut missing) = (self.readers, self.missing);
         if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {
             let always = kernel.always_needed(&self.outside);
-            for (task, steps, rasters) in self.seen {
+            let mut is_read = vec![false; self.rasters.len()];
+            for (step, _) in kernel
+                .steps
+                .iter()
+                .zip(&always)
+                .filter(|(_, always)| **always)
+            {
+                if let Step::Read(read) = step {
+                    is_read[read.raster] = true;
+                }
+            }
+            for (task, mut steps, mut rasters) in self.seen {
                 // A device has all of them computed before.
                 let is_needed = self.for_a_device
-                    || steps
-                        .into_iter()
-                        .any(|k| always.get(place[k]) == Some(&true))
-                    || kernel
-                        .steps
-                        .iter()
-                        .zip(&always)
-                        .any(|(step, &always)| match step {
-                            Step::Read(read) => always && rasters.contains(&read.raster),
-                            _ => false,
-                        });
+                    || steps.any(|k| always.get(place[k]) == Some(&true))
+                    || rasters.any(|k| is_read[k]);
                 self.walk.note_for_a_kernel(&task, is_needed);
             }
             let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
