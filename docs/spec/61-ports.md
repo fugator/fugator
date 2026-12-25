@@ -83,7 +83,12 @@ def type_read(node, t):
         init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
     if open_way and entry is not None and not of_events(port):
         return t.hole(node, [port, Con('Events', (port,))])
+    if entry is not None and text_of(entry.type) in LEFT_OPEN:
+        return t.hole(node, LEFT_OPEN[text_of(entry.type)])
     return read_type(port, pairs)
+
+
+LEFT_OPEN = {}            # the type of an output that a hole in its declaration leaves open -> the types it may become (FIND-17)
 ```
 
 Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der Prüfer ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; kommt dabei ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
@@ -447,8 +452,9 @@ def in_venues(trees):
 
 
 def venue_unfinished(facts):
-    """Is there a hole where a Venue names its outputs? It may be the Output of any name (FIND-17)."""
-    return any(is_blank(e) for t in facts.top if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:])
+    """Is there a hole where a Venue names its outputs? It may be the Output of any name, or this name (FIND-17)."""
+    return any(is_blank(e) or [text_of(x) for x in getattr(e, 'items', ())[:2]] == ['Output', '_']
+               for t in facts.top if is_call(t) and t.items[0].text == 'Venue' for e in t.items[2:])
 
 
 def declared_names(trees):

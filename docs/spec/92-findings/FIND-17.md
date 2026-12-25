@@ -5,7 +5,7 @@ title: "Was ein Loch noch heilen kann"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
+implementation: "Für die Typen `hole` und `settle` ([[TYPE-35]]), wo eine Angabe im Text stehen muss `unwritten` ([[HOLE-05]]). Sonst jede Regel für sich: `output_there`, `type_read` und `venue_unfinished` in [[61-ports]], `still_named` in [[LINE-28]], `still_states` in [[STATES-22]], `starts_empty` in [[PORT-07]], `pool_kinds` in [[64-collections]], `bounded_lists` und `one_way` in [[66-gpu]], `taken_as_written` in [[54-types]], `audio_type` in [[86-devices]], `not_chosen` und `naming_holes` in [[52-defop]], `size_lacks` in [[67-rasters]], `size_shown` in [[88-failure]], `stands_in` in [[INCR-18]]"
 ---
 # FIND-17 Was ein Loch noch heilen kann
 
@@ -79,12 +79,88 @@ Hinter `:read` kann `:all` stehen, und dann kommen Ereignisse heraus, keine Zahl
 (+ (port a n :read _) 1)
 ```
 
-Mit zwei Kanälen kommt aus `mic` ein `Stereo`. Den kennt das Modell nicht und hält an; dass es kein `Vec2` ist, sagt es deshalb erst mit einem Kanal ([[FIND-18]]):
+Ebenso, wo der Ausgang noch keinen Namen hat:
+
+```fuga clean open=holes unfinished=1
+(Venue Foyer (Output _ :display 1))
+(output wand 0.5)
+```
+
+In einer `Timeline` kann das Loch noch die Spur `licht` oder der `Marker` `sturm` werden, und ein `Track` ohne Namen noch `licht` heißen ([[LINE-28]]). Hinter dem `Clip` kann noch einer stehen, und dann hat der erste ein Ende ([[LINE-20]]):
+
+```fuga clean open=holes unfinished=1
+(Timeline stueck _)
+[(track stueck.licht (seconds 0.0)) (if (passed? stueck.sturm (seconds 0.0)) 1.0 0.0)]
+```
+
+```fuga clean open=holes unfinished=1
+(Timeline stueck (Track _ (Key 0:00 0.0)))
+(track stueck.licht (seconds 0.0))
+```
+
+```fuga clean open=holes unfinished=2
+(Video a :file "a.mp4")
+(Timeline stueck (Track v (Clip a 0:01 :fade-out 1.0) _))
+1
+```
+
+Zwei, die noch keinen Namen haben, können verschieden heißen ([[LINE-02]]):
+
+```fuga clean open=holes unfinished=2,3
+(Timeline stueck
+  (Track _ (Key 0:00 0.0))
+  (Marker _ 0:01))
+1
+```
+
+Hinter `:font` kann noch der Name einer `Font` stehen ([[LETTER-06]]):
+
+```fuga clean open=library unfinished=1
+(layout "a" :font _)
+```
+
+Statt des Lochs kann `z` stehen, und im `let` noch ein `states` ([[STATES-22]]):
+
+```fuga clean value=_ unfinished=3
+(defenum Z (A) (B))
+(let [z (states (A) ((A) (to (B) :after 1.0)))]
+  (state-time _))
+```
+
+```fuga clean value=_ unfinished=1
+(let [z _]
+  (state-time z))
+```
+
+Mit einem Kanal kommt aus `mic` ein `Float`, mit zweien ein `Stereo` ([[DEVICE-20]]):
 
 ```fuga clean open=signatures unfinished=1
 (AudioIn mic :channels _)
-(defisland k :tick 48000 :block 256 :out [(l Vec2 :init (vec2 0.0 0.0))]
+(defisland k :tick 48000 :block 256 :out [(l Float :init 0.0)]
   (send (port mic audio) -> l))
+(port k l)
+```
+
+```fuga clean open=signatures unfinished=1
+(AudioIn mic :channels _)
+(defisland k :tick 48000 :block 256 :out [(l Stereo :init (stereo 0.0 0.0))]
+  (send (port mic audio) -> l))
+(port k l)
+```
+
+In `main` legt `pan` einen Ton, und auch ein `raise` ist dort einer ([[STEREO-47]], [[FAIL-16]]). Im Sample-Takt ist es ein Sample:
+
+```fuga clean value=_ unfinished=1
+(pan _ 0.5)
+```
+
+```fuga clean value=_
+(pan (raise "x") 0.5)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=0.0
+(defisland k :tick 48000 :block 256 :out [(l Float :init 0.0)]
+  (let [x (pan (raise "x") 0.5)] (send x.left -> l)))
 (port k l)
 ```
 

@@ -118,10 +118,50 @@ Der Typ von `n` steht da, und `:latest` gibt eine Zahl, kein Ereignis:
 (+ _ (port k l))
 ```
 
+Aus `mic` kommt mit einem Kanal ein `Float` und mit zweien ein `Stereo`, nie ein `Vec2`:
+
+```fuga finding=E-TYP-09@3 open=signatures unfinished=1
+(AudioIn mic :channels _)
+(defisland k :tick 48000 :block 256 :out [(l Vec2 :init (vec2 0.0 0.0))]
+  (send (port mic audio) -> l))
+(port k l)
+```
+
 ```fuga finding=E-DATEI-01@2 unfinished=3
 (defrecord Gast (time Float) (nr Int))
 (CsvLog log :file "gast.csv" :type Gast)
 _
+```
+
+Welchen Namen der `Track` auch bekommt, er besteht aus einem `Clip`, und `track` liest keinen ([[LINE-28]]); in `stuck` kommt kein Teil dazu, und vor dem `Clip` macht einer ihm kein Ende ([[LINE-20]]):
+
+```fuga finding=E-TIMELINE-02@3 open=holes unfinished=2
+(Video a :file "a.mp4")
+(Timeline stueck (Track _ (Clip a 0:00)))
+(track stueck.licht (seconds 0.0))
+```
+
+```fuga finding=E-TIMELINE-02@2 open=holes unfinished=1
+(Timeline stueck _)
+(playhead stuck)
+```
+
+```fuga finding=E-TIMELINE-01@3 open=holes unfinished=2
+(Video a :file "a.mp4")
+(Timeline stueck (Track v _
+  (Clip a 0:01 :fade-out 1.0)))
+1
+```
+
+Ein `states`, das nicht allein im `let` steht, hat dort keinen Namen ([[STATES-22]]), und `state-time` nimmt nur einen:
+
+```fuga finding=E-AUTOMAT-01@2 unfinished=1
+(let [z (+ 1 _)]
+  (state-time z))
+```
+
+```fuga finding=E-AUTOMAT-01@1 unfinished=1,1
+(state-time _ _)
 ```
 
 Auf der GPU:
