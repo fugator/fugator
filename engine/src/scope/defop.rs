@@ -976,6 +976,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
+                Some((Some("cond"), _)) => self.unstated_at(step, part::COND),
                 Some((Some(_), call)) => parts.extend(&call[1..]),
                 _ => parts.push(step),
             }

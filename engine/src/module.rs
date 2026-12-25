@@ -1018,7 +1018,10 @@ impl<'t, 'a> View<'t, 'a> {
     /// `module`, `use`, a definition or a declaration.
     fn is_definition(&self, form: usize, forms: &[usize], sight: &Sight<'_>) -> bool {
         let is_brought = |name: &str| sight.brought.contains_key(name);
-        is_one_among(self.tree, form, forms, is_brought) || is_a_declaration(self.tree, form)
+        // A native operator is one, too, and no part of the engine yet.
+        is_one_among(self.tree, form, forms, is_brought)
+            || self.tree.head(form) == Some("defnative")
+            || is_a_declaration(self.tree, form)
     }
 
     /// What a module sees of the program.

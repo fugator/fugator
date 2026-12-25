@@ -176,13 +176,13 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The `for-each` whose body is of the type `Unit`: they are, too (EFFECT-05).
+    /// The `for-each` that give `Unit`, as their body does (EFFECT-05).
     pub(super) fn each_of_units(&self) -> HashSet<usize> {
         let roles = self.scoped.roles.iter().enumerate();
         roles
             .filter(|(_, role)| matches!(role, Role::ForEach { .. }))
             .map(|(id, _)| id)
-            .filter(|&id| !self.gives_a_collection(id))
+            .filter(|&id| self.types.now(self.typ(id)) == UNIT)
             .collect()
     }
 

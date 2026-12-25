@@ -89,6 +89,10 @@ impl<'a> Walk<'_, 'a> {
         let is_known = matches!(head, "Stored" | "Save" | "Moved" | "Keep")
             || super::source::is_source(head)
             || part::of_declaration(head).is_some();
+        if head == "Venue" {
+            let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
+            return self.declare_as(tree.text(name), top, is_known);
+        }
         let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
         self.declare_as(tree.text(name), top, is_known);
     }
@@ -228,20 +232,24 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
+    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but a display.
+    fn names_only_outputs(&self, outputs: &[usize]) -> bool {
+        outputs.iter().all(|&output| {
+            self.output_of_a_venue(output).is_some_and(|_| {
+                let rest = &self.tree.children(output)[2..];
+                let pairs = self.tree.pairs(rest).unwrap_or_default();
+                pairs.iter().all(|&(word, _)| word == ":display")
+            })
+        })
+    }
+
     /// `(Venue name (Output n :display …) …)` where the walk meets it: of a second one no text says what its
     /// outputs are.
     pub(super) fn venue_form(&mut self, node: usize, children: &[usize]) {
         let name = children.get(1).filter(|&&name| self.name(name).is_some());
         let outputs = children.get(2..).unwrap_or_default();
-        let is_written = |output: &usize| {
-            self.output_of_a_venue(*output).is_some_and(|_| {
-                let rest = &self.tree.children(*output)[2..];
-                let pairs = self.tree.pairs(rest).unwrap_or_default();
-                pairs.iter().all(|&(word, _)| word == ":display")
-            })
-        };
         let is_first = !self.out.outside.has_a_venue;
-        if name.is_none() || !outputs.iter().all(is_written) {
+        if name.is_none() || !self.names_only_outputs(outputs) {
             return self.hole(node, part::LIBRARY);
         }
         self.out.outside.has_a_venue = true;
