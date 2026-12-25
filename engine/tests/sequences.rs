@@ -1,0 +1,432 @@
+//! Relations between programs with a `sequence` (AGENTS.md rule 30). What a program gives is not stated
+//! here; the comparison with the model judges that.
+
+use fugator::{Outcome, Program, Recording, Tick, run};
+
+const TICKS: usize = 11;
+
+fn answer(text: &str, ticks: usize) -> Outcome {
+    run(&Program::new(text), &Recording::ticks(ticks))
+}
+
+/// What a body gives where `n` counts the ticks.
+fn ticks(body: &str) -> Vec<Tick> {
+    versions(&[body], &[])
+}
+
+/// What several versions of the body give with a swap between each and the next before these ticks.
+fn versions(bodies: &[&str], swaps: &[&str]) -> Vec<Tick> {
+    let begin = "(defenum Weg (Halt) (Geh Int))\n\
+                 (defop zaehle [(s Int)] -> Int (let [z (+ (prev z 0) s)] z))\n\
+                 (defop kante [(c Bool)] -> Bool (rising c))\n\
+                 (defop pause [(t Float)] -> Unit (sequence (wait t)))\n\
+                 (defop blinken [(k Int)] -> Unit\n\
+                 \x20 (sequence (wait 0.03) (repeat :times k (wait 0.02) (stay (nothing) :for 0.03 :until (entered?)))))\n";
+    let mut text = String::new();
+    for (k, body) in bodies.iter().enumerate() {
+        if k > 0 {
+            text += &format!("\n;; === swap {}\n", swaps[k - 1]);
+        }
+        text += &format!("{begin}(let [n (+ (prev n -1) 1)]\n  {body})");
+    }
+    match answer(&text, TICKS) {
+        Outcome::Values { ticks, .. } => ticks,
+        other => panic!("{text}: {other:?}"),
+    }
+}
+
+/// Steps that wait, each for some of the ticks: by time, for a condition, with a body, in a form, in an
+/// operator, and in several parts.
+const WAITS: &[&str] = &[
+    "(wait 0.05)",
+    "(wait 0.0)",
+    "(wait (if (< n 3) 1.0 0.0))",
+    "(wait-for (= (mod n 4) 3))",
+    "(stay (send (+ (* 100 n) (zaehle 1)) -> q) :for 0.05)",
+    "(stay (when (entered?) (send n -> q)) :for 0.05 :until (= (mod n 3) 2))",
+    "(let [x (+ 10 n)] (wait 0.02) (send x -> q))",
+    "(let [x (+ 10 n) _ (wait 0.03) y (* n x)] (send y -> q))",
+    "(if (< n 2) (wait 0.05) (do (send n -> q) (stay (nothing) :for 0.03 :until (entered?))))",
+    "(if (wait-for (= n 2) :timeout 0.05) (send n -> q) (wait 0.02))",
+    "(match (if (< n 2) (Geh n) (Halt)) ((Geh x) (do (wait 0.05) (send x -> q))) ((Halt) (wait 0.0)))",
+    "(repeat :times 2 (send n -> q) (wait 0.02))",
+    "(repeat :times (+ n 1) (stay (send (zaehle 1) -> q) :for 0.02))",
+    "(together (wait 0.05) (do (wait 0.02) (send n -> q)))",
+    "(sequence (send n -> q) (wait 0.03) (wait 0.02))",
+    "(pause 0.05)",
+    "(blinken 2)",
+    "(reset-when (= n 2) (sequence (wait 0.04) (send n -> q)))",
+    "(|> (pause 0.05) (do (send n -> q)))",
+    "(let [x (wait-for (if (= (mod n 4) 2) (Some (* 3 n)) (None)))] (send x -> q))",
+    "(stay (when (kante (= (mod n 3) 1)) (send n -> q)) :for 0.05)",
+];
+
+const ACTIONS: &[&str] = &[
+    "(send n -> p)",
+    "(send (zaehle 5) -> p)",
+    "(when (= (mod n 2) 0) (send (* n n) -> p))",
+    "(do (send 1 -> p) (send n -> q))",
+    "(let [y (+ n 7)] (send y -> p))",
+    "(nothing)",
+    "(together (send 1 -> p) (send n -> p))",
+    "(|> n (+ (* 2 n)) (send -> p))",
+];
+
+/// Sequences of some waiting steps with an action between them.
+fn sequences() -> Vec<Vec<&'static str>> {
+    let mut all = Vec::new();
+    for (k, wait) in WAITS.iter().enumerate() {
+        let of = |by: usize| ACTIONS[(k + by) % ACTIONS.len()];
+        let next = WAITS[(k * 5 + 3) % WAITS.len()];
+        all.push(vec![of(0), wait, of(1)]);
+        all.push(vec![wait, of(2), of(3), next, of(4)]);
+    }
+    all
+}
+
+fn alike(one: &str, other: &str) {
+    assert_eq!(ticks(one), ticks(other), "{one}\n{other}");
+}
+
+/// STEP-04, STEP-06, STEP-19: actions alone happen once, in the tick in which the state begins, as in a
+/// `when` that looks at a cell for that.
+#[test]
+fn actions_happen_once() {
+    // The engine has no value for an operator with state at two places, one of them in a branch (DEFOP-04).
+    // And parts of a `together` stand only in a sequence (STEP-03).
+    let actions = ACTIONS
+        .iter()
+        .filter(|of| !of.contains("(zaehle ") && !of.contains("(together "));
+    for one in actions.clone() {
+        for other in actions.clone() {
+            let sequence = format!("(sequence {one} {other})");
+            let once = format!("(when (prev false true) (do {one} {other}))");
+            alike(&sequence, &once);
+            let anew = |of: &str| format!("(reset-when (= (mod n 5) 4) {of})");
+            alike(&anew(&sequence), &anew(&once));
+        }
+    }
+}
+
+/// STEP-05, STEP-26, STEP-27, STEP-28, STEP-38: steps in a `do`, as the one part of a `together`, in a
+/// `sequence` of their own or in an operator go on as if they stood in its place.
+#[test]
+fn steps_in_a_form_stand_as_if_in_its_place() {
+    for steps in sequences() {
+        let whole = steps.join(" ");
+        let plain = format!("(sequence {whole} (send -1 -> p) (wait 0.02) (send -2 -> p))");
+        for [open, close] in [
+            ["(do ", ")"],
+            ["(do (nothing) ", ")"],
+            ["(together (do ", "))"],
+            ["(sequence ", ")"],
+            ["(sequence (sequence ", "))"],
+            ["(let [_ 1] ", ")"],
+            ["(if true (do ", ") (wait 9.0))"],
+        ] {
+            alike(
+                &plain,
+                &plain.replace(&whole, &format!("{open}{whole}{close}")),
+            );
+        }
+        for cut in 1..steps.len() {
+            let [begin, end] = [&steps[..cut], &steps[cut..]].map(|of| of.join(" "));
+            alike(
+                &plain.replace(&whole, &format!("{begin} (do {end})")),
+                &plain,
+            );
+        }
+    }
+    for time in ["0.05", "0.0", "(if (< n 3) 1.0 0.0)", "-1.0"] {
+        alike(
+            &format!("(sequence (send n -> p) (pause {time}) (send n -> p))"),
+            &format!("(sequence (send n -> p) (wait {time}) (send n -> p))"),
+        );
+    }
+}
+
+/// STEP-15: a `wait` and a `wait-for` are a `stay` of nothing.
+#[test]
+fn a_wait_is_a_stay_of_nothing() {
+    for of in [
+        "(sequence # (send n -> p) # (send n -> p))",
+        "(sequence (repeat # (send n -> p)))",
+    ] {
+        for (wait, stay) in [
+            ("(wait 0.05)", "(stay (nothing) :for 0.05)"),
+            (
+                "(wait (if (< n 3) 1.0 0.0))",
+                "(stay (nothing) :for (if (< n 3) 1.0 0.0))",
+            ),
+            (
+                "(wait-for (= (mod n 4) 3))",
+                "(stay (nothing) :until (= (mod n 4) 3))",
+            ),
+            ("(wait 0.05)", "(stay (nothing) :for 0.05 :until false)"),
+            ("(wait 0.0)", "(wait-for true)"),
+        ] {
+            alike(&of.replace('#', wait), &of.replace('#', stay));
+        }
+    }
+}
+
+/// STEP-12 to STEP-14, STEP-47: a step that waits for an `Option` ends with a `Some` as one that waits until there is one,
+/// and its answer is what is in it.
+#[test]
+fn a_wait_for_an_option_gives_what_is_in_it() {
+    for comes in ["(= (mod n 4) 3)", "(< 1 n)", "true", "false"] {
+        let option = format!("(if {comes} (Some (* 7 n)) (None))");
+        for step in ["(wait-for # @)", "(stay (send n -> q) :until # @)"] {
+            let steps = |step: &str, takes: &str, limit: &str, of: &str| {
+                let step = step.replace('#', of).replace('@', limit);
+                format!(
+                    "(sequence (send n -> r) {} (send n -> s))",
+                    takes.replace('%', &step)
+                )
+            };
+            let plain = |of: &str| steps(step, "(let [x %] (send (* 7 n) -> p))", "", of);
+            let taken = steps(step, "(let [x %] (send x -> p))", "", &option);
+            alike(&taken, &plain(&option));
+            alike(&taken, &plain(comes));
+            for time in ["0.0", "0.05", "9.0"] {
+                let limit = format!(":timeout {time}");
+                let of = |takes: &str, of: &str| steps(step, takes, &limit, of);
+                let asked = of(
+                    "(match % ((Some x) (send x -> p)) ((None) (send -1 -> p)))",
+                    &option,
+                );
+                alike(
+                    &asked,
+                    &of("(if % (send (* 7 n) -> p) (send -1 -> p))", comes),
+                );
+                let held = "(let [x %] (send (or-else x -1) -> p))";
+                alike(&asked, &of(held, &option));
+            }
+        }
+        let both =
+            format!("(sequence (stay (send n -> q) :until {option} :for 0.05) (send n -> s))");
+        alike(&both, &both.replace(&option, comes));
+    }
+}
+
+/// STEP-18, STEP-24: a `repeat :times` with a number goes through its steps as if they stood there that
+/// often, with new state in each round; without a number it does so for longer than the run.
+#[test]
+fn rounds_are_steps_written_often() {
+    for steps in sequences() {
+        // A step has to wait on every way through, and one in a `repeat` only counts for a number in the text.
+        let steps = steps.join(" ").replace(":times (+ n 1)", ":times 3");
+        for times in 0..4 {
+            let often = format!("{steps} ").repeat(times);
+            alike(
+                &format!("(sequence (repeat :times {times} {steps}) (send -1 -> p))"),
+                &format!("(sequence {often}(send -1 -> p))"),
+            );
+        }
+        let often = format!("{steps} ").repeat(TICKS);
+        alike(
+            &format!("(sequence (repeat {steps}))"),
+            &format!("(sequence {often})"),
+        );
+    }
+}
+
+/// STEP-04, STEP-18: a sequence that begins anew with its state goes as it did from the start, and stands
+/// in each element for itself, in the order of the elements.
+#[test]
+fn a_sequence_begins_anew_with_its_state() {
+    for steps in sequences() {
+        let whole = format!("(sequence {})", steps.join(" "));
+        let plain = ticks(&whole);
+        // `m` counts the ticks from there on.
+        let of_m = whole.replace(" n ", " m ").replace(" n)", " m)");
+        for k in [1, 4, 9] {
+            let anew = format!("(reset-when (= n {k}) (let [m (+ (prev m -1) 1)] {of_m}))");
+            let anew = ticks(&anew);
+            assert_eq!(anew[..k], plain[..k], "{whole} {k}");
+            assert_eq!(anew[k..], plain[..TICKS - k], "{whole} {k}");
+        }
+        let sent = |tick: &Tick| tick.effects.clone();
+        let plain: Vec<_> = ticks(&whole).iter().map(sent).collect();
+        let twice: Vec<_> = plain
+            .iter()
+            .map(|sent| [&sent[..], &sent[..]].concat())
+            .collect();
+        let each = ticks(&format!("(for-each [e [1 2]] {whole})"));
+        assert_eq!(each.iter().map(sent).collect::<Vec<_>>(), twice, "{whole}");
+    }
+}
+
+/// SWAP-02, STEP-34, STEP-41, STEP-42: a swap to a version with the same text, or with other white space
+/// alone, takes over where the sequence stands and all that its steps hold.
+#[test]
+fn a_swap_to_the_same_sequence_changes_nothing() {
+    for steps in sequences() {
+        let whole = format!("(sequence {})", steps.join(" "));
+        let plain = ticks(&whole);
+        for k in ["1", "2", "3", "5", "9"] {
+            assert_eq!(versions(&[&whole, &whole], &[k]), plain, "{whole} {k}");
+            let spaced = whole.replace(' ', "  ");
+            let twice = versions(&[&whole, &spaced, &whole], &[k, "10"]);
+            assert_eq!(twice, plain, "{whole} {k}");
+        }
+    }
+}
+
+/// STEP-34, STEP-50: steps that a swap brings behind all others come as if they had always stood there,
+/// or in the first tick after the swap where the sequence was done before.
+#[test]
+fn a_swap_brings_steps_behind_the_others() {
+    let to_p = |tick: &Tick, value: &str| {
+        let sent = tick.effects.iter();
+        sent.filter(|effect| effect.target == "p" && format!("{:?}", effect.value) == value)
+            .count()
+    };
+    // The same text once more in the parts of a `together` that is over before the swap (STEP-55).
+    let again = vec!["(send 1 -> p)", "(together (send 1 -> p) (send 5 -> p))"];
+    for steps in sequences().into_iter().chain([again]) {
+        let steps = steps.join(" ");
+        let old = format!("(sequence {steps})");
+        let new = format!("(sequence {steps} (send -1 -> p))");
+        let [before, whole] = [&old, &new].map(|body| ticks(body));
+        let last = format!("{:?}", ticks("(send -1 -> p)")[0].effects[0].value);
+        let end = whole.iter().position(|tick| to_p(tick, &last) > 0);
+        for k in 1..TICKS {
+            let given = versions(&[&old, &new], &[&k.to_string()]);
+            if end.is_none_or(|end| k <= end) {
+                assert_eq!(given, whole, "{new} {k}");
+                continue;
+            }
+            assert_eq!(given[..k], before[..k], "{new} {k}");
+            assert_eq!(to_p(&given[k], &last), 1, "{new} {k}");
+            assert_eq!(given[k + 1..], before[k + 1..], "{new} {k}");
+        }
+    }
+}
+
+/// STEP-33, STEP-34: a step keeps its place over a swap by its name, whatever comes before it or changes
+/// in it.
+#[test]
+fn a_name_holds_the_place() {
+    let old = "(sequence (stay (send n -> q) :for 0.1 :step a) (send n -> p))";
+    let plain = ticks(old);
+    for new in [
+        "(sequence (wait 0.05) (send 3 -> p) (stay (send n -> q) :for 0.1 :step a) (send n -> p))",
+        "(sequence (repeat :times 1 (stay (send n -> q) :for 0.1 :step a)) (send n -> p))",
+        "(sequence (do (stay (send (* 1 n) -> q) :for 0.1 :step a) (send n -> p)))",
+        "(sequence (if (= n 0) (stay (send n -> q) :for 0.1 :step a) (wait 0.0)) (send n -> p))",
+    ] {
+        for k in ["1", "3", "5"] {
+            assert_eq!(versions(&[old, new], &[k]), plain, "{new} {k}");
+        }
+    }
+}
+
+/// STEP-34, STEP-43: where the step in which a sequence stands has no partner, a swap needs a word that
+/// confirms it; without that nothing changes, and with it the sequence begins anew.
+#[test]
+fn a_place_that_is_lost_needs_a_word_that_confirms_it() {
+    let new =
+        "(sequence (repeat (stay (send (+ n 100) -> r) :until (= (mod n 3) 0)) (send n -> s)))";
+    for steps in sequences() {
+        let old = format!("(sequence (wait 0.0) {} (stay (nothing)))", steps.join(" "));
+        let plain = ticks(&old);
+        for k in [2, 5, 9] {
+            let refused = versions(&[&old, new], &[&k.to_string()]);
+            assert_eq!(refused, plain, "{old} {k}");
+            let confirmed = versions(&[&old, new], &[&format!("{k} confirm")]);
+            assert_eq!(confirmed[..k], plain[..k], "{old} {k}");
+            let anew = ticks(&format!("(if (< n {k}) (nothing) {new})"));
+            assert_eq!(confirmed[k..], anew[k..], "{old} {k}");
+        }
+    }
+}
+
+/// STEP-22, STEP-35, STEP-53: a name that the sequence holds keeps its value over a swap, and one that
+/// the swap brings gets its value in the first tick after it.
+#[test]
+fn a_held_name_keeps_its_value_over_a_swap() {
+    let old = "(sequence (let [x (+ 10 n)] (wait 0.1) (send x -> q)))";
+    for k in 1..6 {
+        for binding in ["y n x (+ 10 n)", "x (+ 10 n) y n", "x (+ 10 n) y (+ n 0)"] {
+            let new =
+                format!("(sequence (let [{binding}] (wait 0.1) (send x -> q) (send y -> p)))");
+            let given = versions(&[old, &new], &[&k.to_string()]);
+            let of =
+                format!("(sequence (let [x (+ 10 n)] (wait 0.1) (send x -> q) (send {k} -> p)))");
+            assert_eq!(given, ticks(&of), "{new} {k}");
+        }
+    }
+}
+
+/// STEP-20, STEP-50: a sequence that gives values does not end, but a swap can bring it behind the step that never does.
+/// No rule says what it is worth at its end, so the engine stops there, and does not abort: until then it gives what it
+/// gave without the swap.
+#[test]
+fn a_sequence_with_values_that_ends_stops() {
+    for [around, one, other] in [
+        ["#", "1", "2"],
+        ["(+ 1 #)", "1", "2"],
+        ["(if # 1 2)", "true", "false"],
+        ["(count #)", "[1 2]", "[3]"],
+        ["(for-each [e [1 2]] (+ e #))", "1", "2"],
+        ["[# 5]", "1", "2"],
+    ] {
+        let whole = |steps: &str| around.replace('#', &format!("(sequence {steps})"));
+        let short = format!("(stay {one} :for 0.05)");
+        let old = whole(&format!("{short} (stay {other})"));
+        let new = whole(&format!("(stay {other}) {short}"));
+        let text = format!("{old}\n;; === swap 1\n{new}");
+        let given = |text: &str, ticks: usize| match answer(text, ticks) {
+            Outcome::Values { ticks, .. } => ticks,
+            other => panic!("{text}: {other:?}"),
+        };
+        // The step is over in the fourth tick.
+        assert_eq!(given(&text, 3), given(&old, 3), "{text}");
+        // One that has ended before the swap stands behind its last step.
+        let done = format!("(do (sequence (send 1 -> p)) {one})");
+        let done = around.replace('#', &done);
+        let behind = whole(&format!("(stay {other}) (send 1 -> p)"));
+        let done = format!("{done}\n;; === swap 1\n{behind}");
+        for of in [text, done] {
+            let answer = answer(&of, TICKS);
+            assert!(matches!(answer, Outcome::Stop { .. }), "{of}: {answer:?}");
+        }
+    }
+}
+
+/// ADR-0053 sentence 5: no depth and no number of steps makes the engine abort, also at a swap.
+#[test]
+fn no_depth_of_steps_aborts() {
+    let deep = 2_000;
+    let nested = |deep: usize, open: &str, leaf: &str, close: &str| {
+        format!("{}{leaf}{}", open.repeat(deep), close.repeat(deep))
+    };
+    let around = |open: &str, leaf: &str, close: &str| nested(deep, open, leaf, close);
+    let wait = "(wait 0.05)";
+    for steps in [
+        // Each of these is a body of its own, and the engine counts what they hold.
+        nested(300, "(sequence ", wait, ")"),
+        around("(do ", wait, ")"),
+        around("(do (nothing) ", wait, " (send 1 -> p))"),
+        around("(together ", wait, ")"),
+        around("(together (wait 0.0) ", wait, ")"),
+        around("(repeat :times 1 ", wait, ")"),
+        around("(repeat ", wait, ")"),
+        around("(if true ", wait, " (nothing))"),
+        around("(let [a 1] ", wait, ")"),
+        around("(let [_ (wait 0.0)] ", wait, ")"),
+        nested(300, "(reset-when false (sequence ", wait, "))"),
+        around("(match 1 (x ", wait, "))"),
+        nested(300, "(stay (sequence ", wait, ") :for 0.05)"),
+        around("(if (wait-for true :timeout 0.0) ", wait, " (nothing))"),
+        "(wait 0.0) (send 1 -> p) ".repeat(deep),
+    ] {
+        let text = format!("(sequence {steps})");
+        let swapped = format!("{text}\n;; === swap 2 confirm\n(sequence {steps} (send 2 -> p))");
+        for of in [text, swapped] {
+            let answer = answer(&of, 4);
+            assert!(matches!(answer, Outcome::Values { .. }), "{answer:?}");
+        }
+    }
+}

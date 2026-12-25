@@ -138,21 +138,22 @@ READ_BEHIND[':font'] = lambda name, run: content_of(run.island, name)        # N
 
 @form('layout')
 def eval_layout(node, env, run):
+    return set_text(*set_values(node, env, run), node)
+
+
+def set_values(node, env, run):
+    """The text and the values of the options, in the order of the text (FAIL-19); behind :font stands no value, but which
+    font holds is read."""
     (s,), options = call_parts(node)
-    return set_text(evaluate(s, env, run), set_options(options, env, run), node)
-
-
-def set_options(options, env, run):
-    """The values of the options that layout has; it reads which font holds."""
     if ':font' in options:
         READ_BEHIND[':font'](text_of(options[':font']), run)
-    return {word: evaluate(options[word], env, run) for word, want in SET_OPTIONS.items() if word in options and want is not None}
+    return evaluate(s, env, run), {word: evaluate(value, env, run) for word, value in options.items() if word != ':font'}
 
 
 def set_text(s, options, node):
     """The text s as layout sets it."""
     size, width = size_of_signs(options), options.get(':width')
-    align, anchor, digits = (chosen(options, word, node) for word in (':align', ':anchor', ':digits'))
+    align, anchor, digits = choices(options)
     if size <= 0.0:
         return Layout(size, (), (0.0, 0.0))                                        # LETTER-28, LETTER-29
 

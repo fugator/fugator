@@ -79,15 +79,23 @@ Was der Kopf sagt, zählt, nicht wie groß der Block ist:
 1
 ```
 
+Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Fehler ([[TYPE-07]]):
+
+```fuga clean value=_ unfinished=2
+(AudioOut boxen)
+(output boxen _)
+```
+
 ## Modell
 
 ```python
 def for_the_boxes(sink, value, got, t):
     """A sample as a Float or a Stereo, or an Audio; which of them fits the island that gives it, the rule says."""
     def check():
-        if seen(got, t) == AUDIO:
-            t.facts.note('audio-given', value.path)
-        elif seen(got, t) != SAMPLE:
+        whole = seen(got, t)
+        if whole != ANY:                                  # which of them a hole gives, nobody knows yet (TYPE-07)
+            t.facts.note('sound-given', (value.path, whole == AUDIO))
+        if whole not in (AUDIO, SAMPLE):
             t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')
     t.known(got, check)
 
@@ -116,8 +124,9 @@ AFTER.append(sound_stops)
 
 
 @rule('DEVICE-76')
-def sound_from_elsewhere(facts):                         # where an Audio is given, the typer has noted (for_the_boxes)
-    wrong = {(node.line, target) for name, node, target in sound_given(facts) if (sample_clocked(name, facts) is None) != any(lies_in(p, node.path) for p in facts.notes.get('audio-given', []))}
+def sound_from_elsewhere(facts):                         # what is given, the typer has noted (for_the_boxes)
+    wrong = {(node.line, target) for name, node, target in sound_given(facts)
+             for p, audio in facts.notes.get('sound-given', []) if lies_in(p, node.path) and audio != (sample_clocked(name, facts) is None)}
     for line, target in sorted(wrong):
         yield Finding('E-TYP-09', line, f'an {target} gibt eine Island im Sample- oder Block-Takt Samples aus und jede andere Audio')
 ```

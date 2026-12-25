@@ -21,6 +21,10 @@ Aus F4, Antwort A ([[ADR-0090]], Karte K3), als Satz N17: Ohne `:range` gibt es 
 (Control w :default 0.0 :range [0 1] :slew 0)
 ```
 
+```fuga finding=E-QUELLE-02@1
+(Control w :default 0.0 :range [0 1] :slew (let [f (fn [k] (* k 2)) t -0.5] t))
+```
+
 ```fuga clean value=0.0,0.0,0.0
 (Control w :default 0.0 :range [0 1] :slew 0.2)
 (control w)

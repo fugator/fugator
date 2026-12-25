@@ -1,27 +1,33 @@
-//! Controls, triggers and devices (`72-sources`): how their declarations are written, what
-//! `control` and `fired?` read, and what the checker finds on that without types.
+//! Controls and triggers (`72-sources`): how their declarations are written, what `control` and
+//! `fired?` read, and what the checker finds on that without types.
 //!
 //! The model is not determined at a declaration that is not written as its chapter says or that does not
-//! stand on the top level, and at the words of a Control that another package brings (box `library`); nor at
-//! the words of a device (box `sources`).
+//! stand on the top level, and at the words of a Control that another package brings (box `library`).
 
 use std::collections::HashMap;
 
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
 use crate::port::{How, Output, Owner, Read};
 use crate::read::Tree;
-use crate::source::{Control, DEVICES};
+use crate::source::Control;
 
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
 const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
-/// Whether a declaration with this head brings something that islands read.
+/// The names of the islands that every program has, and the question that says whether a declaration may have
+/// one.
+const BUILT_IN: [&str; 3] = ["main", "show", "system"];
+const BUILT_IN_NAMES: &str = "NR-156";
+
+/// Whether a declaration with this head is one of the engine that brings something into the program or takes
+/// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger") || DEVICES.iter().any(|&(kind, _)| kind == head)
+    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -30,7 +36,7 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn source(&mut self, node: usize, head: &str, children: &[usize]) {
         // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it here.
         if self.definitions.meanings.contains_key(head) {
-            return self.unstated(part::FAULT);
+            return self.unstated_at(node, part::FAULT);
         }
         let Some(name) = children.get(1).and_then(|&k| self.name(k)) else {
             return;
@@ -62,14 +68,10 @@ impl<'a> Walk<'_, 'a> {
                 triggers.entry(name.to_string()).or_insert(index);
             }
             _ => {
-                let device = DEVICES.iter().find(|&&(kind, _)| kind == head);
-                let port = device.map_or("", |of| of.1);
-                self.out.outside.outputs.push(Output {
-                    events: true,
-                    ..Output::new(Owner::Device, port)
-                });
-                let devices = &mut self.out.outside.sources.devices;
-                devices.entry(name.to_string()).or_insert((port, index));
+                let pairs = self.tree.pairs(&children[2..]);
+                if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
+                    self.device(node, kind, name, &pairs);
+                }
             }
         }
     }
@@ -105,13 +107,17 @@ impl<'a> Walk<'_, 'a> {
     /// A declaration where the walk meets it: what stands in a Control is read on the top level.
     pub(super) fn source_form(&mut self, node: usize, children: &[usize], context: Context) {
         let tree = self.tree;
+        match tree.head(node) {
+            Some("Control" | "Trigger") => {}
+            Some("Venue") => return self.venue_form(node, children),
+            _ => return self.device_form(node, context),
+        }
         let controls = &self.out.outside.sources.controls;
         let control = controls.iter().position(|c| c.node == node);
         let name = children.get(1).and_then(|&k| self.name(k));
         let is_written = match tree.head(node) {
             Some("Control") => control.is_some(),
-            Some("Trigger") => name.is_some() && children.len() == 2,
-            _ => name.is_some(),
+            _ => name.is_some() && children.len() == 2,
         };
         let Some(name) = name.filter(|_| is_written) else {
             return self.hole(node, part::LIBRARY);
@@ -123,15 +129,12 @@ impl<'a> Walk<'_, 'a> {
             .push((node, name.to_string()));
         self.out.roles[node] = Role::Source(control);
         let Some(control) = control else {
-            if children.len() > 2 {
-                self.open(part::SOURCES);
-            }
             return self.out.order.push(node);
         };
         self.steps.push(Step::Declared(control, self.opened));
         let of = &self.out.outside.sources.controls[control];
         if !of.known {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         let mut read: Vec<usize> = Vec::new();
         let mut words = Vec::new();
@@ -163,17 +166,18 @@ impl<'a> Walk<'_, 'a> {
         let Some((name, pairs)) = parts else {
             return self.nobody_knows(node, SIGNATURES);
         };
+        let is_brought = self.may_be_brought(children[1]);
         let options = reader_options(self.tree, &pairs, &[":init", ":read"]);
         if options.unknown {
-            self.open(part::LIBRARY);
+            self.open_at(node, part::LIBRARY);
         }
         match options.how {
             How::Latest => {}
             // PORT-41.
-            How::All => self.open(SIGNATURES),
-            How::Else(reason) => self.open(reason),
+            How::All => self.open_at(node, SIGNATURES),
+            How::Else(reason) => self.open_at(node, reason),
         }
-        self.beside_a_show(name);
+        self.beside_a_show(node, name);
         let line = self.line(node);
         let outside = &self.out.outside;
         let is_a_trigger = outside.sources.triggers.contains_key(name);
@@ -185,7 +189,7 @@ impl<'a> Walk<'_, 'a> {
             self.found("E-QUELLE-03", line);
         }
         // PORT-18.
-        if output.is_none() && !self.may_be_brought(node) {
+        if output.is_none() && !is_brought {
             self.found("E-PORT-03", line);
         }
         // PORT-30.
@@ -208,11 +212,11 @@ impl<'a> Walk<'_, 'a> {
 
     /// Stops where a Control or a trigger is read beside an island that the program calls `show`:
     /// there the model finds none, though they are outputs of `show` all the same (PORT-26).
-    pub(super) fn beside_a_show(&mut self, port: &str) {
+    pub(super) fn beside_a_show(&mut self, node: usize, port: &str) {
         let outside = &self.out.outside;
         let mut islands = outside.islands.iter();
         if islands.any(|island| island.name == "show") && outside.is_of_the_show(port) {
-            self.unstated(part::FAULT);
+            self.unstated_at(node, part::FAULT);
         }
     }
 
@@ -240,7 +244,7 @@ impl<'a> Walk<'_, 'a> {
         };
         let output = self.out.outside.sources.triggers.get(name).copied();
         // SRC-21.
-        if output.is_none() && !self.may_be_brought(node) {
+        if output.is_none() && !self.may_be_brought(children[1]) {
             self.found("E-QUELLE-03", self.line(node));
         }
         self.out.roles[node] = Role::Fired(self.out.outside.reads.len());
@@ -261,6 +265,14 @@ impl<'a> Walk<'_, 'a> {
     /// script (ADR-0091).
     pub(super) fn sources(&mut self) {
         let mut found = self.named_twice();
+        let (tree, mut declared) = (self.tree, self.tree.tops().iter().copied());
+        let has_the_name_of_an_island = |top: usize| {
+            let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
+            unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
+        };
+        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+            self.open_at(top, BUILT_IN_NAMES);
+        }
         let sources = &self.out.outside.sources;
         if !self.tree.values().is_empty() {
             let needing = self.needing_their_place();
@@ -296,36 +308,49 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// The islands, Controls, triggers and devices whose name another one has.
+    /// The islands and declarations whose name another one has. Two islands and two `Stored` have rules of
+    /// their own (ISLAND-16, STORE-12).
     fn named_twice(&self) -> Vec<(&'static str, usize)> {
+        #[derive(Clone, Copy, PartialEq)]
+        enum Named {
+            Island,
+            Stored,
+            Source,
+        }
         let outside = &self.out.outside;
-        let islands = outside
-            .met
-            .iter()
-            .map(|(node, name)| (*node, name.as_str(), true));
+        let islands = outside.met.iter();
+        let islands = islands.map(|(node, name)| (*node, name.as_str(), Named::Island));
+        let stored = outside.stored.all.iter();
+        let stored = stored.map(|of| (of.node, of.name.as_str(), Named::Stored));
         let sources = outside.sources.declared.iter();
-        let sources = sources.map(|(node, name)| (*node, name.as_str(), false));
-        let mut by_name: HashMap<&str, Vec<(usize, bool)>> = HashMap::new();
-        for (node, name, is_an_island) in islands.chain(sources) {
-            by_name.entry(name).or_default().push((node, is_an_island));
+        let sources = sources.map(|(node, name)| (*node, name.as_str(), Named::Source));
+        let mut by_name: HashMap<&str, Vec<(usize, Named)>> = HashMap::new();
+        for (node, name, what) in islands.chain(stored).chain(sources) {
+            by_name.entry(name).or_default().push((node, what));
         }
         let module = |node: usize| self.modules.of(self.tree, node);
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
-            let islands: Vec<usize> = named.iter().filter(|of| of.1).map(|of| of.0).collect();
-            // ISLAND-16.
-            found.extend(islands.iter().skip(1).copied());
-            // MOD-16.
-            if let Some((&first, rest)) = islands.split_first() {
-                let elsewhere = rest.iter().any(|&other| module(other) != module(first));
-                found.extend(elsewhere.then_some(first));
+            for what in [Named::Island, Named::Stored] {
+                let alike = named.iter().filter(|of| of.1 == what).map(|of| of.0);
+                let alike: Vec<usize> = alike.collect();
+                if what == Named::Island {
+                    // ISLAND-16; STORE-12 is found where the walk meets the `Stored`.
+                    found.extend(alike.iter().skip(1).copied());
+                }
+                // MOD-16.
+                if let Some((&first, rest)) = alike.split_first() {
+                    let elsewhere = rest.iter().any(|&other| module(other) != module(first));
+                    found.extend(elsewhere.then_some(first));
+                }
             }
-            // MOD-15: at the later one, and in two modules at both.
-            for &(node, is_an_island) in named {
-                let mut others = named
-                    .iter()
-                    .filter(|of| of.0 != node && !(of.1 && is_an_island));
-                if others.any(|&(other, _)| other < node || module(other) != module(node)) {
+            // MOD-15: at the later one, and in two modules at both, unless one of the rules above says it.
+            for &(node, what) in named {
+                let others = named.iter().filter(|&&(other, _)| {
+                    other < node || other != node && module(other) != module(node)
+                });
+                let others: Vec<Named> = others.map(|of| of.1).collect();
+                if !others.is_empty() && (what == Named::Source || !others.contains(&what)) {
                     found.push(node);
                 }
             }

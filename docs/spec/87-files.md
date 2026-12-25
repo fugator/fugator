@@ -508,8 +508,12 @@ def eval_texture(node, env, run):
     args, options = call_parts(node)
     tree, content = run.island.islands.heads.devices[args[0].text], content_of(run.island, args[0].text)
     kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
-    otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
-    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
+
+    def asked():
+        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
+    given = {word: evaluate(options[word], env, run) if word == ':else' else asked()
+             for word in (options if ':on' in options else ['', *options])}                  # in the order of the text (FAIL-19)
+    otherwise, which = given.pop(':else', None), *given.values()
     if content is None or kind == 'Images' and picture_in(content, which) is None:
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
     size, fit = content.size if says(tree, ':size', ':original') else reference_size(node, run), option(read_parts(tree, 1)[1], ':fit')    # FILE-26, FILE-27

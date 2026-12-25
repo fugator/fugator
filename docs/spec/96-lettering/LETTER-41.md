@@ -99,7 +99,6 @@ def type_text(node, t):
 
 @form('text')
 def eval_text(node, env, run):
-    (s,), options = call_parts(node)
-    drawing = {word: evaluate(value, env, run) for word, value in options.items() if word in OF_THE_DRAWING}
-    return texts_drawn(set_text(evaluate(s, env, run), set_options(options, env, run), node), drawing, node, run)
+    s, options = set_values(node, env, run)
+    return texts_drawn(set_text(s, options, node), {word: options[word] for word in OF_THE_DRAWING if word in options}, node, run)
 ```

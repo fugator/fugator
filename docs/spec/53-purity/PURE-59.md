@@ -5,7 +5,7 @@ title: "Die Vorgabe für die Tiefe ist 1000"
 status: proposed
 decisions:
   - "[[ADR-0129]]"
-implementation: "noch keine: So tief rechnet das Modell nicht (Kasten `depth` in [[53-purity]], `below_the_limit` in [[PURE-30]])"
+implementation: "`DEPTH` und `below_the_limit` in [[PURE-30]]"
 ---
 # PURE-59 Die Vorgabe für die Tiefe ist 1000
 
@@ -18,19 +18,19 @@ Satz N17 ([[ADR-0129]]), Karte zur Tiefe, „1000 Aufrufe“. Er gibt der großz
 (fib 6)
 ```
 
-`(tief 10)` braucht elf Aufrufe ineinander, `(tief 999)` tausend; beide liegen unter der Grenze. `(tief 1000)` braucht einen mehr und scheitert ([[PURE-29]]). Das Modell rechnet nur das erste:
+`(tief 10)` braucht elf Aufrufe ineinander, `(tief 999)` tausend; beide liegen unter der Grenze. `(tief 1000)` braucht einen mehr und scheitert ([[PURE-29]]):
 
 ```fuga clean value=10
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (tief 10)
 ```
 
-```fuga clean open=depth
+```fuga clean value=999
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (tief 999)
 ```
 
-```fuga clean open=depth
+```fuga clean value=_
 (defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
 (tief 1000)
 ```

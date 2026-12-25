@@ -21,7 +21,7 @@ Der Satz aus E17 Regel 10, wörtlich ([[ADR-0058]], Z1.34). Im Dokument wird die
 4x1[0.0;0.25;0.75;1.0]
 ```
 
-```fuga clean open=failure ticks=2 size=4x1
+```fuga clean value=2x1[0.0;1.0],_ size=4x1
 (let [ganz 1.0
       k (prev ganz 0.5)
       s (+ (prev s (generate (rel k) (fn [p] (- (* 2.0 p.uv.x) 0.5)))) (generate (rel k) (fn [p] 0.0)))]

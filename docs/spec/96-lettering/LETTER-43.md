@@ -40,7 +40,9 @@ fixed_call('hud', [PICTURE, STRING], PICTURE)
 
 @form('hud')
 def eval_hud(node, env, run):
-    b, s = library_values(node, env, run)
+    b, s = evaluate(node.items[1], env, run), tried(evaluate, node.items[2], env, run)
+    if isinstance(s, NoValue):                            # LETTER-45
+        return b
     line = set_text(s, {':size': single(0.05), ':align': Keyword(':left'), ':anchor': Keyword(':top')}, node)
     canvas, view = canvas_from(b, {None: 'Color'}, False, ':over', run), view_for(None)
     placed = place_of(Vector((f_sub(single(0.05), canvas.aspect), f_sub(1.0, single(0.05)))), None)

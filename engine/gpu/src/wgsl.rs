@@ -6,6 +6,7 @@ use fugator::{Head, Op};
 
 use crate::kernel::{self, Gives, Kernel, What};
 use crate::lanes::Kind;
+use crate::near;
 use crate::watch::Watch;
 
 /// How many lanes one workgroup computes; the largest number every device allows by default.
@@ -197,6 +198,10 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
     let smaller = |a: &str, b: &str| format!("select({a}, {b}, {b} < {a})");
     let larger = |a: &str, b: &str| format!("select({a}, {b}, {a} < {b})");
     let of_a_float = |rounded: &str| format!("with_sign({rounded}({}), {})", names[0], names[0]);
+    let called = |arguments: &str| {
+        let name = near::name(head).expect("it has a function");
+        format!("{name}({arguments})")
+    };
     let (text, of) = match (head, kind, names) {
         (Head::And, Kind::Bool, [_, _, ..]) => (names.join(" && "), Kind::Bool),
         (Head::Or, Kind::Bool, [_, _, ..]) => (names.join(" || "), Kind::Bool),
@@ -223,6 +228,16 @@ fn library(head: Head, kind: Kind, names: &[String]) -> Option<(What, Kind)> {
         (Head::RoundInt, Kind::Float, [a]) => (format!("whole(round({a}))"), Kind::Int),
         (Head::Int, Kind::Float, [a]) => (format!("whole({a})"), Kind::Int),
         (Head::Float, Kind::Int, [a]) => (format!("of_int({a})"), Kind::Float),
+        // Their values stay among the finite numbers, those of the others can leave them.
+        (Head::Sin | Head::Cos | Head::Tan, Kind::Float, [a]) => (called(a), kind),
+        (Head::Atan, Kind::Float, [y]) => (called(&format!("{y}, 1.0")), kind),
+        (Head::Atan2, Kind::Float, [y, x]) => (called(&format!("{y}, {x}")), kind),
+        (Head::Asin | Head::Acos | Head::Exp | Head::Log, Kind::Float, [a]) => {
+            return Some((What::Rounded(called(a)), kind));
+        }
+        (Head::Pow, Kind::Float, [x, y]) => {
+            return Some((What::Rounded(called(&format!("{x}, {y}"))), kind));
+        }
         _ => return None,
     };
     Some((What::Computed(text), of))
@@ -240,6 +255,15 @@ pub(crate) fn hash(before: usize, value: usize, kind: Kind) -> String {
     format!("bitcast<i32>(pcg(bitcast<u32>({before}) ^ {word}))")
 }
 
+/// Whether two values of this type have the same bits.
+pub(crate) fn same(a: usize, b: usize, kind: Kind) -> String {
+    let (a, b) = (name(a), name(b));
+    match kind {
+        Kind::Int | Kind::Bool => format!("{a} == {b}"),
+        Kind::Float => format!("bitcast<u32>({a}) == bitcast<u32>({b})"),
+    }
+}
+
 /// What `hash-float` makes of a hash (RAND-06): 24 bits over 2 to the 24. A `Float` holds both
 /// exactly, and what comes out.
 pub(crate) fn hash_float(hash: usize) -> String {
@@ -247,10 +271,26 @@ pub(crate) fn hash_float(hash: usize) -> String {
     format!("rounded(f32(bitcast<u32>({hash}) >> 8u) / 16777216.0)")
 }
 
+/// The noise at a place, with a seed (MATH-30).
+pub(crate) fn noise(at: &[usize], seed: usize) -> String {
+    let arguments: Vec<String> = at.iter().chain([&seed]).map(|&k| name(k)).collect();
+    format!("noise{}({})", at.len(), arguments.join(", "))
+}
+
+/// A number rounded to binary16 (RASTER-50).
+pub(crate) fn half(value: usize) -> String {
+    format!("half({})", name(value))
+}
+
 /// What the names of the library call. A whole number that a `Float` is rounded to has the sign of
 /// that, also where it is 0, which WGSL leaves open (LIB-21, LIB-22). The root of a number below 0 is
 /// none, which WGSL leaves open too; -0.0 is its own root. A `Float` beyond the range of an `Int`
 /// gives the nearer bound (LIB-25), where naga takes the largest `Float` in the range.
+///
+/// To binary16 a number is rounded in its bits. From 2 to the -14 on, 13 of its 23 digits go; below that it is
+/// so many times 2 to the -24, which it is multiplied with, since WGSL lets a division be off by a little.
+/// At a tie the last digit that stays becomes even. What is beyond 65504 is no
+/// finite number.
 ///
 /// The sign of a `Float` is turned and taken away in its bits, not by `-x` and `abs(x)`: the compiler
 /// of Windows makes a mark at an operand of those, sets it also where its own bytecode allows none, and
@@ -271,6 +311,17 @@ fn root(x: f32) -> f32 {
   let bits = bitcast<u32>(x);
   let found = select(bitcast<u32>(sqrt(x)), 0x7fc00000u, x < 0.0);
   return bitcast<f32>(select(found, bits, x == 0.0) ^ nothing);
+}
+fn half(x: f32) -> f32 {
+  let bits = bitcast<u32>(x) & 0x7fffffffu;
+  let shorter = (bits + 0xfffu + ((bits >> 13u) & 1u)) & 0xffffe000u;
+  let digits = (bits & 0x7fffffu) | 0x800000u;
+  let gone = 126u - clamp(bits >> 23u, 101u, 112u);
+  let parts = (digits + (1u << (gone - 1u)) - 1u + ((digits >> gone) & 1u)) >> gone;
+  let small = bitcast<u32>(f32(parts) * 5.9604644775390625e-8);
+  let found = select(small, shorter, bits >= 0x38800000u);
+  let held = select(found, 0x7f800000u, found > 0x477fe000u);
+  return bitcast<f32>((held | (bitcast<u32>(x) & 0x80000000u)) ^ nothing);
 }
 fn whole(x: f32) -> i32 {
   let below = select(i32(x), 2147483647, x >= 2147483648.0);
@@ -371,6 +422,7 @@ pub(crate) fn shader(kernel: &Kernel, same: usize) -> String {
         };
         body += &format!("  let {} = {value};\n", name(k));
     }
+    functions += &near::called(&body);
     let (end, needed) = watch.map_or_else(Default::default, Watch::at_the_end);
     body += &end;
     let results = kernel.results();

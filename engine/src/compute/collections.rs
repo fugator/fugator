@@ -10,6 +10,10 @@ use std::rc::Rc;
 
 use super::cells::Key;
 use super::each::Each;
+use super::lists::Asking;
+use super::long::Long;
+use super::mixing::Mixing;
+use super::sequence::Running;
 use super::{Task, Walk, port};
 use crate::arithmetic;
 use crate::check::NON_FINITE;
@@ -51,7 +55,7 @@ pub(super) enum Loop {
         /// How many elements there are, each a lane of the call.
         calls: usize,
     },
-    /// A `retain`: the key of each element is one lane of the call.
+    /// A `retain`, an `added` or a `removed`: the key of each element is one lane of the call.
     Retain {
         active: Vec<bool>,
         lists: Lists,
@@ -64,8 +68,17 @@ pub(super) enum Loop {
         calls: usize,
     },
     Steps(Steps),
+    /// A function of the library that asks another about each element of its lists.
+    Asking(Asking),
+    /// A loop that makes no steps here, as a kernel makes them, and one whose value is there.
+    Long(Long),
+    Given(Column),
     /// A `for-each`.
     Each(Each),
+    /// A `sequence`.
+    Sequence(Running),
+    /// A `lerp`, a `mix`, an `xfade` or a `smooth` in which methods of the program have a part.
+    Mixing(Box<Mixing>),
 }
 
 /// A `fold` or a form of `iterate`.
@@ -152,21 +165,21 @@ impl Walk<'_, '_, '_> {
     }
 
     /// Whether these are events: where a list or a pool must stand, the model does not say what they are.
-    fn no_events(&self, at: Key) -> Result<(), &'static str> {
+    pub(super) fn no_events(&self, at: Key) -> Result<(), &'static str> {
         match &self.computed(at).data {
             Data::Events(_) => Err(SIGNATURES),
             _ => Ok(()),
         }
     }
 
-    fn ints(&self, at: Key) -> &[i32] {
+    pub(super) fn ints(&self, at: Key) -> &[i32] {
         match &self.computed(at).data {
             Data::Int(values) => values,
             _ => unreachable!("the checker gives an Int"),
         }
     }
 
-    fn functions(&self, at: Key) -> Vec<Function> {
+    pub(super) fn functions(&self, at: Key) -> Vec<Function> {
         match &self.computed(at).data {
             Data::Function(values) => values.clone(),
             _ => unreachable!("the checker gives a function"),
@@ -227,13 +240,19 @@ impl Walk<'_, '_, '_> {
             Some(
                 Loop::Filter { calls: 0, .. }
                 | Loop::Retain { calls: 0, .. }
-                | Loop::Pool { calls: 0, .. },
+                | Loop::Pool { calls: 0, .. }
+                | Loop::Asking(Asking { calls: 0, .. }),
             ) => Vec::new(),
-            Some(Loop::Steps(Steps { call: None, .. })) => Vec::new(),
-            Some(Loop::Each(_)) => unreachable!("an operation is no for-each"),
+            Some(Loop::Steps(Steps { call: None, .. }) | Loop::Given(_)) => Vec::new(),
+            Some(Loop::Long(long)) => long.needs.clone(),
+            Some(Loop::Each(_) | Loop::Sequence(_)) => unreachable!("an operation is neither"),
+            Some(Loop::Mixing(_)) => unreachable!("an operation mixes nothing"),
             Some(Loop::Steps(steps)) => self.needs_of_the_applied(at, &steps.running),
             Some(
-                Loop::Filter { calls, .. } | Loop::Retain { calls, .. } | Loop::Pool { calls, .. },
+                Loop::Filter { calls, .. }
+                | Loop::Retain { calls, .. }
+                | Loop::Pool { calls, .. }
+                | Loop::Asking(Asking { calls, .. }),
             ) => self.needs_of_the_applied(at, &vec![true; *calls]),
         }
     }
@@ -265,7 +284,7 @@ impl Walk<'_, '_, '_> {
         let limit = options.first().map(|&(_, k)| self.ints((instance, k)));
         let limited = |lane: usize, n: usize| limit.map_or(n, |limit| n.min(count(limit[lane])));
         let lanes = 0..active.len();
-        let (lists, most) = match of {
+        let (lists, most): (Option<Lists>, Vec<usize>) = match of {
             Operation::Fold => {
                 let lists = self.elements_in(arg(1));
                 let most = lanes.map(|lane| lists.length(lane)).collect();
@@ -282,6 +301,19 @@ impl Walk<'_, '_, '_> {
                 )
             }
         };
+        if of != Operation::IterateAll {
+            let nodes: Vec<usize> = options
+                .iter()
+                .map(|&(_, k)| k)
+                .chain(args.iter().copied())
+                .collect();
+            let can_end_before = of == Operation::IterateUntil;
+            if let Some(begun) = self.begin_long(at, &nodes, active, &most, can_end_before) {
+                let is_there = matches!(begun, Loop::Given(_));
+                self.loops.insert(at, begun);
+                return Ok(is_there);
+            }
+        }
         let (step, done) = match of {
             Operation::IterateUntil => (arg(1), Some(arg(2))),
             _ => (arg(2), None),
@@ -415,6 +447,7 @@ impl Walk<'_, '_, '_> {
                 filled: true,
                 generation: 1,
                 since: k as u64,
+                awaits: false,
             },
         };
         let places = lengths.iter().flat_map(|&n| (0..n).map(place)).collect();
@@ -625,8 +658,10 @@ impl Walk<'_, '_, '_> {
             | Operation::Iterate
             | Operation::IterateUntil
             | Operation::IterateAll => {
-                let Some(Loop::Steps(steps)) = self.loops.remove(&at) else {
-                    unreachable!("it has begun")
+                let steps = match self.loops.remove(&at) {
+                    Some(Loop::Steps(steps)) => steps,
+                    Some(Loop::Given(value)) => return Ok(value),
+                    _ => unreachable!("it has begun"),
                 };
                 match steps.stages {
                     None => steps.value,
@@ -783,6 +818,7 @@ impl Walk<'_, '_, '_> {
                     filled: true,
                     generation: own[place].generation + 1,
                     since,
+                    awaits: false,
                 };
             }
             lengths[lane] = own.len();
@@ -793,6 +829,45 @@ impl Walk<'_, '_, '_> {
         let values = Lists::of_lengths(filled, Data::joined(&pieces));
         Ok(pools_of(lengths, places, values, pools.kinds.clone()))
     }
+}
+
+/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has
+/// there, and is filled after the others (SWAP-32).
+pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
+    let (mut lengths, mut filled) = (vec![0; active.len()], vec![0; active.len()]);
+    let (mut places, mut pieces) = (Vec::new(), Vec::new());
+    for lane in (0..active.len()).filter(|&lane| active[lane]) {
+        let from = places.len();
+        places.extend_from_slice(pools.places(lane));
+        let own = &mut places[from..];
+        let last = own.iter().filter(|place| place.filled);
+        let last = last.map(|place| place.since + 1).max().unwrap_or(0);
+        let ((old, old_from, _), (new, new_from, _)) =
+            (pools.values.piece(lane), start.values.piece(lane));
+        let (mut olds, mut news) = (old_from.., new_from..);
+        for ((place, first), since) in own.iter_mut().zip(start.places(lane)).zip(last..) {
+            let (kept, begun) = (
+                place.filled.then(|| olds.next()).flatten(),
+                first.filled.then(|| news.next()).flatten(),
+            );
+            if let Some(k) = kept {
+                pieces.push((old, k, 1));
+            }
+            if let Some(k) = begun.filter(|_| place.awaits) {
+                pieces.push((new, k, 1));
+                *place = Place {
+                    filled: true,
+                    generation: place.generation + 1,
+                    since,
+                    awaits: false,
+                };
+            }
+        }
+        lengths[lane] = own.len();
+        filled[lane] = own.iter().filter(|place| place.filled).count();
+    }
+    let values = Lists::of_lengths(filled, Data::joined(&pieces));
+    pools_of(lengths, places, values, pools.kinds.clone())
 }
 
 /// `sum` or `mean` over vectors: for each component by itself (COLL-71), over an empty list 0 in each
@@ -825,6 +900,8 @@ pub(super) fn aggregate(
     active: &[bool],
     float: bool,
 ) -> Data {
+    // They may be the texels of a raster.
+    let elements = elements.here();
     let lanes = 0..active.len();
     let on = |lane: usize| match active[lane] {
         true => spans[lane],

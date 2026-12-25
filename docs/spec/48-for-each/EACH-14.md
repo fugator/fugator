@@ -65,7 +65,7 @@ def innermost_context(start, node):
     """Walking from start down to node: 'branch' if the last context passed is a branch of an if, 'element' if the body of a for-each."""
     here, last = start, None
     for k in node.path[len(start.path):]:
-        if is_call(here) and here.items[0].text in ('if', 'for-each') and k >= 2:
+        if is_call(here) and here.items[0].text in ('if', 'for-each') and k >= 2 and not goes_on(here.items[k]):
             last = 'branch' if here.items[0].text == 'if' else 'element'
         here = here.items[k]
     return last

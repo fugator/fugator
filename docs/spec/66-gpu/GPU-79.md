@@ -51,6 +51,25 @@ Das gilt auch für einen Namen, dessen Typ erst ein Gebrauch im GPU-Körper fest
   (h a))
 ```
 
+Auch ein Interface braucht dort nur für den Texel eine Instanz ([[IFACE-11]]). Kennt der Prüfer das Raster nicht, ist der Texel wie ein Loch, und an ihm fehlt keine ([[TYPE-07]]):
+
+```fuga open=library size=2x1
+(definterface Hell [t] (heller [(x t)] -> t))
+(instance Hell Float (heller [x] (+ x 0.5)))
+(defop h [(x t)] -> t :where [(Hell t)] (heller x))
+(generate (rel 1.0) (fn [p] (h (texel nix p.px))))
+```
+
+Legt erst ein späterer Aufruf das Raster fest, fragt der Prüfer die Instanz am Typ, den der Texel dann hat:
+
+```fuga finding=E-TYP-12@4 size=2x1
+(defrecord R (x Float))
+(defop kleiner [(a t) (b t)] -> Bool :where [(Ord t)] (< a b))
+(let [a (generate (rel 1.0) (fn [p] (R :x p.uv.x)))
+      f (fn [b] (generate (rel 1.0) (fn [p] (if (kleiner (texel b p.px) (texel b p.px)) 1.0 0.0))))]
+  (f a))
+```
+
 Auf oberster Ebene sind es zwei Typen, und ein Wert auf der GPU steht nicht neben einem der CPU:
 
 ```fuga finding=E-TYP-09@2 size=2x1
@@ -161,7 +180,7 @@ Ein `match` im GPU-Körper fragt den Wert des Texels, auch im Payload eines Fall
   (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((Some (Aus)) 2.0) ((None) 3.0)))))
 ```
 
-```fuga clean open=holes size=2x1
+```fuga clean value=_ unfinished=3 size=2x1
 (defenum Stufe (An) (Aus))
 (let [a (generate (rel 1.0) (fn [p] (if (< p.uv.x 0.5) (An) (Aus))))]
   (generate (rel 1.0) (fn [p] (match (Some (texel a p.px)) ((Some (An)) 1.0) ((None) 3.0)))))

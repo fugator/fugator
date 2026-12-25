@@ -67,6 +67,14 @@ Eine Lampe ist kein Gerät, das Gerät heißt `licht`; und ein Bild-Ausgang lief
 (ready? wand)
 ```
 
+Auch die `Venue` ist keines:
+
+```fuga finding=E-GERAET-03@2,E-GERAET-03@3
+(Venue Foyer (Output wand :display 1))
+[(if (ok? Foyer) 1.0 0.0)
+ (seconds (age Foyer))]
+```
+
 An einer Art, von der kein Satz sagt, in welchem Modul der Bibliothek sie liegt, hält das Modell an und meldet nichts, was an ihr hängt ([[MOD-23]]):
 
 ```fuga clean open=library

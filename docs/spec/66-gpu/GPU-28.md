@@ -39,6 +39,34 @@ Ein Feld wechselnder Größe ist ein Feld, dessen Typ eine Liste, ein Pool, Even
   (generate (rel 1.0) (fn [p] (sum s.xs))))
 ```
 
+Ebenso in einer Methode eines Interface, die der GPU-Körper aufruft; der Fehler steht wie bei einem Operator am Aufruf ([[GPU-23]]):
+
+```fuga finding=E-GPU-03@5 size=2x1
+(defrecord S (xs (List Float)))
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell S (hell [s] (sum s.xs)))
+(let [s (S :xs [1.0 2.0])]
+  (generate (rel 1.0) (fn [p] (hell s))))
+```
+
+Der Prüfer nimmt die Instanz für den Typ, der dort steht ([[IFACE-11]]); die für `Float` liest kein solches Feld:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(defrecord S (xs (List Float)))
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell S (hell [s] (sum s.xs)))
+(instance Hell Float (hell [x] x))
+(generate (rel 1.0) (fn [p] (hell p.uv.x)))
+```
+
+```fuga finding=E-GPU-03@5 size=2x1
+(defrecord S (xs (List Float)))
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell S (hell [s] (sum s.xs)))
+(instance Hell Float (hell [x] x))
+(let [s (S :xs [1.0 2.0])] (generate (rel 1.0) (fn [p] (hell s))))
+```
+
 Ebenso eine Kurve, auch wenn der Delegate sie nur weitergibt:
 
 ```fuga finding=E-GPU-03@3 size=2x1
