@@ -293,6 +293,54 @@ Auch eine Methode kann sie geben, selbst oder als das, was sie bekommt:
   [(every-when (= t 1) (f t)) (every-when (= t 1) (h t))])
 ```
 
+Von zwei Funktionen, die ein `fn` oder ein Operator bekommt, zählt nur die, die er gibt:
+
+```fuga clean value=[1|2],[1|2],[1|2],[40|2],[40|2]
+(let [t     (+ (prev t 0) 1)
+      nimmt (fn [g] g)
+      f     (nimmt (fn [x] (* 1 x)))
+      h     (nimmt (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (f t)) (every-when (= t 1) (h t))])
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      nimmt (fn [g] g)
+      f     (nimmt (fn [x] (* 10 x)))
+      h     (nimmt (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (f t)) (every-when (= t 1) (h t))])
+```
+
+```fuga clean value=2,2,2,2,2
+(defop zweite [(g (Fn [Int] Int)) (h (Fn [Int] Int))] -> (Fn [Int] Int)
+  (let [y (g 1)] h))
+(let [t (+ (prev t 0) 1)
+      f (zweite (fn [x] (* 1 x)) (fn [x] (* 2 x)))]
+  (every-when (= t 1) (f t)))
+;; === swap 3
+(defop zweite [(g (Fn [Int] Int)) (h (Fn [Int] Int))] -> (Fn [Int] Int)
+  (let [y (g 1)] h))
+(let [t (+ (prev t 0) 1)
+      f (zweite (fn [x] (* 10 x)) (fn [x] (* 2 x)))]
+  (every-when (= t 1) (f t)))
+```
+
+Ruft die Funktion eine, die der Operator um den Körper bekommt, zählt auch die:
+
+```fuga clean value=1,1,1,40,40
+(defop reicht [(g (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (g x)))
+(defop lauf [(k (Fn [Int] Int)) (t Int)] -> Int
+  (let [f (reicht (fn [x] (k x)))]
+    (every-when (= t 1) (f t))))
+(let [t (+ (prev t 0) 1)]
+  (lauf (fn [x] (* 1 x)) t))
+;; === swap 3
+(defop reicht [(g (Fn [Int] Int))] -> (Fn [Int] Int) (fn [x] (g x)))
+(defop lauf [(k (Fn [Int] Int)) (t Int)] -> Int
+  (let [f (reicht (fn [x] (k x)))]
+    (every-when (= t 1) (f t))))
+(let [t (+ (prev t 0) 1)]
+  (lauf (fn [x] (* 10 x)) t))
+```
+
 Ruft ein Operator mit Typvariable darin eine Methode, sagt der Aufruf unter dem zweiten Namen, welche Instanz gilt:
 
 ```fuga clean value=1,1,1,40,40

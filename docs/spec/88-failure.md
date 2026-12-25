@@ -196,7 +196,7 @@ def size_shown(node, facts, given=None, seen=()):
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         e = bound_expression(node, facts)
-        return more(*given[b]) if b in given else node.text if b is None else id(b) if e is None else more(e)
+        return given[b] if b in given else node.text if b is None else id(b) if e is None else more(e)
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
@@ -207,7 +207,7 @@ def size_shown(node, facts, given=None, seen=()):
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
         return size if settled(size) else node.path
-    sizes = [more(form.items[-1], given | given_to(node, form, given, facts)) for form in forms_run(node, facts)]
+    sizes = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
     if sizes:
         return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
@@ -242,9 +242,9 @@ def settled(size):
     return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
 
 
-def given_to(call, form, given, facts):
-    """What a call gives the parameters of a defop, a fn or a method: {binding: (the argument, what is given where the call stands)}."""
-    return {b: (a, given) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
+def given_to(call, form, given, facts, seen=()):
+    """What a call gives the parameters of a defop, a fn or a method: {binding: the size of the argument}."""
+    return {b: size_shown(a, facts, given, seen) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
 def givens(path, facts, seen=()):
@@ -253,9 +253,9 @@ def givens(path, facts, seen=()):
     if not around:
         return [{}]
     form = max(around, key=lambda f: len(f.path))
-    calls = [call for call, head in facts.notes.get('calls', []) if any(form is f for f in forms_run(call, facts))]
-    if form.items[0].text == 'fn' and calls_of_fn(form, facts) is None:
-        calls = []
+    calls = calls_into(form, facts)
+    if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
+        calls = []                                        # it goes to a call that does not say what it gives
     return [outer | given_to(call, form, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (form.path,))] or givens(form.path, facts, seen)
 
 
