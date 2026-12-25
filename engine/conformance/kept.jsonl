@@ -2103,6 +2103,7 @@
 ["(defisland a :tick 60 :out [(e (Events Float))] (send 1.0 -> e))\n(let [t (seconds now) m (merge (for-each [x (port a e)] t))]\n  (generate (rel 1.0) (fn [p] (+ t (float (count m))))))", "what runs in every tick beside a merge, whose type the model asks for once without this hint"]
 ["(if false (merge [1]) 2)", "a merge of no events where nothing reads an output: the model looks at its type a second time"]
 ["(defisland a :tick 60 :out [(e (Events (List Int)))] (send [1] -> e))\n(generate (rel 1.0) (fn [p] (count (for-each [x (merge (port a e))] x))))", "a list that a texel would write, which only the type of what a merge gives shows (#786)"]
+["(Sound g :file \"a.wav\")\n(let [l []] (audio g l l))", "a list whose type only an `audio` that is not written as it must be could fix (FIND-04)"]
 ["(use core :as c)\n(let [c/sin [1 2]] (count c/sin))", "a binding with the name of what a module of the library holds, under a count (LET-08, #786)"]
 ["(at [1 2] 1/2 :edge)", "an `at` whose options cannot be told apart, beside a leaf that is no number (READ-21, FIND-16)"]
 ["(at [1 [2 1a]] 0 :edge)", "an `at` whose options cannot be told apart, beside a leaf that is no number (READ-21, FIND-16)"]

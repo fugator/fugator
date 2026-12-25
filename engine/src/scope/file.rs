@@ -66,7 +66,7 @@ impl<'a> Walk<'_, 'a> {
         let is_bound = source.is_none_or(|name| self.has_a_binding(name));
         match look {
             Look::Texture if is_bound => {
-                self.nobody_knows(node, part::LIBRARY);
+                self.nobody_reads(node, part::LIBRARY);
                 return Some(());
             }
             Look::Count if is_bound || kind.is_none() => return None,
@@ -77,7 +77,7 @@ impl<'a> Walk<'_, 'a> {
         });
         let Some((args, options)) = written else {
             if look != Look::Count {
-                self.nobody_knows(node, SIGNATURES);
+                self.nobody_reads(node, SIGNATURES);
                 return Some(());
             }
             // It takes one argument, as with a list (DEFOP-34).
@@ -123,6 +123,13 @@ impl<'a> Walk<'_, 'a> {
         }
         self.children(node, &read, context);
         Some(())
+    }
+
+    /// Such a form that is not written as FILE-76 has it. What it does with the names in it, nobody knows.
+    fn nobody_reads(&mut self, node: usize, reason: &'static str) {
+        let before = self.out.under_unknown.len();
+        self.nobody_knows(node, reason);
+        self.are_missed(before);
     }
 
     /// What stands behind the head of such a form: its arguments, then its options, no word twice.

@@ -23,9 +23,7 @@ impl Walk<'_, '_> {
     pub(super) fn beside_the_top(&mut self, node: usize) {
         let before = self.out.under_unknown.len();
         self.broken(node, "E-FORM-04", &[], Context::default());
-        for unseen in &mut self.out.under_unknown[before..] {
-            unseen.is_in_a_definition = true;
-        }
+        self.are_missed(before);
     }
 
     /// Whether the `use` of a module that does not exist may bring the name at this node: then that the

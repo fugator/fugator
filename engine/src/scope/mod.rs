@@ -731,8 +731,10 @@ impl Use {
 pub(crate) struct Unseen {
     /// What it means.
     pub(crate) binding: usize,
-    /// Whether the form defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42).
-    pub(crate) is_in_a_definition: bool,
+    /// Whether the model does not see it there and says that nothing fixes its type, against FIND-04 and FIND-14: in a
+    /// form that defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42), and in one that reads
+    /// a source and is not written as FILE-76 has it.
+    pub(crate) is_missed: bool,
 }
 
 /// A program of which the engine lacks no part, with its names resolved.

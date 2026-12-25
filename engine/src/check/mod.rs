@@ -1576,11 +1576,10 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = &self.scoped.under_unknown;
         let unseen = under.iter().map(|of| &of.binding).chain(&self.unseen);
         let mut free: Vec<Type> = unseen.map(|&k| self.own[k].unwrap_or(ANY)).collect();
-        // The model says at what stands in a definition beside the top level that nothing fixes its type (FIND-09,
-        // FIND-14).
+        // Of some the model says that nothing fixes their type.
         for (unseen, &of) in under.iter().zip(&free) {
             let mut open = self.types.open(of).into_iter();
-            if unseen.is_in_a_definition && open.any(|v| self.is_wrong_alone(v)) {
+            if unseen.is_missed && open.any(|v| self.is_wrong_alone(v)) {
                 self.unstated.get_or_insert(FAULT);
             }
         }
