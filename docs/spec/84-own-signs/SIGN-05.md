@@ -468,6 +468,17 @@ Fehlt das Zeichen für zwei Typen, ist das ein Fehler, und er hat einen Befund. 
      2.0))
 ```
 
+Legen zwei Definitionen dieselben Typen fest, ist nur das der Fehler ([[SIGN-03]]). Was der Aufruf ergibt, weiß der Prüfer dann nicht und meldet dort nichts:
+
+```fuga finding=E-NAME-02@3
+(defrecord Meter (wert Float))
+(defop + [(a Meter) (b Meter)] -> Meter a)
+(defop + [(a Meter) (b Meter)] -> Float 1.0)
+(let [m (Meter :wert 1.0)
+      x (list (+ m m))]
+  (= x []))
+```
+
 Er nennt, was das Programm hat, oder die Zeile, die fehlt. Von mehr als zwei Argumenten nennt er den ersten Schritt, der nicht geht; was dieser ergäbe, weiß der Prüfer nicht ([[TYPE-31]]):
 
 ```pycon

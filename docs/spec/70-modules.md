@@ -515,7 +515,7 @@ def written_out(text, trees):
             return node
         node = chains.get(node.path, node)
         head = built_in(node, facts)
-        holds = head == 'hold-when' or head == 'try' and ':hold' in map(text_of, node.items)
+        holds = head in ('hold-when', 'try')
         whole = Seq(node.open, tuple(over(item, around + 'v' * holds) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
     return written_anew(trees, [over(tree, 'v') for tree in trees])
