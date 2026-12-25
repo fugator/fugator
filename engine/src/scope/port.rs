@@ -190,7 +190,10 @@ impl<'a> Walk<'_, 'a> {
                     let of = &outside.outputs[output];
                     let is_typed = match of.owner {
                         Owner::Island(_) => true,
-                        Owner::Device(k) => outside.sources.devices[k].names_its_outputs(),
+                        Owner::Device(k) => {
+                            let names = outside.sources.devices[k].names_its_outputs();
+                            names || of.declared.is_some()
+                        }
                         Owner::Main | Owner::Show => false,
                     };
                     entry.from.is_none() || is_typed
@@ -289,7 +292,7 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    fn number(&self, node: usize) -> Option<&'a str> {
+    pub(super) fn number(&self, node: usize) -> Option<&'a str> {
         self.leaf(node).filter(|t| leaf::kind(t) == Kind::Number)
     }
 
@@ -397,7 +400,8 @@ impl<'a> Walk<'_, 'a> {
             let own = input.filter(|entry| entry.from.is_none());
             let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
             events |= of.0;
-            let has_no_start = options.init.is_none() && of.1.is_none();
+            let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
+            let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
             let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();

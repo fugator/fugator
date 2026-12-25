@@ -701,7 +701,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
-            Role::ToWrite { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::ToWrite { args, .. } | Role::Osc(args) => {
+                Task::each(instance, args.iter().copied(), active)
+            }
             _ => Vec::new(),
         }
     }
@@ -846,6 +848,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
+            Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
             Role::Dated(dated) => self.compute_dated(at, *dated, active)?,
             Role::FormatTime {

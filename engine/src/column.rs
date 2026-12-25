@@ -71,6 +71,8 @@ pub(crate) enum Data {
     Audio(Vec<Rc<[Voice]>>),
     /// What a `Folder` takes (FILE-88): the name of a file and what is to stand in it.
     ToWrite(Vec<Rc<(String, Value)>>),
+    /// Messages for the network (DEVICE-91): the address and the arguments.
+    OscMessage(Vec<Rc<(String, Vec<Value>)>>),
     /// Texels of a raster that lie on a device; only in a [`Raster`].
     Away(Rc<Away>),
 }
@@ -469,6 +471,7 @@ impl Data {
             Data::Raster(v) => v.len(),
             Data::Audio(v) => v.len(),
             Data::ToWrite(v) => v.len(),
+            Data::OscMessage(v) => v.len(),
             Data::Away(v) => v.there.len(),
         }
     }
@@ -607,6 +610,7 @@ impl Data {
             Data::Raster(v) => Data::Raster(pick(v, lanes)),
             Data::Audio(v) => Data::Audio(pick(v, lanes)),
             Data::ToWrite(v) => Data::ToWrite(pick(v, lanes)),
+            Data::OscMessage(v) => Data::OscMessage(pick(v, lanes)),
             Data::Away(_) => self.here().pick(lanes),
         }
     }
@@ -648,6 +652,7 @@ impl Data {
             Data::Raster(v) => grow(v, lanes),
             Data::Audio(v) => grow(v, lanes),
             Data::ToWrite(v) => grow(v, lanes),
+            Data::OscMessage(v) => grow(v, lanes),
             Data::Away(_) => unreachable!("{IN_A_RASTER}"),
         }
     }
@@ -686,6 +691,7 @@ impl Data {
             Some(Data::Raster(_)) => of!(Raster),
             Some(Data::Audio(_)) => of!(Audio),
             Some(Data::ToWrite(_)) => of!(ToWrite),
+            Some(Data::OscMessage(_)) => of!(OscMessage),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
             Some(Data::Civil(kind, _)) => {
                 let mut all = Vec::new();
@@ -870,6 +876,12 @@ impl Data {
                 };
                 v.iter().map(|of| size(of)).collect()
             }
+            Data::OscMessage(v) => {
+                let size = |(address, arguments): &(String, Vec<Value>)| {
+                    1 + address.len() + arguments.iter().map(carried::size).sum::<usize>()
+                };
+                v.iter().map(|of| size(of)).collect()
+            }
             _ => vec![1; self.len()],
         }
     }
@@ -903,6 +915,13 @@ impl Data {
                 Value::ToWrite {
                     name: name.clone(),
                     content: Box::new(content.clone()),
+                }
+            }
+            Data::OscMessage(v) => {
+                let (address, arguments) = &*v[lane];
+                Value::OscMessage {
+                    address: address.clone(),
+                    arguments: arguments.clone(),
                 }
             }
             Data::Record(of) => {
@@ -1048,6 +1067,10 @@ impl Data {
             Value::ToWrite { name, content } => {
                 let one = Rc::new((name.clone(), (**content).clone()));
                 Data::ToWrite(vec![one; lanes])
+            }
+            Value::OscMessage { address, arguments } => {
+                let one = Rc::new((address.clone(), arguments.clone()));
+                Data::OscMessage(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
             Value::Pair(parts) => {
@@ -1336,7 +1359,8 @@ impl Data {
             | Data::Away(_)
             | Data::Raster(_)
             | Data::Audio(_)
-            | Data::ToWrite(_) => false,
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => false,
         }
     }
 
@@ -1401,8 +1425,8 @@ impl Data {
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
             }
-            (Data::Audio(_) | Data::ToWrite(_), _) => {
-                unreachable!("the checker compares no sounds and no files")
+            (Data::Audio(_) | Data::ToWrite(_) | Data::OscMessage(_), _) => {
+                unreachable!("the checker compares no sounds, no files and no messages")
             }
             (
                 Data::Int(_)
@@ -1535,7 +1559,8 @@ impl Data {
             | Data::Away(_)
             | Data::Raster(_)
             | Data::Audio(_)
-            | Data::ToWrite(_) => unreachable!("they have no equality"),
+            | Data::ToWrite(_)
+            | Data::OscMessage(_) => unreachable!("they have no equality"),
         }
     }
 
@@ -1778,6 +1803,7 @@ impl Data {
             (Data::Raster(a), Data::Raster(b)) => Data::Raster(pick(condition, a, b)),
             (Data::Audio(a), Data::Audio(b)) => Data::Audio(pick(condition, a, b)),
             (Data::ToWrite(a), Data::ToWrite(b)) => Data::ToWrite(pick(condition, a, b)),
+            (Data::OscMessage(a), Data::OscMessage(b)) => Data::OscMessage(pick(condition, a, b)),
             (Data::Record(a), Data::Record(b)) => {
                 Data::record(&a.names, each(condition, &a.fields, &b.fields), a.lanes)
             }
@@ -2144,6 +2170,7 @@ impl Column {
             | Data::List(_)
             | Data::Pool(_)
             | Data::ToWrite(_)
+            | Data::OscMessage(_)
             | Data::Raster(_)
             | Data::Away(_) => vec![true; active.len()],
         };

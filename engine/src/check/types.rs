@@ -42,6 +42,8 @@ pub(super) enum Name {
     ToWrite {
         is_a_picture: bool,
     },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
@@ -811,6 +813,7 @@ impl Types {
             Name::Duration => Declared::Duration,
             Name::Audio => Declared::Audio,
             Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
+            Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),

@@ -14,7 +14,7 @@ use super::events::Paths;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::{
-    self, CONTENT, Declaration, FALLBACK, HEARD, Kind, Ports, Shows, Sink, Sounding, THERE,
+    self, CONTENT, Declaration, FALLBACK, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding, THERE,
 };
 use crate::effect::{BUILT_IN, Goal, SIGNATURES, head_of};
 use crate::leaf::{self, Kind as Leaf};
@@ -131,6 +131,7 @@ impl<'a> Walk<'_, 'a> {
             Some((word, words)) => first(word).and_then(|vector| self.entries(vector, words)),
             None => Some(Vec::new()),
         };
+        let channels = first(":channels").and_then(|node| self.number(node)?.parse().ok());
         let index = self.out.outside.sources.devices.len();
         let outside = &mut self.out.outside;
         let is_first = outside.sources.device(name).is_none();
@@ -140,10 +141,18 @@ impl<'a> Walk<'_, 'a> {
             outputs.push((output.name.clone(), outside.outputs.len()));
             outside.outputs.push(output);
         };
-        if let Ports::Events(port) | Ports::Files(port) = kind.ports {
+        if let Ports::Files(port) = kind.ports {
             add(Output {
                 events: true,
                 ..Output::new(owner, port)
+            });
+        }
+        for of in kind.brings() {
+            add(Output {
+                events: of.events,
+                declared: of.declared(channels),
+                before: of.start(),
+                ..Output::new(owner, of.name)
             });
         }
         let mut named = HashSet::new();
@@ -159,7 +168,7 @@ impl<'a> Walk<'_, 'a> {
                         entry: k,
                     },
                 }),
-                Ports::Outputs => add(Output {
+                Ports::Outputs | Ports::Words => add(Output {
                     events: entry.events,
                     is_unread: entry.is_unread,
                     init: entry.init,
@@ -290,8 +299,10 @@ impl<'a> Walk<'_, 'a> {
         };
         let of = &devices[device];
         let starts = of.entries.iter().flatten();
-        // DEVICE-08: of an entry that no message fills, nobody looks at the type of its start value.
-        let unfit = starts.clone().filter(|entry| !self.fits_an_entry(entry));
+        // DEVICE-08, DEVICE-09: of an entry that no message fills, nobody looks at the type of its start value.
+        let unfit = starts
+            .clone()
+            .filter(|entry| !self.fits_an_entry_of(of, entry));
         let unfit = unfit.filter_map(|entry| entry.init);
         let unfit: Vec<_> = unfit.map(|init| init..self.out.ends[init]).collect();
         let otherwise = of.option(":else").filter(|_| of.kind.has_a_path());
@@ -429,10 +440,8 @@ impl<'a> Walk<'_, 'a> {
                 found.push(("W-HINWEIS-23", of.node));
             }
             // DEVICE-22.
-            let channels = of
-                .option(":channels")
-                .filter(|_| of.kind.ports == Ports::Sound);
-            let channels = channels.and_then(|node| tree.leaf(node)?.parse::<f64>().ok());
+            let has_channels = of.kind.options.contains(&":channels");
+            let channels = of.channels(tree).filter(|_| has_channels);
             if channels.is_some_and(|channels| ![1.0, 2.0].contains(&channels)) {
                 found.push(("E-GERAET-02", of.node));
             }
@@ -510,14 +519,32 @@ impl<'a> Walk<'_, 'a> {
             return;
         }
         for entry in entries {
-            // DEVICE-08, DEVICE-10.
-            if !self.fits_an_entry(entry) {
+            // DEVICE-08, DEVICE-09, DEVICE-10.
+            if !self.fits_an_entry_of(of, entry) {
                 found.push(("E-GERAET-02", entry.node));
+            }
+            if of.kind.ports == Ports::Words {
+                continue;
             }
             if self.has_a_list_before_a_field(self.carried(entry), &mut Vec::new()) {
                 found.push(("E-GERAET-02", entry.node));
             }
         }
+    }
+
+    /// Whether what this device hears may have the type of the entry.
+    fn fits_an_entry_of(&self, device: &Declaration, entry: &Entry) -> bool {
+        match device.kind.ports {
+            Ports::Words => self.is_a_word(entry),
+            _ => self.fits_an_entry(entry),
+        }
+    }
+
+    /// Whether a word of a line may have the type of an entry of a `Serial` (DEVICE-09).
+    fn is_a_word(&self, entry: &Entry) -> bool {
+        let mut names = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
+        self.leaf(self.carried(entry))
+            .is_some_and(|name| names.any(|of| *of == name))
     }
 
     /// Whether a message may have the type of an entry of an `OscIn` (DEVICE-08); so also where nobody knows it.
@@ -685,6 +712,10 @@ impl<'a> Walk<'_, 'a> {
         let mut devices = std::mem::take(&mut self.out.outside.sources.devices);
         for (index, of) in devices.iter_mut().enumerate() {
             let outputs = of.outputs.clone();
+            let entries = of.entries.iter().flatten();
+            let fits: Vec<bool> = entries
+                .map(|entry| self.fits_an_entry_of(of, entry))
+                .collect();
             let mut named = HashSet::new();
             for (k, entry) in of.entries.iter_mut().flatten().enumerate() {
                 // Of two of one name the first has it (E-NAME-02).
@@ -692,7 +723,7 @@ impl<'a> Walk<'_, 'a> {
                 let mut outputs = outputs.iter().filter(|_| is_first);
                 let output = outputs.find(|output| output.0 == entry.word);
                 let is_read = output.is_some_and(|output| read.contains(&output.1));
-                let has_a_start = entry.init.is_some() && self.fits_an_entry(entry);
+                let has_a_start = entry.init.is_some() && fits[k];
                 if has_a_start {
                     of.starts.push(k);
                 }
@@ -764,14 +795,27 @@ impl<'a> Walk<'_, 'a> {
             )
         });
         let voices: Vec<usize> = voices.map(|(node, _)| node).collect();
+        let microphones = self.reads_of_samples();
         let (mut sounds, mut sampled) = (Vec::new(), HashSet::new());
+        let (mut misheard, mut unclear) = (Vec::new(), None);
         let mut paths = Paths::new(&self.out);
         let mut writers: HashMap<usize, Vec<(usize, usize)>> = HashMap::new();
         for (unit, (first, body)) in units.iter().enumerate() {
             let island = outside.islands.iter().find(|island| island.node == *first);
             let has_samples = island.is_some_and(|island| island.samples || island.blocks);
-            if !outputs.is_empty() || has_samples && !voices.is_empty() {
+            if !outputs.is_empty() || !microphones.is_empty() || has_samples && !voices.is_empty() {
                 let reached = paths.reached(body);
+                let here = |&&(node, _): &&(usize, _)| {
+                    reached[node]
+                        || island.is_some_and(|of| of.inputs.iter().any(|entry| entry.node == node))
+                };
+                for &(node, is_stereo) in microphones.iter().filter(here) {
+                    if !has_samples {
+                        misheard.push(node);
+                    } else if is_stereo || island.is_some_and(|island| island.blocks) {
+                        unclear.get_or_insert(node);
+                    }
+                }
                 for &(node, sink) in outputs.iter().filter(|output| reached[output.0]) {
                     writers.entry(sink).or_default().push((unit, node));
                 }
@@ -809,11 +853,37 @@ impl<'a> Walk<'_, 'a> {
         if paths.is_large() {
             self.unstated(LARGE);
         }
-        if let Some(block) = sounds.iter().find(|of| of.is_a_block) {
-            self.open_at(block.node, SOUND_TYPES);
+        let block = sounds.iter().find(|of| of.is_a_block);
+        if let Some(node) = block.map(|of| of.node).or(unclear) {
+            self.open_at(node, SOUND_TYPES);
         }
         self.out.outside.sounds = sounds;
+        self.out.outside.misheard = misheard;
         self.out.outside.sampled = sampled;
+    }
+
+    /// The places that read the samples of a microphone, and whether it has two channels (DEVICE-20): each `port` and
+    /// each input of an island.
+    fn reads_of_samples(&self) -> Vec<(usize, bool)> {
+        let (tree, outside) = (self.tree, &self.out.outside);
+        let is_stereo = |source: &str, port: &str| {
+            let mut devices = outside.sources.devices.iter().rev();
+            let of = devices.find(|of| of.name == source && of.brings(SAMPLES).is_some())?;
+            (port == SAMPLES).then(|| of.channels(tree) == Some(2.0))
+        };
+        let reads = outside.reads.iter().filter(|read| !read.is_input);
+        let ports = reads.filter_map(|read| {
+            let &[_, source, port, ..] = tree.call_of(read.node)? else {
+                return None;
+            };
+            Some((read.node, is_stereo(self.leaf(source)?, self.leaf(port)?)?))
+        });
+        let inputs = outside.islands.iter().flat_map(|island| &island.inputs);
+        let inputs = inputs.filter_map(|entry| {
+            let source = self.leaf(entry.from?)?;
+            Some((entry.node, is_stereo(source, &entry.word)?))
+        });
+        ports.chain(inputs).collect()
     }
 }
 
