@@ -25,6 +25,7 @@ pub mod look;
 pub mod machine;
 mod page;
 mod places;
+mod room;
 mod settle;
 mod svg;
 mod ways;
@@ -38,7 +39,8 @@ pub use command::draw;
 pub use data::json;
 pub use layout::{Layout, Point, Rect};
 pub use page::page;
-pub use places::{Places, beside, ground, names};
+pub use places::{Places, beside, names};
+pub use room::Opened;
 pub use svg::svg;
 
 /// The graph of a text.

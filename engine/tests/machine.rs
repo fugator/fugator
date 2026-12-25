@@ -4,7 +4,7 @@
 use fugator::graph::diagram::Diagram;
 use fugator::graph::drawing::{Piece, Way};
 use fugator::graph::machine::Machine;
-use fugator::graph::{Entry, Graph, Layout, Point, Rect, of_text};
+use fugator::graph::{Carries, End, Entry, Graph, Layout, Point, Rect, of_text};
 
 /// How many diagrams the tests are held against.
 const MACHINES: usize = 600;
@@ -189,7 +189,14 @@ fn each_line_is_an_arrow() {
             assert_eq!(line.is_back, of.is_back);
             let written = &text[line.range.clone()];
             assert!(written.contains(of.goal) && written.starts_with('('));
-            assert!(!line.words.is_empty());
+            // Where no box says it, or what is computed or named there, the line does.
+            let is_open = !of.is_back && of.goal.contains(char::is_lowercase);
+            assert_eq!(
+                line.goal.is_some(),
+                is_open || says_nothing(of.goal),
+                "{text}"
+            );
+            assert!(!line.words.is_empty() && line.text().starts_with(&line.words));
         }
         assert!(is(machine.start, start), "{start} in {text}");
     });
@@ -207,6 +214,8 @@ fn nothing_of_a_line_is_lost() {
         "(back-to _ :after IT)",
         "(to IT :when true)",
         "(to (B IT) :when true)",
+        "(to (B (+ IT 1)) :when true)",
+        "(to (if IT (A) (B)) :when (and (> helligkeit 0.02) (< lautstaerke 0.75) (> besucher 3)))",
         "(to)",
         "(away IT)",
         "IT",
@@ -227,10 +236,13 @@ fn nothing_of_a_line_is_lost() {
         }
         let (graph, text) = with("\"lost\"");
         let machine = states(&graph).opens.expect("a diagram");
-        let mut words = machine.lines.iter().map(|line| &line.words);
+        let mut words = machine.lines.iter().map(|line| line.text());
         let mut titles = machine.states.iter().map(|state| &state.title);
         let is_seen = |of: &String| of.contains("lost");
-        assert!(words.any(is_seen) || titles.any(is_seen), "{text}");
+        assert!(
+            words.any(|of| is_seen(&of)) || titles.any(is_seen),
+            "{text}"
+        );
         let (graph, text) = with("q.x");
         let inputs = states(&graph).inputs;
         let is_it =
@@ -242,6 +254,106 @@ fn nothing_of_a_line_is_lost() {
         let (graph, text) = with("wall-clock");
         assert_eq!(states(&graph).reads, ["wall-clock"], "{text}");
     }
+}
+
+/// What the pattern of a group binds, or that behind `:on`, comes from nowhere outside (STATES-09), and what a `prev` in
+/// a line looks back at comes from the tick before.
+#[test]
+fn a_line_takes_what_stands_outside() {
+    let inputs = |line: &str| {
+        let text = format!("(let [k (g 1) m (g 2) z (states (A 0) {line}) q (h z)] q)");
+        let graph = of_text(&text).expect("a text");
+        let node = graph.nodes.iter().position(|node| node.opens.is_some());
+        let node = node.expect("it has a diagram");
+        let wires = (0..graph.nodes[node].inputs.len()).map(|k| {
+            let name = graph.nodes[node].inputs[k].name.clone();
+            let to = End::Input(node, k);
+            let wire = graph.wires.iter().find(|wire| wire.to == to);
+            (
+                name.expect("a name"),
+                wire.expect("a wire").carries == Carries::Before,
+            )
+        });
+        wires.collect::<Vec<_>>()
+    };
+    let of = |names: &[(&str, bool)]| {
+        let names = names.iter().map(|(name, back)| (name.to_string(), *back));
+        names.collect::<Vec<_>>()
+    };
+    for (line, names) in [
+        ("((A k) (to (A (+ k 1)) :when (> k 2)))", of(&[])),
+        (
+            "((A _) (to (A (+ k 1)) :when (> k 2)))",
+            of(&[("k", false)]),
+        ),
+        ("((A k) (to (A m) :when (> k 2)))", of(&[("m", false)])),
+        ("((A _) (to (A k) :on (Go k) :when (> k 2)))", of(&[])),
+        (
+            "((A _) (to (A k) :on (Go k)) (to (A k) :when true))",
+            of(&[("k", false)]),
+        ),
+        ("((A _) (back-to (A k) :when (> k 2)))", of(&[("k", false)])),
+        (
+            "((A _) (to (B) :when (> (prev q 0) 2)))",
+            of(&[("q", true)]),
+        ),
+        (
+            "((A _) (to (B) :when (> k (prev k 0))))",
+            of(&[("k", false), ("k", true)]),
+        ),
+        ("((A k) (to (B) :when (> k (prev k 0))))", of(&[])),
+    ] {
+        assert_eq!(inputs(line), names, "{line}");
+    }
+}
+
+/// A case is the same with the prefix of its module (MOD-19), and so is its box.
+#[test]
+fn a_prefix_makes_no_other_state() {
+    with_each(|text, _, _, _, machine| {
+        let mut with = String::new();
+        let mut chance = Chance(text.len() as u64);
+        for (k, c) in text.char_indices() {
+            let is_a_case = text[..k].ends_with('(') && c.is_uppercase();
+            if is_a_case && chance.below(2) == 0 {
+                with += "b/";
+            }
+            with.push(c);
+        }
+        let graph = of_text(&with).expect("a text");
+        let mut machines = graph.nodes.iter().filter_map(|node| node.opens.as_ref());
+        let other = machines.next().expect("a diagram");
+        let titles = |of: &Machine| {
+            let states = of.states.iter();
+            let title = |title: &String| title.replace("b/", "");
+            let states = states.map(|state| (title(&state.title), state.around));
+            states.collect::<Vec<_>>()
+        };
+        assert_eq!(titles(other), titles(machine), "{with}");
+        let ways = |of: &Machine| {
+            let ways = of.lines.iter().map(|line| (line.from, line.to));
+            (of.start, ways.collect::<Vec<_>>())
+        };
+        assert_eq!(ways(other), ways(machine), "{with}");
+    });
+}
+
+/// Two boxes in the same one, or in none, are called differently.
+#[test]
+fn each_box_has_a_title_of_its_own() {
+    with_each(|text, _, _, _, machine| {
+        for (k, state) in machine.states.iter().enumerate() {
+            let same = |of: &&fugator::graph::machine::State| {
+                (of.around, &of.title) == (state.around, &state.title)
+            };
+            let first = machine.states.iter().find(same).expect("itself");
+            assert!(
+                std::ptr::eq(first, &machine.states[k]),
+                "{} in {text}",
+                state.title
+            );
+        }
+    });
 }
 
 /// Each state that the text says has one box, and it lies in the smallest that stands for more: no other lies between
@@ -294,6 +406,37 @@ fn end(way: &Way) -> Point {
         Some(Piece::To(end)) => *end,
         _ => panic!("no arrow ends in a corner"),
     }
+}
+
+/// Only those that lead to the same goal in the same way share a lane, so that one sees which of them lead back.
+#[test]
+fn each_kind_of_arrow_has_its_lane() {
+    // Where it runs beside the boxes, and from where to where.
+    let lane = |way: &Way| match way.pieces[..] {
+        [_, Piece::Around(corner, _), .., Piece::To(to)] => {
+            let (top, bottom) = (way.from.y.min(to.y), way.from.y.max(to.y));
+            Some((corner.x, top, bottom))
+        }
+        _ => None,
+    };
+    let mut met = 0;
+    with_each(|text, _, _, graph, machine| {
+        let layout = Layout::of(graph);
+        let node = graph.nodes.iter().position(|node| node.opens.is_some());
+        let node = node.expect("it has a diagram");
+        let (_, diagram) = layout.diagram(node).expect("it is open");
+        let lanes = machine.lines.iter().zip(&diagram.arrows);
+        let lanes = lanes.filter_map(|(line, way)| Some(((line.to, line.is_back), lane(way)?)));
+        let lanes: Vec<_> = lanes.collect();
+        for (a, (goal, (x, top, bottom))) in lanes.iter().enumerate() {
+            for (other, (at, from, to)) in &lanes[..a] {
+                let is_beside = (x - at).abs() > 1.0 || bottom < from || to < top;
+                assert!(goal == other || is_beside, "{text}");
+                met += usize::from(goal != other);
+            }
+        }
+    });
+    assert!(met > 1000, "{met}");
 }
 
 /// The boxes lie in one another as the states do, and else none lies on another. An arrow leaves the box of its group

@@ -96,6 +96,8 @@ enum Binds {
     Each,
     /// Names that the whole body sees, and nothing else in the form.
     Body,
+    /// The names of a group of a `states`, which each of its lines sees (STATES-09).
+    Group,
 }
 
 /// What each node of a tree is.
@@ -383,6 +385,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 1;
                 }
             }
+            "states" => {
+                // STATES-01: behind `:events` stands an expression, everything else is a group.
+                let is_word = |k: usize| tree.keyword(children[k]).is_some();
+                for k in (2..children.len()).filter(|&k| !is_word(k) && !is_word(k - 1)) {
+                    self.group(children[k]);
+                }
+            }
             "fn" => self.parameters(node, children, 1, true),
             "for-each" => {
                 self.body(children, 2);
@@ -441,6 +450,38 @@ impl<'t, 'a> Meanings<'t, 'a> {
             // The name of a declaration.
             _ if self.slots[node] == Slot::Form => self.words(&children[1..], 1),
             _ => {}
+        }
+    }
+
+    /// A group of a `states`, a pattern with its lines (STATES-02).
+    fn group(&mut self, node: usize) {
+        let tree = self.tree;
+        let Some(&[pattern, ref lines @ ..]) = tree.call_of(node) else {
+            return;
+        };
+        self.slots[node] = Slot::Part;
+        self.slots[pattern] = self.pattern(pattern);
+        self.binds[node] = Binds::Group;
+        self.binders.insert(node, self.of_a_pattern(pattern));
+        for &line in lines {
+            let Some(parts) = tree.call_of(line) else {
+                continue;
+            };
+            self.slots[line] = Slot::Part;
+            self.branches(parts, 1);
+            self.slots[parts[0]] = Slot::Word;
+            // STATES-19: `back-to` has a pattern for its aim. STATES-09: the names of the one behind `:on` hold in
+            // the line.
+            let goes_back = tree.leaf(parts[0]) == Some("back-to");
+            let on = parts.iter().position(|&k| tree.keyword(k) == Some(":on"));
+            let [aim, on] = [goes_back.then_some(1), on.map(|on| on + 1)]
+                .map(|at| at.and_then(|at| parts.get(at).copied()));
+            for pattern in [aim, on].into_iter().flatten() {
+                self.slots[pattern] = self.pattern(pattern);
+            }
+            self.binds[line] = Binds::Body;
+            let binders = on.map_or(Vec::new(), |on| self.of_a_pattern(on));
+            self.binders.insert(line, binders);
         }
     }
 
@@ -686,8 +727,12 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     let names = self.innermost_first(items);
                     names.into_iter().find(is_it).filter(|_| sees)
                 }
-                Binds::Body => {
-                    let sees = matches!(self.slots[child], Slot::Body { .. });
+                Binds::Body | Binds::Group => {
+                    let sees = match self.slots[child] {
+                        Slot::Body { .. } => true,
+                        Slot::Part => self.binds[form] == Binds::Group,
+                        _ => false,
+                    };
                     let mut names = self.binders[&form].iter().copied();
                     names.find(is_it).filter(|_| sees)
                 }
@@ -841,6 +886,8 @@ mod tests {
             "(match E ((Some N) E) (_ E))",
             "(match (Some E) ((Some (Some N)) E) (N E))",
             "(xfade (Some E) :time E ((Some N) E) (_ E))",
+            "(states E ((Some N) (to E :after E) (back-to (Some M) :when E)) (N (to E :when E)))",
+            "(states E :events E ((Some N) (to E :on (Some M) :when E)) (_ (back-to N :on M :when E)))",
             "(prev N E)",
             "(+ E E)",
             "(if E E E)",

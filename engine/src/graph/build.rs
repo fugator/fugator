@@ -721,13 +721,14 @@ impl<'t, 'a> Builder<'t, 'a> {
     }
 
     /// An expression that a node shows as text belongs to that: it says what the expression reads and keeps, and a wire
-    /// comes in for each name that is bound outside, or a field of it, but for those it has met.
+    /// comes in for each name that is bound outside, or a field of it, and for one that a `prev` looks back at, but for
+    /// those it has met.
     fn takes_in(
         &mut self,
         out: usize,
         node: usize,
         region: usize,
-        met: &mut Vec<(usize, &'t str)>,
+        met: &mut Vec<(usize, &'t str, bool)>,
     ) {
         let within = node..self.tree.end(node);
         for leaf in within.clone() {
@@ -737,12 +738,19 @@ impl<'t, 'a> Builder<'t, 'a> {
             if let Meaning::Bound(binder) = self.meanings.means(leaf)
                 && !within.contains(&binder)
                 && !self.known.is_a_definition(binder)
-                && !met.contains(&(binder, text))
             {
-                met.push((binder, text));
-                let name = self.tree.leaf(binder).unwrap_or_default();
-                let gives = self.leaf(leaf, text, region);
-                self.give(out, Some(name.to_string()), leaf, gives);
+                let is_back = self.meanings.slot(leaf) == Slot::Back;
+                if met.contains(&(binder, text, is_back)) {
+                    continue;
+                }
+                met.push((binder, text, is_back));
+                let name = Some(self.tree.leaf(binder).unwrap_or_default().to_string());
+                if is_back {
+                    self.give_from_before(out, name, leaf, region);
+                } else {
+                    let gives = self.leaf(leaf, text, region);
+                    self.give(out, name, leaf, gives);
+                }
             }
         }
         let keeps = within.clone().any(|k| self.known.keeps(k));
@@ -828,7 +836,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 head @ ("reset-when" | "every-when" | "when" | "hold-when" | "every" | "frame"
                 | "catch" | "try" | "if"),
             ) => self.around(node, head, children, region),
-            Some("states") if children.len() > 1 => self.states(node, region),
+            Some("states") if children.len() > 1 => self.states(node, region, before),
             _ => self.call(node, children, region, before),
         }
     }
@@ -900,25 +908,7 @@ impl<'t, 'a> Builder<'t, 'a> {
         let out = self.add(node, Kind::Before, self.written(children[0]), Some(region));
         let back = children[1];
         if self.meanings.slot(back) == Slot::Back {
-            let range = self.span(back);
-            let written = self.written(back).to_string();
-            self.graph.nodes[out].inputs.push(Input {
-                name: None,
-                of: Entry::Wire,
-                written,
-                range,
-            });
-            match self.meanings.means(back) {
-                Meaning::Bound(binder) => self.waiting.push(Waiting {
-                    binder,
-                    to: End::Input(out, 0),
-                    region,
-                    carries: Some(Carries::Before),
-                }),
-                Meaning::Free | Meaning::Doubt => {
-                    self.graph.nodes[out].inputs[0].of = Entry::Value;
-                }
-            }
+            self.give_from_before(out, None, back, region);
         } else {
             let gives = match self.expression(back, region) {
                 Gives::From { end, field, .. } => Gives::From {
@@ -932,6 +922,36 @@ impl<'t, 'a> Builder<'t, 'a> {
         }
         self.arguments(out, &children[2..], 0, Takes::First, &[], region);
         from(End::Output(out))
+    }
+
+    /// An input of a node for the name that a `prev` looks back at, which may be bound behind it.
+    fn give_from_before(&mut self, node: usize, name: Option<String>, back: usize, region: usize) {
+        let range = self.span(back);
+        let written = self.written(back);
+        let written = match name {
+            Some(_) => &written[before_the_point(written).len()..],
+            None => written,
+        };
+        let written = written.to_string();
+        let to = End::Input(node, self.graph.nodes[node].inputs.len());
+        let of = match self.meanings.means(back) {
+            Meaning::Bound(binder) => {
+                self.waiting.push(Waiting {
+                    binder,
+                    to,
+                    region,
+                    carries: Some(Carries::Before),
+                });
+                Entry::Wire
+            }
+            Meaning::Free | Meaning::Doubt => Entry::Value,
+        };
+        self.graph.nodes[node].inputs.push(Input {
+            name,
+            of,
+            written,
+            range,
+        });
     }
 
     /// `if`: a node where both branches stand in the text or have a name, else a region with one for
@@ -1007,19 +1027,25 @@ impl<'t, 'a> Builder<'t, 'a> {
 
     /// `states`: a node with its diagram. Its start, where that is computed, and its events come in as they do at a call,
     /// and so does each name that its lines take from outside.
-    fn states(&mut self, node: usize, region: usize) -> Gives {
-        let machine = Machine::of(self.tree, node);
+    fn states(&mut self, node: usize, region: usize, before: &mut Option<Stage>) -> Gives {
+        let stage = before.take();
+        let starts = stage.is_none();
+        let machine = Machine::of(self.tree, node, starts);
         let out = self.add(node, Kind::Form, "states", Some(region));
         let children = self.tree.children(node);
         let mut met = Vec::new();
         let mut effects = 0;
         let mut word = None;
+        if let Some(Stage { of, gives, .. }) = stage {
+            self.give(out, None, of, gives);
+        }
         for (k, &of) in children.iter().enumerate().skip(1) {
+            let is_the_start = k == 1 && starts;
             if let Some(name) = self.tree.keyword(of) {
                 word = Some(name.to_string());
-            } else if k == 1 && machine.says_its_start() {
+            } else if is_the_start && machine.says_its_start() {
                 // The diagram has it.
-            } else if k == 1 || word.is_some() {
+            } else if is_the_start || word.is_some() {
                 let gives = self.expression(of, region);
                 self.give(out, word.take(), of, gives);
             } else {
