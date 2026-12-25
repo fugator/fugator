@@ -814,7 +814,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Literal => self.literal(id),
             Role::Name(used) => self.name(id, *used),
             Role::Operator(op) => self.operator(id, *op),
-            Role::Named { op, args } => self.named(id, *op, args),
+            Role::Named { op, fits, args } => self.named(id, *op, *fits, args),
             Role::Apply(used) => self.apply(id, *used),
             Role::Body { body, .. } => self.let_or_do(id, body),
             Role::If {
@@ -1010,6 +1010,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Declared::ShowTime => types::SHOW_TIME,
             Declared::Duration => types::DURATION,
             Declared::Id => types::ID,
+            Declared::StrokeId => self.types.atom(Name::StrokeId),
             Declared::Untyped => ANY,
             Declared::Named(of) => self.types.atom(Name::Defined(*of)),
             Declared::Variable(of) => self.types.atom(Name::Rigid(*of)),

@@ -1186,10 +1186,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
             Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.operator_at(at, op, args)?
-            }
+            Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => {
                 let text = self.leaf(node);

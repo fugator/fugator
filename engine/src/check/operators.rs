@@ -11,7 +11,7 @@
 use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::library::{Head, Noise, Vector};
+use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
 
@@ -85,7 +85,13 @@ impl Checker<'_, '_> {
                 Head::Smoothstep | Head::Step | Head::Noise { .. } | Head::Luma => FLOAT,
                 Head::Rgb | Head::Rgba | Head::Over => self.of_vectors(Vector::COLOR),
                 Head::Fade | Head::ShiftHue | Head::GradientMap => self.of_vectors(Vector::COLOR),
-                Head::Cross => self.of_vectors(Vector::VEC3),
+                Head::Cross | Head::Place => self.of_vectors(Vector::VEC3),
+                Head::Turn => self.spatial(Spatial::Quat),
+                Head::Pose { .. } | Head::Compose | Head::Invert => self.spatial(Spatial::Pose),
+                Head::Project { .. } => {
+                    let hit = self.spatial(Spatial::Hit);
+                    self.option(hit)
+                }
                 Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
                 _ => ANY,
             },
@@ -97,8 +103,12 @@ impl Checker<'_, '_> {
         self.types.atom(Name::Vector(of))
     }
 
+    pub(super) fn spatial(&mut self, of: Spatial) -> Type {
+        self.types.atom(Name::Defined(self.scoped.spatial(of)))
+    }
+
     /// The type of each argument of a name that has the same whatever stands beside it (LIB-05, LIB-41,
-    /// POSE-01, DRAW-05, MATH-09 to MATH-47); none for the other names.
+    /// POSE-01 to POSE-15, DRAW-05, MATH-09 to MATH-47); none for the other names.
     fn wanted(&mut self, head: Head, count: usize) -> Option<Vec<Type>> {
         let [circle, space, colour] =
             [Vector::VEC2, Vector::VEC3, Vector::COLOR].map(|of| self.of_vectors(of));
@@ -116,6 +126,21 @@ impl Checker<'_, '_> {
             Head::Rotate => vec![circle, FLOAT],
             Head::Fade | Head::ShiftHue => vec![colour, FLOAT],
             Head::Luma => vec![colour],
+            Head::Turn => vec![space, FLOAT],
+            Head::Compose => vec![self.spatial(Spatial::Pose); 2],
+            Head::Invert => vec![self.spatial(Spatial::Pose)],
+            Head::Pose { pos, rot, scale } => {
+                let quat = self.spatial(Spatial::Quat);
+                let fields = [(pos, space), (rot, quat), (scale, FLOAT)].into_iter();
+                fields
+                    .filter_map(|(is_named, of)| is_named.then_some(of))
+                    .collect()
+            }
+            Head::Project { camera } => {
+                let mut wanted = vec![circle, self.spatial(Spatial::Pose)];
+                wanted.extend(camera.then(|| self.type_of_a_camera()));
+                wanted
+            }
             Head::GradientMap => {
                 let mut wanted = vec![colour; count];
                 wanted[0] = FLOAT;
@@ -136,16 +161,21 @@ impl Checker<'_, '_> {
     }
 
     /// A call whose arguments have names, in the order in which the name takes them; none where it does not
-    /// fit. What it gives, its name says alone (TYPE-30).
-    pub(super) fn named(&mut self, id: usize, op: Option<Op>, nodes: &[usize]) -> Type {
+    /// fit. What it gives, its name says alone (TYPE-30). `project` alone among them does not go over rasters
+    /// (LIB-59).
+    pub(super) fn named(&mut self, id: usize, op: Op, fits: bool, nodes: &[usize]) -> Type {
         let whole = self.given(nodes);
-        let args = self.seen_as_texels(&whole);
+        let is_lifted = !matches!(op, Op::Library(Head::Project { .. }));
+        let args = match is_lifted {
+            true => self.seen_as_texels(&whole),
+            false => whole.clone(),
+        };
         let of = match op {
-            None => {
+            _ if !fits => {
                 self.miscalled(id, nodes);
-                FLOAT
+                self.gives(op)
             }
-            Some(Op::Library(head)) => {
+            Op::Library(head) => {
                 let wanted = self.wanted(head, args.len()).unwrap_or_default();
                 let mut each: Vec<(Type, (Type, usize))> =
                     wanted.into_iter().zip(args.iter().copied()).collect();
@@ -163,10 +193,16 @@ impl Checker<'_, '_> {
                         args: vec![args[0]],
                     });
                 }
-                self.always(Op::Library(head), &args)
+                match head {
+                    Head::Pose { .. } | Head::Project { .. } => self.gives(op),
+                    _ => self.always(op, &args),
+                }
             }
-            Some(_) => unreachable!("only names of the library have named arguments"),
+            _ => unreachable!("only names of the library have named arguments"),
         };
+        if !is_lifted {
+            return of;
+        }
         self.of_the_library_per_texel(of, &whole, id)
     }
 
@@ -586,6 +622,16 @@ impl Checker<'_, '_> {
                 }
                 BOOL
             }
+            // POSE-08, POSE-09.
+            (Head::Place, &[pose, v]) => {
+                let want = self.spatial(Spatial::Pose);
+                self.each_is(want, &[pose]);
+                self.computed(Call {
+                    node: id,
+                    what: What::Whole(head),
+                    args: vec![v],
+                })
+            }
             // MATH-24.
             (Head::LimitLength, &[v, most]) => {
                 self.each_is(FLOAT, &[most]);
@@ -674,9 +720,13 @@ impl Checker<'_, '_> {
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and
-    /// `limit-length` and `fbm` over one (MATH-24, MATH-38).
+    /// `limit-length`, `fbm` and `place` over one (MATH-24, MATH-38, POSE-08).
     fn over_vectors(&mut self, call: &Call, head: Head) -> Type {
-        if self.wrong_ones(call) {
+        let is_wrong = self.wrong_ones(call);
+        if head == Head::Place {
+            return self.gives(Op::Library(head));
+        }
+        if is_wrong {
             return ANY;
         }
         if let [a, b] = call.args[..] {

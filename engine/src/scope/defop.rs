@@ -15,7 +15,7 @@ use super::texel::Dimensions;
 use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::Vector;
+use crate::library::{Spatial, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -45,6 +45,8 @@ pub(crate) enum Declared {
     ShowTime,
     Duration,
     Id,
+    /// `StrokeId` (LIB-58). Its values come from a `Pen` alone, which gives none yet (SRC-05).
+    StrokeId,
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
@@ -88,6 +90,7 @@ impl Declared {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
             "Camera" => Declared::Camera,
+            "StrokeId" => Declared::StrokeId,
             _ => Declared::Vector(Vector::named(name)?),
         })
     }
@@ -134,7 +137,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
         ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
@@ -750,6 +752,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
+        }
+        if let Some(of) = Spatial::named(name) {
+            return Declared::Named(self.out.spatial(of));
         }
         if let Some(geometry) = Geometry::of(name) {
             reading.bare.push((geometry, node));

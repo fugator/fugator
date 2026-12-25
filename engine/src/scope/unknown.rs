@@ -12,7 +12,7 @@ use super::collections::is_of_collections;
 use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::device::Kind;
 use crate::effect::SIGNATURES;
-use crate::library::{Generic, Head};
+use crate::library::Spatial;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -118,9 +118,9 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
-        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
-        if part != part::UNKNOWN && !is_called {
+        // The engine has what the library brings. What such a name is as a value or as a declaration, no rule says, as
+        // of one that nobody knows.
+        if !matches!(part, part::UNKNOWN | part::LIBRARY) {
             return self.is_lacking(node, part);
         }
         match self.leaf(node) {
@@ -167,6 +167,11 @@ impl Walk<'_, '_> {
             // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
             // program, and passes over one of the library.
             "Some" | "None" => self.is_lacking(node, part::FAULT),
+            // Nor what that of a record of the library means; what stands in it is looked through as in a call.
+            _ if let Some(of) = Spatial::named(head) => {
+                self.open_at(node, part::LIBRARY);
+                self.library_record(node, of, children, context);
+            }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

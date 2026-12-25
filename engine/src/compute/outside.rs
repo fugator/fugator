@@ -600,7 +600,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Declared::ShowTime => Data::ShowTime(vec![0]),
             // The CPU computes with it; there is no `cycle` over a length of 0.
             Declared::Duration => Data::Duration(vec![1]),
-            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
+            Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
                 match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {

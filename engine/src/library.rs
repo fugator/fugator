@@ -215,6 +215,28 @@ pub enum Head {
         /// `:octaves`
         octaves: bool,
     },
+    /// `turn`
+    Turn,
+    /// `pose`, and which of the fields its call names. They follow one another in this order.
+    Pose {
+        /// `:pos`
+        pos: bool,
+        /// `:rot`
+        rot: bool,
+        /// `:scale`
+        scale: bool,
+    },
+    /// `place`
+    Place,
+    /// `compose`
+    Compose,
+    /// `invert`
+    Invert,
+    /// `project`
+    Project {
+        /// Whether a `:camera` follows the point and the pose.
+        camera: bool,
+    },
     /// `fade`
     Fade,
     /// `shift-hue`
@@ -223,6 +245,49 @@ pub enum Head {
     Luma,
     /// `gradient-map`
     GradientMap,
+}
+
+/// A record that the library brings (POSE-02, POSE-05, POSE-14).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Spatial {
+    /// A turn.
+    Quat,
+    /// A place, a turn and a size.
+    Pose,
+    /// Where the ray of `project` meets a plane.
+    Hit,
+}
+
+impl Spatial {
+    /// All of them, in the order of their numbers.
+    pub(crate) const ALL: [Spatial; 3] = [Spatial::Quat, Spatial::Pose, Spatial::Hit];
+
+    /// The one of this name.
+    pub(crate) fn named(name: &str) -> Option<Spatial> {
+        Self::ALL.into_iter().find(|of| of.name() == name)
+    }
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Spatial::Quat => "Quat",
+            Spatial::Pose => "Pose",
+            Spatial::Hit => "Hit",
+        }
+    }
+
+    /// The names that its values are held with.
+    pub(crate) fn names(self) -> Rc<Names> {
+        let fields: &[&str] = match self {
+            Spatial::Quat => &["w", "x", "y", "z"],
+            Spatial::Pose => &["pos", "rot", "scale"],
+            Spatial::Hit => &["pos", "scale"],
+        };
+        Rc::new(Names {
+            name: self.name().to_string(),
+            parts: fields.iter().map(ToString::to_string).collect(),
+            of: Of::Named,
+        })
+    }
 }
 
 /// The names of `78-math` that give a noise.
@@ -315,13 +380,17 @@ impl Head {
             "shift-hue" => Head::ShiftHue,
             "luma" => Head::Luma,
             "gradient-map" => Head::GradientMap,
+            "turn" => Head::Turn,
+            "place" => Head::Place,
+            "compose" => Head::Compose,
+            "invert" => Head::Invert,
             _ => return None,
         })
     }
 
     /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
-    /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01, DRAW-05,
-    /// MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
+    /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01 to POSE-15,
+    /// DRAW-05, MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
@@ -329,11 +398,16 @@ impl Head {
             Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
             Head::Atan2 | Head::Pow | Head::Rotate | Head::LimitLength => count == 2,
             Head::NotEqual | Head::Step | Head::Fade | Head::ShiftHue => count == 2,
+            Head::Turn | Head::Place | Head::Compose => count == 2,
             Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb | Head::Smoothstep => count == 3,
             Head::GradientMap => count >= 3,
             Head::Noise { seed, octaves, .. } => {
                 count == 1 + usize::from(seed) + usize::from(octaves)
             }
+            Head::Pose { pos, rot, scale } => {
+                count == usize::from(pos) + usize::from(rot) + usize::from(scale)
+            }
+            Head::Project { camera } => count == 2 + usize::from(camera),
             Head::Rgba => count == 4,
             Head::Abs
             | Head::Sqrt
@@ -361,6 +435,7 @@ impl Head {
             | Head::Log
             | Head::UnitCircle
             | Head::AngleOf
+            | Head::Invert
             | Head::Luma => count == 1,
         }
     }
@@ -398,6 +473,12 @@ impl Head {
                 | Head::ShiftHue
                 | Head::Luma
                 | Head::GradientMap
+                | Head::Turn
+                | Head::Pose { .. }
+                | Head::Place
+                | Head::Compose
+                | Head::Invert
+                | Head::Project { .. }
         )
     }
 

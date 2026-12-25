@@ -628,7 +628,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.find_equalities();
         for (top, common, of) in again {
             let has_it = self.out.has(common, &of);
-            if has_it && common == Common::Eq && self.out.holds_a_drawing(&of) {
+            if has_it && common == Common::Eq && self.out.asks_the_library(&of) {
                 self.open_at(top, LIBRARY);
                 continue;
             }
@@ -643,7 +643,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         for common in Common::ALL {
             let derived = &self.out.interfaces[self.out.common(common)].derived;
             for (of, top) in derived.clone() {
-                let is_open = |held| self.out.has(common, held) && self.out.holds_a_drawing(held);
+                let is_open = |held| self.out.has(common, held) && self.out.asks_the_library(held);
                 let is_open = common == Common::Eq && self.out.types[of].held().any(is_open);
                 let lacks = |held: &&Declared| !self.out.has(common, held);
                 let held = self.out.types[of].held().filter(lacks);
@@ -700,7 +700,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let of = match of {
             Declared::Untyped => return None,
-            Declared::Named(of) => *of,
+            Declared::Named(of) if !self.out.is_spatial(*of) => *of,
             _ => return Some(common),
         };
         let is_an_enum = self.out.types[of].is_an_enum();
@@ -770,14 +770,16 @@ impl Scoped {
             {
                 true
             }
+            // Whoever asks looks for them, too ([`Self::asks_the_library`]).
+            (Common::Eq, Declared::Named(of)) if self.is_spatial(*of) => true,
             (_, Declared::Named(of)) => interface.derived.contains_key(of),
             // An `Option` is an enum that holds it (LIB-44).
             (Common::Eq, Declared::List(of) | Declared::Option(of)) => self.has(common, of),
             // Its keys always do.
             (Common::Eq, Declared::Map(of)) => self.has(common, &of[1]),
             (_, Declared::Pair(of)) => of.iter().all(|part| self.has(common, part)),
-            (Common::Eq, Declared::Id) => true,
-            // Whoever asks looks for them, too ([`Self::holds_a_drawing`]).
+            (Common::Eq, Declared::Id | Declared::StrokeId) => true,
+            // Whoever asks looks for them, too ([`Self::asks_the_library`]).
             (Common::Eq, Declared::Geometry(..)) => true,
             (
                 Common::Eq | Common::Hash,
@@ -800,13 +802,14 @@ impl Scoped {
             || !self.maybe_given.is_empty() && self.is_maybe_given(common.name(), &self.written(of))
     }
 
-    /// Whether a curve or a mesh lies in it, also in a list or in an enum: whether two of them compare, only the
-    /// library says. A record has its own `derive`, and the question is asked there.
-    pub(crate) fn holds_a_drawing(&self, of: &Declared) -> bool {
+    /// Whether a curve, a mesh or a record of the library lies in it, also in a list or in an enum: whether two of them
+    /// compare, only the library says. A record has its own `derive`, and the question is asked there.
+    pub(crate) fn asks_the_library(&self, of: &Declared) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
         while let Some(of) = todo.pop() {
             match of {
                 Declared::Geometry(..) => return true,
+                Declared::Named(of) if self.is_spatial(*of) => return true,
                 Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
                     todo.extend(of.args());
                 }

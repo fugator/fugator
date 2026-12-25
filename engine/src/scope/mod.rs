@@ -94,7 +94,7 @@ use crate::effect::Goal;
 use crate::hints;
 use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::{Generic, Noise, Vector};
+use crate::library::{Generic, Noise, Spatial, Vector};
 use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
@@ -484,8 +484,13 @@ pub(crate) enum Role {
     /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
     Draw(Drawing),
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
-    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)). None where the call does not fit.
-    Named { op: Option<Op>, args: Vec<usize> },
+    /// the name takes them ([`Head::Noise`](crate::library::Head::Noise)).
+    Named {
+        op: Op,
+        /// Whether the name takes them. Where it does not, `op` says only what it would give.
+        fits: bool,
+        args: Vec<usize>,
+    },
     /// `paper-grain` over a picture (MATH-49).
     Grain {
         picture: usize,
@@ -787,7 +792,7 @@ pub(crate) struct Scoped {
     pub(crate) resizes: HashMap<usize, usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option`.
+    /// The records and enums, in reading order, and behind them `Option` and the records of the library.
     pub(crate) types: Vec<Defined>,
     /// Which of them `Option` is.
     pub(crate) option: usize,
@@ -1197,6 +1202,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.drawing_form(node, head, children, context);
             }
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),
+            "pose" | "project" => self.pose_call(node, head, children, context),
+            _ if let Some(of) = Spatial::named(head) => {
+                self.library_record(node, of, children, context);
+            }
             "paper-grain" => self.grain_call(node, children, context),
             _ if let Some(of) = Vector::of(head) => {
                 let parts = children[1..].to_vec();

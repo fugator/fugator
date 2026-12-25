@@ -32,6 +32,8 @@ pub(super) enum Name {
     Keyword,
     Unit,
     Id,
+    /// `StrokeId` (LIB-58).
+    StrokeId,
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
@@ -757,6 +759,7 @@ impl Types {
             Name::Keyword => Declared::Keyword,
             Name::Unit => Declared::Unit,
             Name::Id => Declared::Id,
+            Name::StrokeId => Declared::StrokeId,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
             Name::Vector(of) => Declared::Vector(of),

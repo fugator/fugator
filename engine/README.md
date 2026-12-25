@@ -17,8 +17,6 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
 - the time of day, days and the wall clock (`74-time`, from TIME-21 on; #613).
@@ -28,7 +26,7 @@ Tick"); where `main` has no expression, a tick has no value (TICK-04). It comput
 the value of `main`, a cell or an effect needs it (INCR-01, INCR-27), once in the tick. It computes in
 columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, the body of a
 `for-each` has a lane for each element, and what computes a raster has one for each texel. The warnings
-at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, DATA-32, CAM-09, DRAW-11, DRAW-20,
+at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, DATA-32, CAM-09, POSE-26, DRAW-11, DRAW-20,
 ANIM-14, ANIM-15) it does not give yet, and the model does not show them either.
 
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
@@ -91,6 +89,14 @@ key keep their order. `contains?` and `distinct` compare by a number for each va
 element, `contains?` is a loop over the list. The model of `engine/spec-commit` looks at nothing in an `at` whose
 options cannot be told apart, as in `(at xs i :edge)`, so the engine stops there where more than literals stands in
 it (`fault of the model`); the model of `main` looks at its arguments (FIND-16).
+
+**Poses.** `Quat`, `Pose` and `Hit` are records of the library beside those of the program (POSE-02, POSE-05,
+POSE-14), numbered behind them, so that a field path, a `with` and a pattern need nothing of their own. What `turn`,
+`place` and the others compute stands once in `src/compute/spatial.rs`, as steps that a column of the CPU or a kernel
+takes, each rounded as the rules write it, so both give the same bits. What `project` computed on the way to a hit
+counts only where there is one (POSE-17). It has no kernel with a `:camera`, of whose angle it needs the tangent, and
+is the one of these names that is not lifted over rasters (LIB-59). The `:pose` of a `draw-strokes` places the points
+of the cut curve after `:grow` and `:offset` (POSE-24).
 
 **Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
 list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
@@ -171,8 +177,8 @@ with its sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step ove
 rules write, rounded for itself (`src/draw/steps.rs`). What is left out is only what cannot change a bit: the
 texels that a shape does not reach, found with bounds wide enough for every rounding, and the probes of a
 texel that lies wholly inside or outside a triangle. A target is painted in bands of rows, so that no more
-than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
-`:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
+than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
@@ -268,6 +274,7 @@ needs it:
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
+  at a `project` with a `:camera`;
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
@@ -336,7 +343,7 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `file` and `time of day` say themselves which one it is. The others are:
+`file` and `time of day` say themselves which one it is. The others are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -403,7 +410,7 @@ chapters of `docs/spec/`, or the number of an open question:
 
 | Reason | Chapter |
 | --- | --- |
-| `library`, such as a vector in a record, `signatures`, `holes`, `non-finite` | `20-expressions` |
+| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
 | `NR-201` | `48-for-each` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
@@ -570,6 +577,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs`, `elements.rs`, `loops.rs` |
 | pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
+| poses: `turn`, `pose`, `place`, `compose`, `invert`, `project` | `library.rs`, `record.rs` | `operators.rs` | `spatial.rs`, `composed.rs` |
 | `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |

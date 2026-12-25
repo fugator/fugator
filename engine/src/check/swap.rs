@@ -48,6 +48,7 @@ impl Written {
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
             Declared::Id => self.add("Id"),
+            Declared::StrokeId => self.add("StrokeId"),
             Declared::Camera => self.add("Camera"),
             Declared::Vector(of) => self.add(of.name()),
             Declared::Named(of) => {

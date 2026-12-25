@@ -1,5 +1,5 @@
-//! What the calls of the library with named arguments say (`78-math`): `noise2`, `noise3`, `fbm` and
-//! `paper-grain`; and `pi` and `tau`. The other names are called like an operator.
+//! What the calls of the library with named arguments say: `noise2`, `noise3`, `fbm` and `paper-grain`
+//! (`78-math`), `pose` and `project` (`79-poses`); and `pi` and `tau`. The other names are called like an operator.
 
 use super::{Context, Given, Role, Walk};
 use crate::library::{Head, Noise, constant};
@@ -15,36 +15,78 @@ impl Walk<'_, '_> {
         children: &[usize],
         context: Context,
     ) {
+        let words: &[&str] = match of {
+            Noise::Sum => &[":seed", ":octaves"],
+            Noise::Two | Noise::Three => &[":seed"],
+        };
+        let head = |named: &[bool]| Head::Noise {
+            of,
+            seed: named[0],
+            octaves: named.get(1) == Some(&true),
+        };
+        self.named_call(node, 1, words, head, &children[1..], context);
+    }
+
+    /// `(pose :pos p :rot q :scale s)` (POSE-06) or `(project p e :camera c)` (POSE-15).
+    pub(super) fn pose_call(
+        &mut self,
+        node: usize,
+        head: &str,
+        children: &[usize],
+        context: Context,
+    ) {
         let given = &children[1..];
+        if head == "pose" {
+            let head = |named: &[bool]| Head::Pose {
+                pos: named[0],
+                rot: named[1],
+                scale: named[2],
+            };
+            self.named_call(node, 0, &[":pos", ":rot", ":scale"], head, given, context);
+        } else {
+            let head = |named: &[bool]| Head::Project { camera: named[0] };
+            self.named_call(node, 2, &[":camera"], head, given, context);
+        }
+    }
+
+    /// A call with so many arguments by place and after them some of those with these names, each at most once.
+    /// The head says which of the names stand there.
+    fn named_call(
+        &mut self,
+        node: usize,
+        places: usize,
+        words: &[&str],
+        head: impl Fn(&[bool]) -> Head,
+        given: &[usize],
+        context: Context,
+    ) {
+        let mut named = vec![None; words.len()];
         let parts = self.tree.options_apart(given).and_then(|(args, options)| {
-            let &[place] = &args[..] else {
-                return None;
-            };
-            let [mut seed, mut octaves] = [None; 2];
             for (word, value) in options {
-                match (self.leaf(word), of) {
-                    (Some(":seed"), _) => seed = Some(value),
-                    (Some(":octaves"), Noise::Sum) => octaves = Some(value),
-                    _ => return None,
-                }
+                let word = self.leaf(word)?;
+                named[words.iter().position(|&other| other == word)?] = Some(value);
             }
-            let head = Head::Noise {
-                of,
-                seed: seed.is_some(),
-                octaves: octaves.is_some(),
-            };
-            let args = [place].into_iter().chain(seed).chain(octaves).collect();
-            Some((Op::Library(head), args))
+            (args.len() == places).then_some(args)
         });
-        let (op, args) = match parts {
-            Some((op, args)) => (Some(op), args),
+        let fits = parts.is_some();
+        let args: Vec<usize> = match parts {
+            Some(args) => args
+                .into_iter()
+                .chain(named.iter().copied().flatten())
+                .collect(),
             None => {
+                named.fill(None);
                 let args = given.iter().filter(|&&k| self.keyword(k).is_none());
-                (None, args.copied().collect::<Vec<usize>>())
+                args.copied().collect()
             }
         };
+        let named: Vec<bool> = named.iter().map(Option::is_some).collect();
         self.children(node, &args, context);
-        self.out.roles[node] = Role::Named { op, args };
+        self.out.roles[node] = Role::Named {
+            op: Op::Library(head(&named)),
+            fits,
+            args,
+        };
     }
 
     /// `(paper-grain picture k :scale s)` (MATH-49).
