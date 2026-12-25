@@ -70,8 +70,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, &walked, context);
     }
 
-    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for one
-    /// that no text names: a run stops there ([`SIGNATURES`]) as soon as it reads a texel.
+    /// The edge rule (RASTER-42) and the filter (RASTER-48) that a `texel` or a `sample` writes; none for what is no
+    /// word for one (DATA-47).
     fn reading(
         &mut self,
         head: &str,
@@ -89,13 +89,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             ("sample", Some(value)) => (word(value) == ":nearest").then_some(Filter::Nearest),
             _ => Some(Filter::None),
         };
-        let unnamed = [
-            at_edge.filter(|_| edge.is_none()),
-            at_filter.filter(|_| filter.is_none()),
-        ];
-        if let Some(first) = unnamed.into_iter().flatten().min() {
-            self.out.stops_at(first, SIGNATURES);
-        }
+        self.no_word(at_edge.filter(|_| edge.is_none()));
+        self.no_word(at_filter.filter(|_| filter.is_none()));
         (edge, filter)
     }
 

@@ -5,6 +5,7 @@
 //! after the other in the order of the text.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
@@ -18,6 +19,10 @@ pub(super) struct Sequences {
     given: Vec<Vec<(Type, usize)>>,
     /// The steps behind which nothing comes (STEP-20).
     pub(super) never_ending: HashSet<usize>,
+    /// What can keep a sequence for ever that comes to it (STEP-59).
+    pub(super) staying: HashSet<usize>,
+    /// The sequences that surely give other values than `()`.
+    pub(super) with_values: HashSet<usize>,
     /// The sequences that give other values than `()`, or of which nobody knows what they give.
     pub(super) valued: HashSet<usize>,
 }
@@ -66,16 +71,23 @@ impl Checker<'_, '_> {
     /// The type of the values of its waiting steps; without one it only acts, and is `Unit` (STEP-17).
     pub(super) fn leave_sequence(&mut self, id: usize) -> Type {
         let given = self.sequences.given.pop().expect("its steps are behind");
+        let sequences = &self.scoped.sequences;
+        let steps = &sequences.all[sequences.number(id)].steps;
+        // What the checker does not know may be a step with a value.
+        let mut unknown = steps.iter().any(|&(_, what)| what == What::Unknown);
         if given.is_empty() {
-            let sequences = &self.scoped.sequences;
-            let steps = &sequences.all[sequences.number(id)].steps;
-            // What the checker does not know may be a step with a value.
-            return match steps.iter().any(|&(_, what)| what == What::Unknown) {
-                true => ANY,
-                false => UNIT,
-            };
+            return if unknown { ANY } else { UNIT };
         }
         let of = self.together(&given);
+        // What a form asks before a way on may be a waiting step, but not how often a `repeat` goes.
+        unknown |= steps.iter().any(|&(step, _)| {
+            let form = self.tree.parent(step).map(|form| &self.scoped.roles[form]);
+            self.tree.leaf(step) == Some("_") && !matches!(form, Some(Role::Repeat { .. }))
+        });
+        if unknown {
+            // That gives a value of this type too (TYPE-35).
+            self.holes.push(of);
+        }
         self.no_function(of, id)
     }
 
@@ -189,6 +201,7 @@ impl Checker<'_, '_> {
                         got: of,
                         node: bound[k],
                         element: None,
+                        among: Rc::default(),
                     });
                 }
             }
@@ -257,6 +270,7 @@ impl Checker<'_, '_> {
         let [never, maybe_never] =
             [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
         let (mut found, mut valued) = (Vec::new(), HashSet::new());
+        let mut with_values = HashSet::new();
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -265,8 +279,11 @@ impl Checker<'_, '_> {
                 let of = self.types.now(self.typ(node));
                 of != UNIT && !self.types.is_any(of)
             };
-            if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
-                found.push(("E-ABLAUF-03", sequence.node));
+            if gives_values(sequence.node) {
+                with_values.insert(sequence.node);
+                if !items.iter().any(|k| maybe_never[k]) {
+                    found.push(("E-ABLAUF-03", sequence.node));
+                }
             }
             if self.types.now(self.typ(sequence.node)) != UNIT {
                 valued.insert(sequence.node);
@@ -294,7 +311,9 @@ impl Checker<'_, '_> {
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();
+        self.sequences.staying = scoped.staying(maybe_never);
         self.sequences.valued = valued;
+        self.sequences.with_values = with_values;
     }
 }
 

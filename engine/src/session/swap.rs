@@ -2,7 +2,7 @@
 //! were.
 
 use super::{Running, Session, Version};
-use crate::compute::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended};
+use crate::compute::{Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
 use crate::scope::Role;
@@ -67,8 +67,7 @@ impl Session {
         let sides = [from.side(), to.side()];
         self.post.fits(sides)?;
         let mut session = Session::begin(to, self.number, self.now(), true)?;
-        let (mut lost, mut doubtful) = (false, false);
-        let (mut lost_as_a_match, mut unlike_a_match) = (false, false);
+        let mut lost = false;
         for before in &self.running {
             let mut islands = session.running.iter_mut();
             let Some(island) = islands.find(|island| island.name == before.name) else {
@@ -76,9 +75,7 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let is_lost = ended(sides[0], node, &before.cells);
-                lost |= is_lost;
-                lost_as_a_match |= is_lost;
+                lost |= ended(sides[0], node, &before.cells);
                 continue;
             };
             // To the model an island that goes on over a restart has computed a tick.
@@ -92,12 +89,8 @@ impl Session {
                 body: &bodies[k],
             });
             let of_island = carried(sides, roots, &before.cells, before.exact)?;
-            let Carried { cells, .. } = of_island;
-            (island.cells, island.ticks) = (cells, before.ticks);
+            (island.cells, island.ticks) = (of_island.cells, before.ticks);
             lost |= of_island.lost;
-            doubtful |= of_island.doubtful;
-            lost_as_a_match |= of_island.lost_as_a_match;
-            unlike_a_match |= of_island.unlike_a_match;
         }
         // The model remembers in which tick of its old clock a message reaches an island.
         session.read_by.clone_from(&self.read_by);
@@ -114,18 +107,8 @@ impl Session {
         if to.reads_messages() && session.running.iter().any(by_another) {
             return Err(FAULT);
         }
-        if !confirm && lost != lost_as_a_match {
-            return Err(IS_AS_A_MATCH);
-        }
         if !confirm && lost {
             return Ok(None);
-        }
-        if unlike_a_match {
-            return Err(IS_AS_A_MATCH);
-        }
-        // The model takes for state what is none, and so it may see a loss.
-        if !confirm && doubtful {
-            return Err(FAULT);
         }
         let islands: Vec<Reads> = session.running.iter().map(Running::reads).collect();
         session.post.take_over(&self.post, sides, &islands)?;

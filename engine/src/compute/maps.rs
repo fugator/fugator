@@ -39,7 +39,7 @@ impl Walk<'_, '_, '_> {
         self.maps_of(lengths, sides, active)
     }
 
-    /// What a call gives that has its arguments, none of which is an event.
+    /// What a call gives that has its arguments, of which only one that is taken for a list may be events.
     pub(super) fn compute_of_pairs(
         &mut self,
         at: Key,
