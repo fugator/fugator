@@ -567,7 +567,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let mut second = second.rounds();
         let is_a_fault = second.found != checker.found
             || second.says_other_types(&mut checker)
-            // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-20).
+            // Where nothing fixes a type that a tick needs, the rules find an error (TYPE-13).
             || keeps_what_is_shared && second.has_a_hole_on_the_gpu();
         if is_a_fault {
             second.unstated.get_or_insert(FAULT);
@@ -615,7 +615,9 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// Whether a type in a GPU body is not known because a `fn` that nobody uses shares it, and that body needs it.
     fn is_unknown_on_the_gpu(&mut self) -> bool {
-        self.shares_an_open_type && self.found.is_empty() && self.has_a_hole_on_the_gpu()
+        // Where the program stops all the same, as at an unknown name, that says more.
+        let is_told = self.found.is_empty() && self.open.is_none();
+        self.shares_an_open_type && is_told && self.has_a_hole_on_the_gpu()
     }
 
     /// Whether the type of a value in a GPU body that may run is not known.

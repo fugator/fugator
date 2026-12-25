@@ -176,13 +176,22 @@ impl Checker<'_, '_> {
         if !self.types.has_texels() {
             return;
         }
+        // Of what a name that nobody uses is, the second look knows what may run.
+        let never_run = self
+            .keeps_what_is_shared
+            .then(|| self.in_unused_functions());
         let (mut unused, mut used) = (Vec::new(), HashSet::new());
         for binding in 0..self.own.len() {
             let Some(own) = self.own[binding] else {
                 continue;
             };
             let open = self.types.open_rasters(own);
-            match self.is_unused(self.scoped.bindings[binding].form()) {
+            let form = self.scoped.bindings[binding].form();
+            let is_unused = match &never_run {
+                Some(never_run) => never_run[form],
+                None => self.is_unused(form),
+            };
+            match is_unused {
                 true => unused.extend(open),
                 false => used.extend(open),
             }
