@@ -263,6 +263,14 @@ const LOOPS: &[&str] = &[
     "(sum (for-each [i (range 5)] (sample a (vec3 (* h (float i)) p.uvw.y 0.5))))",
     // A loop that counts the elements it comes to, beside its value.
     "(fold p.px.x (bounded (filter (range 6) (fn [i] (< p.px.x i))) 2) (fn [s i] (+ (* s 3) i)))",
+    // One element of a list, also behind its ends, and whether a list has one.
+    "(+ (or-else (at (bounded xs 3) p.px.x) 9.0) (or-else (at (bounded xs 3) (- p.px.y 4) :edge :wrap) 7.0))",
+    "(or-else (at (bounded none 2) (- (* p.px.x 2) 1) :edge :clamp) p.px.y)",
+    "(or-else (at (range count :max 3) p.px.x) -1)",
+    "(is-none (at (bounded none 1) (- p.px.x 1)))",
+    "(if (contains? (bounded xs 2) (- (* p.uvw.x 3.5) 1.0)) h p.uvw.y)",
+    "(contains? (for-each [i (range 3)] (* i p.px.x)) p.px.y)",
+    "(+ (or-else (at (range 4) (- p.px.x 2) :edge :wrap) 7) p.px.y)",
     // The text of a keyword, with which no kernel computes.
     "(hash :a p.px.x)",
     "(hash (if (< p.px.x 2) :a :b) count)",

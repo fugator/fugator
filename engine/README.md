@@ -21,9 +21,8 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, the functions of
-  `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
-  `(let [f sin] (f 1.0))` (#326);
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326);
 - the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
@@ -36,7 +35,7 @@ Tick"); where `main` has no expression, a tick has no value (TICK-04). It comput
 the value of `main`, a cell or an effect needs it (INCR-01, INCR-27), once in the tick. It computes in
 columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, the body of a
 `for-each` has a lane for each element, and what computes a raster has one for each texel. The warnings
-at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, CAM-09, DRAW-11, DRAW-20,
+at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, DATA-32, CAM-09, DRAW-11, DRAW-20,
 ANIM-14, ANIM-15) it does not give yet, and the model does not show them either.
 
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
@@ -96,6 +95,13 @@ a port, with `or-else` (LIB-45). What it holds has no type of the program, so th
 they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
 `first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
 `is` is computed as the `match` that it stands for (LIB-56).
+
+**Order, places and equals in lists.** What `85-data` adds over lists (DATA-20 to DATA-36) goes over the lists of all
+lanes at once (`src/compute/elements.rs`). `sort` and `sort-by` give each key a number by its place in the order
+(`Data::ranks`), NaN behind every other `Float` (DATA-22), and sort by these numbers, so that elements of the same
+key keep their order. `contains?` and `distinct` compare by a number for each value, as maps do. `at`, `at!` and
+`drop` copy no list. In a body on the GPU `is-none`, `at` and `contains?` have a kernel (TEXT-05): `at` reads the one
+element, `contains?` is a loop over the list.
 
 **Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
 list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
@@ -294,6 +300,7 @@ needs it:
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
+  at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
   in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
@@ -375,10 +382,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `native operator` (#755) and `holes` (#754), the parts above;
-- `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); and rasters
-  that are lifted together, whose sizes the text does not show to be equal, where something keeps or sends what comes
-  of them: where they differ in a tick, nothing comes (RASTER-24), a cell keeps what it had, and a hint says so
-  (FAIL-07, FAIL-37; `src/check/loose.rs`);
+- `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); an `at!` in a
+  tick in which its list has no such place (DATA-30); and one, or rasters that are lifted together, whose sizes the
+  text does not show to be equal, where something keeps or sends what comes of it: where it fails in a tick, nothing
+  comes (RASTER-24), a cell keeps what it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
 - `sizes that differ in a tick` (#754): where that happens and nothing keeps it;
 - `depth` (#754): more than a thousand calls inside one another (PURE-59), of which the model takes the value for a
   missing one;
@@ -617,7 +624,7 @@ which matches the head or the role of a node and calls into the file of its part
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
-| `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
+| `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs`, `elements.rs`, `loops.rs` |
 | pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
 | `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |

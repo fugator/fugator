@@ -1,5 +1,6 @@
 //! What the names of the library give that take values of any type: the cases of `Option` and `or-else`
-//! (`73-library`), and `points` and `length-of` (`85-data`); the rest stands in `lists.rs` and `maps.rs`.
+//! (`73-library`), and `points` and `length-of` (`85-data`); the rest stands in `lists.rs`, `maps.rs` and
+//! `elements.rs`.
 
 use super::Walk;
 use super::cells::Key;
@@ -15,6 +16,11 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        if of.takes_no_events() {
+            for &arg in args {
+                self.no_events((instance, arg))?;
+            }
+        }
         match (of, args) {
             (Generic::Some | Generic::None, _) => {
                 let case = of.case().expect("it builds one");
@@ -32,6 +38,7 @@ impl Walk<'_, '_, '_> {
                 Ok(Column::new(Data::List(vertices), active))
             }
             (Generic::LengthOf, &[curve]) => self.compute_length((instance, curve), active),
+            (Generic::IsNone, &[option]) => Ok(self.compute_is_none((instance, option), active)),
             _ => self.compute_over_lists(at, of, args, active),
         }
     }

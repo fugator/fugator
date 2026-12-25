@@ -13,11 +13,11 @@
 //! and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and `osc`, the
 //! pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
-//! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
-//! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
-//! `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one,
-//! vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
-//! `fit-curve`, `draw` and `draw-strokes`.
+//! lists from `first` to `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to
+//! `group-by`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators
+//! and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of drawing
+//! `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

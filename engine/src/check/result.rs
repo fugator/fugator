@@ -326,6 +326,7 @@ impl Checker<'_, '_> {
         self.over_a_seq(&following);
         self.on_the_gpu(&following);
         self.over_rasters();
+        self.what_may_fail();
         self.without_a_binder();
         self.what_is_drawn();
         self.what_stands();
