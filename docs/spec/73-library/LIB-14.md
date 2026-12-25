@@ -122,8 +122,14 @@ def number_or_vector(args, node, t, typed):
     if not open_yet():
         return typed()
     out = t.var(node.line, left=WAITS)
+    out.valued = True
     t.facts.notes.setdefault('waits', []).append((args, out))
-    t.soon(lambda: t.becomes(later(), out, node), lambda: not open_yet() or not plain(seen(out, t)) and not vector(seen(out, t)))
+
+    def done():
+        got = later()
+        if seen(out, t) != ANY:                           # else its place has a finding, and what is wrong with the arguments is one of its own (TYPE-25)
+            t.becomes(got, out, node)
+    t.soon(done, lambda: not open_yet() or not plain(seen(out, t)) and not vector(seen(out, t)))
     return out
 
 
@@ -133,7 +139,7 @@ def smaller_or_larger(head, a, b, node, t):
     if not alike((a, b), node, t):
         return beside(a, b, t)
     ordering(a, node, t)
-    return a
+    return ANY if is_function(seen(a, t)) else a          # two functions have their finding, for neither is smaller (TYPE-30)
 
 
 def two(head):
