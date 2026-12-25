@@ -270,8 +270,8 @@ def track_typed(result, before=None):
 
 @functools.lru_cache(maxsize=32)
 def timelines_of(trees):
-    """For the run: ('Timeline', name) -> the Timeline of this name."""
-    return {('Timeline', text_of(t.items[1])): t for t in trees if is_form(t, 'Timeline') and len(t.items) > 1}
+    """For the run: ('Timeline', name) -> the Timeline of this name and the program it stands in."""
+    return {('Timeline', text_of(t.items[1])): (t, trees) for t in trees if is_form(t, 'Timeline') and len(t.items) > 1}
 
 
 TYPED.append(timelines_of)
@@ -279,7 +279,7 @@ TYPED.append(timelines_of)
 
 def timeline_read(node, run):
     """The Timeline that a form names, in the run."""
-    return run.types[('Timeline', named_in(node)[0])]
+    return run.types[('Timeline', named_in(node)[0])][0]
 
 
 def track_read(node, run):

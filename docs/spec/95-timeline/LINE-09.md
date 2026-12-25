@@ -58,6 +58,13 @@ L S L S  [(track stueck.wind (seconds 1.0))]
 ([(0.5, []), (0.5, []), (0.75, []), (0.75, [])], [(0.5, []), (0.5, []), (0.75, []), (0.75, [])])
 ```
 
+Ebenso rechnet sie, wo `main` allein läuft ([[TICK-01]]):
+
+```pycon
+>>> tick(read('(Timeline stueck (Track wind (Key 0:00 0.5)))\n(track stueck.wind (seconds 0.0))'), {})[0]
+0.5
+```
+
 Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]); hier bis vor den dritten `Key`. `check` nennt, was dann stehen bleibt ([[FAIL-37]]):
 
 ```fuga finding=W-HINWEIS-30@3 effects=9.0->q,9.0->q,9.0->q,9.0->q,9.0->q;2.0->p,9.0->q;3.0->p
@@ -88,5 +95,7 @@ def eval_track(node, env, run):
 
 def key_value(key, node, run):
     """What stands at a Key, with the definitions of the program; it hangs on nothing else (LINE-08)."""
-    return evaluate(key.args[1], defined_env(run.island.islands.trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
+    islands = run.island.islands                          # none where main runs alone (TICK-01)
+    trees = islands.trees if islands else run.types[('Timeline', named_in(node)[0])][1]
+    return evaluate(key.args[1], defined_env(trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
 ```
