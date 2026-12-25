@@ -1,12 +1,12 @@
 //! Which values a port carries (PORT-17): those of the types without parts, records, enums, lists and events of
 //! them. The checker sees the types of what a program sends; what a script sends and a start value are
-//! looked at when they come, as the model does.
+//! looked at when they come, as the model does, which knows no events there.
 
 use std::collections::HashSet;
 
-use crate::Value;
 use crate::library::{Generic, Vector};
 use crate::scope::{Declared, Defined, Parts};
+use crate::{Step, Texels, Value};
 
 impl Declared {
     /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
@@ -102,10 +102,6 @@ impl Declared {
             (Declared::List(of), Value::List(values)) => values
                 .iter()
                 .all(|value| of.has_the_value(value, types, at_a_port)),
-            (Declared::Events(of), Value::Events(events)) => events
-                .values
-                .iter()
-                .all(|value| of.has_the_value(value, types, at_a_port)),
             (Declared::Option(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
                     (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
@@ -146,32 +142,122 @@ impl Declared {
     }
 }
 
-/// Whether two values of one type are the same to the bit (INCR-10): 0.0 and -0.0 are not.
+/// Whether two values are the same to the bit (INCR-10): 0.0 and -0.0 are not. Of events their values count, and not
+/// from which messages they come.
 pub(crate) fn same(a: &Value, b: &Value) -> bool {
-    let all = |a: &[Value], b: &[Value]| {
-        let mut each = a.iter().zip(b);
-        a.len() == b.len() && each.all(|(a, b)| same(a, b))
-    };
     match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
-        (Value::List(a), Value::List(b)) | (Value::Vector(a), Value::Vector(b)) => all(a, b),
-        (Value::Events(a), Value::Events(b)) => all(&a.values, &b.values),
-        (Value::Pair(a), Value::Pair(b)) => all(&a[..], &b[..]),
-        (Value::Map(a), Value::Map(b)) => {
-            let mut each = a.iter().zip(b);
-            a.len() == b.len() && each.all(|(a, b)| same(&a.0, &b.0) && same(&a.1, &b.1))
-        }
-        (Value::Record { fields: a, .. }, Value::Record { fields: b, .. }) => {
-            let mut each = a.iter().zip(b);
-            a.len() == b.len() && each.all(|((_, a), (_, b))| same(a, b))
+        (Value::List(a), Value::List(b))
+        | (Value::Vector(a), Value::Vector(b))
+        | (Value::Curve(a), Value::Curve(b))
+        | (Value::Mesh(a), Value::Mesh(b))
+        | (Value::Anim(a), Value::Anim(b)) => all(a, b, same),
+        (Value::Events(a), Value::Events(b)) => all(&a.values, &b.values, same),
+        (Value::Pair(a), Value::Pair(b)) => all(&a[..], &b[..], same),
+        (Value::Map(a), Value::Map(b)) => all(a, b, |a, b| same(&a.0, &b.0) && same(&a.1, &b.1)),
+        (Value::Pool { places: x, .. }, Value::Pool { places: y, .. }) => {
+            let is_one = |x: &Option<Value>, y: &Option<Value>| match (x, y) {
+                (Some(x), Some(y)) => same(x, y),
+                _ => x.is_none() && y.is_none(),
+            };
+            all(x, y, is_one)
         }
         (
-            Value::Case { name, payload: a },
+            Value::Record { name, fields },
+            Value::Record {
+                name: other,
+                fields: others,
+            },
+        ) => name == other && all(fields, others, same_part),
+        (Value::Layers(a), Value::Layers(b)) => all(a, b, same_part),
+        (
+            Value::Case { name, payload },
             Value::Case {
                 name: other,
-                payload: b,
+                payload: others,
             },
-        ) => name == other && all(a, b),
+        ) => name == other && all(payload, others, same),
+        (
+            Value::Raster { size, texels },
+            Value::Raster {
+                size: other,
+                texels: others,
+            },
+        ) => size == other && same_texels(texels, others),
+        (Value::Audio(a), Value::Audio(b)) => all(a, b, |a, b| {
+            let is_one = |a: &Step, b: &Step| match (a, b) {
+                (Step::Element(a, k), Step::Element(b, l)) => k == l && same(a, b),
+                _ => a == b,
+            };
+            (&a.name, a.time) == (&b.name, b.time)
+                && a.factor.to_bits() == b.factor.to_bits()
+                && all(&a.call, &b.call, is_one)
+        }),
+        (
+            Value::ToWrite { name, content },
+            Value::ToWrite {
+                name: other,
+                content: others,
+            },
+        ) => name == other && same(content, others),
+        (
+            Value::OscMessage { address, arguments },
+            Value::OscMessage {
+                address: other,
+                arguments: others,
+            },
+        ) => address == other && all(arguments, others, same),
+        (
+            Value::Int(_)
+            | Value::Bool(_)
+            | Value::String(_)
+            | Value::Keyword(_)
+            | Value::Unit
+            | Value::ShowTime(_)
+            | Value::Duration(_)
+            | Value::Civil(..)
+            | Value::Id(_)
+            | Value::Size(_)
+            | Value::Medium(_),
+            _,
+        ) => a == b,
+        (
+            Value::Float(_)
+            | Value::List(_)
+            | Value::Vector(_)
+            | Value::Curve(_)
+            | Value::Mesh(_)
+            | Value::Anim(_)
+            | Value::Events(_)
+            | Value::Pair(_)
+            | Value::Map(_)
+            | Value::Pool { .. }
+            | Value::Record { .. }
+            | Value::Layers(_)
+            | Value::Case { .. }
+            | Value::Raster { .. }
+            | Value::Audio(_)
+            | Value::ToWrite { .. }
+            | Value::OscMessage { .. },
+            _,
+        ) => false,
+    }
+}
+
+/// Whether these are as many, and each is as the one at its place.
+fn all<T>(a: &[T], b: &[T], is_same: impl Fn(&T, &T) -> bool) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| is_same(a, b))
+}
+
+fn same_part((name, a): &(String, Value), (other, b): &(String, Value)) -> bool {
+    name == other && same(a, b)
+}
+
+fn same_texels(a: &Texels, b: &Texels) -> bool {
+    match (a, b) {
+        (Texels::Float(a), Texels::Float(b)) => all(a, b, |a, b| a.to_bits() == b.to_bits()),
+        (Texels::Vector(a), Texels::Vector(b)) => all(a, b, same_texels),
+        (Texels::Others(a), Texels::Others(b)) => all(a, b, same),
         _ => a == b,
     }
 }
@@ -182,6 +268,9 @@ pub(crate) fn size(value: &Value) -> usize {
         Value::String(text) | Value::Keyword(text) => 1 + text.len(),
         Value::List(values)
         | Value::Vector(values)
+        | Value::Curve(values)
+        | Value::Mesh(values)
+        | Value::Anim(values)
         | Value::Case {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),

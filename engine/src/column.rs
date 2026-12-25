@@ -882,6 +882,10 @@ impl Data {
                 };
                 v.iter().map(|of| size(of)).collect()
             }
+            Data::Events(v) => {
+                let size = |of: &Events| 1 + of.values.iter().map(carried::size).sum::<usize>();
+                v.iter().map(size).collect()
+            }
             _ => vec![1; self.len()],
         }
     }
@@ -1770,14 +1774,26 @@ impl Data {
                 let steps = |of: &Events| of.values.iter().map(carried::size).sum::<usize>();
                 same = once(
                     lanes,
-                    |[i, j]| [i, j],
+                    |lane| lane,
                     |[i, j]| {
                         let (a, b) = (&a[i], &b[j]);
                         *left = left.saturating_sub(COMPARED.saturating_mul(steps(a)));
                         let mut each = a.values.iter().zip(&b.values);
-                        let is_same = a.values.len() == b.values.len()
-                            && each.all(|(a, b)| carried::same(a, b));
-                        *left == 0 || is_same && (!also_hidden || a.at == b.at)
+                        let are_same = a.values.len() == b.values.len();
+                        *left == 0 || are_same && each.all(|(a, b)| carried::same(a, b))
+                    },
+                );
+            }
+            (Data::Audio(_), Data::Audio(_))
+            | (Data::ToWrite(_), Data::ToWrite(_))
+            | (Data::OscMessage(_), Data::OscMessage(_)) => {
+                same = once(
+                    lanes,
+                    |lane| lane,
+                    |[i, j]| {
+                        let (a, b) = (self.value(i), other.value(j));
+                        *left = left.saturating_sub(COMPARED.saturating_mul(carried::size(&a)));
+                        *left == 0 || carried::same(&a, &b)
                     },
                 );
             }
