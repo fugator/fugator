@@ -117,7 +117,7 @@ def parts_done(at, ended, running, steps, before, p):
     for part in parts:
         taken = []
         for r in [r for r in leaves(steps, p.b) if lies_in(r, part)]:
-            taken += [q for q in behind if q not in taken and text_of(p.a.nodes[q]) == text_of(p.b.nodes[r])][:1] or [None]
+            taken += [q for q in behind if q not in taken and text_of(p.reads(p.a)(p.a.nodes[q])) == text_of(p.reads(p.b)(p.b.nodes[r]))][:1] or [None]
         if None not in taken:
             done[part] = min(behind.pop(q) for q in taken)
     changed = [part for part in ended if any(lies_in(q, part) for q in behind)]

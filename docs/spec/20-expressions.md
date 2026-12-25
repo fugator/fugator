@@ -710,7 +710,8 @@ def holes_in_declarations(facts):
     read = {n.path for n in facts.notes.get('forms', [])} | {n.path for n, head in facts.notes.get('calls', [])}
     for tree in facts.top:
         if is_declaration(tree) and tree.path not in facts.notes.get('apart', {}):
-            for node in set(holes_beside(tree.items[1:], read)) - set(facts.notes.get('holes', [])):
+            parts = [n for n in tree.items[1:] if is_blank(n) or tree.items[0].text != 'Moved']    # in a Stelle a `_` is a pattern (SWAP-41)
+            for node in set(holes_beside(parts, read)) - set(facts.notes.get('holes', [])):
                 facts.note('holes', node)
             for node in facts.notes.get('holes', []):
                 if lies_in(node.path, tree.path):
