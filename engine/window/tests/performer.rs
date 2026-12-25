@@ -1,17 +1,21 @@
 //! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
 //! rehearsal of the recording (ZS-10).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fugator::Size;
-use fugator::command::{Opened, Opens, Told};
+use fugator::command::{self, Opened, Opens, State, Told, in_short};
+use fugator::files::Watched;
 use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::{Outcome, Program, Recording, run};
-use fugator_window::performer::{Call, Latest, News, Performer};
+use fugator_media::Files;
+use fugator_window::performer::{Call, Latest, News, Parts, Performer};
 
 const SIZE: Size = Size::Of(4, 2);
 const PROGRAM: &str = "\
@@ -36,7 +40,16 @@ impl Performance {
         Performance::on(name, program, None)
     }
 
-    fn on(name: &str, program: &str, opens: Option<Opens>) -> Performance {
+    fn on(name: &str, program: &str, device: Option<Opens>) -> Performance {
+        let parts = Parts {
+            device,
+            ..Parts::default()
+        };
+        Performance::with(name, program, &[], parts)
+    }
+
+    /// With these of the files that the part for pictures, films and sounds has for its tests.
+    fn with(name: &str, program: &str, files: &[&str], parts: Parts) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
@@ -48,8 +61,12 @@ impl Performance {
             confirm: false,
         };
         std::fs::write(&call.program, program).unwrap();
+        for file in files {
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/files");
+            std::fs::copy(from.join(file), folder.join(file)).unwrap();
+        }
         let (wake, woken) = channel();
-        let performer = Performer::of(&call, opens, move || {
+        let performer = Performer::of(&call, parts, move || {
             let _ = wake.send(());
         });
         let performer = performer.unwrap();
@@ -241,6 +258,93 @@ fn each_performance_opens_its_own_device() {
     performance.closed();
 }
 
+/// Shows the beginning of a film, and plays a sound.
+const WITH_FILES: &str = "\
+(Video film :file \"steady.mp4\")
+(Sound ton :file \"tone.ogg\")
+(AudioOut boxen)
+(let [n (+ (prev n 0) 1)]
+  (do
+    (output boxen (audio ton))
+    (texture film (seconds 0.0))))";
+
+fn files() -> Arc<dyn Media> {
+    Arc::new(Files::default())
+}
+
+/// The first picture of a program, as `play` gives it.
+fn played(call: &Call) -> Picture {
+    let (project, _) = Watched::gathered(&call.program, &call.others, None).unwrap();
+    let (_lines, lines) = channel();
+    let performance = command::Performance {
+        size: call.size,
+        ticks: Some(1),
+        lines: &lines,
+        writes: false,
+        changes: None,
+    };
+    let mut first = None;
+    let mut keep = |_, picture| {
+        first = Some(picture);
+        Ok(None)
+    };
+    let project = project.with_media(Some(files()));
+    let keep: Option<command::Keep<'_>> = Some(&mut keep);
+    command::perform(
+        &project,
+        &performance,
+        None,
+        in_short,
+        keep,
+        &mut |_| Ok(()),
+    )
+    .unwrap();
+    first.unwrap()
+}
+
+/// A program shows its films and has its sounds in the window as with `play`, also where it begins anew and where
+/// another version takes its place.
+#[test]
+fn a_film_and_a_sound_are_there_in_every_performance() {
+    let names = ["steady.mp4", "tone.ogg"];
+    // Without that part of the engine nobody reads them.
+    let mut without = Performance::with("no-files", WITH_FILES, &names, Parts::default());
+    let nothing = without.until(|_, latest| latest.is_some()).unwrap();
+    let film = Some(played(&without.call));
+    assert!(nothing.picture.is_some() && nothing.picture != film);
+    without.closed();
+
+    let parts = Parts {
+        device: None,
+        media: Some(files),
+    };
+    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
+    let mut performance = Performance::with("files", &stops, &names, parts);
+    let shows_it = |performance: &mut Performance| {
+        performance.news.clear();
+        let latest = performance.until(|_, latest| latest.is_some()).unwrap();
+        for file in ["film", "ton"] {
+            let is_open = |told: &Told| matches!(told, Told::Device { name, state: State::Open(_) } if name == file);
+            assert!(performance.told(is_open), "{:?}", performance.news);
+        }
+        assert_eq!(latest.picture, film);
+    };
+    let ends = |performance: &mut Performance| {
+        performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    };
+    shows_it(&mut performance);
+    ends(&mut performance);
+    performance.performer.again();
+    shows_it(&mut performance);
+    ends(&mut performance);
+    performance.saves(WITH_FILES);
+    shows_it(&mut performance);
+    performance.saves(&WITH_FILES.replace("0.0", "1.0"));
+    performance.until(|_, latest| latest.is_some_and(|of| of.picture != film));
+    assert!(performance.told(|of| matches!(of, Told::Swapped { .. })));
+    performance.closed();
+}
+
 /// Without a program, or with a recording that would go over another file, nothing begins.
 #[test]
 fn what_cannot_begin_says_why() {
@@ -253,7 +357,7 @@ fn what_cannot_begin_says_why() {
         record: None,
         confirm: false,
     };
-    let problem = |call: &Call| Performer::of(call, None, || {}).err().unwrap();
+    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
     assert!(problem(&call).contains("a.fuga"));
     std::fs::write(&call.program, PROGRAM).unwrap();
     std::fs::write(folder.join("b"), "").unwrap();

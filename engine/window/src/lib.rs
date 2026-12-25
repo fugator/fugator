@@ -15,4 +15,5 @@ mod shell;
 pub mod start;
 
 pub use fonts::of_this_computer;
+pub use performer::Parts;
 pub use shell::{Wish, show};

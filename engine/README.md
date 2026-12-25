@@ -897,15 +897,21 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
   there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
   recording is to hold it (#746).
-- There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
-  through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
+- In a window one sees them in colour ([window/](window/README.md)), and there a GPU computes with them. `--pictures`
+  writes only rasters of `Float`: a picture in colours it writes through a `generate` that takes a channel of it, as in
+  `(let [c (sample a p.uv)] c.g)`.
+- What a body of a raster reads of a source, such as `(sample (texture film t) p.uv)`, the CPU finds out before it
+  computes the texels, as it is the same in all of them. Where each texel asks for another picture, as in
+  `(texture bilder p.px.x)`, the body has no kernel: the CPU computes it texel by texel, and a GPU stops
+  (`GPU body without a kernel`, #564).
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
   begin (#746).
-- A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
-  of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
-  of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
+- A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors. What computes over all
+  its texels does not on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three
+  ticks. A `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind,
+  and its sound goes back to where it is, again and again.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, at which device it plays and how.
 

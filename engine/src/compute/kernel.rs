@@ -43,10 +43,10 @@ use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
-/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
-/// rule or a filter that no text names. The README says all of them.
+/// round or an element computes; a raster or a time that an element keeps; another picture of a source in each
+/// texel; a list or a function as the value so far of a loop; a function that puts lists together or looks for
+/// an element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a
+/// reading with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -1057,6 +1057,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1358,6 +1359,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.made(at, *maker, &args)?
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
+            Role::Look { .. } => self.looked_at(at)?,
             Role::Fired(read) => self.fired(at, *read)?,
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));

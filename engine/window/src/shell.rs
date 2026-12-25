@@ -13,14 +13,13 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
-use fugator::command::Opens;
 use fugator::files::Record;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target};
-use crate::performer::{Call, News, Performer};
+use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
 use crate::{fonts, report};
 
@@ -61,8 +60,9 @@ impl Wish {
     }
 }
 
-/// Opens the window, lets each program perform on a device that is opened so, and comes back when the window is closed.
-pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
+/// Opens the window, lets each program perform with these parts of the engine, and comes back when the window is
+/// closed.
+pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
     let fonts = fonts::of_this_computer()?;
     let events = EventLoop::with_user_event().build();
     let events = events.map_err(|e| format!("no window opens here: {e}"))?;
@@ -75,7 +75,7 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
     let kept = Kept::of(on_this_computer());
     let mut shell = Shell {
         wish,
-        opens,
+        parts,
         wakes: events.create_proxy(),
         start,
         stage: None,
@@ -112,7 +112,7 @@ fn version() -> String {
 
 struct Shell {
     wish: Wish,
-    opens: Option<Opens>,
+    parts: Parts,
     wakes: EventLoopProxy<()>,
     start: Start,
     /// What performs; without it one sees the page on which a program is chosen.
@@ -245,7 +245,7 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.stage = None;
         let wakes = self.wakes.clone();
-        let performer = Performer::of(call, self.opens, move || {
+        let performer = Performer::of(call, self.parts, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });

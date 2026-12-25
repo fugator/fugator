@@ -295,7 +295,7 @@ impl Session {
                 }
             }
         }
-        post.pictures.forget(now);
+        post.pictures.get_mut().forget(now);
         Ok(())
     }
 
