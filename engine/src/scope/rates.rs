@@ -505,7 +505,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 Some("fold") => &[&[0, 1, 2], &[1]],
                 Some(
                     "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
-                    | "removed" | "group-by",
+                    | "removed" | "group-by" | "sort-by",
                 ) => &[&[0]],
                 _ => &[],
             };

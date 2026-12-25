@@ -38,7 +38,7 @@ use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::{Generic, Head, SOME};
+use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
@@ -1295,6 +1295,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
                     (Generic::Pair, _) => self.record(Names::of_a_pair(), args)?,
+                    (Generic::IsNone, [option]) => self.is_of(option, NONE)?,
+                    (Generic::At(edge), [list, place]) => {
+                        match self.element_of(list, place, *edge)? {
+                            Some((held, is_there)) => self.option_of(held, is_there)?,
+                            None => What::Unknown.into(),
+                        }
+                    }
+                    (Generic::Contains, [list, wanted]) => {
+                        match self.contains(at, [list, wanted])? {
+                            Some(held) => held,
+                            None => return Ok(None),
+                        }
+                    }
                     _ => match of.case() {
                         Some(case) => self.case_of(walk.scoped.option, case, args)?,
                         // The functions over lists and maps.
@@ -1556,6 +1569,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let number = self.push(Step::Literal(number_of(case)))?;
         let names = &self.walk.scoped.types[of].names;
         self.case(names, number, vec![(case, payload)])
+    }
+
+    /// A `Some` with this value where the condition holds, else a `None`.
+    fn option_of(&mut self, held: Held, is_there: usize) -> Result<Held, &'static str> {
+        let [some, none] = [SOME, NONE].map(|case| self.push(Step::Literal(number_of(case))));
+        let case = self.push(Step::If(is_there, some?, none?))?;
+        let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+        self.case(names, case, vec![(SOME, vec![held]), (NONE, Vec::new())])
     }
 
     /// What is in a `Some`, else the other value (LIB-45). Both are computed.

@@ -9,6 +9,7 @@ use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
 use super::{BOOL, Checker, INT, MISFIT, Met};
 use crate::collection::Operation;
+use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
@@ -138,12 +139,17 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        // Of these forms the engine has none, so they are like holes.
-        let fails = |id: usize, role: &Role| {
-            let head = tree.head(id).filter(|_| matches!(role, Role::Apart(_)));
-            head.is_some_and(|head| {
+        // Of these forms the engine has `at!` alone, so the others are like holes.
+        let fails = |id: usize, role: &Role| match role {
+            Role::Generic { of, .. }
+            | Role::Miscalled {
+                gives: Given::Generic(of),
+                ..
+            } => *of == Generic::AtOrFail,
+            Role::Apart(_) => tree.head(id).is_some_and(|head| {
                 matches!(head, "raise" | "catch" | "try") || head.ends_with('!')
-            })
+            }),
+            _ => false,
         };
         let recursive = |_: usize, role: &Role| match role {
             Role::Defop(defop) => {

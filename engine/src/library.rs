@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 use crate::Value;
 use crate::column::{Names, Of};
+use crate::reading::Edge;
 
 /// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
 /// vector of its four channels (LIB-43).
@@ -460,6 +461,24 @@ pub(crate) enum Generic {
     /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
     Points,
     LengthOf,
+    /// `(sort-by xs f)` and `(sort xs)` (DATA-20, DATA-23).
+    SortBy,
+    Sort,
+    /// `(reverse xs)` and `(drop xs n)` (DATA-24, DATA-25).
+    Reverse,
+    Drop,
+    /// `(at xs i)` (DATA-26), and with the rule for a place that is not there (DATA-27). A rule that `at` does not
+    /// have (DATA-29) stands behind the two arguments.
+    At(Option<Edge>),
+    /// `(at! xs i)` (DATA-30).
+    AtOrFail,
+    /// `(set-at xs i x)` (DATA-31, DATA-32).
+    SetAt,
+    /// `(contains? xs x)` and `(distinct xs)` (DATA-34, DATA-35).
+    Contains,
+    Distinct,
+    /// `(is-none o)` (DATA-33).
+    IsNone,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -494,6 +513,16 @@ impl Generic {
             "group-by" => Generic::GroupBy,
             "points" => Generic::Points,
             "length-of" => Generic::LengthOf,
+            "sort-by" => Generic::SortBy,
+            "sort" => Generic::Sort,
+            "reverse" => Generic::Reverse,
+            "drop" => Generic::Drop,
+            "at" => Generic::At(None),
+            "at!" => Generic::AtOrFail,
+            "set-at" => Generic::SetAt,
+            "contains?" => Generic::Contains,
+            "distinct" => Generic::Distinct,
+            "is-none" => Generic::IsNone,
             _ => return None,
         })
     }
@@ -521,7 +550,11 @@ impl Generic {
             | Generic::Values
             | Generic::FromEntries
             | Generic::Points
-            | Generic::LengthOf => 1,
+            | Generic::LengthOf
+            | Generic::Sort
+            | Generic::Reverse
+            | Generic::Distinct
+            | Generic::IsNone => 1,
             Generic::OrElse
             | Generic::RemoveWhere
             | Generic::Take
@@ -531,8 +564,13 @@ impl Generic {
             | Generic::Pair
             | Generic::Get
             | Generic::Remove
-            | Generic::GroupBy => 2,
-            Generic::UpdateWhere | Generic::Put => 3,
+            | Generic::GroupBy
+            | Generic::SortBy
+            | Generic::Drop
+            | Generic::At(_)
+            | Generic::AtOrFail
+            | Generic::Contains => 2,
+            Generic::UpdateWhere | Generic::Put | Generic::SetAt => 3,
         }
     }
 
@@ -547,20 +585,17 @@ impl Generic {
                 | Generic::Find
                 | Generic::FindLast
                 | Generic::Get
+                | Generic::At(_)
         )
     }
 
-    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
-    /// else.
+    /// Whether it is one over pairs or maps (`85-data`).
     pub(crate) fn is_of_pairs(self) -> bool {
-        self == Generic::Pair || self == Generic::Get || self.is_made_anew()
-    }
-
-    /// Whether it makes a collection, as `entries` does and `take`, which gives a part of one, does not (GPU-29).
-    pub(crate) fn is_made_anew(self) -> bool {
         matches!(
             self,
-            Generic::Entries
+            Generic::Pair
+                | Generic::Get
+                | Generic::Entries
                 | Generic::Keys
                 | Generic::Values
                 | Generic::Put
@@ -570,10 +605,40 @@ impl Generic {
         )
     }
 
-    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// Whether it takes no events in the place of a list, nor anywhere else, as each name of `85-data`.
+    pub(crate) fn takes_no_events(self) -> bool {
+        self.is_of_pairs()
+            || self.makes_a_collection()
+            || matches!(
+                self,
+                Generic::At(_) | Generic::AtOrFail | Generic::Contains | Generic::IsNone
+            )
+    }
+
+    /// Whether it makes a collection to the rules of a GPU body, as `drop` does and `take` does not (GPU-29, TEXT-05).
+    pub(crate) fn makes_a_collection(self) -> bool {
+        matches!(
+            self,
+            Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::FromEntries
+                | Generic::GroupBy
+                | Generic::SortBy
+                | Generic::Sort
+                | Generic::Reverse
+                | Generic::Drop
+                | Generic::SetAt
+                | Generic::Distinct
+        )
+    }
+
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first`, `last` and `at` take one
     /// element, `get` one entry.
     pub(crate) fn goes_over_a_collection(self) -> bool {
-        self.is_made_anew()
+        self.makes_a_collection()
             || matches!(
                 self,
                 Generic::RemoveWhere
@@ -586,6 +651,7 @@ impl Generic {
                     | Generic::FindLast
                     | Generic::Points
                     | Generic::LengthOf
+                    | Generic::Contains
             )
     }
 
@@ -598,6 +664,7 @@ impl Generic {
                 | Generic::Find
                 | Generic::FindLast
                 | Generic::GroupBy
+                | Generic::SortBy
         )
     }
 }

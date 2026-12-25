@@ -1415,6 +1415,51 @@ impl Data {
         order.into_iter().map(Ordering::is_lt).collect()
     }
 
+    /// For each lane a number that is less than that of another one where its value stands before that one's, and the
+    /// same where neither does: so many numbers take the place of the values that are sorted (DATA-20). The order is
+    /// that of [`Data::order`], in which NaN stands behind every other `Float`, also in a part (DATA-22).
+    pub(crate) fn ranks(&self) -> Vec<usize> {
+        fn ranked<K: Ord>(keys: impl Iterator<Item = K>) -> Vec<usize> {
+            let keys: Vec<K> = keys.collect();
+            let mut lanes: Vec<usize> = (0..keys.len()).collect();
+            lanes.sort_by(|&a, &b| keys[a].cmp(&keys[b]));
+            let mut ranks = vec![0; keys.len()];
+            for next in lanes.windows(2) {
+                let is_more = keys[next[0]] < keys[next[1]];
+                ranks[next[1]] = ranks[next[0]] + usize::from(is_more);
+            }
+            ranks
+        }
+        match self {
+            Data::Int(of) => ranked(of.iter()),
+            Data::Float(of) => ranked(of.iter().map(|&x| place_in_order(x))),
+            Data::String(of) => ranked(of.iter()),
+            Data::ShowTime(of) => ranked(of.iter()),
+            Data::Duration(of) => ranked(of.iter()),
+            // IFACE-23.
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::ranks);
+                fields.fold(vec![0; of.lanes], |all, field| {
+                    ranked(all.into_iter().zip(field))
+                })
+            }
+            // IFACE-24.
+            Data::Case(of) => {
+                let parts = of
+                    .payloads
+                    .iter()
+                    .flat_map(|(case, payload)| payload.iter().map(move |part| (case, part)));
+                parts.fold(ranked(of.case.iter()), |all, (case, part)| {
+                    // What a payload has in the lanes of another case says nothing.
+                    let part = part.ranks().into_iter().zip(&of.case);
+                    let part = part.map(|(part, there)| (there == case).then_some(part));
+                    ranked(all.into_iter().zip(part))
+                })
+            }
+            _ => unreachable!("the checker orders only values of one type with Ord"),
+        }
+    }
+
     /// For each lane the first one whose value is equal to its own ([`Data::equal`]).
     pub(crate) fn first_equals(&self) -> Vec<usize> {
         fn first<K: Eq + hash::Hash>(keys: impl Iterator<Item = K>) -> Vec<usize> {
@@ -1426,8 +1471,11 @@ impl Data {
         }
         match self {
             Data::Int(of) => first(of.iter()),
-            // The two zeros are equal.
-            Data::Float(of) => first(of.iter().map(|x| (x + 0.0).to_bits())),
+            // The two zeros are equal (NUM-17), and NaN equals nothing (NUM-18).
+            Data::Float(of) => first(of.iter().enumerate().map(|(lane, x)| match x.is_nan() {
+                true => Err(lane),
+                false => Ok((x + 0.0).to_bits()),
+            })),
             Data::Bool(of) => first(of.iter()),
             Data::String(of) | Data::Keyword(of) => first(of.iter()),
             Data::Id(of) => first(of.iter()),
@@ -1733,6 +1781,19 @@ impl Data {
                 Data::joined(&pieces.collect::<Vec<Piece<'_>>>())
             }
             _ => unreachable!("the checker gives both one type"),
+        }
+    }
+}
+
+/// A number for this one that is less where it stands before another one: the two zeros have the same, and NaN stands
+/// at the end (NUM-17, DATA-22).
+fn place_in_order(x: f32) -> i32 {
+    match x.is_nan() {
+        true => i32::MAX,
+        false => {
+            let bits = (x + 0.0).to_bits().cast_signed();
+            // Of two numbers below zero the one with the greater bits is the lesser one.
+            if bits < 0 { i32::MIN - bits } else { bits }
         }
     }
 }

@@ -12,11 +12,11 @@
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
 //! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
 //! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
-//! `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with state, the functions
-//! of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`,
-//! `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one, vectors, own signs,
-//! the functions over text, `format` among them, and of
-//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the
+//! operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
+//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get
+//! one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
+//! `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).

@@ -65,6 +65,7 @@ mod defop;
 mod draw;
 mod each;
 mod effect;
+mod elements;
 mod fade;
 mod fading;
 mod function;
