@@ -19,7 +19,7 @@ needs:
 ---
 # Geräte und Ausgänge
 
-Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]).
+Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]), wie die Leute vor einer Kamera ins Programm kommen, die Regeln `TRACK-n` ([[ADR-0169]]).
 
 Ein Programm liest ein Gerät wie eine Island, mit `(port g n)` oder einem Eingang `(n Typ :from g)` ([[SRC-01]], [[SRC-02]]). An einen Ausgang für Bild, Ton oder Licht gibt es mit `output` aus, an ein Gerät, das Nachrichten nimmt, sendet es mit `send`. Zwischen Kabel und Programm steht der Host. Was er aus einer Nachricht macht und was aus einem Wert am Kabel wird, zeigen Funktionen dieses Kapitels in Sitzungen; ein Drehbuch schreibt schon den fertigen Wert ([[ADR-0091]]). Was ein Host allein tut, etwa einen Port öffnen oder die Abtastrate umrechnen, rechnet das Modell nicht.
 
@@ -37,6 +37,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Keyboard` | `:device` | keine | `:device` |
 | `Touch` | `:device`, `:output` | keine | `:device` |
 | `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
+| `Tracker` | `:api`, `:device`, `:filter` | keine; ohne `:api` der erste Sensor, den der Host findet | `:api`, `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
 | `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
@@ -115,6 +116,7 @@ MORE_DEVICES = {
     'Touch': Kind((':device', ':output', ':timeout'), delivers=outputs_named(
         pressed=('(Events TouchPoint)',), released=('(Events TouchPoint)',), held=('(List TouchPoint)', '(list TouchPoint)'))),
     'Camera': Kind((':device', ':size', ':fps', ':timeout'), delivers=lambda tree: outputs_named(image=(hidden(IMAGE), no_image(tree)))(tree)),
+    'Tracker': Kind((':api', ':device', ':filter', ':timeout'), known_by=(':api', ':device'), delivers=outputs_named(bodies=('(List Body)', '(list Body)'))),
     'AudioOut': Kind((':device', ':channels', ':rate'), left_out={':channels': '2', ':rate': '48000'}, takes=takes('sound')),
     'DmxOut': Kind((':universe', ':protocol', ':address', ':in'), (':universe',), (':universe', ':address'), {}, ':in', (':at', ':count', ':fallback'), takes=lamps),
     'OscOut': Kind((':address', ':port'), (':address', ':port'), (':address', ':port'), takes=takes('messages')),
@@ -363,6 +365,34 @@ Zwei Records und ein Enum gibt die Bibliothek; das Modell liest sie wie Definiti
 ![[DEVICE-35]]
 
 ![[DEVICE-36]]
+
+### Leute vor einem Sensor
+
+Ein `Tracker` verfolgt Menschen und liefert von jedem ein paar Punkte im Raum. `:api` nennt die Art des Sensors, etwa `:azure-kinect`, und `:filter (OneEuro :cutoff 2.0)` glättet jeden Punkt, bevor das Gerät liefert, wie am Stift ([[SRC-03]]); das Modell liest beide Werte nicht. Zwei Deklarationen mit derselben `:api` und demselben `:device` sind ein Gerät ([[DEVICE-59]]); nennt nur eine von beiden den Sensor, merkt es erst der Host. Was der Host aus einer Messung macht, zeigt `tracked` ([[TRACK-08]]).
+
+![[TRACK-01]]
+
+![[TRACK-02]]
+
+![[TRACK-03]]
+
+![[NR-239]]
+
+![[TRACK-04]]
+
+![[TRACK-05]]
+
+![[TRACK-06]]
+
+![[TRACK-07]]
+
+![[TRACK-08]]
+
+![[TRACK-09]]
+
+![[TRACK-10]]
+
+![[TRACK-11]]
 
 ### Vorher und danach
 
