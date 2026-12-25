@@ -10,6 +10,8 @@ use crate::scope::{Declared, Role, Scoped, Target};
 /// How deep and how large a type may be that the engine writes; a swap stops at a cell of another.
 const DEEPEST: usize = 16;
 const LARGEST: usize = 256;
+/// What stands for a type that is open.
+const UNKNOWN: &str = "?";
 
 /// A type written out: two versions of a program share no numbers of definitions and variables.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -23,12 +25,19 @@ pub(crate) struct Written {
     pub(crate) variable: bool,
     /// It holds a value on the GPU that is no pool.
     pub(crate) raster: bool,
+    /// It holds a type that a hole leaves open, for which a `?` stands.
+    pub(crate) is_open: bool,
     /// It is deeper or larger than what the engine writes, and so only its beginning stands here.
     pub(crate) is_cut: bool,
     parts: usize,
 }
 
 impl Written {
+    /// Whether a hole leaves all of the type open.
+    pub(crate) fn is_unknown(&self) -> bool {
+        self.text == UNKNOWN
+    }
+
     fn add(&mut self, word: &str) {
         if !self.text.is_empty() && !self.text.ends_with('(') && word != ")" {
             self.text.push(' ');
@@ -95,7 +104,8 @@ impl Checker<'_, '_> {
         for (id, variables) in instances {
             let mut written = Written::default();
             let mut variables = variables.into_iter();
-            if variables.all(|(_, of)| self.write(of, 0, &mut written).is_some()) {
+            let is_known = variables.all(|(_, of)| self.write(of, 0, &mut written).is_some());
+            if is_known && !written.is_open {
                 out.insert(id, written);
             }
         }
@@ -140,9 +150,9 @@ impl Checker<'_, '_> {
         // Where a hole leaves the type of a name or of an output open, the start value of a reader says it (SWAP-11).
         let starts = self.starts_of_the_readers();
         let types: Vec<(usize, Type)> = names.chain(others).chain(too).chain(starts).collect();
-        let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
+        let (mut out, mut on_the_gpu) = (HashMap::<usize, Written>::new(), HashMap::new());
         for (node, of) in types {
-            if out.contains_key(&node) {
+            if out.get(&node).is_some_and(|before| !before.is_open) {
                 continue;
             }
             if self.holds_a_raster(of) {
@@ -188,7 +198,15 @@ impl Checker<'_, '_> {
             out.is_cut = true;
             return None;
         }
-        let kind = match self.types.name(of)? {
+        let Some(name) = self.types.name(of).filter(|&name| name != Name::Any) else {
+            if let Some(texel) = self.types.open_texel(of) {
+                return self.write(texel, deep + 1, out);
+            }
+            out.is_open = true;
+            out.add(UNKNOWN);
+            return Some(());
+        };
+        let kind = match name {
             Name::Function => {
                 out.function = true;
                 "Fn"

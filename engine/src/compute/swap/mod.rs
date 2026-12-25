@@ -390,9 +390,8 @@ pub(crate) fn same_type(
         Some(seen) => seen.get(&nodes[side]),
         None => held(side),
     };
-    // A hole leaves the type open, and what then holds is not said yet.
     let (Some(old), Some(new)) = (held(OLD), held(NEW)) else {
-        return Err(SHAPES);
+        return Err(FAULT);
     };
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
