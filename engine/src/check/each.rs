@@ -4,9 +4,9 @@
 
 use std::collections::HashSet;
 
-use super::types::{INT, Left, Name, Type, UNIT};
+use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, Step};
+use super::{Checker, MISFIT, Step};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
@@ -43,11 +43,9 @@ impl Checker<'_, '_> {
             unreachable!("the node is a for-each")
         };
         for &(name, collection) in pairs {
-            if self.bound.contains_key(&name) {
-                let element = self.of_a_binder(name, Left::Waits);
-                self.element_into(self.typ(collection), collection, element);
-                self.bind(name, element);
-            }
+            let element = self.of_a_binder(name, Left::Waits);
+            self.element_into(self.typ(collection), collection, element);
+            self.bind(name, element);
         }
         if let Some(index) = *index {
             self.bind(index, INT);
@@ -65,13 +63,18 @@ impl Checker<'_, '_> {
         if let Some(key) = *key {
             self.soon(Later::Key {
                 of: self.typ(key),
-                about: key.into(),
+                node: key,
             });
         }
         let inner = self.body(body);
         let last = *body.last().expect("a body has an expression");
         let element = self.types.var(line);
         let out = self.types.left(line, Left::Waits);
+        if self.gives_an_element(pairs, inner) {
+            self.ended.insert(id);
+        } else {
+            self.at_end.push(Later::EndOfAnEach(id));
+        }
         self.soon(Later::Each {
             first: self.typ(pairs[0].1),
             inner,
@@ -86,6 +89,36 @@ impl Checker<'_, '_> {
             element: Some(element),
         });
         out
+    }
+
+    /// Whether a `for-each` over these gives an element as it is, of a type that no other name may still fix: that is no
+    /// `Unit`.
+    fn gives_an_element(&mut self, pairs: &[(usize, usize)], inner: Type) -> bool {
+        let places = pairs.iter().filter_map(|(name, _)| self.bound.get(name));
+        let places: Vec<usize> = places.copied().collect();
+        for &place in &places {
+            let mut uses = self.wanted[place].iter().flatten();
+            if !uses.any(|&(of, _)| self.types.now(of) == self.types.now(inner)) {
+                continue;
+            }
+            let own = self.own[place].expect("it has a type of its own");
+            let open = self.types.open(own);
+            let is_open = |types: &mut Types, of| types.open(of).iter().any(|v| open.contains(v));
+            let is_fixed_elsewhere = !open.is_empty()
+                && (0..self.own.len()).any(|other| {
+                    let own = self.own[other];
+                    let uses = self.wanted[other].iter().flatten();
+                    !places.contains(&other)
+                        && own
+                            .into_iter()
+                            .chain(uses.map(|&(of, _)| of))
+                            .any(|of| is_open(&mut self.types, of))
+                });
+            if !is_fixed_elsewhere {
+                return true;
+            }
+        }
+        false
     }
 
     /// What a `for-each` gives: `Unit` where its body does (EFFECT-05), else a collection of the kind of
@@ -115,18 +148,19 @@ impl Checker<'_, '_> {
             self.becomes(UNIT, out, node);
             return;
         }
-        let of = match kind {
-            Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
-            Some(Name::Events) => self.types.made(Name::Events, &[element]),
-            // What a hole gives is a list.
-            Some(Name::Any | Name::List) => self.types.list(element),
-            // It has its finding (COLL-61), and the result has no kind (TYPE-30).
-            _ => {
-                self.give_up(&[out]);
-                return;
-            }
+        // A hole there may still be a Unit.
+        let may_be_unit = self.types.is_any(inner) && self.has_a_blank(last);
+        let of = match kind.filter(|_| !may_be_unit) {
+            Some(Name::Pool) => Some(self.types.made(Name::Pool, &[element])),
+            Some(Name::Events) => Some(self.types.made(Name::Events, &[element])),
+            Some(Name::List) => Some(self.types.list(element)),
+            // It has its finding (COLL-61) or is a hole, and the result has no kind (TYPE-30).
+            _ => None,
         };
-        self.becomes(of, out, node);
+        match of {
+            Some(of) => self.becomes(of, out, node),
+            None => self.give_up(&[out]),
+        }
         if is_a_pool {
             self.soon(Later::FixedSize {
                 of: element,
@@ -134,6 +168,12 @@ impl Checker<'_, '_> {
                 on_the_gpu,
             });
         }
+    }
+
+    /// Whether a `_` stands anywhere in this expression.
+    fn has_a_blank(&self, node: usize) -> bool {
+        let mut within = node..self.scoped.ends[node];
+        within.any(|k| self.tree.leaf(k).map(leaf::kind) == Some(leaf::Kind::Blank))
     }
 
     /// The first collection of a `for-each`.
@@ -144,13 +184,13 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The `for-each` whose body is of the type `Unit`: they are, too (EFFECT-05).
+    /// The `for-each` that give `Unit`, as their body does (EFFECT-05).
     pub(super) fn each_of_units(&self) -> HashSet<usize> {
         let roles = self.scoped.roles.iter().enumerate();
         roles
             .filter(|(_, role)| matches!(role, Role::ForEach { .. }))
             .map(|(id, _)| id)
-            .filter(|&id| !self.gives_a_collection(id))
+            .filter(|&id| self.types.now(self.typ(id)) == UNIT)
             .collect()
     }
 
@@ -208,8 +248,10 @@ impl Checker<'_, '_> {
             let count = |of: &[Option<Kinds>], kind: Kinds| {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
-            let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
-            if pools > 1 && !is_unsure {
+            let collections: Vec<usize> = pairs.iter().map(|&(_, k)| k).collect();
+            let two_pools = |of: &[Option<Kinds>]| count(of, Kinds::POOL) > 1;
+            if !is_unsure && let Some(line) = self.line_beside(id, &collections, &known, two_pools)
+            {
                 self.found_there("E-SAMMLUNG-04", line);
             }
             // GPU-38 asks what the text shows.
@@ -217,29 +259,22 @@ impl Checker<'_, '_> {
             if shown_there > 0 && shown_there + count(&shown, Kinds::POOL) > 1 {
                 self.found_there("E-GPU-10", line);
             }
-            let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
-            // What only its type shows to be a list, or an `if` between a list and a `Seq`, the model does not
-            // find beside a pool, against COLL-21.
-            let is_unseen = |(&(_, k), &of): (&(usize, usize), &Option<Kinds>)| {
-                matches!(of, Some(Kinds::LIST | Kinds::SEQ)) || self.kinds[k] == Kinds::LIST_OR_SEQ
-            };
-            if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
-                self.unstated.get_or_insert(FAULT);
-            }
             if pairs.iter().any(|&(_, k)| wrong[k]) {
                 self.unstated.get_or_insert(FAULT);
             }
             // Events stand alone (COLL-21), and beside a pool stands no list.
-            let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
-            let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
-            if are_apart && !is_unsure {
-                // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
-                let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
-                let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
-                let is_unseen = pairs.iter().any(|&(_, k)| self.holds_an_unseen_call(k));
-                if pools + on_the_gpu > 0 && (is_unseen || within.any(is_a_module)) {
-                    self.unstated.get_or_insert(FAULT);
-                }
+            let of_events: Vec<bool> = collections
+                .iter()
+                .map(|&k| events[k] == Some(true))
+                .collect();
+            let beside_events = |of: &[bool]| of.len() > 1 && of.contains(&true);
+            let beside_a_pool = |of: &[Option<Kinds>]| {
+                count(of, Kinds::POOL) + count(of, Kinds::GPU_POOL) > 0
+                    && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
+            };
+            let apart = self.line_beside(id, &collections, &of_events, beside_events);
+            let apart = apart.or_else(|| self.line_beside(id, &collections, &known, beside_a_pool));
+            if !is_unsure && let Some(line) = apart {
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
@@ -258,50 +293,30 @@ impl Checker<'_, '_> {
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
-                if self.holds_an_unseen_call(first) || self.begins_as_a_module(first) {
-                    self.unstated.get_or_insert(FAULT);
-                }
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
     }
 
-    /// Whether a chain in this collection calls what nobody knows: the model does not see that it is a call (DEFOP-31).
-    fn holds_an_unseen_call(&self, collection: usize) -> bool {
-        (collection..self.scoped.ends[collection]).any(|k| {
-            matches!(self.scoped.roles[k], Role::Hole { .. } | Role::Apart(_))
-                && self.tree.nodes()[k].chain().is_some()
+    /// The line where the collections of this `for-each` may not stand beside each other, each being what `are` says:
+    /// that of the `for-each`, or where they may without a parameter whose type a call brought, that of the argument
+    /// (TYPE-32).
+    fn line_beside<T: Clone>(
+        &mut self,
+        id: usize,
+        collections: &[usize],
+        are: &[T],
+        wrong: impl Fn(&[T]) -> bool,
+    ) -> Option<u32> {
+        let mut order: Vec<usize> = (0..collections.len()).collect();
+        order.sort_by_key(|&k| self.brought(collections[k]).is_some());
+        let order_of: Vec<T> = order.iter().map(|&k| are[k].clone()).collect();
+        let last = (1..=order.len()).find(|&count| wrong(&order_of[..count]))?;
+        let last = collections[order[last - 1]];
+        Some(match self.brought(last) {
+            Some(_) => self.blamed(last, MISFIT).0,
+            None => self.line(id),
         })
-    }
-
-    /// Whether the value of this collection is that of a `use` or a `module` as far as it goes on from what stands
-    /// first in it. For the model the type of such an `if` is not known, though the other branch shows a list, as it
-    /// does beside a hole (FIND-12, TYPE-33).
-    fn begins_as_a_module(&self, collection: usize) -> bool {
-        let scoped = self.scoped;
-        let of_a_name = |used: usize| {
-            let binding = &scoped.bindings[scoped.uses[used].binding];
-            binding.expression
-        };
-        let mut seen = HashSet::new();
-        let mut at = Some(collection);
-        while let Some(node) = at.filter(|&node| seen.insert(node)) {
-            if scoped.is_a_nested_module(self.tree, node) {
-                return true;
-            }
-            at = match &scoped.roles[node] {
-                Role::Name(used) => Some(of_a_name(*used)),
-                Role::If { then, .. } => Some(*then),
-                Role::Prev { start, .. } => *start,
-                Role::Body { body, .. } => body.last().copied(),
-                Role::Operation {
-                    of: Operation::Append,
-                    ..
-                } => self.tree.children(node).get(1).copied(),
-                _ => None,
-            };
-        }
-        false
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
@@ -522,11 +537,24 @@ impl Checker<'_, '_> {
             };
             Ok(side == Some(Kinds::GPU_POOL))
         };
-        let small = Small::new(tree, scoped, &self.places.bodies, &is_on_the_gpu);
+        // One of a name that is wrong itself says nothing about it.
+        let is_from_a_hole = |node: usize| {
+            let is_wrong = match scoped.roles[node] {
+                Role::Name(used) => scoped.on_circle[scoped.uses[used].binding],
+                Role::Hole { of, .. } => of != scope::Hole::Anything,
+                _ => false,
+            };
+            self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
+        };
+        let small = Small::new(
+            tree,
+            scoped,
+            &self.ways,
+            &self.places.bodies,
+            &is_on_the_gpu,
+            &is_from_a_hole,
+        );
         let (mut without, mut open) = (Vec::new(), Vec::new());
-        let mut is_misread = false;
-        // A `use` or a `module` that does not stand on the top level is like a hole (FIND-12), but not for the model.
-        let is_of_a_module = |k: usize| matches!(tree.head(k), Some("use" | "module"));
         for (each, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 key: Some(_), body, ..
@@ -535,21 +563,12 @@ impl Checker<'_, '_> {
                 continue;
             };
             let mut inside = each..scoped.ends[each];
-            // What a chain writes into the call stands in it (DEFOP-31), but not for the model.
-            let value = tree.value_of_a_stage(each);
-            let mut value = value.map_or(each..each, |value| value..scoped.ends[value]);
-            let is_a_hole = |k: usize| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k);
             // What a part that is like a hole holds, the checker does not know (FIND-03).
-            if scoped.state_of_elements[each]
-                || inside.clone().any(|k| is_a_hole(k) && !value.contains(&k))
-            {
+            if scoped.state_of_elements[each] || inside.any(|k| scoped.is_like_a_hole(tree, k)) {
                 continue;
             }
-            let holds_what_the_model_misses = inside.any(is_of_a_module) || value.any(is_a_hole);
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
-                Ok(false) if holds_what_the_model_misses => is_misread = true,
-                Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
             }
@@ -558,17 +577,12 @@ impl Checker<'_, '_> {
         for line in without {
             self.found_there("W-HINWEIS-01", line);
         }
-        if let Some(every_tick) = &every_tick {
-            for &line in &every_tick.lines {
-                self.found_there("W-KOSTEN-02", line);
-            }
-            open.extend(&every_tick.open);
+        for line in every_tick.lines {
+            self.found_there("W-KOSTEN-02", line);
         }
+        open.extend(every_tick.open);
         for reason in open {
             self.leave_open(reason);
-        }
-        if every_tick.is_none() || is_misread {
-            self.unstated.get_or_insert(FAULT);
         }
     }
 

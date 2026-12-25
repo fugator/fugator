@@ -3,7 +3,7 @@
 use super::types::{ANY, Name, Type};
 use super::{Checker, MISFIT};
 use crate::library::SOME;
-use crate::scope::{Declared, KEYWORD_AS_VALUE, Parts};
+use crate::scope::{Declared, Parts};
 
 impl<'t> Checker<'t, '_> {
     /// The types of the fields of a record.
@@ -74,8 +74,7 @@ impl<'t> Checker<'t, '_> {
         };
         let payload = &cases[case];
         let given: Vec<Type> = parts.iter().map(|&part| self.typ(part)).collect();
-        let is_a_word = |&part: &usize| self.tree.keyword(part).is_some();
-        if parts.len() != payload.len() || parts.iter().any(is_a_word) {
+        if parts.len() != payload.len() {
             self.report("E-AUFRUF-02", self.line(id));
             self.give_up(&given);
         } else {
@@ -90,13 +89,18 @@ impl<'t> Checker<'t, '_> {
     /// `(with r :field value …)` has the type of `r` (REC-09, REC-10).
     pub(super) fn with(&mut self, id: usize, record: usize) -> Type {
         let of = self.typ(record);
-        self.soon(super::Later::With { of, node: id });
-        of
+        if self.types.is_open(of) && !self.types.is_number(of) {
+            self.soon(super::Later::With { of, node: id });
+            return of;
+        }
+        self.with_of(of, id)
     }
 
     /// The type of the record that `with` changes is known: each value has the type of its field; an
-    /// unknown field or one twice is `E-TYP-04`.
-    pub(super) fn with_of(&mut self, of: Type, node: usize) {
+    /// unknown field or one twice is `E-TYP-04`. What it gives has the same type, and none where that is no
+    /// record (TYPE-30).
+    pub(super) fn with_of(&mut self, of: Type, node: usize) -> Type {
+        let got = of;
         let crate::scope::Role::With {
             record,
             values,
@@ -109,7 +113,7 @@ impl<'t> Checker<'t, '_> {
         let of = self.one_texel(of, *record);
         if self.types.is_any(of) {
             self.give_up(&given);
-            return;
+            return got;
         }
         let defined = match self.types.name(of) {
             Some(Name::Defined(of)) => {
@@ -122,7 +126,7 @@ impl<'t> Checker<'t, '_> {
             let (line, _) = self.blamed(*record, MISFIT);
             self.unfit(of, MISFIT, line);
             self.give_up(&[of]);
-            return;
+            return ANY;
         };
         let mut numbers = Vec::new();
         for &(word, _) in values {
@@ -133,17 +137,13 @@ impl<'t> Checker<'t, '_> {
         if !paired || numbers.len() != values.len() {
             self.report("E-TYP-04", self.line(node));
             self.give_up(&given);
-            return;
+            return got;
         }
         for ((field, got), &(_, value)) in numbers.into_iter().zip(given).zip(values) {
-            let fits = matches!(fields[field], Declared::Keyword | Declared::Untyped);
-            if self.tree.keyword(value).is_some() && !fits {
-                self.unstated.get_or_insert(KEYWORD_AS_VALUE);
-                continue;
-            }
             let want = self.declared(&fields[field]);
             self.expect(want, got, value, MISFIT);
         }
+        got
     }
 
     /// The type of a case that a pattern names, and those of its payload.

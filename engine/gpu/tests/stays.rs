@@ -35,7 +35,9 @@ const STAY: &[&str] = &[
     "(let [s (every-when (= (mod t 3) 1) (+ r 1.0))] (- r s))",
     "(let [s (reset-when (= (mod t 3) 0) (let [u (+ (prev u r) 1.0)] u))] (- s r))",
     // In records and lists, whose fields are of more than one kind.
-    "(let [s (prev n (Two :a r :b (+ r 1.0))) n (Two :a (* 0.5 s.b) :b (+ s.a r))] (- n.a n.b))",
+    "(let [s (prev n (Two :a r :b (+ r 1.0)))
+           n (Two :a (* 0.5 s.b) :b (generate (vox 4 3 1) (fn [p] (+ (texel s.a p.px) (texel r p.px)))))]
+       (generate (vox 4 3 1) (fn [p] (- (texel n.a p.px) (texel n.b p.px)))))",
     "(let [v (generate (vox 4 3 1) (fn [p] (vec3 p.uvw.x h (texel r p.px)))) w (prev v v)] (+ v.z w.y))",
     "(let [v (generate (vox 4 3 1) (fn [p] (Of :n (+ p.px.x t) :b (< p.uvw.x 0.5) :x (texel r p.px))))
            w (prev v v)]

@@ -2,7 +2,7 @@
 //! `tick-rate`, and what `random`, `new-id`, `id-of`, `event-id`, `hash` and `hash-float` take (RAND-05)
 //! and give.
 
-use super::types::{ANY, About, Name, Type};
+use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::identity::Maker;
@@ -40,7 +40,7 @@ impl Checker<'_, '_> {
         } else if maker == Maker::EventId {
             // Nor does it say what is none.
             self.leave_open_at(id, EVENT_IDS);
-        } else if !on_a_hole {
+        } else if !self.unknown(&args) {
             for (of, node) in args {
                 self.soon(match is_lifted {
                     true => Later::Mixed { of, node, call: id },
@@ -78,7 +78,7 @@ impl Checker<'_, '_> {
         if let Some(Name::Raster(Dimensions::Zero)) = self.types.name(of) {
             self.leave_open(LIBRARY);
         } else if !self.has(Common::Hash, of, call) {
-            self.mismatched((of, About::Call(call)));
+            self.mismatched((of, call));
         } else {
             self.mixed_later(of);
         }

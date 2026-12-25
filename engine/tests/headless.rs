@@ -598,18 +598,13 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("(+ (hal 1)\n   (hel 2))", "hal", 1),
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
-    // A form that the engine lacks, and a number at a port.
+    // A form that the engine lacks.
     ("(+ 1\n   (anim 0.0))", "anim", 2),
-    // A step that is a chain with state before its last stage: its word is that of its call.
+    // A name in a step that is a chain, which is written out before.
     (
-        "(sequence\n  (wait 0.1)\n  (|> (prev 1 2) (send -> p)))",
-        "send",
+        "(sequence\n  (wait 0.1)\n  (|> (hel 1)\n    (send -> p)))",
+        "hel",
         3,
-    ),
-    (
-        "(defisland a :tick 60 :out [(n Float :init 0.0)]\n  (send 1 -> n))\n(port a n)",
-        "1",
-        2,
     ),
     // An edge rule that no text names, at which only a tick stops.
     (
@@ -659,6 +654,13 @@ const PLACES: &[(&str, &str, u32)] = &[
         ";; @ 1 b x 5",
         3,
     ),
+    // Nobody knows whether it may stand on another type than its readers give it (NR-134).
+    (
+        "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
+         ;; @ 0 k 0.5\n;; @ 1 j true",
+        ";; @ 1 j true",
+        6,
+    ),
     (
         "(Pen stift)\n1\n;; @ 1 stift pen 3",
         ";; @ 1 stift pen 3",
@@ -669,14 +671,12 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; @ 0 k 1\n;; === swap 2\n2", ";; @ 0 k 1", 2),
 ];
 
-/// Programs that stop, but at none of their lines alone: in a tick, at a value that a line of the script
-/// brings whose tick has not come, and at one of which only the reader knows that it does not take it.
+/// Programs that stop, but at none of their lines alone: in a tick, also where a line of the script brings a value
+/// that does not fit in one that has not come.
 const NO_PLACES: &[&str] = &[
     "(sqrt -1.0)",
     "(Trigger f)\n(Control k :default 0)\n(+ (control k) (count (append (port show f) [])))\n\
      ;; @ 90000 k true",
-    "(Control k)\n(Control j)\n(+ (control k :init 0.0) (control j :init 0.0))\n;; @ 0 k true\n\
-     ;; @ 0 k 0.5\n;; @ 1 j true",
 ];
 
 /// Where a stop comes from one place, it says the word and the line there.

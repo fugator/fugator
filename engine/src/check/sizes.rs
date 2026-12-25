@@ -7,12 +7,9 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
+use crate::part::{FAULT, ISLAND_RASTERS};
 use crate::reading::Filter;
 use crate::scope::{Kinds, Parts, Role};
-
-/// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
-const IN_ISLANDS: &str = "island-rasters";
 
 /// How many types the engine looks at on the ways through one.
 const MOST_STEPS: usize = 10_000;
@@ -34,13 +31,40 @@ impl Checker<'_, '_> {
     /// What is wrong with the rasters of the program.
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
-        self.rasters_of_islands();
+        self.without_a_size();
         if !super::raster::computes_on_the_gpu(self.scoped) {
             return;
         }
         self.sizes_that_differ();
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
+        self.rasters_of_islands();
+        self.sizes_that_may_differ();
+    }
+
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach.
+    fn without_a_size(&mut self) {
+        let scoped = self.scoped;
+        if scoped.unmeasured.is_empty() {
+            return;
+        }
+        let is_defined = |&top: &usize| matches!(scoped.roles[top], Role::Defop(_) | Role::Island);
+        let tops = self.tree.tops().iter().copied();
+        let main = self.reached(tops.filter(|top| !is_defined(top)).collect());
+        let elsewhere = self.in_other_islands();
+        for &id in &scoped.unmeasured {
+            if !elsewhere[id] && (main[id] || scoped.defop_around(id).is_none()) {
+                self.found_there("E-GROESSE-02", self.line(id));
+            }
+        }
+    }
+
+    /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
+    fn in_other_islands(&self) -> Vec<bool> {
+        let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
+        self.reached(self.scoped.all(is_one))
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
@@ -74,7 +98,7 @@ impl Checker<'_, '_> {
     }
 
     /// The textures and volumes that something is lifted over here.
-    fn lifted_there(&self, id: usize) -> Vec<usize> {
+    pub(super) fn lifted_there(&self, id: usize) -> Vec<usize> {
         let mut over = match &self.scoped.roles[id] {
             // An `xfade` mixes its branches.
             Role::Fade { branches, .. } => {
@@ -171,7 +195,7 @@ impl Checker<'_, '_> {
             let is_another =
                 literals.any(|&k| !matches!(self.tree.leaf(k), Some(":nearest" | ":reset")));
             if is_another || shown.is_unseen {
-                self.found_there("E-GROESSE-03", self.first_line(how));
+                self.found_there("E-GROESSE-03", self.line(how));
             }
             let Role::Prev {
                 start: Some(start), ..
@@ -189,7 +213,7 @@ impl Checker<'_, '_> {
                     self.unstated.get_or_insert(FAULT);
                 }
                 true => {}
-                false => self.found_there("E-GROESSE-03", self.first_line(prev)),
+                false => self.found_there("E-GROESSE-03", self.line(prev)),
             }
         }
     }
@@ -288,6 +312,8 @@ impl Checker<'_, '_> {
                     Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
                         shown.literals.push(id);
                     }
+                    // What will stand there, nobody knows yet (HOLE-05).
+                    Kind::Blank => {}
                     _ => shown.is_unseen = true,
                 }
                 continue;
@@ -356,7 +382,7 @@ impl Checker<'_, '_> {
         if !scoped.roles.iter().any(is_one) {
             return;
         }
-        let elsewhere = scoped.in_other_islands(self.tree);
+        let elsewhere = self.in_other_islands();
         let islands = scoped.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         let of_a_size = scoped.inside(&sizes);
@@ -365,23 +391,9 @@ impl Checker<'_, '_> {
                 || self.tree.head(id).is_some()
                     && (self.lies_on_the_gpu(id) || self.types.layers(self.typ(id)).is_some())
         };
-        // The model takes a port, a parameter or a branch of such a name for one, too.
-        let is_named_so = |id: usize| {
-            matches!(scoped.roles[id], Role::Other | Role::Branch { .. })
-                && matches!(self.tree.head(id), Some("rel" | "readback"))
-        };
-        let mut why = None;
-        for id in (0..scoped.roles.len()).filter(|&id| elsewhere[id] && !of_a_size[id]) {
-            if is_there(id) {
-                why = Some(IN_ISLANDS);
-                break;
-            }
-            if is_named_so(id) {
-                why = Some(FAULT);
-            }
-        }
-        if let Some(why) = why {
-            self.leave_open(why);
+        let mut nodes = 0..scoped.roles.len();
+        if nodes.any(|id| elsewhere[id] && !of_a_size[id] && is_there(id)) {
+            self.leave_open(ISLAND_RASTERS);
         }
     }
 }

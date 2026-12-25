@@ -24,6 +24,11 @@ const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
 const BUILT_IN_NAMES: &str = "NR-156";
 
+/// Whether a declaration has the name of an island that every program has.
+pub(crate) fn has_the_name_of_an_island(name: &str) -> bool {
+    BUILT_IN.contains(&name)
+}
+
 /// Whether a declaration with this head is one of the engine that brings something into the program or takes
 /// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
@@ -266,11 +271,11 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn sources(&mut self) {
         let mut found = self.named_twice();
         let (tree, mut declared) = (self.tree, self.tree.tops().iter().copied());
-        let has_the_name_of_an_island = |top: usize| {
+        let is_built_in = |top: usize| {
             let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
-            unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
+            unknown::declares(tree, top) && name.is_some_and(has_the_name_of_an_island)
         };
-        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+        if let Some(top) = declared.find(|&top| is_built_in(top)) {
             self.open_at(top, BUILT_IN_NAMES);
         }
         self.out.binds_values = self.is_a_value_bound();
@@ -355,9 +360,7 @@ impl<'a> Walk<'_, 'a> {
     }
 }
 
-/// The name that the declaration or the `defisland` on the top level has, if it is written with one. A chain is
-/// neither (DEFOP-31).
+/// The name that the declaration or the `defisland` on the top level has, if it is written with one.
 pub(crate) fn declared_name<'a>(tree: &Tree<'a>, top: usize) -> Option<(&'a str, &'a str)> {
-    let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
-    Some((head?, tree.name(*tree.children(top).get(1)?)?))
+    Some((tree.head(top)?, tree.name(*tree.children(top).get(1)?)?))
 }

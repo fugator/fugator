@@ -4,13 +4,13 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, About, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
+use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
 use crate::library::Vector;
-use crate::part::{FAULT, LIBRARY};
+use crate::part::LIBRARY;
 use crate::scope::{
     Declared, Dimensions, Drawing, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -65,16 +65,7 @@ impl<'t> Checker<'t, '_> {
 
     /// The type of what `camera` gives and `:camera` takes.
     pub(super) fn type_of_a_camera(&mut self) -> Type {
-        self.not_beside_an_own_type("Camera");
         self.types.atom(Name::Camera)
-    }
-
-    /// Stops where the program has a type with the name of this one of the library: the model takes the two
-    /// for one.
-    fn not_beside_an_own_type(&mut self, name: &str) {
-        if self.scoped.types.iter().any(|of| of.names.name == name) {
-            self.unstated.get_or_insert(FAULT);
-        }
     }
 
     pub(super) fn field_of_a_camera(&mut self, name: &str) -> Option<Type> {
@@ -289,7 +280,7 @@ impl<'t> Checker<'t, '_> {
                 node: id,
                 out,
             });
-            self.expect(value, out, About::Call(id), MISFIT);
+            self.expect(value, out, id, MISFIT);
         }
     }
 
@@ -322,18 +313,28 @@ impl<'t> Checker<'t, '_> {
         let Role::Draw(drawing) = &self.scoped.roles[node] else {
             unreachable!("strokes are drawn")
         };
-        let Some(Name::Defined(of)) = self.types.name(element) else {
-            return;
+        let record = match self.types.name(element) {
+            Some(Name::Defined(of)) => Some(of),
+            _ => None,
         };
+        let mut fields = Vec::new();
         for (name, says, want) in self.wants_of_a_stroke(vertex, id) {
             if drawing.option(says).is_none()
-                && let Some(got) = self.field_of_a_record(of, name)
+                && let Some(got) = record.and_then(|of| self.field_of_a_record(of, name))
             {
-                self.expect(want, got, About::Call(node), MISFIT);
+                self.expect(want, got, node, MISFIT);
+                fields.push(says);
             }
         }
+        let slot = drawing.option(Says::Id);
+        if slot.is_some() || fields.contains(&Says::Id) {
+            self.soon(Later::Equality {
+                of: id,
+                node: slot.unwrap_or(node),
+            });
+        }
         // What a pose there does, `79-poses` says.
-        if self.scoped.types[of].field("pose").is_some() {
+        if record.is_some_and(|of| self.scoped.types[of].field("pose").is_some()) {
             self.unstated.get_or_insert(LIBRARY);
         }
     }
@@ -356,9 +357,7 @@ impl<'t> Checker<'t, '_> {
         self.expect_option(fragment, drawing, Says::Fragment);
         if drawing.option(Says::Fragment).is_none() {
             let color = self.color();
-            self.expect(value, color, About::Call(id), MISFIT);
-        } else {
-            self.not_beside_an_own_type("StrokePoint");
+            self.expect(value, color, id, MISFIT);
         }
     }
 

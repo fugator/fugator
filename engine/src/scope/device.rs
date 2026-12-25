@@ -90,6 +90,10 @@ impl<'a> Walk<'_, 'a> {
         let is_known = matches!(head, "Stored" | "Save" | "Moved" | "Keep")
             || super::source::is_source(head)
             || part::of_declaration(head).is_some();
+        if head == "Venue" {
+            let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
+            return self.declare_as(tree.text(name), top, is_known);
+        }
         let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
         self.declare_as(tree.text(name), top, is_known);
     }
@@ -222,7 +226,6 @@ impl<'a> Walk<'_, 'a> {
         for &top in tree.tops() {
             let children = tree.children(top);
             if tree.head(top) != Some("Venue")
-                || tree.is_a_chain(top)
                 || !matches!(children, [_, name, ..] if self.name(*name).is_some())
             {
                 continue;
@@ -249,7 +252,7 @@ impl<'a> Walk<'_, 'a> {
 
     /// The name of an `(Output name words…)`.
     fn output_of_a_venue(&self, node: usize) -> Option<&'a str> {
-        match *self.part_of(node)? {
+        match *self.tree.children(node) {
             [_, name, ref rest @ ..] if self.tree.head(node) == Some("Output") => {
                 self.tree.pairs(rest)?;
                 self.name(name)
@@ -258,20 +261,24 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
+    /// Whether what stands in a `Venue` behind its name are outputs, each with nothing but a display.
+    fn names_only_outputs(&self, outputs: &[usize]) -> bool {
+        outputs.iter().all(|&output| {
+            self.output_of_a_venue(output).is_some_and(|_| {
+                let rest = &self.tree.children(output)[2..];
+                let pairs = self.tree.pairs(rest).unwrap_or_default();
+                pairs.iter().all(|&(word, _)| word == ":display")
+            })
+        })
+    }
+
     /// `(Venue name (Output n :display …) …)` where the walk meets it: of a second one no text says what its
     /// outputs are.
     pub(super) fn venue_form(&mut self, node: usize, children: &[usize]) {
         let name = children.get(1).filter(|&&name| self.name(name).is_some());
         let outputs = children.get(2..).unwrap_or_default();
-        let is_written = |output: &usize| {
-            self.output_of_a_venue(*output).is_some_and(|_| {
-                let rest = &self.tree.children(*output)[2..];
-                let pairs = self.tree.pairs(rest).unwrap_or_default();
-                pairs.iter().all(|&(word, _)| word == ":display")
-            })
-        };
         let is_first = !self.out.outside.has_a_venue;
-        if name.is_none() || !outputs.iter().all(is_written) {
+        if name.is_none() || !self.names_only_outputs(outputs) {
             return self.hole(node, part::LIBRARY);
         }
         self.out.outside.has_a_venue = true;
@@ -337,14 +344,14 @@ impl<'a> Walk<'_, 'a> {
             self.open_at(node, SIGNATURES);
         }
         if falls_back {
-            self.open_at(node, FALLBACKS);
+            self.unstated_at(node, FALLBACKS);
         } else if is_missing {
             self.open_at(node, ENTRIES);
         } else if is_wrong {
-            self.found(
-                "E-FORM-03",
-                tree.first_line(vector.expect("it is not missing")),
-            );
+            let vector = vector.expect("it is not missing");
+            if !self.holds_a_hole(vector) {
+                self.found("E-FORM-03", self.line(vector));
+            }
         }
         self.steps.push(Step::Leave(node));
         for &start in starts.iter().rev() {
@@ -448,14 +455,10 @@ impl<'a> Walk<'_, 'a> {
             self.entries_of_a_device(of, &mut found);
         }
         self.files(&devices, &mut found);
-        let bound = self.bound_starts(&devices);
         self.out.outside.sources.devices = devices;
         self.two_writers(&mut found);
         for (code, node) in found {
             self.found(code, self.line(node));
-        }
-        for init in bound {
-            self.found("E-FREI-01", self.first_line(init));
         }
     }
 
@@ -469,18 +472,6 @@ impl<'a> Walk<'_, 'a> {
         }
         let same = same.into_values().filter(|nodes| nodes.len() > 1);
         same.flatten().map(|node| ("E-GERAET-04", node)).collect()
-    }
-
-    /// The start values of outputs that are not free of their surroundings (DEVICE-17).
-    fn bound_starts(&self, devices: &[Declaration]) -> Vec<usize> {
-        let read = devices.iter().filter(|of| of.kind.ports != Ports::Lamps);
-        let entries = read.flat_map(|of| of.entries.as_deref().unwrap_or_default());
-        let mut bound: Vec<usize> = entries.filter_map(|entry| entry.init).collect();
-        if !bound.is_empty() {
-            let reading = self.reading_or_acting();
-            bound.retain(|&init| self.is_bound_outside(init, &reading));
-        }
-        bound
     }
 
     fn entries_of_a_device(&self, of: &Declaration, found: &mut Vec<(&'static str, usize)>) {
@@ -501,7 +492,8 @@ impl<'a> Walk<'_, 'a> {
                 if entry.at.is_none() {
                     found.push(("E-GERAET-02", entry.node));
                 }
-                if !is_a_lamp(tree.leaf(entry.of).filter(|_| !entry.events)) {
+                let is_a_lamp = is_a_lamp(tree.leaf(entry.of).filter(|_| !entry.events));
+                if !is_a_lamp && !self.holds_a_hole(entry.of) {
                     found.push(("E-GERAET-02", entry.node));
                 }
                 if entry.at.is_none() || !has_channels {
@@ -518,16 +510,24 @@ impl<'a> Walk<'_, 'a> {
             }
             return;
         }
+        let reading = self.reading_or_acting();
         for entry in entries {
             // DEVICE-08, DEVICE-09, DEVICE-10.
-            if !self.fits_an_entry_of(of, entry) {
+            if !self.fits_an_entry_of(of, entry) && !self.holds_a_hole(entry.of) {
                 found.push(("E-GERAET-02", entry.node));
             }
             if of.kind.ports == Ports::Words {
                 continue;
             }
-            if self.has_a_list_before_a_field(self.carried(entry), &mut Vec::new()) {
+            if self.has_a_list_before_a_field(entry.of, &mut Vec::new()) {
                 found.push(("E-GERAET-02", entry.node));
+            }
+            // DEVICE-17.
+            if let Some(init) = entry
+                .init
+                .filter(|&init| self.is_bound_outside(init, &reading))
+            {
+                found.push(("E-FREI-01", init));
             }
         }
     }
@@ -543,13 +543,13 @@ impl<'a> Walk<'_, 'a> {
     /// Whether a word of a line may have the type of an entry of a `Serial` (DEVICE-09).
     fn is_a_word(&self, entry: &Entry) -> bool {
         let mut names = OF_ONE_ARGUMENT.iter().chain(&CALENDAR);
-        self.leaf(self.carried(entry))
+        self.leaf(entry.of)
             .is_some_and(|name| names.any(|of| *of == name))
     }
 
     /// Whether a message may have the type of an entry of an `OscIn` (DEVICE-08); so also where nobody knows it.
     pub(super) fn fits_an_entry(&self, entry: &Entry) -> bool {
-        let of = self.carried(entry);
+        let of = entry.of;
         if !entry.events {
             return self.fits_a_message(of, true, &mut Vec::new());
         }
@@ -568,15 +568,6 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// The type of one value of an entry, as it is written: of more than one in `(Events …)` the first.
-    fn carried(&self, entry: &Entry) -> usize {
-        let written = self.tree.children(entry.of).get(1);
-        written
-            .copied()
-            .filter(|_| entry.is_unread)
-            .unwrap_or(entry.of)
-    }
-
     /// What stands in a type that is made of others, such as `(List Float)`. A bracket that begins with no word is
     /// none of a kind that anyone knows.
     fn made_of(&self, of: usize) -> Option<&[usize]> {
@@ -590,8 +581,7 @@ impl<'a> Walk<'_, 'a> {
         if let Some(&[head, one]) = self.made_of(of)
             && self.leaf(head) == Some("List")
         {
-            // A chain is a call, and none is a type (DEFOP-31).
-            return lists && !self.tree.is_a_chain(of) && self.fits_a_message(one, false, inside);
+            return lists && self.fits_a_message(one, false, inside);
         }
         let Some(name) = self.leaf(of) else {
             return self.made_of(of).is_none();
@@ -618,10 +608,7 @@ impl<'a> Walk<'_, 'a> {
     /// Whether a list stands before another field in the record that this type is or holds (DEVICE-10).
     fn has_a_list_before_a_field(&self, of: usize, inside: &mut Vec<&'a str>) -> bool {
         if let Some(call) = self.made_of(of) {
-            let last = call[call.len() - 1];
-            // What a chain hands to a stage does not stand in it.
-            return self.tree.value_of_a_stage(of) != Some(last)
-                && self.has_a_list_before_a_field(last, inside);
+            return self.has_a_list_before_a_field(call[call.len() - 1], inside);
         }
         let Some((name, fields)) = self.fields_beside(of, inside) else {
             return false;
@@ -714,7 +701,7 @@ impl<'a> Walk<'_, 'a> {
             let outputs = of.outputs.clone();
             let entries = of.entries.iter().flatten();
             let fits: Vec<bool> = entries
-                .map(|entry| self.fits_an_entry_of(of, entry))
+                .map(|entry| of.kind.ports != Ports::Lamps && self.fits_an_entry_of(of, entry))
                 .collect();
             let mut named = HashSet::new();
             for (k, entry) in of.entries.iter_mut().flatten().enumerate() {
@@ -723,15 +710,16 @@ impl<'a> Walk<'_, 'a> {
                 let mut outputs = outputs.iter().filter(|_| is_first);
                 let output = outputs.find(|output| output.0 == entry.word);
                 let is_read = output.is_some_and(|output| read.contains(&output.1));
-                let has_a_start = entry.init.is_some() && fits[k];
+                let has_a_start = fits[k] && entry.init.is_some();
                 if has_a_start {
                     of.starts.push(k);
                 }
-                let is_looked_at = is_read || has_a_start || given.contains(&(index, k));
-                let declared = match is_looked_at {
-                    true => Some(self.type_of_a_port(entry)),
-                    // What the device delivers there has the type, too.
-                    false => self.type_of_an_unread_port(entry),
+                let is_used = is_read || has_a_start || given.contains(&(index, k));
+                // What the device delivers there has the type, too.
+                let declared = match (is_used, fits[k]) {
+                    (true, _) => Some(self.type_of_a_port(entry)),
+                    (false, true) => self.type_of_an_idle_port(entry),
+                    (false, false) => self.type_of_an_unread_port(entry),
                 };
                 let Some(declared) = declared else {
                     continue;

@@ -7,7 +7,7 @@ use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
 use super::events::Paths;
 use super::source::is_source;
-use super::{Context, KERN_FORMS, Role, Step, Walk};
+use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
 use crate::device::Ports;
 use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
@@ -16,6 +16,9 @@ use crate::leaf::{self, Kind};
 use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
+
+/// The type of what a pen delivers, which the checker does not know (SRC-03).
+const PEN_EVENT: &str = "PenEvent";
 
 impl<'a> Walk<'_, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
@@ -39,12 +42,10 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
             let children = tree.children(top);
-            // A chain is an expression, also where it stands for the call of something that is declared (DEFOP-31).
-            let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
-            if let Some(head) = head.filter(|head| is_a_declaration(head)) {
+            if let Some(head) = tree.head(top).filter(|head| is_a_declaration(head)) {
                 self.declare(top, head);
             }
-            match head {
+            match tree.head(top) {
                 // One that the program gives the name to declares nothing (LET-11).
                 Some("Stored") if !self.has_the_name("Stored") => self.stored_name(children),
                 Some("defisland") => {
@@ -57,7 +58,7 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         for &top in tree.tops() {
-            if tree.head(top) == Some("Venue") && !tree.is_a_chain(top) {
+            if tree.head(top) == Some("Venue") {
                 self.declare_in_a_venue(top);
             }
         }
@@ -111,8 +112,6 @@ impl<'a> Walk<'_, 'a> {
         let tree = self.tree;
         for main in self.out.main(tree) {
             for node in main..self.out.ends[main] {
-                let misread = tree.misread_goal(node).map(str::to_string);
-                self.out.outside.misread.extend(misread);
                 let Some(&[_, value, _, target]) = tree.call_of(node) else {
                     continue;
                 };
@@ -161,8 +160,8 @@ impl<'a> Walk<'_, 'a> {
         faults
     }
 
-    /// The types that the entries name (PORT-17). The checker reads that of an input only where it knows what
-    /// the input reads: what the show sends to it, or an output of an island or of a device that names its types.
+    /// The types that the entries name (PORT-17), those of the inputs too: an input has the type that its entry names
+    /// (PORT-42), and gives it to what the show sends to it (SRC-08).
     pub(super) fn types_of_ports(&mut self) {
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
@@ -181,30 +180,18 @@ impl<'a> Walk<'_, 'a> {
         }
         for island in &mut islands {
             for entry in &mut island.inputs {
-                let outside = &self.out.outside;
-                let output = match entry.from.map(|from| self.leaf(from)) {
-                    None => outside.output("show", &to_input(&island.name, &entry.word)),
-                    Some(source) => source.and_then(|source| outside.output(source, &entry.word)),
-                };
-                let is_known = output.is_some_and(|output| {
-                    let of = &outside.outputs[output];
-                    let is_typed = match of.owner {
-                        Owner::Island(_) => true,
-                        Owner::Device(k) => {
-                            let names = outside.sources.devices[k].names_its_outputs();
-                            names || of.declared.is_some()
-                        }
-                        Owner::Main | Owner::Show => false,
-                    };
-                    entry.from.is_none() || is_typed
-                });
-                if !is_known {
+                if self.is_as_the_pen_says(entry) {
+                    entry.is_of_a_pen = true;
                     continue;
                 }
                 entry.declared = self.type_of_a_port(entry);
-                if let Some(output) = output.filter(|_| entry.from.is_none()) {
-                    let output = &mut self.out.outside.outputs[output];
-                    output
+                if entry.from.is_some() {
+                    continue;
+                }
+                let outside = &mut self.out.outside;
+                let output = outside.output("show", &to_input(&island.name, &entry.word));
+                if let Some(output) = output {
+                    outside.outputs[output]
                         .declared
                         .get_or_insert_with(|| entry.declared.clone());
                 }
@@ -213,11 +200,55 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.islands = islands;
     }
 
+    /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
+    /// the checker does not know the type of these events (SRC-03).
+    fn is_as_the_pen_says(&self, entry: &Entry) -> bool {
+        let is_named = |of: usize| self.leaf(of) == Some(PEN_EVENT);
+        let outside = &self.out.outside;
+        let source = entry.from.and_then(|from| self.leaf(from));
+        let Some(source) = source.filter(|_| is_named(entry.of)) else {
+            return false;
+        };
+        let Some(device) = outside.sources.device(source) else {
+            return false;
+        };
+        let text = |of: usize, events: bool| match events {
+            true => events_of(&self.tree.text(of)),
+            false => self.tree.text(of),
+        };
+        let delivers = |name: &str| match device.kind.ports {
+            Ports::Brings(outputs) => {
+                let mut outputs = outputs.iter().filter(|of| of.name == name);
+                match outputs.any(|of| of.is_of_a_pen()) {
+                    true => events_of(PEN_EVENT),
+                    false => String::new(),
+                }
+            }
+            _ => device
+                .entry(name)
+                .map_or(String::new(), |of| text(of.of, of.events)),
+        };
+        let has_none = outside.output(source, &entry.word).is_none();
+        let gives_these = has_none || delivers(&entry.word) == text(entry.of, entry.events);
+        let is_a_type_of_the_program = self.definitions.types.contains_key(PEN_EVENT);
+        !is_a_type_of_the_program && gives_these
+    }
+
     pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
         let mut reading = Reading::default();
         let declared = self.type_in(entry, &mut reading);
         self.read_types(&reading);
         declared
+    }
+
+    /// The type of an entry of a device that nobody reads and that has one the device can deliver: the checker looks at
+    /// it, and nothing computes with it. None where it is one that the engine lacks.
+    pub(super) fn type_of_an_idle_port(&mut self, entry: &Entry) -> Option<Declared> {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        let is_lacking = reading.drops_what_the_engine_lacks();
+        self.read_types(&reading);
+        (!is_lacking).then_some(declared)
     }
 
     /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
@@ -244,7 +275,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     fn entry(&self, node: usize, known: &[&str]) -> Option<Entry> {
-        let &[name, of, ref pairs @ ..] = self.part_of(node)? else {
+        let &[name, of, ref pairs @ ..] = self.tree.call_of(node)? else {
             return None;
         };
         let word = self.name(name)?;
@@ -253,13 +284,12 @@ impl<'a> Walk<'_, 'a> {
             return None;
         }
         let options = reader_options(self.tree, &pairs, known);
-        let kind = self.part_of(of);
-        let events = kind.is_some_and(|kind| self.leaf(kind[0]) == Some("Events"));
+        let events = self.tree.head(of) == Some("Events");
         // PORT-21.
         if events && (options.read || options.init.is_some()) {
             return None;
         }
-        let one = match kind {
+        let one = match self.tree.call_of(of) {
             Some(&[_, one]) if events => Some(one),
             _ => None,
         };
@@ -272,6 +302,7 @@ impl<'a> Walk<'_, 'a> {
             declared: Declared::Untyped,
             events,
             is_unread: events && one.is_none(),
+            is_of_a_pen: false,
             from: first(":from"),
             init: options.init,
             on: first(":on").is_some(),
@@ -469,9 +500,6 @@ impl<'a> Walk<'_, 'a> {
             // PORT-44.
             !is_known && !self.may_be_brought(named),
         ];
-        if source == "main" && self.out.outside.misread.contains(port) {
-            self.unstated_at(at, FAULT);
-        }
         if source == "system" {
             self.open_at(at, TARGETS);
         } else if declared == Some(false) {
@@ -508,7 +536,7 @@ impl<'a> Walk<'_, 'a> {
                         .init
                         .is_some_and(|init| self.is_bound_outside(init, &reading))
                     {
-                        found.push(("E-FREI-01", self.line(entry.node)));
+                        found.push(("E-FREI-01", entry.node));
                     }
                 }
             }
@@ -520,13 +548,13 @@ impl<'a> Walk<'_, 'a> {
         if let Some(node) = unclear {
             self.open_at(node, SIGNATURES);
         }
-        for (code, line) in found {
-            self.found(code, line);
+        for (code, node) in found {
+            self.found(code, self.line(node));
         }
     }
 
     /// PORT-23 at a `port`: the islands that read there are those whose bodies reach it.
-    fn offsets(&self, paths: &mut Paths<'_>) -> Vec<(&'static str, u32)> {
+    fn offsets(&self, paths: &mut Paths<'_>) -> Vec<(&'static str, usize)> {
         let outside = &self.out.outside;
         let reads = outside.reads.iter().filter(|read| !read.is_input);
         let offsets = reads.filter_map(|read| Some((read.node, read.output?, read.offset?)));
@@ -545,10 +573,13 @@ impl<'a> Walk<'_, 'a> {
         let wrong = offsets
             .into_iter()
             .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
-        wrong
-            .map(|(node, ..)| ("E-FORM-03", self.line(node)))
-            .collect()
+        wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
     }
+}
+
+/// How the type of events of these is written.
+fn events_of(of: &str) -> String {
+    format!("(Events {of})")
 }
 
 pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[&str]) -> Options {
@@ -575,34 +606,4 @@ pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[
         }
     }
     out
-}
-
-impl<'a> Tree<'a> {
-    /// The output to which a `send` in a chain sends, where the model takes this for a chain without asking whether a
-    /// name in sight hides `|>`, or takes the chain for none, as it does not ask whether one hides the head of a stage.
-    fn misread_goal(&self, node: usize) -> Option<&'a str> {
-        let is_a_stage = |node: usize| self.nodes()[node].chain().is_some();
-        match self.head(node) {
-            Some("|>") if self.is_written_like_a_chain(node) => {
-                let mut stages = self.children(node).iter().skip(2);
-                stages.find_map(|&stage| match *self.call_of(stage)? {
-                    [send, _, goal] if self.leaf(send) == Some("send") => self.name(goal),
-                    _ => None,
-                })
-            }
-            Some("send") if is_a_stage(node) => {
-                let mut last = node;
-                while !self.is_a_chain(last) {
-                    last = self.parent(last)?;
-                }
-                let is_like_a_form = |node: usize| {
-                    let head = self.head(node).filter(|&head| head != "for-each");
-                    is_a_stage(node) && head.is_some_and(|head| KERN_FORMS.contains(&head))
-                };
-                let is_none = (last..self.end(last)).any(is_like_a_form);
-                self.name(*self.children(node).get(3).filter(|_| is_none)?)
-            }
-            _ => None,
-        }
-    }
 }

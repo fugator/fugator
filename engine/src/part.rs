@@ -24,8 +24,15 @@
 pub(crate) const HEADLESS: &str = "call without a name";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
-/// `_` where an expression stands (box `holes` of `20-expressions`).
+/// `_` where an expression stands (HOLE-01). What does not need it, the model computes, and the engine does not yet.
 pub(crate) const HOLES: &str = "holes";
+/// `cond` (`36-cond`).
+pub(crate) const COND: &str = "cond";
+/// What fails and what catches it (`88-failure`): `raise`, `try`, `catch`, `Result` and the names of the library that
+/// end with `!`.
+pub(crate) const FAILURE: &str = "failure";
+/// The operators that are written in another language, `delay` among them (`89-native`).
+pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
@@ -33,6 +40,10 @@ pub(crate) const DEVICES: &str = "device";
 pub(crate) const LIBRARY: &str = "library";
 /// A name that nothing binds and that is no name of a part.
 pub(crate) const UNKNOWN: &str = "unknown name";
+
+/// The box of the model for rasters in another island than `main`, for the size that the head of one names, and for
+/// rasters in the `:default` of a Control.
+pub(crate) const ISLAND_RASTERS: &str = "island-rasters";
 
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
@@ -49,6 +60,10 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "anim" | "anim-at" | "fit-anim" => "anim",
+        "cond" => COND,
+        "raise" | "try" | "catch" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!"
+        | "last!" | "get!" => FAILURE,
+        "defnative" | "delay" => NATIVE,
         "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"

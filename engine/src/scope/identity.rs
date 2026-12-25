@@ -37,20 +37,13 @@ impl Walk<'_, '_> {
 /// What only the whole program shows: the call sites and the hint of ID-06.
 pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
-    let is_placed = scoped.roles.iter().any(placed);
-    let mut nodes = 0..scoped.roles.len();
-    if is_placed
-        || !scoped.handed_on.is_empty()
-        || nodes.any(|node| scoped.is_a_nested_module(tree, node))
-    {
-        without_a_salt(tree, scoped);
-    }
-    if !is_placed {
+    if !scoped.roles.iter().any(placed) {
         return;
     }
     let is_made = |role: &Role| matches!(role, Role::Make(Maker::NewId));
     scoped.makes_ids = scoped.roles.iter().any(is_made);
     scoped.sites = sites(tree, modules, scoped);
+    without_a_salt(tree, scoped);
     let of_rasters = |role: &Role| match role {
         Role::Generate { delegate, .. } => Some(*delegate),
         _ => None,
@@ -201,10 +194,8 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             given.insert(binding.expression);
         }
     }
-    let (mut lines, mut is_misread) = (Vec::new(), false);
-    // Where the last such function ends.
+    let mut lines = Vec::new();
     let mut end = 0;
-    let is_one = |node: usize| tree.children(node).len() == 1;
     for (node, role) in scoped.roles.iter().enumerate() {
         match role {
             Role::Fn { .. }
@@ -212,19 +203,11 @@ fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
             {
                 end = end.max(scoped.ends[node]);
             }
-            Role::Make(Maker::NewId) if node < end && is_one(node) => {
+            Role::Make(Maker::NewId) if node < end && tree.children(node).len() == 1 => {
                 lines.push(tree.nodes()[node].line);
-            }
-            // The model finds one also where the checker does not look: a chain hands it to such a form (DEFOP-31), it
-            // stands in a form that is like a hole (FIND-12), or a parameter has this name.
-            Role::Other if node < end && is_one(node) && tree.head(node) == Some("new-id") => {
-                is_misread = true;
             }
             _ => {}
         }
-    }
-    if is_misread {
-        scoped.unstated.get_or_insert(FAULT);
     }
     for line in lines {
         scoped.found("W-HINWEIS-16", line);
@@ -273,29 +256,10 @@ fn without_a_place(
         for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
             let salts = tree.children(node)[1..].iter();
             let reads: Vec<Reads> = salts
-                .map(|&salt| reads_the_first(scoped, &uses, salt, written))
+                .map(|&salt| reads_the_first(tree, scoped, &uses, salt, written))
                 .collect();
-            if reads.iter().any(|&reads| reads != Reads::No) {
-                // Of a chain the model asks only the stage before this one, without what a chain writes into that,
-                // against DEFOP-31.
-                let reads_it = reads.contains(&Reads::Yes);
-                let before = tree.value_of_a_stage(node);
-                let handed = before.and_then(|before| tree.value_of_a_stage(before));
-                is_beyond |= handed.is_some_and(|handed| {
-                    let before = before.expect("the stage that it is handed to");
-                    let salts = tree.children(node)[1..]
-                        .iter()
-                        .filter(|&&salt| salt != before);
-                    let parts = tree.children(before).iter().filter(|&&part| part != handed);
-                    let mut asked = salts.chain(parts);
-                    asked.all(|&part| {
-                        let reads = reads_the_first(scoped, &uses, part, written);
-                        reads == Reads::No || (reads_it && reads == Reads::Unknown)
-                    })
-                });
-                if reads_it {
-                    continue;
-                }
+            if reads.contains(&Reads::Yes) {
+                continue;
             }
             found.push((node, reads.contains(&Reads::Unknown)));
         }
@@ -320,6 +284,7 @@ fn is_random(role: &Role) -> bool {
 /// Whether what stands here reads the first parameter of a `fn`, also through a name that a `let` in it
 /// binds. The uses of names stand in their order, each with its binding.
 fn reads_the_first(
+    tree: &Tree<'_>,
     scoped: &Scoped,
     uses: &[(usize, usize)],
     node: usize,
@@ -331,6 +296,10 @@ fn reads_the_first(
     let (mut todo, mut seen, mut unknown) = (vec![node], HashSet::new(), false);
     let inside = function + 1..scoped.ends[function];
     while let Some(at) = todo.pop() {
+        // What a hole will read, nobody knows yet: it is no error.
+        if (at..scoped.ends[at]).any(|k| scoped.is_a_written_hole(tree, k)) {
+            return Reads::Yes;
+        }
         let from = uses.partition_point(|&(used, _)| used < at);
         let here = uses[from..]
             .iter()

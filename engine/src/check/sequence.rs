@@ -9,22 +9,13 @@ use std::collections::HashSet;
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::part::FAULT;
 use crate::scope::{Limited, Role, Waiting, What};
-
-/// What the waiting steps of a sequence, or of the parts of a `together`, give so far.
-struct Given {
-    /// The type that all of them have.
-    value: Type,
-    /// Whether there is one, and whether all of them fit.
-    is_any: bool,
-    fit: bool,
-}
 
 /// The sequences that the walk is in.
 #[derive(Default)]
 pub(super) struct Sequences {
-    given: Vec<Given>,
+    /// What the waiting steps of each, or of the parts of a `together`, give so far: the types of these expressions.
+    given: Vec<Vec<(Type, usize)>>,
     /// The steps behind which nothing comes (STEP-20).
     pub(super) never_ending: HashSet<usize>,
     /// The sequences that give other values than `()`, or of which nobody knows what they give.
@@ -49,7 +40,8 @@ pub(super) enum InSequence {
     /// The pattern of this branch gets the type of the value; and none is missing.
     Pattern(usize),
     Covered(usize, usize),
-    /// All steps are behind.
+    /// The parts of a `together` are behind; and all steps are.
+    AllOf(usize),
     End(usize),
 }
 
@@ -59,27 +51,22 @@ impl Checker<'_, '_> {
     }
 
     pub(super) fn enter_sequence(&mut self, id: usize, steps: &[usize]) {
-        let value = self.types.var(self.line(id));
-        let number = self.begins(value);
+        let number = self.begins(Vec::new());
         let mut tasks: Vec<Step> = steps.iter().map(|&k| step(k, number)).collect();
         tasks.push(Step::InSequence(InSequence::End(number)));
         tasks.push(Step::Leave(id));
         self.then_in(tasks);
     }
 
-    fn begins(&mut self, value: Type) -> usize {
-        self.sequences.given.push(Given {
-            value,
-            is_any: false,
-            fit: true,
-        });
+    fn begins(&mut self, given: Vec<(Type, usize)>) -> usize {
+        self.sequences.given.push(given);
         self.sequences.given.len() - 1
     }
 
     /// The type of the values of its waiting steps; without one it only acts, and is `Unit` (STEP-17).
     pub(super) fn leave_sequence(&mut self, id: usize) -> Type {
         let given = self.sequences.given.pop().expect("its steps are behind");
-        if !given.is_any {
+        if given.is_empty() {
             let sequences = &self.scoped.sequences;
             let steps = &sequences.all[sequences.number(id)].steps;
             // What the checker does not know may be a step with a value.
@@ -88,10 +75,8 @@ impl Checker<'_, '_> {
                 false => UNIT,
             };
         }
-        match given.fit {
-            true => self.no_function(given.value, id),
-            false => ANY,
-        }
+        let of = self.together(&given);
+        self.no_function(of, id)
     }
 
     pub(super) fn in_sequence(&mut self, task: InSequence) {
@@ -129,17 +114,17 @@ impl Checker<'_, '_> {
                     node: form,
                 });
             }
+            InSequence::AllOf(number) => {
+                let given = std::mem::take(&mut self.sequences.given[number]);
+                self.together(&given);
+            }
             InSequence::End(number) => self.sequences.given.truncate(number + 1),
         }
     }
 
     /// What a waiting step is worth while the sequence stands in it; all give one type (STEP-17).
     fn worth(&mut self, number: usize, of: Type, node: usize) {
-        let value = self.sequences.given[number].value;
-        let fits = self.expect(value, of, node, MISFIT);
-        let given = &mut self.sequences.given[number];
-        given.is_any = true;
-        given.fit &= fits;
+        self.sequences.given[number].push((of, node));
     }
 
     fn step(&mut self, node: usize, number: usize) {
@@ -152,8 +137,9 @@ impl Checker<'_, '_> {
             }
             // What stands in it gives `()` (STEP-38).
             (What::Together, Role::Together(parts)) => {
-                let inside = self.begins(UNIT);
+                let inside = self.begins(vec![(UNIT, node)]);
                 tasks.extend(parts.iter().map(|&k| step(k, inside)));
+                tasks.push(InSequence::AllOf(inside).into());
                 tasks.push(InSequence::Gives(number, UNIT, node).into());
             }
             (What::Through, _) => self.goes_through(node, number, &mut tasks),
@@ -268,15 +254,9 @@ impl Checker<'_, '_> {
             return;
         }
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
-        let never_ending = |hole: &dyn Fn(usize) -> bool| scoped.never_ending(tree, hole, &is_unit);
-        let never = never_ending(&|_| false);
-        let maybe_never = never_ending(&|_| true);
-        // The model takes a `use` or a `module` in place of a step for one that ends, against FIND-12.
-        let has_one = (0..scoped.roles.len()).any(|node| scoped.is_a_nested_module(tree, node));
-        let to_the_model =
-            has_one.then(|| never_ending(&|node| scoped.is_unknown_by_a_hole(tree, node)));
+        let [never, maybe_never] =
+            [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
         let (mut found, mut valued) = (Vec::new(), HashSet::new());
-        let mut is_misread = false;
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -285,12 +265,8 @@ impl Checker<'_, '_> {
                 let of = self.types.now(self.typ(node));
                 of != UNIT && !self.types.is_any(of)
             };
-            if gives_values(sequence.node) {
-                if !items.iter().any(|k| maybe_never[k]) {
-                    found.push(("E-ABLAUF-03", sequence.node));
-                } else if let Some(never) = &to_the_model {
-                    is_misread |= !items.iter().any(|k| never[k]);
-                }
+            if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
+                found.push(("E-ABLAUF-03", sequence.node));
             }
             if self.types.now(self.typ(sequence.node)) != UNIT {
                 valued.insert(sequence.node);
@@ -313,15 +289,8 @@ impl Checker<'_, '_> {
                 }
             }
         }
-        if is_misread {
-            self.unstated.get_or_insert(FAULT);
-        }
         for (code, node) in found {
-            // A step that is a chain begins where that does.
-            let of_the_chain = tree.nodes()[node].chain();
-            let of_the_chain =
-                of_the_chain.filter(|_| code == "W-HINWEIS-27" && tree.is_a_chain(node));
-            self.found_there(code, of_the_chain.unwrap_or(self.line(node)));
+            self.found_there(code, self.line(node));
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();

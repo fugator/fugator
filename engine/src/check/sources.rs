@@ -9,13 +9,14 @@ use std::ops::Range;
 
 use super::result::alone;
 use super::types::{FLOAT, INT, Types};
-use super::{Checked, Checker};
+use super::{Checked, Checker, NON_FINITE};
 use crate::Finding;
+use crate::leaf::{self, Kind};
 use crate::module::Modules;
 use crate::part;
 use crate::port::Post;
 use crate::read::Tree;
-use crate::scope::{Hole, Role, Scoped, resolve};
+use crate::scope::{Hole, Role, Scoped, has_the_name_of_an_island, resolve};
 use crate::source::Control;
 use crate::{compute, source};
 
@@ -43,9 +44,11 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What stands in the one declaration.
     pub(super) fn walk_alone(&mut self) {
         let scoped = self.scoped;
-        let is_it = |control: &&Control| self.alone.as_ref().is_some_and(is_at(control.node));
-        if let Some(control) = scoped.outside.sources.controls.iter().find(is_it) {
-            self.control(control);
+        let is_it = |control: &Control| self.alone.as_ref().is_some_and(is_at(control.node));
+        let controls = &scoped.outside.sources.controls;
+        if let Some(control) = controls.iter().position(is_it) {
+            self.controls[control] = Some(self.type_of_a_control(control));
+            self.slew_of(&controls[control]);
         }
     }
 }
@@ -73,7 +76,11 @@ pub(super) fn add_findings(
         return;
     }
     let controls = &scoped.outside.sources.controls;
-    let has_numbers = |of: &&Control| of.default.is_some() && (of.has_range || of.slew.is_some());
+    // One with the name of an island that every program has is open (NR-156).
+    let has_numbers = |of: &&Control| {
+        let is_open = has_the_name_of_an_island(&of.name);
+        !is_open && of.default.is_some() && (of.has_range || of.slew.is_some())
+    };
     let is_whole = checked.open.is_none() && !checked.findings.iter().any(Finding::is_error);
     let mut numbers: HashMap<usize, Found> = match is_whole {
         true => {
@@ -227,19 +234,15 @@ fn codes_of_numbers(
     if roles.iter().any(is_unknown) {
         return Ok(Vec::new());
     }
-    let calls = |role: &Role| matches!(role, Role::Call { .. } | Role::Bare { .. });
     // One with `:gpu`, which no rule explains.
     let calls_unread = |role: &Role| match role {
         Role::Hole { of, .. } => *of == Hole::Defop,
         _ => false,
     };
-    let is_broken = checked.unstated.or(checked.open).is_some()
-        || has_an_error_outside(tree, scoped, checked, control.node);
-    if roles
-        .iter()
-        .any(|role| calls_unread(role) || is_broken && calls(role))
-    {
-        return Err(Stop::Unstated(BROKEN_OPERATOR));
+    match is_faulty(tree, scoped, checked, control) {
+        Some(true) => return Ok(Vec::new()),
+        Some(false) if !roles.iter().any(calls_unread) => {}
+        _ => return Err(Stop::Unstated(BROKEN_OPERATOR)),
     }
     let of = checker.types.now(checker.typ(default));
     if of != FLOAT && (of != INT || control.slew.is_some()) {
@@ -251,7 +254,11 @@ fn codes_of_numbers(
     };
     let mut computed = HashMap::new();
     for node in control.computed() {
-        computed.insert(node, value(node).map_err(Stop::Unstated)?);
+        let of = value(node).map_err(|reason| match reason {
+            NON_FINITE => Stop::Open(reason),
+            _ => Stop::Unstated(reason),
+        });
+        computed.insert(node, of?);
     }
     let of = |node: usize| &computed[&node];
     let bounds = control
@@ -264,28 +271,78 @@ fn codes_of_numbers(
     ))
 }
 
-/// Whether something is wrong outside of this declaration: what is wrong with a name in it, such as one that its
-/// module does not see, breaks no operator.
-fn has_an_error_outside(
+/// Whether the checker finds something wrong in a declaration or in what it computes (FIND-12, FIND-15); none where
+/// nobody can say whether what is wrong belongs to that. The program holds only the definitions that have to do with it.
+fn is_faulty(
     tree: &Tree<'_>,
     scoped: &Scoped,
     checked: &Checked,
-    declaration: usize,
-) -> bool {
-    let errors = checked.findings.iter().filter(|of| of.is_error());
-    let errors: Vec<u32> = errors.map(|of| of.line).collect();
-    if errors.is_empty() {
-        return false;
+    control: &Control,
+) -> Option<bool> {
+    let is_a_number = |&node: &usize| {
+        let text = tree.leaf(node);
+        text.is_some_and(|text| leaf::kind(text) == Kind::Number)
+    };
+    if control.computed().all(|node| is_a_number(&node)) {
+        return Some(false);
     }
-    let (mut own, mut others) = (HashSet::new(), HashSet::new());
+    let calls = scoped.roles[control.node..scoped.ends[control.node]]
+        .iter()
+        .any(|role| matches!(role, Role::Call { .. } | Role::Bare { .. }));
+    let mut is_unsure = calls && checked.unstated.or(checked.open).is_some();
+    let called = called_by(scoped, control.node);
+    let mut on_the_line: HashMap<u32, BTreeSet<usize>> = HashMap::new();
     for &top in tree.tops() {
-        let lines = match top == declaration {
-            true => &mut own,
-            false => &mut others,
-        };
-        let nodes = &tree.nodes()[top..scoped.ends[top]];
-        lines.extend(nodes.iter().map(|node| node.line));
+        for node in &tree.nodes()[top..scoped.ends[top]] {
+            on_the_line.entry(node.line).or_default().insert(top);
+        }
     }
-    let is_outside = |line| !own.contains(line) || others.contains(line);
-    errors.iter().any(is_outside)
+    // Whether its module sees a name in it (MOD-12, MOD-23) does not matter to what it computes.
+    let is_of_a_module = |of: &Finding| {
+        ["E-NAME-06", "E-NAME-07"].contains(&of.code.as_str()) || of.code.starts_with("E-MODUL")
+    };
+    for error in checked.findings.iter().filter(|of| of.is_error()) {
+        let tops = on_the_line.get(&error.line).into_iter().flatten();
+        let tops: Vec<usize> = tops.copied().collect();
+        if tops == [control.node] && is_of_a_module(error) {
+            continue;
+        }
+        if tops
+            .iter()
+            .all(|top| *top == control.node || called.contains(top))
+        {
+            return Some(true);
+        }
+        // An operator beside it that has only a word with it in common says nothing of it.
+        let is_beside = |&top: &usize| tree.head(top) == Some("defop") && !calls;
+        is_unsure |= !tops.iter().all(is_beside);
+    }
+    (!is_unsure).then_some(false)
+}
+
+/// The operators that a declaration calls, and those that they call, but for what stands in a `fn`, which may not be
+/// used.
+fn called_by(scoped: &Scoped, declaration: usize) -> HashSet<usize> {
+    let mut called = HashSet::new();
+    let mut todo = vec![declaration];
+    while let Some(form) = todo.pop() {
+        let mut node = form;
+        while node < scoped.ends[form] {
+            match scoped.roles[node] {
+                Role::Fn { .. } => {
+                    node = scoped.ends[node];
+                    continue;
+                }
+                Role::Call { defop, .. } if scoped.defops[defop].method.is_none() => {
+                    let of = scoped.defops[defop].node;
+                    if called.insert(of) {
+                        todo.push(of);
+                    }
+                }
+                _ => {}
+            }
+            node += 1;
+        }
+    }
+    called
 }
