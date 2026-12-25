@@ -7,7 +7,7 @@ use std::collections::VecDeque;
 use std::panic::catch_unwind;
 
 use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
-use fugator::command::{LOSS, Placed, Shown, Told};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
 use fugator::shown::shown_value;
 use fugator::{Program, Size, Value};
@@ -48,9 +48,11 @@ pub struct Desk {
     /// What concerns the program that performs, or the window: why it stops, or what cannot be shown.
     problem: Option<String>,
     /// Why the version that was saved last does not perform.
-    kept: Option<String>,
-    /// The last line that was refused, until one is taken.
+    kept: Option<Reason>,
+    /// The last line that was refused or message that was missed, until a line is taken.
     refused: Option<String>,
+    /// The devices of the program that performs, and how it is with each.
+    devices: Vec<(String, State)>,
     has_ended: bool,
     latest: Option<Seen>,
     /// Whether nothing is seen but the picture.
@@ -177,6 +179,7 @@ impl Desk {
             problem: None,
             kept: None,
             refused: None,
+            devices: Vec::new(),
             has_ended: false,
             latest: None,
             is_alone: false,
@@ -216,6 +219,7 @@ impl Desk {
                 self.faders.clear();
                 self.sent.clear();
                 self.findings.clear();
+                self.devices.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
                 self.has(&text);
@@ -223,6 +227,7 @@ impl Desk {
             News::Ended(problem) => {
                 // Nobody judges what was still on its way, and no other version plays on.
                 self.sent.clear();
+                self.devices.clear();
                 (self.has_ended, self.kept) = (true, None);
                 self.problem = problem.or(self.problem.take());
             }
@@ -254,9 +259,22 @@ impl Desk {
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
             }
-            Told::Stops(reason) => self.trouble(format!("the engine stops: {reason}")),
-            // The ticks come another way.
-            Told::Tick { .. } => {}
+            Told::Stops(reason) => {
+                self.trouble(format!("the engine stops: {}", in_words(&reason)));
+            }
+            Told::Device { name, state } => {
+                self.devices.retain(|(of, _)| *of != name);
+                if state != State::Closed {
+                    self.devices.push((name, state));
+                }
+            }
+            Told::Missed {
+                device,
+                message,
+                reason,
+            } => self.refused = Some(format!("missed   {device} {message}: {reason}")),
+            // The ticks come another way, and what a device delivers the program shows.
+            Told::Tick { .. } | Told::Heard { .. } => {}
         }
     }
 
@@ -375,8 +393,9 @@ impl Desk {
         }
         if let Some(reason) = &self.kept {
             ui.horizontal_wrapped(|ui| {
-                ui.colored_label(yellow, format!("the program before plays on: {reason}"));
-                if reason == LOSS && ui.button("take the new one all the same").clicked() {
+                let why = in_words(reason);
+                ui.colored_label(yellow, format!("the program before plays on: {why}"));
+                if reason.says == LOSS && ui.button("take the new one all the same").clicked() {
                     asked.push(Asked::Confirm);
                 }
             });
@@ -395,6 +414,13 @@ impl Desk {
             for of in &self.findings {
                 let colour = if of.error { red } else { yellow };
                 ui.colored_label(colour, format!("{}  {} line {}", of.code, of.file, of.line));
+            }
+            for (name, state) in &self.devices {
+                match state {
+                    State::Gone(why) => ui.colored_label(yellow, format!("{name} is gone: {why}")),
+                    State::Open(how) => ui.weak(format!("{name}: {how}")),
+                    State::Closed => continue,
+                };
             }
             if let Some(latest) = &self.latest {
                 for (value, target) in &latest.shown.effects {
@@ -424,6 +450,17 @@ impl Desk {
         });
         ui.add_space(2.0);
     }
+}
+
+/// The reason, and behind it the word and the place that give it.
+fn in_words(reason: &Reason) -> String {
+    let Some(At { word, file, line }) = &reason.at else {
+        return reason.says.clone();
+    };
+    let word = word
+        .as_ref()
+        .map_or_else(String::new, |of| format!(": {of}"));
+    format!("{}{word}, {file} line {line}", reason.says)
 }
 
 /// Whether someone has just pressed this key by itself. One that is held is pressed once.

@@ -17,14 +17,16 @@ use crate::Value;
 use crate::carried;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
+use crate::device::{Declaration, Sink};
 use crate::effect::Goal;
 use crate::island::{Clock, Island};
-use crate::kernel::Device;
+use crate::kernel::{Blocks, By};
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Scoped};
+use crate::scope::{Declared, Scoped, Status};
 use crate::source::Sources;
 use crate::stored::{Declarations, SHAPES, Store};
+use crate::time;
 
 /// The reason to stop at an `:offset` of more samples than the engine counts.
 const FAR: &str = "later events than the engine counts";
@@ -39,8 +41,8 @@ const MOST_LETTERS: usize = 1 << 20;
 /// How much they hold at most, written out: a record that holds the last message twice is twice as large in
 /// every tick.
 pub(crate) const MOST_IN_LETTERS: usize = 1 << 22;
-/// How much of that it keeps at most only for a version that may come: those that the program sends always
-/// find room.
+/// How much of that it keeps at most only for a version that may come, and how much of what comes from outside:
+/// those that the program sends always find room.
 const SPARE: Load = Load {
     letters: MOST_LETTERS / 2,
     written: MOST_IN_LETTERS / 2,
@@ -57,11 +59,11 @@ pub(crate) enum Owner {
     Show,
     /// This one of [`Outside::islands`].
     Island(usize),
-    /// A device, which computes nothing.
-    Device,
+    /// This one of [`Sources::devices`], which computes nothing.
+    Device(usize),
 }
 
-/// An entry under `:in` or `:out` of an island (PORT-01).
+/// An entry under `:in` or `:out` of an island (PORT-01) or of a device (DEVICE-01, DEVICE-80).
 #[derive(Clone, Debug)]
 pub(crate) struct Entry {
     pub(crate) node: usize,
@@ -78,8 +80,14 @@ pub(crate) struct Entry {
     pub(crate) from: Option<usize>,
     pub(crate) init: Option<usize>,
     pub(crate) options: Options,
-    /// `:on` or `:to`: the package of the devices says what they do.
-    pub(crate) elsewhere: bool,
+    /// It says `:on`, of which no rule says what it does.
+    pub(crate) on: bool,
+    /// What stands after `:to` (PORT-45).
+    pub(crate) to: Option<usize>,
+    /// The address of the messages for it (DEVICE-02), or the first channel of its lamp (DEVICE-80).
+    pub(crate) at: Option<usize>,
+    /// For how many lamps it stands (DEVICE-83).
+    pub(crate) count: Option<usize>,
 }
 
 /// How a reader reads (PORT-03).
@@ -111,6 +119,8 @@ pub(crate) struct Output {
     pub(crate) name: String,
     /// The type of its values, where the head of an island names it.
     pub(crate) declared: Option<Declared>,
+    /// What the island gives there it gives to this one of [`Outside::sinks`], too (PORT-45).
+    pub(crate) to: Option<usize>,
     /// Two outputs of its island have its name: then its type says nothing.
     pub(crate) is_double: bool,
     pub(crate) events: bool,
@@ -130,6 +140,7 @@ impl Output {
             owner,
             name: name.to_string(),
             declared: None,
+            to: None,
             is_double: false,
             events: false,
             is_unread: false,
@@ -162,9 +173,15 @@ pub(crate) struct Read {
 pub(crate) struct Outside {
     pub(crate) islands: Vec<Island>,
     /// The names of the islands, also of those that are not written as one or do not stand on the top level
-    /// (FIND-11), and of the declarations.
+    /// (FIND-11).
     pub(crate) written: HashSet<String>,
-    pub(crate) declared: HashSet<String>,
+    /// The names of the declarations, and whether the first one of the name is of a kind that the language has
+    /// and written as one: of any other nobody knows what it brings.
+    pub(crate) declared: HashMap<String, bool>,
+    /// What the program gives something to beside the outputs of its islands, each name once.
+    pub(crate) sinks: Vec<Sink>,
+    /// The walk has met a `Venue` that is written as one.
+    pub(crate) has_a_venue: bool,
     /// Each `defisland` that the walk has met with its name, also one that is wrong.
     pub(crate) met: Vec<(usize, String)>,
     /// The islands whose heads have a fault, each with the line of it, and their names: none of them is
@@ -185,9 +202,10 @@ impl Outside {
     /// The output `port` of `source`; of two islands with one name the first is meant (ISLAND-16).
     pub(crate) fn output(&self, source: &str, port: &str) -> Option<usize> {
         let key = (source.to_string(), port.to_string());
-        let device = || self.sources.device(source, port);
+        let device = || self.sources.device(source)?.output(port);
         let output = self.names.get(&key).copied();
-        output.or_else(|| device().filter(|_| !self.is_island(source)))
+        let is_taken = source == "main" || self.is_an_island(source);
+        output.or_else(|| device().filter(|_| !is_taken))
     }
 
     pub(crate) fn add(&mut self, source: &str, output: Output) {
@@ -197,7 +215,7 @@ impl Outside {
                 let is_second = self.islands[..k].iter().any(|i| i.name == source);
                 source == "main" || is_second || self.hidden.contains(source)
             }
-            Owner::Main | Owner::Show | Owner::Device => false,
+            Owner::Main | Owner::Show | Owner::Device(_) => false,
         };
         if !hidden {
             self.names.entry(key).or_insert(self.outputs.len());
@@ -205,21 +223,14 @@ impl Outside {
         self.outputs.push(output);
     }
 
-    /// Whether the engine knows what has this name (ISLAND-16, PORT-24, PORT-32, SRC-01).
-    pub(crate) fn knows(&self, source: &str) -> bool {
-        let island = matches!(source, "main" | "show") || self.written.contains(source);
-        island || self.sources.is_device(source)
+    /// The number of what has this name among [`Outside::sinks`].
+    pub(crate) fn sink(&self, name: &str) -> Option<usize> {
+        self.sinks.iter().position(|sink| sink.name == name)
     }
 
-    /// Whether it is known which outputs it has (PORT-18, PORT-19, SRC-02).
-    pub(crate) fn has_outputs(&self, source: &str) -> bool {
-        self.is_island(source) || self.sources.is_device(source)
-    }
-
-    /// Whether it is an island that is written as one, `main` or `show`.
-    fn is_island(&self, source: &str) -> bool {
-        let is_one = || self.islands.iter().any(|i| i.name == source);
-        matches!(source, "main" | "show") || !self.hidden.contains(source) && is_one()
+    /// Whether the program writes an island of this name as one.
+    pub(crate) fn is_an_island(&self, source: &str) -> bool {
+        !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
@@ -245,8 +256,7 @@ impl Outside {
             Owner::Main => "main",
             Owner::Show => "show",
             Owner::Island(k) => &self.islands[k].name,
-            // Its name is that of the declaration, but nothing it sends is a message of the run.
-            Owner::Device => "",
+            Owner::Device(k) => &self.sources.devices[k].name,
         }
     }
 
@@ -299,6 +309,23 @@ impl Load {
         }
     }
 
+    fn without(self, other: Load) -> Load {
+        Load {
+            letters: self.letters.saturating_sub(other.letters),
+            written: self.written.saturating_sub(other.written),
+        }
+    }
+
+    /// Takes this many messages, which hold so much together, out of the room that is left; or takes nothing.
+    pub(crate) fn take_from(&mut self, letters: usize, written: usize) -> Result<(), &'static str> {
+        let of = Load { letters, written };
+        if !of.is_within(*self) {
+            return Err(MANY_LETTERS);
+        }
+        *self = self.without(of);
+        Ok(())
+    }
+
     fn is_within(self, most: Load) -> bool {
         self.letters <= most.letters && self.written <= most.written
     }
@@ -317,10 +344,21 @@ struct Letter {
     size: usize,
 }
 
+/// A device in a run, beside what it delivers.
+#[derive(Clone, Copy, Debug)]
+struct Opened {
+    /// Whether it is there before it goes or comes back for the first time (DEVICE-52).
+    there: bool,
+    /// Since when it stands in the program (DEVICE-48).
+    since: i128,
+}
+
 /// What a run keeps of the ports: the messages of each output that may still be read, in the order
-/// they were sent; and what the `Stored` hold.
+/// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// The devices, as [`Sources::devices`] has them.
+    opened: Vec<Opened>,
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The names of the islands and the outputs whose messages found no place in the program at a swap, and
@@ -337,13 +375,20 @@ pub(crate) struct Post {
 }
 
 impl Post {
-    pub(crate) fn new(tree: &Tree<'_>, scoped: &Scoped) -> Result<Self, &'static str> {
+    /// The post of a run that begins at this time.
+    pub(crate) fn new(tree: &Tree<'_>, scoped: &Scoped, now: i128) -> Result<Self, &'static str> {
         let mut latest = 0;
         for read in &scoped.outside.reads {
             latest = latest.max(read.samples(tree)?.unwrap_or(0));
         }
+        let devices = scoped.outside.sources.devices.iter();
+        let opened = devices.map(|of| Opened {
+            there: of.is_set_up(),
+            since: now,
+        });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            opened: opened.collect(),
             store: Store::default(),
             gone: HashSet::new(),
             latest,
@@ -372,6 +417,11 @@ impl Post {
         Ok(())
     }
 
+    /// Whether a device is there when the program begins.
+    pub(crate) fn begins_with(&mut self, device: usize, is_there: bool) {
+        self.opened[device].there = is_there;
+    }
+
     /// Drops what no tick reads again: a message before one that every island has behind it,
     /// whether it reads it or not; one that a version to come may bring counts as far as there is room.
     /// It looks only once there are twice as many as it left, so that a run looks at each message a few
@@ -390,9 +440,11 @@ impl Post {
         }
         let left = self.held();
         let more = self.letters.len() + 1;
+        // Before it is too much, it looks again whether all of it is still needed.
+        let next = |left: usize, most: usize| (2 * left + more).min((left + most) / 2 + 1);
         self.full = Load {
-            letters: 2 * left.letters + more,
-            written: 2 * left.written + more,
+            letters: next(left.letters, MOST_LETTERS),
+            written: next(left.written, MOST_IN_LETTERS),
         };
         if to_come.is_some() && has_room {
             self.full = Load {
@@ -400,6 +452,26 @@ impl Post {
                 written: self.full.written.min(SPARE.written + 1),
             };
         }
+    }
+
+    /// How much may come from outside before the next tick: what is held of that never takes more than its share,
+    /// so that no sender can bring a run to its end that would go on without it.
+    pub(crate) fn room(&mut self, outside: &Outside, islands: &[Reads]) -> Load {
+        let held = self.held();
+        // Most runs hold little, and to look at each message of a full one takes time.
+        let half = Load {
+            letters: SPARE.letters / 2,
+            written: SPARE.written / 2,
+        };
+        if held.is_within(half) {
+            return half;
+        }
+        self.drop_behind(islands);
+        let outputs = outside.outputs.iter().zip(&self.letters);
+        let from_outside =
+            outputs.filter(|(of, _)| matches!(of.owner, Owner::Show | Owner::Device(_)));
+        let letters = from_outside.flat_map(|(_, letters)| letters);
+        SPARE.without(Load::of(letters.map(|letter| letter.size)))
     }
 
     /// What it holds, each `Save` among it.
@@ -461,7 +533,10 @@ impl Post {
             };
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
-                (Owner::Show, Owner::Show) => continue,
+                // What a device has delivered does not go to an output of another type (DEVICE-55).
+                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
+                    continue;
+                }
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
                 (Owner::Island(a), Owner::Island(b)) => {
                     let entry = |of: &Outside, island: usize| {
@@ -516,10 +591,25 @@ impl Post {
         if self.gone.iter().any(is_back) {
             return Err(FAULT);
         }
+        for (device, last) in there.stay(here).into_iter().enumerate() {
+            let Some(last) = last else {
+                continue;
+            };
+            self.opened[device] = before.opened[last];
+            let [was, is] = [(here, last), (there, device)].map(|(of, k)| &of.sources.devices[k]);
+            for (from, to) in kept(was, is, [old, new]) {
+                self.letters[to] = before.letters[from].clone();
+            }
+        }
         for (from, letters) in here.outputs.iter().zip(&before.letters) {
+            if let Owner::Device(_) = from.owner {
+                continue;
+            }
             let island = here.name_of(from.owner);
             match there.output(island, &from.name) {
                 _ if letters.is_empty() => {}
+                // A device begins with what stands under its `:init` (DEVICE-55).
+                Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
                 Some(to) => self.letters[to] = letters.clone(),
                 None => _ = self.gone.insert((island.to_string(), from.name.clone())),
             }
@@ -536,6 +626,23 @@ impl Post {
     pub(crate) fn last(&self, output: usize) -> Option<&Value> {
         self.letters[output].back().map(|letter| &letter.value)
     }
+}
+
+/// The outputs of a device that keep over a swap what it has delivered there, each with its number before and
+/// after it: those with one name and one type (DEVICE-53, DEVICE-55), and what tells of the device itself.
+fn kept(was: &Declaration, is: &Declaration, [old, new]: [Side<'_>; 2]) -> Vec<(usize, usize)> {
+    let stays = |name: &str| {
+        let Some((a, b)) = was.entry(name).zip(is.entry(name)) else {
+            return false;
+        };
+        old.tree.text(a.of) == new.tree.text(b.of)
+            && a.events == b.events
+            && old.definitions_in(a.of) == new.definitions_in(b.of)
+    };
+    let outputs = is.outputs.iter().filter(|(name, _)| stays(name));
+    let outputs = outputs.filter_map(|(name, to)| Some((was.output(name)?, *to)));
+    let of_itself = [(was.there, is.there), (was.heard, is.heard)];
+    outputs.chain(of_itself).collect()
 }
 
 impl Read {
@@ -579,13 +686,12 @@ pub(crate) struct Turn<'r> {
     pub(crate) clock: Clock,
     /// It computes on the sample clock.
     pub(crate) samples: bool,
-    /// It has `:replicate :exact` (ISLAND-28).
-    pub(crate) exact: bool,
+    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
+    pub(crate) longest: Option<i128>,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: &'r [Option<Declared>],
     pub(crate) post: &'r mut Post,
-    /// What computes the texels of rasters, where the CPU does not.
-    pub(crate) device: Option<&'r mut (dyn Device + 'static)>,
+    pub(crate) by: By<'r>,
 }
 
 impl<'r> Turn<'r> {
@@ -599,10 +705,10 @@ impl<'r> Turn<'r> {
             run: 0,
             clock: Clock::SHOW,
             samples: false,
-            exact: false,
+            longest: None,
             elements: &[],
             post,
-            device: None,
+            by: By::Cpu(Blocks::NONE),
         }
     }
 }
@@ -610,7 +716,7 @@ impl<'r> Turn<'r> {
 impl Turn<'_> {
     /// `tick-dt` of the island (ISLAND-27, ISLAND-28).
     pub(crate) fn tick_dt(&self) -> i128 {
-        self.clock.tick_dt(self.k, self.exact)
+        self.clock.tick_dt(self.k, self.longest)
     }
 
     /// What the tick reads from a port, none where that is the start value (PORT-04, PORT-05).
@@ -689,7 +795,7 @@ impl Turn<'_> {
                     && match of.owner {
                         Owner::Main => element.is_plain(),
                         Owner::Island(_) => carried::is_carried(&value),
-                        Owner::Show | Owner::Device => true,
+                        Owner::Show | Owner::Device(_) => true,
                     }
             })
         };
@@ -698,6 +804,44 @@ impl Turn<'_> {
             None if of.owner == Owner::Show && of.first.is_none() => Ok(()),
             _ => Err(TYPE_AT_A_PORT),
         }
+    }
+
+    /// What a tick learns of a device (DEVICE-44 to DEVICE-48). That it goes or comes back arrives like a
+    /// message (DEVICE-51), and that it has delivered something with what it delivered: on the sample clock
+    /// that of an event a block later (DEVICE-46).
+    pub(crate) fn status(
+        &self,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+        device: usize,
+        status: Status,
+    ) -> Result<Value, &'static str> {
+        let of = &scoped.outside.sources.devices[device];
+        let Opened { there, since } = self.post.opened[device];
+        let last = |output: usize| {
+            let arrived = |letter: &&Letter| {
+                let offset = match letter.value {
+                    Value::Bool(true) if self.samples && output == of.heard => self.clock.block(),
+                    _ => 0,
+                };
+                self.clock.arrival(letter.sent, letter.leaves, offset) <= self.k
+            };
+            self.post.letters[output].iter().rev().find(arrived)
+        };
+        let now = self.clock.time(self.k);
+        let heard = last(of.heard).map(|letter| now - letter.sent);
+        Ok(match status {
+            Status::Ok => {
+                let is_there = last(of.there).map_or(there, |l| l.value == Value::Bool(true));
+                let is_late = |t: i64| heard.is_none_or(|heard| heard > i128::from(t));
+                Value::Bool(is_there && !of.timeout(tree).is_some_and(is_late))
+            }
+            Status::Ready => Value::Bool(heard.is_some()),
+            Status::Age => {
+                let age = i64::try_from(heard.unwrap_or(now - since));
+                Value::Duration(age.map_err(|_| time::LONG)?)
+            }
+        })
     }
 
     /// Whether the engine sends what goes there.
@@ -715,6 +859,7 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        opened: Vec::new(),
         store: Store::default(),
         gone: HashSet::new(),
         latest: 0,

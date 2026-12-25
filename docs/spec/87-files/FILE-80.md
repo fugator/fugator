@@ -64,6 +64,6 @@ def fits_a_log(typ, found):
 def type_of_a_line(facts):
     for tree in declared(facts, 'CsvLog'):
         typ = option(read_parts(tree, 1)[1], ':type')
-        if typ is not None and fits_a_log(typ, defined_in(facts)) is False:
+        if typ is not None and fits_a_log(typ, defined_in(facts)) is False and not with_hole(typ):
             yield Finding('E-DATEI-01', tree.line, f'eine Zeile eines CsvLog ist ein Record, dessen Felder in Zellen stehen, kein {text_of(typ)}')
 ```

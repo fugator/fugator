@@ -21,7 +21,7 @@ Aus F4, Antwort A ([[ADR-0036]]). `_` heißt im Muster "egal" (kern 2 Nr. 13). A
   (_ 0.0))
 ```
 
-Eine Zahl ist kein Muster, und das ist ein Fehler; dafür schreibt man `if`:
+Eine Zahl ist kein Muster, und das ist ein Fehler; dafür schreibt man `if`, bei mehreren Zahlen `cond` ([[COND-01]]):
 
 ```fuga finding=E-MUSTER-01@3
 (let [n 2]
@@ -63,5 +63,5 @@ def literal_pattern(facts):
     """A number, a Bool, a string or a keyword is no pattern (MATCH-01)."""
     for literals in facts.notes.get('pattern-literals', []):
         for node in literals:
-            yield Finding('E-MUSTER-01', node.line, f'{text_of(node)} ist kein Muster; dafür schreibt man if')
+            yield Finding('E-MUSTER-01', node.line, f'{text_of(node)} ist kein Muster; dafür schreibt man if oder cond')
 ```

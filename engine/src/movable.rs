@@ -36,7 +36,7 @@ impl Movable {
         )
         .ok()?;
         let (tree, scoped) = (&version.tree, &version.scoped);
-        let mut post = Post::new(tree, scoped).ok()?;
+        let mut post = Post::new(tree, scoped, 0).ok()?;
         let mut computed =
             |node: usize| compute::alone(tree, scoped, &version.checked.typed, node, &mut post);
         let sources = &scoped.outside.sources;

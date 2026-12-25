@@ -49,6 +49,7 @@ fn drawn(
             value: Some("a value".to_string()),
             effects: Vec::new(),
             picture: None,
+            no_picture: None,
         },
         picture: of,
         late: 0,

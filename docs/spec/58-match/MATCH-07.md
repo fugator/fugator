@@ -5,7 +5,7 @@ title: "Kein Wert bei einem fehlenden Fall"
 status: decided
 decisions:
   - "[[ADR-0036]]"
-implementation: "`covered` und `eval_match` in [[58-match]] halten an (Kasten `holes` in [[20-expressions]])"
+implementation: "`covered`, `lacks_cases` und `eval_match` in [[58-match]]"
 ---
 # MATCH-07 Kein Wert bei einem fehlenden Fall
 
@@ -13,7 +13,7 @@ implementation: "`covered` und `eval_match` in [[58-match]] halten an (Kasten `h
 
 Bestätigt als Z12 ([[ADR-0036]]), nach `ne-abschluss.md` 6.1a F2: "`check` führt sie als unfertig, mit dem erwarteten Typ." `check` ist dort und hier die Prüfung eines Programms durch Fugator, nicht `python model/spec.py check`. Der Wert ist `(Aus)`, für den kein Zweig da ist; das `match` hat keinen Wert, und `check` führt `(Aus)` als unfertig:
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=2
 (defenum Modus (Ruhe) (Wild) (Aus))
 (match (Aus)
   ((Ruhe) 0)

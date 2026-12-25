@@ -10,7 +10,7 @@ decisions:
 
 > `(or-else o x)` ist der Wert in `o`, wenn `o` ein `Some` ist, und sonst `x`.
 
-Satz N45 zu P14 ([[ADR-0088]]). `x` wird als Argument immer gerechnet (kern 1.1); `or-else` über `Result` gehört zum Paket Fehler.
+Satz N45 zu P14 ([[ADR-0088]]). `x` wird als Argument immer gerechnet (kern 1.1); `or-else` über einem `Result` sagt [[FAIL-31]].
 
 ```fuga clean value=3
 (or-else (Some 3) 0)
@@ -32,18 +32,8 @@ Die 1 wird `Float`, weil der Ausdruck seine Typen gemeinsam bestimmt ([[TYPE-01]
 
 ## Modell
 
+Typ und Wert rechnet [[FAIL-31]], das `or-else` auch einem `Result` gibt.
+
 ```python
 OR_ELSE = Signature('or-else', [option(Con('t')), Con('t')], {}, Con('t'), {'t': Con('t')})
-library_calls('or-else')
-
-
-@typer('or-else')
-def type_or_else(node, t):
-    return call_with(OR_ELSE, node, t)
-
-
-@form('or-else')
-def eval_or_else(node, env, run):
-    o, x = [evaluate(a, env, run) for a in node.items[1:]]
-    return o.payload[0] if o.name == 'Some' else x
 ```

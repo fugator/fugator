@@ -100,6 +100,9 @@ def eval_reset_when(node, env, run):
         run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
                   run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
     return evaluate_body(body, env, run)
+
+
+OWN_NEEDS.append('reset-when')
 ```
 
 Der Körper kann mehrere Ausdrücke haben ([[LET-05]]); neu beginnt der Zustand in allen. Hier sendet der erste Ausdruck den Zähler, der zweite gibt den Wert. Die Sitzung rechnet ohne den Prüfer, und im dritten Tick beginnt der Zähler wieder bei 1:

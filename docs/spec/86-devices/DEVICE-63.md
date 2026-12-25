@@ -11,7 +11,7 @@ implementation: "`stands` in [[DEVICE-62]]"
 
 > Ein Ausgang für Bild oder Licht bleibt bei dem, was zuletzt an ihn ausgegeben wurde, solange kein `:fallback` etwas anderes sagt.
 
-Satz N63 zu F5, 6.3 ([[ADR-0124]]). So steht es für Geräte in NE 6.3: „Strom mit Zustand: Bild nach außen (NDI, Spout), DMX“. `:fallback` bringt ein anderes Paket (Kasten `fallback` in [[86-devices]]).
+Satz N63 zu F5, 6.3 ([[ADR-0124]]). So steht es für Geräte in NE 6.3: „Strom mit Zustand: Bild nach außen (NDI, Spout), DMX“. Was `:fallback` sagt, steht in [[FALLBACK-01]] und den Regeln danach.
 
 Auch ohne Angabe kann ein `:fallback` gelten: Im Modus `:installation` ist „die Vorgabe dort“ nach `ne-abschluss.md` 6.3 Punkt 2 „die Kette `[:last-frame 30.0 :black]`“; ein Bild bleibt dort also 30 Sekunden stehen und blendet dann nach Schwarz. Der Satz nimmt das nicht zurück. Modi kennt das Modell nicht; hier gilt, was in `:develop`, `:rehearsal` und `:show` ohne Angabe gilt.
 

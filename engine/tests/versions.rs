@@ -72,19 +72,22 @@ fn a_swap_to_the_same_program_changes_nothing() {
     }
 }
 
-/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell and is not confirmed changes nothing; one
-/// that is confirmed goes on with the new version, here one without state.
+/// SWAP-01, SWAP-12, SWAP-14: a swap that loses a cell, also with an island, and is not confirmed changes
+/// nothing; one that is confirmed goes on with the new version, here one without state.
 #[test]
 fn a_loss_needs_a_word_that_confirms_it() {
-    let text = "(let [n (+ (prev n 0) 1)] n)";
+    let island =
+        "(defisland a :tick 60 :out [(n Int :init 0)] (let [c (+ (prev c 0) 1)] (send c -> n)))";
     let other = "(let [m 7] (* m 6))";
-    let (plain, after) = (ticks(text), ticks(other));
-    for k in [1, 4, 8] {
-        let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
-        assert_eq!(refused, plain, "{k}");
-        let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
-        assert_eq!(confirmed[..k], plain[..k], "{k}");
-        assert_eq!(confirmed[k..], after[k..], "{k}");
+    for text in ["(let [n (+ (prev n 0) 1)] n)", &format!("{island}\n5")] {
+        let (plain, after) = (ticks(text), ticks(other));
+        for k in [1, 4, 8] {
+            let refused = ticks(&format!("{text}\n;; === swap {k}\n{other}"));
+            assert_eq!(refused, plain, "{k}");
+            let confirmed = ticks(&format!("{text}\n;; === swap {k} confirm\n{other}"));
+            assert_eq!(confirmed[..k], plain[..k], "{k}");
+            assert_eq!(confirmed[k..], after[k..], "{k}");
+        }
     }
 }
 
@@ -317,6 +320,75 @@ fn a_pool_that_grows_keeps_its_places() {
     }
 }
 
+/// SWAP-32: in a pool with an `:init` that a swap makes larger the new places hold what they hold in one that
+/// had them from the start.
+#[test]
+fn new_places_begin_as_in_a_new_pool() {
+    let version = |capacity: usize| {
+        format!(
+            "(let [ps (prev ps (pool Int :capacity {capacity} :domain :cpu :init (fn [i] (* i 10))))] ps)"
+        )
+    };
+    for (old, new) in [(1, 2), (2, 5), (3, 12), (0, 3)] {
+        let [before, after] = [old, new].map(|capacity| places(&version(capacity)));
+        for k in [1, 4, 8] {
+            let block = format!("{}\n;; === swap {k}\n{}", version(old), version(new));
+            let given = places(&block);
+            assert_eq!(given[..k], before[..k], "{block}");
+            assert_eq!(given[k..], after[k..], "{block}");
+        }
+    }
+}
+
+/// SWAP-33: an `:overflow` that a swap brings holds from the first tick on, also for a pool that is full.
+#[test]
+fn a_new_overflow_holds_at_once() {
+    let drops = filled(3);
+    let replaces = drops.replace(":domain :cpu", ":domain :cpu :overflow :ring");
+    let [dropped, replaced] = [&drops, &replaces].map(|text| places(text));
+    for k in 1..TICKS {
+        // Until the pool is full, neither of the two has done anything.
+        if k <= 3 {
+            let block = format!("{drops}\n;; === swap {k}\n{replaces}");
+            assert_eq!(places(&block), replaced, "{block}");
+            let block = format!("{replaces}\n;; === swap {k}\n{drops}");
+            assert_eq!(places(&block), dropped, "{block}");
+            continue;
+        }
+        let block = format!("{replaces}\n;; === swap {k}\n{drops}");
+        let given = places(&block);
+        assert_eq!(given[..k], replaced[..k], "{block}");
+        assert!(given[k..].iter().all(|at| *at == given[k - 1]), "{block}");
+    }
+}
+
+/// SWAP-34: with a form in which no state and no `(entered?)` stands, a swap loses nothing and needs no word;
+/// with one in which an `(entered?)` stands, it does.
+#[test]
+fn a_form_without_state_may_go() {
+    const COUNTER: &str = "(+ (prev n 0) 1)";
+    const TYPES: &str = "(defenum F (A) (B)) (defop f [(x Int)] -> Int (if (< x 4) x 1))";
+    let new = format!("{TYPES}\n(let [n {COUNTER}] n)");
+    let plain = ticks(&new);
+    for form in [
+        "(if (< n 4) ? 2)",
+        "(match (if (< n 4) (A) (B)) ((A) ?) ((B) 2))",
+        "(sum (for-each [x [1 2]] ?))",
+        "(if (< n 4) (f ?) (if (= n 6) ? 3))",
+    ] {
+        let version = |inside: &str| {
+            let form = form.replace('?', inside);
+            format!("{TYPES}\n(let [n {COUNTER} a {form}] (+ n (* a 100)))")
+        };
+        for k in [1, 5, 8] {
+            let swapped = |old: &str| ticks(&format!("{old}\n;; === swap {k}\n{new}"));
+            assert_eq!(swapped(&version("n"))[k..], plain[k..], "{form} {k}");
+            let old = version("(if (entered?) 7 8)");
+            assert_eq!(swapped(&old), ticks(&old), "{form} {k}");
+        }
+    }
+}
+
 /// SWAP-14, SWAP-28, SWAP-29, SWAP-31: fewer places need a word that confirms them, whether something would
 /// be lost or not; then the first ones stay as they are.
 #[test]
@@ -479,6 +551,30 @@ fn a_record_that_is_saved_stays_whole() {
             };
             saved = (*x, *y);
         }
+    }
+}
+
+/// STORE-14: what was saved under another definition of its type is no value of the new one, and no rule
+/// says what it is then.
+#[test]
+fn a_changed_record_does_not_come_back() {
+    let version = |fields: &str, value: &str| {
+        format!(
+            "(defrecord Stand {fields})\n\
+             (Stored s :type Stand :else (Stand {value}))\n\
+             (let [p (stored s)] (Save s p) p.x)"
+        )
+    };
+    let old = version("(x Int)", ":x 1");
+    let wide = version("(x Int) (y Int)", ":x 1 :y 2");
+    ticks(&format!("{old}\n;; === restart 3\n{old}"));
+    ticks(&wide);
+    for text in [
+        format!("{old}\n;; === restart 3\n{wide}"),
+        format!("{wide}\n;; === restart 3\n{old}"),
+    ] {
+        let given = answer(&text);
+        assert!(matches!(given, Outcome::Stop { .. }), "{text}: {given:?}");
     }
 }
 

@@ -4,14 +4,15 @@
 use std::collections::HashSet;
 
 use super::defop::{Declared, Reading};
+use super::device::is_a_declaration;
 use super::events::Paths;
 use super::source::is_source;
-use super::{Context, Role, Step, Walk, unknown};
+use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
-use crate::effect::{BUILT_IN, SIGNATURES};
+use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
-use crate::part;
+use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
 
@@ -37,9 +38,9 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
             let children = tree.children(top);
-            if unknown::declares(tree, top) {
-                let name = children.get(1).map(|&k| tree.text(k));
-                self.out.outside.declared.extend(name);
+            let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
+            if let Some(head) = head.filter(|head| is_a_declaration(head)) {
+                self.declare(top, head);
             }
             match tree.head(top) {
                 Some("Stored") => self.stored_name(children),
@@ -52,6 +53,12 @@ impl<'a> Walk<'_, 'a> {
                 _ => {}
             }
         }
+        for &top in tree.tops() {
+            if tree.head(top) == Some("Venue") {
+                self.declare_in_a_venue(top);
+            }
+        }
+        self.pictures();
         self.outputs_of_main();
         self.out.outside.heads.sort_unstable();
     }
@@ -96,7 +103,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// The outputs of `main` (PORT-32): what its expressions send to, unless that is an island, a
-    /// declaration, `show` or `system`.
+    /// declaration, an output for a picture, `show` or `system`.
     fn outputs_of_main(&mut self) {
         let tree = self.tree;
         for main in self.out.main(tree) {
@@ -112,7 +119,8 @@ impl<'a> Walk<'_, 'a> {
                 };
                 let outside = &mut self.out.outside;
                 let is_taken = BUILT_IN.contains(&target)
-                    || outside.declared.contains(target)
+                    || outside.declared.contains_key(target)
+                    || outside.sink(target).is_some()
                     || outside.written.contains(target);
                 if !is_taken && outside.of_main(target).is_none() {
                     let output = Output {
@@ -149,7 +157,7 @@ impl<'a> Walk<'_, 'a> {
     }
 
     /// The types that the entries name (PORT-17). The checker reads that of an input only where it knows what
-    /// the input reads: what the show sends to it, or an output of an island.
+    /// the input reads: what the show sends to it, or an output of an island or of a device that names its types.
     pub(super) fn types_of_ports(&mut self) {
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
@@ -174,8 +182,13 @@ impl<'a> Walk<'_, 'a> {
                     Some(source) => source.and_then(|source| outside.output(source, &entry.word)),
                 };
                 let is_known = output.is_some_and(|output| {
-                    entry.from.is_none()
-                        || matches!(outside.outputs[output].owner, Owner::Island(_))
+                    let of = &outside.outputs[output];
+                    let is_typed = match of.owner {
+                        Owner::Island(_) => true,
+                        Owner::Device(k) => outside.sources.devices[k].names_its_outputs(),
+                        Owner::Main | Owner::Show => false,
+                    };
+                    entry.from.is_none() || is_typed
                 });
                 if !is_known {
                     continue;
@@ -192,35 +205,41 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.islands = islands;
     }
 
-    fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
-        let of = match entry.events && self.definitions.types.contains_key("Events") {
-            true => self.tree.children(entry.node)[1],
-            false => entry.of,
-        };
+    pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
         let mut reading = Reading::default();
-        let declared = self.declared(of, 0, &mut reading);
+        let declared = self.type_in(entry, &mut reading);
         self.read_types(&reading);
         declared
     }
 
-    /// The entries under `:in` or `:out` (PORT-01); none where one of them is not written as one.
-    pub(super) fn entries(&self, side: Option<usize>, inputs: bool) -> Option<Vec<Entry>> {
-        let Some(side) = side else {
-            return Some(Vec::new());
-        };
-        let entries = self.tree.square(side)?.iter();
-        entries.map(|&k| self.entry(k, inputs)).collect()
+    /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
+    /// engine knows.
+    pub(super) fn type_of_an_unread_port(&self, entry: &Entry) -> Option<Declared> {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        reading.is_understood().then_some(declared)
     }
 
-    fn entry(&self, node: usize, inputs: bool) -> Option<Entry> {
+    fn type_in(&self, entry: &Entry, reading: &mut Reading<'a>) -> Declared {
+        let of = match entry.events && self.definitions.types.contains_key("Events") {
+            true => self.tree.children(entry.node)[1],
+            false => entry.of,
+        };
+        self.declared(of, 0, reading)
+    }
+
+    /// The entries in a vector (PORT-01, DEVICE-01), each of which may say these words; none where one of them is
+    /// not written as one.
+    pub(super) fn entries(&self, vector: usize, words: &[&str]) -> Option<Vec<Entry>> {
+        let entries = self.tree.square(vector)?.iter();
+        entries.map(|&k| self.entry(k, words)).collect()
+    }
+
+    fn entry(&self, node: usize, known: &[&str]) -> Option<Entry> {
         let &[name, of, ref pairs @ ..] = self.tree.call_of(node)? else {
             return None;
         };
         let word = self.name(name)?;
-        let known: &[&str] = match inputs {
-            true => &[":from", ":init", ":read", ":offset", ":on"],
-            false => &[":init", ":to"],
-        };
         let pairs = self.tree.pairs(pairs)?;
         if pairs.iter().any(|(word, _)| !known.contains(word)) {
             return None;
@@ -246,18 +265,21 @@ impl<'a> Walk<'_, 'a> {
             is_unread: events && one.is_none(),
             from: first(":from"),
             init: options.init,
-            elsewhere: first(":on").or(first(":to")).is_some(),
+            on: first(":on").is_some(),
+            to: first(":to"),
+            at: first(":at"),
+            count: first(":count"),
             options,
         })
     }
 
     /// The boxes of the model at the words of a reader or an entry.
-    fn open_options(&mut self, options: &Options) {
+    fn open_options(&mut self, node: usize, options: &Options) {
         if options.unknown || options.offset.is_some_and(|k| self.number(k).is_none()) {
-            self.open(SIGNATURES);
+            self.open_at(node, SIGNATURES);
         }
         if let How::Else(reason) = options.how {
-            self.open(reason);
+            self.open_at(node, reason);
         }
     }
 
@@ -278,13 +300,8 @@ impl<'a> Walk<'_, 'a> {
             return self.nobody_knows(node, SIGNATURES);
         };
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
-        self.open_options(&options);
-        if self.out.outside.sources.triggers.contains_key(source) {
-            // SRC-23: it is an output of `show`.
-            self.found("E-PORT-03", self.line(node));
-        } else if !self.out.outside.knows(source) {
-            self.open(part::SOURCES);
-        }
+        self.open_options(node, &options);
+        self.of_a_source(node, (children[1], children[2]), false);
         self.reader(node, node, (source, port), &options, false);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
@@ -294,11 +311,10 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn input(&mut self, island: usize, k: usize) {
         let of = &self.out.outside.islands[island];
         let (name, entry) = (of.name.clone(), of.inputs[k].clone());
-        self.open_options(&entry.options);
+        self.open_options(entry.node, &entry.options);
         let source = entry.from.map(|from| self.leaf(from).unwrap_or(""));
         let outside = &self.out.outside;
         let is_a_trigger = |source: &str| outside.sources.triggers.contains_key(source);
-        let is_known = source.is_none_or(|source| outside.knows(source) || is_a_trigger(source));
         let to_it = to_input(&name, &entry.word);
         let read = match source {
             // SRC-08.
@@ -307,16 +323,11 @@ impl<'a> Walk<'_, 'a> {
             Some(trigger) if is_a_trigger(trigger) => ("show", trigger),
             Some(source) => (source, entry.word.as_str()),
         };
-        // PORT-19, where an island has the name of a trigger too (E-NAME-02).
-        let has_none = |island: &str| {
-            outside.has_outputs(island) && outside.output(island, &entry.word).is_none()
-        };
-        let lacks_it = source.is_some_and(|source| is_a_trigger(source) && has_none(source));
-        if lacks_it {
-            self.found("E-PORT-03", self.line(entry.node));
+        if let Some(from) = entry.from {
+            self.of_a_source(entry.node, (from, entry.name), true);
         }
-        if entry.elsewhere || !is_known {
-            self.open(part::SOURCES);
+        if entry.on {
+            self.open_at(entry.node, SIGNATURES);
         }
         self.reader(entry.name, entry.node, read, &entry.options, true);
         let read = self
@@ -331,17 +342,27 @@ impl<'a> Walk<'_, 'a> {
             .output
             .and_then(|output| self.out.outside.sources.control(output));
         if entry.events && control.is_some() {
-            self.open(part::FAULT);
+            self.open_at(entry.node, part::FAULT);
         }
     }
 
-    /// What stands under `:out` of an island beside its names.
+    /// What stands under `:out` of an island beside its names. What `:to` names is an output for a picture or light
+    /// (PORT-45, PORT-47).
     pub(super) fn output_entries(&mut self, island: usize) {
         for k in 0..self.out.outside.islands[island].outputs.len() {
             let entry = self.out.outside.islands[island].outputs[k].clone();
-            self.open_options(&entry.options);
-            if entry.elsewhere {
-                self.open(part::SOURCES);
+            self.open_options(entry.node, &entry.options);
+            if let Some(to) = entry.to {
+                let target = self.tree.text(to);
+                if BUILT_IN.contains(&target.as_str()) {
+                    self.open_at(entry.node, TARGETS);
+                } else if let Some(sink) = self.out.outside.sink(&target) {
+                    if let Some(own) = self.out.outside.own(island, &entry.word) {
+                        self.out.outside.outputs[own].to = Some(sink);
+                    }
+                } else {
+                    self.is_no_output(entry.node, (to, &target));
+                }
             }
         }
     }
@@ -357,13 +378,8 @@ impl<'a> Walk<'_, 'a> {
     ) {
         let line = self.line(at);
         let output = self.out.outside.output(source, port);
-        let is_brought = source == "show" && self.may_be_brought(at);
-        if output.is_none() && self.out.outside.has_outputs(source) && !is_brought {
-            // PORT-18, PORT-19, SRC-02.
-            self.found("E-PORT-03", line);
-        }
         if source == "show" {
-            self.beside_a_show(port);
+            self.beside_a_show(node, port);
         }
         let reads_all = options.how == How::All;
         let mut events = reads_all;
@@ -382,7 +398,7 @@ impl<'a> Walk<'_, 'a> {
             }
             // A Control read as an output of `show` (PORT-41).
             if reads_all && is_a_control {
-                self.open(SIGNATURES);
+                self.open_at(node, SIGNATURES);
             }
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
@@ -395,6 +411,50 @@ impl<'a> Walk<'_, 'a> {
             offset: options.offset,
             is_input,
         });
+    }
+
+    /// What the checker finds at the name of what is read and at the output it is read from: each rule for itself, so
+    /// that a name which two things have can give two findings.
+    fn of_a_source(&mut self, at: usize, (named, called): (usize, usize), is_input: bool) {
+        let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
+        let outside = &self.out.outside;
+        let mut devices = outside.sources.devices.iter();
+        let is_a_device = outside.sources.device(source).is_some();
+        let declared = outside.declared.get(source).copied();
+        let has_none = outside.output(source, port).is_none();
+        let is_an_island = outside.is_an_island(source);
+        let is_a_trigger = outside.sources.triggers.contains_key(source);
+        let is_built_in = source == "main" || BUILT_IN.contains(&source);
+        let is_known = is_built_in || outside.written.contains(source) || declared.is_some();
+        let is_wrong = [
+            // SRC-02. Without its entries nobody knows what a device brings.
+            has_none
+                && !is_an_island
+                && devices.any(|of| of.name == source && of.entries.is_some()),
+            // SRC-23.
+            is_a_trigger && !is_input,
+            // PORT-18, PORT-19. An island with a fault is like a hole.
+            has_none
+                && match source {
+                    "main" => true,
+                    // What a use may bring, that a program may have (MOD-52).
+                    "show" => !self.may_be_brought(called),
+                    _ => is_an_island,
+                },
+            // PORT-51.
+            declared == Some(true) && !is_an_island && !is_a_trigger && !is_a_device,
+            // PORT-44.
+            !is_known && !self.may_be_brought(named),
+        ];
+        if source == "system" {
+            self.open_at(at, TARGETS);
+        } else if declared == Some(false) {
+            // The model stops at a declaration that it does not know, but not at the name of a `Venue`.
+            self.open_at(at, FAULT);
+        }
+        for _ in is_wrong.into_iter().filter(|&is_wrong| is_wrong) {
+            self.found("E-PORT-03", self.line(at));
+        }
     }
 
     /// PORT-23: `:offset` stands at events that an island on the sample clock reads, and is a whole
@@ -427,12 +487,12 @@ impl<'a> Walk<'_, 'a> {
                 }
             }
         }
-        let is_open = self.events_elsewhere(&mut paths, &mut found);
+        let unclear = self.events_elsewhere(&mut paths, &mut found);
         if paths.is_large() {
             self.unstated(LARGE);
         }
-        if is_open {
-            self.open(SIGNATURES);
+        if let Some(node) = unclear {
+            self.open_at(node, SIGNATURES);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
