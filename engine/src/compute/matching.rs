@@ -3,8 +3,8 @@
 
 use super::cells::Key;
 use super::{Task, Walk, add, both};
-use crate::column::{Column, Data};
 use crate::Lack;
+use crate::column::{Column, Data};
 use crate::scope::Role;
 
 impl Walk<'_, '_, '_> {

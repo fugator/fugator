@@ -98,7 +98,10 @@ impl Scoped {
     /// Whether a hole stands where the loop at this node takes the number of its steps, or the most of them.
     pub(crate) fn lacks_a_bound(&self, tree: &Tree<'_>, id: usize) -> bool {
         let is_a_hole = |k| matches!(tree.leaf(k).map(leaf::kind), Some(Kind::Blank));
-        self.bounds_of(tree, id).into_iter().flatten().any(is_a_hole)
+        self.bounds_of(tree, id)
+            .into_iter()
+            .flatten()
+            .any(is_a_hole)
     }
 
     /// The number of steps of the loop at this node, and what stands behind its `:max`; nothing at what is no loop.

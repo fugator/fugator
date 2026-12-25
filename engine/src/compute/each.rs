@@ -438,9 +438,10 @@ impl<'t> Walk<'t, '_, '_> {
             let key = self.each(id).key.expect("only a key is still to compute");
             let place = (instance, key);
             let why = self.frames[&self.called[&place]].lacks(key);
-            let why = why.map_or_else(|| vec![None; lanes], |why| {
-                first_of_each(why.clone(), &each.around, lanes)
-            });
+            let why = why.map_or_else(
+                || vec![None; lanes],
+                |why| first_of_each(why.clone(), &each.around, lanes),
+            );
             if why.iter().any(Option::is_some) {
                 self.leave(place);
                 self.begins_anew(at);

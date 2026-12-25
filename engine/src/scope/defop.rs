@@ -851,7 +851,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head) || ["Weekday", "Error"].contains(&head);
+        let is_defined =
+            self.definitions.types.contains_key(head) || ["Weekday", "Error"].contains(&head);
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;

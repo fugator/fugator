@@ -53,10 +53,12 @@ impl<'t> Walk<'t, '_, '_> {
     /// Whether what a call computes is there to go on with: each expression of its body is done, and the last
     /// one, which gives its value, has one (FAIL-04).
     pub(super) fn are_there(&self, needed: &[Task]) -> bool {
-        needed.iter().all(|task| match self.gives_the_value(task.at) {
-            true => self.has(task.at, &task.active),
-            false => self.is_done(task.at, &task.active),
-        })
+        needed
+            .iter()
+            .all(|task| match self.gives_the_value(task.at) {
+                true => self.has(task.at, &task.active),
+                false => self.is_done(task.at, &task.active),
+            })
     }
 
     /// Whether it is the last expression in the code of its instance.
@@ -139,7 +141,9 @@ impl<'t> Walk<'t, '_, '_> {
                 parts.retain(|part| !bodies.contains(part));
                 parts
             }
-            Role::ForEach { pairs, .. } => pairs.iter().map(|&(_, collection)| collection).collect(),
+            Role::ForEach { pairs, .. } => {
+                pairs.iter().map(|&(_, collection)| collection).collect()
+            }
             Role::Call { args, .. } | Role::Generic { args, .. } | Role::Stateful { args, .. } => {
                 args.clone()
             }

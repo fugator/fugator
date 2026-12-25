@@ -327,7 +327,10 @@ impl<'t> Walk<'t, '_, '_> {
             self.enter_a_branch((callee, node), &lanes, &lanes);
             // Where a hole makes one computation of a form with steps, each of these is one, too.
             if self.scoped.sequences.what(node) == Some(What::Unknown) {
-                let inside = self.scoped.sequences.computed_in(node, self.scoped.ends[node]);
+                let inside = self
+                    .scoped
+                    .sequences
+                    .computed_in(node, self.scoped.ends[node]);
                 for step in inside.collect::<Vec<usize>>() {
                     self.enter_a_branch((callee, step), &lanes, &lanes);
                 }
@@ -539,12 +542,16 @@ impl<'t> Walk<'t, '_, '_> {
         if !holds_one(value.as_ref()) && !holds_one(self.column(place)) {
             self.leave(place);
         }
-        self.advance_steps(at, running, &visit.lanes, (value, lacks), |lane| {
-            match stands[lane] {
+        self.advance_steps(
+            at,
+            running,
+            &visit.lanes,
+            (value, lacks),
+            |lane| match stands[lane] {
                 true => Event::Stand,
                 false => Event::Past,
-            }
-        })
+            },
+        )
     }
 
     /// For a waiting step the lanes that stand in it, once it is known what it waits for: in the others it has
@@ -1040,7 +1047,9 @@ impl<'t> Walk<'t, '_, '_> {
         lane: usize,
     ) -> Result<(), &'static str> {
         for &(leaf, expression) in names {
-            let Some(column) = self.column((instance, expression)).filter(|of| of.active[lane])
+            let Some(column) = self
+                .column((instance, expression))
+                .filter(|of| of.active[lane])
             else {
                 continue;
             };
@@ -1056,10 +1065,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Whether this `repeat` has a number of rounds.
     fn is_counted(&self, node: usize) -> bool {
-        matches!(
-            self.scoped.roles[node],
-            Role::Repeat { times: Some(_), .. }
-        )
+        matches!(self.scoped.roles[node], Role::Repeat { times: Some(_), .. })
     }
 
     /// All steps on the way through the form around are over, and so is the form; but a `repeat` can have

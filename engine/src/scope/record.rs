@@ -24,7 +24,8 @@ const DEEPEST: usize = 64;
 
 /// The heads of the types that hold values of other types, but for a list (TYPE-11).
 const HOLDERS: [&str; 11] = [
-    "Events", "Texture", "Volume", "GpuValue", "Option", "Result", "Curve", "Mesh", "Anim", "Pair", "Map",
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Result", "Curve", "Mesh", "Anim", "Pair",
+    "Map",
 ];
 
 /// A record or an enum that the program defines, whose name holds in the whole program (REC-14); `Option` or

@@ -455,7 +455,9 @@ impl Checker<'_, '_> {
 
     /// Whether nobody knows what `main` sends to this output, as it hangs on a hole (TYPE-07).
     pub(super) fn sends_a_hole(&self, output: usize) -> bool {
-        self.sent.get(&output).is_some_and(|&of| self.types.is_any(of))
+        self.sent
+            .get(&output)
+            .is_some_and(|&of| self.types.is_any(of))
     }
 
     /// For each output the type of its values, where a signature can name it.

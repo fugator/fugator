@@ -21,6 +21,8 @@
 //! - [`raster`]: the forms of rasters and what comes back from the GPU (`66-gpu`, `67-rasters`);
 //!   [`texels`]: what computes over texels as over values; [`places`]: which bodies compute on the GPU;
 //!   [`gpu`] and [`sizes`]: what is wrong there, and with a raster;
+//! - [`failing`]: what can fail, and the hints on it (`88-failure`); [`loose`]: the rasters whose sizes only the run
+//!   tells;
 //! - [`unfinished`]: what a hole leaves without a value beyond its own place (`88-failure`);
 //! - [`swap`]: the types that a swap compares (`69-swap`);
 //! - [`types`]: the types themselves, and how two become one;
@@ -44,6 +46,7 @@ mod civil;
 mod collections;
 mod draw;
 mod each;
+mod failing;
 mod following;
 mod function;
 mod generic;

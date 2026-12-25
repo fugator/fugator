@@ -232,7 +232,10 @@ impl Frame {
 
     /// The node has no value in the lanes for which this says why.
     pub(super) fn has_no_value(&mut self, node: usize, why: Lacks) {
-        let lacks = self.lacks.entry(node).or_insert_with(|| vec![None; why.len()]);
+        let lacks = self
+            .lacks
+            .entry(node)
+            .or_insert_with(|| vec![None; why.len()]);
         for (lack, why) in lacks.iter_mut().zip(why) {
             *lack = why.or(lack.take());
         }

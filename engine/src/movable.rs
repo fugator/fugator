@@ -40,8 +40,9 @@ impl Movable {
         .ok()?;
         let (tree, scoped) = (&version.tree, &version.scoped);
         let mut post = Post::new(tree, scoped, 0).ok()?;
-        let mut computed =
-            |node: usize| compute::alone(tree, scoped, &version.checked.typed, node, &mut post).ok();
+        let mut computed = |node: usize| {
+            compute::alone(tree, scoped, &version.checked.typed, node, &mut post).ok()
+        };
         let sources = &scoped.outside.sources;
         let controls = sources.controls.iter().map(|control| {
             let range = match control.bounds {

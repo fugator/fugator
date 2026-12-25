@@ -69,7 +69,8 @@ impl Walk<'_, '_, '_> {
             }
             (Generic::AtOrFail, &[at]) => {
                 let places = self.places_in(&lists, (instance, at), None);
-                self.or_fails("at!", &lists.of, &places, active.to_vec()).data
+                self.or_fails("at!", &lists.of, &places, active.to_vec())
+                    .data
             }
             (Generic::Oks, []) => {
                 let (mut lengths, elements) = self.elements_of(&lists, active)?;

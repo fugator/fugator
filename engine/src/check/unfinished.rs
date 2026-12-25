@@ -64,7 +64,11 @@ impl Checker<'_, '_> {
             let reaches = |(_, called): &(&usize, &Vec<usize>)| {
                 called.iter().any(|body| unfinished.contains(body))
             };
-            let more: Vec<usize> = calls.iter().filter(reaches).map(|(&body, _)| body).collect();
+            let more: Vec<usize> = calls
+                .iter()
+                .filter(reaches)
+                .map(|(&body, _)| body)
+                .collect();
             let before = unfinished.len();
             unfinished.extend(more);
             if unfinished.len() == before {
@@ -81,7 +85,11 @@ impl Checker<'_, '_> {
                 kernels.insert(call);
             }
         }
-        for node in self.ways.places().filter(|&node| scoped.mixes(self.tree, node)) {
+        for node in self
+            .ways
+            .places()
+            .filter(|&node| scoped.mixes(self.tree, node))
+        {
             let forms = self.ways.one(scoped, node, Some(true));
             if forms.is_some_and(|forms| is_unfinished(&forms)) {
                 kernels.insert(node);

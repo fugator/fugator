@@ -415,9 +415,8 @@ impl<'t> Walk<'t, '_, '_> {
             self.begin(at, &active)?;
             let needs = self.needs(at, &active).into_iter();
             let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            needs.retain(|task| {
-                task.active.contains(&true) && !self.is_done(task.at, &task.active)
-            });
+            needs
+                .retain(|task| task.active.contains(&true) && !self.is_done(task.at, &task.active));
             if !needs.is_empty() {
                 todo.extend(needs.into_iter().rev());
                 continue;

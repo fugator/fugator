@@ -338,7 +338,10 @@ pub(super) fn on_the_gpu(value: Value, of: &Declared, types: &[Defined]) -> Valu
             let case = Generic::of(&name).and_then(Generic::case);
             let held = case.and_then(|(_, case)| of.held_in(case));
             Value::Case {
-                payload: all(payload, held.expect("the checker gives it one of its cases")),
+                payload: all(
+                    payload,
+                    held.expect("the checker gives it one of its cases"),
+                ),
                 name,
             }
         }

@@ -123,7 +123,11 @@ impl Walk<'_, '_, '_> {
         let (there, _) = self.held_in(first, &active);
         let given = there.contains(&true).then(|| self.applied(at, &there));
         // The other case goes on as it is; what the function takes can have another type than what it gives.
-        let is_other: Vec<bool> = active.iter().zip(&there).map(|(&on, &is)| on && !is).collect();
+        let is_other: Vec<bool> = active
+            .iter()
+            .zip(&there)
+            .map(|(&on, &is)| on && !is)
+            .collect();
         let other = is_other.contains(&true).then(|| {
             let data = &self.computed(first).data;
             let names = data.names_of_cases().expect("it is an enum");
@@ -132,7 +136,10 @@ impl Walk<'_, '_, '_> {
                 false => NONE,
             };
             let payload = data.payload(case).1.to_vec();
-            Column::new(Data::case(names, case, payload, active.len()), is_other.clone())
+            Column::new(
+                Data::case(names, case, payload, active.len()),
+                is_other.clone(),
+            )
         });
         Column::select(&is_other, other.as_ref(), given.as_ref(), &active)
     }

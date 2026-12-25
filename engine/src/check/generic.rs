@@ -230,8 +230,7 @@ impl Checker<'_, '_> {
             self.report(MISFIT, self.line(rule));
             self.give_up(&[self.typ(rule)]);
         }
-        let gives_what_it_gives =
-            matches!(of, Generic::OrElse | Generic::AndThen | Generic::At(_));
+        let gives_what_it_gives = matches!(of, Generic::OrElse | Generic::AndThen | Generic::At(_));
         if !gives_what_it_gives && self.unknown(&given) {
             return ANY;
         }
@@ -256,11 +255,7 @@ impl Checker<'_, '_> {
 
     /// What these names take, where their type variables stand for `a`, `b` and `e`: in a map `a` is the key and `b` the
     /// value, in every other list `a` is the element, and `e` is that of the error in a `Result`.
-    fn wanted_by(
-        &mut self,
-        (of, over): (Generic, BuiltIn),
-        [a, b, e]: [Type; 3],
-    ) -> Vec<Type> {
+    fn wanted_by(&mut self, (of, over): (Generic, BuiltIn), [a, b, e]: [Type; 3]) -> Vec<Type> {
         let types = &mut self.types;
         match of {
             Generic::Some | Generic::None | Generic::Ok | Generic::Err | Generic::Raise => {

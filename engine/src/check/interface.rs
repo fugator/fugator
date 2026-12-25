@@ -124,8 +124,7 @@ impl Checker<'_, '_> {
             (
                 Some(name @ (Name::List | Name::Option | Name::Result | Name::Map | Name::Pair)),
                 written,
-            ) if interface == Common::Eq || name == Name::Pair =>
-            {
+            ) if interface == Common::Eq || name == Name::Pair => {
                 let named =
                     written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
                 let mut parts = match name {

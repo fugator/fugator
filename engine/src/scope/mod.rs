@@ -174,7 +174,7 @@ pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
 
 /// The core forms, the heads of rewrites (kern 1.1 and 1.2, LET-11) and the steps of a `sequence`: no
 /// stage of a chain (DEFOP-32), but for `for-each` (DEFOP-31).
-const KERN_FORMS: [&str; 31] = [
+pub(crate) const KERN_FORMS: [&str; 31] = [
     "module",
     "use",
     "defop",
@@ -953,7 +953,11 @@ impl Scoped {
     /// Whether an expression of the program can have no value in some tick (FAIL-02).
     pub(crate) fn can_lack(&self) -> bool {
         let is_deep = self.defops.iter().any(|defop| defop.is_counted);
-        is_deep || self.roles.iter().any(|role| matches!(role, Role::Hole { .. }))
+        is_deep
+            || self
+                .roles
+                .iter()
+                .any(|role| matches!(role, Role::Hole { .. }))
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be

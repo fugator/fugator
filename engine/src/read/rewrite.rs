@@ -58,6 +58,11 @@ pub(crate) fn is_of_a_hold(name: &str) -> bool {
     name.ends_with(HELD) || name.ends_with(TRIED)
 }
 
+/// Whether this is a name that a `try` binds.
+pub(crate) fn is_of_a_try(name: &str) -> bool {
+    name.ends_with(TRIED)
+}
+
 impl<'a> Tree<'a> {
     /// The tree with what each of these rewrites stands for in its place, with these names for their cells; none where
     /// they write more than [`MOST_WRITTEN`] nodes.
@@ -72,7 +77,8 @@ impl<'a> Tree<'a> {
         // With the number of `hold-when` and of `try` with `:hold` around each node.
         let tree = self.written_out(0, |node, around| {
             rewrites.contains(&node).then(|| {
-                let depth = around + usize::from(self.is_a_hold(node) || self.tries_and_holds(node));
+                let depth =
+                    around + usize::from(self.is_a_hold(node) || self.tries_and_holds(node));
                 (self.stands_for(node, names, depth), depth)
             })
         });
@@ -157,7 +163,12 @@ impl<'a> Tree<'a> {
             call(vec![is_there, word(VALUE)]),
             call(vec![fails, otherwise]),
         ];
-        let chosen = call([word("match"), caught].into_iter().chain(branches).collect());
+        let chosen = call(
+            [word("match"), caught]
+                .into_iter()
+                .chain(branches)
+                .collect(),
+        );
         let Some(name) = name else {
             return chosen;
         };
