@@ -281,6 +281,10 @@ impl<'t> Walk<'t, '_, '_> {
         if why.iter().all(Option::is_none) {
             return Ok(false);
         }
+        if matches!(self.scoped.roles[at.1], Role::Fade { .. }) {
+            let lanes: Vec<bool> = why.iter().map(Option::is_some).collect();
+            self.acts_alone(at, &lanes)?;
+        }
         self.has_no_value(at, why);
         // The other lanes draw anew.
         self.drawn.remove(&at);

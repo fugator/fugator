@@ -223,6 +223,25 @@ impl Walk<'_, '_, '_> {
         shares.map(|share| (share.branch, &share.lanes))
     }
 
+    /// Beside another branch that runs, a branch has no effect, also where one of them has no value.
+    pub(super) fn acts_alone(&self, at: Key, active: &[bool]) -> Result<(), &'static str> {
+        let running = self.running(at);
+        let running = running.map(|(branch, lanes)| (branch, both(lanes, active)));
+        let running: Vec<_> = running.collect();
+        let count = |lane: usize| running.iter().filter(|(_, on)| on[lane]).count();
+        let beside: Vec<bool> = (0..active.len()).map(|lane| count(lane) > 1).collect();
+        if !beside.contains(&true) {
+            return Ok(());
+        }
+        for (branch, on) in &running {
+            let nodes = *branch..self.scoped.ends[*branch];
+            if self.acts_in(at, nodes, &both(on, &beside)) {
+                return Err(SHOW_ENGINE);
+            }
+        }
+        Ok(())
+    }
+
     /// The mean of the branches that run, in the order of the text: the first, and with each further
     /// one `(lerp m v (/ g s))` (FADE-17). One alone gives its value as it is. It has none where an entry of the
     /// weights fits no branch (FADE-12).
@@ -233,21 +252,11 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
         let lanes = active.len();
-        let shares = self.shares[&at].iter();
-        let shares = shares.map(|share| (share.branch, both(&share.lanes, &active)));
-        let running: Vec<_> = shares.filter(|(_, on)| on.contains(&true)).collect();
-        // Beside another branch that runs, no effect.
-        let count = |lane: usize| running.iter().filter(|(_, on)| on[lane]).count();
-        let beside: Vec<bool> = (0..lanes).map(|lane| count(lane) > 1).collect();
-        if beside.contains(&true) {
-            for (branch, on) in &running {
-                let nodes = *branch..self.scoped.ends[*branch];
-                if self.acts_in(at, nodes, &both(on, &beside)) {
-                    return Err(SHOW_ENGINE);
-                }
-            }
-        }
-        for (branch, _) in running {
+        self.acts_alone(at, &active)?;
+        let running = self.running(at);
+        let running = running.filter(|(_, on)| both(on, &active).contains(&true));
+        let running: Vec<usize> = running.map(|(branch, _)| branch).collect();
+        for branch in running {
             self.write_the_names(instance, branch);
         }
         if let Some(lost) = self.lost.get(&at) {
