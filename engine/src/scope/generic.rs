@@ -1,5 +1,5 @@
-//! What the library gives for values of any type (`73-library`): the cases of `Option`, `or-else` and the functions
-//! over lists.
+//! What the library gives for values of any type (`73-library`): the cases of `Option`, `or-else`, the functions
+//! over lists, and `points` and `length-of` of a curve (`85-data`).
 
 use super::{Context, Given, Role, Walk};
 use crate::library::Generic;
@@ -12,6 +12,7 @@ impl Walk<'_, '_> {
             let gives = match of {
                 _ if of.gives_a_list() => Given::List,
                 _ if of.gives_an_option() => Given::Option,
+                Generic::LengthOf => Given::Float,
                 _ => Given::Hole,
             };
             return self.called_wrong(node, given, gives, false, context);

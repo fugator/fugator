@@ -1,8 +1,8 @@
-//! What the cases of `Option` and `or-else` give (`73-library`).
+//! What the cases of `Option` and `or-else` give (`73-library`), and `points` and `length-of` (`85-data`).
 
 use super::Walk;
 use super::cells::Key;
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::library::{Generic, SOME};
 
 impl Walk<'_, '_, '_> {
@@ -24,6 +24,12 @@ impl Walk<'_, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 Ok(column)
             }
+            // DATA-39.
+            (Generic::Points, &[curve]) => {
+                let vertices = self.computed((instance, curve)).data.vertices().clone();
+                Ok(Column::new(Data::List(vertices), active))
+            }
+            (Generic::LengthOf, &[curve]) => self.compute_length((instance, curve), active),
             _ => self.compute_over_lists(at, of, args, active),
         }
     }

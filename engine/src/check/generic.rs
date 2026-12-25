@@ -1,10 +1,11 @@
-//! `Option` with its cases `Some` and `None`, `or-else` and the functions over lists (`73-library`): what the
-//! library gives for values of any type.
+//! `Option` with its cases `Some` and `None`, `or-else`, the functions over lists (`73-library`), and `points` and
+//! `length-of` of a curve (`85-data`): what the library gives for values of any type.
 
-use super::types::{ANY, BOOL, INT, Left, Name, Type};
+use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::Generic;
+use crate::scope::Geometry;
 
 impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
@@ -39,7 +40,8 @@ impl Checker<'_, '_> {
     }
 
     /// A call with the signature that the library gives this name, whose variable stands for no function
-    /// (E-FUNKTION-03). A function over lists may give anything where nobody knows the type of an argument.
+    /// (E-FUNKTION-03). A function over lists or a curve may give anything where nobody knows the type of an
+    /// argument.
     fn with_its_signature(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         let each = self.types.left(self.line(id), Left::Call);
         let list = self.types.list(each);
@@ -56,6 +58,9 @@ impl Checker<'_, '_> {
             }
             Generic::Flatten => vec![self.types.list(list)],
             Generic::Take | Generic::TakeLast => vec![list, INT],
+            Generic::Points | Generic::LengthOf => {
+                vec![self.types.made(Name::Geometry(Geometry::Curve), &[each])]
+            }
         };
         let mut known = each;
         for (want, &arg) in wants.into_iter().zip(args) {
@@ -73,6 +78,7 @@ impl Checker<'_, '_> {
             Generic::OrElse => known,
             _ if args.iter().any(is_any) => ANY,
             _ if of.gives_an_option() => self.option(known),
+            Generic::LengthOf => FLOAT,
             _ => self.types.list(known),
         }
     }
