@@ -391,9 +391,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   outside is one of the GPU still (NR-121);
 - `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
   places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
-- `random in a hold-when` (#687): which number `random` gives in a `hold-when`, and which `Id` `new-id`: the call
-  site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
-  (REWRITE-03);
+- `random in a hold-when` (#687): which number `random` gives in a `hold-when` or in a `try` with `:hold`, and which
+  `Id` `new-id`: the call site of each names the binding that the form stands for (RAND-02), and no rule says what that
+  is called (REWRITE-03, FAIL-23);
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
