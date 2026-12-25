@@ -180,7 +180,7 @@ def failing(facts):
     return found
 ```
 
-Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop` oder einer Methode und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop`, eines `fn` oder einer Methode und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
 
 ```python
 def size_shown(node, facts, given=None, seen=()):
@@ -196,7 +196,7 @@ def size_shown(node, facts, given=None, seen=()):
     if is_name(node):
         b = next((u.binding for u in facts.uses if u.path == node.path), None)
         e = bound_expression(node, facts)
-        return more(*given[b]) if b in given else node.text if b is None else id(b) if e is None else more(e)
+        return given[b] if b in given else node.text if b is None else id(b) if e is None else more(e)
     if head in ('let', 'do'):
         return more(args[-1])
     if head in ('if', 'match'):
@@ -207,7 +207,7 @@ def size_shown(node, facts, given=None, seen=()):
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
         return size if settled(size) else node.path
-    sizes = [more(form.items[-1], given_to(node, form, given, facts)) for form in forms_run(node, facts)]
+    sizes = [more(form.items[-1], given | given_to(node, form, given, facts, seen)) for form in forms_run(node, facts)]
     if sizes:
         return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
@@ -242,15 +242,21 @@ def settled(size):
     return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
 
 
-def given_to(call, form, given, facts):
-    """What a call gives the parameters of a defop or a method: {binding: (the argument, what is given where the call stands)}."""
-    return {b: (a, given) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
+def given_to(call, form, given, facts, seen=()):
+    """What a call gives the parameters of a defop, a fn or a method: {binding: the size of the argument}."""
+    return {b: size_shown(a, facts, given, seen) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
 def givens(path, facts, seen=()):
     """What is given at this place, once for each way of calls that leads to it."""
-    ways = [(call, form) for form in operators_written(facts) if lies_in(path, form.path) and form.path not in seen for call in calls_into(form, facts)]
-    return [given_to(call, form, outer, facts) for call, form in ways for outer in givens(call.path, facts, seen + (form.path,))] or [{}]
+    around = [form for form in functions(facts) if lies_in(path, form.path) and path != form.path and form.path not in seen]
+    if not around:
+        return [{}]
+    form = max(around, key=lambda f: len(f.path))
+    calls = calls_into(form, facts)
+    if form.items[0].text == 'fn' and any(c not in [call.path for call in calls] for c, args in calls_of_fn(form, facts) or [(None, [])]):
+        calls = []                                        # it goes to a call that does not say what it gives
+    return [outer | given_to(call, form, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (form.path,))] or givens(form.path, facts, seen)
 
 
 def loose_sizes(facts):
