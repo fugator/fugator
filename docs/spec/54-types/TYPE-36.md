@@ -56,6 +56,16 @@ Hier ist `k` für `not` ein `Bool` und für `*` eine Zahl. Ob `iterate` dann ein
   (f true))
 ```
 
+Das gilt auch, wo ein weiterer Name dazwischen steht:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [k]
+          (pair (not k)
+                (iterate k 3 (fn [x i] (* x 0.5)))))
+      g f]
+  (g 1))
+```
+
 Was nicht davon abhängt, bekommt seinen Befund:
 
 ```fuga finding=E-TYP-07@1,E-TYP-09@2

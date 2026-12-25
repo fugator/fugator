@@ -1090,8 +1090,15 @@ def still_open(path, typ, t):
     """E-TYP-01 for what nothing has fixed in the type at this place, unless it lies in a fn that nobody uses (N1)."""
     if not any(lies_in(path, place) for place in t.exempt):
         for v in open_vars(typ):
-            if not only_waits(v, t) and resolved(v.of) != ANY:     # a use of a name whose type has a finding (TYPE-36)
+            if not only_waits(v, t) and ANY not in copied_from(v):     # none of its names has a finding (TYPE-36)
                 t.report('E-TYP-01', left_open(v, t), 'nichts legt den Typ fest')
+
+
+def copied_from(v):
+    """The types of the names of which this open type is a use, one name after the other."""
+    while v.of is not None:
+        v = v.of
+        yield resolved(v)
 
 
 def only_waits(v, t):
