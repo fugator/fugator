@@ -266,9 +266,10 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The case that stands in a pattern at this place; none for a name or `_`.
+    /// The case that stands in a pattern at this place, also one that nobody knows; none for a name or `_`.
     fn case_at(&self, node: usize) -> Option<usize> {
-        matches!(self.scoped.roles[node], Role::Pattern { .. }).then_some(node)
+        let role = &self.scoped.roles[node];
+        matches!(role, Role::Pattern { .. } | Role::Hole { .. }).then_some(node)
     }
 
     /// The type as a signature names it, as far as there may be cases in it: those of a value on the GPU are
