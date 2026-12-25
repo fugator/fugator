@@ -36,15 +36,21 @@ Abgerundet, aufgerundet, bei Gleichstand zur geraden Zahl, und außerhalb des Be
 (True, True)
 ```
 
+```fuga clean value=[36310200.0|-36310200.0|0.0]
+[(seconds (seconds (/ 1.0 0.0))) (seconds (seconds (/ -1.0 0.0))) (seconds (seconds (/ 0.0 0.0)))]
+```
+
 ## Modell
 
 ```python
 def duration_of_float(x):
-    """x seconds as the nearest whole number of units, at a tie the even one; outside the range of Duration the
-    nearer bound (LIB-25)."""
+    """x seconds as a Duration; outside its range the nearer bound (LIB-25), NaN is 0 (LIB-26)."""
+    return Duration(max(-2**63, min(2**63 - 1, int_of(units_in, x))))
+
+
+def units_in(x):
+    """x seconds as the nearest whole number of units, at a tie the even one."""
     num, den = x.as_integer_ratio()
     units, rest = divmod(num * SECOND, den)
-    if 2 * rest > den or 2 * rest == den and units % 2 == 1:
-        units += 1
-    return Duration(max(-2**63, min(2**63 - 1, units)))
+    return units + (2 * rest > den or 2 * rest == den and units % 2 == 1)
 ```

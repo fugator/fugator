@@ -54,9 +54,10 @@ def hidden(text):
     return Atom(text, None)
 
 
-IMAGE, SOUND, STEREO = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}'
+IMAGE, SOUND, STEREO, EITHER = 'Bild{Farbe}', 'Ton{1}', 'Ton{2}', 'Ton{_}'
 SAMPLE = Con('Stereo')    # a sample for two loudspeakers (STEREO-56)
-LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE})
+LIBRARY_TYPES.update({IMAGE: Con('Texture', (COLOR,)), SOUND: FLOAT, STEREO: SAMPLE, EITHER: ANY})
+LEFT_OPEN[EITHER] = [FLOAT, SAMPLE]
 
 
 def number_option(tree, word):
@@ -79,7 +80,7 @@ def image_size(tree):
 
 
 def audio_type(tree):
-    return hidden(STEREO if number_option(tree, ':channels') == 2 else SOUND)
+    return hidden(EITHER if is_blank(option(read_parts(tree, 1)[1], ':channels')) else STEREO if number_option(tree, ':channels') == 2 else SOUND)
 
 
 def no_audio(tree):
@@ -181,6 +182,35 @@ def device_stops(facts):
 
 
 AFTER.append(device_stops)
+```
+
+Ein Eintrag ist kein Ausdruck, auch wenn er heißt wie eine Form; ein Loch in ihm ist eines ([[HOLE-02]]):
+
+```fuga clean open=holes unfinished=1
+(OscIn s :port 9000 :out [(prev _ :init 1.0)])
+(port s prev)
+```
+
+```fuga clean open=holes unfinished=1
+(DmxOut b :universe 0 :in [(if Float :at _)])
+1
+```
+
+Wird er mit keinem Ausdruck im Loch zu einem Eintrag, steht der Fehler da ([[FIND-18]]), auch wenn das Loch tiefer liegt:
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(prev _ 1.0)])
+(port s prev :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(let [a _] 1.0)])
+(port s let :init 1.0)
+```
+
+```fuga finding=E-FORM-03@1
+(OscIn s :port 9000 :out [(x (if _ 1 2) 1.0)])
+(port s x :init 1.0)
 ```
 
 ```fuga clean open=signatures
@@ -451,8 +481,8 @@ def last_arrived(turn, device, port):
     """The last letter of an output of a device that a tick of this island has read or reads now; None before the first.
     That a device delivered an event arrives with the event, on the sample clock a block later (ISLAND-33)."""
     letters = turn.islands.letters.get((device, port), [])
-    late = offset_of(turn.head, None) if port == HEARD else 0
-    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else 0) <= turn.k), None)
+    late = '' if port == HEARD else None
+    return next((l for l in reversed(letters) if turn.islands.arrival(l, turn, late if l.value else None) <= turn.k), None)
 
 
 def since_heard(turn, device):

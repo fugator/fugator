@@ -200,9 +200,8 @@ def in_branch(node, pair, value, env, run):
     pattern, expression = pair.items
     inner = Env(dict(env.values), dict(env.places))
     for name, w in zip(pattern_names(pattern), matched(pattern, value)):
-        inner.values[name.text] = w
         inner.places[name.text] = pair.path              # a prev on the name reads its cell in this branch (PREV-02)
-        run.fresh[(pair.path, name.text)] = w
+        inner.values[name.text] = kept_in((pair.path, name.text), w, run)
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},
@@ -372,8 +371,8 @@ def goes_to(fn, facts, outer=()):
             given, lost = goes_to(up, facts, outer + (fn.path,))
             elsewhere += lost
             more = [c for c, args in given]
-        elif last and head == 'defop':
-            more = [call.path for call, callee in operator_calls(facts) if callee is up]
+        elif last and any(up is form for form in operators_written(facts)):
+            more = [call.path for call in calls_into(up, facts)]
         else:
             elsewhere.append(q)
             continue
@@ -394,12 +393,13 @@ def lost_fn(facts):
 
 
 def belonging(places, facts):
-    """These places as reached (52-defop) and each fn called there, with what it reaches, also through those."""
+    """These places as reached (52-defop) and each fn, defop and method called there, with what it reaches, also through those."""
+    calls = [(fn, [c for c, args in calls_of_fn(fn, facts) or []]) for fn, owner in facts.notes.get('fns', [])]
+    calls += [(form, [call.path for call in calls_into(form, facts)]) for form in operators_written(facts)]
     inside = reached(places, facts)
     more = True
     while more:
-        more = [fn.path for fn, owner in facts.notes.get('fns', []) if not any(lies_in(fn.path, i) for i in inside)
-                and any(lies_in(c, i) for c, args in calls_of_fn(fn, facts) or [] for i in inside)]
+        more = [form.path for form, at in calls if not any(lies_in(form.path, i) for i in inside) and any(lies_in(c, i) for c in at for i in inside)]
         inside = reached(inside + more, facts)
     return inside
 
@@ -411,9 +411,9 @@ def value_places(b, inside, facts):
     head = node.items[0].text if is_call(node) else None
     if head == 'let':
         return [b.place + (1, 2 * b.index + 1)]
-    if head == 'defop':
-        return [a.path for call, callee in operator_calls(facts) if callee is node and any(lies_in(call.path, i) for i in inside)
-                for name, a in passed(call, node) if name == b.name]
+    if any(node is form for form in operators_written(facts)):
+        return [a.path for call in calls_into(node, facts) if any(lies_in(call.path, i) for i in inside)
+                for a in call.items[1:] if any(p is b for p in parameters_given(a.path, facts)[1])]
     if head == 'fn':
         return [args[b.index] for c, args in calls_of_fn(node, facts)
                 if len(args) > b.index and any(lies_in(c, i) for i in inside)]
@@ -462,7 +462,7 @@ def state_read(places, inside, facts):
     """Does an expression at these places read state that lies in these parts, itself or through a name (RESET-05)?"""
     within = lambda path: any(lies_in(path, i) for i in inside)
     cells = [q.place for q in facts.notes.get('prevs', [])
-             if q.target is None or q.target.binding is not None and within(q.target.binding.place)]
+             if q.target is None and not is_blank(q.of) or q.target is not None and q.target.binding is not None and within(q.target.binding.place)]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
     cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
     bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]

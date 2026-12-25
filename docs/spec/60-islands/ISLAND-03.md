@@ -37,6 +37,34 @@ Eine Nachricht, die spät kommt, geht nicht verloren, auch wenn ihr Tick weit na
 120
 ```
 
+Auch über einen Swap geht keine verloren, und keine liest der Empfänger zweimal, wenn der Swap ihm einen anderen Takt gibt. `hoert` zählt die 90 Events in der Sekunde. Sein letzter Tick vor dem Swap liegt bei 33,3 ms, der erste danach bei 50 ms; der liest die Events von 33,3 und 44,4 ms, die noch unterwegs sind:
+
+```fuga clean value=0,0,2,3,6,8,9
+(defisland logik :tick 90 :out [(e (Events Int))] (send 1 -> e))
+(defisland hoert :tick 60 :in [(e (Events Int) :from logik)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (count e))] (send s -> m)))
+(port hoert m)
+;; === swap 3
+(defisland logik :tick 90 :out [(e (Events Int))] (send 1 -> e))
+(defisland hoert :tick 1000 :in [(e (Events Int) :from logik)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (count e))] (send s -> m)))
+(port hoert m)
+```
+
+Hier hat der Tick bei 41,7 ms das Event von 33,3 ms schon gelesen, und der erste nach dem Swap liest nur das von 44,4 ms:
+
+```fuga clean value=0,1,3,4,5,6,8
+(defisland logik :tick 90 :out [(e (Events Int))] (send 1 -> e))
+(defisland hoert :tick 120 :in [(e (Events Int) :from logik)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (count e))] (send s -> m)))
+(port hoert m)
+;; === swap 3
+(defisland logik :tick 90 :out [(e (Events Int))] (send 1 -> e))
+(defisland hoert :tick 60 :in [(e (Events Int) :from logik)] :out [(m Int :init 0)]
+  (let [s (+ (prev s 0) (count e))] (send s -> m)))
+(port hoert m)
+```
+
 ## Modell
 
 ```python

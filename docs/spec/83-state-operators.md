@@ -285,6 +285,22 @@ AFTER.append(same_in_branches)
 
 ![[STATE-34]]
 
+## Zahlen, die nicht endlich sind
+
+Was eine Zelle von NaN und Unendlich annimmt, sagt [[98-finite]]; was ein Operator mit Zustand behält, folgt demselben Schutz.
+
+![[STATE-43]]
+
+![[STATE-44]]
+
+![[STATE-45]]
+
+![[STATE-46]]
+
+![[STATE-47]]
+
+![[STATE-42]]
+
 ## Kurven für die Zeit
 
 ![[STATE-39]]

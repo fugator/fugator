@@ -32,3 +32,11 @@ implementation: "`ALWAYS` und die Tabelle der Rechenzeichen in [[20-expressions]
 ```fuga clean value=false
 (< -0.0 0.0)
 ```
+
+```fuga clean value=[false|false]
+(let [x (/ 0.0 0.0)] [(< x 1.0) (< 1.0 x)])
+```
+
+```fuga clean value=[true|true]
+[(< 1.0 (/ 1.0 0.0)) (< (/ -1.0 0.0) 1.0)]
+```

@@ -51,6 +51,6 @@ Bei einem Feld aus `Float` geht jede Art, und erst der Lauf sagt sie ([[DRAW-96]
 def replace_shown(facts):
     for node, what in with_one_probe(facts):
         blend = call_parts(node)[1].get(':blend')
-        if blend_shown(node, facts) is None and not is_blank(blend) and any(v is None or text_of(v) != ':replace' for v in values_shown(blend, facts)):
+        if blend_shown(node, facts) is None and any(v is None or text_of(v) not in (':replace', '_') for v in values_shown(blend, facts)):
             yield Finding('E-ZEICHNEN-03', node.line, f'der Text zeigt nicht, dass hinter :blend :replace steht; {what} hat einen Probepunkt')
 ```

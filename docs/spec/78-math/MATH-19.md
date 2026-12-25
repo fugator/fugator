@@ -5,7 +5,6 @@ title: "`log` von 0"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Unendlich rechnet das Modell nicht; es hält am Kasten `non-finite` in [[20-expressions]] an."
 ---
 # MATH-19 `log` von 0
 
@@ -13,18 +12,20 @@ implementation: "Unendlich rechnet das Modell nicht; es hält am Kasten `non-fin
 
 Satz N51 zu P19 ([[ADR-0107]]); auch für −0.0, das gleich 0.0 ist ([[NUM-17]]).
 
-```fuga clean open=non-finite
+```fuga clean value=-inf
 (log 0.0)
 ```
 
-```fuga clean open=non-finite
+```fuga clean value=-inf
 (log -0.0)
 ```
 
 ## Modell
 
 ```python
-def log_of_zero(node, x):
-    if x == 0.0:
-        no_real_number('log', node, 'minus Unendlich')
+import math
+
+
+def log_of_zero(x):
+    return -math.inf if x == 0.0 else None
 ```

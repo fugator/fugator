@@ -71,7 +71,10 @@ def go_let(node, ago, env, run):
         if ago is None and not still_in(e, run):
             if is_blank(n):
                 continue
-            value = run.cells[cell] if cell in run.cells else tried(evaluate, e, inner, run)    # STEP-35
+            if cell in run.cells:
+                still_held(cell, inner, run)
+                continue
+            value = tried(evaluate, e, inner, run)        # STEP-35
         else:
             end = go(e, ago, inner, run)
             if isinstance(end, Stands):
@@ -84,6 +87,10 @@ def go_let(node, ago, env, run):
 
 def hold(cell, value, env, run):
     """The name keeps this value."""
-    env.values[cell[1]] = no_events(value, f'ein Ablauf hält {cell[1]}')
-    kept_in(cell, value, run)
+    env.values[cell[1]] = kept_in(cell, no_events(value, f'ein Ablauf hält {cell[1]}'), run)
+
+
+def still_held(cell, env, run):
+    """The name goes on giving what it keeps, also where a prev looks back at it (STEP-60)."""
+    env.values[cell[1]], run.fresh[cell] = from_cell(run.cells[cell]), run.cells[cell]
 ```

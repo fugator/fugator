@@ -640,7 +640,10 @@ def stands_where(path, facts, seen=()):
     for i in reversed(range(1, len(path))):
         around = node_at(facts.top, path[:i])
         if is_call(around) and around.items[0].text in ('fn', 'defop') or any(around is m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]):
-            return set() if around.path in seen else calls_stand(named_at(around, facts), facts, seen + (around.path,))
+            if around.path in seen:
+                return set()
+            there = [stands_where(hole.path, facts, seen + (around.path,)) - {False} for hole in calling_holes(around, facts, seen)]      # a call that comes into it may stand there (FIND-17)
+            return calls_stand(named_at(around, facts), facts, seen + (around.path,)).union(*there)
     return {True}
 
 
@@ -672,12 +675,19 @@ def calls_stand(places, facts, seen):
     return answers if places else {True}
 
 
+def called_bodies(use, facts):
+    """The defops, the methods or the fn whose bodies compute where this name is called."""
+    named = bound_expression(node_at(facts.top, use.path), facts)
+    return leads(use, facts) + ([named] if is_call(named) and named.items[0].text == 'fn' else [])
+
+
 def stands_in(node, facts):
     """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
-    also in what it calls, nothing says that nothing does."""
-    bodies = [b.path for b in each_parts(node)[2]]
+    also in what it calls, nothing says that nothing does; what comes into a hole there may still bring something that does (FIND-17)."""
+    bodies, holes = [b.path for b in each_parts(node)[2]], [hole.path for hole in facts.notes.get('holes', [])]
     if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
-            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))):
+            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))
+            or holes and any(lies_in(hole, part) for b in bodies for part in reach(b, facts, called_bodies) for hole in holes)):
         return True
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
         return False

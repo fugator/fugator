@@ -73,6 +73,28 @@ Steht dort in der falschen Reihenfolge auch noch eine Liste, wo der `fn` hingeh�
   [1]))
 ```
 
+Was `+` und `max` hier geben, ist nie eine Funktion, was auch immer im Loch steht ([[LIB-14]], [[LIB-33]]). Falsch ist also nur der Ausdruck, der nicht dazu passt ([[TYPE-25]]), und das `if` gibt keine Funktion:
+
+```fuga finding=E-TYP-09@3 unfinished=2
+(if true
+  (+ 1 _)
+  (fn [a] 1))
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [x (max _ 1.0)
+      y (if true x
+          (fn [a] 1))]
+  y)
+```
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [x (+ _ (vec2 1.0 2.0))
+      y [x
+         (fn [a] 1)]]
+  y)
+```
+
 Zwei Fehler, die beide immer da sind, stehen beide da:
 
 ```fuga finding=E-TYP-09@2,E-TYP-09@3 unfinished=2
@@ -334,6 +356,24 @@ Ruft jemand auf, was die Zelle hält, hat jeder Ausdruck im Loch einen Befund: e
   (f x))
 ```
 
+Schreibt ein `prev` eine Liste seiner eigenen Zelle hinein, passt sie zu keinem Startwert, und der Code ist der, den die Zelle hat ([[PREV-12]]):
+
+```fuga finding=E-TYP-05@2 unfinished=2
+(let [y (list
+          (prev y _))]
+  y)
+```
+
+Ebenso, wenn der Startwert der Parameter `a` ist und in die Zelle der `fn` selbst käme. Ein Gebrauch von `x` im Loch darunter könnte sagen, welchen Typ `a` hat, aber eine Funktion, die sich selbst nimmt, hat keinen:
+
+```fuga finding=E-TYP-05@2 unfinished=4
+(let [x (fn [a]
+          (prev x
+                a))
+      y _]
+  1)
+```
+
 Dasselbe gilt für den `:default` eines Controls ([[SRC-25]]):
 
 ```fuga clean open=holes unfinished=1
@@ -557,6 +597,23 @@ Einen Typ mit einem Feld `farbe` nennt dieses Programm nicht; wer das Loch füll
 ```fuga clean value=_ unfinished=1
 (let [p _]
   p.farbe)
+```
+
+Mit dem Typ eines Werts sind auch die seiner Felder bekannt. Das Loch darf hier sagen, was `x` ist, und das `prev` ist trotzdem falsch, denn `first` gibt eine `Option`, und die Zelle von `z` hält eine Zahl:
+
+```fuga finding=E-TYP-05@4 unfinished=3
+(let [z 1
+      x (raise "x")
+      y _]
+  (prev z (first x.farbe)))
+```
+
+Umgekehrt sagt der Typ eines Felds nicht, wessen Feld es ist. Das Loch sieht `farbe`, aber nicht `licht`:
+
+```fuga finding=E-TYP-01@2 unfinished=1
+(let [z     _
+      farbe (let [licht (raise "x")] licht.farbe)]
+  1)
 ```
 
 Ebenso im Texel eines Rasters ([[RASTER-08]]), in `with`, als Schlüssel einer Animation ([[ANIM-03]]) und als Eckpunkt ([[DRAW-17]]); auch eine Instanz bekommt der neue Typ vielleicht noch:

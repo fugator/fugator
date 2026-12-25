@@ -5,7 +5,7 @@ title: "`pow`"
 status: decided
 decisions:
   - "[[ADR-0107]]"
-implementation: "Der Prüfer prüft die Typen; im Lauf gibt das Modell die Werte aus [[MATH-17]], NaN nach [[MATH-15]], Unendlich nach [[MATH-18]], sonst das genaue Ergebnis, gerundet ([[NUM-20]])."
+implementation: "Der Prüfer prüft die Typen; im Lauf gibt das Modell die Werte aus [[MATH-17]], NaN nach [[MATH-15]], Unendlich nach [[MATH-18]], die Werte aus [[MATH-52]], sonst das genaue Ergebnis, gerundet ([[NUM-20]])."
 ---
 # MATH-14 `pow`
 
@@ -82,16 +82,15 @@ fixed_name('pow', (FLOAT, FLOAT), FLOAT)
 @form('pow')
 def eval_pow(node, env, run):
     args = library_values(node, env, run)
-    if to_the_zero(*args) is not None:
-        return to_the_zero(*args)
-    nan_outside('pow', node, args)
-    zero_to_negative(node, *args)
+    known = first_known(to_the_zero(*args), nan_outside('pow', args), zero_to_negative(*args), beyond('pow', args))
+    if known is not None:
+        return known
     x, y = args
     sign = sign_of(x) if y % 2.0 == 1.0 else 1.0
     if x == 0.0:
         return sign * 0.0
     short = short_power(abs(x), y)
     if short is not None:
-        return sign * rounded(*short, False, 'pow')
-    return sign * exactly_rounded('pow', lambda one: e_to(fixed(y, one) * ln_at(fixed(abs(x), one), one) // one, one))
+        return sign * rounded(*short, False)
+    return sign * exactly_rounded(lambda one: e_to(fixed(y, one) * ln_at(fixed(abs(x), one), one) // one, one))
 ```

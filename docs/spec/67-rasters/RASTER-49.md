@@ -48,6 +48,13 @@ In einem Volumen sind es die acht nächsten; in der Mitte des Würfels mit `x + 
   (sample w (vec3 0.5 0.5 0.5)))
 ```
 
+Ist die Lage nicht endlich, ist f NaN, denn auch ⌊t⌋ ist dann nicht endlich ([[LIB-60]]), und mit ihm das Ergebnis:
+
+```fuga clean value=gpu[NaN] size=2x1
+(let [r (generate (rel 1.0) (fn [p] 1.0))]
+  (sample r (vec2 (/ 1.0 0.0) 0.5)))
+```
+
 Eine Lage, die nicht so viele Richtungen hat wie das Raster, und eine Lage aus `Int` nehmen die Typen nicht an ([[RASTER-83]]):
 
 ```fuga finding=E-TYP-09@2 size=2x1
@@ -84,8 +91,8 @@ def sampled(r, uv, edge, run=None):
     is no Float stays that of the texel i (resized in RASTER-58)."""
     corners = []
     for u, n in zip(uv, r.size):
-        t = float_result(float_result(u * n, 'sample') - 0.5, 'sample')
-        corners.append((math.floor(t), float_result(t - math.floor(t), 'sample')))
+        t = float_result(float_result(u * n) - 0.5)
+        corners.append((place_of(t), float_result(t - math.floor(t)) if math.isfinite(t) else math.nan))
     values = {k: texel_at(r, tuple(i + o for (i, f), o in zip(corners, k)), edge, run) for k in itertools.product((0, 1), repeat=len(uv))}
     for axis, (i, f) in enumerate(corners):
         values = {k: by_parts(lambda a, b: lerp(a, b, f) if isinstance(a, float) else a, v, values[k[:axis] + (1,) + k[axis + 1:]])
@@ -95,5 +102,5 @@ def sampled(r, uv, edge, run=None):
 
 def lerp(a, b, f):
     """a · (1 − f) + b · f, each step in binary32."""
-    return float_result(float_result(a * float_result(1.0 - f, 'sample'), 'sample') + float_result(b * f, 'sample'), 'sample')
+    return float_result(float_result(a * float_result(1.0 - f)) + float_result(b * f))
 ```

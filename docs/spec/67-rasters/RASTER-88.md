@@ -38,6 +38,11 @@ Für etwas anderes als einen Texel-Typ kann sie dort nicht stehen, auch nicht, w
 (voll (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
+```fuga finding=E-TYP-09@2 size=2x1
+(defop voll [(w t)] -> (Texture t) (fill (rel 1.0) w))
+(let [z voll] (z "a"))
+```
+
 ```fuga clean value=2x1[2;2] size=2x1
 (defop voll [(b (Texture Float)) (w t)] -> (Texture t) (fill (size-of b) w))
 (voll (generate (rel 1.0) (fn [p] 1.0)) 2)
