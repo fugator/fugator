@@ -475,14 +475,16 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
-an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
-or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
-a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
-a single thread it can be half a minute. Each step of a delegate counts for each texel. What the CPU computes
-in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel and 16 more for
-a whole block, and what goes beyond them it computes without blocks, so a large raster with a long delegate
-can reach the limit. The rounds of a loop that is a kernel count there, each step of them at least 64 times,
-with the making of the kernel, and not among the elements.
+to compare a number with that of the tick before takes four and a list 16 more, once for what several lists
+share that lie alike in both ticks; an expression takes one for each of its lanes and 256 more, and where
+it reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes
+1024 and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not
+hours, whatever it computes; on a computer with a single thread it can be half a minute. Each step of a
+delegate counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184
+steps of a kernel there, each for one texel and 16 more for a whole block, and what goes beyond them it
+computes without blocks, so a large raster with a long delegate can reach the limit. The rounds of a loop
+that is a kernel count there, each step of them at least 64 times, with the making of the kernel, and not
+among the elements.
 
 ## The files
 
@@ -575,6 +577,7 @@ src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
+benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
@@ -1107,3 +1110,22 @@ on macOS on ARM, for every pull request that changes something here.
 
 Whether anything would notice a mistake here is asked each night on `main`:
 [mutation/README.md](mutation/README.md) (ADR-0137).
+
+## How long a tick takes
+
+```
+cargo bench --locked --bench ticks
+```
+
+prints for each program in `benches/programs/` how many milliseconds the CPU takes for a tick of it, the best and
+the middle one of nine runs, and which Rust built it. It is a report and no check: nothing passes or fails by a
+time, no pull request waits for it, and at GitHub it does not run. It takes half a minute.
+
+- Reading and checking a program do not count, nor the first ten ticks of a run.
+- A program is a file `*.fuga`: one more in that folder is measured too, and
+  `cargo bench --locked --bench ticks -- FILE...` measures these files instead, from this folder on. What a program
+  gives stands nowhere there (`AGENTS.md` rule 30). Where the engine does not compute one, its line says why.
+- What a program there computes should hang on state, so that it is still computed in each tick where the engine no
+  longer computes what has not changed (INCR-06).
+- Times are compared on one computer only, and there rather by the best run than by the middle one, which grows with
+  what else the computer does. For a change that means: measure `main` and the change right after each other.
