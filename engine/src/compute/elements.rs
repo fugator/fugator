@@ -7,11 +7,9 @@ use super::collections::count;
 use super::maps::lanes_of;
 use crate::column::{Column, Data, Lists, Piece};
 use crate::library::{Generic, NONE};
+use crate::part::FAILURE;
 use crate::reading::Edge;
 use std::collections::HashSet;
-
-/// The reason to stop at `at!` where the list does not have the place (DATA-30, box `failure` of the model).
-pub(super) const FAILURE: &str = "failure";
 
 impl Walk<'_, '_, '_> {
     /// `(is-none o)` (DATA-33).
@@ -73,7 +71,7 @@ impl Walk<'_, '_, '_> {
             (Generic::AtOrFail, &[at]) => {
                 let places = self.places_in(&lists, (instance, at), None);
                 if lanes_of(active).any(|lane| places[lane].is_none()) {
-                    return Err(FAILURE);
+                    return Err(FAILURE); // DATA-30
                 }
                 let any = lanes_of(active).find_map(|lane| places[lane]);
                 let any = any.expect("a lane computes");
