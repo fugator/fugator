@@ -65,6 +65,10 @@ enum Stop {
     Unstated(&'static str),
 }
 
+/// How many values of presets and cues are looked at in one program: to look at one takes the longer the more stand
+/// beside it.
+const AT_ONCE: usize = 16;
+
 /// Adds the findings on the numbers of the Controls.
 pub(super) fn add_findings(
     tree: &Tree<'_>,
@@ -151,13 +155,30 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
         name.push('s');
     }
     let names: Vec<String> = (0..pairs.len()).map(|k| format!("{name}-{k}")).collect();
-    let controls = pairs.iter().zip(&names);
-    let controls = controls.map(|(&(control, value), name)| (control, name.as_str(), value));
-    let (beside, controls) = tree.with_starts(controls);
-    let modules = modules.with(tree, pairs.iter().map(|&(_, value)| value));
-    let numbers = beside_definitions(&beside, &modules, scoped.size, controls.iter().copied());
-    for (control, &(_, value)) in controls.iter().zip(&pairs) {
-        match numbers.get(control) {
+    let about = about(tree);
+    let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
+    for (k, &(control, value)) in pairs.iter().enumerate() {
+        let used = definitions_of(tree, &about, &[control, value]);
+        together.entry(used).or_default().push(k);
+    }
+    let mut numbers = HashMap::new();
+    for (definitions, of) in &together {
+        for some in of.chunks(AT_ONCE) {
+            let controls = some.iter().map(|&k| (pairs[k].0, &*names[k], pairs[k].1));
+            let (beside, controls) = tree.with_starts(definitions, controls);
+            let values = some.iter().map(|&k| pairs[k].1);
+            let modules = modules.around(tree, definitions.iter().copied().chain(values));
+            let nodes = controls.iter().copied();
+            let mut found = beside_definitions(&beside, &modules, scoped.size, nodes);
+            let found = some
+                .iter()
+                .zip(&controls)
+                .filter_map(|(&k, control)| Some((k, found.remove(control)?)));
+            numbers.extend(found);
+        }
+    }
+    for (k, &(_, value)) in pairs.iter().enumerate() {
+        match numbers.get(&k) {
             Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") => {
                 checked.findings.push(Finding {
                     code: "E-QUELLE-01".to_string(),
@@ -189,7 +210,7 @@ fn beside_definitions(
     let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     let about = about(tree);
     for control in controls {
-        let used = definitions_of(tree, &about, control);
+        let used = definitions_of(tree, &about, &[control]);
         together.entry(used).or_default().push(control);
     }
     let mut todo: Vec<(Vec<usize>, Vec<usize>)> = together.into_iter().collect();
@@ -245,12 +266,12 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
     about
 }
 
-/// The definitions that this form on the top level can use, in the order of the text: each that says something about
-/// a word in it or in one of them.
-fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, top: usize) -> Vec<usize> {
+/// The definitions that these forms can use, in the order of the text: each that says something about a word in them or
+/// in one of them.
+fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usize]) -> Vec<usize> {
     let mut used = BTreeSet::new();
     let mut words = HashSet::new();
-    let mut todo = vec![top];
+    let mut todo = of.to_vec();
     while let Some(top) = todo.pop() {
         for word in (top..tree.end(top)).filter_map(|node| tree.leaf(node)) {
             if words.insert(word) {

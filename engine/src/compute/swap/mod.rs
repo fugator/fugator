@@ -329,6 +329,13 @@ impl<'v> Side<'v> {
             .spelled(self.tree, self.modules, text, &of.named)
     }
 
+    /// The same for this type.
+    pub(crate) fn spelled_as(&self, of: &Declared) -> Spelled {
+        let text = self.scoped.written(of);
+        self.scoped
+            .spelled(self.tree, self.modules, text, &of.named())
+    }
+
     /// The same for the type that stands at this node.
     pub(crate) fn spelled_at(&self, node: usize) -> Spelled {
         let words = (node..self.scoped.ends[node]).filter_map(|k| self.tree.leaf(k));

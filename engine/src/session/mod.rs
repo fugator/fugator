@@ -285,9 +285,11 @@ impl Session {
         } = self;
         if show.begins() == now {
             let told = show.turn(post, version)?;
+            let heard = sounds.go_on_in_silence(show.is_dark(), now);
             if let Some(out) = &mut given.out {
                 let told = told.into_iter().map(|(sink, value)| (sink, now, value));
                 out.told.extend(told);
+                out.heard.extend(heard);
             }
         }
         for island in running {
@@ -381,7 +383,6 @@ fn turn(
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
-        sounds.is_silent = is_dark;
         out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
     }
     let outside = &scoped.outside;

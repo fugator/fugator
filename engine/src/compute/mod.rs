@@ -139,7 +139,7 @@ use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 
 pub(crate) use cells::Cells;
-pub(crate) use mixing::mixed_alone;
+pub(crate) use mixing::{ToMix, mixed_alone};
 pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 

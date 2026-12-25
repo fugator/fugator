@@ -3,7 +3,7 @@
 //!
 //! [`Speaker`]: crate::media::Speaker
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::effect::Goal;
 use crate::island::SECOND;
@@ -20,10 +20,12 @@ const NEAR: i128 = SECOND / 25;
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Sounds {
     outputs: HashMap<String, Vec<Run>>,
+    /// What the last tick gave to each of them, as it sounds without `Panic`.
+    last: BTreeMap<String, Played>,
     /// How many voices there were.
     voices: u64,
     /// `Panic` is on: each voice goes on, and none is heard (CUE-49, CUE-50).
-    pub(crate) is_silent: bool,
+    is_silent: bool,
 }
 
 /// A voice from tick to tick.
@@ -44,6 +46,28 @@ struct Run {
 }
 
 impl Sounds {
+    /// Whether `Panic` is on from this time on. Where that changes while a tick of an island sounds, the rest of it does
+    /// so silently, or is heard again (CUE-49): this comes to the outputs, each with its name.
+    pub(crate) fn go_on_in_silence(&mut self, is_silent: bool, at: i128) -> Vec<(String, Played)> {
+        if std::mem::replace(&mut self.is_silent, is_silent) == is_silent {
+            return Vec::new();
+        }
+        let sounds = |of: &&Played| of.at < at && at < of.at + of.lasts && !of.voices.is_empty();
+        let rest = self.last.iter().filter(|(_, of)| sounds(of));
+        rest.map(|(name, of)| (name.clone(), self.told(of.rest(at))))
+            .collect()
+    }
+
+    /// What an output gets of this.
+    fn told(&self, mut played: Played) -> Played {
+        if self.is_silent {
+            for voice in &mut played.voices {
+                voice.factor = [0.0; 2];
+            }
+        }
+        played
+    }
+
     /// What a tick of an island gives to outputs for sound, each with its name. Where it gives nothing to one, the voices
     /// there end (FILE-12).
     pub(crate) fn hear(
@@ -105,10 +129,13 @@ impl Sounds {
             }
             let runs = self.go_on(before, at, voices);
             let voices = runs.iter().map(sounding).collect();
-            heard.push((name.to_string(), Played { at, lasts, voices }));
+            let played = Played { at, lasts, voices };
+            self.last.insert(name.to_string(), played.clone());
+            heard.push((name.to_string(), self.told(played)));
             self.outputs.insert(name.to_string(), runs);
         }
         let silent = silent.into_iter().map(|name| {
+            self.last.remove(&name);
             let voices = Vec::new();
             (name, Played { at, lasts, voices })
         });
@@ -139,12 +166,11 @@ impl Sounds {
         };
         let mut runs = Vec::with_capacity(voices.len());
         for voice in voices {
-            let factor = if self.is_silent { 0.0 } else { voice.factor };
             runs.push(match goes_on(voice) {
-                Some(run) => run.goes_on(at, voice, factor),
+                Some(run) => run.goes_on(at, voice),
                 None => {
                     self.voices += 1;
-                    Run::begins(self.voices, at, voice, factor)
+                    Run::begins(self.voices, at, voice)
                 }
             });
         }
@@ -163,7 +189,7 @@ impl Sounds {
 
 impl Run {
     /// In its first tick a voice waits (FILE-10).
-    fn begins(voice: u64, at: i128, of: &Voice, factor: f32) -> Run {
+    fn begins(voice: u64, at: i128, of: &Voice) -> Run {
         Run {
             voice,
             name: of.name.clone(),
@@ -172,11 +198,11 @@ impl Run {
             time: of.time,
             does: Does::Waits,
             place: of.time,
-            factor: [factor; 2],
+            factor: [of.factor; 2],
         }
     }
 
-    fn goes_on(self, at: i128, of: &Voice, factor: f32) -> Run {
+    fn goes_on(self, at: i128, of: &Voice) -> Run {
         let place = match self.does {
             Does::Waits => self.place,
             Does::Plays | Does::Jumps => self.place + at - self.at,
@@ -197,7 +223,34 @@ impl Run {
             does,
             place,
             // FILE-23.
-            factor: [self.factor[1], factor],
+            factor: [self.factor[1], of.factor],
+        }
+    }
+}
+
+impl Played {
+    /// What is left of it from this time on, in which it sounds.
+    fn rest(&self, at: i128) -> Played {
+        let after = at - self.at;
+        let voices = self.voices.iter().map(|voice| {
+            let [from, to] = voice.factor;
+            let on = after as f32 / self.lasts as f32;
+            let (does, after) = match voice.does {
+                Does::Waits => (Does::Waits, 0),
+                Does::Plays | Does::Jumps => (Does::Plays, after),
+            };
+            Sounding {
+                does,
+                place: voice.place + after,
+                time: voice.time + after,
+                factor: [from + (to - from) * on, to],
+                ..voice.clone()
+            }
+        });
+        Played {
+            at,
+            lasts: self.lasts - after,
+            voices: voices.collect(),
         }
     }
 }

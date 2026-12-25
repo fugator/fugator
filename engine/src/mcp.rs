@@ -90,9 +90,11 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. In a program of several modules a value calls what one of them \
-               defines by its name, as in speed (technik/half); the Control itself stands without \
-               one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
+               1.5, a trigger, a cue, the next one of a list such as (Go main) or this one such as \
+               (Go main :cue 3), a key such as Desk (key :space), or (Panic), which makes the \
+               picture black and the sound silent, or brings both back. In a program of several \
+               modules a value calls what one of them defines by its name, as in speed \
+               (technik/half); the Control itself stands without one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
                \"after\", the number of the tick before it as look counts them, 60 in a second; and \
                which it refused, with the reason.",
         takes: &["lines"],

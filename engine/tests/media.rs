@@ -742,7 +742,8 @@ fn panic_silences_every_voice() {
     let mut goes_on = voices[1..].windows(2);
     assert!(goes_on.all(|two| two[1].place > two[0].place));
     let silent: Vec<bool> = voices.iter().map(|of| of.factor[1] == 0.0).collect();
-    assert_eq!(silent, dark);
+    // From the tick of `show` on in which the line comes, which may lie between two of `main`.
+    assert_eq!(silent.chunk_by(|a, b| a == b).count(), 3, "{silent:?}");
 }
 
 /// DEVICE-52, DEVICE-54: an output that is not there is tried again, also one that goes away while it plays.

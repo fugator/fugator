@@ -63,10 +63,10 @@ pictures out, never a tick.
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
-every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
-button, and so is each list of cues: `(Go l)` goes on in it. Where the engine does not take a line, the fader goes back
-and the reason stands below. A Control shows where its fader stands, also while a cue moves it, not what `show` sends on
-its way there under `:slew`.
+every other type one types an expression and Enter; above that field stands where a line or a cue took it last. A
+number can be typed, too, and counts with Enter. A trigger is a button, and so is each list of cues: `(Go l)` goes on in
+it. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where its
+fader stands, also while a cue moves it, not what `show` sends on its way there under `:slew`.
 
 **A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
 the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held

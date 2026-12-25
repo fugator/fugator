@@ -865,6 +865,26 @@ fn a_fader_goes_along_with_a_cue() {
     assert_eq!(by_a_cue.texts, by_hand.texts);
 }
 
+/// A Control with neither a slider nor a box says in words where a cue or a line has taken it (CUE-27).
+#[test]
+fn a_control_that_is_typed_says_where_it_stands() {
+    let text = "(defenum Scene (Calm) (Storm Float))\n(Control scene :default (Calm))\n(Control scenes :default (Calm))\n1.0";
+    let mut table = Table::new(text);
+    assert!(!table.shows("(Storm 0.5)"));
+    table.is_told(Told::Moved {
+        control: "scene".to_string(),
+        value: "(Storm 0.5)".to_string(),
+    });
+    assert!(table.shows("(Storm 0.5)"));
+    table.is_told(swapped(text));
+    assert!(table.shows("(Storm 0.5)"));
+    table.is_told(took("scene (Storm 0.25)"));
+    assert!(table.shows("(Storm 0.25)") && !table.shows("(Storm 0.5)"));
+    // It is at one of the two only.
+    let is_it = |text: &&(String, Rect)| text.0 == "(Storm 0.25)";
+    assert_eq!(table.texts.iter().filter(is_it).count(), 1);
+}
+
 /// As long as `Panic` is on, the desk says why the picture is black (CUE-49), and a value stands nowhere in its place.
 #[test]
 fn a_desk_says_why_it_is_dark() {

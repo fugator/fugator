@@ -334,42 +334,69 @@ pub(super) fn methods(scoped: &Scoped, of: &Declared) -> Result<Vec<usize>, &'st
     Ok(out)
 }
 
-/// Two values of this type mixed by this share of the second, outside of any tick of the program, as the host does it
-/// for a fader on its way (CUE-26). `node` is the declaration for which it does that.
+/// Two values that the host mixes for a fader on its way (CUE-24).
+pub(crate) struct ToMix<'v> {
+    /// The type of both.
+    pub(crate) of: &'v Declared,
+    /// The declaration of the Control, another one for each fader.
+    pub(crate) node: usize,
+    pub(crate) values: [&'v Value; 2],
+    /// The share of the second one.
+    pub(crate) share: f32,
+}
+
+/// Mixes each of these outside of any tick of the program.
 pub(crate) fn mixed_alone(
     (tree, scoped, typed): (&Tree<'_>, &Scoped, &Typed),
-    (of, node): (&Declared, usize),
-    [a, b]: [&Value; 2],
-    share: f32,
-) -> Result<Value, &'static str> {
+    all: &[ToMix<'_>],
+) -> Result<Vec<Value>, &'static str> {
     let active = vec![true];
-    let share = Column::new(Data::Float(vec![share]), active.clone());
-    let [a, b] = [a, b].map(|of| Column::of(of, &active, &scoped.types));
-    let Some(mixer) = Mixer::of(scoped, of) else {
+    let parts = |to_mix: &ToMix<'_>| {
+        let [a, b] = to_mix
+            .values
+            .map(|value| Column::of(value, &active, &scoped.types));
+        let share = Column::new(Data::Float(vec![to_mix.share]), active.clone());
+        (a, b, share)
+    };
+    let mut out = vec![Value::Unit; all.len()];
+    let mut with_a_method = Vec::new();
+    for (k, to_mix) in all.iter().enumerate() {
+        if let Some(mixer) = Mixer::of(scoped, to_mix.of) {
+            with_a_method.push((k, mixer));
+            continue;
+        }
+        let (a, b, share) = parts(to_mix);
         let mixed = Way::Library.mixed([&a.data, &b.data], &share, &mut std::iter::empty())?;
-        return Ok(Column::new(mixed, active).value(0));
-    };
-    let first = Portion {
-        value: a,
-        share: share.clone(),
-    };
-    let portions = Portions {
-        all: vec![first, Portion { value: b, share }],
-        of_a_smooth: false,
-    };
+        out[k] = Column::new(mixed, active.clone()).value(0);
+    }
+    if with_a_method.is_empty() {
+        return Ok(out);
+    }
     let post = &mut Post::new(tree, scoped, 0)?;
     let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
     let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
-    let at = (TOP, node);
-    walk.begin_a_mean(at, mixer, portions)?;
-    while let Some(needed) = walk.needs_of_the_methods(at)
-        && !needed.is_empty()
-    {
-        walk.compute_these(needed)?;
-        walk.advance_the_mixing(at)?;
+    for (k, mixer) in with_a_method {
+        let (a, b, share) = parts(&all[k]);
+        let first = Portion {
+            value: a,
+            share: share.clone(),
+        };
+        let portions = Portions {
+            all: vec![first, Portion { value: b, share }],
+            of_a_smooth: false,
+        };
+        let at = (TOP, all[k].node);
+        walk.begin_a_mean(at, mixer, portions)?;
+        while let Some(needed) = walk.needs_of_the_methods(at)
+            && !needed.is_empty()
+        {
+            walk.compute_these(needed)?;
+            walk.advance_the_mixing(at)?;
+        }
+        let mixed = walk.all_mixed(at).ok_or(FAULT)?;
+        out[k] = Column::new(mixed, active.clone()).value(0);
     }
-    let mixed = walk.all_mixed(at).ok_or(FAULT)?;
-    Ok(Column::new(mixed, active).value(0))
+    Ok(out)
 }
 
 impl Walk<'_, '_, '_> {

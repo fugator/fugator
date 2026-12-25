@@ -648,16 +648,26 @@ impl Post {
     /// A message keeps the type of its port (box `shapes`).
     pub(crate) fn fits(&self, sides: [Side<'_>; 2]) -> Result<(), &'static str> {
         let [old, new] = sides.map(|side| &side.scoped.outside);
-        for (from, letters) in old.outputs.iter().zip(&self.letters) {
-            let to = new.output(old.name_of(from.owner), &from.name);
-            let Some(to) = to.filter(|_| !letters.is_empty()) else {
+        for (k, (from, letters)) in old.outputs.iter().zip(&self.letters).enumerate() {
+            let there = new.output(old.name_of(from.owner), &from.name);
+            let Some(there) = there.filter(|_| !letters.is_empty()) else {
                 continue;
             };
-            let to = &new.outputs[to];
+            let to = &new.outputs[there];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
-                    continue;
+                (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
+                // SRC-25, and without a `:default` what its readers say.
+                (Owner::Show, Owner::Show) => {
+                    let types = [(k, 0), (there, 1)].map(|(output, side)| {
+                        let of = sides[side].checked.elements[output].as_ref();
+                        of.map(|of| sides[side].spelled_as(of))
+                    });
+                    match types {
+                        [None, None] => continue,
+                        [Some(was), Some(is)] if was.is(&is)? => continue,
+                        _ => return Err(SHAPES),
+                    }
                 }
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
                 (Owner::Island(a), Owner::Island(b)) => {

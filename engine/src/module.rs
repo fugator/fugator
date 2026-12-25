@@ -431,13 +431,12 @@ impl Modules {
         }
     }
 
-    /// The modules of a tree that has a form more on the top level for each of these nodes, in the module of that one.
-    pub(crate) fn with(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
+    /// The modules of a tree that has a form on the top level for each of these nodes, in the module of that one.
+    pub(crate) fn around(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
         let tops = tree.tops();
         let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
-        let there = tops.iter().copied().chain(nodes.map(around));
         Modules {
-            of: there.map(|top| self.of(tree, top)).collect(),
+            of: nodes.map(around).map(|top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
             are_many: self.are_many,
             ..Modules::default()

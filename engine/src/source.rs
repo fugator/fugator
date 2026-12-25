@@ -902,6 +902,7 @@ impl Show {
                 is_read_as(fader.output, value, new, checked)?;
             }
             fader.stands.clone_from(stands);
+            fader.is_moved_by_a_cue = before.faders[stood].is_moved_by_a_cue;
         }
         let controls = &new.outside.sources.controls;
         self.desk = before.desk.after_a_swap([from, to], |control| {
@@ -915,7 +916,8 @@ impl Show {
         self.desk.is_dark()
     }
 
-    /// The Controls whose faders a cue has moved since the last time, by their names, and where they stand.
+    /// The Controls whose faders a cue, and no line behind it, has moved since the last time, by their names, and where
+    /// they stand.
     pub(crate) fn moved_by_cues<'n>(&mut self, version: &'n Version<'_>) -> Vec<(&'n str, Value)> {
         let controls = &version.scoped.outside.sources.controls;
         let faders = controls.iter().zip(&mut self.faders);

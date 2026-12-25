@@ -7,7 +7,9 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::{Action, Board, Cue, CueList, Does, What};
+use crate::Value;
 use crate::check::NON_FINITE;
+use crate::compute::{self, ToMix};
 use crate::island::Clock;
 use crate::part::FAULT;
 use crate::port::to_input;
@@ -17,7 +19,6 @@ use crate::scope::{Common, Declared, Scoped};
 use crate::session::Version;
 use crate::source::{Fader, OF_ITS_READERS, same};
 use crate::time::in_seconds;
-use crate::{Value, compute};
 
 /// How long what a swap changes takes where the list does not say it, in seconds (CUE-53).
 const UPDATE: f32 = 0.5;
@@ -75,7 +76,7 @@ struct Blend {
 /// Where a way begins.
 #[derive(Clone)]
 enum Start {
-    /// At a value that can be mixed (CUE-26).
+    /// At a value that can be mixed (CUE-24).
     Value(Value),
     /// At these weights of the cases of an enum (CUE-28).
     Cases(Weights),
@@ -92,11 +93,11 @@ struct Waits {
 
 /// How the fader of a Control goes from one value to another.
 enum Way<'t> {
-    /// Its case jumps, and the weights of the cases go (CUE-28).
+    /// Its case jumps, and the weights of the cases go (CUE-27).
     Cases,
-    /// It takes each value between them, as `lerp` gives it (CUE-26).
+    /// It takes each value between them, as `lerp` gives it (CUE-24).
     Mixed(&'t Declared),
-    /// It is there at once (CUE-27).
+    /// It is there at once (CUE-26).
     Jump,
 }
 
@@ -202,9 +203,7 @@ impl Desk {
     /// begins (CUE-52).
     pub(crate) fn goes_on(&mut self, around: &mut Around<'_, '_>) -> Result<(), &'static str> {
         let moving: Vec<usize> = self.blends.keys().copied().collect();
-        for control in moving {
-            self.goes_its_way(around, control)?;
-        }
+        self.go_their_ways(around, &moving)?;
         if std::mem::take(&mut self.is_after_a_swap) {
             self.stands_anew(around)?;
         }
@@ -345,7 +344,7 @@ impl Desk {
                 lasts,
             };
             self.blends.insert(control, blend);
-            self.goes_its_way(around, control)?;
+            self.go_their_ways(around, &[control])?;
         }
         Ok(())
     }
@@ -366,45 +365,57 @@ impl Desk {
         fader.put(value, line);
     }
 
-    /// A fader on its way goes to where it stands in this tick; at its goal the way is over (CUE-24).
-    fn goes_its_way(
+    /// These faders on their way go to where they stand in this tick; at its goal the way of one is over (CUE-24).
+    fn go_their_ways(
         &mut self,
         around: &mut Around<'_, '_>,
-        control: usize,
+        controls: &[usize],
     ) -> Result<(), &'static str> {
-        let blend = &self.blends[&control];
-        let seconds = around.seconds_since(blend.since);
-        let share = seconds / blend.lasts;
-        if !share.is_finite() {
-            return Err(NON_FINITE);
+        let Version {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = around.version;
+        let (mut there, mut mixing, mut mixes) = (Vec::new(), Vec::new(), Vec::new());
+        for &control in controls {
+            let blend = &self.blends[&control];
+            let seconds = around.seconds_since(blend.since);
+            let share = seconds / blend.lasts;
+            // The model asks for this share before it sees that the way is over, and so a time near zero stops it, too.
+            if !share.is_finite() {
+                return Err(NON_FINITE);
+            }
+            if seconds >= blend.lasts {
+                there.push((control, blend.goal.clone()));
+                continue;
+            }
+            match &blend.from {
+                Start::Cases(from) => {
+                    let weights = weights_at(from, &blend.goal, share);
+                    self.weights.insert(control, weights);
+                }
+                Start::Value(from) => {
+                    let Way::Mixed(of) = around.way_of(control)? else {
+                        // Since a swap its type has no `Lerp` any more.
+                        return Err(FAULT);
+                    };
+                    mixing.push(control);
+                    mixes.push(ToMix {
+                        of,
+                        node: scoped.outside.sources.controls[control].node,
+                        values: [from, &blend.goal],
+                        share,
+                    });
+                }
+            }
         }
-        if seconds >= blend.lasts {
-            let goal = blend.goal.clone();
+        let mixed = compute::mixed_alone((tree, scoped, &checked.typed), &mixes)?;
+        for (control, value) in mixing.into_iter().zip(mixed) {
+            around.faders[control].put(value, None);
+        }
+        for (control, goal) in there {
             self.by_hand(&mut around.faders[control], control, goal, None);
-            return Ok(());
-        }
-        match &blend.from {
-            Start::Cases(from) => {
-                let weights = weights_at(from, &blend.goal, share);
-                self.weights.insert(control, weights);
-            }
-            Start::Value(from) => {
-                let Way::Mixed(of) = around.way_of(control)? else {
-                    // The Control has another type since a swap.
-                    return Err(FAULT);
-                };
-                let Version {
-                    tree,
-                    scoped,
-                    checked,
-                    ..
-                } = around.version;
-                let node = scoped.outside.sources.controls[control].node;
-                let version = (tree, scoped, &checked.typed);
-                let values = [from, &blend.goal];
-                let mixed = compute::mixed_alone(version, (of, node), values, share)?;
-                around.faders[control].put(mixed, None);
-            }
         }
         Ok(())
     }

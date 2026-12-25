@@ -293,7 +293,7 @@ fn a_fader_stays_where_it_was_moved_to() {
     let whole =
         "(Control a :default 5)\n(Control b :default 0.5)\n[(float (control a)) (control b)]";
     let (stage, _) = played(text, &[(3, whole, true)], &lines, 12);
-    assert_eq!(stage.came[0].0, Came::Kept("type at a port".to_string()));
+    assert_eq!(stage.came[0].0, Came::Kept("shapes".to_string()));
     assert_eq!(stage.ticks, plain);
 }
 

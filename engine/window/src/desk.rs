@@ -81,6 +81,8 @@ struct Fader {
     control: Control,
     /// Where the engine last took it to; none where nothing has moved it, so that it stands on its `:default`.
     taken: Option<Value>,
+    /// The same in words for a Control that has neither a slider nor a box.
+    words: Option<String>,
     /// What is typed at a Control that has neither a slider nor a box: an expression of Fuga.
     typed: String,
 }
@@ -90,6 +92,7 @@ impl Fader {
         Fader {
             control,
             taken: None,
+            words: None,
             typed: String::new(),
         }
     }
@@ -105,6 +108,22 @@ impl Fader {
             Value::Int(_) => value.parse().ok().map(Value::Int),
             Value::Bool(_) => value.parse().ok().map(Value::Bool),
             _ => None,
+        }
+    }
+
+    /// The engine has taken it where this line says.
+    fn is_taken(&mut self, line: &str) {
+        let Some(value) = line.strip_prefix(&self.control.name) else {
+            return;
+        };
+        let has_a_slider_or_a_box = matches!(
+            self.control.default,
+            Some(Value::Float(_) | Value::Int(_) | Value::Bool(_))
+        );
+        if let Some(value) = self.moved(line) {
+            self.taken = Some(value);
+        } else if value.starts_with(' ') && !has_a_slider_or_a_box {
+            self.words = Some(value.trim().to_string());
         }
     }
 
@@ -158,6 +177,9 @@ impl Fader {
                 is_moved.then(|| is_on.to_string())
             }
             _ => {
+                if let Some(stands) = &self.words {
+                    ui.weak(stands);
+                }
                 let default = self.control.default.as_ref().map(shown_value);
                 let field = egui::TextEdit::singleline(&mut self.typed)
                     .hint_text(default.unwrap_or_else(|| "a value, then Enter".to_string()))
@@ -251,17 +273,13 @@ impl Desk {
                 self.refused = None;
                 // What the engine has counts, also where the line was sent before the program was another one.
                 for fader in &mut self.faders {
-                    if let Some(value) = fader.moved(&line) {
-                        fader.taken = Some(value);
-                    }
+                    fader.is_taken(&line);
                 }
             }
             Told::Moved { control, value } => {
                 let line = format!("{control} {value}");
                 for fader in &mut self.faders {
-                    if let Some(value) = fader.moved(&line) {
-                        fader.taken = Some(value);
-                    }
+                    fader.is_taken(&line);
                 }
             }
             Told::Refused { line, reason } => {

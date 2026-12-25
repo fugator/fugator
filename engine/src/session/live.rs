@@ -174,9 +174,11 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
-        let moved = session.show.moved_by_cues(&version);
-        if !moved.is_empty() {
-            host.moves(moved);
+        if !ticks.is_empty() {
+            let moved = session.show.moved_by_cues(&version);
+            if !moved.is_empty() {
+                host.moves(moved);
+            }
         }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
