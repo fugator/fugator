@@ -469,6 +469,8 @@ def since_heard(turn, device):
 
 ![[DEVICE-43]]
 
+![[GONE-01]]
+
 ![[NR-218]]
 
 ![[DEVICE-81]]
@@ -796,7 +798,11 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[LIGHT-04]]
 
+![[LIGHT-07]]
+
 ![[NR-220]]
+
+![[NR-243]]
 
 ![[LIGHT-05]]
 

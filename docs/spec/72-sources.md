@@ -143,7 +143,13 @@ HEAD_PARTS.append(with_sources)
 
 ![[SRC-30]]
 
+![[SRC-31]]
+
 ![[NR-221]]
+
+![[SRC-32]]
+
+![[SRC-35]]
 
 ![[NR-222]]
 
