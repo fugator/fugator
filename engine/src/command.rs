@@ -399,7 +399,7 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::default(),
+        network: Network::of(project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         screen: Screen::default(),

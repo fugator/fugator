@@ -5,6 +5,8 @@
 
 #[path = "devices/files.rs"]
 mod files;
+#[path = "devices/keys.rs"]
+mod keys;
 #[path = "devices/serial.rs"]
 mod serial;
 
@@ -1223,6 +1225,16 @@ fn performed(
     text: &str,
     ticks: usize,
     changes: Vec<Changed>,
+    hears: impl FnMut(&Told),
+) -> Vec<Told> {
+    performed_as(&project(text), ticks, changes, hears)
+}
+
+/// Performs a project on the network for so many ticks, and gives what was told.
+fn performed_as(
+    project: &Project,
+    ticks: usize,
+    changes: Vec<Changed>,
     mut hears: impl FnMut(&Told),
 ) -> Vec<Told> {
     let (_send, lines) = channel();
@@ -1241,8 +1253,7 @@ fn performed(
         told.push(of);
         Ok(())
     };
-    let project = project(text);
-    perform(&project, &performance, None, in_short, None, &mut hear).unwrap();
+    perform(project, &performance, None, in_short, None, &mut hear).unwrap();
     told
 }
 

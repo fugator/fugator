@@ -564,6 +564,7 @@ src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is d
 src/light.rs          where the lamps of a program stand, at each time of `show`
 src/network.rs        the devices that a program opens on the network and at a serial port while it plays
 src/serial/           a serial port: lines of text come in and go out; how each system opens one
+src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -885,9 +886,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
   does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
   than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
-- A `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the beginning, and
-  the command says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as
-  `knopf pressed`.
+- A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
+  one says what happens to its keys (`src/keys.rs`). A command has none.
+- A `Gpio` and an `AudioIn` the engine does not open itself (#802), so each is gone in the beginning, as is a `Keyboard`
+  without a window, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
+  delivers, such as `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

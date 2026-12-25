@@ -18,10 +18,12 @@ src/desk.rs         what stands in it and what one does there
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
+src/keys.rs         what happens to a key, as a `Keyboard` hears it
 src/paint.rs        the piece between egui and wgpu
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/keys.rs       the names of the keys, and what is typed with them
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -81,6 +83,13 @@ and stays as it is until something is moved, as a later version may have written
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.
+
+**The keys of the window** are for the `Keyboard` of the program, if it has one (DEVICE-28 to DEVICE-31), and then do
+nothing else in the window: a space does not press the button that was used last. F11, and Escape while the picture fills
+the screen, stay with the window, and so does everything as long as one types into a field. Whoever goes to another
+window lets go of every key. `pressed` and `released` have the names that the W3C gives the keys, such as `"a"`,
+`"Shift"`, `"ArrowLeft"` or `" "`; `text` has what is typed, but neither Enter nor what is pressed together with Control
+or the key of the system. The window hears all keyboards as one, so a `Keyboard` with a `:device` of its own is gone.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button

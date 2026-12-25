@@ -10,11 +10,13 @@ use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
+use winit::keyboard::{Key, ModifiersState, NamedKey};
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
 use fugator::command::Opens;
 use fugator::files::Record;
+use fugator::keys::Stroke;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
@@ -22,7 +24,7 @@ use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target};
 use crate::performer::{Call, News, Performer};
 use crate::start::{Start, is_program};
-use crate::{fonts, report};
+use crate::{fonts, keys, report};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
@@ -82,6 +84,7 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
         areas: kept.areas(),
         kept,
         dropped: Vec::new(),
+        modifiers: ModifiersState::empty(),
         fonts,
         window: None,
         drawing: None,
@@ -121,6 +124,8 @@ struct Shell {
     kept: Kept,
     /// The files that were dropped on the window just now.
     dropped: Vec<PathBuf>,
+    /// Which of Control, Alt and their like are held.
+    modifiers: ModifiersState,
     fonts: FontDefinitions,
     /// None before the system has given one.
     window: Option<Arc<Window>>,
@@ -437,6 +442,45 @@ impl Shell {
         }
     }
 
+    /// Lets the program hear what happens to a key, and says whether that is for the program alone: else a space would
+    /// also press a button that has the focus.
+    fn strikes(&mut self, event: &WindowEvent) -> bool {
+        if let WindowEvent::ModifiersChanged(now) = event {
+            self.modifiers = now.state();
+        }
+        let Some(Stage { desk, performer }) = &self.stage else {
+            return false;
+        };
+        match event {
+            // What happens to the keys now another window hears.
+            WindowEvent::Focused(false) => {
+                performer.is_struck(Stroke::Away);
+                false
+            }
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic,
+                ..
+            } => {
+                let stroke = keys::stroke(event, self.modifiers);
+                if !event.state.is_pressed() {
+                    performer.is_struck(stroke);
+                    return false;
+                }
+                let is_for_the_window = match event.logical_key {
+                    Key::Named(NamedKey::F11) => true,
+                    Key::Named(NamedKey::Escape) => desk.is_alone(),
+                    _ => false,
+                };
+                let drawing = self.drawing.as_ref();
+                let is_typed = drawing.is_some_and(|of| of.context.text_edit_focused());
+                // One that was pressed when the window came to the front was not pressed for it.
+                !(*is_synthetic || is_for_the_window || is_typed) && performer.is_struck(stroke)
+            }
+            _ => false,
+        }
+    }
+
     fn asks_for_a_frame(&self) {
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -479,6 +523,9 @@ impl ApplicationHandler<()> for Shell {
         let Some(window) = self.window.clone() else {
             return;
         };
+        if self.strikes(&event) {
+            return;
+        }
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {

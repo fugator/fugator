@@ -14,6 +14,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::block;
+use crate::keys::Keyboard;
 use crate::leaf::{self, Kind};
 use crate::media::Media;
 use crate::module::{self, Named};
@@ -55,6 +56,7 @@ pub struct Project {
     folder: Option<PathBuf>,
     is_confined: bool,
     media: Option<MediaOf>,
+    keyboard: Option<Keyboard>,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -117,6 +119,7 @@ impl Project {
             folder: None,
             is_confined: false,
             media: None,
+            keyboard: None,
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -201,6 +204,15 @@ impl Project {
 
     pub(crate) fn media(&self) -> Option<&Arc<dyn Media>> {
         self.media.as_ref().map(|of| &of.0)
+    }
+
+    /// The same project, each `Keyboard` of which is the one of a window. Without it, none is there.
+    pub fn with_keyboard(self, keyboard: Option<Keyboard>) -> Project {
+        Project { keyboard, ..self }
+    }
+
+    pub(crate) fn keyboard(&self) -> Option<&Keyboard> {
+        self.keyboard.as_ref()
     }
 
     pub(crate) fn is_confined(&self) -> bool {

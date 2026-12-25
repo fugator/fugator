@@ -44,6 +44,7 @@ mod identity;
 mod island;
 pub mod json;
 pub mod kernel;
+pub mod keys;
 pub mod leaf;
 mod library;
 mod light;

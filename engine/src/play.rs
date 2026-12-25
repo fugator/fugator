@@ -82,6 +82,8 @@ pub enum Incoming {
     Message(String, Message),
     /// This line of words for the `Serial` of this name (DEVICE-06).
     Words(String, String),
+    /// This line as in a script, from a device that the host has opened.
+    Says(String),
     /// The device of this name has gone (DEVICE-52).
     Gone(String),
     /// It has come back.
@@ -282,7 +284,7 @@ pub fn play(
             Judged::Lines(vec![(line, judged)])
         };
         let (name, says) = match incoming {
-            Incoming::Line(line) => return one(line.clone()),
+            Incoming::Line(line) | Incoming::Says(line) => return one(line.clone()),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, Ok(message)),
