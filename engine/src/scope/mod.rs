@@ -209,8 +209,8 @@ pub(crate) enum Hole {
     Anything,
     /// The name of a record or a case, or a call of one: no function runs in it (INCR-20).
     Builder,
-    /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
-    /// of it is one of some type.
+    /// The name of a `defop` with `:gpu` before its body (box `options`): nothing says what type it has, but each
+    /// use of it is one of some type.
     Defop,
     /// The name of a method that an interface declares, or a call of one, where another definition has the name, too.
     Method,

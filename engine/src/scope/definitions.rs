@@ -30,7 +30,7 @@ pub(super) enum Meaning {
     /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
     /// in it (INCR-20).
     Unbuilt,
-    /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
+    /// A `defop` with an option that no rule explains: each use of the name has some type, which nothing says.
     Unread,
 }
 
@@ -338,17 +338,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             let name = self.leaf(of.name).expect("a name");
             let meaning = match self.out.roles[of.node] {
                 Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
-                // With `:gpu` it is like one that is not written as it must be (box `options`).
                 Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
-                // Where no expression stands the checker does not look at it.
-                _ if matches!(
-                    self.tree.head(of.top),
-                    Some("defrecord" | "defenum" | "definterface")
-                ) =>
-                {
-                    Meaning::Hole(None)
-                }
-                _ => Meaning::Unread,
+                // One with `:gpu` (box `options`).
+                Role::Defop(_) => Meaning::Unread,
+                // It is not written as it must be, or stands where the checker does not look at it (FIND-12).
+                _ => Meaning::Hole(None),
             };
             meanings.entry(name).or_insert(meaning);
         }
