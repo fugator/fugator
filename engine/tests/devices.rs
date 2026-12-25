@@ -3,11 +3,9 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
-use std::io::ErrorKind;
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
-use std::thread::sleep;
 use std::time::{Duration, Instant};
 
 use fugator::command::{
@@ -747,10 +745,10 @@ fn port_for_light(port: u16) -> UdpSocket {
     loop {
         match UdpSocket::bind(("127.0.0.1", port)) {
             Err(problem)
-                if problem.kind() == ErrorKind::AddrInUse
+                if problem.kind() == std::io::ErrorKind::AddrInUse
                     && begun.elapsed() < Duration::from_secs(60) =>
             {
-                sleep(Duration::from_millis(20));
+                std::thread::sleep(Duration::from_millis(20));
             }
             bound => return bound.unwrap(),
         }
