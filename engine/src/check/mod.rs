@@ -727,6 +727,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args
             }
             Role::Generic { args, .. }
+            | Role::Merge(args)
             | Role::Miscalled { args, .. }
             | Role::Apart(args)
             | Role::Hole { args, .. } => args.clone(),
@@ -916,6 +917,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Nothing | Role::Act => UNIT,
             Role::Send { value, goal } => self.send(*value, *goal),
             Role::Read(read) => self.read(*read),
+            Role::Merge(args) => self.merge(id, args),
             Role::Content { of, .. } => self.of_a_stored(*of),
             Role::Save { of, value, .. } => self.save(*of, *value),
             Role::Moment(moment) => self.moment(id, *moment),

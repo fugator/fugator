@@ -330,6 +330,8 @@ pub(crate) enum Role {
     },
     /// `(fired? t)`: this one of [`Outside::reads`].
     Fired(usize),
+    /// `(merge a b)` over these (EACH-33).
+    Merge(Vec<usize>),
     /// `(ok? g)`, `(ready? g)` or `(age g)`: this one of [`Sources::devices`](crate::source::Sources), none
     /// where the program has no such device.
     Status { of: Option<usize>, status: Status },
@@ -616,6 +618,7 @@ impl Role {
             | Role::Operation { .. }
             | Role::Pool { .. }
             | Role::ForEach { .. }
+            | Role::Merge(_)
             | Role::Draw(_) => true,
             // The model takes what makes an animation for small, against INCR-17 (#762).
             Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
@@ -1222,6 +1225,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "port" => self.port_form(node, children, context),
             "control" => self.control_form(node, children, context),
             "fired?" => self.fired_form(node, children),
+            "merge" => self.merge_form(node, &children[1..], context),
             "ok?" | "ready?" | "age" => self.status_form(node, head, children),
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),

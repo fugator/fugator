@@ -124,14 +124,15 @@ gives the weighted mean of what they give (FADE-17); with a `:time` the weights 
 A run takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
 of `main`. A message lies at its output until every island is past the tick that could read it; a tick
 finds by the clock what is delivered to it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and reads it as
-PORT-03 to PORT-09 say. A port carries numbers, `Bool`, texts, times, records, enums and lists of them
-(PORT-17). The effects of a tick are the messages `main` sends to its outputs (EFFECT-01, PORT-32), in the
-order EFFECT-14 and EFFECT-15 name. `show` is an island at 120 Hz (PORT-27) that sends what the faders and
-triggers do (SRC-09 to SRC-19). What happens there comes in with the recording (ADR-0053 sentence 5), also
-what a block says in its lines `;; @` (ADR-0091): `Recording::of_block` takes them up, and without it they
-are comments. A time is a whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is
-rounded once from the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the
-way of calls to it in the tick.
+PORT-03 to PORT-09 say. An event keeps where its message stands among those of all islands, also through a
+`for-each` (EACH-03), and by that `merge` leads events together (EACH-33). A port carries numbers, `Bool`,
+texts, times, records, enums and lists of them (PORT-17). The effects of a tick are the messages `main` sends
+to its outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and EFFECT-15 name. `show` is an island at 120
+Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19). What happens there comes in
+with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @` (ADR-0091):
+`Recording::of_block` takes them up, and without it they are comments. A time is a whole number of units
+(TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from the exact fraction (TIME-10,
+TIME-12). A call site (RAND-02) is found before the run, the way of calls to it in the tick.
 
 **Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut` and `Pen`, with `ok?`, `ready?` and `age`
 (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
@@ -365,9 +366,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   the model does not look at its type, or as a part of the payload of a case, where the model reports it
   whatever the type of the part is;
 - `type at a port` (#388): what a reader reads of a Control and of an output of `main` has no type for the
-  checker of the model (NR-137, NR-135). The engine types such a program a second time with the types these
-  values have, and stops where that finds more, where a value comes to a reader that expects another
-  type, and where `main` reads an output of its own to which it sends what it reads there;
+  checker of the model (NR-137, NR-135), and neither has what a `merge` gives. The engine types such a program a
+  second time with the types these values have, that of a `merge` being the one of its first argument, and stops where
+  that finds more, or that the body of a `for-each` over events is a `Unit` (#786), where a value comes to a reader
+  that expects another type, and where `main` reads an output of its own to which it sends what it reads there;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
 - `device beside modules` (#606): a device in a program of several modules;
@@ -395,7 +397,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
   model takes for the same. So it is where a field, a case or a pattern is called `draw` or `draw-strokes`,
   which the model takes for a target, and where a `changed?` or a `debounce` goes over a `draw` that gives a
-  record of rasters, as the model does not see them there (NR-121).
+  record of rasters, as the model does not see them there (NR-121). Those of #786 are a name behind the prefix of a
+  module of the library under a `count`, as in `(count x/sin)`, and a `merge` of events of which some are a `Float` and
+  some a number without a point.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -603,7 +607,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `send`, `emit`, `output`, `(nothing)`, `when` | `effect.rs` | `outside.rs` | `effect.rs` |
 | `sequence` and its steps | `sequence.rs` | `sequence.rs` | `sequence.rs` |
 | `defisland` and the words of its head | `island.rs` | `outside.rs` | |
-| `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
+| `port`, `:in`, `:out`, events, their `count` and `merge` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
 | Controls, triggers, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
 | `OscIn`, `DmxOut`, `Pen`, `Venue`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |

@@ -27,7 +27,7 @@ use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree};
 use crate::scope::{CORE_FORMS, KERN_FORMS, LETTERS, TOP_LEVEL_FORMS};
-use crate::{Finding, Texels, Value};
+use crate::{Events, Finding, Texels, Value};
 
 /// The reason to stop at a program of several modules with a device or an output for a picture: which of them
 /// sees its name (MOD-13, MOD-14) the engine does not know yet.
@@ -179,7 +179,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(payload);
             }
             Value::List(values)
-            | Value::Events(values)
+            | Value::Events(Events { values, .. })
             | Value::Curve(values)
             | Value::Mesh(values)
             | Value::Anim(values) => todo.extend(values),
@@ -1392,10 +1392,12 @@ impl<'a> Within<'_, '_, 'a> {
                     // Maybe the pictures of a folder.
                     if let ("count", Some(&of)) = (head, children.get(1))
                         && !self.is_taken(head, bound.as_deref())
-                        && self.seen(of).is_some()
                     {
-                        self.unique(of, true, out);
-                        kept.insert(of);
+                        if self.seen(of).is_some() {
+                            self.unique(of, true, out);
+                            kept.insert(of);
+                        }
+                        out.has_a_fault |= self.is_missed_in_the_library(of);
                     }
                 }
                 names.extend(self.view.names_from_show(children));
@@ -1591,6 +1593,19 @@ impl<'a> Within<'_, '_, 'a> {
         let is_seen = self.sight.chooses(prefix, name)
             && self.module_of(prefix).is_some_and(|u| u.shows(name));
         is_seen.then_some(word)
+    }
+
+    /// Whether this is a name behind the prefix of a module of the library that the module may hold. Under a `count`
+    /// the model says of each that it does not, also of `core/sin` (MOD-23, #786).
+    fn is_missed_in_the_library(&self, node: usize) -> bool {
+        let word = self.view.path(node).filter(|word| is_prefixed(word));
+        let is_of_the_library = |word: &str| {
+            let prefix = word.split_once('/').map(|(prefix, _)| prefix);
+            prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
+        };
+        word.is_some_and(|word| {
+            is_of_the_library(word) && matches!(self.meaning(word).1, None | Some(Why::Library))
+        })
     }
 
     /// The prefix of the word at this node, and what stands behind it.

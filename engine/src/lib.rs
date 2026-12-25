@@ -84,7 +84,7 @@ use std::rc::Rc;
 use block::Versions;
 use column::Names;
 use kernel::{Blocks, By};
-use port::Post;
+use port::{Position, Post};
 use read::{Item, Tree, apart};
 use scope::Scoped;
 use session::Version;
@@ -261,7 +261,7 @@ pub enum Value {
     /// What tells one thing from another (ID-01).
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Value>),
+    Events(Events),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
     /// A raster (RASTER-01).
@@ -280,6 +280,22 @@ pub enum Value {
     Mesh(Vec<Value>),
     /// An animation: its keys in their order (ANIM-05).
     Anim(Vec<Value>),
+}
+
+/// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages
+/// these come from.
+#[derive(Clone, Debug, Default)]
+pub struct Events {
+    /// The value of each.
+    pub values: Vec<Value>,
+    /// Where each stands among the messages that a tick reads, by which `merge` orders them (EACH-33).
+    pub(crate) at: Vec<Position>,
+}
+
+impl PartialEq for Events {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

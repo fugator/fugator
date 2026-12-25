@@ -29,7 +29,7 @@ use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
-use crate::{Texels, Value};
+use crate::{Events, Texels, Value};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
 type Holds<'f> = dyn Fn(&Data, &[usize], Option<&Declared>) -> bool + 'f;
@@ -54,7 +54,7 @@ pub(crate) enum Data {
     Duration(Vec<i64>),
     Id(Vec<Id>),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Vec<Value>>),
+    Events(Vec<Events>),
     /// Values of a record.
     Record(Rc<Record>),
     /// Values of an enum.

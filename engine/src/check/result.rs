@@ -1,12 +1,12 @@
 //! From a program to what the engine takes from the checker ([`check`]): the findings, whether the
 //! program is determined, and the types that a tick needs.
 //!
-//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control
-//! (NR-137), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
-//! it finds nothing where such a value stands wrong, and its number literals stay as they are beside
-//! it. So the engine types a program that reads one twice: once as the model does, and that gives the
-//! findings; then with the types that these values have ([`Known`]). Where the second one finds more, or an own
-//! sign for one of these types, the engine stops.
+//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control (NR-137), the
+//! checker does not know where a reader reads it (box `signatures` of `20-expressions`): it finds nothing where such a
+//! value stands wrong, and its number literals stay as they are beside it. The same holds of what a `merge` gives. So
+//! the engine types a program that reads one twice: once as the model does, and that gives the findings; then with the
+//! types that these values have ([`Known`]). Where the second one finds more, or an own sign for one of these types,
+//! the engine stops.
 
 use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -49,6 +49,8 @@ pub(super) struct Known {
     pub(super) outputs: Vec<Option<Declared>>,
     /// The outputs that each reader reads with the type of its own start value.
     pub(super) as_the_start: HashSet<usize>,
+    /// Whether what a `merge` gives has the type of its first argument.
+    pub(super) merged: bool,
 }
 
 /// A program without the numbers in its Controls, as the checker of the model sees it first.
@@ -120,13 +122,22 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         of.owner == Owner::Main || of.owner == Owner::Show && of.events
     };
     let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
-    if is_determined(&first) && reads.any(is_untyped) {
-        let known = only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)));
+    // Without a reader there are no events, and the model does not look a second time.
+    let merged = !scoped.outside.reads.is_empty()
+        && scoped
+            .roles
+            .iter()
+            .any(|role| matches!(role, Role::Merge(_)));
+    if is_determined(&first) && (merged || reads.any(is_untyped)) {
+        let known = Known {
+            merged,
+            ..only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)))
+        };
         if changes_with(tree, scoped, &known, &first_counts) {
             first.open = Some(TYPE_AT_A_PORT);
         }
     }
-    let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
+    let reads_more = merged || read(&|owner| !matches!(owner, Owner::Island(_)));
     if !is_determined(&first) || !reads_more {
         return first;
     }
@@ -141,6 +152,7 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
         floats: Some(first_counts.floats),
         outputs,
         as_the_start,
+        merged,
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
@@ -149,7 +161,12 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
     }
     // A Control whose first reader starts with what it reads of another has its type only now.
     let outputs = checker.types_of_outputs();
-    let second = checker.checked(&outputs);
+    let mut second = checker.checked(&outputs);
+    if second.typed.units != first.typed.units {
+        // Over events that are a `Unit` the body can be one that only the second view sees: then the `for-each` is one
+        // by EFFECT-05, and events for the model (#786).
+        second.open.get_or_insert(TYPE_AT_A_PORT);
+    }
     Checked {
         findings: first.findings,
         seen: Some(first.held),

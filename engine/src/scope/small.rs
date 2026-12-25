@@ -169,7 +169,7 @@ pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
 fn is_over_a_collection(head: &str) -> bool {
     matches!(
         head,
-        "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+        "merge" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
     ) || is_of_collections(head)
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)

@@ -106,19 +106,8 @@ impl Walk<'_, '_> {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
                 Why::Hidden | Why::Declared => "E-NAME-07",
-                // The model looks for the pictures of a folder under a `count` (FILE-30), and says that nothing has the
-                // name, whatever the library holds.
                 Why::Library => {
-                    let form = self
-                        .tree
-                        .parent(node)
-                        .and_then(|form| self.tree.call_of(form));
-                    match form {
-                        Some(&[head, of, ..]) if of == node && self.leaf(head) == Some("count") => {
-                            self.unstated_at(node, part::LIBRARY);
-                        }
-                        _ => self.open_at(node, part::LIBRARY),
-                    }
+                    self.open_at(node, part::LIBRARY);
                     continue;
                 }
             };

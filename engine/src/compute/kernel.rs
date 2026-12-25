@@ -1014,7 +1014,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Call { args, .. } => handed_on(args),
             Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
-            Role::Vector { parts, .. } => here(parts),
+            Role::Vector { parts, .. } | Role::Merge(parts) => here(parts),
             Role::Record { values, .. } => handed_on(&values_of(values)),
             Role::With { record, values, .. } => {
                 [here(&[*record]), handed_on(&values_of(values))].concat()
@@ -1378,6 +1378,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
             Role::Fired(read) => self.fired(at, *read)?,
+            Role::Merge(args) => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                self.merge(&args)?
+            }
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {

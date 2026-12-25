@@ -136,8 +136,8 @@ fn shown(value: &Value, way: Way) -> String {
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.
-        Value::Events(values) => {
-            let values: Vec<String> = values.iter().map(shown_value).collect();
+        Value::Events(events) => {
+            let values: Vec<String> = events.values.iter().map(shown_value).collect();
             format!("[{}]", values.join("|"))
         }
     }

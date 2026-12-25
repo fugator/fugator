@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, Texels, Value, run};
+use fugator::{Events, Outcome, Program, Recording, Texels, Value, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -222,7 +222,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
         Some(Value::Id(_)) => "Id".to_string(),
-        Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Events(events)) => in_a_row(events.values.iter().map(one).collect()),
     }
 }
 
@@ -524,7 +524,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             units.to_string(),
         ],
         Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
-        Some(Value::List(values) | Value::Events(values)) => {
+        Some(Value::List(values) | Value::Events(Events { values, .. })) => {
             let texts: Vec<String> = values.iter().map(one).collect();
             let mut others = another_row(&texts, in_a_row);
             others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));

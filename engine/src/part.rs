@@ -1,21 +1,20 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
-//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`],
-//! [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
-//! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
-//! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
-//! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
-//! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
-//! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
-//! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
-//! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
-//! `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the
-//! operators with state, the functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get
-//! one, vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
+//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part it lacks names the
+//! reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`], [`UNKNOWN`]) it passes
+//! (`scope/unknown.rs`); that is a reason only for a program without an error, which has no value (ADR-0010). The
+//! parts it has are the leaves that are values, the calls of the eight operators, `let`, `do`, the names they bind,
+//! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
+//! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`, `defenum`, `with`,
+//! `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`, `send`, `output`, `(nothing)`,
+//! `when`, `sequence` and its steps, `defisland`, `port`, `merge`, Controls, triggers and the devices `Pen`, `OscIn`
+//! and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names of time, ids, `hash` and `random`,
+//! `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last` and those of `85-data`, `is-none`,
+//! pairs, maps and the functions from `get` to `group-by`, the operators with state, the functions of `78-math`,
+//! `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
+//! `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one,
+//! vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
 //! `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
