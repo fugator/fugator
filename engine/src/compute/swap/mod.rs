@@ -14,15 +14,19 @@
 //!   `shapes`).
 //! - [`GPU_STATE`]: it is not told on which side the pool of a cell lies in the new version, or to which element a value on
 //!   the GPU belongs that is found by its content (box `gpu-state`).
-//! - [`SIZES`]: the swap changes the size of a raster in a cell (SWAP-64, RASTER-77).
+//! - [`sizes::SIZES`]: the swap changes the size of a raster in a cell (SWAP-64, RASTER-77).
+//! - [`content::ELSEWHERE`]: the content of a value on the GPU leads into a `for-each` that the swap has not found for the one
+//!   around it, or into a sequence that goes on (SWAP-60).
+//! - [`OF_A_SEQUENCE`]: of a value on the GPU that a sequence holds in several elements, some go on with it and some do not.
 //! - Which forms are the same depends on whether a literal is of structure, which no rule says
 //!   ([`alike`]).
 //! - [`NO_KERNEL`]: a kernel computed a `for-each` in the body of another one, and has not told which
 //!   elements it had.
 //! - [`LARGE_TYPES`]: the type of a cell is deeper or larger than what the engine writes to compare it.
 //! - [`FAULT`]: the model does not do what the rules say. It tells modules apart by their numbers in the
-//!   block; to it the name of an operator is bound in its own body; and what a `|>` writes into a step stands before that
-//!   (STEP-34).
+//!   block; to it the name of an operator is bound in its own body; what a `|>` writes into a step stands before that
+//!   (STEP-34); and a cell whose type is a type variable is one of the logic to it, also where a raster lies there
+//!   (SWAP-58, #848).
 
 mod alike;
 mod body;
@@ -68,7 +72,7 @@ use structure::Origins;
 /// The reason to stop at state on the GPU where the model leaves open what becomes of it.
 const GPU_STATE: &str = "gpu-state";
 
-/// The reason to stop where a value on the GPU belongs to a sequence that does not hold it any more.
+/// The reason to stop where a sequence goes on with a value on the GPU in some elements of a `for-each` and not in others.
 const OF_A_SEQUENCE: &str = "a value on the GPU that a sequence held";
 
 /// One version of a swap.
@@ -154,6 +158,9 @@ struct Swap<'v, 'c> {
     codes: Codes,
     versions: Rc<[Version<'v>; 2]>,
     roots: [Roots<'v>; 2],
+    /// All that the old version holds.
+    whole: &'c Cells,
+    /// What is left of that where the sequences do not go on with all of it.
     from: &'c Cells,
     to: Cells,
     ways: [Ways; 2],
@@ -459,22 +466,25 @@ impl Taken {
         exact: bool,
         by_module: bool,
     ) -> Result<Taken, &'static str> {
-        let taken = |from: &Cells, begins_anew: bool| {
-            let of = Swap::of(sides, roots, from, exact, by_module, false)?;
+        let taken = |left: &Cells, is_a_loss: bool| {
+            let of = Swap::of(sides, roots, [from, left], exact, by_module, false)?;
             Ok(Taken {
                 to: of.to,
-                lost: of.lost || begins_anew,
+                lost: of.lost || is_a_loss,
                 moves: of.moves,
             })
         };
         if from.steps.is_empty() {
             return taken(from, false);
         }
-        let mut looked = Swap::of(sides, roots, from, exact, by_module, true)?;
-        let Undone { sequences, held } = std::mem::take(&mut looked.undone);
+        let looked = Swap::of(sides, roots, [from; 2], exact, by_module, true)?;
+        let Undone { sequences, held } = looked.undone;
         if sequences.is_empty() && held.is_empty() {
             return taken(from, false);
         }
+        // How a sequence stands and the rounds of a `repeat` lie on the CPU.
+        let is_a_loss =
+            !sequences.is_empty() || held.iter().any(|(at, _)| from.steps.contains_key(at));
         let mut left = from.clone();
         for ((instance, sequence), lanes) in sequences {
             let range = sequence..sides[OLD].scoped.ends[sequence];
@@ -483,19 +493,17 @@ impl Taken {
         for (at, lanes) in held {
             left.forget(at, &lanes);
         }
-        if looked.is_less_on_the_gpu(&left) {
-            return Err(OF_A_SEQUENCE);
-        }
-        taken(&left, true)
+        taken(&left, is_a_loss)
     }
 }
 
 impl<'v, 'c> Swap<'v, 'c> {
-    /// Finds a place for all that `from` holds; where it only looks, for the steps of the sequences.
+    /// Finds a place for all that the old version holds, and for what is left of that where sequences do not go on with
+    /// all of it; where it only looks, for the steps of the sequences.
     fn of(
         sides: [Side<'v>; 2],
         roots: [Roots<'v>; 2],
-        from: &'c Cells,
+        [whole, from]: [&'c Cells; 2],
         exact: bool,
         by_module: bool,
         looks: bool,
@@ -507,6 +515,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             codes,
             versions: Rc::new(versions),
             roots,
+            whole,
             from,
             to: Cells::new(from.keeps),
             ways: Default::default(),
@@ -561,6 +570,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             swap.bits(&pair, &found)?;
             swap.calls(&pair, &found, &mut todo)?;
             swap.steps(&pair, &found, &mut todo)?;
+        }
+        if !std::ptr::eq(whole, from) {
+            swap.loses_what_sequences_held()?;
         }
         swap.by_content()?;
         swap.readbacks()?;
@@ -743,6 +755,19 @@ impl<'v, 'c> Swap<'v, 'c> {
         Ok(())
     }
 
+    /// The cells that say what the old version holds at this place: all of them, where a sequence does not go on with it.
+    fn cells_with(&self, key: Key) -> &'c Cells {
+        let is_left = (self.from.values.get(&key)).is_some_and(|of| of.active.contains(&true))
+            || self.from.counts.contains_key(&key)
+            || self.from.retained.contains_key(&key)
+            || self.from.fades.contains_key(&key)
+            || self.looking.contains(&key);
+        match is_left {
+            true => self.from,
+            false => self.whole,
+        }
+    }
+
     /// The cell of this name of the old version goes to that one of the new version; not where it begins anew there.
     fn takes_a_name(
         &mut self,
@@ -759,7 +784,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         ];
         let nodes = bindings.map(|of| of.expression);
         let [leaf, at] = bindings.map(|of| of.name);
-        let column = &self.from.values[&(from, leaf)];
+        let column = &self.cells_with((from, leaf)).values[&(from, leaf)];
         if !self.goes_on(pair, Of::Name(name), nodes, first[NEW], Some(column))? {
             return Ok(false);
         }
@@ -846,9 +871,10 @@ impl<'v, 'c> Swap<'v, 'c> {
         node: usize,
         other: usize,
     ) -> Result<bool, &'static str> {
-        let ([from, to], cells) = (pair.instances, self.from);
+        let [from, to] = pair.instances;
         let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
         let (key, at) = ((from, node), (to, other));
+        let cells = self.cells_with(key);
         let (of, nodes) = (Of::Form(node), [node, other]);
         let column = cells.values.get(&key);
         let column = column.filter(|column| column.active.contains(&true));

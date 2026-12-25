@@ -75,7 +75,10 @@ impl Swap<'_, '_> {
                         _ => unreachable!("a readback"),
                     },
                 );
-            let mut held = self.from.readbacks[&of.from].clone();
+            let left = self.from.readbacks.get(&of.from);
+            let mut held = left
+                .unwrap_or_else(|| &self.whole.readbacks[&of.from])
+                .clone();
             if held.looks_back(before, now) && self.is_a_loss(of.lying, own, None)? {
                 self.lost = true;
             }
@@ -105,7 +108,7 @@ impl Swap<'_, '_> {
         };
         let name = scoped.bindings[scoped.uses[used].binding].name;
         // It is bound in this instance or in one around it.
-        while !self.from.values.contains_key(&(instance, name)) && instance != TOP {
+        while !self.whole.values.contains_key(&(instance, name)) && instance != TOP {
             (instance, _) = self.way_to(instance);
         }
         Some((instance, name))

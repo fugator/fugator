@@ -9,16 +9,17 @@ use super::alike::STRUCTURE;
 use super::fleeting::{Light, Lying, Of};
 use super::structure::Sure;
 use super::{GPU_STATE, Key, NEW, OLD, Pair, Swap, has_a_cell};
+use crate::compute::cells::Standing;
 use crate::compute::instances::TOP;
 use crate::scope::Role;
 
-/// The reason to stop where the content of a cell leads into a `for-each` or a step of a sequence that the swap has not
-/// found for the one around it, or between the steps of a sequence.
-const ELSEWHERE: &str = "a value on the GPU found by its content in another loop";
+/// The reason to stop where the content of a cell leads into a `for-each` that the swap has not found for the one around
+/// it, or into a sequence that goes on.
+pub(super) const ELSEWHERE: &str = "a value on the GPU found by its content in another loop";
 
 /// What leads into an instance.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Into {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Into {
     Operator,
     Element,
     Step,
@@ -233,9 +234,6 @@ impl Swap<'_, '_> {
             while let Some(form) = tree.parent(inner) {
                 // All steps of a sequence begin in the instance in which it stands itself, also one in another.
                 if !is_in_a_step && scoped.sequences.what(inner).is_some() {
-                    if !scoped.sequences.is_computed(inner) {
-                        return Err(ELSEWHERE);
-                    }
                     around.push((inner, Into::Step));
                     is_in_a_step = true;
                 }
@@ -250,22 +248,29 @@ impl Swap<'_, '_> {
             way.extend(around.into_iter().rev());
             way.extend(is_a_call.then_some((node, Into::Operator)));
         }
-        let of_the_old = self.way_from_outside(from);
-        let kinds = |way: &mut dyn Iterator<Item = Into>, all: bool| {
-            let is_one = |of: &Into| *of == Into::Element || all && *of == Into::Step;
-            way.filter(is_one).collect::<Vec<Into>>()
-        };
-        let [new, old] = [false, true].map(|all| {
-            let new = kinds(&mut way.iter().map(|&(_, into)| into), all);
-            [
-                new,
-                kinds(&mut of_the_old.iter().map(|&(_, into)| into), all),
-            ]
-        });
-        match () {
-            () if new[0].len() != new[1].len() => return Err(GPU_STATE),
-            () if old[0] != old[1] => return Err(ELSEWHERE),
-            () => {}
+        // What a sequence comes to begins anew (STEP-37), so nothing goes to where none stands.
+        let mut instance = Some(TOP);
+        for &(node, into) in &way {
+            let around = instance;
+            instance = around.and_then(|around| self.to.called_at((around, node)));
+            if into == Into::Step && instance.is_none() {
+                match around.is_some_and(|around| self.goes_through(around, node)) {
+                    true => return Err(ELSEWHERE),
+                    false => return Ok(None),
+                }
+            }
+        }
+        let mut of_the_old = self.way_from_outside(from);
+        of_the_old.retain(|&(_, _, into)| into != Into::Operator);
+        let of_the_new = way.iter().map(|&(_, into)| into);
+        let of_the_new: Vec<Into> = of_the_new.filter(|&into| into != Into::Operator).collect();
+        let loops =
+            |of: &mut dyn Iterator<Item = Into>| of.filter(|&of| of == Into::Element).count();
+        if loops(&mut of_the_new.iter().copied()) != loops(&mut of_the_old.iter().map(|of| of.2)) {
+            return Err(GPU_STATE);
+        }
+        if !of_the_old.iter().map(|of| of.2).eq(of_the_new) {
+            return Err(ELSEWHERE);
         }
         let is_there = way.iter().any(|(form, _)| loops_there.contains(form));
         if lies_there && !is_there {
@@ -277,9 +282,7 @@ impl Swap<'_, '_> {
             instance = match into {
                 Into::Operator => self.to.instance((instance, node)),
                 Into::Element | Into::Step => {
-                    let others = &mut of_the_old;
-                    let other = others.find(|&(_, into)| into != Into::Operator);
-                    let (old, _) = other.expect("as many as there");
+                    let (old, _, _) = of_the_old.next().expect("as many as there");
                     match self.to.called_at((instance, node)) {
                         Some(new) if self.partners.get(&old) == Some(&new) => new,
                         None if into == Into::Element && !self.partners.contains_key(&old) => {
@@ -306,35 +309,53 @@ impl Swap<'_, '_> {
         Ok(instance)
     }
 
-    /// The instances of the old version on the way to this one and it itself, from outside in, each with what leads into
-    /// it.
-    fn way_from_outside(&mut self, mut instance: usize) -> Vec<(usize, Into)> {
+    /// Whether a sequence of the new version goes through this form and has something to go on with.
+    fn goes_through(&self, instance: usize, form: usize) -> bool {
+        let scoped = self.versions[NEW].side.scoped;
+        if scoped.sequences.is_computed(form) {
+            return false;
+        }
+        let mut sequence = form;
+        while !matches!(scoped.roles[sequence], Role::Sequence(_)) {
+            let around = self.versions[NEW].side.tree.parent(sequence);
+            sequence = around.expect("a sequence stands around");
+        }
+        let steps = (instance, sequence)..(instance, scoped.ends[sequence]);
+        let mut steps = self.to.steps.range(steps);
+        steps.any(|(_, of)| of.iter().any(|&standing| standing != Standing::Not))
+    }
+
+    /// The instances of the old version on the way to this one and it itself, from outside in, each with the node that
+    /// leads into it and what that is.
+    pub(super) fn way_from_outside(&mut self, mut instance: usize) -> Vec<(usize, usize, Into)> {
         let mut way = Vec::new();
         while instance != TOP {
             let (around, call) = self.way_to(instance);
-            way.push((instance, call));
+            way.push((instance, call, self.leads_into(call, around)));
             instance = around;
         }
+        way.reverse();
+        way
+    }
+
+    /// What this node leads into that is called in an instance of the old version.
+    pub(super) fn leads_into(&mut self, call: usize, instance: usize) -> Into {
         let scoped = self.versions[OLD].side.scoped;
-        let mut step = None;
-        let way = way.into_iter().rev().map(|(instance, call)| {
-            // A step can be a call or a `for-each` itself, which stands in it then.
-            let is_a_step = step != Some(call) && scoped.sequences.is_computed(call);
-            step = is_a_step.then_some(call);
-            let into = match scoped.roles[call] {
-                _ if is_a_step => Into::Step,
-                Role::ForEach { .. } => Into::Element,
-                _ => Into::Operator,
-            };
-            (instance, into)
-        });
-        way.collect()
+        // A step can be a call or a `for-each` itself, which stands in it then.
+        let is_a_step = scoped.sequences.is_computed(call);
+        if is_a_step && (instance == TOP || self.way_to(instance).1 != call) {
+            return Into::Step;
+        }
+        match scoped.roles[call] {
+            Role::ForEach { .. } => Into::Element,
+            _ => Into::Operator,
+        }
     }
 
     /// The instance around this one of the old version, and the call or the `for-each` there that leads to it.
     pub(super) fn way_to(&mut self, instance: usize) -> Key {
         if self.around.is_empty() {
-            self.around = self.from.around();
+            self.around = self.whole.around();
         }
         self.around[&instance]
     }

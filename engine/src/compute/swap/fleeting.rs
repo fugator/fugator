@@ -5,11 +5,13 @@
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
+use super::content::Into;
 use super::pools::{In, MOST_WAYS, NO_CALL, WAYS};
-use super::{Key, NEW, OLD, Pair, Swap, active, has_a_cell};
+use super::{Key, NEW, OF_A_SEQUENCE, OLD, Pair, Swap, active, has_a_cell};
 use crate::column::{Column, Data};
-use crate::compute::cells::{Cells, Fading, Standing};
+use crate::compute::cells::{Fading, Standing};
 use crate::compute::instances::TOP;
+use crate::compute::readback::Held;
 use crate::part::FAULT;
 use crate::scope::{Role, Target};
 use crate::stored::SHAPES;
@@ -184,6 +186,7 @@ impl<'v> Swap<'v, '_> {
             return Ok(true);
         }
         match side {
+            // To the model a cell whose type is a type variable is one of the logic (#848).
             Side::Open => Err(FAULT),
             _ => Ok(false),
         }
@@ -390,14 +393,14 @@ impl<'v> Swap<'v, '_> {
             return Ok(Firm::No);
         }
         let told = &version.side.checked.lies_there;
-        if told.loops.is_empty() && told.rasters.is_empty() && told.pools.is_empty() {
-            if told.open.is_empty() && !self.has_a_readback() {
-                return Ok(Firm::Yes);
-            }
+        let nodes = [&told.loops, &told.rasters, &told.pools, &told.open];
+        if nodes.iter().all(|of| of.is_empty()) && !self.has_a_readback() {
+            return Ok(Firm::Yes);
         }
         self.look_what_comes_back()?;
         let (firm, is_open) = self.firmest(form, form, false)?;
         match is_open {
+            // #848, as in [`Self::is_a_loss`].
             true if firm < Firm::Yes => Err(FAULT),
             _ => Ok(firm),
         }
@@ -613,56 +616,81 @@ impl<'v> Swap<'v, '_> {
             instance: callee,
             ..lying
         };
-        match side.scoped.roles[call] {
-            _ if side.scoped.sequences.what(call).is_some() => {}
-            Role::ForEach { .. } => {
+        match self.leads_into(call, lying.instance) {
+            Into::Step => {}
+            Into::Element => {
                 inside.there |= side.checked.lies_there.loops.contains(&call);
                 if self.from.are_elements(callee) {
                     self.loses_a_bit(inside, call, call)?;
                 }
             }
-            _ => inside.calls = self.ways[OLD].calls.within(lying.calls, call),
+            Into::Operator => inside.calls = self.ways[OLD].calls.within(lying.calls, call),
         }
         Ok(inside)
     }
 
-    /// Whether something on the GPU is no more in these cells that is in those of the old version.
-    pub(super) fn is_less_on_the_gpu(&mut self, left: &Cells) -> bool {
-        let cells = self.from;
-        let is_less = |before: &Column, now: Option<&Column>| {
-            let mut lanes = before.active.iter().enumerate();
-            lanes.any(|(lane, &on)| on && now.is_none_or(|now| !now.active[lane]))
-        };
-        let held = |cells: &Cells, key: &Key| cells.readbacks.get(key).map_or(0, |of| of.count());
-        if (cells.readbacks.keys()).any(|key| held(left, key) < held(cells, key)) {
-            return true;
-        }
-        for (&(instance, node), column) in &cells.values {
-            if !is_less(column, left.values.get(&(instance, node))) {
+    /// What a sequence held that begins anew, or that holds it no more, finds no place by itself (STEP-35, STEP-53):
+    /// what is in the whole of the old version and not in what is left of it.
+    pub(super) fn loses_what_sequences_held(&mut self) -> Result<(), &'static str> {
+        let (whole, left) = (self.whole, self.from);
+        let is_there =
+            |column: Option<&Column>, lane: usize| column.is_some_and(|of| of.active[lane]);
+        for (&(instance, node), column) in &whole.values {
+            let now = left.values.get(&(instance, node));
+            let lanes = active(column);
+            let stay = lanes.iter().filter(|&&lane| is_there(now, lane)).count();
+            if stay == lanes.len() {
                 continue;
             }
             let of = match self.named.get(&node) {
                 Some(&binding) => Of::Name(binding),
                 None => Of::Form(node),
             };
-            let there = self.is_an_element_there(instance);
-            if self.side_of(there, of, Some(column)) != Side::Here {
-                return true;
+            let lying = self.lying(instance);
+            let is_a_loss = self.is_a_loss(lying, of, Some(column))?;
+            match is_a_loss {
+                true => self.lost = true,
+                false if stay > 0 => return Err(OF_A_SEQUENCE),
+                false => self.left.push(Light { of, lying }),
             }
         }
-        false
+        for (&(instance, node), held) in &whole.readbacks {
+            let count = |of: Option<&Held>| of.map_or(0, Held::count);
+            let now = count(left.readbacks.get(&(instance, node)));
+            if now == held.count() {
+                continue;
+            }
+            let (of, lying) = (Of::Readback(node), self.lying(instance));
+            match self.is_a_loss(lying, of, None)? {
+                true => self.lost = true,
+                false if now > 0 => return Err(OF_A_SEQUENCE),
+                false => self.left.push(Light { of, lying }),
+            }
+        }
+        Ok(())
     }
 
-    /// Whether this instance of the old version lies in an element of a pool on the GPU.
-    fn is_an_element_there(&mut self, mut instance: usize) -> bool {
-        while instance != TOP {
-            let (around, call) = self.way_to(instance);
-            if (self.versions[OLD].side.checked.lies_there.loops).contains(&call) {
-                return true;
+    /// Where what this instance of the old version holds lies.
+    fn lying(&mut self, instance: usize) -> Lying {
+        let mut lying = Lying {
+            instance: TOP,
+            calls: NO_CALL,
+            there: false,
+        };
+        for (inner, call, into) in self.way_from_outside(instance) {
+            match into {
+                Into::Step => {}
+                Into::Element => {
+                    let loops = &self.versions[OLD].side.checked.lies_there.loops;
+                    lying.there |= loops.contains(&call);
+                }
+                Into::Operator => {
+                    lying.calls = self.ways[OLD].calls.within(lying.calls, call);
+                }
             }
-            instance = around;
+            lying.instance = inner;
         }
-        false
+        lying
     }
 
     /// Whether a cell of the old version goes on where the swap finds a place for it. One on the GPU begins anew where
@@ -699,6 +727,7 @@ impl<'v> Swap<'v, '_> {
                 return Err(SHAPES);
             }
             return match side {
+                // #848, as in [`Self::is_a_loss`].
                 Side::Open => Err(FAULT),
                 _ => Ok(false),
             };
