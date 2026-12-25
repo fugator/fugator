@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Name, Type, Types, UNIT};
+use super::types::{About, Name, Type, Types, UNIT};
 use crate::scope::Limited;
 
 /// A check that may have to wait for a type.
@@ -130,7 +130,7 @@ pub(super) enum Later<'a> {
     /// A key (EACH-22).
     Key {
         of: Type,
-        node: usize,
+        about: About,
     },
     /// A pool holds values of a fixed size (COLL-15).
     FixedSize {
@@ -645,7 +645,7 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 last,
             } => self.each(first, inner, element, out, node, last),
-            Later::Key { of, node } => self.key(of, node),
+            Later::Key { of, about } => self.key(of, about),
             Later::FixedSizeOfTheHeld { of } => self.fixed_size_of_the_held(of),
             Later::FixedSize {
                 of,

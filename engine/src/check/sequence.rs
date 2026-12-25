@@ -9,6 +9,7 @@ use std::collections::HashSet;
 use super::types::{ANY, BOOL, FLOAT, INT, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
+use crate::part::FAULT;
 use crate::scope::{Limited, Role, Waiting, What};
 
 /// What the waiting steps of a sequence, or of the parts of a `together`, give so far.
@@ -267,9 +268,15 @@ impl Checker<'_, '_> {
             return;
         }
         let is_unit = |node: usize| self.types.now(self.typ(node)) == UNIT;
-        let [never, maybe_never] =
-            [false, true].map(|hole| scoped.never_ending(tree, hole, is_unit));
+        let never_ending = |hole: &dyn Fn(usize) -> bool| scoped.never_ending(tree, hole, &is_unit);
+        let never = never_ending(&|_| false);
+        let maybe_never = never_ending(&|_| true);
+        // The model takes a `use` or a `module` in place of a step for one that ends, against FIND-12.
+        let has_one = (0..scoped.roles.len()).any(|node| scoped.is_a_nested_module(tree, node));
+        let to_the_model =
+            has_one.then(|| never_ending(&|node| scoped.is_unknown_by_a_hole(tree, node)));
         let (mut found, mut valued) = (Vec::new(), HashSet::new());
+        let mut is_misread = false;
         for sequence in &scoped.sequences.all {
             let Role::Sequence(items) = &scoped.roles[sequence.node] else {
                 unreachable!("a sequence")
@@ -278,8 +285,12 @@ impl Checker<'_, '_> {
                 let of = self.types.now(self.typ(node));
                 of != UNIT && !self.types.is_any(of)
             };
-            if gives_values(sequence.node) && !items.iter().any(|k| maybe_never[k]) {
-                found.push(("E-ABLAUF-03", sequence.node));
+            if gives_values(sequence.node) {
+                if !items.iter().any(|k| maybe_never[k]) {
+                    found.push(("E-ABLAUF-03", sequence.node));
+                } else if let Some(never) = &to_the_model {
+                    is_misread |= !items.iter().any(|k| never[k]);
+                }
             }
             if self.types.now(self.typ(sequence.node)) != UNIT {
                 valued.insert(sequence.node);
@@ -301,6 +312,9 @@ impl Checker<'_, '_> {
                     }
                 }
             }
+        }
+        if is_misread {
+            self.unstated.get_or_insert(FAULT);
         }
         for (code, node) in found {
             // A step that is a chain begins where that does.

@@ -235,10 +235,12 @@ fn has_a_cell(role: &Role) -> bool {
 
 /// Whether this form has state or an `(entered?)`, in itself or in an operator that it calls: only then is
 /// the bit of its branches or of its elements something to lose (SWAP-34). A `prev` on a name that is bound
-/// outside reads the cell there.
-fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
+/// outside reads the cell there. What stands at the node `without` does not count.
+fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize, without: Option<usize>) -> bool {
     let inside = form..scoped.ends[form];
-    scoped.roles[inside.clone()].iter().any(|role| match role {
+    let without = without.map_or(0..0, |node| node..scoped.ends[node]);
+    let mut nodes = inside.clone().filter(|node| !without.contains(node));
+    nodes.any(|node| match &scoped.roles[node] {
         Role::Call { defop, .. } | Role::Bare { defop, .. } => stateful[*defop],
         Role::Prev {
             target: Target::Name(used),
@@ -535,7 +537,7 @@ fn active(column: &Column) -> Vec<usize> {
 /// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34).
 pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
     let stateful = reaching(side.scoped, has_a_cell);
-    let holds = |form: usize| holds_state(side.scoped, &stateful, form);
+    let holds = |form: usize| holds_state(side.scoped, &stateful, form, None);
     // The bit of its top level is there once it has computed a tick.
     cells.ran && holds(island) || cells.has(side, TOP, &holds)
 }
@@ -1049,8 +1051,10 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.doubtful |= loses;
                 continue;
             }
+            let is_seen = holds(&|form| self.holds_state_in_the_text(form));
             let Some(other) = found.call(call)? else {
-                self.lost |= loses;
+                self.lost |= is_seen;
+                self.doubtful |= loses && !is_seen;
                 continue;
             };
             let codes = match (&here.roles[call], &there.roles[other]) {
@@ -1060,7 +1064,8 @@ impl<'v, 'c> Swap<'v, 'c> {
                 }
                 // An element finds no body of an operator, nor the reverse.
                 _ => {
-                    self.lost |= loses;
+                    self.lost |= is_seen;
+                    self.doubtful |= loses && !is_seen;
                     continue;
                 }
             };
@@ -1259,7 +1264,18 @@ impl<'v, 'c> Swap<'v, 'c> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        holds_state(old.side.scoped, &old.stateful, form)
+        holds_state(old.side.scoped, &old.stateful, form, None)
+    }
+
+    /// The same without what a chain hands to the form, which stands before it in the text: the model does not see
+    /// that there, against DEFOP-31.
+    fn holds_state_in_the_text(&self, form: usize) -> bool {
+        let old = &self.versions[OLD];
+        let handed = old.side.tree.value_of_a_stage(form);
+        match handed {
+            None => self.holds_state(form),
+            handed => holds_state(old.side.scoped, &old.stateful, form, handed),
+        }
     }
 
     fn is_of_a_method(&self, call: usize) -> bool {

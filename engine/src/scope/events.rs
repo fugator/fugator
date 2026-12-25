@@ -152,7 +152,7 @@ impl Walk<'_, '_> {
     pub(super) fn events_elsewhere(
         &self,
         paths: &mut Paths<'_>,
-        found: &mut Vec<(&'static str, usize)>,
+        found: &mut Vec<(&'static str, u32)>,
     ) -> Option<usize> {
         let (tree, scoped) = (self.tree, &self.out);
         let roles = || scoped.roles.iter().enumerate();
@@ -172,7 +172,7 @@ impl Walk<'_, '_> {
                     Target::Expression(of) | Target::Unsaid(of) => of,
                 };
                 if shown[of] == Shown::Events {
-                    found.push(("E-ZUSTAND-01", node));
+                    found.push(("E-ZUSTAND-01", self.line(node)));
                 }
             }
         }
@@ -188,7 +188,7 @@ impl Walk<'_, '_> {
                         && !matches!(scoped.roles[expression], Role::Waits(_))
                         && scoped.bindings.iter().any(|of| of.expression == expression)
                 });
-                found.extend(held.map(|expression| ("E-ZUSTAND-01", expression)));
+                found.extend(held.map(|of| ("E-ZUSTAND-01", self.first_line(of))));
             }
         }
         // STATE-29: these keep a value like a `prev`.
@@ -196,7 +196,7 @@ impl Walk<'_, '_> {
             let keeps = role.stateful().is_some_and(Stateful::keeps_any_value);
             let over = tree.children(node).get(1).filter(|_| keeps);
             if over.is_some_and(|&of| shown[of] == Shown::Events) {
-                found.push(("E-ZUSTAND-01", node));
+                found.push(("E-ZUSTAND-01", self.line(node)));
             }
         }
         // Each `port` and each name, also at the head of a call.
@@ -232,7 +232,7 @@ impl Walk<'_, '_> {
             let inside = paths.reached(body);
             let there = read.iter().filter(|(node, _)| inside[*node]);
             match there.map(|&(_, shown)| shown).max() {
-                Some(Shown::Events) => found.push(("E-TAKT-01", node)),
+                Some(Shown::Events) => found.push(("E-TAKT-01", self.line(node))),
                 Some(Shown::Unsaid) => _ = unclear.get_or_insert(node),
                 _ => {}
             }

@@ -168,12 +168,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.found_in_inits(&mut found);
         self.found_in_defops(&mut found);
-        self.found_in_defaults(&mut found);
-        if found.len() > MOST_FINDINGS {
+        let defaults = self.bound_defaults();
+        if found.len() + defaults.len() > MOST_FINDINGS {
             return self.unstated(MANY_FINDINGS);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
+        }
+        for default in defaults {
+            self.found("E-FREI-01", self.first_line(default));
         }
     }
 
@@ -459,7 +462,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         reads.count()
     }
 
-    /// Whether the checker reads a node as a form with one of these heads, however it is written.
+    /// Whether the checker reads a node as a form with one of these heads, however it is written. What the program
+    /// defines can have such a name, too: a method of an interface, or a `defop` that is like a hole.
     pub(super) fn is_a_form_of(&self, node: usize, heads: &[&str]) -> bool {
         let is_met = !matches!(
             self.out.roles[node],
@@ -468,15 +472,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 | Role::Call { .. }
                 | Role::Record { .. }
                 | Role::Case { .. }
+                | Role::Definition
                 | Role::Defop(_)
                 | Role::Branch { .. }
                 | Role::Pattern { .. }
         );
-        is_met
-            && self
-                .tree
-                .head(node)
-                .is_some_and(|head| heads.contains(&head))
+        let is_one =
+            |head: &str| heads.contains(&head) && !self.definitions.meanings.contains_key(head);
+        is_met && self.tree.head(node).is_some_and(is_one)
     }
 
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such
@@ -547,15 +550,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// DEFOP-38: a default is free of its surroundings.
-    fn found_in_defaults(&self, found: &mut Vec<(&'static str, usize)>) {
+    /// The defaults that are not free of their surroundings (DEFOP-38).
+    fn bound_defaults(&self) -> Vec<usize> {
         if self.out.defaults.is_empty() {
-            return;
+            return Vec::new();
         }
         let needing = self.needing_their_place();
         let defaults = self.out.defaults.iter().copied();
         let bound = defaults.filter(|&default| self.is_bound_to_its_place(default, &needing));
-        found.extend(bound.map(|default| ("E-FREI-01", default)));
+        bound.collect()
     }
 }
 

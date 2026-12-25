@@ -109,8 +109,8 @@ pub(crate) struct Meanings<'t, 'a> {
     /// Every name that something but a `defop` binds: a head that is none of them need not be looked
     /// for.
     bound: HashSet<&'a str>,
-    /// The types of the program and the cases of its enums.
-    types: HashSet<&'a str>,
+    /// The types of the program, the cases of its enums and the methods of its interfaces.
+    given: HashSet<&'a str>,
 }
 
 /// The part of a name before its first point: a field path refers to it (LET-07).
@@ -128,7 +128,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
             binders: HashMap::new(),
             definitions: HashMap::new(),
             bound: HashSet::new(),
-            types: HashSet::new(),
+            given: HashSet::new(),
         };
         for &top in tree.tops() {
             let head = tree.head(top);
@@ -142,9 +142,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
             if let Some("defrecord" | "defenum" | "definterface") = head {
                 let children = tree.children(top);
                 let name = children.get(1).and_then(|&name| tree.name(name));
-                let cases = children.iter().skip(2).filter_map(|&case| tree.head(case));
-                out.types.extend(name);
-                out.types.extend(cases.filter(|_| head == Some("defenum")));
+                let parts = children.iter().skip(2).filter_map(|&part| tree.head(part));
+                out.given.extend(name);
+                out.given
+                    .extend(parts.filter(|_| head != Some("defrecord")));
             }
             let declares = |head: &str| {
                 TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
@@ -180,9 +181,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
     }
 
     /// The head of a call or a form, if the text means the form by it: a binding or a `defop` hides
-    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type or a case of
-    /// the program hides a name of the library (MOD-30), but not at the head of a declaration
-    /// (TICK-05).
+    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type, a case or a
+    /// method of the program hides it and a name of the library (MOD-30), but not at the head of a
+    /// declaration (TICK-05).
     pub(crate) fn form(&self, node: usize) -> Option<&'a str> {
         let head = self.tree.head(node)?;
         let is_bound = || {
@@ -190,7 +191,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
             let any = self.bound.contains(head) || self.definitions.contains_key(head);
             any && self.means(head_node) != Meaning::Free
         };
-        let is_hidden = || self.types.contains(head) || is_bound();
+        let is_hidden = || self.given.contains(head) || is_bound();
         let stays = self.slots[node] == Slot::Form || CORE_FORMS.contains(&head);
         (stays || !is_hidden()).then_some(head)
     }
@@ -465,9 +466,10 @@ impl<'t, 'a> Meanings<'t, 'a> {
         if let Some(&vector) = children.get(at)
             && let Some(items) = self.tree.square(vector)
         {
-            // A method of an instance may name the types of its parameters, too.
+            // A parameter with its type is none of a method of an instance (IFACE-09), whose body is read all the
+            // same. In a `fn` with one nothing else is read, so its body may know the name.
             let names = items.iter().map(|&item| match self.tree.call_of(item) {
-                Some(&[name, ..]) => name,
+                Some(&[name, ..]) if is_a_fn => name,
                 _ => item,
             });
             let mut names: Vec<usize> = names.collect();
@@ -613,6 +615,15 @@ impl<'t, 'a> Meanings<'t, 'a> {
             Slot::Word | Slot::Part | Slot::Pattern | Slot::Form => Meaning::Free,
             slot => self.seen_from(node, before_the_point(text), slot == Slot::Back),
         }
+    }
+
+    /// Whether something around a name binds it: a `let`, a parameter, a pattern or an element.
+    pub(crate) fn is_bound(&self, node: usize) -> bool {
+        let any = self
+            .tree
+            .name(node)
+            .is_some_and(|name| self.bound.contains(name));
+        any && self.means(node) != Meaning::Free
     }
 
     /// The names that this binder gives: itself, or those of the pair that it takes apart.

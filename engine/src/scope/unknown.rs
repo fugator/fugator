@@ -13,7 +13,7 @@ use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::effect::SIGNATURES;
 use crate::library::{Generic, Head};
-use crate::module;
+use crate::module::{self, Why};
 use crate::part;
 use crate::read::Tree;
 use crate::stateful::Stateful;
@@ -103,6 +103,11 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
+        let word = self.tree.call_of(node).map_or(node, |call| call[0]);
+        let unseen = self.tree.nodes()[word].unseen();
+        if unseen.is_some_and(|unseen| unseen.why == Why::Head) {
+            self.unstated_at(node, part::FAULT);
+        }
         // What a function that the engine calls is as a value, no rule says, as of one it does not know.
         let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
         if part != part::UNKNOWN && !is_called {
