@@ -301,14 +301,18 @@ def kept(node, taken):
     return unique_refs(node, taken) | targets(node) | ({(2,)} if head == 'port' else set())
 
 
+OWN_WORDS = {}            # head of a declaration -> function(tree): the places in it of words of its own, and of those that name an island or a declaration (99-cues)
+
+
 def names_itself(tree):
     """The places on the top level where a declaration names itself, its entries, and a Venue or a Timeline what stands in
     it; the words there, such as Output and Key, are its own, whatever the module calls so."""
     if not is_declaration(tree):
         return set()
     parts = [(i, x) for i, x in enumerate(tree.items) if tree.items[0].text in ('Venue', 'Timeline') and is_declaration(x)]
+    own, named = OWN_WORDS.get(tree.items[0].text, lambda tree: (set(), set()))(tree)
     return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, k) for i, x in parts for k in (0, 1)} \
-        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)}
+        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)} | own | named
 
 
 def island_entries(node):
@@ -335,6 +339,8 @@ def unique_refs(node, taken=()):
     taken: the names of definitions the module sees; one of them is no form (DEFOP-08)."""
     if is_call(node) and node.items[0].text.rpartition('/')[2] in ASKS and node.items[0].text not in taken:
         return {(2,) if is_form(node, 'port') and [text_of(x) for x in node.items[1:2]] == ['show'] else (1,)}
+    if is_call(node) and node.items[0].text in OWN_WORDS:
+        return OWN_WORDS[node.items[0].text](node)[1]
     return named_after(node, ':from', ':to') if is_form(node, 'defisland') else set()
 
 

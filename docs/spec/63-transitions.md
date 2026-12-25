@@ -159,11 +159,14 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
+WEIGHED = [lambda node, value, run: ((value, 1.0),)]    # the first argument, its value -> (value, weight) for each case it gives (99-cues)
+
+
 @form('xfade')
 def eval_xfade(node, env, run):
     weights, options, branches = xfade_parts(node)
     value, *t = all_of([tried(evaluate, e, env, run) for e in [weights] + ([options[TIME]] if TIME in options else [])])
-    entries = timed(node, value, *t, run) if t else ((value, 1.0),)
+    entries = timed(node, value, *t, run) if t else WEIGHED[0](weights, value, run)
     shares, lost = [[] for _ in branches], []
     for v, w in entries:                                 # one without a branch meets a hole (FADE-12)
         k = next((k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None), None)
@@ -852,6 +855,6 @@ Das Modell hält auch an, wo kein Hinweis an der Funktion hängt; hier stehen ei
 ```
 
 > [!missing] show-engine
-> Was W9 an NK gibt: Gewichte, die ein Enum-Control im Übergang liefert, die Schreibweise der Lesart als einfacher Wert, Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-07]], [[FADE-39]]). Dazu, was die Show mit `Send` an einen Eingang mit `:from` schickt ([[72-sources]]). Dort hält das Modell an.
+> Was W9 an NK gibt und [[ADR-0170]] nicht beantwortet: Wirkungen in zwei Zweigen, die zugleich laufen, das Gewicht im Zweig lesbar, die Schwelle für kleine Gewichte und die Spur einer Timeline auf Gewichten ([[FADE-39]]). Dazu eine Zeile des Drehbuchs für einen Eingang mit `:from` ([[72-sources]]). Dort hält das Modell an. Welche Gewichte ein Enum-Control im Übergang gibt und wo sein einfacher Wert gilt, sagt [[99-cues]] ([[CUE-27]], [[CUE-30]]).
 
 Was nach [[ADR-0070]] nicht in dieses Paket gehört, hält wie vorher an seinem Kasten: der Verlauf des Gewichts und `:phase` an der Bibliothek (Kasten `library` in [[20-expressions]]), derselbe Operator mit Zustand in zwei Zweigen an `instances` ([[DEFOP-04]]) und ein `prev` über `tick-dt` an `time-values` ([[60-islands]]). Ein Fall ohne Zweig hat seit [[ADR-0125]] keinen Wert und steht in der Liste der unfertigen Stellen ([[HOLE-02]]); `Lerp` rechnet für Vektoren und `Color` seit [[ADR-0088]] ([[LIB-40]]) und für Records seit [[ADR-0112]] ([[IFACE-28]]); `tick-dt` selbst ist seit [[ADR-0088]] eine `Duration` ([[TIME-04]]). Das Modell rechnet außerdem jede Bindung eines `let`, auch was vor einem `xfade` steht und nur ein Zweig liest, der nicht läuft; kern 7 Nr. 13 sagt dagegen: „Gerechnet wird nur, was in diesem Tick gebraucht wird“. Diese Lücke hat das Modell schon vor diesem Kapitel.

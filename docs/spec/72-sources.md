@@ -15,7 +15,7 @@ needs:
 
 Was ein Programm von außen liest: die Ausgänge eines Geräts, die Controls und Trigger der Island `show` und was die Show mit `Send` an einen Eingang ohne `:from` schickt. Die Sätze stehen in [[ADR-0090]]; wie ein Beispiel die Außenwelt schreibt, sagt [[ADR-0091]].
 
-Im Modell geschieht außerhalb der Islands nur, was das Drehbuch eines Beispiels schreibt: was ein Gerät liefert, wohin ein Fader geht, was `show` an einen Eingang schickt und wann ein Trigger auslöst. Was es nicht schreibt, geschieht nicht ([[ADR-0090]], F5). Cues, Presets und Bindings rechnet das Modell nicht; ein Drehbuch schreibt, was ein Cue tut, als Zeile für einen Fader oder einen Eingang.
+Im Modell geschieht außerhalb der Islands nur, was das Drehbuch eines Beispiels schreibt: was ein Gerät liefert, wohin ein Fader geht, was `show` an einen Eingang schickt und wann ein Trigger auslöst. Was es nicht schreibt, geschieht nicht ([[ADR-0090]], F5). Was Presets, Cue-Listen und die Belegung des Pults daraus machen, rechnet [[99-cues]]; das Drehbuch schreibt dann nur noch, wann jemand drückt oder dreht.
 
 ## Geräte
 
@@ -451,11 +451,24 @@ def control_value(islands, declared, k):
     return slewed(slew_from(islands, name, start), f, step_of(lo, hi, once(islands, slew, turn)))
 
 
+def lines_sent(islands, k):
+    """What the lines of the script for tick k let show send, in their order (SRC-08, SRC-19)."""
+    return [sent for line in islands.script if line.k == k for sent in line_sent(line)]
+
+
+def line_sent(line):
+    """(port, value) for a line that sends an event of a trigger or a value for an input without :from."""
+    return [(line.port, UNIT if line.kind == 'trigger' else line.value)] if line.kind in ('trigger', 'island') else []
+
+
+LINES_SENT = [lines_sent]  # the function(islands, k) that gives what show sends in tick k beside its controls, asked first (99-cues)
+
+
 def show_sends(islands, k):
     """What show sends in tick k (PORT-24): each control whose value changes, in the order of the declarations; then
     what the script lets it send in this tick, in the order of its lines: an event of a trigger (SRC-19), a value for
     an input without :from (SRC-08)."""
-    sent = []
+    more, sent = LINES_SENT[0](islands, k), []
     for declared in islands.controls:
         name = declared.items[1].text
         value = tried(control_value, islands, declared, k)
@@ -464,10 +477,7 @@ def show_sends(islands, k):
         if not same_value(islands.shown.get(name), value):
             sent.append((name, value))
         islands.shown[name] = value
-    for line in islands.script:
-        if line.k == k and line.kind in ('trigger', 'island'):
-            sent.append((line.port, UNIT if line.kind == 'trigger' else line.value))
-    return sent
+    return sent + more
 
 
 def same_value(before, value):
@@ -557,9 +567,11 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
+| `;; @ k (Go l)`, `;; @ k (Go l :cue c)`, `;; @ k (Panic)` | jemand löst in Tick `k` diese Aktion aus ([[99-cues]]) |
+| `;; @ k b (key :space)`, `;; @ k b (midi-cc 1) v` | an der Belegung `b` drückt jemand diese Taste, oder dieser Regler geht auf `v` zwischen 0 und 1 ([[99-cues]]) |
 | `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z` ([[74-time]]) |
 
-`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control und kein Trigger des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. Was die Show mit `Send` an einen Eingang mit `:from` schickt, prüft das Paket der Show-Engine (P2 in [[ADR-0090]]); dort hält der Lauf am Kasten `show-engine` in [[63-transitions]] an.
+`v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control, kein Trigger und keine Belegung des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. An einem Eingang mit `:from` ist `Send` ein Fehler ([[CUE-38]]); eine Zeile für ihn hält den Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
 ```python
 SCRIPT = ';; @'
@@ -576,12 +588,16 @@ class ScriptLine:
     value: object = None  # what the run computed of it
 
 
+SCRIPT_KINDS = {}         # head of a declaration -> function(its tree, the rest of a line that names it) -> the value of the line; ValueError where it is not written so (99-cues)
+
+
 def script_words(trees):
     """What a word of a line names: each device, island, control and trigger of the program by its name."""
     words = {}
     for t in trees:
         if is_call(t) and len(t.items) > 1 and is_name(t.items[1]):
-            kind = 'device' if t.items[0].text in DEVICES else {'defisland': 'island', 'Control': 'control', 'Trigger': 'trigger'}.get(t.items[0].text)
+            head = t.items[0].text
+            kind = 'device' if head in DEVICES else head if head in SCRIPT_KINDS else {'defisland': 'island', 'Control': 'control', 'Trigger': 'trigger'}.get(head)
             if kind is not None:
                 words.setdefault(t.items[1].text, (kind, t))
     return words
@@ -616,6 +632,11 @@ def script_line(n, line, words, before):
         if rest.strip():
             raise wrong
         return ScriptLine(k, n, kind, word, word, None)
+    if kind in SCRIPT_KINDS:
+        try:
+            return ScriptLine(k, n, kind, word, word, None, SCRIPT_KINDS[kind](tree, rest.strip()))
+        except ValueError as why:
+            raise ValueError(f'Zeile {n}: {why}') from None
     port = None
     if kind in ('device', 'island'):
         port, _, rest = rest.strip().partition(' ')
@@ -1082,7 +1103,7 @@ Wo das Modell die Werte eines Typs nicht kennt ([[PORT-17]]), hier `Keyword`, z�
 ;; @ 2 c :blau
 ```
 
-Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch:
+Ein Eingang mit `:from` bekommt nichts aus dem Drehbuch; was dort eine Zeile hieße, sagt kein Satz:
 
 ```fuga open=show-engine
 (defisland a :tick 60 :out [(x Int :init 0)] (send 1 -> x))

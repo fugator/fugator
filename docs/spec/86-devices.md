@@ -597,11 +597,11 @@ def gave(islands, name, k, effects):
 TOLD.append(gave)
 
 
-def run_until(text, ticks):
+def run_until(text, ticks, size=None):
     """The islands of a program after the first ticks of main: what they gave stands there."""
     s = begin(read(text), {}, text=text)
     while s.done['main'] < ticks:
-        next_instant(s.islands, s.cells, s.done)
+        next_instant(s.islands, s.cells, s.done, size)
     return s.islands
 
 

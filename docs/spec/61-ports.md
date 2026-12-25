@@ -1252,6 +1252,7 @@ class Islands:
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
     late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
+    desk: object = None                             # what show holds of the cue lists (99-cues)
 
     def clock(self, name):
         return DISPLAY if name == 'main' else SHOW if name == 'show' else clock_of(self.heads[name])
@@ -1342,8 +1343,8 @@ def islands_of(trees, faders=None, text=None, **more):
 
 
 def names_of(islands):
-    """The islands that run: main, those the program writes, and show where it has controls or a script."""
-    return ['main'] + list(islands.heads) + (['show'] if islands.controls or islands.script else [])
+    """The islands that run: main, those the program writes, and show where it has controls, a script or cue lists."""
+    return ['main'] + list(islands.heads) + (['show'] if islands.controls or islands.script or islands.desk else [])
 
 
 def run_islands(trees, name, ticks, faders=None, size=None, text=None):
