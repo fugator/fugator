@@ -47,7 +47,7 @@ pub(crate) fn is_asking(head: &str) -> bool {
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
 
 /// The heads of rewrites that the model knows nothing of (kern 1.2).
-const NOT_KNOWN: [&str; 2] = ["frame", "try"];
+pub(crate) const NOT_KNOWN: [&str; 2] = ["frame", "try"];
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -223,6 +223,9 @@ pub(crate) enum Why {
     Twice,
     /// It is another module's (MOD-13, MOD-23).
     Hidden,
+    /// It is the head of a rewrite, which every module sees (MOD-05). The model does not know this one and takes it for
+    /// what another module defines.
+    Head,
     /// It is the name of an island or of a declaration behind a prefix, which is no value (MOD-23). The word
     /// stays as it is.
     Declared,
@@ -1193,8 +1196,7 @@ impl<'t, 'a> View<'t, 'a> {
         named.chain(entries).collect()
     }
 
-    /// The names of forms with such places, and of the rewrites that the model does not know, that a `let`, a `fn` or a
-    /// `defop` binds in its vector.
+    /// The names of forms with such places that a `let`, a `fn` or a `defop` binds in its vector.
     fn hiding(&self, head: &str, children: &[usize]) -> Vec<&'a str> {
         let step = match head {
             "let" => 2,
@@ -1205,9 +1207,7 @@ impl<'t, 'a> View<'t, 'a> {
         let bound = vectors.next().unwrap_or(&[]).iter().step_by(step);
         let names = bound.map(|&of| self.tree.head(of).unwrap_or_else(|| self.text(of)));
         names
-            .filter(|name| {
-                ASKING.contains(name) || KEEPING.contains(name) || NOT_KNOWN.contains(name)
-            })
+            .filter(|name| ASKING.contains(name) || KEEPING.contains(name))
             .collect()
     }
 
@@ -1530,7 +1530,6 @@ impl<'a> Within<'_, '_, 'a> {
                 Item::Leaf(text) => {
                     if !stays {
                         self.word(node, text, out);
-                        out.has_a_fault |= self.is_a_head_of_another(node, place.bound.as_deref());
                     }
                     continue;
                 }
@@ -1696,18 +1695,6 @@ impl<'a> Within<'_, '_, 'a> {
         })
     }
 
-    /// Whether the word is the head of a rewrite, which every module sees (MOD-05), and the model, which does not know
-    /// this one, takes it for what another module defines (MOD-13).
-    fn is_a_head_of_another(&self, node: usize, bound: Option<&Bound<'_>>) -> bool {
-        let word = self.view.path(node).filter(|word| NOT_KNOWN.contains(word));
-        word.is_some_and(|word| {
-            let mut others = self.program.iter().filter(|u| u.index != self.module.index);
-            !self.is_taken(word, bound)
-                && !self.sight.unsure
-                && others.any(|u| u.carried.iter().any(|of| of.name == word))
-        })
-    }
-
     /// The word in the program, and why the module does not see what it means.
     fn meaning(&self, word: &'a str) -> (Cow<'a, str>, Option<Why>) {
         let sight = self.sight;
@@ -1753,11 +1740,13 @@ impl<'a> Within<'_, '_, 'a> {
             let why = (brought.len() > 1).then_some(Why::Twice);
             return (brought[0].clone().into(), why);
         }
-        if is_given(word) {
+        let is_a_head = NOT_KNOWN.contains(&word);
+        if is_given(word) && !is_a_head {
             return (word.into(), None);
         }
         let others = self.program.iter().filter(|u| u.index != self.module.index);
         match self.elsewhere(word, others, &sight.unique) {
+            Some(_) if is_a_head => (word.into(), hidden.map(|_| Why::Head)),
             Some((name, _)) => (name.into(), hidden),
             None => (word.into(), None),
         }

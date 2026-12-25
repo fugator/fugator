@@ -5,8 +5,8 @@ use std::collections::{HashMap, HashSet};
 
 use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
+use crate::{module, part};
 
 /// The pairs of name and expression of a `let`, and its body.
 struct Parts {
@@ -90,6 +90,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if self.definitions.holes.contains(name) {
             self.out.holes.insert(node);
         }
+        if self.is_taken_for_a_local_name(node, name, in_prev) {
+            self.unstated(part::FAULT);
+        }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
             if self.is_of_the_unmet(name) {
@@ -123,6 +126,19 @@ impl<'t, 'a> Walk<'t, 'a> {
             owner: context.owner,
         });
         Some(self.out.uses.len() - 1)
+    }
+
+    /// Whether the word has a prefix and the model takes it for what a `let`, a parameter or a pattern binds under the
+    /// same name without one: by MOD-21 it means the definition of the module, which no local name hides.
+    fn is_taken_for_a_local_name(&self, node: usize, name: &str, in_prev: bool) -> bool {
+        let written = self.tree.nodes()[node].written();
+        if !module::is_prefixed(written) || module::is_prefixed(name) {
+            return false;
+        }
+        let path = written.rsplit_once('/').map_or(written, |(_, path)| path);
+        let own = path.split('.').next().unwrap_or(path);
+        self.binding_of(name, in_prev).is_some()
+            || module::NOT_KNOWN.contains(&own) && self.binding_of(own, in_prev).is_some()
     }
 
     /// Whether this is a method that is called `defenum` or `defrecord`, in an instance of an interface that has it or

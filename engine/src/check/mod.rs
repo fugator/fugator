@@ -356,6 +356,9 @@ struct Checker<'t, 'a> {
     /// Whether a chain hands a name to a form that nobody knows, and nothing fixes the type of that name. The model
     /// takes one for it all the same, and beside another error it finds something else at the other uses ([`FAULT`]).
     hands_on_open: bool,
+    /// Whether a pool may lie on the CPU or on the GPU (box `pool-domains`). Beside an error the model takes one of
+    /// the two all the same, and what it finds then hangs on the order in which it met them ([`FAULT`]).
+    is_side_open: bool,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -447,6 +450,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             zone_reads: ZoneReads::new(),
             left_open: BTreeSet::new(),
             hands_on_open: false,
+            is_side_open: false,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,

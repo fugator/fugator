@@ -606,15 +606,9 @@ pub(crate) struct EveryTick {
 pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let mut found = every_tick_beside(small, &[], Chains::default());
     let (tree, out) = (small.tree, small.out);
-    let is_a_module = |&node: &usize| out.is_a_nested_module(tree, node);
-    let modules: Vec<usize> = (0..out.roles.len()).filter(is_a_module).collect();
     // The model looks, too, where a chain hands something to a form that the checker does not read (DEFOP-31).
     let is_looked_at = |&node: &usize| {
-        let mut around = modules
-            .iter()
-            .filter(|&&of| of < node && node < out.ends[of]);
-        is_looked_at(tree, out, *around.next().unwrap_or(&node))
-            || out.handed_on.binary_search(&node).is_ok()
+        is_looked_at_by_the_model(tree, out, node) || out.handed_on.binary_search(&node).is_ok()
     };
     let mut draws = misread(tree, out, is_a_drawing);
     draws.retain(is_looked_at);
@@ -693,6 +687,14 @@ pub(super) fn is_looked_at(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
     !matches!(out.roles[top], Role::Other)
 }
 
+/// Whether the model looks at the place where this bracket stands: also into a `use` or a `module` below the top level,
+/// though that is like a hole (FIND-12).
+pub(super) fn is_looked_at_by_the_model(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
+    let around = std::iter::successors(tree.parent(node), |&node| tree.parent(node));
+    let outermost = around.filter(|&of| out.is_a_nested_module(tree, of)).last();
+    is_looked_at(tree, out, outermost.unwrap_or(node))
+}
+
 /// Whether this is a call that reads a port or a `Stored` or saves in one, whose name a chain hands to it.
 fn is_handed_its_name(tree: &Tree<'_>, out: &Scoped, node: usize) -> bool {
     matches!(
@@ -718,10 +720,18 @@ fn every_tick_beside(small: &Small<'_, '_>, misread: &[usize], chains: Chains) -
     }
     let (joined, alone) = (program.rates(true), program.rates(false));
     let runs = program.runs();
+    // Where nobody reads the `let` around it, no name stands for the function, so nothing calls it.
+    let is_bound = |function: usize| {
+        let around = tree.parent(function).and_then(|names| {
+            let form = tree.parent(names)?;
+            (tree.children(form).get(1) == Some(&names)).then_some(form)
+        });
+        around.is_some_and(|form| tree.head(form) == Some("let"))
+    };
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
         Around::Function(of) => match runs.get(&of) {
-            None if misread.binary_search(&of).is_ok() => VALUE,
+            None if misread.binary_search(&of).is_ok() && !is_bound(of) => VALUE,
             // One that only calls itself.
             None | Some(0) => OUT,
             Some(&runs) => runs,

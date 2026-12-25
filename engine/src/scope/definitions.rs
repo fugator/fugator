@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::effect::top_of;
 use super::record::Builder;
 use super::{CORE_FORMS, LETTERS, Role, Walk};
 use crate::leaf::{self, Initial};
@@ -115,10 +116,17 @@ pub(super) struct Definitions<'a> {
 }
 
 impl<'a> Tree<'a> {
-    /// The names of the cases of an enum or of the methods of an interface; none where it is not written as one.
-    fn names_in(&self, node: usize, sort: Sort) -> Option<Vec<&'a str>> {
+    /// Whether the node stands in the definition of a type or an interface.
+    pub(crate) fn is_in_a_type(&self, node: usize) -> bool {
+        let top = self.head(top_of(self, node));
+        matches!(top, Some("defrecord" | "defenum" | "definterface"))
+    }
+
+    /// The leaves with the names of the cases of an enum or of the methods of an interface; none where it is not
+    /// written as one.
+    fn leaves_in(&self, node: usize, sort: Sort) -> Option<Vec<usize>> {
         let children = self.children(node);
-        let leaves: Vec<usize> = match sort {
+        Some(match sort {
             Sort::Operator | Sort::Record => return None,
             Sort::Enum => {
                 let parts = self.enum_parts(children)?.parts;
@@ -129,12 +137,12 @@ impl<'a> Tree<'a> {
                 parts.parameter?;
                 parts.methods.iter().map(|method| method.name).collect()
             }
-        };
-        Some(leaves.into_iter().filter_map(|k| self.leaf(k)).collect())
+        })
     }
 
     /// The names that the definitions of a program give to a value or a call: that of every operator and record,
-    /// wherever and however it is written, and those of the cases and the methods on the top level.
+    /// wherever and however it is written, and those of the cases and the methods on the top level, but none of what
+    /// is written like a rewrite, which stands for something else (REWRITE-03).
     pub(crate) fn names_given_to_calls(&self) -> HashSet<&'a str> {
         let mut names = HashSet::new();
         for node in 0..self.size() {
@@ -148,7 +156,10 @@ impl<'a> Tree<'a> {
             match sort {
                 Sort::Operator | Sort::Record => _ = names.insert(name),
                 Sort::Enum | Sort::Interface if self.parent(node).is_none() => {
-                    names.extend(self.names_in(node, sort).unwrap_or_default());
+                    let leaves = self.leaves_in(node, sort).unwrap_or_default().into_iter();
+                    let leaves = leaves
+                        .filter(|&leaf| !self.parent(leaf).is_some_and(|of| self.is_a_rewrite(of)));
+                    names.extend(leaves.filter_map(|leaf| self.leaf(leaf)));
                 }
                 Sort::Enum | Sort::Interface => {}
             }
@@ -218,7 +229,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the model takes this branch, whose pattern is one of these words, for the definition of the name behind
     /// it, against MATCH-02. At a `defop` it breaks off; at a `defrecord` it says something else only where the name
-    /// has a prefix, is that of a core form, or can be that of another record or a case. The name of the pattern then
+    /// has a prefix, is a word of the language, or can be that of another record or a case. The name of the pattern then
     /// is a record or a case without brackets wherever the branch uses it.
     fn is_a_branch_like_a_definition(&self, node: usize) -> bool {
         let tree = self.tree;
@@ -239,7 +250,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let is_of_another = || {
             let mut leaves = (0..tree.size()).filter(|&other| other != leaf);
-            module::is_built_in(name)
+            module::is_given(name)
                 || name.starts_with(char::is_uppercase)
                     && leaves.any(|other| tree.name(other) == Some(name))
         };
@@ -326,7 +337,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match of.sort {
             Sort::Operator => self.wrong_lines(of.node, children).is_empty(),
             Sort::Record => self.tree.record_parts(children).is_some(),
-            Sort::Enum | Sort::Interface => self.tree.names_in(of.node, of.sort).is_some(),
+            Sort::Enum | Sort::Interface => self.tree.leaves_in(of.node, of.sort).is_some(),
         }
     }
 
@@ -341,7 +352,8 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The names that a definition brings beside its own: of the cases or of the methods.
     fn names_in(&self, of: &Definition) -> Vec<&'a str> {
-        self.tree.names_in(of.node, of.sort).unwrap_or_default()
+        let leaves = self.tree.leaves_in(of.node, of.sort).unwrap_or_default();
+        leaves.into_iter().filter_map(|k| self.leaf(k)).collect()
     }
 
     /// What each name means, once every definition is read: a `defop` comes before a record, a record
@@ -358,6 +370,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
                 // With `:gpu` it is like one that is not written as it must be (box `options`).
                 Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
+                // Where no expression stands the checker does not look at it.
+                _ if self.tree.is_in_a_type(of.node) && !self.tree.has_faults() => {
+                    Meaning::Hole(None)
+                }
                 _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);
