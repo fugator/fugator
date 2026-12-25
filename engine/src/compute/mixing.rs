@@ -599,7 +599,7 @@ impl Walk<'_, '_, '_> {
         let on_the_gpu = self.typed.gpu_values.get(&id);
         let on_the_gpu = on_the_gpu.map(|of| self.stands_for(instance, of));
         if over.is_some() || matches!(on_the_gpu, Some(Declared::Raster(Dimensions::Zero, _))) {
-            self.calls_on_the_gpu(at);
+            self.calls_on_the_gpu(at)?;
         }
         Ok(())
     }

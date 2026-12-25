@@ -41,11 +41,14 @@ impl Checker<'_, '_> {
     fn find_unfinished_kernels(&mut self) {
         let scoped = self.scoped;
         let mut bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
-        bodies.sort_unstable();
-        bodies.dedup();
         if bodies.is_empty() {
             return;
         }
+        let is_a_function =
+            |id: &usize| matches!(scoped.roles[*id], Role::Fn { .. } | Role::Defop(_));
+        bodies.extend((0..scoped.roles.len()).filter(is_a_function));
+        bodies.sort_unstable();
+        bodies.dedup();
         let holds_one = |body: &usize| {
             let inside = *body..scoped.ends[*body];
             let mut holes = scoped.blanks.range(inside.clone());
@@ -96,5 +99,7 @@ impl Checker<'_, '_> {
             }
         }
         self.unfinished.kernels = kernels;
+        unfinished.retain(is_a_function);
+        self.unfinished.functions = unfinished;
     }
 }

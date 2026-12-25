@@ -356,7 +356,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let callee = self.element_of_each(at, each.around.iter().copied(), true);
                 self.enter(at, callee, given.collect(), &all)?;
                 if on_the_gpu {
-                    self.calls_on_the_gpu(at);
+                    self.calls_on_the_gpu(at)?;
                 }
                 let inner = self.called[&at];
                 let frame = self.frames.get_mut(&inner).expect("just made");
@@ -395,7 +395,7 @@ impl<'t> Walk<'t, '_, '_> {
             let callee = self.element_of_each(at, around.into_iter(), false);
             self.enter(at, callee, given.collect(), &on)?;
             if on_the_gpu {
-                self.calls_on_the_gpu(at);
+                self.calls_on_the_gpu(at)?;
             }
             // The body is a context, which a new element enters (EACH-14).
             let body = (inner, self.each(id).body[0]);

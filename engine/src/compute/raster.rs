@@ -628,7 +628,7 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.more_steps((1 + given.len()) * APPLIED * lanes)?;
         self.enter(at, callee, given, &active)?;
-        self.calls_on_the_gpu(at);
+        self.calls_on_the_gpu(at)?;
         current.lanes = lanes;
         Ok(Some(current))
     }
