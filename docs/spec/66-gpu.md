@@ -517,13 +517,8 @@ def functions_given(place, worth, facts):
     if use.binding.index is not None and all(form.path != use.binding.place for form in facts.notes.get('interfaces', [])):
         return dict(worth).get(id(use.binding), ())
     types = {name: substituted(typ, dict(worth)) for name, typ in types_fixed(use, facts).items() if use.binding.index is None}
-    fixed = frozenset((name, typ) for name, typ in types.items() if nesting(typ) < 6)      # in a circle a type may grow for ever
-    return [(form.path, fixed, use.line) for form in ways_led(use, worth, facts)]
-
-
-def nesting(typ):
-    """How deep the types in this type lie in each other."""
-    return 1 + max((nesting(a) for a in getattr(resolved(typ), 'args', ())), default=0)
+    once = [substituted(typ, {}) for typ, calls in types_at_use(use, facts)]      # what goes through a call twice is not followed: a type could grow for ever
+    return [(form.path, frozenset((name, typ) for name, typ in types.items() if typ in once), use.line) for form in ways_led(use, worth, facts)]
 
 
 def functions_within(worth):
@@ -541,13 +536,13 @@ def body_begun(function, facts, call=None, worth=frozenset()):
     where the names are worth that; without a call the library calls it."""
     place, there, line = function
     form = node_at(facts, place)
-    params, given = [b for b in facts.bindings if b.place == place and b.index is not None], {}
+    params, given = [b for b in facts.bindings if b.place == place], {}
     if any(form is defop for defop, own in facts.notes.get('defops', [])):
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
         given = {p.items[0].text: (p.items[3], frozenset()) for word, p in named if len(p.items) == 4}
         given |= {name: (e, worth) for name, e in passed(call, form)} if call is not None and (positional or named) else {}
     elif call is not None:
-        given = {b.name: (e, worth) for b in params for e in call.items[1 + b.index:][:1]}
+        given = {b.name: (e, worth) for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
     come = {id(b): functions_from(given[b.name][0].path, given[b.name][1], facts) for b in params if b.name in given}
     return form.items[-1].path, frozenset({**dict(there), **{param: functions for param, functions in come.items() if functions}}.items())
 
@@ -578,10 +573,10 @@ def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
     parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
     if 'computed' not in facts.notes:
-        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 0) for form in facts.top], facts)
+        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
-                found.append((*body_begun((defop.path, frozenset(), None), facts), 0))
+                found.append((*body_begun((defop.path, frozenset(), None), facts), 'CPU'))
                 bodies_reached(found, facts)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 

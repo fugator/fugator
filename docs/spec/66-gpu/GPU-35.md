@@ -110,6 +110,16 @@ Ebenso als `:default` eines Parameters, wo ein Aufruf nichts anderes gibt oder k
 1
 ```
 
+```fuga finding=E-GPU-07@5 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop sieb [(f (Fn [Float] Bool))] -> Float
+  (let [ps (filter (pool Float :capacity 2) f)] 1.0))
+(defop hellste [:f (f (Fn [Float] Bool) :default hell)] -> Float
+  (sieb f))
+1
+```
+
 Dasselbe gilt in einem Körper auf der GPU. Hier läuft `hell` nie, denn der Aufruf gibt etwas anderes:
 
 ```fuga clean open=native-code
@@ -186,6 +196,25 @@ Nimmt eine Methode die Funktion, zählt die Instanz, die der Aufruf nimmt, auch 
 (instance Sieb Int (sieb [x f] (let [a (filter [1.0] f)] 1.0)))
 (defop um [(x t) (f (Fn [Float] Bool))] -> Float :where [(Sieb t)] (sieb x f))
 (+ (um 1.0 hell) (um 1 klein))
+```
+
+Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen oder einen Typ um den anderen:
+
+```fuga finding=E-GPU-07@5,E-GPU-07@6 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop oft [(f (Fn [Float] Bool)) (n Int)] -> Int
+  (if (< n 1) (let [ps (filter (pool Float :capacity 2) f)] n)
+      (oft (fn [x] (f x)) (- n 1))))
+(oft hell 2)
+```
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop tief [(x t) (n Int)] -> Int
+  (if (< n 1) 0 (tief [x] (- n 1))))
+(if (hell 1.0) (tief 1.0 2) 0)
 ```
 
 Was neben der Funktion steht, rechnet einmal und nicht je Element. Hier läuft `schwelle` einmal auf der CPU:
