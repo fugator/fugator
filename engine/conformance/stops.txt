@@ -1,8 +1,6 @@
 default that is no literal #435
 value of a broken operator #435
 tick-rate beyond binary32 #452
-library #326
-anim #559
 fault of the model #796
 is over a swap #635
 device #801

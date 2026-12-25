@@ -271,6 +271,22 @@ fn a_name_for_the_place_is_the_place() {
     }
 }
 
+/// LIB-58: a `StrokeId` stands where an `Id` stands, and a type of the program can have its name (MOD-30).
+#[test]
+fn a_stroke_id_is_a_type_like_an_id() {
+    let of = |program: &str, name: &str| values(&program.replace("NAME", name));
+    for program in [
+        "(defrecord S (id NAME) (n Int)) (derive Eq S) (= (first (list S)) (None))",
+        "(let [xs (prev xs (list NAME))] (count (distinct xs)))",
+        "(defenum K (A (id NAME)) (B)) (for-each [k [(B)] :key k] 1)",
+        "(count (pool NAME :capacity 2 :domain :cpu))",
+    ] {
+        assert_eq!(of(program, "StrokeId"), of(program, "Id"), "{program}");
+    }
+    let own = "(defrecord NAME (n Int)) (defop n [(of NAME)] -> Int of.n) (n (NAME :n 3))";
+    assert_eq!(of(own, "StrokeId"), of(own, "Own"));
+}
+
 /// RAND-02, ID-03: each call of an operator that calls itself has places of its own, so that two of them make neither
 /// one number nor one id. Where the engine stops instead, it gives nothing wrong.
 #[test]

@@ -153,7 +153,7 @@ impl Walk<'_, '_, '_> {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
             (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
             // True in the first tick (ENTER-03).
-            (None, None) => vec![!self.cells.ran; active.len()],
+            (None, None) => vec![!self.cells.ran(); active.len()],
         };
         Column::new(Data::Bool(entered), active)
     }

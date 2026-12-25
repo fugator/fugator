@@ -72,11 +72,13 @@ const UNKNOWN: Stands = 4;
 
 /// Whether a call with this head can be an expression that the text describes. None is one of a type or a
 /// declaration, of a form that stands elsewhere, or of a name that has a value; of `catch`, `frame`, `try` and
-/// `hold-when` the text says only what they are called.
+/// `hold-when` the text says only what they are called, and so it is of a `cond` that is still there: it is not written
+/// as it must be (COND-05).
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
         "catch"
+            | "cond"
             | "frame"
             | "try"
             | "hold-when"
@@ -215,7 +217,7 @@ fn is_over_a_collection(head: &str) -> bool {
     is_of_collections(head)
         || matches!(
             head,
-            "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+            "merge" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
         )
         || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
         || Stateful::of(head).is_some_and(Stateful::compares_lists)
@@ -612,7 +614,7 @@ impl<'x, 'a> Small<'x, 'a> {
     }
 
     /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
-    /// `for-each`, whose body is none, a `generate`, or one over a text.
+    /// `for-each`, whose body is none, a `generate`, or one over a text. One that draws runs its slots.
     pub(super) fn runs_a_function(&self, id: usize) -> bool {
         let is_one = match &self.out.roles[id] {
             Role::ForEach { .. } | Role::Generate { .. } | Role::Text(_) | Role::Format(_) => false,

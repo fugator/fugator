@@ -13,7 +13,6 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::window::{Fullscreen, Window, WindowId};
 
 use fugator::Size;
-use fugator::command::Opens;
 use fugator::files::Record;
 use fugator::graph::beside;
 
@@ -21,14 +20,14 @@ use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target, is_lost};
-use crate::performer::{Call, News, Performer};
+use crate::performer::{Call, News, Parts, Performer};
 use crate::start::{Start, is_program};
 use crate::{fonts, report};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-/// How long it waits before it looks for a GPU again after one went.
+/// How long it waits before it looks for a GPU again after one went, or for the screen after that took no frame.
 const PAUSE: Duration = Duration::from_millis(500);
 
 /// How long the window waits for the GPU that it lost, before it takes any other. A driver that starts anew needs a
@@ -66,8 +65,9 @@ impl Wish {
     }
 }
 
-/// Opens the window, lets each program perform on a device that is opened so, and comes back when the window is closed.
-pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
+/// Opens the window, lets each program perform with these parts of the engine, and comes back when the window is
+/// closed.
+pub fn show(wish: Wish, parts: Parts) -> Result<(), String> {
     let fonts = fonts::of_this_computer()?;
     let events = EventLoop::with_user_event().build();
     let events = events.map_err(|e| format!("no window opens here: {e}"))?;
@@ -80,7 +80,7 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
     let kept = Kept::of(on_this_computer());
     let mut shell = Shell {
         wish,
-        opens,
+        parts,
         wakes: events.create_proxy(),
         start,
         stage: None,
@@ -118,7 +118,7 @@ fn version() -> String {
 
 struct Shell {
     wish: Wish,
-    opens: Option<Opens>,
+    parts: Parts,
     wakes: EventLoopProxy<()>,
     start: Start,
     /// What performs; without it one sees the page on which a program is chosen.
@@ -306,7 +306,7 @@ impl Shell {
         // That one ends first, so that its recording is whole and its device is free.
         self.stage = None;
         let wakes = self.wakes.clone();
-        let performer = Performer::of(call, self.opens, move || {
+        let performer = Performer::of(call, self.parts, move || {
             // It fails only where the window is gone.
             let _ = wakes.send_event(());
         });
@@ -356,6 +356,12 @@ impl Shell {
         let Some(drawing) = &mut self.drawing else {
             return;
         };
+        // First it waits for the screen. Where that takes no frame yet, what one did with the mouse waits for the next
+        // one, and a GPU that is slow gets no more to do than it can show.
+        let Some(frame) = drawing.frame() else {
+            self.next = Instant::now().checked_add(PAUSE);
+            return;
+        };
         if let Some(Stage { desk, performer }) = &mut self.stage
             && let Some(latest) = performer.latest()
         {
@@ -375,7 +381,7 @@ impl Shell {
         // Not only when the window is closed, as it could end otherwise.
         self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
-        if let Some(Stage { desk, performer }) = &mut self.stage {
+        if let Some(Stage { performer, .. }) = &mut self.stage {
             for of in asked {
                 match of {
                     Asked::Line(line) => performer.send(line),
@@ -383,10 +389,6 @@ impl Shell {
                     Asked::Again => performer.again(),
                     Asked::Programs => leaves = true,
                 }
-            }
-            if self.is_alone != desk.is_alone() {
-                self.is_alone = desk.is_alone();
-                window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
             }
         }
         drawing
@@ -397,18 +399,23 @@ impl Shell {
         let pixels_per_point = output.pixels_per_point;
         let primitives = drawing.context.tessellate(output.shapes, pixels_per_point);
         drawing.painter.take(&mut output.textures_delta);
-        if let Some(frame) = drawing.frame() {
-            let view = frame.texture.create_view(&Default::default());
-            let target = Target {
-                view: &view,
-                size: [frame.texture.width(), frame.texture.height()],
-                pixels_per_point,
-            };
-            drawing.painter.paint(target, &primitives);
-            window.pre_present_notify();
-            drawing.painter.present(frame);
-        }
+        let view = frame.texture.create_view(&Default::default());
+        let target = Target {
+            view: &view,
+            size: [frame.texture.width(), frame.texture.height()],
+            pixels_per_point,
+        };
+        drawing.painter.paint(target, &primitives);
+        window.pre_present_notify();
+        drawing.painter.present(frame);
         drawing.painter.let_go(&mut output.textures_delta);
+        // The frame has the size that the window had until now.
+        if let Some(Stage { desk, .. }) = &self.stage
+            && self.is_alone != desk.is_alone()
+        {
+            self.is_alone = desk.is_alone();
+            window.set_fullscreen(self.is_alone.then_some(Fullscreen::Borderless(None)));
+        }
         if leaves {
             self.stage = None;
             self.is_named();

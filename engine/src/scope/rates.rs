@@ -245,9 +245,9 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// The rates of the nodes. `joined`, a parameter has those that its arguments have at any call; else it has
-    /// none, nor has what only a call decides. `sharing`, the conditions before that of a `cond` decide where the model
-    /// lets them ([`every_tick`]).
-    fn rates(&self, joined: bool, sharing: bool) -> Vec<Rate> {
+    /// none, nor has what only a call decides. `is_misread`, the bit of a context hangs on what the model takes for that
+    /// ([`Program::deciding_in_the_model`]).
+    fn rates(&self, joined: bool, is_misread: bool) -> Vec<Rate> {
         let (tree, out) = (self.small.tree, self.small.out);
         let count = out.roles.len();
         let mut rates = Rates {
@@ -316,16 +316,25 @@ impl<'x, 'a> Program<'x, 'a> {
                 .iter()
                 .filter(|defop| tree.head(defop.node) == Some("defop"))
             {
-                let places = self.small.named(defop.node);
-                let in_a_context = |&place: &usize| self.is_in_a_context(place, &entering, nothing);
-                let in_one = places.iter().filter(|place| sharing && in_a_context(place));
-                let in_one: Vec<usize> = in_one.copied().collect();
-                for &place in places {
+                for &place in self.small.named(defop.node) {
                     rates.give(deciding[place], deciding[defop.node]);
-                    let is_shared = in_one.iter().any(|&other| other != place);
-                    let entering_there = if is_shared { &deciding } else { &entering };
-                    rates.give(entering_there[place], entering[defop.node]);
+                    rates.give(entering[place], entering[defop.node]);
                     rates.give(renewing[place], renewing[defop.node]);
+                }
+            }
+        }
+        if is_misread {
+            for (node, role) in out.roles.iter().enumerate() {
+                let reads_a_bit = match *role {
+                    Role::Entered { .. } => true,
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => self.asks[defop],
+                    _ => false,
+                };
+                if reads_a_bit {
+                    entering[node] = rates.cell();
+                    for decides in self.deciding_in_the_model(node) {
+                        rates.give(decides, entering[node]);
+                    }
                 }
             }
         }
@@ -462,24 +471,31 @@ impl<'x, 'a> Program<'x, 'a> {
         rates.settle()
     }
 
-    /// Whether a context stands around this place, or around one that names the `defop` in which it lies, but for the
-    /// `cond` whose condition it is; `nothing` says of a place that none does.
-    fn is_in_a_context(&self, place: usize, entering: &[Cell], nothing: Cell) -> bool {
-        let (mut todo, mut seen) = (vec![place], HashSet::new());
-        while let Some(place) = todo.pop() {
-            if entering[place] == nothing {
-                continue;
+    /// What decides on the bit that is read in this place as the model finds it. It walks over the forms around the
+    /// place and then over those around each place that names its `defop`, one after another. Once it has come to a
+    /// context, the conditions before that of a `cond` decide as well, also around a place that it comes to later: by
+    /// the rules they never do for a condition that lies in no other context (INCR-38, COND-03).
+    fn deciding_in_the_model(&self, place: usize) -> Vec<usize> {
+        let (tree, out) = (self.small.tree, self.small.out);
+        let (mut todo, mut been, mut found) = (vec![place], HashSet::new(), Vec::new());
+        while let Some(mut at) = todo.pop() {
+            while let Some(form) = tree.around(at) {
+                let items = tree.children(form);
+                let is_a_context = tree.head(form).is_some_and(|head| CONTEXTS.contains(&head));
+                let is_inside = is_a_context && !items.iter().take(2).any(|&item| item == at);
+                if is_inside && (!found.is_empty() || !tree.goes_on(at)) {
+                    found.push(items[1]);
+                }
+                at = form;
             }
-            // The operator that hands it what stands around those places.
-            let mut defops = self.small.out.defops.iter();
-            let Some(defop) = defops.find(|defop| entering[defop.node] == entering[place]) else {
-                return true;
-            };
-            if seen.insert(defop.node) {
-                todo.extend(self.small.named(defop.node));
+            let is_a_defop =
+                matches!(out.roles[at], Role::Defop(_)) && tree.head(at) == Some("defop");
+            // A second walk through it finds nothing else, but where only the first one had come to no context yet.
+            if is_a_defop && been.insert((at, found.is_empty())) {
+                todo.extend(self.small.named(at).iter().rev());
             }
         }
-        false
+        found
     }
 
     /// Gives a parameter of a function, the one with this number, the rates of what the calls of it pass there.
@@ -514,7 +530,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 Some("fold") => &[&[0, 1, 2], &[1]],
                 Some(
                     "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
-                    | "removed" | "group-by",
+                    | "removed" | "group-by" | "sort-by",
                 ) => &[&[0]],
                 _ => &[],
             };
@@ -596,7 +612,7 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     }
     let (joined, alone) = (program.rates(true, false), program.rates(false, false));
     let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
-    let shared = has_a_cond.then(|| program.rates(true, true));
+    let misread = has_a_cond.then(|| program.rates(true, true));
     let runs = program.runs();
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
@@ -631,12 +647,9 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact
         };
         let is_sure = is_over(&joined);
-        // Where the calls of an operator with an `(entered?)` stand in several places, the model lets the conditions
-        // before that of a `cond` decide at one of them, too, as soon as a context stands around another (INCR-38,
-        // COND-03).
         let is_told = |joined: &[Rate]| joined[node] != 0 && runs != IN;
-        let differs = shared.as_ref().is_some_and(|shared| {
-            is_told(shared) != is_told(&joined) || is_over(shared) != is_sure
+        let differs = misread.as_ref().is_some_and(|misread| {
+            is_told(misread) != is_told(&joined) || is_over(misread) != is_sure
         });
         if !is_told(&joined) && !differs {
             continue;

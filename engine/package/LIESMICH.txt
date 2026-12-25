@@ -25,6 +25,12 @@ SPIELEN
   Ein Programm, das aus dem Bild davor rechnet, wie 3-spuren und 5-leben, lässt sich noch nicht ändern, während es
   läuft. Dann über „programs“ neu öffnen.
 
+FILME, FOTOS UND TON
+  6-film zeigt einen Film und spielt seinen Ton. Für einen eigenen Film die Datei in den Ordner beispiele legen und in
+  6-film.fuga ihren Namen eintragen. Gelesen werden Filme als MP4 oder MOV mit H.264 und als MOV mit HAP, Fotos als
+  PNG, JPEG und WebP, Ton als WAV, FLAC, MP3, OGG und M4A. Viele Handys filmen in HEVC (H.265): Das muss man vorher in
+  H.264 umwandeln. Kann eine Datei nicht gelesen werden, steht unten im Fenster, warum.
+
 EIGENE PROGRAMME
   Einen Ordner neben Fugator.exe anlegen und darin sammeln: Was dort liegt, steht auf der ersten Seite. Am einfachsten
   eine Datei aus beispiele hineinkopieren und umbenennen, dann stimmt die Endung .fuga. Oder eine Datei auf das Fenster
