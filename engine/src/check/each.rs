@@ -401,6 +401,10 @@ impl Checker<'_, '_> {
         if !self.types.is_any(typ) {
             return Some(self.types.name(typ) == Some(Name::Events));
         }
+        // That a hole does not say it is no fault (TYPE-07).
+        if scoped.blanks.range(id..scoped.ends[id]).next().is_some() {
+            return Some(false);
+        }
         match (role, name) {
             (_, Some((Role::Island, value))) => value,
             (Role::Bare { defop, .. }, _) => {

@@ -567,6 +567,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut first = sizes.to_vec();
         first.extend(self.checker.lacking.keys());
+        first.extend(&scoped.blanks);
         let mut from = From::new();
         let (mut unsaid, mut circles) = (Vec::new(), Vec::new());
         for (node, role) in scoped.roles.iter().enumerate() {

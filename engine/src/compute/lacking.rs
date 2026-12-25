@@ -13,7 +13,6 @@ use super::cells::Key;
 use super::collections::Loop;
 use super::{Task, Walk, both};
 use crate::column::{Column, Data, Function};
-use crate::part::HOLES;
 use crate::scope::{Role, Target};
 use crate::{Lack, leaf};
 
@@ -276,13 +275,6 @@ impl<'t> Walk<'t, '_, '_> {
                     first_of_each(why, &around, active.len())
                 }
             },
-            None if self.drawn.contains_key(&at) => {
-                let needs = self.needs(at, active);
-                return match self.are_all_there(&needs) {
-                    true => Ok(false),
-                    false => Err(HOLES),
-                };
-            }
             None if self.generated.contains_key(&at) => return self.passes_on_in_a_raster(at),
             None => self.lacks_of_the_needs(at, active),
         };
@@ -290,6 +282,8 @@ impl<'t> Walk<'t, '_, '_> {
             return Ok(false);
         }
         self.has_no_value(at, why);
+        // The other lanes draw anew.
+        self.drawn.remove(&at);
         let goes_on = self.missing(at, active).contains(&true);
         match self.loops.get(&at) {
             None => {}
