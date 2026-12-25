@@ -62,7 +62,7 @@ Wer im Lauf zwischen beiden wählen will, schreibt ein `if` mit zwei `draw`, des
 ```python
 @rule('LAYER-03')
 def depth_in_the_text(facts):
-    for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
+    for node in calls_of(facts, lambda head: ':depth' in DRAWS.get(head, ())):
         depth = (call_parts(node) or ((), {}))[1].get(':depth')
         if depth is not None and not (text_of(depth) in ('true', 'false') or is_blank(depth)):
             yield Finding('E-ZEICHNEN-07', depth.line, f'hinter :depth steht true oder false, nicht {text_of(depth)}')

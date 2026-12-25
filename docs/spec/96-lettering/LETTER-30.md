@@ -55,6 +55,13 @@ Was an `draw` an Ziel und Mischen ein Fehler ist, ist es hier auch:
   (draw-text (layout "a") :into b :depth true))
 ```
 
+Hinter `:depth` steht im Text `true` oder `false`, wie an `draw` ([[LAYER-03]]):
+
+```fuga finding=E-ZEICHNEN-07@2 size=4x2
+(let [d true]
+  (draw-text (layout "a") :size (rel 0.5) :depth d))
+```
+
 ```fuga finding=E-ZEICHNEN-09@1 size=4x2
 (draw-text (layout "a") :size (vox 2 2 2))
 ```
