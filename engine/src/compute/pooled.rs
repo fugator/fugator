@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key};
+use super::cells::{Element, ElementKey, Key, is_new};
 use super::composed::Steps;
 use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
@@ -571,9 +571,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
-            Role::If {
-                then, otherwise, ..
-            } => is_read(&[*then, *otherwise]),
+            // The first `if` of a `cond` keeps the bits of all cases, for they lie side by side (COND-03).
+            Role::If { .. } if self.walk.tree.goes_on(node) => false,
+            Role::If { .. } => is_read(&scoped.cases(self.walk.tree, node).values),
             Role::Match { branches, .. } | Role::Fade { branches, .. } => {
                 let catches = |&branch: &usize| {
                     let mut inside = branch..scoped.ends[branch];
@@ -920,12 +920,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let place = ((around, context.1), (of, node));
             cells.seen.get(&place)
         });
-        let entries = around.and_then(|of| cells.branches.get(&(of, context.1)));
+        let bits = around.and_then(|of| cells.branches.get(&(of, context.1)));
         let since = self.flag(|lane| {
-            let entries = entries.and_then(|bits| bits.get(lane));
-            let entries = entries.map_or(0, |bit| bit.entries);
+            let bit = bits.and_then(|bits| bits.get(lane));
             let seen = seen.and_then(|seen| seen.get(lane)).copied().flatten();
-            seen != Some(entries)
+            is_new(seen, bit.map_or(0, |bit| bit.entered))
         })?;
         let since = self.unless_reset(context, since, true)?;
         let or = Op::Library(Head::Or);
@@ -1101,14 +1100,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
                 return Ok(());
             }
-            Role::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                let holds = self.number(&self.given((body, *condition)))?;
-                let not = self.push(Step::Call(Op::Not, vec![holds]))?;
-                vec![(*then, Some(holds)), (*otherwise, Some(not))]
+            Role::If { .. } => {
+                let cases = scoped.cases(self.walk.tree, node);
+                let (mut branches, mut others) = (Vec::new(), None);
+                for (&condition, &value) in cases.conditions.iter().zip(&cases.values) {
+                    let holds = self.number(&self.given((body, condition)))?;
+                    let not = self.push(Step::Call(Op::Not, vec![holds]))?;
+                    branches.push((value, Some(self.both(others, holds)?)));
+                    others = Some(self.both(others, not)?);
+                }
+                branches.push((cases.last(), others));
+                branches
             }
             role @ (Role::Match { .. } | Role::Fade { .. }) => {
                 if let Role::Fade { time: Some(_), .. } = role {

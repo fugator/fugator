@@ -40,7 +40,7 @@ const THROUGH: [&str; 10] = [
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
-const FORMS: [&str; 42] = [
+const FORMS: [&str; 43] = [
     "became?",
     "control",
     "defenum",
@@ -58,6 +58,7 @@ const FORMS: [&str; 42] = [
     "fn",
     "for-each",
     "format",
+    "hold-when",
     "if",
     "instance",
     "is",
@@ -467,6 +468,11 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= pairs.iter().any(|&k| tree.call_of(k).is_some());
                 Shape::one_of(&self.each(&pairs, names, way))
             }
+            // An operator that is not chosen yet gives what nobody heard of (HOLE-03).
+            Role::Hole { .. } if scoped.is_a_written_hole(tree, node) => {
+                self.each(&items[1..], names, way);
+                Shape::of(Is::UNHEARD)
+            }
             role => {
                 let given = self.each(&items[1..], names, way);
                 self.of_a_form(node, role, &given, way)
@@ -642,6 +648,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 of: Hole::Method, ..
             } => Shape::function(None),
             Role::BareBuilder => Shape::default(),
+            _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
             _ => Shape::of(Is::NONE),
         }
     }
@@ -895,6 +902,16 @@ impl<'c, 'a> Following<'c, 'a> {
         if is_there(node) {
             let is_a_seq = self.is_a_seq(&of, &[])?;
             return Some((!is_a_seq).then_some(node).into_iter().collect());
+        }
+        // Nobody follows what arrives in a method.
+        let mut tops = self.tree.tops().iter();
+        let in_a_method = tops.any(|&top| {
+            let within = top..self.scoped.ends[top];
+            let mut outermost = ways.keys().map(|way| way.first().unwrap_or(&node));
+            self.tree.head(top) == Some("instance") && outermost.any(|k| within.contains(k))
+        });
+        if in_a_method {
+            return None;
         }
         let mut found = BTreeSet::new();
         for way in ways.keys() {

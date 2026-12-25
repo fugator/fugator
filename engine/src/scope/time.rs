@@ -6,7 +6,6 @@ use crate::civil::{self, Dated, Language};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
 use crate::time::{Moment, Timed};
 
@@ -55,10 +54,7 @@ impl<'a> Walk<'_, 'a> {
         for (word, value) in options {
             match self.leaf(word) {
                 Some(":lang") => lang = Some(value),
-                _ if (args.iter()).all(|&arg| self.leaf(arg).is_some_and(leaf::is_value)) => {
-                    self.open_at(node, SIGNATURES);
-                }
-                _ => return self.is_lacking(node, part::FAULT),
+                _ => return self.nobody_knows(node, SIGNATURES),
             }
         }
         let string = |of: usize| {

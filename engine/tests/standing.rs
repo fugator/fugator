@@ -167,6 +167,9 @@ fn what_is_read_further_inside_counts() {
         "(for-each [x [0 1]] (if (= (mod n 2) x) (same (sum (for-each [y [1 2]] (* y (control c))))) 0))",
         "(for-each [x [0 1 2]] (if (= (mod n 3) x) (sum (for-each [y [1 x]] (+ y (count (range (control c)))))) 0))",
         "(if odd (sum (for-each [y [1 2]] (* y (control c)))) (sum (for-each [y [3 2]] (* y (control c)))))",
+        // Some elements see one of the values around them, and the others another one.
+        "(for-each [w (if (< n 4) [3] (if (= n 6) [1 1] [1 3]))]
+            (sum (for-each [x (append [0] (range (if (= n 6) 1 3)))] (count (filter [1] (fn [q] (< q w)))))))",
         // Only an element that is gone has asked for the number that is not finite.
         "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
         "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",

@@ -7,7 +7,7 @@ use std::collections::BTreeSet;
 
 use super::following::{FLOW, Following, makes_a_seq};
 use super::types::{DURATION, ID, Name, SHOW_TIME, STRING, Shape, Type, Types};
-use super::{BOOL, Checker, INT, MISFIT, Met};
+use super::{BOOL, Checker, INT, MISFIT};
 use crate::collection::Operation;
 use crate::part::FAULT;
 use crate::read::{Bracket, Item};
@@ -51,29 +51,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.places.bodies.is_empty() {
             return;
         }
-        if scoped.has_a_bracket_like_a_form(self.tree) {
-            self.unstated.get_or_insert(FAULT);
-        }
         self.times_there();
         self.comparisons_there();
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
-        // The model finds what no GPU body does also where a chain hands it to a form that the checker does not read,
-        // though it stands in that form then (DEFOP-31), and it takes a `module` or a `use` there for a call.
-        let mut brackets = scoped.handed_on.iter();
-        let is_misread =
-            |&node: &usize| inside[node] && scoped.holds_one_like_a_form(self.tree, node);
-        let is_a_module = |node: usize| {
-            inside[node]
-                && match bodies.contains(&node) {
-                    true => scoped.is_a_module_over_a_form(self.tree, node),
-                    false => scoped.is_a_module_in_a_form(self.tree, node),
-                }
-        };
-        if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
-            self.unstated.get_or_insert(FAULT);
-        }
         // Where a name is bound stands no expression.
         for binding in &scoped.bindings {
             inside[binding.name] = false;
@@ -86,7 +68,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.state_there(following);
         let maps = self.maps_there(&typed);
         self.values_there("E-GPU-04", STRING, &typed, maps);
-        self.values_there("E-GPU-17", ID, &typed, Vec::new());
+        self.values_there("E-GPU-17", ID, &typed, BTreeSet::new());
         self.rasters_there();
         self.lists_as_texels(following);
     }
@@ -109,28 +91,45 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// Where a GPU body compares values that hold a list or a map, and are none.
     fn comparisons_there(&mut self) {
-        let mut found = Vec::new();
-        for met in self.interfaces_met.clone() {
-            let Met {
-                interface,
-                node,
-                of,
-                ..
-            } = met;
-            let is_one = |types: &Types, of| matches!(types.name(of), Some(Name::List | Name::Map));
-            let mut element = of;
+        let is_one = |types: &Types, of| matches!(types.name(of), Some(Name::List | Name::Map));
+        let holds_one = |checker: &mut Self, mut of: Type| {
             // Of a map the values: its keys hold neither (DATA-38).
-            while is_one(&self.types, element) {
-                element = *self.types.args(element).last().expect("it has elements");
+            while is_one(&checker.types, of) {
+                of = *checker.types.args(of).last().expect("it has elements");
             }
-            if interface == Common::Eq && self.carries(element, is_one) {
-                found.push(node);
-            }
-        }
-        found.sort_unstable();
-        if !self.lines_on_the_gpu(&found).is_empty() {
+            checker.carries(of, is_one)
+        };
+        let is_met = self.asked_there(Some(Common::Eq), &holds_one);
+        if is_met.iter().any(|(_, lines)| !lines.is_empty()) {
             self.leave_open(LISTS_IN_WHAT_IT_COMPARES);
         }
+    }
+
+    /// The lines at which a GPU body asks a type of which this holds for an interface, or for this one, each with the
+    /// node that asks; what the bare name of a `defop` asks, each call of it asks too (FN-05).
+    fn asked_there(
+        &mut self,
+        interface: Option<Common>,
+        holds: &dyn Fn(&mut Self, Type) -> bool,
+    ) -> Vec<(usize, BTreeSet<u32>)> {
+        let mut found = Vec::new();
+        for met in self.interfaces_met.clone() {
+            if interface.is_some_and(|interface| interface != met.interface) {
+                continue;
+            }
+            let mut places = vec![met.node];
+            if let Role::Bare { .. } = self.scoped.roles[met.node] {
+                places.extend(self.calls_of_the_value(met.node));
+            }
+            for place in places {
+                let lines = self.lines_where(met.of, met.node, place, holds);
+                if met.is_unsure && !lines.is_empty() {
+                    self.unstated.get_or_insert(FAULT);
+                }
+                found.push((place, lines));
+            }
+        }
+        found
     }
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
@@ -145,20 +144,15 @@ impl<'t, 'a> Checker<'t, 'a> {
                 matches!(head, "raise" | "catch" | "try") || head.ends_with('!')
             })
         };
-        let recursive = |_: usize, role: &Role| match role {
-            Role::Defop(defop) => {
-                let of = &scoped.defops[*defop];
-                of.circle.is_some() && of.method.is_none() && !of.free
-            }
-            _ => false,
-        };
         let sends = |id: usize, _: &Role| matches!(scoped.form_at(tree, id), Some("send" | "emit"));
         let makes = |_: usize, role: &Role| makes_a_collection(role);
         let endless = |id: usize, _: &Role| scoped.is_an_endless_loop(tree, id);
         self.where_a_body_has("E-GPU-05", &fails);
         self.where_a_body_has("E-GPU-04", &makes);
         self.where_a_body_has("E-GPU-12", &sends);
-        self.where_a_body_has("E-GPU-06", &recursive);
+        let recursive = self.places.recursive.iter();
+        let recursive = recursive.filter_map(|body| body.line).collect();
+        self.found_in("E-GPU-06", recursive);
         self.where_a_body_has("E-SCHLEIFE-02", &endless);
         // Each `sequence` has a finding of its own (STEP-36).
         for sequence in &scoped.sequences.all {
@@ -261,15 +255,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The finding in each line in which one of these nodes is reported: where a chain ends, its value stands in the
-    /// line in which it begins, too.
+    /// The finding in each line in which one of these nodes is reported.
     fn found_at(&mut self, code: &'static str, nodes: &[usize]) {
-        let mut lines = self.lines_on_the_gpu(nodes);
-        let ends = nodes.iter().filter(|&&id| self.tree.is_a_chain(id));
-        for &id in ends.filter(|&&id| self.places.is_there(id)) {
-            lines.extend(self.tree.nodes()[id].chain());
-        }
-        self.found_in(code, lines);
+        self.found_in(code, self.lines_on_the_gpu(nodes));
     }
 
     fn found_in(&mut self, code: &'static str, lines: BTreeSet<u32>) {
@@ -314,7 +302,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
             )
         };
-        self.is_a_path(id) && self.carries(self.typ(id), is_one)
+        self.is_a_path(id) && self.carries_beside_rasters(self.typ(id), is_one)
     }
 
     /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,
@@ -344,7 +332,13 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// it on, nor at what is made there, and neither under a `bounded` nor at a field, which have their own findings
     /// (GPU-41, COLL-66 to COLL-70).
     fn lists_there(&mut self, typed: &[usize], following: &OnceCell<Following<'t, 'a>>) {
-        let loose = self.loose();
+        let mut loose = self.loose();
+        let is_a_list = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::List);
+        for &id in typed {
+            // One that only a call gives.
+            let there = self.lines_by_the_calls(self.typ(id), id, id, &is_a_list);
+            loose[id] |= !there.is_empty();
+        }
         let is_first = |&id: &usize| loose[id] && !self.is_a_path(id) && !self.makes_one(id);
         let first: Vec<usize> = typed.iter().copied().filter(is_first).collect();
         let mut of_a_field = first.clone();
@@ -508,52 +502,59 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The maps in a GPU body (GPU-41), but for one out of a field, which has its own finding (GPU-28).
-    fn maps_there(&mut self, typed: &[usize]) -> Vec<usize> {
-        let mut found = typed.to_vec();
-        found.retain(|&id| self.types.name(self.typ(id)) == Some(Name::Map));
-        found.retain(|&id| !self.is_out_of_a_field(id));
-        found
+    /// The lines at which a map stands in a GPU body (GPU-41), but for one out of a field, which has its own finding
+    /// (GPU-28).
+    fn maps_there(&mut self, typed: &[usize]) -> BTreeSet<u32> {
+        let is_a_map = |checker: &mut Self, of: Type| checker.types.name(of) == Some(Name::Map);
+        let mut lines = BTreeSet::new();
+        for &id in typed {
+            let here = self.lines_where(self.typ(id), id, id, &is_a_map);
+            if !here.is_empty() && !self.is_out_of_a_field(id) {
+                lines.extend(here);
+            }
+        }
+        lines
     }
 
     /// A finding where a GPU body has a value of this type: as the value of an expression, or inside what it
-    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07). So have
-    /// these `others`.
+    /// compares, orders or mixes, which reads every field; there it stands where that begins (FIND-07). So
+    /// it does at these `others`.
     fn values_there(
         &mut self,
         code: &'static str,
         wanted: Type,
         typed: &[usize],
-        others: Vec<usize>,
+        others: BTreeSet<u32>,
     ) {
-        let is_one = |checker: &Self, id: usize| checker.types.now(checker.typ(id)) == wanted;
+        let is_wanted = |checker: &mut Self, of: Type| checker.types.now(of) == wanted;
+        let holds_one = |checker: &mut Self, of: Type| {
+            checker.types.now(of) != wanted
+                && checker.carries(of, |types, of| types.now(of) == wanted)
+        };
         let mut found: Vec<usize> = typed.to_vec();
-        found.retain(|&id| is_one(self, id));
-        found.extend(others);
-        let mut unsure = Vec::new();
-        for met in self.interfaces_met.clone() {
-            let Met { node, of, .. } = met;
-            let stands_beside = || {
-                let mut items = self.tree.children(node).iter();
-                items.any(|&item| self.of[item].is_some() && is_one(self, item))
-            };
-            let is_wanted = self.types.now(of) == wanted;
-            if is_wanted && !stands_beside()
-                || !is_wanted && self.carries(of, |types, of| types.now(of) == wanted)
-            {
-                match met.is_unsure {
-                    true => unsure.push(node),
-                    false => found.push(node),
-                }
+        found.retain(|&id| self.types.now(self.typ(id)) == wanted);
+        let mut lines = others;
+        lines.extend(self.lines_on_the_gpu(&found));
+        for &id in typed {
+            lines.extend(self.lines_by_the_calls(self.typ(id), id, id, &is_wanted));
+        }
+        for (_, there) in self.asked_there(None, &holds_one) {
+            lines.extend(there);
+        }
+        for (node, there) in self.asked_there(None, &is_wanted) {
+            // Where one stands beside it, that one has its own.
+            let mut items = self.tree.children(node).to_vec();
+            items.retain(|&item| self.of[item].is_some());
+            let stands_beside = !there.is_empty()
+                && items.into_iter().any(|item| {
+                    let of = self.typ(item);
+                    !self.lines_where(of, item, item, &is_wanted).is_empty()
+                });
+            if !stands_beside {
+                lines.extend(there);
             }
         }
-        // The lines are looked for in the order of the text.
-        unsure.sort_unstable();
-        if !self.lines_on_the_gpu(&unsure).is_empty() {
-            self.unstated.get_or_insert(FAULT);
-        }
-        found.sort_unstable();
-        self.found_at(code, &found);
+        self.found_in(code, lines);
     }
 
     /// E-GPU-08 at a pool on the GPU whose elements have an `Id` in a field (GPU-33). No `fold` goes over such a

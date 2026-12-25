@@ -56,6 +56,17 @@ impl Calls {
         })
     }
 
+    /// The nodes of these calls, the outermost first.
+    pub(super) fn seen_from_outside(&self, mut calls: usize) -> Vec<usize> {
+        let mut out = Vec::new();
+        while let Some((call, around)) = self.innermost(calls) {
+            out.push(call);
+            calls = around;
+        }
+        out.reverse();
+        out
+    }
+
     /// The innermost of these calls, and the number of those around it.
     fn innermost(&self, calls: usize) -> Option<(usize, usize)> {
         let (around, call) = self.all[calls];

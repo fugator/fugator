@@ -169,8 +169,8 @@ pub(super) struct Element {
 pub(super) struct Branch {
     /// It was active at the last activation of the context around it (ENTER-04).
     pub(super) was: bool,
-    /// How often it was entered since its state began (ENTER-08).
-    pub(super) entries: u64,
+    /// The tick in which it was entered last, counted as [`Cells::ticks`] does; 0 before that (ENTER-08).
+    pub(super) entered: u64,
     /// The context around it was active since its state began.
     pub(super) known: bool,
 }
@@ -269,12 +269,12 @@ pub(crate) struct Cells {
     pub(super) retained: BTreeMap<Key, Retained>,
     /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
-    /// For a context and an `every-when` in it, how often the context was entered up to the last
-    /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
-    /// away (ENTER-06) and one inside it does not (ENTER-07).
+    /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
+    /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
+    /// inside it does not (ENTER-07).
     pub(super) seen: BTreeMap<(Key, Key), Vec<Option<u64>>>,
-    /// Whether a tick has been computed: `(entered?)` on the top level (ENTER-03).
-    pub(super) ran: bool,
+    /// How many ticks have been computed; none before `(entered?)` is true on the top level (ENTER-03).
+    pub(super) ticks: u64,
     /// Whether another version of the program may take the state over: then also what no part of
     /// this one reads is kept.
     pub(super) keeps: bool,
@@ -287,8 +287,11 @@ pub(crate) struct Cells {
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
-    /// How many ticks have been computed.
-    pub(super) runs: u64,
+}
+
+/// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
+pub(super) fn is_new(ran: Option<u64>, entered: u64) -> bool {
+    ran.is_none_or(|ran| ran < entered)
 }
 
 /// Takes away what is held in these lanes.
@@ -311,7 +314,7 @@ impl Cells {
 
     /// Whether a tick has been computed with them.
     pub(crate) fn ran(&self) -> bool {
-        self.ran
+        self.ticks > 0
     }
 
     /// Whether a `readback` has read something.
@@ -325,6 +328,15 @@ impl Cells {
         calls.map(|(&(_, call), &callee)| (call, callee))
     }
 
+    /// The node of this instance in which the place lies: that of the place, or the call that leads there.
+    pub(super) fn node_in(&self, instance: usize, mut place: Key) -> Option<usize> {
+        while place.0 != instance {
+            let (&way, _) = self.ways.iter().find(|&(_, &callee)| callee == place.0)?;
+            place = way;
+        }
+        Some(place.1)
+    }
+
     /// The number of the instance at the end of this way, a new one for a new way.
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;
@@ -336,8 +348,8 @@ impl Cells {
         self.ways.get(&way).copied()
     }
 
-    /// An `every-when` runs in these lanes, and has seen its context as often as that was entered by
-    /// now: there, whether it was entered since the last run (ENTER-08). Its context is a branch, and
+    /// An `every-when` runs in these lanes, and has seen each time by now that its context was
+    /// entered: there, whether it was entered since the last run (ENTER-08). Its context is a branch, and
     /// the lanes in which that lies; none on the top level.
     pub(super) fn run(
         &mut self,
@@ -345,10 +357,10 @@ impl Cells {
         context: Option<(Key, Option<Lanes>)>,
         runs: &[bool],
     ) -> Vec<bool> {
-        let entries: Vec<u64> = match &context {
+        let entered: Vec<u64> = match &context {
             Some((branch, lanes)) => match (self.branches.get(branch), lanes) {
-                (Some(bits), Some(lanes)) => lanes.iter().map(|&k| bits[k].entries).collect(),
-                (Some(bits), None) => bits.iter().map(|bit| bit.entries).collect(),
+                (Some(bits), Some(lanes)) => lanes.iter().map(|&k| bits[k].entered).collect(),
+                (Some(bits), None) => bits.iter().map(|bit| bit.entered).collect(),
                 (None, _) => vec![0; runs.len()],
             },
             None => vec![0; runs.len()],
@@ -356,11 +368,12 @@ impl Cells {
         let context = context.map_or(OUTERMOST, |(branch, _)| branch);
         let seen = self.seen.entry((context, at));
         let seen = seen.or_insert_with(|| vec![None; runs.len()]);
-        let seen = seen.iter_mut().zip(entries).zip(runs);
-        seen.map(|((seen, entries), &runs)| {
-            let since = runs && *seen != Some(entries);
+        let now = self.ticks + 1;
+        let seen = seen.iter_mut().zip(entered).zip(runs);
+        seen.map(|((seen, entered), &runs)| {
+            let since = runs && is_new(*seen, entered);
             if runs {
-                *seen = Some(entries);
+                *seen = Some(now);
             }
             since
         })

@@ -55,7 +55,7 @@ const LONGEST_REST: u64 = 32;
 #[derive(Clone, Copy, Default)]
 pub(super) struct Restless {
     times: u32,
-    /// Nobody watches it from the tick after this one up to that one, as [`Cells::runs`](super::cells::Cells::runs)
+    /// Nobody watches it from the tick after this one up to that one, as [`Cells::ticks`](super::cells::Cells::ticks)
     /// counts them.
     since: u64,
     until: u64,
@@ -252,22 +252,23 @@ impl Walk<'_, '_, '_> {
 
     /// Whether what this expression reads is written down in this tick.
     fn is_watched(&self, at: Key) -> bool {
-        let runs = self.cells.runs;
-        let rests = |of: &Restless| of.since < runs && runs <= of.until;
+        let ticks = self.cells.ticks;
+        let rests = |of: &Restless| of.since < ticks && ticks <= of.until;
         !self.cells.restless.get(&at).is_some_and(rests)
     }
 
     /// The expression does not stand in any lane, though it was watched. Whether nobody watches it for a while from
     /// the next tick on.
     fn does_not_stand(&mut self, at: Key) -> bool {
-        let runs = self.cells.runs;
+        let ticks = self.cells.ticks;
         let of = self.cells.restless.entry(at).or_default();
         of.times = of.times.saturating_add(1);
         let Some(more) = of.times.checked_sub(PATIENCE) else {
             return false;
         };
-        let rest = REST.checked_shl(more).unwrap_or(LONGEST_REST);
-        (of.since, of.until) = (runs, runs + rest.min(LONGEST_REST));
+        // The first rest, then twice as long each time.
+        let rest = (REST << more.min(u64::BITS / 2)).min(LONGEST_REST);
+        (of.since, of.until) = (ticks, ticks + rest);
         self.cells.stood.remove(&at);
         true
     }
@@ -446,8 +447,9 @@ impl Walk<'_, '_, '_> {
         let known: Vec<[usize; 2]> = pairs.iter().copied().filter(|&[_, now]| has(now)).collect();
         let same = unchanged(&read.value.data, &value.data, &known);
         let is_same = !same.contains(&false);
-        let in_all = || known.len() == value.active.iter().filter(|&&on| on).count();
-        if stay_there && value.active == read.value.active && (is_one || is_same && in_all()) {
+        // Two lanes that see the same one compare only that.
+        let in_all = value.active == read.value.active && *value.active == *task.active;
+        if stay_there && in_all && (is_one || is_same) {
             self.opens.were_compared(&read.value, value, is_same);
         }
         let mut same = same.into_iter();

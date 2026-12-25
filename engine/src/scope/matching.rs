@@ -4,7 +4,7 @@
 use std::collections::HashSet;
 
 use super::definitions::Sort;
-use super::{Context, Frame, Hole, Role, Step, Walk};
+use super::{Context, Frame, Hole, NON_FINITE, Role, Step, Walk};
 use crate::civil;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
@@ -29,7 +29,7 @@ pub(super) fn branches_of_a_match<'t>(tree: &'t Tree<'_>, node: usize) -> Option
 
 /// Whether these are branches, each a pattern and an expression, and at least one.
 fn are_branches(tree: &Tree<'_>, branches: &[usize]) -> bool {
-    let is_a_pair = |&k: &usize| tree.part_of(k).is_some_and(|pair| pair.len() == 2);
+    let is_a_pair = |&k: &usize| tree.call_of(k).is_some_and(|pair| pair.len() == 2);
     !branches.is_empty() && branches.iter().all(is_a_pair)
 }
 
@@ -126,7 +126,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// (MATCH-04).
     fn unknown_case(&mut self, node: usize, case: &str) {
         match part::of_head(case) {
-            part::DEVICES => self.unstated_at(node, part::DEVICES),
+            lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
             _ => self.open_at(node, part::LIBRARY),
         }
     }
@@ -176,7 +176,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
         fade: Option<usize>,
     ) {
-        let &[pattern, expression] = self.part_of(node).expect("a pair") else {
+        let &[pattern, expression] = self.call_of(node).expect("a pair") else {
             unreachable!("a pair")
         };
         let frame = self.frames.len();
@@ -204,6 +204,11 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
     fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+        let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
+        let leaves: Vec<_> = leaves.collect();
+        for (node, text) in leaves {
+            self.leaf_of_a_pattern(node, text);
+        }
         let mut names = Vec::new();
         let mut before = HashSet::new();
         let mut todo = vec![pattern];
@@ -222,10 +227,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             if self.leaf(node).map(leaf::kind) == Some(Kind::Blank) {
                 continue;
-            }
-            if self.tree.is_a_chain(node) {
-                // The model writes it out here, but not where it asks what the branches cover (DEFOP-31).
-                self.unstated_at(node, part::FAULT);
             }
             let written = self.tree.call_of(node).and_then(|call| {
                 let (&head, parts) = call.split_first()?;
@@ -257,6 +258,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             todo.extend(parts.iter().rev());
         }
         names
+    }
+
+    /// What stands in a pattern and is none may be no number either (READ-20), or one that no `Float` holds.
+    fn leaf_of_a_pattern(&mut self, node: usize, text: &str) {
+        match leaf::kind(text) {
+            Kind::NoNumber if self.in_a_declaration(node) => self.open_at(node, part::LIBRARY),
+            Kind::NoNumber => self.found("E-BLATT-01", self.line(node)),
+            Kind::Number if leaf::is_beyond_a_float(text) => self.open_at(node, NON_FINITE),
+            _ => {}
+        }
     }
 }
 

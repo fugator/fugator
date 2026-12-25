@@ -191,12 +191,12 @@ fn a_start_value_is_known_after_a_kernel() {
 }
 
 /// IF-02: a reader that no texel and no element needs has read nothing, wherever it stands in a GPU
-/// body: a Control without a `:default` that gets a value of another type than its first reader has does
-/// not stop the engine there. Where one needs it, it does (PORT-17, SRC-10).
+/// body: a start value that the engine does not compute does not stop it there. Where one needs it, it
+/// does (PORT-40).
 #[test]
 fn what_no_texel_needs_is_not_read() {
     let defined = "(defenum E (A) (B)) (defop g [(k Int)] -> Int k) (Control c)
-                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] (control c :init 1))))";
+                     (defop f [(k Int)] -> Int (fold k (range ROUNDS) (fn [a j] READER)))";
     for body in [
         "(generate (vox 2 1 1) (fn [p] (if (< p.px.x BELOW) 1 READER)))",
         "(generate (vox 2 1 1) (fn [p] (match (if (< p.px.x BELOW) (A) (B)) ((A) 1) ((B) READER))))",
@@ -208,9 +208,8 @@ fn what_no_texel_needs_is_not_read() {
     ] {
         let outcome = |needed: bool| {
             let (below, rounds) = if needed { ("0", "2") } else { ("9", "0") };
-            let text = format!("{defined}\n{body}\n;; @ 2 c 0.5").replace("BELOW", below);
-            // The signature of `g` says of which type its value is: beside a number no one knows that (NR-137).
-            let text = text.replace("READER", "(g (control c :init 1))");
+            let text = format!("{defined}\n{body}").replace("BELOW", below);
+            let text = text.replace("READER", "(g (control c :init (floor-int (sqrt -1.0))))");
             let text = text.replace("ROUNDS", rounds);
             let (program, recording) = (Program::new(&text), Recording::of_block(&text, 4));
             let mut device = StepByStep::default();

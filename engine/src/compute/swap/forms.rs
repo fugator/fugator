@@ -84,7 +84,8 @@ pub(super) struct Version<'v> {
     pub(super) cells: HashSet<usize>,
     /// The leaves of the names that a sequence holds.
     pub(super) held: HashSet<usize>,
-    /// The steps in which a sequence can stand: those that wait and those that last.
+    /// The steps in which a sequence can stand or before which it can, and what it asks: all but the forms through
+    /// which it goes.
     pub(super) steps: HashSet<usize>,
     /// Of each operator, whether it has state or reads the context of its call.
     pub(super) stateful: Vec<bool>,
