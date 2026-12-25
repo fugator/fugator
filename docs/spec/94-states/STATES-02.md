@@ -41,3 +41,38 @@ Außerhalb ist `to` ein Name wie jeder andere: Bindet ihn niemand, gibt es ihn n
 (defop to [(z Z)] -> Int (match z ((A) 1) ((B) 2)))
 (to (states (A) ((A) (to (B) :when true))))
 ```
+
+Ebenso in einem Programm aus Modulen, die beide ein `to` haben:
+
+```fuga clean value=1,2,2
+(module haupt)
+(use teile :as t)
+(defenum Z (A) (B))
+(defop to [(z Z)] -> Int (match z ((A) 1) ((B) 2)))
+(to (states (A) ((A) (to (B) :when true))))
+;; ---
+(module teile)
+(defop to [] -> Float 1.0)
+```
+
+Im Anfang, hinter `:events` und im Ziel ist `to` auch dort der Operator des Moduls:
+
+```fuga clean value=1,1,1,2,2,1
+(module haupt)
+(use teile :as t)
+(defenum Z (A) (B))
+(defenum T (Los) (Halt))
+(defop to [(x a)] -> a x)
+(defop back-to [(x a)] -> a x)
+(OscIn pult :port 8000 :out [(op (Events T) :at "/op")])
+(match (states (to (to (A))) :events (to (to (port pult op)))
+         ((A) (to (to (B)) :on (Los)))
+         ((B) (back-to (A) :on (Halt))))
+  ((A) 1) ((B) 2))
+;; @ 4 pult op (Los)
+;; @ 8 pult op (Halt)
+;; ---
+(module teile)
+(defop to [] -> Float 1.0)
+(defop back-to [] -> Float 1.0)
+```
