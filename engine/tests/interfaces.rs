@@ -335,3 +335,27 @@ fn a_further_variable_chooses_no_instance() {
     let outcome = answer(&of(other, "1.0"));
     assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
 }
+
+/// IFACE-11: an operator that calls itself with a value of another type takes the method for that one there. Where the
+/// engine stops instead, it gives nothing wrong.
+#[test]
+fn each_depth_of_a_recursion_takes_its_method() {
+    const DEFINITIONS: &str = "(definterface N [t] (m [(a t)] -> Int))
+        (instance N Float (m [a] 1))
+        (instance N Bool (m [a] 2))
+        (defop g [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (g true (- n 1))))
+        (defop h [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (h x (- n 1))))";
+    for (deep, direct) in [
+        ("(g 1.5 1)", "(m true)"),
+        ("(g 1.5 3)", "(m true)"),
+        ("(g true 2)", "(m true)"),
+        ("(h 1.5 2)", "(m 1.5)"),
+        ("(h true 2)", "(m true)"),
+    ] {
+        let of = |main: &str| values(&format!("{DEFINITIONS}\n{main}"));
+        let there = of(deep);
+        assert!(there.is_none() || there == of(direct), "{deep}: {there:?}");
+        // Where one type stands at every depth, nothing stops it.
+        assert_eq!(there.is_none(), deep.starts_with("(g 1.5"), "{deep}");
+    }
+}
