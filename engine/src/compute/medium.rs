@@ -7,7 +7,7 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::raster::LARGE;
 use super::{Task, Walk};
-use crate::column::{Column, Data, Extent, Raster};
+use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
 use crate::scope::{OUTPUT_SIZE, Role};
@@ -73,7 +73,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_look(&self, at: Key, reads: Reads<'_>, active: &Mask) -> Vec<Task> {
         Task::each(at.0, reads.nodes(), active)
     }
 
@@ -81,7 +81,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         reads: Reads<'_>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
@@ -113,7 +113,7 @@ impl<'t> Walk<'t, '_, '_> {
                 let mut voices = silence(lanes);
                 if content.is_some() {
                     let calls = self.ways(at, lanes);
-                    let lanes = times.into_iter().zip(calls).zip(&active).enumerate();
+                    let lanes = times.into_iter().zip(calls).zip(&*active).enumerate();
                     for (lane, ((time, call), _)) in lanes.filter(|of| *of.1.1) {
                         // Silence before the first event (FILE-18).
                         voices[lane] = time.map_or_else(Default::default, |time| {
@@ -150,7 +150,7 @@ impl<'t> Walk<'t, '_, '_> {
             let Data::Events(events) = &self.computed((instance, events)).data else {
                 unreachable!("the checker saw events behind `:on`")
             };
-            let cell = self.cells.values.get(&at);
+            let cell = self.cells.values.get(&at).map(|cell| &**cell);
             let before = |lane: usize| match cell {
                 Some(Column {
                     data: Data::ShowTime(sums),
@@ -166,9 +166,9 @@ impl<'t> Walk<'t, '_, '_> {
             let times = (0..active.len()).map(|lane| active[lane].then(|| time(lane))?);
             let times: Vec<Option<i128>> = times.collect();
             let sums = times.iter().map(|time| time.unwrap_or(0)).collect();
-            let begun = times.iter().map(Option::is_some).collect();
+            let begun: Mask = times.iter().map(Option::is_some).collect();
             let sums = Column::new(Data::ShowTime(sums), begun);
-            self.written.push((at, sums));
+            self.write(at, sums);
             return Ok(times);
         }
         let Some(&time) = reads.args.first() else {
@@ -186,7 +186,7 @@ impl<'t> Walk<'t, '_, '_> {
         at @ (instance, _): Key,
         reads: Reads<'_>,
         content: Option<&Arc<Medium>>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let of = reads.of.expect("the checker saw the source");
         let declared = &self.scoped.outside.sources.devices[of];
@@ -290,7 +290,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let &[name, content] = args else {
             unreachable!("the checker counted the arguments")
@@ -313,7 +313,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         instance: usize,
         args: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let args: Vec<&Column> = args.iter().map(|&k| self.computed((instance, k))).collect();
         let made = |lane: usize| -> Rc<(String, Vec<Value>)> {

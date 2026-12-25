@@ -856,7 +856,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.same_type(nodes, pair.varied)?;
             let column = self.refitted(pair, first, cell, column, None)?;
             let at = self.moved((from, leaf), at);
-            self.to.values.insert(at, column);
+            self.to.values.insert(at, column.into());
         }
         Ok(())
     }
@@ -909,7 +909,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 _ => Cell::Unread,
             };
             let column = self.refitted(pair, [node, other], cell, column, anew.as_deref())?;
-            self.to.values.insert(at, column);
+            self.to.values.insert(at, column.into());
             if is_an_every {
                 self.slower.insert((from, node), at);
                 if let Some(sums) = cells.sums.get(&(from, node)) {

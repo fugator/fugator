@@ -5,7 +5,7 @@ use std::rc::Rc;
 
 use super::Walk;
 use crate::civil::{self, Civil, Zone};
-use crate::column::{Column, Data, Lists};
+use crate::column::{Column, Data, Lists, Mask};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
 
@@ -25,7 +25,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         of: Text,
         nodes: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         // A text that it makes is no more than a few times as long as what it reads.
         let read = self.length_of_texts(instance, nodes, &active);
@@ -99,7 +99,7 @@ impl Walk<'_, '_, '_> {
         &self,
         of: &[Option<T>],
         data: impl Fn(Vec<T>) -> Data,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Column {
         let numbers = data(of.iter().map(|of| of.unwrap_or_default()).collect());
         let one = of.iter().enumerate().map(|(lane, of)| of.map(|_| lane));
@@ -112,7 +112,7 @@ impl Walk<'_, '_, '_> {
         instance: usize,
         parts: &[Part],
         nodes: &[usize],
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         self.more_elements(self.length_of_texts(instance, nodes, &active))?;
         let args = nodes[1..].iter();

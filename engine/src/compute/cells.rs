@@ -13,7 +13,8 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::each::Arranged;
-use super::instances::Lanes;
+use super::formula::Known;
+use super::instances::{Frames, Lanes};
 use super::readback::Held;
 use super::renew::OUTERMOST;
 use super::stands::{Restless, Stood};
@@ -251,7 +252,7 @@ pub(crate) struct Cells {
     pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
-    pub(super) values: BTreeMap<Key, Column>,
+    pub(super) values: BTreeMap<Key, Rc<Column>>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
     /// How many activations each `pulse-every` has counted (EVERY-14).
@@ -284,6 +285,10 @@ pub(crate) struct Cells {
     pub(super) stood: BTreeMap<Key, Stood>,
     /// What was found changed each time.
     pub(super) restless: BTreeMap<Key, Restless>,
+    /// What the ticks have found out of each node of the program. It is no state either.
+    pub(super) known: Vec<Known>,
+    /// The memory of the instances of the tick before.
+    pub(super) frames: Frames,
 }
 
 /// Whether a context was entered since the body of an `every-when` ran in it, if it did (ENTER-08).
@@ -474,7 +479,7 @@ impl Cells {
     /// Takes away what a name holds, or the rounds of a `repeat`, in these lanes.
     pub(super) fn forget(&mut self, at: Key, lanes: &[bool]) {
         if let Some(cell) = self.values.get_mut(&at) {
-            off(&mut cell.active, lanes);
+            off(Rc::make_mut(cell).lanes_mut(), lanes);
         }
         if let Some(rounds) = self.steps.get_mut(&at) {
             off(rounds, lanes);
@@ -647,7 +652,7 @@ impl Cells {
             // The lanes of a `for-each` in it are those of its own elements.
             inside.extend(calls.filter(|callee| !self.elements.contains_key(callee)));
             for (_, column) in self.values.range_mut(range.clone()) {
-                column.grow(lanes);
+                Rc::make_mut(column).grow(lanes);
             }
             for (_, held) in self.readbacks.range_mut(range.clone()) {
                 held.columns().for_each(|column| column.grow(lanes));
@@ -694,12 +699,14 @@ impl Cells {
             }
         }
         let rest = |column: &mut Column| {
-            for (active, &gone) in column.active.iter_mut().zip(lanes) {
+            for (active, &gone) in column.lanes_mut().iter_mut().zip(lanes) {
                 *active &= !gone;
             }
             column.active.contains(&true)
         };
-        clear(&mut self.values, range.clone(), rest);
+        clear(&mut self.values, range.clone(), |cell| {
+            rest(Rc::make_mut(cell))
+        });
         clear(&mut self.readbacks, range.clone(), |held| {
             let mut some = false;
             for column in held.columns() {
@@ -804,7 +811,7 @@ mod tests {
         let (first, new) = cells.elements_of(1, elements(&[5, 6, 7]), &[true]);
         assert_eq!(new, [true; 3]);
         let state = Column::new(Data::Int(vec![1, 2, 3]), vec![true; 3]);
-        cells.values.insert((1, 0), state);
+        cells.values.insert((1, 0), state.into());
 
         let (then, new) = cells.elements_of(1, elements(&[8, 7, 5]), &[true]);
         assert_eq!((then[1], then[2]), (first[2], first[0]));
@@ -812,7 +819,7 @@ mod tests {
         let is_new = |lane: usize| lane == first[1];
         assert_eq!(new, [is_new(0), is_new(1), is_new(2)]);
         let kept: Vec<bool> = new.iter().map(|&new| !new).collect();
-        assert_eq!(cells.values[&(1, 0)].active, kept);
+        assert_eq!(cells.values[&(1, 0)].active[..], kept);
 
         for tick in 9..99 {
             let (lanes, _) = cells.elements_of(1, elements(&[tick, tick + 1]), &[true]);

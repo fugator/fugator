@@ -12,7 +12,7 @@ use super::target::{Painting, Target};
 use super::triangles::{self, Triangles};
 use super::{Task, Walk};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data, Piece};
+use crate::column::{Column, Data, Mask, Piece};
 use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
 use crate::scope::{Drawing, Says};
 
@@ -433,7 +433,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// What a drawing needs: what a slot computes now, or its arguments and options.
-    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_draw(&self, at: Key, drawing: &Drawing, active: &Mask) -> Vec<Task> {
         let current = self
             .drawn
             .get(&at)
@@ -444,7 +444,7 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    pub(super) fn compute_draw(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_draw(&self, at: Key, active: Mask) -> Column {
         let given = &self.drawn[&at].given;
         // A lane that does not draw takes over a value of no meaning.
         let some = given.iter().flatten().next().expect("a lane draws");

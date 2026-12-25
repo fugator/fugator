@@ -7,7 +7,7 @@ use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
 use super::{Task, Walk};
 use crate::Value;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::port::Read;
 use crate::scope::Status;
 
@@ -52,7 +52,7 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The start value, where the tick reads that.
-    pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &[bool]) -> Vec<Task> {
+    pub(super) fn needs_of_read(&self, at: Key, read: usize, active: &Mask) -> Vec<Task> {
         if self.read[&at].is_some() {
             return Vec::new();
         }
@@ -72,7 +72,7 @@ impl Walk<'_, '_, '_> {
         &mut self,
         at: Key,
         read: usize,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
         let read = &self.scoped.outside.reads[read];
@@ -93,13 +93,13 @@ impl Walk<'_, '_, '_> {
         };
         // The cell of an input runs in every tick (PREV-03).
         if let Some(name) = self.scoped.cell_of(id).filter(|_| read.is_input) {
-            self.written.push(((instance, name), value.clone()));
+            self.write((instance, name), value.clone());
         }
         Ok(value)
     }
 
     /// `(fired? t)`: whether the tick reads an event of the trigger (SRC-20).
-    pub(super) fn compute_fired(&self, at: Key, active: Vec<bool>) -> Column {
+    pub(super) fn compute_fired(&self, at: Key, active: Mask) -> Column {
         let Some(Data::Events(events)) = self.read[&at].as_ref().map(|read| &read.data) else {
             unreachable!("a trigger gives events")
         };

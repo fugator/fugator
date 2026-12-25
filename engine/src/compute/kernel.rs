@@ -625,10 +625,10 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         if args.iter().any(Held::is_the_same) {
             return self.computed_before(args, &mut |_, args| {
-                let args = args.iter().map(|&arg| Column::new(arg.clone(), vec![true]));
+                let args = args.iter().map(|&arg| Column::new(arg.clone(), [true]));
                 let args: Vec<Column> = args.collect();
                 let args: Vec<&Column> = args.iter().collect();
-                Ok(operators::apply(op, &args, vec![true]).data)
+                Ok(operators::apply(op, &args, [true].into()).data)
             });
         }
         if let (Op::Equal, [a, b]) = (op, args) {
@@ -1119,7 +1119,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
 
     /// The cell of this name in an instance outside the delegate, where it holds a value in this lane.
     fn cell(&self, instance: usize, name: usize, lane: usize) -> Option<&'w Column> {
-        let cell = self.walk.cells.values.get(&(instance, name));
+        let cell = self
+            .walk
+            .cells
+            .values
+            .get(&(instance, name))
+            .map(|cell| &**cell);
         // An element of a `for-each` that is new has no lane there yet.
         cell.filter(|cell| cell.active.get(lane) == Some(&true))
     }
@@ -1195,7 +1200,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         let held = match &walk.scoped.roles[node] {
             Role::Literal => {
-                let literal = literal(self.leaf(node), walk.typed.floats[node], vec![true]);
+                let literal = literal(self.leaf(node), walk.typed.floats[node], [true].into());
                 match self.scalar(&literal.data, 0) {
                     Some((what, value)) => Held {
                         what,
@@ -1787,7 +1792,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if self.bodies.len() >= MOST {
             return Err(self.too_large());
         }
-        let params = self.walk.params(of.base).into_iter();
+        let params = self.walk.params(of.base).into_owned().into_iter();
         let is_an_operator = matches!(self.walk.scoped.roles[of.base], Role::Defop(_));
         self.bodies.push(Body {
             code: of.base..self.walk.scoped.ends[of.base],

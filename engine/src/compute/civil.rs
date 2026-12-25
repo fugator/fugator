@@ -12,7 +12,7 @@ use super::kernel::fields_of;
 use super::text::strings;
 use super::time::{each, over_times};
 use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part, Zone};
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Mask};
 use crate::op::Op;
 use crate::time::LONG;
 
@@ -111,7 +111,7 @@ impl Walk<'_, '_, '_> {
         &self,
         (instance, id): Key,
         of: Dated,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let args = self.arguments(id).iter();
         let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
@@ -156,7 +156,7 @@ impl Walk<'_, '_, '_> {
         (instance, time): Key,
         pattern: &[Part],
         language: Option<Language>,
-        active: Vec<bool>,
+        active: Mask,
     ) -> Result<Column, &'static str> {
         let lanes = active.iter().filter(|&&a| a).count();
         let longest: usize = pattern.iter().map(Part::longest).sum();
