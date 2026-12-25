@@ -3,11 +3,12 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it. The graph comes next to them, painting after that; so far there is
-neither.
+Controls and triggers with which one plays it. Its rasters a GPU computes ([../gpu/](../gpu/README.md)), and its
+pictures, films and sounds [../media/](../media/README.md) reads and plays, whose crates nothing here uses. The graph
+comes next to them, painting after that; so far there is neither.
 
-It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the part for the GPU
-build without it.
+It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the parts for the GPU
+and for pictures, films and sound build without it.
 
 ```
 Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
@@ -19,13 +20,16 @@ src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/paint.rs        the piece between egui and wgpu
+src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
-tests/performer.rs  a program that performs beside a window, and its recording
+tests/light.rs      what each GPU makes of light, beside what the CPU makes of it
+tests/gpus/         the GPUs of this computer, for these two
+tests/performer.rs  a program that performs beside a window, its recording, and its films and sounds
 tests/rings.fuga    a program to try the window with
 ../deny.toml        the licences a crate may carry (ADR-0083)
 ```
@@ -38,10 +42,12 @@ In this folder
 cargo run --release --locked -- tests/rings.fuga
 ```
 
-builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
-it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
-and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
-and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
+cannot read, says what else it takes. On Linux it needs the library ALSA of the system to build (`libasound2-dev` on
+Debian and Ubuntu). What computes is what `fugator-gpu` takes, a graphics card before all others, and standard error
+says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same order that can
+draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is closed, and with
+2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
@@ -53,10 +59,15 @@ did not begin, and where there is no window either, the editor opens with the re
 error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
 **What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
-`main` a second. What a clock of the screen would be, the model does not know (box `display-clock` of `60-islands`), nor
-does any rule say that the picture grows with the window. So its size comes from the call, as with `play`, or else is
-1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves
-pictures out, never a tick.
+`main` a second, and with what `fugator-media play` reads and plays. What a clock of the screen would be, the model
+does not know (box `display-clock` of `60-islands`), nor does any rule say that the picture grows with the window. So
+its size comes from the call, as with `play`, or else is 1280 by 720, and the window shows it as large as it fits,
+over black. A window that is slower than the program leaves pictures out, never a tick.
+
+The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
+of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
+by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
+be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
@@ -88,7 +99,8 @@ that takes the new one all the same. Where the engine has stopped, or the first 
 is saved with another text begins anew, and so does the program as its files are, with the button for it.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
-after it opens the card again. The window looks for a card by itself, twice a second.
+after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
+five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
 of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
@@ -100,9 +112,8 @@ that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 
 where someone does something there.
 
 A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. On that way the CPU makes the numbers of a screen out of light,
-which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
-whether a program and its window hinder each other on one card, needs a computer with a graphics card.
+engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
+each other on one card, needs a computer with a graphics card.
 
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the

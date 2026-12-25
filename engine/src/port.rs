@@ -11,6 +11,7 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
@@ -470,14 +471,14 @@ pub(crate) struct Post {
     /// What the `Stored` hold.
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
-    pub(crate) pictures: Pictures,
+    pub(crate) pictures: RefCell<Pictures>,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
     /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
     /// names of who sent them and of the output.
     gone: HashMap<(String, String), Gone>,
     /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
-    pub(crate) asked: HashSet<usize>,
+    pub(crate) asked: RefCell<HashSet<usize>>,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -506,10 +507,10 @@ impl Post {
             sent: 0,
             opened: opened.collect(),
             store: Store::default(),
-            pictures: Pictures::default(),
+            pictures: RefCell::default(),
             clock: None,
             gone: HashMap::new(),
-            asked: HashSet::new(),
+            asked: RefCell::default(),
             latest,
             behind: None,
             held: Load::default(),
@@ -1129,9 +1130,9 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         sent: 0,
         opened: Vec::new(),
         store: Store::default(),
-        pictures: Pictures::default(),
+        pictures: RefCell::default(),
         gone: HashMap::new(),
-        asked: HashSet::new(),
+        asked: RefCell::default(),
         latest: 0,
         behind: None,
         clock: None,

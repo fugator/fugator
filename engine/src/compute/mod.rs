@@ -255,7 +255,7 @@ struct Walk<'t, 'a, 'r> {
     /// with how many texels it had.
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
-    texels: usize,
+    texels: Cell<usize>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
@@ -325,7 +325,7 @@ pub(crate) fn tick(
         in_blocks: blocks::MOST_STEPS,
         to_look_at: Cell::new(usize::MAX),
         without_a_kernel: BTreeMap::new(),
-        texels: 0,
+        texels: Cell::new(0),
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
         makers: RefCell::default(),
