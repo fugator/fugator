@@ -480,9 +480,24 @@ impl<'a> Walk<'_, 'a> {
         });
     }
 
+    /// Whether something stands in the place of a name, and just the same in the declaration of a source: the model
+    /// compares the texts.
+    fn is_declared_as_no_name(&self, named: usize) -> bool {
+        let tree = self.tree;
+        let is_the_same = |&top: &usize| {
+            let declared = tree.children(top).get(1);
+            let declared = declared.filter(|_| tree.head(top) != Some("defisland"));
+            declared.is_some_and(|&of| self.leaf(of).is_none() && tree.text(of) == tree.text(named))
+        };
+        self.leaf(named).is_none() && tree.tops().iter().any(is_the_same)
+    }
+
     /// What the checker finds at the name of what is read and at the output it is read from: each rule for itself, so
     /// that a name which two things have can give two findings.
     fn of_a_source(&mut self, at: usize, (named, called): (usize, usize), is_input: bool) {
+        if self.is_declared_as_no_name(named) {
+            return self.open_at(at, FAULT);
+        }
         let [source, port] = [named, called].map(|node| self.leaf(node).unwrap_or_default());
         let outside = &self.out.outside;
         let mut devices = outside.sources.devices.iter();
