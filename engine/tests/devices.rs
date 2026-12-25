@@ -666,8 +666,8 @@ fn no_module_has_to_see_what_comes_in() {
     }
 }
 
-/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name:
-/// what comes in with it is lost, and the host hears of it.
+/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name, which
+/// no `use` can name (MOD-46). What comes in with it is lost until #804, and the host hears of it.
 #[test]
 fn what_no_line_can_name_does_not_come_in() {
     let devices =
