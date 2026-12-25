@@ -133,9 +133,12 @@ impl Checker<'_, '_> {
 
     /// What an output for sound gets: an `Audio` or a sample (DEVICE-76).
     pub(super) fn is_heard(&mut self, of: Type, node: usize) {
-        if self.types.now(of) == AUDIO {
-            self.heard.push(node);
-        } else {
+        let is_whole = self.types.now(of) == AUDIO;
+        // Of a hole nobody knows it.
+        if !self.types.is_any(of) {
+            self.heard.push((node, is_whole));
+        }
+        if !is_whole {
             self.expect(FLOAT, of, node, MISFIT);
         }
     }
@@ -174,9 +177,11 @@ impl Checker<'_, '_> {
         }
         let mut wrong = Vec::new();
         for of in &scoped.outside.sounds {
-            let is_whole = self.heard.iter().any(|&node| self.lies_in(node, of.node));
+            let mut heard = self.heard.iter();
+            let fits_not = heard
+                .any(|&(node, is_whole)| is_whole != of.is_whole && self.lies_in(node, of.node));
             let place = (self.line(of.node), of.sink);
-            if of.is_whole != is_whole && !wrong.contains(&place) {
+            if fits_not && !wrong.contains(&place) {
                 wrong.push(place);
                 self.finds_beside_the_types(place.0);
             }

@@ -588,18 +588,18 @@ fn a_device_in_a_module_takes_what_comes_in() {
         format!(
             "(module haupt)\n(use technik)\n{uses}(defop s [] -> Float 0.5)\n\
              (send (port s ort) -> a) (send (port s wahl) -> b) (send (port s orte) -> c)\n\
-             [(if (ok? s) (s) 0.0) (port s level)]"
+             [(if (ok? s) (s) 0.0) (port s pegel)]"
         )
     };
     let devices = "\n;; ---\n(module technik)\n(defrecord Ort (x Int))\n(defenum Wahl (An) (Zu (ort Ort)))\n\
                    (OscIn s :port 9000 :out [(ort (Events Ort)) (wahl (Events Wahl)) (orte (Events (List Ort))) \
-                     (level Float :init 0.0)])";
+                     (pegel Float :init 0.0)])";
     let come = [
         message("/ort", &[Argument::Whole(3)]),
         message("/wahl/An", &[]),
         message("/wahl/Zu", &[Argument::Whole(4)]),
         message("/orte", &[]),
-        message("/level", &floats(&[0.25])),
+        message("/pegel", &floats(&[0.25])),
         Incoming::Gone("s".to_string()),
     ];
     let come = come.map(|of| (1, of)).to_vec();
@@ -703,16 +703,16 @@ fn what_no_line_can_name_does_not_come_in() {
 /// while it is gone the program does not hear.
 #[test]
 fn a_device_that_goes_is_gone_in_the_recording() {
-    let of = "(OscIn s :port 9000 :timeout 0.03 :out [(level Float :init 0.25) (a (Events Float))])\n\
-              (send (port s level) -> level) (send (count (port s a)) -> a) (send (ok? s) -> da)\n\
+    let of = "(OscIn s :port 9000 :timeout 0.03 :out [(pegel Float :init 0.25) (a (Events Float))])\n\
+              (send (port s pegel) -> pegel) (send (count (port s a)) -> a) (send (ok? s) -> da)\n\
               (send (seconds (age s)) -> alter)";
     let (gone, back) = (|| Incoming::Gone("s".into()), || Incoming::Back("s".into()));
-    let level = |x: f32| message("/level", &floats(&[x]));
+    let pegel = |x: f32| message("/pegel", &floats(&[x]));
     let incoming = vec![
         (0, gone()),
-        (1, level(0.5)),
+        (1, pegel(0.5)),
         (3, back()),
-        (4, level(0.75)),
+        (4, pegel(0.75)),
         (4, message("/a", &floats(&[1.0]))),
         (7, gone()),
         (9, back()),
@@ -721,8 +721,38 @@ fn a_device_that_goes_is_gone_in_the_recording() {
     assert_eq!(host.refused.len(), 1);
     assert!(same(&host.ticks, &rehearsed(of, &host)));
     let values = |k: usize| format!("{:?}", host.ticks[k].effects);
-    // It has let go of the level, and is there.
+    // It is there.
     assert_ne!(values(2), values(1));
+}
+
+/// NR-218: no text says whether an output falls to its start value where the program itself calls it `level`, `held` or
+/// `audio`, or whether what came in at its `notes` is let go. So the program does not hear that such a device goes, but
+/// for one that has not delivered anything yet.
+#[test]
+fn a_device_goes_where_the_text_says_what_it_delivers_last() {
+    let refused = |output: &str, incoming: &[(u64, Incoming)]| {
+        let of =
+            format!("(OscIn s :port 9000 :out [(zahl Float :init 0.0) {output}])\n(port s zahl)");
+        let host = played(&of, 5, incoming.to_vec());
+        assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
+        host.refused
+    };
+    let number = |at: &str| (1, message(at, &floats(&[0.5])));
+    let gone = (3, Incoming::Gone("s".into()));
+    for name in ["level", "held", "audio", "notes"] {
+        let output = format!("({name} (Events Float))");
+        let at = format!("/{name}");
+        assert!(
+            refused(&output, std::slice::from_ref(&gone)).is_empty(),
+            "{name}"
+        );
+        let of = refused(&output, &[number(&at), gone.clone()]);
+        assert_eq!(of.len(), 1, "{name}");
+        assert!(of[0].1.contains("NR-218"), "{of:?}");
+        // What came in at `notes` counts, and of the others the name.
+        let of = refused(&output, &[number("/zahl"), gone.clone()]);
+        assert_eq!(of.is_empty(), name == "notes", "{name}");
+    }
 }
 
 const BUTTONS: &str = "(Gpio g :pin 17) (Keyboard t) (AudioIn m)\n\

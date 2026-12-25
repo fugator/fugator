@@ -349,8 +349,8 @@ struct Checker<'t, 'a> {
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
     /// The type of each Control, once it is known (SRC-25).
     controls: Vec<Option<Type>>,
-    /// The expressions that give an `Audio` to an output for sound.
-    heard: Vec<usize>,
+    /// The expressions that give something to an output for sound, each with whether that is an `Audio`.
+    heard: Vec<(usize, bool)>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
