@@ -20,6 +20,16 @@ const CONDITIONS: [&str; 6] = [
     "(every-when (= (mod t 4) 2) (< (mod t 7) 3))",
 ];
 
+/// Conditions that ask whether the context around the `cond` was entered, some of them only when they run.
+const ASKING_CONDITIONS: [&str; 6] = [
+    "false",
+    "(and (entered?) (< t 7))",
+    "(every-when (= (mod t 4) 2) (entered?))",
+    "(= (mod t 3) 0)",
+    "(let [g (if (entered?) (= (mod t 2) 0) (not (prev g false)))] g)",
+    "(every-when (< (mod t 5) 3) (if (entered?) (= t 6) (= (mod t 2) 1)))",
+];
+
 /// Values that hold state; `K` is another number in each case.
 const VALUES: [&str; 4] = [
     "K",
@@ -64,13 +74,13 @@ impl Cases<'_> {
 }
 
 /// Cases with every two of the conditions beside another one, and these values in turn.
-fn each_with(values: &[&str], mut check: impl FnMut(Cases<'_>)) {
+fn each_with(conditions: [&str; 6], values: &[&str], mut check: impl FnMut(Cases<'_>)) {
     let value = |k: usize| values[k % values.len()].replace('K', &(k % 4 + 1).to_string());
-    for (i, a) in CONDITIONS.into_iter().enumerate() {
-        for (j, b) in CONDITIONS.into_iter().enumerate() {
-            let k = i * CONDITIONS.len() + j;
+    for (i, a) in conditions.into_iter().enumerate() {
+        for (j, b) in conditions.into_iter().enumerate() {
+            let k = i * conditions.len() + j;
             check(Cases {
-                conditions: [a, b, CONDITIONS[(i + 2 * j + 1) % CONDITIONS.len()]],
+                conditions: [a, b, conditions[(i + 2 * j + 1) % conditions.len()]],
                 values: [k, k + 1, k + 3, k + 6].map(value),
             });
         }
@@ -84,7 +94,7 @@ fn is_computed(outcome: &Outcome) -> bool {
 /// COND-04: a `cond` in which nothing asks for `(entered?)` gives what the `if` in each other give, wherever it stands.
 #[test]
 fn a_cond_is_its_stairs() {
-    each_with(&VALUES, |of| {
+    each_with(CONDITIONS, &VALUES, |of| {
         for place in PLACES {
             let [cond, stairs] = [of.cond(), of.stairs()].map(|form| place.replace("HERE", &form));
             let outcome = answer(&cond);
@@ -98,7 +108,7 @@ fn a_cond_is_its_stairs() {
 #[test]
 fn the_cases_lie_side_by_side() {
     let cases = "(defenum Case (A) (B) (C) (D))";
-    each_with(&ASKING, |of| {
+    each_with(CONDITIONS, &ASKING, |of| {
         let ([a, b, c], [x, y, z, last]) = (&of.conditions, &of.values);
         let which = format!("(if {a} (A) (if {b} (B) (if {c} (C) (D))))");
         let branches = format!("((A) {x}) ((B) {y}) ((C) {z}) ((D) {last})");
@@ -136,8 +146,8 @@ fn a_condition_stands_in_no_case() {
 /// place of the cycle of its cases.
 #[test]
 fn a_swap_between_a_cond_and_its_stairs_changes_nothing() {
-    each_with(&VALUES, |of| {
-        for place in &PLACES[..4] {
+    each_with(CONDITIONS, &VALUES, |of| {
+        for place in PLACES {
             let [cond, stairs] = [of.cond(), of.stairs()].map(|form| place.replace("HERE", &form));
             let stays = answer(&cond);
             for (old, new) in [(&cond, &stairs), (&stairs, &cond)] {
@@ -150,15 +160,39 @@ fn a_swap_between_a_cond_and_its_stairs_changes_nothing() {
     });
 }
 
-/// COND-03, COND-07: a swap from one `cond` to the same one goes on with the bits of its cases.
+/// COND-03, COND-07: a swap from one `cond` to the same one goes on with the bits of its cases, and with what its
+/// conditions know of the context around it.
 #[test]
-fn a_swap_to_the_same_cond_enters_no_case() {
-    each_with(&ASKING, |of| {
-        for place in &PLACES[..4] {
+fn a_swap_to_the_same_cond_enters_nothing() {
+    let check = |of: Cases<'_>| {
+        for place in PLACES {
             let text = place.replace("HERE", &of.cond());
             let stays = answer(&text);
+            assert!(is_computed(&stays), "{text}: {stays:?}");
             for tick in [2, 5] {
                 let text = format!("{text}\n;; === swap {tick}\n{text}");
+                assert_eq!(answer(&text), stays, "{text}");
+            }
+        }
+    };
+    each_with(CONDITIONS, &ASKING, check);
+    each_with(ASKING_CONDITIONS, &ASKING, check);
+    each_with(ASKING_CONDITIONS, &VALUES, check);
+}
+
+/// COND-07, ENTER-08: where a `cond` runs in every tick and its first case never holds, the branch in which the second
+/// condition lies in the stairs is entered when what is around the `cond` is. So a swap to the `cond` changes nothing
+/// for a condition that asks, not even for one that has yet to see it.
+#[test]
+fn a_condition_goes_on_from_the_stairs_to_the_cond() {
+    each_with(ASKING_CONDITIONS, &VALUES, |mut of| {
+        of.conditions = ["false", of.conditions[0], "false"];
+        for place in [0, 1, 4, 5].map(|k| PLACES[k]) {
+            let [cond, stairs] = [of.cond(), of.stairs()].map(|form| place.replace("HERE", &form));
+            let stays = answer(&stairs);
+            assert_eq!(answer(&cond), stays, "{cond}");
+            for tick in [2, 3, 5, 6] {
+                let text = format!("{stairs}\n;; === swap {tick}\n{cond}");
                 assert_eq!(answer(&text), stays, "{text}");
             }
         }

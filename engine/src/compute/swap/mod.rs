@@ -178,6 +178,8 @@ struct Swap<'v, 'c> {
     contexts: HashMap<Key, Key>,
     /// The `if` of later cases of a `cond` in the new version that get a bit, each with the context around the `cond`.
     later: Vec<[Key; 2]>,
+    /// The `every-when` of the old version that have seen an entry of their context.
+    looking: BTreeSet<Key>,
     /// Where an `every-when` goes.
     slower: HashMap<Key, Key>,
     /// The sequence in which each step of the old version stands.
@@ -631,6 +633,10 @@ impl<'v, 'c> Swap<'v, 'c> {
             is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
             later: Vec::new(),
+            looking: (from.seen.iter())
+                .filter(|(_, seen)| seen.iter().any(Option::is_some))
+                .map(|(&(_, every), _)| every)
+                .collect(),
             slower: HashMap::new(),
             sequences: HashMap::new(),
             looks,
@@ -667,7 +673,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         swap.entries();
-        swap.side_by_side();
+        swap.side_by_side()?;
         if reading.is_as_a_match && from.ran && !looks {
             swap.look_at_each_is()?;
         }
@@ -906,6 +912,16 @@ impl<'v, 'c> Swap<'v, 'c> {
             if let Some(anew) = anew {
                 self.moved((from, node), at);
                 self.to.forced.insert(at, anew);
+            }
+        }
+        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
+        let looking: Vec<Key> = self.looking.range(range.clone()).copied().collect();
+        for every in looking {
+            let value = cells.values.get(&every);
+            if value.is_none_or(|of| !of.active.contains(&true))
+                && let Some(other) = self.form(found, every.1)?
+            {
+                self.slower.insert(every, (to, other));
             }
         }
         for (&(_, node), counts) in cells.counts.range(range.clone()) {
@@ -1474,8 +1490,10 @@ impl<'v, 'c> Swap<'v, 'c> {
     /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
     /// version has an `if` in the last branch of another one there (COND-07). Where that `if` did not run, no case in it
     /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now, and
-    /// where its body has seen each time that the `if` was entered (ENTER-08), it has seen each of that context.
-    fn side_by_side(&mut self) {
+    /// where its body has seen each time that the `if` was entered (ENTER-08), it has seen each of that context. Where it
+    /// still waits for one, it waits there, too; the model forgets that where the body has run in that context before
+    /// the `if` came to be, in a version with a `cond`.
+    fn side_by_side(&mut self) -> Result<(), &'static str> {
         let side = self.versions[NEW].side;
         for [later, around] in std::mem::take(&mut self.later) {
             let bits = self
@@ -1483,32 +1501,47 @@ impl<'v, 'c> Swap<'v, 'c> {
                 .branches
                 .remove(&later)
                 .expect("the bit of a later case");
-            for value in side.scoped.cases(side.tree, later.1).values {
+            let cases = side.scoped.cases(side.tree, later.1);
+            for &value in &cases.values {
                 let of = self.to.branches.get_mut(&(later.0, value));
                 for (of, bit) in of.into_iter().flatten().zip(&bits) {
                     of.was &= !bit.known || bit.was;
                 }
             }
-            let readers = self
-                .to
-                .seen
-                .range((later, (0, 0))..=(later, (usize::MAX, usize::MAX)));
-            let readers: Vec<Key> = readers.map(|(&(_, every), _)| every).collect();
+            let entries = self.to.branches.get(&around);
+            let entries: Vec<u64> = (0..bits.len())
+                .map(|lane| entries.map_or(0, |bits| bits[lane].entries))
+                .collect();
+            let condition = cases.conditions[0];
+            let condition = condition..side.scoped.ends[condition];
+            let stands_there = |&every: &Key| {
+                let node = self.to.node_in(later.0, every);
+                node.is_some_and(|node| condition.contains(&node))
+            };
+            let seen_in = |context: Key| {
+                let seen = self.to.seen.range((context, (0, 0))..);
+                seen.map(|(&(of, every), _)| (of, every))
+                    .take_while(move |&(of, _)| of == context)
+                    .map(|(_, every)| every)
+            };
+            let mut readers: BTreeSet<Key> = seen_in(later).collect();
+            readers.extend(seen_in(around).filter(stands_there));
             for every in readers {
-                let seen = self.to.seen.remove(&(later, every)).expect("it is there");
-                let has_seen_all = seen
-                    .iter()
-                    .zip(&bits)
-                    .map(|(seen, bit)| *seen == Some(bit.entries));
-                let entries = self.to.branches.get(&around);
-                let entries = |lane: usize| entries.map_or(0, |bits| bits[lane].entries);
-                let seen = has_seen_all
-                    .enumerate()
-                    .map(|(lane, all)| all.then(|| entries(lane)));
-                let seen = seen.collect();
-                self.to.seen.insert((around, every), seen);
+                let of_the_if = self.to.seen.remove(&(later, every));
+                let seen = self.to.seen.entry((around, every));
+                let seen = seen.or_insert_with(|| vec![None; bits.len()]);
+                for (lane, (seen, bit)) in seen.iter_mut().zip(&bits).enumerate() {
+                    let of_the_if = of_the_if.as_ref().and_then(|of| of[lane]);
+                    let is_seen = *seen == Some(entries[lane]);
+                    match of_the_if == Some(bit.entries) {
+                        true => *seen = Some(entries[lane]),
+                        false if bit.known && is_seen => return Err(FAULT),
+                        false => {}
+                    }
+                }
             }
         }
+        Ok(())
     }
 }
 
