@@ -179,6 +179,12 @@ impl Walk<'_, '_, '_> {
         tasks.filter(|task| task.active.contains(&true)).collect()
     }
 
+    /// Whether each of the functions that this place calls has a value in all of these lanes.
+    pub(super) fn has_applied(&self, at: Key, active: &[bool]) -> bool {
+        let mut parts = self.applied[&at].iter();
+        parts.all(|part| self.has(self.result_of(part.callee), &both(active, &part.lanes)))
+    }
+
     /// What the functions that this place calls give, once they have computed it for these lanes.
     pub(super) fn applied(&self, at: Key, active: &[bool]) -> Column {
         let parts = &self.applied[&at];

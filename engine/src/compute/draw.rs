@@ -14,6 +14,7 @@ use super::{Task, Walk};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Piece};
 use crate::draw::{Camera, Rays, Shape, V3, View, Watched};
+use crate::part::FAULT;
 use crate::scope::{Drawing, Says};
 
 /// After how many hits their values are computed and mixed, before the next shape.
@@ -411,7 +412,13 @@ impl<'t> Walk<'t, '_, '_> {
         mut call: Call,
     ) -> Result<Answer, &'static str> {
         if call.now > 0 {
-            let part = self.applied(at, &vec![true; call.now]).data;
+            let lanes = vec![true; call.now];
+            // The model does not see that something can fail in a function that the slot gets as a value, or that a hole
+            // stands there (GPU-18, GPU-20).
+            if !self.has_applied(at, &lanes) {
+                return Err(FAULT);
+            }
+            let part = self.applied(at, &lanes).data;
             self.elements -= self.leave(at);
             self.more_steps(part.text())?;
             self.hold(current, part.size().saturating_mul(call.now))?;
