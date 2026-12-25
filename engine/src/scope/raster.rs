@@ -4,10 +4,9 @@
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
 use super::device::is_an_output;
-use super::{Given, Role, Says, Walk, rates};
+use super::{Given, Role, Says, Walk};
 use crate::Size;
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -156,7 +155,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 (!has_an_output, has_an_output)
             }
         };
-        self.misread_as_a_drawing(is_without);
         let each = self.out.all(|role| match role {
             Role::Rel(_) => true,
             Role::Draw(drawing) => {
@@ -173,23 +171,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if is_without {
             self.out.unmeasured = each;
-        }
-    }
-
-    /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
-    /// it reports at a target: that it has no size, or what is wrong with its options.
-    fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
-        let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
-        let mut each = rates::misread(self.tree, &self.out, is_word);
-        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node));
-        let has_options = |&id: &usize| {
-            let parts = self.tree.children(id).iter();
-            parts.skip(1).any(|&part| self.keyword(part).is_some())
-        };
-        let with_options = each.iter().copied().find(has_options);
-        let first = each.first().copied().filter(|_| is_without_a_size);
-        if let Some(at) = first.or(with_options) {
-            self.unstated_at(at, part::FAULT);
         }
     }
 

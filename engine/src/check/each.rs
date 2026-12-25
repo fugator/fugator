@@ -547,9 +547,6 @@ impl Checker<'_, '_> {
             &is_from_a_hole,
         );
         let (mut without, mut open) = (Vec::new(), Vec::new());
-        let mut is_misread = false;
-        // A `use` or a `module` that does not stand on the top level is like a hole (FIND-12), but not for the model.
-        let is_of_a_module = |k: usize| matches!(tree.head(k), Some("use" | "module"));
         for (each, role) in scoped.roles.iter().enumerate() {
             let Role::ForEach {
                 key: Some(_), body, ..
@@ -558,17 +555,12 @@ impl Checker<'_, '_> {
                 continue;
             };
             let mut inside = each..scoped.ends[each];
-            let holds_a_module = inside.clone().any(is_of_a_module);
             // What a part that is like a hole holds, the checker does not know (FIND-03).
-            if scoped.state_of_elements[each]
-                || inside.any(|k| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k))
-            {
+            if scoped.state_of_elements[each] || inside.any(|k| scoped.is_like_a_hole(tree, k)) {
                 continue;
             }
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
-                Ok(false) if holds_a_module => is_misread = true,
-                Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
             }
@@ -577,17 +569,12 @@ impl Checker<'_, '_> {
         for line in without {
             self.found_there("W-HINWEIS-01", line);
         }
-        if let Some(every_tick) = &every_tick {
-            for &line in &every_tick.lines {
-                self.found_there("W-KOSTEN-02", line);
-            }
-            open.extend(&every_tick.open);
+        for line in every_tick.lines {
+            self.found_there("W-KOSTEN-02", line);
         }
+        open.extend(every_tick.open);
         for reason in open {
             self.leave_open(reason);
-        }
-        if every_tick.is_none() || is_misread {
-            self.unstated.get_or_insert(FAULT);
         }
     }
 

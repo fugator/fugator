@@ -14,7 +14,6 @@
 mod live;
 mod swap;
 
-use std::collections::HashSet;
 use std::ops::ControlFlow;
 
 use crate::block::{Kind, Stage};
@@ -70,8 +69,8 @@ struct Running {
     roots: Vec<usize>,
     /// How many ticks have begun.
     begun: u64,
-    /// The number of its first tick in this run (RAND-03).
-    first: Option<u64>,
+    /// How many ticks it has computed in this run, over every swap (RAND-03).
+    ticks: u64,
     /// It has gone on over a restart (STORE-23).
     resumed: bool,
     cells: Cells,
@@ -101,8 +100,6 @@ struct Session {
     show: Show,
     post: Post,
     lights: Lights,
-    /// The names of the islands that ended with a swap.
-    gone: HashSet<String>,
 }
 
 /// Computes programs without an error for each tick of the recording: the first, and then as the
@@ -183,7 +180,7 @@ impl Session {
             longest: Some(MAX_DT),
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
-            first: None,
+            ticks: 0,
             resumed: false,
             cells: Cells::new(keeps),
         };
@@ -199,7 +196,7 @@ impl Session {
                 longest: island.longest(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
-                first: None,
+                ticks: 0,
                 resumed: false,
                 cells: Cells::new(keeps),
             });
@@ -211,7 +208,6 @@ impl Session {
             show: Show::begin(tree, scoped, checked, now)?,
             post: Post::new(tree, scoped, now)?,
             lights: Lights::default(),
-            gone: HashSet::new(),
         })
     }
 
@@ -331,7 +327,7 @@ fn turn(
         owner: island.owner,
         name: &island.name,
         k,
-        since: k - *island.first.get_or_insert(k),
+        since: island.ticks,
         run,
         clock: island.clock,
         samples: island.samples,
@@ -340,6 +336,7 @@ fn turn(
         post,
         by,
     };
+    island.ticks += 1;
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;

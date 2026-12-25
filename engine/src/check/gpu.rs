@@ -51,25 +51,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         if self.places.bodies.is_empty() {
             return;
         }
-        if scoped.has_a_bracket_like_a_form(self.tree) {
-            self.unstated.get_or_insert(FAULT);
-        }
         self.times_there();
         self.comparisons_there();
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
-        // The model takes a `module` or a `use` there for a call.
-        let is_a_module = |node: usize| {
-            inside[node]
-                && match bodies.contains(&node) {
-                    true => scoped.is_a_module_over_a_form(self.tree, node),
-                    false => scoped.is_a_module_in_a_form(self.tree, node),
-                }
-        };
-        if (0..inside.len()).any(is_a_module) {
-            self.unstated.get_or_insert(FAULT);
-        }
         // Where a name is bound stands no expression.
         for binding in &scoped.bindings {
             inside[binding.name] = false;

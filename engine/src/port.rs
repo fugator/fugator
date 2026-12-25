@@ -11,7 +11,7 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 
 use crate::Value;
 use crate::carried;
@@ -348,6 +348,16 @@ struct Letter {
     size: usize,
 }
 
+/// What an output has sent that the program has no more.
+#[derive(Clone, Debug)]
+struct Gone {
+    letters: VecDeque<Letter>,
+    of: Option<Written>,
+}
+
+/// The type of an output as the head of its island writes it, with the definitions of what it names.
+type Written = (String, BTreeSet<String>);
+
 /// A device in a run, beside what it delivers.
 #[derive(Clone, Copy, Debug)]
 struct Opened {
@@ -367,9 +377,9 @@ pub(crate) struct Post {
     pub(crate) store: Store,
     /// How the wall clock is set, once something has set it.
     pub(crate) clock: Option<Setting>,
-    /// The names of the islands and the outputs whose messages found no place in the program at a swap, and
-    /// may in one to come.
-    gone: HashSet<(String, String)>,
+    /// The events that found no place in the program at a swap and may in one to come, as none is lost, by the
+    /// names of who sent them and of the output.
+    gone: HashMap<(String, String), Gone>,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -397,7 +407,7 @@ impl Post {
             opened: opened.collect(),
             store: Store::default(),
             clock: None,
-            gone: HashSet::new(),
+            gone: HashMap::new(),
             latest,
             behind: None,
             held: Load::default(),
@@ -496,7 +506,8 @@ impl Post {
             }
             is_behind
         };
-        for letters in &mut self.letters {
+        let gone = self.gone.values_mut().map(|of| &mut of.letters);
+        for letters in self.letters.iter_mut().chain(gone) {
             while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
                 letters.pop_front();
             }
@@ -595,9 +606,16 @@ impl Post {
         self.store = before.store.clone();
         self.clock = before.clock;
         self.gone = before.gone.clone();
-        let is_back = |(island, name): &(String, String)| there.output(island, name).is_some();
-        if self.gone.iter().any(is_back) {
-            return Err(FAULT);
+        for (to, output) in there.outputs.iter().enumerate() {
+            let name = (there.name_of(output.owner).to_string(), output.name.clone());
+            let Some(gone) = self.gone.remove(&name) else {
+                continue;
+            };
+            // The model does not see that they are of another type.
+            if !output.events || gone.of != written(new, output) {
+                return Err(FAULT);
+            }
+            self.letters[to] = gone.letters;
         }
         for (device, last) in there.stay(here).into_iter().enumerate() {
             let Some(last) = last else {
@@ -619,7 +637,16 @@ impl Post {
                 // A device begins with what stands under its `:init` (DEVICE-55).
                 Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
                 Some(to) => self.letters[to] = letters.clone(),
-                None => _ = self.gone.insert((island.to_string(), from.name.clone())),
+                // No event is lost (ZS-25); a value begins with what stands under `:init` (SWAP-03).
+                None if from.events => {
+                    let gone = Gone {
+                        letters: letters.clone(),
+                        of: written(old, from),
+                    };
+                    self.gone
+                        .insert((island.to_string(), from.name.clone()), gone);
+                }
+                None => {}
             }
         }
         self.held = self.load();
@@ -627,13 +654,28 @@ impl Post {
     }
 
     fn load(&self) -> Load {
-        Load::of(self.letters.iter().flatten().map(|letter| letter.size))
+        let gone = self.gone.values().map(|of| &of.letters);
+        let letters = self.letters.iter().chain(gone).flatten();
+        Load::of(letters.map(|letter| letter.size))
     }
 
     /// The last message that a run holds of an output.
     pub(crate) fn last(&self, output: usize) -> Option<&Value> {
         self.letters[output].back().map(|letter| &letter.value)
     }
+}
+
+/// How an output of an island is written; none for one of `show`.
+fn written(side: Side<'_>, output: &Output) -> Option<Written> {
+    let Owner::Island(island) = output.owner else {
+        return None;
+    };
+    let entries = &side.scoped.outside.islands[island].outputs;
+    let entry = entries.iter().find(|entry| entry.word == output.name)?;
+    Some((
+        side.tree.text(entry.of).to_string(),
+        side.definitions_in(entry.of),
+    ))
 }
 
 /// The outputs of a device that keep over a swap what it has delivered there, each with its number before and
@@ -872,7 +914,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         letters: vec![VecDeque::new(); 2],
         opened: Vec::new(),
         store: Store::default(),
-        gone: HashSet::new(),
+        gone: HashMap::new(),
         latest: 0,
         behind: None,
         clock: None,
