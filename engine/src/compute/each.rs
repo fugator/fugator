@@ -20,6 +20,7 @@ use super::instances::{Callee, Context, Lanes, Types};
 use super::kernel::NO_KERNEL;
 use super::pooled::OnTheDevice;
 use super::{Task, Walk, add, over};
+use crate::Step;
 use crate::column::{Column, Data, Lists, Pools};
 use crate::scope::Role;
 
@@ -37,6 +38,8 @@ pub(super) struct Each {
     over_events: bool,
     /// The lane of each element, once its key is known.
     pub(super) lanes: Option<Vec<usize>>,
+    /// The key of each, from then on.
+    keys: Vec<ElementKey>,
     /// Where a device computes the body: what it has given.
     pub(super) device: Option<OnTheDevice>,
 }
@@ -50,6 +53,20 @@ impl Each {
             order[lane] = element;
         }
         order
+    }
+
+    /// The step to the element in each of so many lanes: its key and its rank among those with this key, as its
+    /// state goes by them (EACH-12).
+    pub(super) fn steps(&self, lanes: usize) -> Vec<Step> {
+        let mut steps = vec![Step::At(0); lanes];
+        let mut ranks: HashMap<(usize, &ElementKey), usize> = HashMap::new();
+        let lanes = self.lanes.iter().flatten();
+        for ((&lane, &around), key) in lanes.zip(&self.around).zip(&self.keys) {
+            let next = ranks.entry((around, key)).or_default();
+            steps[lane] = Step::Element(key.value(), *next);
+            *next += 1;
+        }
+        steps
     }
 }
 
@@ -223,6 +240,7 @@ impl<'t> Walk<'t, '_, '_> {
             pools,
             over_events,
             lanes: None,
+            keys: Vec::new(),
             device: None,
         };
         match parts.key {
@@ -341,6 +359,7 @@ impl<'t> Walk<'t, '_, '_> {
                 frame.for_ids = elements_there;
             }
             each.lanes = Some((0..elements).collect());
+            each.keys = keys;
             return self.with_the_device(at, each);
         }
         let inner = self.cells.instance(at);
@@ -351,6 +370,7 @@ impl<'t> Walk<'t, '_, '_> {
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
             each.lanes = Some(lanes);
+            each.keys = keys;
             return self.with_the_device(at, each);
         }
         let many = self.cells.elements[&inner].len();
@@ -378,6 +398,7 @@ impl<'t> Walk<'t, '_, '_> {
             add(self.entering.entry(body).or_default(), &new);
         }
         each.lanes = Some(lanes);
+        each.keys = keys;
         self.loops.insert(at, Loop::Each(each));
         Ok(())
     }

@@ -36,7 +36,7 @@ impl Lights {
         value: &Value,
     ) {
         let sink = &outside.sinks[sink];
-        if sink.shows == Shows::Picture {
+        if !matches!(sink.shows, Shows::Light { .. }) {
             return;
         }
         let lamp = self.lamps.entry(sink.name.clone());
