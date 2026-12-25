@@ -38,7 +38,7 @@ Und wenn sie nach unten und zur Seite zugleich gekippt ist:
 '(0.5 0.75 1.5)'
 ```
 
-Bei einem Sensor, der seine Neigung nicht misst, nimmt der Host an, dass er gerade steht.
+Bei einem Sensor, der seine Neigung nicht misst, nimmt der Host an, dass er gerade steht. Was gilt, wenn einer senkrecht nach unten oder oben schaut, ist offen ([[NR-239]]).
 
 ## Modell
 
@@ -49,6 +49,8 @@ def in_the_room(place, up=(0, -1, 0)):
     def along(axis):
         return sum(a * b for a, b in zip(place, axis))
     level = math.hypot(up[0], up[1])                                  # how much of its z axis is level
+    if not level:
+        open_question('NR-239', 'wohin x und z bei einem Sensor zeigen, der senkrecht schaut')
     ahead = tuple(((i == 2) - up[2] * u) / level for i, u in enumerate(up))
     right = (up[1] * ahead[2] - up[2] * ahead[1], up[2] * ahead[0] - up[0] * ahead[2], up[0] * ahead[1] - up[1] * ahead[0])
     return Vector(tuple(single(along(axis) / 1000) for axis in (right, up, ahead)))

@@ -20,6 +20,14 @@ Satz N11 zu F2, Antwort A ([[ADR-0169]], Karte 2). Für `held`, `level` und `aud
 ;; @ 10 koerper :back
 ```
 
+Verschwindet er, bevor er etwas gemeldet hat, gibt es nichts, was er als Letztes liefern könnte, und auch die leere Liste kommt nicht. Zu merken ist das nur an einem `:init` beim Leser ([[TRACK-10]]), denn das gilt dann weiter:
+
+```fuga clean value=1,1,1,1
+(Tracker koerper)
+(count (port koerper bodies :init [(Body :id 1 :pos (vec3 0.0 0.0 2.0) :head (vec3 0.0 0.625 2.0) :hand-left (vec3 -0.25 0.0 2.0) :hand-right (vec3 0.5 0.75 1.5))]))
+;; @ 2 koerper :gone
+```
+
 Einen Wackler am Kabel überbrückt `retain`, so wie es eine Person überbrückt, die der Sensor kurz verliert. Hier sind es 0,05 s, also drei Ticks; danach ist die Glut aus:
 
 ```fuga clean value=[],[],[0.25],[0.5],[0.75],[1.0],[1.0],[],[]

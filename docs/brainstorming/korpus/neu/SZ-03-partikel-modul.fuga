@@ -33,7 +33,7 @@
         halos  (for-each [b leute :key b.value.id]
                  (Halo :pos (auf-der-wand b.value.hand-right) :staerke (glut dt)))
 
-        ;; neue Teilchen dieses Ticks an jeder Hand
+        ;; neue Teilchen dieses Ticks an der rechten Hand
         neu    (for-each [b leute]
                  (for-each [i (range (spawn-count (control rate) dt))]
                    (let [r (random3 b.value.id i)]

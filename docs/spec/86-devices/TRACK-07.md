@@ -11,7 +11,7 @@ implementation: "`tracked` in [[TRACK-08]]"
 
 > Solange ein Mensch in `bodies` steht, bleibt seine `id`.
 
-Satz N7 zu P3 ([[ADR-0169]]). Daran erkennt ihn ein `for-each` mit `:key` wieder ([[COLL-13]]), auch wenn er sich bewegt und der Sensor ihn einmal an anderer Stelle nennt:
+Satz N7 zu P3 ([[ADR-0169]]). Daran erkennt ihn ein `for-each` mit `:key` wieder ([[EACH-16]]), auch wenn er sich bewegt und der Sensor ihn einmal an anderer Stelle nennt:
 
 ```pycon
 >>> links, rechts = {'pelvis': (500, 0, 2000)}, {'pelvis': (-500, 0, 2000)}

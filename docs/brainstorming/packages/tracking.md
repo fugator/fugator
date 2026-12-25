@@ -235,3 +235,12 @@ Gerechnet am 24.12.2026 mit dem Probebau auf 2cdd25e1. Die Programme des Korpus 
 | `28-ledraum` | `Venue` mit `LedWall`, `walls`, `off-axis-camera` und andere |
 
 In `SZ-09` liegt mit `(vec2 (+ 0.5 (* 0.25 h.x)) (- 0.5 (* 0.25 (- h.y 0.5))))` als `wand-lage` für eine Wand von vier Metern die erhobene Hand aus F1 bei (0.625, 0.4375).
+
+## Nachtrag, 25.12.2026, 03:13 UTC
+
+Aus der Durchsicht des Baus mit frischem Kontext (PR 742). Alle drei Karten waren da beantwortet; an den Antworten ändert sich nichts.
+
+1. **N5 bekommt einen neuen Wortlaut**, weil der alte der Antwort A auf K3 widersprach. Dort steht „wenn er sie noch nie sah, die Mitte des Körpers“; nach „sonst die letzte, die dort stand“ bliebe die Hand an der Stelle, an der jemand hereinkam. Er heißt jetzt: „Sieht der Sensor den Kopf oder eine Hand nicht, steht dort die Lage, die er vermutet, sonst die letzte, die er gesehen oder vermutet hat, und wenn es noch keine gibt, `pos`.“ Läuft jemand, dessen Hand der Sensor noch nie sah, von x = 0 über 1 nach 2, ist `hand-right` 0, 1, 2 und nicht 0, 0, 0.
+2. **Die Begründung von P3 war zu weit.** „Wer am längsten da ist, steht also vorn und bleibt es“ gilt nur unter denen, die nicht fort waren: Geht die 1, bleibt die 2 und kommt die 1 wieder, so steht sie wieder vorn, und ein Bild, das `first` folgt, springt zu ihr zurück. N9 bleibt, wie er ist.
+3. **„Noch niemand“ in N8** meint alle Tracker des Programms. Zwei Listen lassen sich so mit `append` verbinden, ohne dass ein Schlüssel doppelt vorkommt.
+4. **Offen** ist, wohin x und z bei einem Sensor zeigen, der senkrecht nach unten oder oben schaut; N3 sagt es nicht. Das wird die Frage NR-239, und das Modell hält dort an.
