@@ -279,7 +279,7 @@ Hat das `for-each` beim Swap kein Element, gibt es den Eingang noch nirgends, de
   (for-each [p ps :key p] (let [tempo (g ort)] (+ 100 (+ p tempo)))))
 ```
 
-Beim Auflösen ist es umgekehrt: Die Eingänge aller Elemente gehen an den einen Draht über. Haben sie alle im letzten Tick gerechnet, halten sie denselben Wert, seinen; halten sie verschiedene, sagt der Satz nicht, welcher gilt ([[NR-208]]):
+Beim Auflösen ist es umgekehrt: Die Eingänge aller Elemente gehen an den einen Draht über. Haben sie alle im letzten Tick gerechnet, halten sie denselben Wert, seinen; halten sie verschiedene, gilt der zuletzt gerechnete ([[SWAP-67]]):
 
 ```fuga clean value=[2|2],[2|2],[2|2],[2|2],[2|2],[2|2] ticks=6
 (defop g [(p Int)] -> Int (let [d (- p (prev p 0))] d))
