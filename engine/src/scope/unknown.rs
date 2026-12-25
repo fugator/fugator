@@ -168,13 +168,10 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
-            // What the declaration of a case means, no rule says (REC-15).
+            // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
             "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
-            _ if civil::weekday(head).is_some() => self.nobody_knows(node, part::LIBRARY),
-            // Nor what that of a record of the library means; what stands in it is looked through as in a call.
-            _ if let Some(of) = Spatial::named(head) => {
-                self.open_at(node, part::LIBRARY);
-                self.library_record(node, of, children, context);
+            _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
+                self.nobody_knows(node, part::LIBRARY);
             }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),

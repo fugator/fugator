@@ -93,6 +93,12 @@ fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
     matches!(*code, "E-ABLAUF-01" | "E-ABLAUF-03")
 }
 
+/// Whether it is the finding on events beside another collection (COLL-21). The model does not look for it with the types
+/// of what a `merge` gives (#786).
+fn is_beside_events((_, code): &(u32, &'static str)) -> bool {
+    *code == "E-SAMMLUNG-05"
+}
+
 /// Checks the definitions that a Control uses together with it, but not its numbers.
 pub(super) fn alone(tree: &Tree<'_>, modules: &Modules, scoped: Scoped) -> (Scoped, Checked) {
     with_the_zone(tree, modules, scoped, |scoped| first(tree, scoped).checked)
@@ -182,6 +188,9 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
+    if checker.there.iter().any(is_beside_events) {
+        checker.leave_open(FAULT);
+    }
     if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
@@ -191,7 +200,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     if second.typed.units != first.typed.units {
         // Over events that are a `Unit` the body can be one that only the second view sees: then the `for-each` is one
         // by EFFECT-05, and events for the model (#786).
-        second.open.get_or_insert(TYPE_AT_A_PORT);
+        second.open.get_or_insert(FAULT);
     }
     Checked {
         findings: first.findings,
@@ -283,7 +292,7 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
     let second = checker.what_counts();
     let of_types = |counts: &Counts| {
         let found = counts.found.iter().copied();
-        let found = found.filter(|of| !is_of_a_sequence(of));
+        let found = found.filter(|of| !is_of_a_sequence(of) && !is_beside_events(of));
         let found = found
             .filter(|of| !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of));
         found.collect::<Vec<_>>()
