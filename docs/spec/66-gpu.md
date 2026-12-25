@@ -490,8 +490,9 @@ def calls_of(facts, wanted):
 
 def bounded_lists(facts):
     """The places of what stands under a bounded, or where a hole at the head of a call may still become one (FIND-17)."""
-    calls = [tree_at(facts, n.path[:-1]) for n in facts.notes.get('holes', []) if len(n.path) > 1] + facts.notes.get('operations', [])
-    return {n.items[1].path for n in calls if n.items and (is_blank(n.items[0]) or text_of(n.items[0]) == 'bounded') if len(n.items) == 3}
+    calls = [n for n in facts.notes.get('operations', []) if n.items[0].text == 'bounded']
+    calls += [n for tree in facts.top for n in inside(tree) if is_call(n) and is_blank(n.items[0])]
+    return {n.items[1].path for n in calls if len(n.items) == 3}
 
 
 def reported(node, bodies):

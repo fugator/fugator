@@ -31,6 +31,21 @@ _
 (port main p :init 0)
 ```
 
+Steht dort `(send 0.5 -> p)`, ist `p` ein `Float`, und mit ihm die `1` am Leser. Das Modell hält an, statt sie für einen `Int` zu nehmen:
+
+```fuga clean open=signatures unfinished=1
+_
+(* 0.5 (port main p :init 1))
+```
+
+Ein Eingang ohne `:from` liest, was die Show schickt ([[SRC-08]]); mit dem Loch in `main` hat er nichts zu tun:
+
+```fuga clean value=0,0 unfinished=2
+(defisland w :tick 60 :in [(p Int :init 0)] :out [(y Int :init 0)] (send p -> y))
+_
+(port w y)
+```
+
 Ebenso kann dort ein `(output main a)` stehen. Wo niemand eine Größe nennt, hat `main` damit die seines Geräts, und ein `(rel 1.0)` ist richtig ([[RASTER-16]]); das zeigt [[67-rasters]].
 
 Ein Loch in einer Deklaration kann der Typ `(Events Int)` werden, und dann braucht `n` keinen Startwert ([[PORT-07]]):
@@ -100,6 +115,13 @@ Hinter `:domain` kann `:cpu` stehen, und dort darf ein `for-each` senden:
 ```fuga clean value=_,_ unfinished=1
 (let [q (pool Float :capacity 2 :domain _)]
   (for-each [x q] (send x -> p)))
+```
+
+Ebenso `:gpu`, und dann gibt `sum` einen Wert der GPU, den `readback` holt, auch wo ein `fn` den Pool bekommt:
+
+```fuga clean value=0.0,0.0 unfinished=2
+(let [f (fn [q] (sum q))]
+  (readback (f (pool Float :capacity 2 :domain _)) 0.0))
 ```
 
 Auf der GPU ebenso: Das erste Loch kann `p.px` werden, das zweite `(range 4)`, die beiden nächsten `4` und das letzte `:nearest`:

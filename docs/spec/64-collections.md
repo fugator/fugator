@@ -596,10 +596,10 @@ def pool_kinds(facts):
 POOL_KINDS.append(pool_domain)
 
 
-def fixed_length(node, facts, seen=(), unknown=None, lone=1):
+def fixed_length(node, facts, seen=(), unknown=None, lone=math.inf):
     """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68).
     unknown: what counts as that of an expression nobody knows, for one of a fixed length may stand there (TYPE-35).
-    lone: that of a list of one hole, 1, or 0 where a type comes into it."""
+    lone: what counts as that of a list of one hole, which is 1, or 0 where a type comes into it (COLL-54)."""
     if node.path in seen:
         return None
     if nobody_knows(node, facts):

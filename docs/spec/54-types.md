@@ -687,7 +687,7 @@ def field_type_of(got, name, node, t):
     if (whose, name) in t.fields:
         return t.fields[whose, name]
     out = t.var(node.line, left=WAITS)
-    t.facts.notes.setdefault('follows', []).append(([got], out))    # what a hole there leaves open (TYPE-35)
+    t.facts.notes.setdefault('field-of', []).append((got, out))
     if isinstance(whose, Var) and whose in [resolved(h) for h in t.holes]:    # whatever stands there, its field has one type (TYPE-35)
         t.fields[whose, name] = out
         t.holes.append(out)
@@ -1072,11 +1072,13 @@ def settle(t):
 
 
 def beside(types, t):
-    """These types, and with them those of each call that still waits for one of them: what fixes the one may fix the others."""
+    """These types, and with them those of each call that still waits for one of them: what fixes the one may fix the others;
+    and those of the fields of one of them, but a field does not say what it is a field of."""
     found, more = [], types
     while more:
         found, there = found + more, {id(v) for typ in found + more for v in open_vars(typ)}
         more = [typ for call in waiting_calls(t) if any(id(v) in there for a in call for v in open_vars(a)) for typ in call if any(id(v) not in there for v in open_vars(typ))]
+        more += [out for got, out in t.facts.notes.get('field-of', []) if {*map(id, open_vars(got))} & there and {*map(id, open_vars(out))} - there]
     return found
 
 
