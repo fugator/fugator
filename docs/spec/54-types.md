@@ -1008,8 +1008,8 @@ def settle(t):
         if b not in t.own:
             t.own[b] = ANY                                # a name of a form the checker does not type
     todo = list(t.own)
-    while todo:                                           # a name whose type is known first, then one that is a number: it says what its uses are
-        b = min(todo, key=lambda b: max((2 - v.number for v in open_vars(t.own[b])), default=0))
+    while todo:                                           # a name whose type is known first: it says what its uses are
+        b = next((b for b in todo if not open_vars(t.own[b])), todo[0])
         todo.remove(b)
         meet(b, t)
         waiting(t)

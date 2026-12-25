@@ -65,6 +65,15 @@ Was ein früherer Gebrauch festlegt, bleibt, auch wenn einer dazwischen einen Fe
   1)
 ```
 
+Auch ein Fehler an einem anderen Namen ändert daran nichts. `f` ist in Zeile 2 eine Zahl und in Zeile 3 ein `Bool`, und `x` ist eine Zahl, die Zeile 4 aufruft:
+
+```fuga finding=E-TYP-10@3,E-TYP-09@4
+(let [f (raise "x")
+      x (if true 1 f)
+      y (if f 1 2)]
+  (x 2))
+```
+
 `(sin k)` nimmt ein `Float` oder ein Raster davon ([[LIB-59]]). Dass `append` in Zeile 3 eine Liste will, ändert auch daran nichts, und `true` in Zeile 4 ist keins von beiden:
 
 ```fuga finding=E-TYP-07@3,E-TYP-09@4

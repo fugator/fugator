@@ -159,6 +159,15 @@ Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widerspre
   b)
 ```
 
+Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl oder ein `Bool`, aber nicht beides.
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _]
+  (if (= p.ort.x 1)
+    (not p.ort.x)
+    false))
+```
+
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
 
 ```fuga finding=E-FUNKTION-02@2 unfinished=1
