@@ -39,11 +39,14 @@ defaults:
   run:
     shell: bash
 
+env:
+  PYTHONUTF8: '1'
+
 jobs:
   build:
     name: probe, built
     runs-on: windows-latest
-    timeout-minutes: 40
+    timeout-minutes: 50
     steps:
       - uses: actions/checkout@v7
       - name: Install the Rust of engine/rust-toolchain.toml
@@ -52,10 +55,15 @@ jobs:
       - run: |
           cd probe/pwarp && CARGO_TARGET_DIR=../../engine/target/window cargo build --release 2>&1 | tail -3
           cp ../../engine/target/window/release/pwarp.exe .
+      - run: |
+          python engine/package/pack.py "$RUNNER_TEMP/out"
+          cp "$RUNNER_TEMP/out/Fugator-windows-x64.zip" probe/pwarp/
       - uses: actions/upload-artifact@v7
         with:
           name: pwarp
-          path: probe/pwarp/pwarp.exe
+          path: |
+            probe/pwarp/pwarp.exe
+            probe/pwarp/Fugator-windows-x64.zip
           retention-days: 1
   runs:
     name: probe ${{ matrix.k }}
@@ -67,9 +75,11 @@ jobs:
       matrix:
         k: [1, 2, 3, 4, 5, 6, 7, 8]
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: pwarp
       - run: |
           powershell -Command "Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,MaxClockSpeed | Format-List"
           ./pwarp.exe
+      - run: python engine/package/trial.py Fugator-windows-x64.zip
