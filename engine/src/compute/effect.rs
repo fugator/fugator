@@ -13,6 +13,7 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::reading::on_the_gpu;
+use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
 use crate::device::Shows;
 use crate::effect::{Goal, target_of};
@@ -22,8 +23,8 @@ use crate::{Effect, Value};
 /// Whether a `send` may give a value away that lies on the GPU, is an open question.
 const FROM_THE_GPU: &str = "NR-204";
 
-/// Where an effect of a tick comes from: each call and `for-each` around its `send` with its end, its
-/// node and the number of the element, and so the `send`.
+/// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
+/// end, its node and the number of the element or of the step, and so the `send`.
 type Place = Vec<(usize, Reverse<usize>, usize)>;
 
 /// An effect of a tick, and where it comes from.
@@ -73,6 +74,14 @@ impl Walk<'_, '_, '_> {
             let Some((around, outer)) = self.frames[&at].around() else {
                 break;
             };
+            // The effects of a `sequence` stand where it stands, in the order in which it comes to its steps
+            // (STEP-32).
+            if let Some((sequence, number)) = self.frames[&at].step() {
+                let of = step(sequence, number);
+                places.iter_mut().for_each(|place| place.push(of));
+                at = *around;
+                continue;
+            }
             let each = self.frames[&at].base();
             if let Some(Loop::Each(of)) = self.loops.get(&(*around, each)) {
                 let order = of.order(outer.len());
@@ -121,7 +130,10 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = self.typed.on_the_gpu.get(&value);
+        let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
+            Some(of) => Some(of.as_ref().ok_or(LARGE_TYPES)?),
+            None => None,
+        };
         self.turn.carries(goal)?;
         let given = self.computed((instance, value));
         // A picture that stays where it is given is no message, and all who hold it share its texels.

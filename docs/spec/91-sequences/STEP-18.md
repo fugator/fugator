@@ -90,8 +90,7 @@ L L L L L L L  (range h)
 def begun(path, run):
     """The run for a step the sequence comes to: no state in it holds anything yet."""
     run.anew.append(path)
-    return Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], path)},
-               run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size)
+    return replace(run, cells={cell: v for cell, v in run.cells.items() if not lies_in(cell[0], path)})
 
 
 def left_behind(path, run):

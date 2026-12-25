@@ -43,6 +43,13 @@ Unter `:out` steht nichts, an das man ausgibt:
 (output hell.wert 0.5)
 ```
 
+Ein `Output` einer `Venue` heißt für sich; er steht nicht unter ihrem Namen ([[DEVICE-73]]):
+
+```fuga finding=E-PORT-04@2 size=1x1
+(Venue saal (Output wand :display 1))
+(output saal.wand (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 An einer Deklaration, deren Art das Modell nicht kennt, hält es an:
 
 ```fuga clean open=library

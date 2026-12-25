@@ -376,6 +376,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 let arrow = children.iter().position(|&k| tree.leaf(k) == Some("->"));
                 self.words(&children[arrow.unwrap_or(children.len())..], usize::MAX);
             }
+            "wait" | "wait-for" | "stay" => {
+                // STEP-33: `:step name`.
+                let step = children
+                    .iter()
+                    .position(|&k| tree.keyword(k) == Some(":step"));
+                self.words(&children[step.unwrap_or(children.len())..], 2);
+            }
             "defop" => self.definition(node, children),
             "defisland" => self.island(node, children),
             "instance" => {

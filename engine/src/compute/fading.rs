@@ -187,6 +187,7 @@ impl Builder<'_, '_, '_, '_> {
         (body, node): At,
         branches: &[Branch],
     ) -> Result<Held, &'static str> {
+        let way = self.way_at((body, node));
         let mut all: Option<(Held, usize, Option<usize>)> = None;
         for branch in branches {
             let value = self.given((body, branch.expression));
@@ -197,7 +198,7 @@ impl Builder<'_, '_, '_, '_> {
                     // The weight of a branch that does not run is 0.
                     let sum = self.push(Step::Call(Op::Add, vec![sum, weight]))?;
                     let share = self.push(Step::Call(Op::Divide, vec![weight, sum]))?;
-                    let mut next = self.lerp(&mean, &value, share)?;
+                    let mut next = self.mixed_by(&way, [&mean, &value], &Held::of_step(share))?;
                     if let Some(begun) = begun {
                         next = self.either(begun, &next, &value)?;
                     }
@@ -217,28 +218,6 @@ impl Builder<'_, '_, '_, '_> {
         let elements = self.elements.as_ref().expect("it has some");
         let step = elements.weights[&(body, node)].step;
         self.with(mean, [step])
-    }
-
-    /// The first and the second by this share of the second, for each component (LIB-40).
-    fn lerp(&mut self, a: &Held, b: &Held, share: usize) -> Result<Held, &'static str> {
-        match (&a.what, &b.what) {
-            (What::Unknown, _) | (_, What::Unknown) => Ok(What::Unknown.into()),
-            (What::Record(x), What::Record(y)) => {
-                let parts = x.fields.iter().zip(&y.fields);
-                let parts = parts.map(|(x, y)| self.lerp(x, y, share));
-                let parts = parts.collect::<Result<_, _>>()?;
-                let held = self.record(x.names.clone(), parts)?;
-                self.with(held, a.step.into_iter().chain(b.step))
-            }
-            _ => {
-                let [a, b] = [self.number(a)?, self.number(b)?];
-                let one = self.push(Step::Literal(Scalar::Float(1.0)))?;
-                let rest = self.push(Step::Call(Op::Subtract, vec![one, share]))?;
-                let first = self.push(Step::Call(Op::Multiply, vec![rest, a]))?;
-                let second = self.push(Step::Call(Op::Multiply, vec![share, b]))?;
-                self.value(Step::Call(Op::Add, vec![first, second]))
-            }
-        }
     }
 
     /// What the elements kept of each case that one of them had, and of each that the value of this enum
@@ -304,7 +283,7 @@ impl Builder<'_, '_, '_, '_> {
     }
 
     /// The step of the length of the tick at this place, in seconds.
-    fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
+    pub(super) fn seconds_of_a_tick(&mut self, at: At) -> Result<usize, &'static str> {
         // The runs of an `every-when` in a body are the ticks there (EVERY-07), and each element has its
         // own: those around the place, from the inside out.
         let (mut inside, mut around) = (Vec::new(), at);
@@ -324,8 +303,8 @@ impl Builder<'_, '_, '_, '_> {
         }
         let lanes = self.elements.as_ref().ok_or(NO_KERNEL)?.lanes;
         let mut lengths = vec![length; lanes.len()];
-        // Where a `reset-when` takes away what has passed, it takes the weights as well, and this counts
-        // for nothing.
+        // Where a `reset-when` takes away what has passed, it takes the weights and what a `smooth` holds
+        // as well, and this counts for nothing.
         for (body, node) in inside {
             let state = self.bodies[body].state.ok_or(NO_KERNEL)?;
             // What has passed since it was last due (`Walk::add_up`).

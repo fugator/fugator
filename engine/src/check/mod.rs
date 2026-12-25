@@ -11,7 +11,7 @@
 //! - [`function`]: `fn`, definitions and their calls (`50-fn`, `52-defop`);
 //! - [`interface`]: what a type needs: `=`, `<`, an instance (`59-interfaces`);
 //! - [`record`] and [`matching`]: records, enums, `match` and `xfade` (`56-records`, `58-match`,
-//!   `63-transitions`);
+//!   `63-transitions`); [`generic`]: `Option`, `or-else` and the functions over lists (`73-library`);
 //! - [`collections`] and [`each`]: lists, pools, the operations over them and `for-each`
 //!   (`64-collections`, `48-for-each`);
 //! - [`outside`]: ports, effects, Controls and `Stored` (`60-islands`, `61-ports`, `62-effects`,
@@ -44,6 +44,7 @@ mod draw;
 mod each;
 mod following;
 mod function;
+mod generic;
 mod gpu;
 mod interface;
 mod matching;
@@ -54,6 +55,7 @@ mod places;
 mod raster;
 mod record;
 mod result;
+mod sequence;
 mod signs;
 mod sizes;
 mod sources;
@@ -76,10 +78,11 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
+use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
@@ -120,8 +123,20 @@ pub(crate) struct Checked {
     pub(crate) held_on_the_gpu: HashMap<usize, Option<Declared>>,
     /// There, too, what the type variables of an operator stand for in each call of it.
     pub(crate) variables: HashMap<usize, Written>,
+    /// The steps of its sequences behind which nothing comes (STEP-20).
+    pub(crate) never_ending: HashSet<usize>,
     /// The types of the values as far as the rules say them, where the engine knows more.
     pub(crate) seen: Option<HashMap<usize, Written>>,
+}
+
+/// What a `changed?` or a `debounce` compares, where a value on the GPU can lie in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Compared {
+    /// Its type, untyped where that is too deep to be written or no signature names it.
+    pub(crate) of: Declared,
+    /// Whether all that lies in it is made in the same body on the GPU, if it computes there: the body reads a
+    /// single value on the GPU as its number (GPU-79), so that none lies in what it makes of that.
+    pub(crate) made_there: bool,
 }
 
 /// What a tick needs to know of the types.
@@ -138,18 +153,26 @@ pub(crate) struct Typed {
     /// For each call and each bare name of an operator whose signature has type variables, what
     /// they stand for there: in a body, maybe a variable of the operator around it.
     pub(crate) fixed: HashMap<usize, Vec<Declared>>,
+    /// The sequences that give other values than `()`, or of which nobody knows what they give (STEP-20).
+    pub(crate) valued: HashSet<usize>,
+    /// Where the program has an instance of `Lerp` with a method of its own: for each `lerp`, `mix` and `xfade`
+    /// the type of the values that it mixes (IFACE-28), as in `fixed`.
+    pub(crate) mixed: HashMap<usize, Declared>,
     /// The `for-each` that give `Unit`, as their bodies do (EFFECT-05).
     pub(crate) units: HashSet<usize>,
     /// The calls that compute texel by texel where an argument is a raster (RASTER-31, LIB-59).
     pub(crate) lifted: HashSet<usize>,
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
-    /// with its type (RASTER-33).
-    pub(crate) on_the_gpu: HashMap<usize, Declared>,
+    /// with its type (RASTER-33), none where that is too deep to be written.
+    pub(crate) on_the_gpu: HashMap<usize, Option<Declared>>,
     /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
     pub(crate) functions: HashSet<usize>,
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
+    /// What each `changed?` and each `debounce` compares, by its node, where a value on the GPU can lie in it
+    /// (NR-121). Of a value only a raster and a pool say themselves that they lie there.
+    pub(crate) compared: HashMap<usize, Compared>,
     /// The expressions that compute on the GPU although no body does: what stands in a `fill` (GPU-79).
     pub(crate) filled: HashSet<usize>,
     /// Where the program has a GPU body, the type of each expression that a name reads, and of each
@@ -183,6 +206,8 @@ enum Step {
     End(usize),
     /// The collections of a `for-each` have their types.
     Elements(usize),
+    /// What is to do in a `sequence`.
+    InSequence(InSequence),
     /// The size of a `generate` has its type: this expression.
     Sized(usize, usize),
 }
@@ -201,6 +226,7 @@ struct Cell {
 /// A place that asks a type for an interface of the library, and gets it.
 #[derive(Clone, Copy)]
 struct Met {
+    interface: Common,
     node: usize,
     of: Type,
     /// The `:where` of a definition asks for it, and only a form that is no instance may give it (FIND-15). The
@@ -263,6 +289,8 @@ struct Checker<'t, 'a> {
     there: Vec<(u32, &'static str)>,
     /// Each place that asks a type for an interface of the library other than `Lerp`, and gets it.
     interfaces_met: Vec<Met>,
+    /// For each place that needs an instance of `Lerp` the type that does ([`Typed::mixed`]).
+    mixed: HashMap<usize, Type>,
     /// For each `prev` the type of its start value, as an earlier round found it, and as this one does.
     starts: HashMap<usize, Type>,
     next: HashMap<usize, Type>,
@@ -274,6 +302,8 @@ struct Checker<'t, 'a> {
     shared: HashMap<usize, (Type, bool)>,
     /// The type of the cases that the patterns of an `xfade` name.
     cases: HashMap<usize, Type>,
+    /// The sequences around, and what their waiting steps give so far.
+    sequences: Sequences,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -371,12 +401,14 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .collect(),
             there: Vec::new(),
             interfaces_met: Vec::new(),
+            mixed: HashMap::new(),
             next: starts.clone(),
             starts,
             cells: Vec::new(),
             begun: HashMap::new(),
             shared: HashMap::new(),
             cases: HashMap::new(),
+            sequences: Sequences::default(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -438,6 +470,7 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn at_last(&mut self) {
         self.find_places();
         self.two_types();
+        self.of_sequences();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -545,6 +578,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::Begin(defop) => self.begin(defop),
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
+                Step::InSequence(task) => self.in_sequence(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
         }
@@ -601,6 +635,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
+            Role::Sequence(steps) => self.enter_sequence(id, steps),
             Role::Generate { size, delegate } => {
                 self.then(id, &[*delegate]);
                 self.steps.push(Step::Sized(id, *size));
@@ -649,9 +684,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 args.sort_unstable();
                 args
             }
-            Role::Miscalled { args, .. } | Role::Apart(args) | Role::Hole { args, .. } => {
-                args.clone()
-            }
+            Role::Generic { args, .. }
+            | Role::Miscalled { args, .. }
+            | Role::Apart(args)
+            | Role::Hole { args, .. } => args.clone(),
             Role::Named { args, .. } => {
                 let mut args = args.clone();
                 args.sort_unstable();
@@ -698,10 +734,12 @@ impl<'t, 'a> Checker<'t, 'a> {
                 parts
             }
             Role::Send { value, .. } | Role::Save { value, .. } => vec![*value],
-            Role::Rel(of) | Role::SizeOf(of) => vec![*of],
+            Role::Rel(of) | Role::SizeOf(of) | Role::Is { value: of, .. } => vec![*of],
             Role::Read(read) => self.scoped.outside.reads[*read].init.into_iter().collect(),
             Role::Sides(sides) => sides.clone(),
             Role::Select(sides) => sides.to_vec(),
+            Role::Waits(waiting) => waiting.expressions().collect(),
+            Role::Repeat { .. } | Role::Together(_) => self.args(id).to_vec(),
             Role::Fill { size, value } => vec![*size, *value],
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
             Role::Geometry { list, .. } => vec![*list],
@@ -745,6 +783,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 otherwise,
             } => self.choice(id, [*condition, *then, *otherwise]),
             Role::Match { value, .. } => self.leave_match(id, *value),
+            Role::Is { value, case } => self.is_of_a_case(id, *value, *case),
             Role::Fade { value, .. } => self.leave_fade(id, *value),
             Role::Prev {
                 target,
@@ -793,13 +832,14 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             Role::Miscalled { args, gives, .. } => {
                 self.miscalled(id, args);
-                self.of_a_miscalled(gives)
+                self.of_a_miscalled(gives, args)
             }
             Role::Hole {
                 of: Hole::Defop, ..
             } => self.unread(id),
             Role::Apart(parts) | Role::Hole { args: parts, .. } => self.apart(parts),
             Role::Vector { of, parts } => self.vector(id, *of, parts),
+            Role::Generic { of, args } => self.generic(id, *of, args),
             Role::List(items) => self.list_of(id, items),
             Role::Stateful { of, args, .. } => self.stateful(id, *of, args),
             Role::Empty(of) => {
@@ -815,6 +855,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 ..
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
+            Role::Sequence(_) => self.leave_sequence(id),
+            role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
+                self.step_elsewhere(&self.parts(id, role))
+            }
             Role::Record { of, values, paired } => self.record(id, *of, values, *paired),
             Role::Case { of, case, parts } => self.case(id, *of, *case, parts),
             Role::With { record, .. } => self.with(id, *record),
@@ -918,6 +962,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 let element = self.declared(of);
                 self.types.list(element)
             }
+            Declared::Option(of) => {
+                let held = self.declared(of);
+                self.option(held)
+            }
             Declared::Events(of) => {
                 let element = self.declared(of);
                 self.types.made(Name::Events, &[element])
@@ -969,8 +1017,15 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// What a call gives whose arguments do not fit.
-    fn of_a_miscalled(&mut self, given: &Given) -> Type {
+    fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
+            Given::List | Given::Option
+                if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) =>
+            {
+                ANY
+            }
+            Given::List => self.types.list(ANY),
+            Given::Option => self.option(ANY),
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
@@ -1118,6 +1173,10 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The line in which the expression begins that gives the value of this one ([`Checker::origin`]), and the
     /// code of its place.
     fn blamed(&mut self, node: usize, code: &'static str) -> (u32, &'static str) {
+        // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
+        if code == "E-MUSTER-02" {
+            return (self.line(node), code);
+        }
         let (node, code) = self.origin(node, code);
         let chain = self.tree.nodes()[node]
             .chain()
@@ -1281,7 +1340,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.settle_cells();
         let left = self.types.left_open();
         for id in 0..self.of.len() {
-            if let Some(of) = self.of[id] {
+            // A name in a pattern is no expression: what is open there is so at its value or at a use.
+            let is_caught = matches!(self.scoped.roles[id], Role::Caught);
+            if let (false, Some(of)) = (is_caught, self.of[id]) {
                 self.still_open(id, of, &left);
             }
         }

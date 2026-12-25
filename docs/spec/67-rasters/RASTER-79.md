@@ -39,6 +39,6 @@ Steht kein Literal da, prüft erst die Laufzeit ([[RASTER-24]]):
 
 Auch neben einer Größe aus `(rel k)` prüft sie: Wie groß die ist, sagt erst die Bezugsgröße ([[RASTER-17]]).
 
-```fuga clean open=failure size=4x1
+```fuga clean value=_ size=4x1
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```

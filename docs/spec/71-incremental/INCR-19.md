@@ -104,6 +104,16 @@ L S - -  (count xs)  (im Aufruf (f))
 - - L S  (count xs)  (im Aufruf (g))
 ```
 
+Auch was sie dabei liest, liest sie und nicht der Ausdruck, der sie als erster braucht; für ihn ist nur ihr Wert ein Eingang ([[INCR-09]]). Hier ändert sich die Zeit in jedem Tick, der Wert von `a` aber nicht, also bleibt die Liste stehen:
+
+```pycon
+>>> report('''(let [t (seconds now)
+...       a (if (> t 100.0) 1 2)]
+...   (sum [a a]))''')
+L S S S  (sum [a a])
+L S S S  [a a]
+```
+
 ## Modell
 
 Endet ein Element ([[EACH-16]]), endet mit ihm, was in ihm stand, auch in einem Aufruf darin: Wird es wieder gebraucht, läuft es.

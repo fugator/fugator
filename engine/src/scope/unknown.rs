@@ -11,6 +11,7 @@
 use super::collections::is_of_collections;
 use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::effect::SIGNATURES;
+use crate::library::{Generic, Head};
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -101,7 +102,9 @@ impl Walk<'_, '_> {
     /// the head of this call.
     pub(super) fn unknown_name(&mut self, node: usize, name: &str) {
         let part = part::of_head(name);
-        if part != part::UNKNOWN {
+        // What a function that the engine calls is as a value, no rule says, as of one it does not know.
+        let is_called = name == "is" || Head::of(name).is_some() || Generic::of(name).is_some();
+        if part != part::UNKNOWN && !is_called {
             return self.is_lacking(node, part);
         }
         match self.leaf(node) {
@@ -140,6 +143,9 @@ impl Walk<'_, '_> {
                 self.hole(node, part::LIBRARY);
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
+            // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
+            // program, and passes over one of the library.
+            "Some" | "None" => self.is_lacking(node, part::FAULT),
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

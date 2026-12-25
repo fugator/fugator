@@ -24,11 +24,11 @@ impl Walk<'_, '_, '_> {
         nodes: &[usize],
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
-        // What it makes is no more than a few times as long as what it reads.
+        // A text that it makes is no more than a few times as long as what it reads.
         let read = self.length_of_texts(instance, nodes, &active);
         match of {
             Text::Graphemes => self.more_steps(read.saturating_mul(CLUSTERED))?,
-            Text::StartsWith => self.more_steps(read)?,
+            Text::StartsWith | Text::ParseInt | Text::ParseFloat => self.more_steps(read)?,
             _ => self.more_elements(read)?,
         }
         let args = nodes.iter().map(|&k| &self.computed((instance, k)).data);
@@ -69,8 +69,28 @@ impl Walk<'_, '_, '_> {
             Text::StartsWith => Data::Bool(each(&active, false, |lane| {
                 Ok(first(lane).starts_with(string(1, lane)))
             })?),
+            Text::ParseInt => {
+                let numbers = each(&active, None, |lane| text::int_in(first(lane)))?;
+                return Ok(self.numbers(&numbers, Data::Int, active));
+            }
+            Text::ParseFloat => {
+                let numbers = each(&active, None, |lane| text::float_in(first(lane)))?;
+                return Ok(self.numbers(&numbers, Data::Float, active));
+            }
         };
         Ok(Column::new(data, active))
+    }
+
+    /// Each number as a `Some`, and a `None` where there is none (LIB-44).
+    fn numbers<T: Copy + Default>(
+        &self,
+        of: &[Option<T>],
+        data: impl Fn(Vec<T>) -> Data,
+        active: Vec<bool>,
+    ) -> Column {
+        let numbers = data(of.iter().map(|of| of.unwrap_or_default()).collect());
+        let one = of.iter().enumerate().map(|(lane, of)| of.map(|_| lane));
+        self.options(&numbers, one.collect(), active)
     }
 
     /// The pattern of a `format` with an argument at each of its places (TEXT-12).

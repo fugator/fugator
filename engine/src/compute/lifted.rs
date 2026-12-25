@@ -10,6 +10,7 @@ use std::rc::Rc;
 use super::cells::Key;
 use super::held::{Agree, Held};
 use super::kernel::Builder;
+use super::mixing::Way;
 use super::operators::{self, zip};
 use super::raster::{AT_ONCE, InBlocks};
 use super::{Walk, grain, reading};
@@ -36,9 +37,13 @@ pub(super) enum Texel {
     Grain([Raster; 2]),
     /// The mean of two values and more, each with what `lerp` gives to it against the mean of those before
     /// it; the first one has no share.
-    Mean(Vec<f32>),
+    Mean(Vec<f32>, Way),
+    /// A `lerp` or `mix` in which methods of the program have a part.
+    Mixed(Way),
     /// What a `smooth` gives for its value before, the new one and how far it goes there.
-    Smoothed,
+    Smoothed(Way),
+    /// The second of three values where it is the first one bit for bit, and else the third one.
+    ThereOr,
 }
 
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
@@ -95,13 +100,8 @@ impl Walk<'_, '_, '_> {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
         }
-        if self.comes_in_blocks(size) {
-            self.to_look_at.set(self.parts_for(size));
-            if let Ok(kernel) = self.kernel_over(of, args, lane)
-                && let InBlocks::Computed(texels) = self.counted_in_blocks(&kernel, size)?
-            {
-                return Ok(Raster::new(size, Rc::new(texels)));
-            }
+        if let Some(raster) = self.in_blocks_over(of, args, lane, size)? {
+            return Ok(raster);
         }
         let count = size.texels() as usize;
         let mut parts = Vec::new();
@@ -120,7 +120,29 @@ impl Walk<'_, '_, '_> {
         Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
     }
 
-    /// What this gives for these texels, of which these are the arguments.
+    /// The same raster from the blocks, where one of its size comes from them and they can compute it.
+    pub(super) fn in_blocks_over(
+        &mut self,
+        of: &Texel,
+        args: &[&Column],
+        lane: usize,
+        size: Extent,
+    ) -> Result<Option<Raster>, &'static str> {
+        if !self.comes_in_blocks(size) {
+            return Ok(None);
+        }
+        self.to_look_at.set(self.parts_for(size));
+        let Ok(kernel) = self.kernel_over(of, args, lane) else {
+            return Ok(None);
+        };
+        Ok(match self.counted_in_blocks(&kernel, size)? {
+            InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
+            _ => None,
+        })
+    }
+
+    /// What this gives for these texels, of which these are the arguments. No method of the program has a part in
+    /// it: with one the lanes of a call are the texels (`compute/mixing.rs`).
     fn texel(
         &self,
         of: &Texel,
@@ -134,7 +156,8 @@ impl Walk<'_, '_, '_> {
             Texel::Vector(of) => reading::vector(*of, args, active),
             Texel::Made(maker, at) => self.made(*at, *maker, args, active)?,
             Texel::Grain(places) => grain::over_lanes(args, grain::noises(places, texels)),
-            Texel::Mean(shares) => {
+            Texel::Mixed(_) => unreachable!("a method has a part in it"),
+            Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
                     let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
@@ -142,7 +165,14 @@ impl Walk<'_, '_, '_> {
                 }
                 mean
             }
-            Texel::Smoothed => smoothed(args, active),
+            Texel::Smoothed(_) => smoothed(args, active),
+            Texel::ThereOr => {
+                let [before, value, made] = args else {
+                    unreachable!("it has three arguments")
+                };
+                let is_there = same_lanes(&before.data, &value.data, &active);
+                Column::new(Data::select(&is_there, &value.data, &made.data), active)
+            }
         })
     }
 
@@ -184,18 +214,28 @@ impl Builder<'_, '_, '_, '_> {
                 self.mixed_behind(before, *maker, args)
             }
             Texel::Grain(places) => self.grained(args, places),
-            Texel::Mean(shares) => {
+            Texel::Mixed(way) => {
+                let [a, b, share] = args else {
+                    unreachable!("a lerp has three arguments")
+                };
+                self.mixed_by(way, [a, b], share)
+            }
+            Texel::Mean(shares, way) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
                     let share = self.outside(Scalar::Float(share))?;
-                    mean = self.operator(LERP, &[mean, arg.clone(), share])?;
+                    mean = self.mixed_by(way, [&mean, arg], &share)?;
                 }
                 Ok(mean)
             }
-            Texel::Smoothed => {
+            Texel::Smoothed(way) => {
                 let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
-                let lerped = self.operator(LERP, args)?;
-                self.either(is_there, &args[1], &lerped)
+                let mixed = self.mixed_by(way, [&args[0], &args[1]], &args[2])?;
+                self.either(is_there, &args[1], &mixed)
+            }
+            Texel::ThereOr => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                self.either(is_there, &args[1], &args[2])
             }
         }
     }
