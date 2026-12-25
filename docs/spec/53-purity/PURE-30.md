@@ -24,30 +24,24 @@ Die Vorgabe ist 1000 ([[PURE-59]]). `(tief 10)` liegt darunter und ergibt 10:
 
 ## Modell
 
-So tief wie die Grenze rechnet das Modell nicht (Kasten `depth` in [[53-purity]]). Es rechnet zwanzig Aufrufe im Kreis ineinander, gezählt nach [[PURE-31]], und hält beim einundzwanzigsten an, bevor die Instanz rechnet.
+Das Modell merkt sich, in welchen Aufrufen der Lauf gerade steht. Sind es mehr als die Grenze, behält es nur die, die nach [[PURE-31]] in einem Kreis liegen, denn die übrigen zählen nie; ist es auch von diesen einer mehr als die Grenze, scheitert der Aufruf, bevor sein Körper rechnet. Wie das Wort heißt, mit dem die Island die Zahl ändert, sagt noch kein Satz ([[ADR-0042]], Folgen); bis dahin gilt im Modell die Vorgabe ([[PURE-59]]). Der Treiber der kleinen Programme setzt eine kleinere Zahl ein, damit er bis zur Grenze rechnen kann.
 
 ```python
-COMPUTED = 20             # so many calls in a circle inside each other the model computes; the limit is 1000 (PURE-59)
+DEPTH = [1000]            # so many calls in a circle compute inside each other (PURE-59)
 
 
-def below_the_limit(inst, env):
-    """Where the model stops: a call in a circle deeper than it computes."""
-    if inst.path.count(AT) > COMPUTED and calls_in_circle(inst, env) > COMPUTED:
-        name = inst.items[1 if inst.items[0].text == 'defop' else 0].text                 # else a method: (name [p …] body)
-        not_modelled('depth', f'{name} wäre der {calls_in_circle(inst, env)}. Aufruf im Kreis; so tief rechnet das Modell nicht')
+def below_the_limit(inst, env, run):
+    """The run inside this instance. One call in a circle more than the limit allows fails; what the outermost of these
+    calls computes is pure (PURE-26)."""
+    calls = run.calls + (inst.path,)
+    if len(calls) > DEPTH[0]:                              # those that lie in no circle never count
+        calls = calls_in_circle(calls, env)
+    if len(calls) > DEPTH[0]:
+        raise Missing(NoValue('depth', False), pure=min(calls, key=len))
+    return replace(run, calls=calls)
 
 
 CALLING.append(below_the_limit)
 ```
 
-`(tief 19)` braucht zwanzig Aufrufe, `(tief 20)` einen mehr:
 
-```fuga clean value=19
-(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 19)
-```
-
-```fuga clean open=depth
-(defop tief [(n Int)] -> Int (if (< n 1) 0 (+ 1 (tief (- n 1)))))
-(tief 20)
-```

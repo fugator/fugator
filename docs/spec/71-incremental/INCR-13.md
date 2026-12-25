@@ -35,3 +35,14 @@ Ebenso mit `random` und mit `new-id`, auch mit einem Salz, denn beide lesen den 
 ```fuga finding=W-KOSTEN-02@1
 (for-each [x [1 2]] (new-id x))
 ```
+
+Wer `random` oder `new-id` nicht aufruft, hat ihre Rate nicht: Der Zweig `(random 2)` bindet einen Namen, und im Kopf des Operators steht ein Typ, den es nicht gibt:
+
+```fuga clean value=1
+(count [(match 1 (random 2))])
+```
+
+```fuga finding=E-TYP-03@1
+(defop f [(x (random Int))] -> Int 1)
+(count [(f 1)])
+```

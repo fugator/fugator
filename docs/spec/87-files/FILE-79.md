@@ -41,6 +41,14 @@ Ein `WallTime` darf so heißen, und jedes andere Feld heißt anders:
 (ok? log)
 ```
 
+Steht hinter `:time` noch ein Loch, ist offen, ob es die Spalte gibt ([[20-expressions]], Kasten `holes`):
+
+```fuga open=holes unfinished=2
+(defrecord Lauf (time Float))
+(CsvLog log :file "lauf.csv" :type Lauf :time _)
+(ok? log)
+```
+
 ## Modell
 
 ```python
@@ -49,6 +57,6 @@ def second_time(facts):
     for tree in declared(facts, 'CsvLog'):
         for name in type_of_log(tree):
             fields = defined_in(facts).records.get(name, (None, []))[1]
-            if any(f.text.lower() == 'time' and text_of(typ) != 'WallTime' for f, typ, options in fields) and not says(tree, ':time', 'false'):
+            if any(f.text.lower() == 'time' and text_of(typ) != 'WallTime' for f, typ, options in fields) and not any(says(tree, ':time', v) for v in ('false', '_')):
                 yield Finding('E-DATEI-01', tree.line, f'{given_name(tree)} schreibt selbst eine Spalte time, und {name} hat ein Feld time; :time false lässt die Spalte weg')
 ```

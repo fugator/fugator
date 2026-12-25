@@ -11,7 +11,7 @@ decisions:
 
 > Die Zahl hinter `:depth` ist eine ganze Zahl im Text, mindestens 1; anderes meldet der Prüfer mit `E-FORM-03`.
 
-Satz N31 zu W7 ([[ADR-0113]]), wie `n` an `every` ([[EVERY-21]]). Das ist enger als `kern.md` 3 Nr. 9: Ein Operator mit einem Parameter für die Tiefe geht damit nicht; man schreibt ihn mit fester Tiefe und wählt den Platz.
+Satz N31 zu W7 ([[ADR-0113]]), wie `n` an `every` ([[EVERY-21]]). Das ist enger als `kern.md` 3 Nr. 9: Ein Operator mit einem Parameter für die Tiefe geht damit nicht; man schreibt ihn mit fester Tiefe und wählt den Platz. Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga clean value=[7]
 (history 7 :depth 1)
@@ -45,10 +45,13 @@ Eine Zahl mit Punkt ist keine ganze Zahl; dazu passt ihr Typ nicht:
 ## Modell
 
 ```python
+IN_TEXT['history'] = {':depth': 'Int'}
+
+
 @rule('STATE-31')
 def depth_in_text(facts):
     for node, what in facts.notes.get('state-calls', []):
         for word, n in zip(node.items, node.items[1:]):
-            if node.items[0].text == 'history' and is_keyword(word) and word.text == ':depth' and not counted(n):
+            if node.items[0].text == 'history' and is_keyword(word) and word.text == ':depth' and not (counted(n) or is_blank(n)):
                 yield Finding('E-FORM-03', node.line, f'die Tiefe von history ist eine ganze Zahl im Text, mindestens 1, nicht {text_of(n)}')
 ```

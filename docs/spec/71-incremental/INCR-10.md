@@ -34,7 +34,7 @@ L S L S  (fold 1.0 xs (fn [a x] (/ a (+ x 1.0))))
 
 ## Modell
 
-Was an einem Wert für eine Änderung zählt: der Wert als Text, auf das Bit wie bei [[ZS-10]]. Ein Raster gilt in jedem Tick als neu gerechnet oder geliefert ([[INCR-11]]), außer es ist ein kleines Ergebnis einer Bindung, das sein Verbraucher mitrechnet ([[INCR-33]]); eine Funktion zählt mit dem, was sie einfängt ([[INCR-12]]), ein Operator mit seinem Text. Eine Bindung, die noch wartet, zählt mit den Eingängen ihres Ausdrucks.
+Was an einem Wert für eine Änderung zählt: der Wert als Text, auf das Bit wie bei [[ZS-10]]. Ein Raster gilt in jedem Tick als neu gerechnet oder geliefert ([[INCR-11]]), außer es ist ein kleines Ergebnis einer Bindung, das sein Verbraucher mitrechnet ([[INCR-33]]); eine Funktion zählt mit dem, was sie einfängt ([[INCR-12]]), ein Operator und eine Methode mit ihrem Text, wo ihr Name steht ([[INCR-09]]); an Events zählt auch, wann sie ankamen. Eine Bindung, die noch wartet, zählt mit den Eingängen ihres Ausdrucks.
 
 ```python
 def value_of(report, value, run):
@@ -45,7 +45,9 @@ def value_of(report, value, run):
         return value_of(report, value.value, run)
     if isinstance(value, Function):
         return inputs(report, value.node, value.env, run)
-    if isinstance(value, (Operator, Bare)):
-        return text_of(getattr(value, 'operator', value).node)
-    return ('gpu', report.tick) if isinstance(value, Raster) else repr(value)
+    if isinstance(value, (Operator, Method)):
+        return None                                      # its code counts where its name stands (code_of)
+    if isinstance(value, (Bare, Bound)):
+        return code_of(report.trees, value.name.path if isinstance(value, Bare) else value.method.path)
+    return ('gpu', report.tick) if isinstance(value, Raster) else (repr(value), [e.at for e in contents(value) if isinstance(e, Events)])
 ```

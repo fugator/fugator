@@ -107,7 +107,7 @@ def option(typ):
 @typer('Some')
 def type_some(node, t):
     args = [type_of(a, t) for a in node.items[1:]]
-    if len(args) != 1 or is_keyword(node.items[1]):
+    if len(args) != 1:
         t.report('E-AUFRUF-02', node.line, 'Some hat 1 Teil im Payload, nach Position')
         t.give_up(*args)
         return option(t.var(node.line)) if not args else ANY
