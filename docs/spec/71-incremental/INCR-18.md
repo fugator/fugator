@@ -522,7 +522,7 @@ Die Liste um einen solchen Aufruf ist nicht klein, gleich was `k` rechnet, und d
 
 ## Modell
 
-Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
+Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Rechnet im Körper oder in dem, was er aufruft, etwas, das wie ein Loch ist ([[FIND-12]]), nimmt das Modell an, dass dort etwas stehen bleibt; so gibt es keinen Hinweis ([[COLL-56]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
 
 ```python
 def uses_leading_to(form, facts):
@@ -673,7 +673,12 @@ def calls_stand(places, facts, seen):
 
 
 def stands_in(node, facts):
-    """Does something stand per element in the body of this for-each?"""
+    """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
+    also in what it calls, nothing says that nothing does."""
+    bodies = [b.path for b in each_parts(node)[2]]
+    if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
+            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))):
+        return True
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)

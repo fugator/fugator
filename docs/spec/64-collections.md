@@ -945,7 +945,7 @@ PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
 UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
-LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
+LAST = ('do', 'reset-when', 'every-when', 'every')     # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
 
@@ -1033,7 +1033,10 @@ class Following:
         if not is_call(node):
             inside = one_of(self.each(node.items, names, way))
             return UNHEARD if node.open == '(' else Shape(inside=inside)     # a call without a name is like a hole (box values)
-        head, args = node.items[0], node.items[1:]
+        head, args, parts = node.items[0], node.items[1:], self.facts.notes.get('apart', {}).get(node.path)
+        if parts is not None:                            # not written as it must be: like a hole (FIND-12)
+            self.each(parts, names, way)
+            return UNHEARD
         known = None if head.path in self.meant else head.text
         if known == 'let' and let_parts(node) is not None:
             for i, e in enumerate(let_parts(node)[1]):
@@ -1111,6 +1114,8 @@ class Following:
             return Shape(frozenset([True]), first.inside, passed=frozenset([None]))
         if name == 'prev':
             return PLAIN
+        if name == 'list':
+            return Shape(inside=one_of(given))           # [a b] is (list a b) (COLL-05)
         delegates = OPERATIONS[name][2] if name in OPERATIONS else ()
         if delegates and len(given) > max(delegates):
             state, before = first, None

@@ -244,9 +244,10 @@ def named_twice(facts):
     a case that only the second of two enums of one name has."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
+    methods = [m.items[0].text for m in methods_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
-    facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1}
+    facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1}
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
     facts.notes.setdefault('like-holes', set()).update(second, facts.notes['two-definitions'], *(names(facts) for names in LIKE_HOLES))
 
@@ -294,10 +295,16 @@ def declare_interfaces(t):
             sig = Signature(m.items[0].text, [type_from(p.items[1], t, rigid) for p in params], {}, type_from(result, t, rigid),
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
-            sigs[sig.name] = sig
+            sigs[sig.name] = None if sig.name in sigs else sig     # which of two holds shows only the repair (TYPE-33)
             t.schemes[b] = lambda use, sig=sig: as_value(sig, use, t)
             t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
+
+
+def may_name(name, typ):
+    """Does this name of an instance name this type, or may it, because a hole in the type leaves that open (TYPE-07)?"""
+    typ = resolved(typ)
+    return name == show_type(typ) or ANY in parts_of(typ) and name.startswith(f'({typ.name} ')
 
 
 def call_method(sig, node, t):
@@ -315,7 +322,7 @@ def call_method(sig, node, t):
         if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
-        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own or may_give(interface, got, t.facts) for got in at_variable)), out, node),
+        t.soon(lambda: t.becomes(fit(not any(any(may_name(name, got) for name in own) or may_give(interface, got, t.facts) for got in at_variable)), out, node),
                lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
         return out
     return call_with(sig, node, t, choose)
@@ -603,6 +610,9 @@ def define_instances(t):
             t.report('E-TYP-16', node.line, f'die Instanz ({iface.text} {show_type(typ)}) hat nicht jede Methode genau einmal')
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
+            if sig is None and m.items[0].text in sigs and all(is_name(p) for p in params):
+                body_type(body, t)                       # what its parameters are says neither of the two
+                continue
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
                 t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
             given = sig.positional if sig else []
@@ -614,7 +624,10 @@ def define_instances(t):
                 t.expect(substituted(sig.result, {param: typ}), got, body[-1], f'das Ergebnis von {sig.name}')
     for node in t.facts.notes.get('instances-of-a-hole', []):
         for m, params, body in instance_parts(node)[2]:
-            body_type(body, t)                           # no interface says what the parameters are (FIND-12)
+            if all(is_name(p) for p in params):
+                body_type(body, t)                       # no interface says what the parameters are (FIND-12)
+            else:
+                t.report('E-TYP-16', m.line, 'in einer Instanz stehen die Parameter einer Methode ohne Typen')
 
 
 DEFOP_FAULTS.append(where_fault)
@@ -690,8 +703,11 @@ def named_there(node):
 
 @functools.lru_cache(maxsize=32)
 def lifted_calls(trees):
-    """For the run: the places of the calls that a raster may lift."""
-    return {node.path for node, items in typing(gather(trees)).lifts}
+    """For the run: the places of the calls of an own operator or method that a raster may lift. What the library mixes with an
+    instance, it lifts itself where it has to (FADE-52)."""
+    facts = typing(gather(trees)).facts
+    own = {u.path for u in facts.uses if u.binding is not None}
+    return {node.path for node, items in typing(facts).lifts if node.items[0].path in own}
 
 
 def types_at(path, trees):

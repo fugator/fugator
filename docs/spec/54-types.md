@@ -612,7 +612,20 @@ def of_name(node, t):
 def like_a_hole(use, t):
     """A use of a name whose type says nothing: its fault is reported elsewhere (TYPE-23, FIND-12)."""
     return (use.how == 'forward' and not use.in_prev or use.how == 'unseen' or circled(use.binding, t) or bound_twice_there(use.binding, t)
-            or (use.binding in t.schemes or use.binding.index is None) and use.name in t.facts.notes.get('like-holes', ()))
+            or of_no_use(use, t))
+
+
+def of_no_use(use, t):
+    """Is this the name of a definition that is like a hole (FIND-12), and not one that a let or a parameter gives?"""
+    return use.name in t.facts.notes.get('like-holes', ()) and (use.binding is None or use.binding.index is None or use.binding in t.schemes)
+
+
+def incomplete(node, facts, but=()):
+    """Does something compute in this node, also in the operators it calls, that is like a hole (FIND-03, FIND-12)? Then
+    nothing can be missing in it. What a part at one of the places of but calls does not count."""
+    places = reached([node.path], facts, but)
+    return any(lies_in(path, place) for place in places for path in
+               [*facts.notes.get('apart', {}), *facts.notes.get('unread-signs', ()), *(u.path for u in facts.uses if of_no_use(u, typing(facts)))])
 
 
 def misdefined(use, t):
@@ -1148,14 +1161,14 @@ def shapes(line, path, t):
 
 def findings_now(t):
     """What the checks that wait find with the types as they are now; nothing of it stays."""
-    start, later, found, sides, stops, places = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places
+    start, later, found, sides, stops, places, lifts = len(t.trail), t.later, t.found, t.sides, len(t.facts.undetermined), t.places, len(t.lifts)
     notes, t.facts.notes = t.facts.notes, notes_copy(t.facts.notes)
     t.later, t.found, t.sides, t.places = list(later), {}, list(sides), {}
     waiting(t)
     wrong, t.later, t.found, t.sides = {at: (f, t.places.get(at, NOWHERE)) for at, f in t.found.items()}, later, found, sides
     t.places, t.facts.notes = places, notes
     undo(t.trail, start)
-    del t.facts.undetermined[stops:]
+    del t.facts.undetermined[stops:], t.lifts[lifts:]
     return wrong
 
 
@@ -1252,8 +1265,8 @@ def on_either_side(want, node, t):
 
         def images():
             return any(shape(typ) in ('Texture', 'Volume') for typ in (want, either))
-        t.soon(lambda: images() and t.expect(either, want, node, text_of(node)),
-               lambda: images() or None not in (shape(want), shape(either)))
+        t.soon(lambda: t.expect(either, want, node, text_of(node)), images)
+        t.at_end.append(lambda: open_vars(want) and t.expect(either, want, node, text_of(node)))    # no other use says it
         return either
     if want.args and shape(want) == '':
         return Con(want.name, tuple(on_either_side(a, node, t) for a in want.args))
@@ -1373,6 +1386,14 @@ Die Gebräuche eines Namens, den der Startwert bindet, treffen sich dort einmal;
 ```fuga finding=E-FUNKTION-02@1,E-TYP-10@1
 (let [c (prev c (fn [y] (bounded y y)))]
   1)
+```
+
+```fuga finding=E-TYP-10@4
+(let [x (prev x
+          (let [f (fn [z] z)]
+            (+ (f 1)
+               (if (f true) 1 2))))]
+  x)
 ```
 
 Hat der Startwert keinen ganzen Typ, steht der Befund an dem, was ihn offen lässt, hier an der leeren Liste ([[TYPE-29]]), und kein zweiter am `prev`:
@@ -1614,10 +1635,11 @@ def type_prev(node, t):
 
 
 def meet_in(place, t):
-    """The names bound in the expression at this place meet their uses there."""
+    """The names bound in the expression at this place meet their uses there, once: settle finds none left."""
     for b in list(t.own):
-        if lies_in(b.place, place):
+        if lies_in(b.place, place) and b in t.wanted:
             meet(b, t)
+            t.wanted[b] = []
     waiting(t)
 
 

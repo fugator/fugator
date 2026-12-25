@@ -491,7 +491,7 @@ def own_call(head, args, node, t):
     the rest becomes (FN-09). None where no argument has such a type."""
     if not any(is_record(seen(a, t), t) or is_enum(seen(a, t), t) for a in args):
         return None
-    if any(b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
+    if any(b.name == f'{head}()' or b.name.startswith(head) and node.path not in t.signatures for node, b in t.facts.notes.get('defop-names', [])):
         t.facts.note('unread-signs', node.path)
         return ANY                                        # one with :gpu, which the checker does not read (box options), or one that is not written as it must be (FIND-12)
 
