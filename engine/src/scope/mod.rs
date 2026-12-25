@@ -872,8 +872,10 @@ impl Scoped {
     /// no declaration (TICK-05).
     pub(crate) fn main(&self, tree: &Tree<'_>) -> Vec<usize> {
         let tops = tree.tops().iter().copied();
-        let is_none =
-            |top: usize| module::is_a_definition(tree, top) || unknown::declares(tree, top);
+        let names_derive = module::names_derive(tree, tree.tops());
+        let is_none = |top: usize| {
+            module::is_a_definition(tree, top, names_derive) || unknown::declares(tree, top)
+        };
         tops.filter(|&top| !is_none(top)).collect()
     }
 
@@ -896,6 +898,13 @@ impl Scoped {
             Role::Prev { .. } if self.miswritten.contains(&node) => true,
             _ => self.holes.contains(&node),
         }
+    }
+
+    /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
+    pub(crate) fn is_a_written_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let text = tree.leaf(node).or_else(|| tree.head(node));
+        matches!(self.roles[node], Role::Hole { .. })
+            && text.is_some_and(|text| leaf::kind(text) == Kind::Blank)
     }
 
     /// Whether the node stands under `:init` in the head of an island.
@@ -1146,7 +1155,17 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
             Kind::FieldPath => return self.nobody_knows(node, part::UNKNOWN),
-            Kind::Blank => return self.is_lacking(node, part::HOLES),
+            // What stands behind a hole is read for itself (HOLE-03).
+            Kind::Blank => {
+                let args = children[1..].to_vec();
+                self.open_at(node, part::HOLES);
+                self.children(node, &args, context);
+                self.out.roles[node] = Role::Hole {
+                    args,
+                    of: Hole::Anything,
+                };
+                return;
+            }
             _ => return self.nobody_knows(node, part::HEADLESS),
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
@@ -1168,7 +1187,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                         _ => self.apart(node, &[], context),
                     };
                 }
-                if is_top && module::is_a_definition(tree, node) {
+                if is_top && module::is_a_definition(tree, node, self.definitions.hides_derive) {
                     // The model takes a `derive` that a method, a record or a case has the name of for no expression of
                     // `main`, though it means that (LET-11).
                     self.unstated(part::FAULT);
@@ -1294,7 +1313,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(name) => name,
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
-            Kind::Blank => return self.is_lacking(node, part::HOLES),
+            Kind::Blank => return self.hole(node, part::HOLES),
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {

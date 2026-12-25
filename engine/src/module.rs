@@ -586,9 +586,10 @@ fn read_with(
             program: &program,
             many,
         };
+        let names_derive = sight.brought.contains_key("derive") || names_derive(tree, &m.forms);
         for &form in &m.forms {
             // MOD-25: only the root has expressions.
-            if m.index > 0 && !every && !view.is_definition(form, &m.forms, sight) {
+            if m.index > 0 && !every && !view.is_definition(form, names_derive) {
                 dropped.push(form);
                 continue;
             }
@@ -997,10 +998,9 @@ impl<'t, 'a> View<'t, 'a> {
 
     /// Whether the form may stand on the top level of a module that is not the root (MOD-25):
     /// `module`, `use`, a definition or a declaration.
-    fn is_definition(&self, form: usize, forms: &[usize], sight: &Sight<'_>) -> bool {
-        let is_brought = |name: &str| sight.brought.contains_key(name);
+    fn is_definition(&self, form: usize, names_derive: bool) -> bool {
         // A native operator is one, too, and no part of the engine yet.
-        is_one_among(self.tree, form, forms, is_brought)
+        is_a_definition(self.tree, form, names_derive)
             || self.tree.head(form) == Some("defnative")
             || is_a_declaration(self.tree, form)
     }
@@ -1773,31 +1773,24 @@ pub(crate) fn without_a_prefix(word: &str) -> &str {
 }
 
 /// Whether a form on the top level of a program is a definition of it, a `module` or a `use` (TICK-03). A `defop` named
-/// `derive` hides that word (LET-11).
-pub(crate) fn is_a_definition(tree: &Tree<'_>, form: usize) -> bool {
-    is_one_among(tree, form, tree.tops(), |_| false)
-}
-
-/// The same among these forms, with the names that a `use` brings to them.
-fn is_one_among(
-    tree: &Tree<'_>,
-    form: usize,
-    forms: &[usize],
-    is_brought: impl Fn(&str) -> bool,
-) -> bool {
+/// `derive` hides that word (LET-11): [`names_derive`].
+pub(crate) fn is_a_definition(tree: &Tree<'_>, form: usize, names_derive: bool) -> bool {
     match tree.head(form) {
-        Some("derive") => {
-            let is_its_name = |node: usize| match tree.call_of(node) {
-                Some(&[head, name, ..]) => {
-                    tree.leaf(head) == Some("defop") && tree.name(name) == Some("derive")
-                }
-                _ => false,
-            };
-            let mut inside = forms.iter().flat_map(|&form| form..tree.end(form));
-            !is_brought("derive") && !inside.any(is_its_name)
-        }
+        Some("derive") => !names_derive,
         head => head.is_some_and(|head| TOP_LEVEL_FORMS.contains(&head)),
     }
+}
+
+/// Whether a `defop` in one of these forms has the name `derive`.
+pub(crate) fn names_derive(tree: &Tree<'_>, forms: &[usize]) -> bool {
+    let is_its_name = |node: usize| match tree.call_of(node) {
+        Some(&[head, name, ..]) => {
+            tree.leaf(head) == Some("defop") && tree.name(name) == Some("derive")
+        }
+        _ => false,
+    };
+    let mut inside = forms.iter().flat_map(|&form| form..tree.end(form));
+    inside.any(is_its_name)
 }
 
 /// Whether it is a declaration (TICK-05): its head is a name with a capital letter first, also behind the

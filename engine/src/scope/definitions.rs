@@ -102,6 +102,8 @@ pub(super) struct Definitions<'a> {
     pub(super) of_the_unmet: Vec<usize>,
     /// Whether one of these names is `derive`, which then is no form (LET-11).
     pub(super) names_derive: bool,
+    /// Whether a `defop` anywhere has it.
+    pub(super) hides_derive: bool,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
     /// The patterns that are written like a definition. They are none.
@@ -166,6 +168,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             });
         }
         self.definitions.names_derive = self.has_the_name("derive");
+        self.definitions.hides_derive = module::names_derive(self.tree, self.tree.tops());
         self.definitions.holes = self.names_like_holes(unmet);
         self.definitions.unmet = self.names_of_the_unmet(unmet);
     }

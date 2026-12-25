@@ -171,7 +171,7 @@ impl Checker<'_, '_> {
             return false;
         };
         let (value, _) = self.origin(value, MISFIT);
-        let makes_one = self.types.has_sides(self.typ(value))
+        self.types.has_sides(self.typ(value))
             && (self.lifts.contains(&value)
                 || matches!(
                     self.scoped.roles[value],
@@ -182,8 +182,7 @@ impl Checker<'_, '_> {
                             gives: Given::Picture,
                             ..
                         }
-                ));
-        makes_one
+                ))
     }
 
     /// `(fill size value)`: every texel is the value (RASTER-89).

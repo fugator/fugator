@@ -268,6 +268,8 @@ impl Checker<'_, '_> {
                     Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
                         shown.literals.push(id);
                     }
+                    // What will stand there, nobody knows yet (HOLE-05).
+                    Kind::Blank => {}
                     _ => shown.is_unseen = true,
                 }
                 continue;

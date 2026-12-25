@@ -335,7 +335,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(scale) = scale {
             self.out.scales.insert(node, scale);
         }
-        delay.map_or(1, |value| self.counted(value).unwrap_or(0))
+        delay.map_or(1, |value| self.counted_or_to_come(value).unwrap_or(0))
     }
 
     /// An `Int` of at least 1 in the text: what a `pulse-every` and the `:delay` of a `readback` count to
@@ -344,7 +344,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.whole(node).filter(|&n| n > 0)
     }
 
-    /// The same, where 0 is one too.
+    /// The same where such a number may still come: a hole there leaves the call unfinished and is no error (HOLE-05).
+    pub(super) fn counted_or_to_come(&mut self, node: usize) -> Option<usize> {
+        self.is_to_come(node)
+            .then_some(1)
+            .or_else(|| self.counted(node))
+    }
+
+    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    pub(super) fn is_to_come(&mut self, node: usize) -> bool {
+        let is_a_hole = self.is_a_hole(node);
+        if is_a_hole {
+            self.open_at(node, part::HOLES);
+        }
+        is_a_hole
+    }
+
+    /// What [`Walk::counted`] gives, where 0 is one too.
     pub(super) fn whole(&self, node: usize) -> Option<usize> {
         let text = self.leaf(node)?;
         let is_whole = leaf::kind(text) == Kind::Number && !text.contains(['.', '-']);

@@ -57,7 +57,7 @@ impl Calls {
     }
 
     /// The nodes of these calls, the outermost first.
-    pub(super) fn from_outside(&self, mut calls: usize) -> Vec<usize> {
+    pub(super) fn seen_from_outside(&self, mut calls: usize) -> Vec<usize> {
         let mut out = Vec::new();
         while let Some((call, around)) = self.innermost(calls) {
             out.push(call);

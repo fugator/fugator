@@ -148,17 +148,19 @@ impl Checker<'_, '_> {
             self.becomes(UNIT, out, node);
             return;
         }
-        let of = match kind {
-            Some(Name::Pool) => self.types.made(Name::Pool, &[element]),
-            Some(Name::Events) => self.types.made(Name::Events, &[element]),
-            Some(Name::List) => self.types.list(element),
+        // A hole there may still be a Unit.
+        let may_be_unit = self.types.is_any(inner) && self.has_a_blank(last);
+        let of = match kind.filter(|_| !may_be_unit) {
+            Some(Name::Pool) => Some(self.types.made(Name::Pool, &[element])),
+            Some(Name::Events) => Some(self.types.made(Name::Events, &[element])),
+            Some(Name::List) => Some(self.types.list(element)),
             // It has its finding (COLL-61) or is a hole, and the result has no kind (TYPE-30).
-            _ => {
-                self.give_up(&[out]);
-                return;
-            }
+            _ => None,
         };
-        self.becomes(of, out, node);
+        match of {
+            Some(of) => self.becomes(of, out, node),
+            None => self.give_up(&[out]),
+        }
         if is_a_pool {
             self.soon(Later::FixedSize {
                 of: element,
@@ -166,6 +168,12 @@ impl Checker<'_, '_> {
                 on_the_gpu,
             });
         }
+    }
+
+    /// Whether a `_` stands anywhere in this expression.
+    fn has_a_blank(&self, node: usize) -> bool {
+        let mut within = node..self.scoped.ends[node];
+        within.any(|k| self.tree.leaf(k).map(leaf::kind) == Some(leaf::Kind::Blank))
     }
 
     /// The first collection of a `for-each`.

@@ -467,6 +467,11 @@ impl<'c, 'a> Following<'c, 'a> {
                 self.has_a_fault |= pairs.iter().any(|&k| tree.call_of(k).is_some());
                 Shape::one_of(&self.each(&pairs, names, way))
             }
+            // An operator that is not chosen yet gives what nobody heard of (HOLE-03).
+            Role::Hole { .. } if scoped.is_a_written_hole(tree, node) => {
+                self.each(&items[1..], names, way);
+                Shape::of(Is::UNHEARD)
+            }
             role => {
                 let given = self.each(&items[1..], names, way);
                 self.of_a_form(node, role, &given, way)
@@ -642,6 +647,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 of: Hole::Method, ..
             } => Shape::function(None),
             Role::BareBuilder => Shape::default(),
+            _ if self.scoped.is_a_written_hole(self.tree, node) => Shape::of(Is::UNHEARD),
             _ => Shape::of(Is::NONE),
         }
     }

@@ -16,12 +16,7 @@ impl Checker<'_, '_> {
             [] => self.types.left(line, Left::Empty),
             _ => self.types.var(line),
         };
-        // Beside the others a hole has their type (TYPE-34).
-        let types: Vec<Type> = items.iter().map(|&item| self.typ(item)).collect();
-        let whole = types.iter();
-        let whole = whole.fold(ANY, |whole, &of| self.types.completed(whole, of));
-        for (&item, got) in items.iter().zip(types) {
-            let of = self.types.completed(got, whole);
+        for (item, got, of) in self.as_one(items.iter().copied()) {
             if self.expect(element, of, item, MISFIT) {
                 self.soon(Later::Held {
                     got,
@@ -33,6 +28,18 @@ impl Checker<'_, '_> {
         self.types.list(element)
     }
 
+    /// These expressions, whose types must be one, each with its type and with what that is where a hole in it has what
+    /// the others say (TYPE-34).
+    fn as_one(&mut self, items: impl Iterator<Item = usize>) -> Vec<(usize, Type, Type)> {
+        let types: Vec<(usize, Type)> = items.map(|item| (item, self.typ(item))).collect();
+        let whole = types.iter();
+        let whole = whole.fold(ANY, |whole, &(_, of)| self.types.completed(whole, of));
+        let types = types.into_iter();
+        types
+            .map(|(item, got)| (item, got, self.types.completed(got, whole)))
+            .collect()
+    }
+
     /// `{k v …}` (DATA-09): its keys have one type, which is that of a key (DATA-08), and its values have one, which
     /// is no function (FN-27).
     pub(super) fn map_of(&mut self, id: usize, items: &[usize]) -> Type {
@@ -42,9 +49,8 @@ impl Checker<'_, '_> {
                 [] => self.types.left(line, Left::Empty),
                 _ => self.types.var(line),
             };
-            for &item in items.iter().skip(side).step_by(2) {
-                let got = self.typ(item);
-                if self.expect(one, got, item, MISFIT) && side == 1 {
+            for (item, got, of) in self.as_one(items.iter().copied().skip(side).step_by(2)) {
+                if self.expect(one, of, item, MISFIT) && side == 1 {
                     self.soon(Later::Held {
                         got,
                         node: item,
@@ -454,7 +460,10 @@ impl Checker<'_, '_> {
                 element
             }
             None => {
-                self.report("E-TYP-03", self.line(written));
+                // The type may still come (HOLE-05).
+                if !self.scoped.is_a_written_hole(self.tree, written) {
+                    self.report("E-TYP-03", self.line(written));
+                }
                 ANY
             }
         };

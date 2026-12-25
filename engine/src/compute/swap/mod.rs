@@ -968,7 +968,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             return Ok(None);
         }
         let around = [OLD, NEW].map(|side| {
-            let calls = self.ways[side].calls.from_outside(pair.calls[side]);
+            let calls = self.ways[side].calls.seen_from_outside(pair.calls[side]);
             self.versions[side].types_within(calls.into_iter())
         });
         let changed = !slower::are_the_same_code(&self.versions, nodes, around)?;

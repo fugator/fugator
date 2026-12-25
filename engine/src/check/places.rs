@@ -134,11 +134,11 @@ impl Checker<'_, '_> {
         let (mut looked_at, mut next) = (0, 0);
         while let Some(&GpuBody { node, line }) = found.get(next) {
             next += 1;
-            if !calls.contains_key(&node) {
+            let calls = calls.entry(node).or_insert_with(|| {
                 looked_at += scoped.ends[node] - node;
-                calls.insert(node, self.called_from(node));
-            }
-            for callee in &calls[&node] {
+                self.called_from(node)
+            });
+            for callee in calls.iter() {
                 let reached = GpuBody {
                     line: line.or(callee.line),
                     ..*callee

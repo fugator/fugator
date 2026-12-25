@@ -176,7 +176,7 @@ impl Scoped {
     }
 
     /// Whether something is done here as often as a value says, or until one holds, and the text gives
-    /// neither that number nor a `:max` as a number. That it is an `Int`, the types say (GPU-69).
+    /// neither that number nor a `:max` as a number, nor a hole where one of them will stand. That it is an `Int`, the types say (GPU-69).
     pub(crate) fn is_an_endless_loop(&self, tree: &Tree<'_>, id: usize) -> bool {
         let Role::Operation { of, args, options } = &self.roles[id] else {
             return false;
@@ -188,7 +188,7 @@ impl Scoped {
         let mut bounds = steps.into_iter().chain(most(tree, options));
         !bounds.any(|k| {
             tree.leaf(k)
-                .is_some_and(|text| leaf::kind(text) == Kind::Number)
+                .is_some_and(|text| matches!(leaf::kind(text), Kind::Number | Kind::Blank))
         })
     }
 }

@@ -254,12 +254,10 @@ fn without_a_place(
         for node in (written..scoped.ends[written]).filter(|&node| is_random(&scoped.roles[node])) {
             let salts = tree.children(node)[1..].iter();
             let reads: Vec<Reads> = salts
-                .map(|&salt| reads_the_first(scoped, &uses, salt, written))
+                .map(|&salt| reads_the_first(tree, scoped, &uses, salt, written))
                 .collect();
-            if reads.iter().any(|&reads| reads != Reads::No) {
-                if reads.contains(&Reads::Yes) {
-                    continue;
-                }
+            if reads.contains(&Reads::Yes) {
+                continue;
             }
             found.push((node, reads.contains(&Reads::Unknown)));
         }
@@ -284,6 +282,7 @@ fn is_random(role: &Role) -> bool {
 /// Whether what stands here reads the first parameter of a `fn`, also through a name that a `let` in it
 /// binds. The uses of names stand in their order, each with its binding.
 fn reads_the_first(
+    tree: &Tree<'_>,
     scoped: &Scoped,
     uses: &[(usize, usize)],
     node: usize,
@@ -295,6 +294,10 @@ fn reads_the_first(
     let (mut todo, mut seen, mut unknown) = (vec![node], HashSet::new(), false);
     let inside = function + 1..scoped.ends[function];
     while let Some(at) = todo.pop() {
+        // What a hole will read, nobody knows yet: it is no error.
+        if (at..scoped.ends[at]).any(|k| scoped.is_a_written_hole(tree, k)) {
+            return Reads::Yes;
+        }
         let from = uses.partition_point(|&(used, _)| used < at);
         let here = uses[from..]
             .iter()
