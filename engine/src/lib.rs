@@ -20,6 +20,7 @@
 extern crate self as fugator;
 
 mod arithmetic;
+mod audio;
 mod block;
 mod calls;
 mod carried;
@@ -46,6 +47,7 @@ pub mod json;
 pub mod kernel;
 pub mod keys;
 pub mod leaf;
+mod level;
 mod library;
 mod light;
 pub mod line;
@@ -76,7 +78,6 @@ pub mod shown;
 mod sign;
 mod sound;
 mod source;
-mod speakers;
 mod stateful;
 mod stored;
 mod text;

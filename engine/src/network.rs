@@ -42,9 +42,6 @@ const TOO_LONG: i32 = if cfg!(windows) {
 /// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
 
-/// The kinds that the engine does not open (#802). A `Pen` is none of them: its lines come from whoever has one.
-const ONLY_LINES: [&str; 2] = ["Gpio", "AudioIn"];
-
 /// The devices of a program that plays.
 pub(crate) struct Network {
     begun: Instant,
@@ -562,8 +559,8 @@ impl Plan {
                  there, and then lines say what it delivers",
                 device.name
             ))),
-            kind if ONLY_LINES.contains(&kind) => Some(Err(format!(
-                "the engine does not open a {kind} itself: the line `{} :back` says that it is there, and then \
+            "Gpio" => Some(Err(format!(
+                "the engine does not open a Gpio itself: the line `{} :back` says that it is there, and then \
                  lines say what it delivers",
                 device.name
             ))),

@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::audio::{Microphones, Speakers};
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
@@ -19,7 +20,6 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
-use crate::speakers::Speakers;
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -402,6 +402,7 @@ pub fn perform(
         network: Network::of(project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
+        microphones: Microphones::of(project.media().cloned()),
         screen: Screen::default(),
         failed: None,
     };
@@ -463,6 +464,7 @@ struct Stage<'s, 'k, 'h> {
     network: Network,
     disk: Disk,
     speakers: Speakers,
+    microphones: Microphones,
     screen: Screen,
     failed: Option<String>,
 }
@@ -556,6 +558,8 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         let told = self.speakers.opens(devices);
         self.tell_all(told);
+        let told = self.microphones.opens(devices);
+        self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
             self.begun = Some(Instant::now());
@@ -591,6 +595,7 @@ impl Host for Stage<'_, '_, '_> {
             self.network.comes_in(),
             self.disk.comes_in(),
             self.speakers.comes_in(),
+            self.microphones.comes_in(),
         ];
         for (come, told) in all {
             self.tell_all(told);

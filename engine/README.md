@@ -581,7 +581,8 @@ src/disk/             the files of a program that plays, on the disk: reads, wat
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
-src/speakers.rs       the outputs for sound of a program that plays
+src/audio.rs          the outputs for sound and the microphones of a program that plays
+src/level.rs          how loud it is at a microphone in each tick of `show`
 src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -888,9 +889,11 @@ The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` th
 - What a `Pen` does the engine does not see; it comes in as lines.
 - A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
   one says what happens to its keys (`src/keys.rs`). A command has none.
-- A `Gpio` and an `AudioIn` the engine does not open itself (#802), so each is gone in the beginning, as is a `Keyboard`
-  without a window, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
-  delivers, such as `knopf pressed`.
+- An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
+  "Pictures, films and sound").
+- A `Gpio` the engine does not open itself (#802), so it is gone in the beginning, as is a `Keyboard` without a window or
+  an `AudioIn` at a command that knows no sound, and the command says so. The line `knopf :back` says that it is there,
+  and then lines say what it delivers, such as `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -945,8 +948,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 #### Pictures, films and sound
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
-without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
-plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
+plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -964,8 +967,13 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
 - A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
   of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
   of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
+- An `AudioIn` says in each tick of `show` how loud it was since the one before, at its loudest channel (DEVICE-18,
+  DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
+  back: `level` comes some 10 to 20 milliseconds later by that, but in every tick. Where the ticks are late, one of them
+  takes what is left over. The recording holds each `level`, 120 lines in a second (ZS-10). The output
+  `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, at which device it plays and how.
+  each output for sound and each microphone, which device it is and how it goes.
 
 #### Changing it while it plays
 
