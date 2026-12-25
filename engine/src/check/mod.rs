@@ -77,7 +77,7 @@ mod unfinished;
 mod waiting;
 mod ways;
 
-use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -422,8 +422,9 @@ struct Checker<'t, 'a> {
     holes_there: HashSet<usize>,
     /// Where the parts of the program compute, once the types are known.
     places: Places<'t, 'a>,
-    /// The forms with patterns that lack a branch for a case (HOLE-02).
-    lacking: BTreeSet<usize>,
+    /// The forms with patterns that lack a branch for a case (HOLE-02), each with the cases in its patterns that stand
+    /// where nothing says what enum the value is of.
+    lacking: BTreeMap<usize, Vec<usize>>,
     /// The calls that a hole leaves unfinished as a whole ([`unfinished`]).
     unfinished: Unfinished,
     /// The names whose uses have still to meet, in the end of a round.
@@ -535,7 +536,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             sides: Vec::new(),
             holes_there: HashSet::new(),
             places: Places::default(),
-            lacking: BTreeSet::new(),
+            lacking: BTreeMap::new(),
             unfinished: Unfinished::default(),
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),

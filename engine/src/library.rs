@@ -766,6 +766,7 @@ impl Generic {
                     | Generic::LastOrFail
                     | Generic::Contains
                     | Generic::IsNone
+                    | Generic::Oks
             )
     }
 
@@ -786,7 +787,6 @@ impl Generic {
                 | Generic::Drop
                 | Generic::SetAt
                 | Generic::Distinct
-                | Generic::Oks
         )
     }
 
@@ -807,6 +807,7 @@ impl Generic {
                     | Generic::Points
                     | Generic::LengthOf
                     | Generic::Contains
+                    | Generic::Oks
             )
     }
 

@@ -63,7 +63,8 @@ impl Walk<'_, '_, '_> {
             }
             let reads = functions.iter().zip(active);
             let reads = reads.map(|(&of, &on)| on && self.reads_as(of, k));
-            !self.is_done(at, active) || !self.has(at, &reads.collect::<Vec<_>>())
+            let reads: Vec<bool> = reads.collect();
+            !self.is_done(at, active) || reads.contains(&true) && !self.has(at, &reads)
         };
         if args.iter().enumerate().any(is_missing) {
             return Ok(false);

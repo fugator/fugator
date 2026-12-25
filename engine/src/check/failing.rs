@@ -360,7 +360,10 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
         }
         if let Some(to) = self.names.given_to(node) {
             let param = to.number.and_then(|k| self.names.param(to.function, k));
-            let is_a_size = || self.checker.lifted_there(form).contains(&node);
+            let is_a_size = || {
+                self.checker.lifts.contains(&form)
+                    && self.checker.lifted_there(form).contains(&node)
+            };
             match param {
                 // A `_` needs no value (FAIL-02), only a raster from which the call has its size.
                 None if !is_a_size() => return (Vec::new(), stays & !of_the_form),
@@ -563,7 +566,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     fn lacking(&self, sizes: &[usize]) -> Vec<(usize, bool, bool)> {
         let (tree, scoped) = (self.checker.tree, self.checker.scoped);
         let mut first = sizes.to_vec();
-        first.extend(&self.checker.lacking);
+        first.extend(self.checker.lacking.keys());
         let mut from = From::new();
         let (mut unsaid, mut circles) = (Vec::new(), Vec::new());
         for (node, role) in scoped.roles.iter().enumerate() {

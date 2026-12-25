@@ -138,14 +138,15 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
-        let fails = |_: usize, role: &Role| match role {
+        let fails = |id: usize, role: &Role| match role {
             Role::Generic { of, .. }
             | Role::Miscalled {
                 gives: Given::Generic(of),
                 ..
             } => *of == Generic::Raise || of.that_fails().is_some(),
             Role::Catch(_) => true,
-            _ => false,
+            // The library has more with `!` than the engine.
+            _ => tree.head(id).is_some_and(|head| head.ends_with('!')),
         };
         let sends = |id: usize, _: &Role| matches!(scoped.form_at(tree, id), Some("send" | "emit"));
         let makes = |_: usize, role: &Role| makes_a_collection(role);

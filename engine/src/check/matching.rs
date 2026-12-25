@@ -8,6 +8,7 @@ use super::{Checker, MISFIT, Step};
 use crate::library::BuiltIn;
 use crate::part::FAULT;
 use crate::scope::{Common, Declared, Parts, Role};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -216,19 +217,52 @@ impl Checker<'_, '_> {
             None => of,
         };
         let of = self.with_cases(of);
-        let row = |&branch: &usize| match self.scoped.roles[branch] {
-            Role::Branch { pattern, .. } => vec![self.case_at(pattern)],
+        let pattern = |&branch: &usize| match self.scoped.roles[branch] {
+            Role::Branch { pattern, .. } => pattern,
             _ => unreachable!("a branch"),
         };
+        let patterns: Vec<usize> = branches.iter().map(pattern).collect();
         let rows = Rows {
-            rows: branches.iter().map(row).collect(),
-            types: vec![of],
+            rows: patterns.iter().map(|&of| vec![self.case_at(of)]).collect(),
+            types: vec![of.clone()],
             met: Vec::new(),
         };
         match self.every_value_fits(rows) {
             Some(true) => {}
-            Some(false) => _ = self.lacking.insert(id),
+            Some(false) => {
+                let of_no_enum = self.of_no_enum(&patterns, &of);
+                self.lacking.insert(id, of_no_enum);
+            }
             None => _ = self.unstated.get_or_insert(super::LARGE_TYPES),
+        }
+    }
+
+    /// The cases in these patterns for a value of this type that stand where nothing says what enum the value is of.
+    fn of_no_enum(&self, patterns: &[usize], of: &Declared) -> Vec<usize> {
+        let mut todo: Vec<(usize, Declared)> = Vec::new();
+        todo.extend(patterns.iter().rev().map(|&pattern| (pattern, of.clone())));
+        let mut found = Vec::new();
+        while let Some((pattern, of)) = todo.pop() {
+            let Role::Pattern { case, parts, .. } = &self.scoped.roles[pattern] else {
+                continue;
+            };
+            let Some(cases) = self.enum_of(&of).map(|number| self.payloads(&of, number)) else {
+                found.push(pattern);
+                continue;
+            };
+            let payload = cases.get(*case).into_iter().flatten().cloned();
+            todo.extend(parts.iter().copied().zip(payload));
+        }
+        found
+    }
+
+    /// What each case of this enum holds, for a value of this type.
+    fn payloads(&self, value: &Declared, of: usize) -> Cow<'_, [Vec<Declared>]> {
+        match (value.off_the_gpu(), &self.scoped.types[of].parts) {
+            (Declared::Option(held), _) => vec![vec![Declared::clone(held)], Vec::new()].into(),
+            (Declared::Result(held), _) => held.iter().map(|held| vec![held.clone()]).collect(),
+            (_, Parts::Enum(cases)) => cases.into(),
+            _ => unreachable!("an enum"),
         }
     }
 
@@ -313,20 +347,7 @@ impl Checker<'_, '_> {
             if rows.is_empty() && met.contains(&of) {
                 return Some(false);
             }
-            let of_the_library;
-            let cases = match (first.off_the_gpu(), &self.scoped.types[of].parts) {
-                (Declared::Option(held), _) => {
-                    of_the_library = [vec![Declared::clone(held)], Vec::new()];
-                    &of_the_library[..]
-                }
-                (Declared::Result(held), _) => {
-                    of_the_library = held.each_ref().map(|held| vec![held.clone()]);
-                    &of_the_library[..]
-                }
-                (_, Parts::Enum(cases)) => cases,
-                _ => unreachable!("an enum"),
-            };
-            for (number, payload) in cases.iter().enumerate() {
+            for (number, payload) in self.payloads(first, of).iter().enumerate() {
                 let fitting = rows.iter().filter_map(|row| {
                     let mut parts = match row[0] {
                         None => vec![None; payload.len()],

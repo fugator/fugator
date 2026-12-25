@@ -9,7 +9,7 @@
 //! finds more, or an own sign for one of these types, the engine stops.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{FLOAT, INT, Name, Type, Types};
@@ -317,6 +317,7 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
     let is_of_types = !checker.own_calls.is_empty()
         || is_open
         || of_types(&second) != of_types(first)
+        || second.lacking != first.lacking
         || literals(&second) != literals(first);
     let is_of_rules = second.open.is_some() || of_rules(&second) != of_rules(first);
     match (is_of_types, is_of_rules) {
@@ -371,6 +372,8 @@ struct Counts {
     floats: Vec<bool>,
     literals: Vec<Option<Declared>>,
     instances: HashMap<usize, Vec<Declared>>,
+    /// The forms that lack a branch for a case.
+    lacking: BTreeMap<usize, Vec<usize>>,
 }
 
 impl Checker<'_, '_> {
@@ -429,6 +432,7 @@ impl Checker<'_, '_> {
                 .map(|&(_, of)| self.types.written(of))
                 .collect(),
             instances: instances.collect(),
+            lacking: self.lacking.clone(),
         }
     }
 
