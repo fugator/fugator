@@ -421,9 +421,10 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   model reads it. Behind a word in a `cond` that is written wrong it reads what stands in the call and not the call
   (FIND-09), and it compares the cases behind a hole, or behind a number that does not fit, with nothing (COND-06,
   TYPE-34). In the condition of a later case it lets the conditions before that one decide on the rate of an
-  `(entered?)` that a `defop` reads, where the `defop` is called in a context elsewhere (INCR-38). And at a swap from
-  the `if` in each other to a `cond` it takes an `every-when` that waits for the entry of such an `if` for one that has
-  seen it, where its body ran before in a version that had the `cond` already (COND-07; all #752).
+  `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in another context (INCR-38). And at a
+  swap from the `if` in each other to a `cond` it takes the body of an `every-when` for one that has nothing left to see
+  where it has seen the last entry of only one of the two, such an `if` or what is around the `cond` (COND-07, ENTER-08;
+  all #752).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
