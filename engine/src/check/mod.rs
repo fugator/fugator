@@ -615,9 +615,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.at_end.push(Later::Texel { of, node: *node });
             }
         }
-        for (of, node) in &self.scoped.vertices {
+        for (geometry, of, node) in &self.scoped.vertices {
             let of = self.declared(of);
-            self.vertex(of, *node, false);
+            self.vertex(*geometry, of, *node, false);
         }
         for (of, node) in &self.scoped.keys {
             let of = self.declared(of);
@@ -900,7 +900,10 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Fill { size, value } => vec![*size, *value],
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
             Role::Geometry { list, .. } => vec![*list],
-            Role::FitCurve { list, tolerance } => {
+            Role::AnimAt { anim, time } => vec![*anim, *time],
+            Role::Fit {
+                list, tolerance, ..
+            } => {
                 let mut parts = vec![*list, *tolerance];
                 parts.sort_unstable();
                 parts
@@ -1072,7 +1075,12 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.grain(*picture, *strength, *scale),
             Role::Camera(fields) => self.camera(fields),
             Role::Geometry { of, list } => self.geometry(id, *of, *list),
-            Role::FitCurve { list, tolerance } => self.fit_curve(id, *list, *tolerance),
+            Role::Fit {
+                of,
+                list,
+                tolerance,
+            } => self.fitted(id, *of, *list, *tolerance),
+            Role::AnimAt { anim, time } => self.key_at(id, *anim, *time),
             Role::Draw(drawing) => self.drawing(id, drawing),
             Role::Texel {
                 raster,
@@ -2054,6 +2062,7 @@ fn is_one_for_a_line(code: &str) -> bool {
             "E-SAMMLUNG-07",
             "E-SPEICHER-01",
             "E-ZEICHNEN-01",
+            "E-ANIMATION-01",
             "W-HINWEIS-13",
             "W-HINWEIS-14",
         ]

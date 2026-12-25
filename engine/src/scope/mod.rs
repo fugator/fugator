@@ -504,10 +504,18 @@ pub(crate) enum Role {
     },
     /// `camera` (CAM-04): each value with the number of its field in [`FIELDS_OF_A_CAMERA`].
     Camera(Vec<(usize, usize)>),
-    /// `(curve xs)` or `(mesh xs)`: what the vertices of a list make (DRAW-03, DRAW-19).
+    /// `(curve xs)`, `(mesh xs)` or `(anim xs)`: what the vertices of a list make (DRAW-03, DRAW-19), or its keys
+    /// (ANIM-05).
     Geometry { of: Geometry, list: usize },
-    /// `(fit-curve xs :tolerance e)`: the curve along the vertices of a list (DRAW-73).
-    FitCurve { list: usize, tolerance: usize },
+    /// `(fit-curve xs :tolerance e)`: the curve along the vertices of a list (DRAW-73), or `fit-anim`: the animation
+    /// along its keys (ANIM-16).
+    Fit {
+        of: Geometry,
+        list: usize,
+        tolerance: usize,
+    },
+    /// `(anim-at a x)`: the key of an animation at a time (ANIM-07).
+    AnimAt { anim: usize, time: usize },
     /// `draw` or `draw-strokes` (DRAW-21, DRAW-54), also one that does not take what it is called with.
     Draw(Drawing),
     /// A call of a name of the library some of whose arguments have a name: all of them, in the order in which
@@ -640,9 +648,9 @@ impl Role {
             | Role::Operation { .. }
             | Role::Pool { .. }
             | Role::ForEach { .. }
-            | Role::Geometry { .. }
-            | Role::FitCurve { .. }
             | Role::Draw(_) => true,
+            // The model takes what makes an animation for small, against INCR-17 (#762).
+            Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
             _ => false,
         }
@@ -781,8 +789,8 @@ pub(crate) struct Scoped {
     defaults: HashSet<usize>,
     /// The types of the texels that the definitions write, each with the node of the raster (RASTER-90).
     pub(crate) texels: Vec<(Declared, usize)>,
-    /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
-    pub(crate) vertices: Vec<(Declared, usize)>,
+    /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17) and the keys of animations (ANIM-03).
+    pub(crate) vertices: Vec<(Geometry, Declared, usize)>,
     /// The same for the keys of maps (DATA-08).
     pub(crate) keys: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
@@ -1271,7 +1279,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "do" => self.do_form(node, children, context),
             "rel" | "vox" | "pixels" | "size-of" | "generate" | "fill" | "select" | "texel"
             | "sample" => self.raster_form(node, head, children, context),
-            "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" => {
+            "camera" | "curve" | "mesh" | "fit-curve" | "draw" | "draw-strokes" | "anim"
+            | "anim-at" | "fit-anim" => {
                 self.drawing_form(node, head, children, context);
             }
             _ if let Some(of) = Noise::of(head) => self.noise_call(node, of, children, context),

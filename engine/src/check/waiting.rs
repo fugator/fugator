@@ -7,7 +7,7 @@ use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
 use super::types::{Name, Type, Types, UNIT};
-use crate::scope::Limited;
+use crate::scope::{Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -266,6 +266,7 @@ pub(super) enum Later<'a> {
     },
     /// The vertex of a curve or a mesh, also of one that a call builds.
     Vertex {
+        geometry: Geometry,
         of: Type,
         node: usize,
         is_built: bool,
@@ -890,7 +891,12 @@ impl<'a> Checker<'_, 'a> {
                 node,
                 out,
             } => self.is_aggregated(of, collection, over, node, out),
-            Later::Vertex { of, node, is_built } => self.vertex(of, node, is_built),
+            Later::Vertex {
+                geometry,
+                of,
+                node,
+                is_built,
+            } => self.vertex(geometry, of, node, is_built),
             Later::Instance {
                 got,
                 item,

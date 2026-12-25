@@ -599,7 +599,7 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
     // A form that the engine lacks.
-    ("(+ 1\n   (anim 0.0))", "anim", 2),
+    ("(+ 1\n   (get! 0.0))", "get!", 2),
     // A name in a step that is a chain, which is written out before.
     (
         "(sequence\n  (wait 0.1)\n  (|> (hel 1)\n    (send -> p)))",

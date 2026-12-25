@@ -304,6 +304,8 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
     /// A message to a `Folder` (FILE-88).

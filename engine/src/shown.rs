@@ -60,10 +60,11 @@ fn shown(value: &Value, way: Way) -> String {
             let fields = fields.map(|(field, value)| format!(":{field} {}", shown_value(value)));
             format!("({})", fields.collect::<Vec<_>>().join(" "))
         }
-        Value::Curve(vertices) | Value::Mesh(vertices) => {
+        Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
             let of = match value {
                 Value::Curve(_) => "curve",
-                _ => "mesh",
+                Value::Mesh(_) => "mesh",
+                _ => "anim",
             };
             format!("{of}[{}]", all(vertices, "|", way))
         }

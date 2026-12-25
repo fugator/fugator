@@ -1,5 +1,6 @@
 //! What is drawn (`76-camera`, `77-draw`): the forms `camera`, `curve`, `mesh`, `fit-curve`, `draw` and
-//! `draw-strokes`, and the findings on them that need no types: a size beside a target (DRAW-23), and a
+//! `draw-strokes`, with `anim`, `anim-at` and `fit-anim` (`81-animation`), whose animations are curves over the
+//! time; and the findings on them that need no types: a size beside a target (DRAW-23), and a
 //! `random` in `:fragment` that gives each pixel the same number (DRAW-71, `identity.rs`). A target without a
 //! size of reference (DRAW-22) stands with the rasters (`raster.rs`), and what is wrong with their types the
 //! checker finds (`check/draw.rs`).
@@ -7,13 +8,15 @@
 use super::{Context, Given, Role, Walk};
 use crate::part::LIBRARY;
 
-/// What is made of the vertices of a list.
+/// What is made of the vertices of a list, or of its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Geometry {
     /// A curve (DRAW-01).
     Curve,
     /// Triangles (DRAW-16).
     Mesh,
+    /// An animation: a curve over the time (ANIM-01).
+    Anim,
 }
 
 impl Geometry {
@@ -22,6 +25,7 @@ impl Geometry {
         Some(match name {
             "Curve" => Geometry::Curve,
             "Mesh" => Geometry::Mesh,
+            "Anim" => Geometry::Anim,
             _ => return None,
         })
     }
@@ -31,6 +35,15 @@ impl Geometry {
         match self {
             Geometry::Curve => "Curve",
             Geometry::Mesh => "Mesh",
+            Geometry::Anim => "Anim",
+        }
+    }
+
+    /// The finding where it has no vertices, or none that make one (DRAW-02, DRAW-07, DRAW-18, ANIM-04).
+    pub(crate) fn finding(self) -> &'static str {
+        match self {
+            Geometry::Curve | Geometry::Mesh => "E-ZEICHNEN-01",
+            Geometry::Anim => "E-ANIMATION-01",
         }
     }
 }
@@ -130,7 +143,8 @@ impl Drawing {
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(camera :eye … :target … :up … :fov …)` (CAM-04), `(curve xs)` (DRAW-03), `(mesh xs)` (DRAW-19),
-    /// `(fit-curve xs :tolerance e)` (DRAW-73), and [`Drawing`].
+    /// `(fit-curve xs :tolerance e)` (DRAW-73), and [`Drawing`]; and `(anim xs)` (ANIM-05), `(anim-at a x)`
+    /// (ANIM-07) and `(fit-anim xs :tolerance e)` (ANIM-16).
     pub(super) fn drawing_form(
         &mut self,
         node: usize,
@@ -156,19 +170,32 @@ impl<'t, 'a> Walk<'t, 'a> {
                 })
             }
             // They take no word, and one is a value like any other.
-            ("curve" | "mesh", _) => match *given {
+            ("curve" | "mesh" | "anim", _) => match *given {
                 [list] => Some(Role::Geometry {
                     of: match head {
                         "curve" => Geometry::Curve,
-                        _ => Geometry::Mesh,
+                        "mesh" => Geometry::Mesh,
+                        _ => Geometry::Anim,
                     },
                     list,
                 }),
                 _ => None,
             },
-            ("fit-curve", Some((args, options))) => match (&args[..], &options[..]) {
+            ("anim-at", _) => match *given {
+                [anim, time] => Some(Role::AnimAt { anim, time }),
+                _ => None,
+            },
+            ("fit-curve" | "fit-anim", Some((args, options))) => match (&args[..], &options[..]) {
                 (&[list], &[(_, tolerance)]) if words(&options) == [":tolerance"] => {
-                    Some(Role::FitCurve { list, tolerance })
+                    let of = match head {
+                        "fit-curve" => Geometry::Curve,
+                        _ => Geometry::Anim,
+                    };
+                    Some(Role::Fit {
+                        of,
+                        list,
+                        tolerance,
+                    })
                 }
                 _ => None,
             },
@@ -204,7 +231,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 drawing.parts()
             }
             Role::Camera(fields) => fields.iter().map(|&(_, value)| value).collect(),
-            Role::FitCurve { list, tolerance } => vec![*list, *tolerance],
+            Role::Fit {
+                list, tolerance, ..
+            } => vec![*list, *tolerance],
             _ => given.to_vec(),
         };
         self.out.roles[node] = role;

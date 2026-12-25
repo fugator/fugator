@@ -61,7 +61,7 @@ pub(crate) enum Declared {
     Events(Rc<Declared>),
     /// `(GpuValue A)`, `(Texture A)` or `(Volume A)`: the type of the texels (RASTER-82).
     Raster(Dimensions, Rc<Declared>),
-    /// `(Curve A)` or `(Mesh A)`: the type of the vertices (DRAW-01, DRAW-16).
+    /// `(Curve A)`, `(Mesh A)` or `(Anim A)`: the type of the vertices (DRAW-01, DRAW-16) or of the keys (ANIM-02).
     Geometry(Geometry, Rc<Declared>),
     Camera,
     /// `(Fn [A] B)` (FN-28): the types of the arguments and that of the result.
@@ -150,7 +150,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Anim", _) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
         ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
@@ -172,12 +171,12 @@ pub(super) struct Reading<'a> {
     lacks: Option<(usize, &'static str)>,
     /// What each raster is written to be one of, with the node of its type.
     texels: Vec<(Declared, usize)>,
-    /// The same of the vertices of each curve and each mesh.
-    vertices: Vec<(Declared, usize)>,
+    /// The same of the vertices of each curve and each mesh, and of the keys of each animation.
+    vertices: Vec<(Geometry, Declared, usize)>,
     /// The same of the keys of each map.
     keys: Vec<(Declared, usize)>,
-    /// The type of a curve or a mesh without that of its vertices.
-    bare: Vec<usize>,
+    /// The type of a curve, a mesh or an animation without that of its vertices or keys.
+    bare: Vec<(Geometry, usize)>,
 }
 
 impl<'a> Reading<'a> {
@@ -627,23 +626,26 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         // What the declaration of a record or a case means, no rule says, and nothing of its types either (REC-15).
         let is_looked_at = |node: usize| !self.is_in_a_declaration_of_its_own(node);
-        let [texels, vertices, keys] =
-            [&reading.texels, &reading.vertices, &reading.keys].map(|of| {
-                let of = of.iter().filter(|(_, node)| is_looked_at(*node));
-                of.cloned().collect::<Vec<(Declared, usize)>>()
-            });
-        let is_typed = |node: &&usize| {
-            !self.untyped.iter().any(|of| of.contains(node)) && is_looked_at(**node)
-        };
-        let [bare, wrong] = [&reading.bare, &reading.wrong].map(|of| {
-            let typed: Vec<usize> = of.iter().filter(is_typed).copied().collect();
-            typed
+        let [texels, keys] = [&reading.texels, &reading.keys].map(|of| {
+            let of = of.iter().filter(|(_, node)| is_looked_at(*node));
+            of.cloned().collect::<Vec<(Declared, usize)>>()
         });
+        let vertices = reading.vertices.iter();
+        let vertices: Vec<(Geometry, Declared, usize)> = vertices
+            .filter(|(_, _, node)| is_looked_at(*node))
+            .cloned()
+            .collect();
+        let is_typed =
+            |node: usize| !self.untyped.iter().any(|of| of.contains(&node)) && is_looked_at(node);
+        let bare = reading.bare.iter().copied();
+        let bare: Vec<(Geometry, usize)> = bare.filter(|&(_, node)| is_typed(node)).collect();
+        let wrong = reading.wrong.iter().copied();
+        let wrong: Vec<usize> = wrong.filter(|&node| is_typed(node)).collect();
         self.out.texels.extend(texels);
         self.out.vertices.extend(vertices);
         self.out.keys.extend(keys);
-        for node in bare {
-            self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
+        for (of, node) in bare {
+            self.of_a_type(of.finding(), self.line(node)); // DRAW-02, DRAW-18, ANIM-04
         }
         for node in wrong {
             self.of_a_type("E-TYP-03", self.line(node));
@@ -737,11 +739,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                     && !self.definitions.types.contains_key(head) =>
             {
                 let Some(&of) = args.first() else {
-                    reading.bare.push(node);
+                    reading.bare.push((geometry, node));
                     return Declared::Untyped;
                 };
                 let vertex = self.declared(of, depth + 1, reading);
-                reading.vertices.push((vertex.clone(), node));
+                reading.vertices.push((geometry, vertex.clone(), node));
                 Declared::Geometry(geometry, Rc::new(vertex))
             }
             Some(("Fn", &[arguments, result])) if self.square(arguments).is_some() => {
@@ -797,8 +799,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
-        if Geometry::of(name).is_some() {
-            reading.bare.push(node);
+        if let Some(geometry) = Geometry::of(name) {
+            reading.bare.push((geometry, node));
             return Declared::Untyped;
         }
         if let Some(part) = lacking_type(name, 0) {
@@ -828,9 +830,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         if head == "Result" && lacking_type(head, args).is_none() {
             return false;
         }
-        let of_one = head == "Anim" && args == 0;
         if let Some(part) = lacking_type(head, args)
-            && (args > 0 || of_one)
+            && args > 0
         {
             reading.lacks.get_or_insert((node, part));
             return true;

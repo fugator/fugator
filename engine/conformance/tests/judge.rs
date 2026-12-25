@@ -79,6 +79,7 @@ const VALUES: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] (pair n (pair \"7.0} \" [0.1 -0.0])))",
     "(let [n (+ (prev n 0) 1)] {n 7 2 n (* n 5) 1})",
     "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
+    "(defrecord W (t Duration) (v Float))\n(anim [(W :t (seconds 0) :v 0.1) (W :t (seconds 2) :v -7.0)])",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
     "(silence)",
@@ -212,6 +213,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Mesh(vertices)) => {
             String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
         }
+        Some(Value::Anim(keys)) => String::from("anim") + &in_a_row(keys.iter().map(one).collect()),
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
@@ -352,7 +354,7 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     wrong
 }
 
-/// What a curve or a mesh is not: one with other vertices, the other of the two, and a list.
+/// What a curve, a mesh or an animation is not: one with other vertices, another of them, and a list.
 fn with_other_vertices(vertices: &[Value], of: &str, other: &str) -> Vec<String> {
     let row = in_a_row(vertices.iter().map(one).collect());
     let list = others(&Some(Value::List(vertices.to_vec())));
@@ -560,6 +562,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
         }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
         Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
+        Some(Value::Anim(keys)) => with_other_vertices(keys, "anim", "curve"),
         Some(Value::Case { name, payload }) => {
             let whole = |name: &str, texts: &[String]| {
                 let payload: String = texts.iter().map(|v| format!(" {v}")).collect();
