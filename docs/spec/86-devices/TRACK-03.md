@@ -31,6 +31,13 @@ Auch wenn sie auf der Seite liegt, ist y oben:
 '(0.5 0.75 1.5)'
 ```
 
+Und wenn sie nach unten und zur Seite zugleich gekippt ist:
+
+```pycon
+>>> str(in_the_room((500, -1500, 750), up=(0.48, -0.64, -0.6)))
+'(0.5 0.75 1.5)'
+```
+
 Bei einem Sensor, der seine Neigung nicht misst, nimmt der Host an, dass er gerade steht.
 
 ## Modell
