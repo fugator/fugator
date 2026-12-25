@@ -58,6 +58,19 @@ Ein `use` bringt sie wie jede Deklaration ([[MOD-14]]), auch mit Vorsatz:
 (Timeline stueck (Track licht (Key 0:00 0.0)) (Marker sturm 2:00))
 ```
 
+Die Wörter darin gehören der `Timeline`, auch wo ein Modul einen Fall so nennt:
+
+```fuga clean value=0.5
+(module haupt)
+(use stuecke)
+(defenum Kopf (Loop) (Stop))
+(track stueck.licht (seconds 5.0))
+;; ---
+(module stuecke)
+(defenum Teil (Key) (Track) (Loop))
+(Timeline stueck (Track licht (Key 0:00 0.0) (Key 0:10 1.0)) (Loop 0:00 0:10))
+```
+
 Ohne Namen oder nicht auf oberster Ebene steht keine Deklaration da, die das Modell kennt (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library

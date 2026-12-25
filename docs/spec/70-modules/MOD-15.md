@@ -121,6 +121,19 @@ Eine Definition desselben Namens daneben ändert daran nichts:
 (Camera foyer)
 ```
 
+Das Wort `Output` gehört der `Venue`, auch wo ein Modul einen Fall so nennt:
+
+```fuga clean value=1
+(module haupt)
+(use technik)
+(defenum Teil (Output) (Eingang))
+(Venue foyer (Output wand :display 1))
+1
+;; ---
+(module technik)
+(defenum Seite (Output) (Rand))
+```
+
 Ein `Stored` und ein Control:
 
 ```fuga finding=E-NAME-02@2

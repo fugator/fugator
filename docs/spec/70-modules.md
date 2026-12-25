@@ -299,10 +299,13 @@ def kept(node, taken):
 
 
 def names_itself(tree):
-    """The places on the top level where a declaration names itself, its entries, and a Venue what stands in it."""
+    """The places on the top level where a declaration names itself, its entries, and a Venue or a Timeline what stands in
+    it; the words there, such as Output and Key, are its own, whatever the module calls so."""
     if not is_declaration(tree):
         return set()
-    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_form(tree, 'Venue') and is_declaration(x)}
+    parts = [(i, x) for i, x in enumerate(tree.items) if tree.items[0].text in ('Venue', 'Timeline') and is_declaration(x)]
+    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, k) for i, x in parts for k in (0, 1)} \
+        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)}
 
 
 def island_entries(node):
