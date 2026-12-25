@@ -313,6 +313,84 @@ fn an_entry_that_is_written_otherwise_stops_the_engine() {
     }
 }
 
+/// What a cue gives a Control is found to lie outside its `:range` as under its `:default` (CUE-11, SRC-12), and gives
+/// what it gives there, also where it computes with signs, operators and interfaces of the program, wherever they stand.
+#[test]
+fn a_cue_computes_with_what_the_program_defines() {
+    let mut definitions = [
+        "(defrecord L (x Float))",
+        "(defop spare [(a L) (b L)] -> L (L :x (+ a.x b.x)))",
+        "(defop * [(a L) (b L)] -> L (L :x (+ a.x b.x)))",
+        "(defop + [(a L) (b L)] -> L (L :x (* a.x b.x)))",
+        "(defop half [(a L)] -> Float (let [b (+ a (L :x 0.5))] b.x))",
+        "(instance Lerp L (lerp [a b w] (* a b)))",
+        "(instance Lerp Bool (lerp [a b w] (if (< w 0.5) a b)))",
+    ];
+    let values = [
+        "(let [g (* (L :x 0.25) (L :x 0.5))] g.x)",
+        "(let [g (* (L :x 1.0) (L :x 0.5))] g.x)",
+        "(let [g (+ (L :x 1.0) (L :x 0.5))] g.x)",
+        "(let [g (+ (L :x 2.0) (L :x 2.0))] g.x)",
+        "(half (L :x 1.5))",
+        "(half (L :x 2.5))",
+        "(let [g (lerp (L :x 0.5) (L :x 0.25) 0.5)] g.x)",
+        "(let [g (lerp (L :x 1.0) (L :x 1.0) 0.5)] g.x)",
+        "(if (lerp true false 0.25) 0.5 5.0)",
+        "(if (lerp true false 0.25) 5.0 0.5)",
+    ];
+    let of = |text: &str| match run(&Program::new(text), &Recording::of_block(text, 6)) {
+        Outcome::Values { mut ticks, .. } => Ok(ticks.pop().unwrap().value),
+        Outcome::Error { findings } => Err(findings.into_iter().map(|of| of.code).collect()),
+        other => panic!("{text}: {other:?}"),
+    };
+    let mut outcomes: Vec<Result<Option<Value>, Vec<String>>> = Vec::new();
+    for _ in 0..definitions.len() {
+        definitions.rotate_left(1);
+        for value in values {
+            let program = |default: &str, set: &str, order: bool| {
+                let desk = format!(
+                    "(Control w :default {default} :range [0 1])\n(Cues M (Cue 1 :set {{w {set}}}))"
+                );
+                let definitions = definitions.join("\n");
+                let forms = match order {
+                    true => [&desk, &definitions],
+                    false => [&definitions, &desk],
+                };
+                format!("{}\n{}\n(control w)", forms[0], forms[1])
+            };
+            for order in [false, true] {
+                let by_a_cue = of(&with(&program("0.0", value, order), &[(2, "(Go M)")]));
+                assert_eq!(by_a_cue, of(&program(value, "0.0", order)), "{value}");
+                outcomes.push(by_a_cue);
+            }
+        }
+    }
+    // Wherever they stand, each value gives the same, and some of them lie outside.
+    let first = &outcomes[..2 * values.len()];
+    assert!(outcomes.chunks(first.len()).all(|of| of == first));
+    assert!(first.iter().any(Result::is_ok) && first.iter().any(Result::is_err));
+}
+
+/// What is wrong in an instance takes no finding from a value that does not need it (FIND-02, CUE-11).
+#[test]
+fn a_broken_instance_hides_nothing_elsewhere() {
+    let found = |instance: &str, value: &str| {
+        let cues = format!("(Cues M (Cue 1 :set {{w {value}}}))");
+        let text = format!("(defrecord L (x Float))\n{instance}\n{}", of_one(&cues));
+        match run(&Program::new(&text), &Recording::ticks(1)) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let broken = "(instance Lerp L (lerp [a b w] (L :x (+ true a.x))))";
+    let alone = found(broken, "0.5");
+    for value in ["(lerp 5.0 7.0 0.5)", "(let [g (L :x 5.0)] g.x)"] {
+        let without = found(&broken.replace("true", "1.0"), value);
+        let both = [&alone[..], &without].concat();
+        assert_eq!(found(broken, value), both, "{value}");
+    }
+}
+
 /// A desk that shows where cues move its faders shows what the program reads of them (CUE-24).
 #[test]
 fn a_desk_sees_where_the_faders_stand() {
@@ -331,13 +409,20 @@ fn a_desk_sees_where_the_faders_stand() {
     assert_eq!(last, stage.ticks[11].value.as_ref());
 }
 
-/// What a desk is told last of a fader is where it stands, whenever a hand comes in between (CUE-23, CUE-32).
+/// What a desk is told last of a fader is where it stands, whenever a hand comes in between (CUE-23, CUE-32), also that
+/// of a control that turns and does not say where to (CUE-40).
 #[test]
 fn a_desk_does_not_put_a_fader_back() {
-    let text = of_one("(Cues M (Cue 1 :set {w 1.0} :fade 0.1) (Cue 2 :set {w 0.5}))");
+    let text = of_one(
+        "(Cues M (Cue 1 :set {w 1.0} :fade 0.1) (Cue 2 :set {w 0.5}))
+(Bindings Desk (Bind (midi-cc 1) w))",
+    );
     for k in 4..20 {
         for lines in [
             &[(4, "(Go M)"), (k, "w 0.125")][..],
+            &[(4, "(Go M)"), (k, "Desk (midi-cc 1) 0.125")],
+            &[(k, "w 0.125"), (k, "Desk (midi-cc 1) 0.75")],
+            &[(k, "Desk (midi-cc 1) 0.75"), (k, "w 0.125")],
             &[(4, "(Go M)"), (k, "w 0.125"), (k + 1, "(Go M)")],
             &[(4, "(Go M)"), (k, "(Go M)"), (k, "w 0.125")],
             &[(4, "(Go M)"), (k, "w 0.125"), (k, "(Go M)")],
@@ -536,6 +621,43 @@ fn a_control_keeps_its_type() {
             let stage = tried(text, &[(3, "(Go M)")], Some((k, other.clone())), 24);
             assert!(matches!(stage.changed[..], [(_, Err(_))]), "{other} at {k}");
             assert_eq!(stage.ticks, without, "{other} at {k}");
+        }
+    }
+}
+
+/// A trigger has no type that could be another one, so a program goes on with one in place of a Control, and what the
+/// Control had is no press of it (SRC-19, SWAP-01). What an input of an island has been sent keeps the type of its port.
+#[test]
+fn what_comes_in_another_place_is_not_mistaken() {
+    let control = of_one("(Cues M (Cue 1 :set {w 0.5} :fade 0.2))");
+    let trigger = "(Trigger w)\n(if (fired? w) 1.0 0.0)";
+    let nobody = rehearsed(trigger, 24).pop().unwrap().value;
+    let pressed = rehearsed(&with(trigger, &[(3, "w")]), 24);
+    let pressed = pressed.into_iter().find(|of| of.value != nobody);
+    let pressed = pressed.unwrap().value;
+    let hears = |takes: &str, all: &str| {
+        format!(
+            "\
+(defisland a :tick 60 :in [(x {takes})] :out [(o Int :init 0)] (send {all} -> o))
+(port a o)"
+        )
+    };
+    let number = hears("Int :init 1", "x");
+    let events = hears("(Events Int)", "(count x)");
+    for k in (6..40).step_by(3) {
+        for lines in [&[(3, "(Go M)")][..], &[(3, "w 0.5")], &[(k - 1, "w 0.5")]] {
+            let version = Some((k, trigger.to_string()));
+            let ticks = played(&control, lines, version, 24).ticks;
+            assert_eq!(ticks[23].value, nobody, "{lines:?} at {k}");
+            assert!(!values(&ticks).contains(&&pressed), "{lines:?} at {k}");
+        }
+        for (text, other) in [(&number, &events), (&events, &number)] {
+            let lines = [(3, "a x 5")];
+            let stage = tried(text, &lines, Some((k, other.clone())), 24);
+            assert_eq!(stage.refused, [""; 0]);
+            assert!(matches!(stage.changed[..], [(_, Err(_))]), "{other} at {k}");
+            assert_eq!(stage.ticks, played(text, &lines, None, 24).ticks);
+            played(text, &[], Some((k, other.clone())), 24);
         }
     }
 }

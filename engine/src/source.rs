@@ -495,6 +495,8 @@ pub(crate) struct Show {
 enum Sends {
     /// The fader of this Control stands on the value; the number is that of the line that says so.
     Hand(usize, Value, usize),
+    /// The same by a control of the desk that turns (CUE-40).
+    Turn(usize, Value, usize),
     Go(usize, Option<usize>),
     Press(usize),
     Panic,
@@ -536,8 +538,9 @@ pub(crate) struct Fader {
     step: Option<f32>,
     /// Where something has moved it, and the number of the line that says so, as in [`Happens`].
     stands: Option<(Value, Option<usize>)>,
-    /// Whether a cue has moved it since [`Show::moved_by_cues`] was asked last.
-    is_moved_by_a_cue: bool,
+    /// Whether something has moved it since [`Show::moved_by_itself`] was asked last that does not say where to: a cue
+    /// or a control of the desk that turns.
+    is_moved_by_itself: bool,
     /// What `show` computed of it last.
     shown: Option<Value>,
     /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
@@ -596,7 +599,7 @@ impl Show {
                 bounds,
                 step,
                 stands: None,
-                is_moved_by_a_cue: false,
+                is_moved_by_itself: false,
                 shown: None,
                 sent: None,
             });
@@ -644,7 +647,7 @@ impl Show {
             }
             Moves::Turn(bind, at) => {
                 let (control, value) = self.turned(bind, at, tree, scoped)?;
-                self.sends.push_back((k, Sends::Hand(control, value, line)));
+                self.sends.push_back((k, Sends::Turn(control, value, line)));
             }
             Moves::Go(list, cue) => self.sends.push_back((k, Sends::Go(list, cue))),
             Moves::Press(bind) => self.sends.push_back((k, Sends::Press(bind))),
@@ -902,7 +905,7 @@ impl Show {
                 is_read_as(fader.output, value, new, checked)?;
             }
             fader.stands.clone_from(stands);
-            fader.is_moved_by_a_cue = before.faders[stood].is_moved_by_a_cue;
+            fader.is_moved_by_itself = before.faders[stood].is_moved_by_itself;
         }
         let controls = &new.outside.sources.controls;
         self.desk = before.desk.after_a_swap([from, to], |control| {
@@ -916,13 +919,16 @@ impl Show {
         self.desk.is_dark()
     }
 
-    /// The Controls whose faders a cue, and no line behind it, has moved since the last time, by their names, and where
-    /// they stand.
-    pub(crate) fn moved_by_cues<'n>(&mut self, version: &'n Version<'_>) -> Vec<(&'n str, Value)> {
+    /// The Controls whose faders a cue or a control of the desk, and no line of their own behind it, has moved since the
+    /// last time, by their names, and where they stand.
+    pub(crate) fn moved_by_itself<'n>(
+        &mut self,
+        version: &'n Version<'_>,
+    ) -> Vec<(&'n str, Value)> {
         let controls = &version.scoped.outside.sources.controls;
         let faders = controls.iter().zip(&mut self.faders);
         let moved = faders.filter_map(|(control, fader)| {
-            let is_moved = std::mem::take(&mut fader.is_moved_by_a_cue);
+            let is_moved = std::mem::take(&mut fader.is_moved_by_itself);
             let stands = is_moved.then(|| fader.stands().ok()).flatten()??;
             Some((control.name.as_str(), stands))
         });
@@ -1014,6 +1020,11 @@ impl Show {
                     let fader = &mut around.faders[control];
                     desk.by_hand(fader, control, value, Some(line));
                 }
+                Sends::Turn(control, value, line) => {
+                    let fader = &mut around.faders[control];
+                    desk.by_hand(fader, control, value, Some(line));
+                    fader.is_moved_by_itself = true;
+                }
                 _ if of < k => {}
                 Sends::To(output, value) => sent.push((To::Output(output), value)),
                 Sends::Begins(device, is_there) => acts.begins.push((device, is_there)),
@@ -1044,7 +1055,7 @@ struct Acts {
 impl Fader {
     /// Lets it stand on this value from now on, by the line of this number if one says so.
     pub(crate) fn put(&mut self, value: Value, line: Option<usize>) {
-        self.is_moved_by_a_cue = line.is_none();
+        self.is_moved_by_itself = line.is_none();
         self.stands = Some((value, line));
     }
 

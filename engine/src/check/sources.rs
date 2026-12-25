@@ -198,9 +198,20 @@ fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mu
     }
 }
 
+/// A look at some Controls beside the definitions that they use.
+#[derive(Clone)]
+struct Look {
+    /// Those that count.
+    definitions: Vec<usize>,
+    /// All of them, where instances of the program are left out so far.
+    with: Option<Vec<usize>>,
+    controls: Vec<usize>,
+}
+
 /// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
 /// count that it uses. Those that use the same ones are looked at together, as long as nothing is wrong there; at
-/// the first one of which nobody can say it, that is all.
+/// the first one of which nobody can say it, that is all. What is right without the instances of the program is so
+/// whatever is wrong in one, and only what is not is looked at with them.
 fn beside_definitions(
     tree: &Tree<'_>,
     modules: &Modules,
@@ -213,21 +224,42 @@ fn beside_definitions(
         let used = definitions_of(tree, &about, &[control]);
         together.entry(used).or_default().push(control);
     }
-    let mut todo: Vec<(Vec<usize>, Vec<usize>)> = together.into_iter().collect();
+    let is_an = |heads: &[&str], top: usize| tree.head(top).is_some_and(|of| heads.contains(&of));
+    let looks = together.into_iter().map(|(used, controls)| {
+        let mut definitions = used.clone();
+        let with = used.iter().any(|&top| is_an(&["instance"], top));
+        if with {
+            definitions.retain(|&top| !is_an(&["instance", "derive"], top));
+        }
+        Look {
+            definitions,
+            with: with.then_some(used),
+            controls,
+        }
+    });
+    let mut todo: Vec<Look> = looks.collect();
     let mut found = HashMap::new();
-    while let Some((definitions, nodes)) = todo.pop() {
-        let kept = definitions.iter().chain(&nodes).copied().collect();
+    while let Some(look) = todo.pop() {
+        let kept = look.definitions.iter().chain(&look.controls);
+        let kept = kept.copied().collect();
         let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
         let scoped = resolve(&tree, &modules, size);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);
-        if is_wrong && nodes.len() > 1 {
-            todo.extend(
-                nodes
-                    .into_iter()
-                    .map(|node| (definitions.clone(), vec![node])),
-            );
+        if is_wrong && look.controls.len() > 1 {
+            todo.extend(look.controls.iter().map(|&control| Look {
+                controls: vec![control],
+                ..look.clone()
+            }));
+            continue;
+        }
+        if let Some(definitions) = look.with.filter(|_| is_wrong) {
+            todo.push(Look {
+                definitions,
+                with: None,
+                controls: look.controls,
+            });
             continue;
         }
         for control in &scoped.outside.sources.controls {
@@ -249,8 +281,14 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
         let parts = tree.children(top).get(1..).unwrap_or_default();
         let named = |&part: &usize| tree.leaf(part);
         let words: Vec<&str> = match tree.head(top) {
-            Some("defop" | "defrecord" | "instance") => {
-                parts.iter().take(1).filter_map(named).collect()
+            Some("defop" | "defrecord") => parts.iter().take(1).filter_map(named).collect(),
+            // The interface, the type that it is for, and the methods: a value can use it and name only one of them.
+            Some("instance") => {
+                let of = parts.iter().take(2);
+                let words =
+                    of.flat_map(|&part| (part..tree.end(part)).filter_map(|k| tree.leaf(k)));
+                let methods = parts.iter().skip(2).filter_map(|&part| tree.head(part));
+                words.chain(methods).collect()
             }
             // The cases, the methods, or the types that it is for.
             Some("defenum" | "definterface" | "derive") => {
@@ -267,7 +305,7 @@ fn about<'t>(tree: &'t Tree<'_>) -> HashMap<&'t str, Vec<usize>> {
 }
 
 /// The definitions that these forms can use, in the order of the text: each that says something about a word in them or
-/// in one of them.
+/// in one of them, also a sign.
 fn definitions_of(tree: &Tree<'_>, about: &HashMap<&str, Vec<usize>>, of: &[usize]) -> Vec<usize> {
     let mut used = BTreeSet::new();
     let mut words = HashSet::new();

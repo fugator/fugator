@@ -530,7 +530,8 @@ impl<'a> Tree<'a> {
 
     /// The tree of these definitions with a declaration for each of these: the Control at this node, under this name and
     /// with `(if true value default)` as its `:default`, so that the value has the type of the one it is for. Each
-    /// stands on a line of its own; its new nodes come back in their order.
+    /// stands on a line of its own; its new nodes come back in their order. Every own sign in them must be among the
+    /// definitions.
     pub(crate) fn with_starts<'b>(
         &self,
         definitions: &[usize],
@@ -545,12 +546,6 @@ impl<'a> Tree<'a> {
         };
         for &top in definitions {
             out.copy(self, top, &[], None);
-        }
-        for node in &mut out.nodes {
-            let sign = node
-                .sign
-                .and_then(|top| definitions.iter().position(|&of| of == top));
-            node.sign = sign.map(|k| out.tops[k]);
         }
         let last = out.nodes.iter().map(|node| node.line).max().unwrap_or(0);
         let mut added = Vec::new();
@@ -584,6 +579,12 @@ impl<'a> Tree<'a> {
                     _ => {}
                 }
             }
+        }
+        // The copies still name the definition of their sign as this tree does.
+        let (nodes, tops) = (&mut out.nodes, &out.tops);
+        for sign in nodes.iter_mut().filter_map(|node| node.sign.as_mut()) {
+            let definition = definitions.iter().position(|of| of == sign);
+            *sign = tops[definition.expect("a value brings along what it names")];
         }
         (out, added)
     }

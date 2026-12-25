@@ -175,7 +175,7 @@ pub(crate) fn play<'v>(
             }
         };
         if !ticks.is_empty() {
-            let moved = session.show.moved_by_cues(&version);
+            let moved = session.show.moved_by_itself(&version);
             if !moved.is_empty() {
                 host.moves(moved);
             }

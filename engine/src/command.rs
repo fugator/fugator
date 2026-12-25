@@ -340,7 +340,8 @@ pub enum Told {
         message: String,
         reason: String,
     },
-    /// A cue has moved the fader of this Control to this value (CUE-23, CUE-24), as the tick that is told next finds it.
+    /// A cue or a control of the desk that turns has moved the fader of this Control to this value (CUE-23, CUE-24,
+    /// CUE-40), as the tick that is told next finds it.
     Moved { control: String, value: String },
     /// What a tick gives, with its number, counted from 1.
     Tick {

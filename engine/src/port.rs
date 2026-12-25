@@ -657,8 +657,19 @@ impl Post {
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
                 (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
-                // SRC-25, and without a `:default` what its readers say.
+                // A Control has a type (SRC-25), or without a `:default` the one that its readers give it, and so has an
+                // input of an island. A trigger has none that could be another one; but once it has fired, the model
+                // takes that for the value of a Control that comes in its place.
                 (Owner::Show, Owner::Show) => {
+                    let is_a_trigger = |of: &Outside| of.sources.triggers.contains_key(&from.name);
+                    match [old, new].map(is_a_trigger) {
+                        [_, true] => continue,
+                        [true, false] => return Err(FAULT),
+                        [false, false] => {}
+                    }
+                    if from.events != to.events {
+                        return Err(SHAPES);
+                    }
                     let types = [(k, 0), (there, 1)].map(|(output, side)| {
                         let of = sides[side].checked.elements[output].as_ref();
                         of.map(|of| sides[side].spelled_as(of))
@@ -766,6 +777,9 @@ impl Post {
                 _ if letters.is_empty() => {}
                 // A device begins with what stands under its `:init` (DEVICE-55).
                 Some(to) if matches!(there.outputs[to].owner, Owner::Device(_)) => {}
+                // What a Control had is no event of a trigger that comes in its place.
+                Some(to)
+                    if from.owner == Owner::Show && !from.events && there.outputs[to].events => {}
                 Some(to) => self.letters[to] = letters.clone(),
                 // No event is lost (ZS-25); a value begins with what stands under `:init` (SWAP-03).
                 None if from.events => {

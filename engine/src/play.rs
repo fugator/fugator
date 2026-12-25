@@ -174,9 +174,9 @@ pub trait Host {
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
 
-    /// Cues, and no line since, have moved the faders of these Controls to these values since the last tick of `main`
-    /// (CUE-23, CUE-24): a desk that shows where its faders stand shows them there. Each comes with its name, before
-    /// the next such tick is given.
+    /// Cues or controls of the desk that turn, and no line of their own since, have moved the faders of these Controls to
+    /// these values since the last tick of `main` (CUE-23, CUE-24, CUE-40): a desk that shows where its faders stand
+    /// shows them there. Each comes with its name, before the next such tick is given.
     fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
 
     /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
