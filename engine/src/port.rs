@@ -664,9 +664,15 @@ impl Post {
             let to = &new.outputs[to];
             let types = match (from.owner, to.owner) {
                 // What a device has delivered does not go to an output of another type (DEVICE-55).
-                (Owner::Show, Owner::Show) | (Owner::Device(_), _) | (_, Owner::Device(_)) => {
-                    continue;
-                }
+                (Owner::Device(_), _) | (_, Owner::Device(_)) => continue,
+                // A trigger has no type of its own (SRC-19), and which one a Control without a `:default` has, no rule
+                // says.
+                (Owner::Show, Owner::Show) => match (from.init, to.init) {
+                    (Some(old), Some(new)) => Some([old, new]),
+                    (None, None) => continue,
+                    _ if from.events || to.events => continue,
+                    _ => return Err(SHAPES),
+                },
                 (Owner::Main, Owner::Main) => from.first.zip(to.first).map(|(a, b)| [a, b]),
                 (Owner::Island(a), Owner::Island(b)) => {
                     let entry = |of: &Outside, island: usize| {
@@ -689,7 +695,7 @@ impl Post {
             // Where a hole leaves the type open, that does no harm as long as nobody reads it (SWAP-11).
             let is_open = |side: usize, node: &usize| !sides[side].checked.held.contains_key(node);
             if types.is_some_and(|[old, new]| is_open(0, &old) || is_open(1, &new)) {
-                match is_read {
+                match is_read || from.owner == Owner::Show {
                     true => return Err(SHAPES),
                     false => continue,
                 }
