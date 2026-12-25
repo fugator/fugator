@@ -738,6 +738,23 @@ fn free_port() -> u16 {
     socket.local_addr().unwrap().port()
 }
 
+/// The port of a protocol for light at this machine. Every test that sends light there takes it first, and waits
+/// while another has it, also one in another process: it would hear the light of both.
+fn port_for_light(port: u16) -> UdpSocket {
+    let begun = Instant::now();
+    loop {
+        match UdpSocket::bind(("127.0.0.1", port)) {
+            Err(problem)
+                if problem.kind() == std::io::ErrorKind::AddrInUse
+                    && begun.elapsed() < Duration::from_secs(60) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            bound => return bound.unwrap(),
+        }
+    }
+}
+
 fn states(told: &[Told]) -> Vec<&State> {
     let states = told.iter().filter_map(|of| match of {
         Told::Device { state, .. } => Some(state),
@@ -824,6 +841,7 @@ fn a_program_goes_on_without_its_devices() {
 /// stays, also where the new version names the protocol that held before without a word.
 #[test]
 fn a_swap_opens_and_closes_devices() {
+    let _light = port_for_light(5568);
     let [a, b, c] = [free_port(), free_port(), free_port()];
     let device = |name: &str, port: u16| format!("(OscIn {name} :port {port} :out [])\n");
     let light = |more: &str| {
@@ -859,7 +877,7 @@ fn light_goes_out_over_the_network() {
     // The port of each, the place before the channels, where both have a 0, and how many packets say the end.
     for (protocol, port, before, ends) in [("", 5568, 125, 3), (":protocol :art-net", 6454, 17, 0)]
     {
-        let receiver = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        let receiver = port_for_light(port);
         receiver
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
