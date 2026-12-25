@@ -76,7 +76,8 @@ impl Session {
                     unreachable!("every version has main")
                 };
                 let node = from.scoped.outside.islands[index].node;
-                let is_lost = ended(sides[0], node, &before.cells);
+                let is_lost = ended(sides[0], node, &before.cells, false);
+                doubtful |= !is_lost && ended(sides[0], node, &before.cells, true);
                 lost |= is_lost;
                 lost_as_a_match |= is_lost;
                 continue;

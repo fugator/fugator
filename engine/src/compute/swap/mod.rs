@@ -138,6 +138,8 @@ struct Reading {
     by_module: bool,
     /// An `is` is the `match` that it stands for, and a `became?` the `rising` over one.
     is_as_a_match: bool,
+    /// A `prev` over a hole has a cell, against HOLE-04.
+    of_holes: bool,
 }
 
 struct Swap<'v, 'c> {
@@ -230,18 +232,24 @@ fn reaching(scoped: &Scoped, wanted: impl Fn(&Role) -> bool) -> Vec<bool> {
     out
 }
 
-/// Whether it has a cell, or reads the context of its call.
-fn has_a_cell(role: &Role) -> bool {
-    matches!(
-        role,
-        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. }
-    ) || role.cells() > 0
+/// Whether it has a cell, or reads the context of its call; a `prev` over a hole has none (HOLE-04), but may be asked for
+/// as if it had one.
+fn has_a_cell(role: &Role, of_holes: bool) -> bool {
+    match role {
+        Role::Prev {
+            target: Target::Unsaid(_),
+            delay: None,
+            ..
+        } => of_holes,
+        Role::Prev { .. } | Role::EveryWhen { .. } | Role::Entered { .. } => true,
+        role => role.cells() > 0,
+    }
 }
 
 /// Whether this form has state or an `(entered?)`, in itself or in an operator that it calls: only then is
 /// the bit of its branches or of its elements something to lose (SWAP-34). A `prev` on a name that is bound
 /// outside reads the cell there.
-fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
+fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize, of_holes: bool) -> bool {
     let inside = form..scoped.ends[form];
     scoped.roles[inside.clone()].iter().any(|role| match role {
         Role::Call { defop, .. } | Role::Bare { defop, .. } => stateful[*defop],
@@ -249,7 +257,7 @@ fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
             target: Target::Name(used),
             ..
         } => inside.contains(&scoped.bindings[scoped.uses[*used].binding].form()),
-        role => has_a_cell(role),
+        role => has_a_cell(role, of_holes),
     })
 }
 
@@ -286,6 +294,12 @@ impl<'v> Side<'v> {
         let leaves = (node..self.tree.end(node)).filter_map(|inside| self.tree.leaf(inside));
         let names = leaves.filter(|leaf| is_of_a_hold(leaf));
         names.map(str::len).max().unwrap_or(0)
+    }
+
+    /// Whether a `prev` over a hole stands in it.
+    fn looks_back_at_a_hole(&self) -> bool {
+        let mut roles = self.scoped.roles.iter();
+        roles.any(|role| has_a_cell(role, true) && !has_a_cell(role, false))
     }
 
     /// Whether an `is` stands in it, or a `became?`, which is a `rising` over one.
@@ -366,7 +380,7 @@ impl<'v> Version<'v> {
             cells: forms::cells(side, &held),
             held,
             steps,
-            stateful: reaching(side.scoped, has_a_cell),
+            stateful: reaching(side.scoped, |role| has_a_cell(role, reading.of_holes)),
             run: Slower::of(side),
             origins: Origins::of(side),
             sure: OnceCell::new(),
@@ -444,11 +458,20 @@ pub(crate) fn carried(
             return Err(FAULT);
         }
     }
+    let looks_at_holes = !swap.lost && sides[OLD].looks_back_at_a_hole();
+    let as_with_a_cell = looks_at_holes.then(|| {
+        read(Reading {
+            of_holes: true,
+            ..Reading::default()
+        })
+    });
+    let may_be_lost = as_with_a_cell.transpose()?.is_some_and(|swap| swap.lost);
     let (mut lost_as_a_match, mut unlike_a_match) = (swap.lost, false);
     if sides.iter().any(|side| side.has_an_is()) {
         let as_a_match = read(Reading {
             by_module: are_many,
             is_as_a_match: true,
+            ..Reading::default()
         });
         let as_a_match = as_a_match.map_err(|_| IS_AS_A_MATCH)?;
         if as_a_match.has_a_twist {
@@ -465,7 +488,7 @@ pub(crate) fn carried(
     Ok(Carried {
         cells: swap.to,
         lost: swap.lost,
-        doubtful: swap.doubtful,
+        doubtful: swap.doubtful || may_be_lost,
         lost_as_a_match,
         unlike_a_match,
     })
@@ -539,10 +562,11 @@ fn active(column: &Column) -> Vec<usize> {
     lanes.filter(|&lane| column.active[lane]).collect()
 }
 
-/// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34).
-pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
-    let stateful = reaching(side.scoped, has_a_cell);
-    let holds = |form: usize| holds_state(side.scoped, &stateful, form);
+/// Whether an island that the new version does not have holds something to lose (SWAP-12, SWAP-34); with `of_holes` as the
+/// model sees it, for which a `prev` over a hole has a cell.
+pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells, of_holes: bool) -> bool {
+    let stateful = reaching(side.scoped, |role| has_a_cell(role, of_holes));
+    let holds = |form: usize| holds_state(side.scoped, &stateful, form, of_holes);
     // The bit of its top level is there once it has computed a tick.
     cells.ran() && holds(island) || cells.has(side, TOP, &cells.looking(), &holds)
 }
@@ -1002,7 +1026,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         active: &[bool],
     ) -> Result<Option<Vec<bool>>, &'static str> {
         let nodes = at.map(|(_, node)| node);
-        if self.looks || self.versions[NEW].acts(nodes[NEW]) {
+        if self.looks || self.versions[NEW].acts(nodes[NEW], false) {
             return Ok(None);
         }
         let around = [OLD, NEW].map(|side| {
@@ -1016,7 +1040,14 @@ impl<'v, 'c> Swap<'v, 'c> {
         let anew: Vec<bool> = anew
             .map(|(lane, &on)| on && (changed || waits(lane)))
             .collect();
-        Ok(anew.contains(&true).then_some(anew))
+        if !anew.contains(&true) {
+            return Ok(None);
+        }
+        // For the model a `prev` over a hole has a cell, against HOLE-04, and so the body is not pure.
+        match self.versions[NEW].acts(nodes[NEW], true) {
+            true => Err(FAULT),
+            false => Ok(Some(anew)),
+        }
     }
 
     /// The bits of the branches in this pair (ENTER-13).
@@ -1311,7 +1342,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             Role::Is { value, .. } => value,
             _ => form,
         };
-        holds_state(old.side.scoped, &old.stateful, form)
+        let of_holes = self.reading.of_holes;
+        holds_state(old.side.scoped, &old.stateful, form, of_holes)
     }
 
     fn is_of_a_method(&self, call: usize) -> bool {

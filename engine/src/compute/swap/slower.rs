@@ -24,19 +24,22 @@ enum Called {
 pub(super) struct Slower {
     /// All that is called by its name, in order.
     called: Vec<(usize, Called)>,
-    /// Of each node, how many before it act or have a cell.
-    acting: Vec<usize>,
+    /// Of each node, how many before it act or have a cell; and the same where a `prev` over a hole has one, too.
+    acting: [Vec<usize>; 2],
 }
 
 impl Slower {
     pub(super) fn of(side: Side<'_>) -> Slower {
         let scoped = side.scoped;
         let roles = || scoped.roles.iter().enumerate();
-        let mut acting = vec![0];
-        for (at, role) in roles() {
-            let acts = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
-            acting.push(acting[at] + usize::from(acts || has_a_cell(role)));
-        }
+        let acting = [false, true].map(|of_holes| {
+            let mut acting = vec![0];
+            for (at, role) in roles() {
+                let acts = matches!(role, Role::Send { .. } | Role::Save { .. } | Role::Act);
+                acting.push(acting[at] + usize::from(acts || has_a_cell(role, of_holes)));
+            }
+            acting
+        });
         let called = |at: usize, role: &Role| match role {
             Role::Call { defop, .. } => Some(Called::Operator(*defop)),
             Role::Apply(used) => {
@@ -70,16 +73,18 @@ impl Slower {
 type In<'t> = (usize, &'t Types);
 
 impl Version<'_> {
-    /// Whether anything in the body of this `every-when` acts or has state, also through what it calls by its name.
-    pub(super) fn acts(&self, every: usize) -> bool {
+    /// Whether anything in the body of this `every-when` acts or has state, also through what it calls by its name;
+    /// with `of_holes` as if a `prev` over a hole had some.
+    pub(super) fn acts(&self, every: usize, of_holes: bool) -> bool {
         let scoped = self.side.scoped;
+        let acting = &self.run.acting[usize::from(of_holes)];
         let (mut todo, mut seen) = (self.body_of(every).to_vec(), HashSet::new());
         while let Some(node) = todo.pop() {
             if !seen.insert(node) {
                 continue;
             }
             let end = scoped.ends[node];
-            if self.run.acting[node] < self.run.acting[end] {
+            if acting[node] < acting[end] {
                 return true;
             }
             // A method neither acts nor has state (PURE-22).
