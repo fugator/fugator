@@ -716,6 +716,12 @@ Ein `send` an eine Deklaration, hier das Gerät `qlab` aus 34-protokolle ([[DEVI
 
 ![[PORT-11]]
 
+![[PORT-53]]
+
+![[PORT-54]]
+
+![[PORT-55]]
+
 ## Geräte und was hinausgeht
 
 Eine Art von Geräten kennt das Modell als `Kind`: welche Angaben eine Deklaration `(Art name angaben…)` dieser Art hat, ohne welche der Host das Gerät nicht öffnen kann, an welchen er es erkennt, was es liefert und was es annimmt. `Pen` steht in [[72-sources]], die anderen Geräte in [[86-devices]], und was aus einer Datei kommt oder in eine geht, in [[87-files]].
@@ -1296,6 +1302,7 @@ class Islands:
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
+    went: dict = field(default_factory=dict)        # (sender, port) -> what went out there last, also before a restart (98-finite)
     late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
@@ -1308,6 +1315,7 @@ class Islands:
         while at and there[at - 1].message.sent > letter.message.sent:
             at -= 1
         there.insert(at, letter)
+        self.went[(letter.message.sender, letter.port)] = letter.value
 
     def arrival(self, letter, turn, offset):
         """The tick of the turn's island that reads the letter, offset being what is written behind :offset (own_offset).
@@ -1348,9 +1356,8 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = tried(read_entry, self, e, env, run)
+            env.values[e.name.text] = kept_in((place, e.name.text), tried(read_entry, self, e, env, run), run)
             env.places[e.name.text] = place
-            kept_in((place, e.name.text), env.values[e.name.text], run)
 
     def leave(self, run):
         if self.islands:                                  # a tick of main that runs alone keeps nothing for a swap
@@ -1369,6 +1376,8 @@ ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))
 Die Islands laufen in der Zeit der Show: Zu jeder Zeit, zu der ein Tick einer Island beginnt, beginnen alle Ticks, die dann beginnen; dann rechnen sie, die Ticks eines Blocks nacheinander, und was sie senden, geht ab ([[60-islands]]). Jede Island rechnet mit ihren eigenen Zellen ([[ISLAND-19]]). `run_islands` gibt, was die Island mit dem Namen `name` in ihren ersten Ticks rechnet, je Tick ihren Wert und ihre Wirkungen: von `main` den Wert des Programms, von jeder anderen Island den Wert ihres Körpers. Was eine Island an ihre Ausgänge sendet, geht als Nachricht ab, auch was `main` an ihre Ausgänge sendet ([[PORT-32]]); das legt das Modell zudem als Wirkung ab ([[62-effects]]). Ein Ausgang von `main` hat keinen Kopf, also kein `:init`, und seine Werte haben den Typ, den die Typprüfung ihnen gibt ([[PORT-34]]). Nach jedem Tick sagt `compute` jeder Funktion in `TOLD`, was der Tick getan hat; so legt [[65-stored]] jedes `Save` ab. `next_instant` rechnet die Ticks, die zur nächsten Zeit beginnen; ein Lauf über Neustart und Swap ([[65-stored]]) rechnet mit ihm weiter.
 
 ```python
+import itertools
+
 TOLD = []                 # functions(islands, name, k, effects) told what a tick of an island did (65-stored)
 SHOW_SENDS = []           # the function(islands, k) that gives what show sends in tick k: (port, value) each (72-sources)
 BEGUN = []                # functions(islands, text) told when the islands of a program begin, with its text where a run has it (72-sources)
@@ -1384,14 +1393,21 @@ def compute(islands, name, k, cells, size=None):
     """Tick k of the island: its value, its cells afterwards and its effects; what it sends to its outputs leaves now."""
     clock = islands.clock(name)
     if name == 'show':
-        value, effects, sent = None, [], SHOW_SENDS[0](islands, k)
+        value, effects, sent = None, [], [(port, v, None) for port, v in SHOW_SENDS[0](islands, k)]
     else:
-        head = islands.heads.get(name)
-        value, cells, effects = tick(islands.trees, cells, turn_of(islands, name, k, head.body if head else None), size)
-        outputs = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main
-        sent = [(port, v) for port, v, line in effects if port in outputs and not isinstance(port, Shown)]
-    for n, (port, v) in enumerate(sent):
-        islands.post(Letter(Message(name, k, n, clock.time(k)), port, v, clock.begins(k)))
+        head, turn = islands.heads.get(name), turn_of(islands, name, k, None)
+        value, cells, sent = tick(islands.trees, cells, replace(turn, body=head.body if head else None), size)
+        outputs, effects = {e.name.text: e for e in entries(head, ':out')} if head else islands.heads.main, []
+    numbers = itertools.count()
+    for port, v, line in sent:
+        if name != 'show':
+            out = not isinstance(port, Shown) and outputs.get(port)
+            v = GUARD['sent'](turn, out, v) if out else v
+            if v is None:                                 # nothing of it goes out (PORT-53, PORT-55)
+                continue
+            effects.append((port, v, line))
+        if name == 'show' or out:
+            islands.post(Letter(Message(name, k, next(numbers), clock.time(k)), port, v, clock.begins(k)))
     for told in TOLD:
         told(islands, name, k, effects)
     return value, cells, effects

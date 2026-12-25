@@ -1061,8 +1061,6 @@ def settle(t):
         first(t)
     numbers_are_int([v for node, v in t.literals], t)
     for node, v in t.literals:
-        if resolved(v) == FLOAT:
-            literal_finite(node, t.facts)
         if resolved(v) == INT and not INT_MIN <= integer(node.text) <= INT_MAX:
             t.report('E-TYP-09', node.line, f'das Literal {node.text} ist ein Int außerhalb von -2147483648 bis 2147483647')    # NUM-12, NUM-19
     t.next = t.starts | beside_hole | {node.path: whole(own, t) for node, own, cell, written in t.cells if settled(seen(own, t))}

@@ -41,11 +41,20 @@ Gibt der Schlüssel nach einem Swap einen anderen Typ, gilt dasselbe wie bei `ad
 (let [xs (removed [1] :key (fn [x] "eins"))] xs)
 ```
 
+Der letzte Wert ist der letzte endliche ([[STATE-45]]): In Tick 2 steht der Gast bei NaN, in Tick 3 ist er weg.
+
+```fuga clean value=[],[],[1.0],[]
+(defrecord Gast (nr Int) (x Float))
+(let [t (+ (prev t 0) 1)
+      gaeste (if (< t 3) [(Gast :nr 7 :x (if (= t 2) (/ 0.0 0.0) 1.0))] (list Gast))]
+  (for-each [g (removed gaeste :key (fn [g] g.nr))] g.x))
+```
+
 ## Modell
 
 ```python
 @state_operator(by_key('removed'), 'hält die vorigen Elemente', keyed)
 def step_removed(before, node, run, xs, f):
     now = named_elements(xs, f, node, run)
-    return without(before or (), now), now
+    return Items(from_cell(x) for x in without(before or (), now)), held_elements(now, before, run)
 ```

@@ -197,9 +197,8 @@ def in_branch(node, pair, value, env, run):
     pattern, expression = pair.items
     inner = Env(dict(env.values), dict(env.places))
     for name, w in zip(pattern_names(pattern), matched(pattern, value)):
-        inner.values[name.text] = w
         inner.places[name.text] = pair.path              # a prev on the name reads its cell in this branch (PREV-02)
-        run.fresh[(pair.path, name.text)] = w
+        inner.values[name.text] = kept_in((pair.path, name.text), w, run)
     if resets(node) and FORMS['entered?'](expression, inner, run):
         run.anew.append(expression.path)
         run = Run({cell: v for cell, v in run.cells.items() if not lies_in(cell[0], expression.path)},

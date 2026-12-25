@@ -1221,7 +1221,8 @@ def swap(s, trees, confirm):
     new = begin(trees, s.islands.kept, now)
     new.size = s.size
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
-    new.islands.letters = {port: letters for port, letters in s.islands.letters.items() if port not in gone}
+    new.islands.letters, new.islands.went = [{port: v for port, v in held.items() if port not in gone}
+                                             for held in (s.islands.letters, s.islands.went)]
     new.islands.saves = s.islands.saves
     new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
     lost, bare = False, Run({}, {}, size=s.size)
@@ -1259,7 +1260,7 @@ def swap(s, trees, confirm):
             if out_of_reach(there, b):
                 lost = lost or cell not in light
                 continue
-            new.cells[name][there] = value
+            value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
@@ -1527,6 +1528,8 @@ Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` u
 ![[SWAP-16]]
 
 ![[SWAP-17]]
+
+![[SWAP-68]]
 
 ## Was das Modell weglässt
 

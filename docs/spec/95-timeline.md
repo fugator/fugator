@@ -289,7 +289,7 @@ def track_read(node, run):
 
 def share(part, whole):
     """The share part/whole of a time, rounded once (LINE-33, LINE-34)."""
-    return rounded(part, whole, False, 'ein Anteil in einer Timeline')
+    return rounded(part, whole, False)
 ```
 
 ![[LINE-28]]

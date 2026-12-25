@@ -198,6 +198,12 @@ Logik mit Zustand über Nachrichten von außen steht auf oberster Ebene einer Is
 
 ![[ISLAND-39]]
 
+![[ISLAND-43]]
+
+![[ISLAND-44]]
+
+![[ISLAND-42]]
+
 ## Der Takt
 
 ![[ISLAND-01]]

@@ -20,7 +20,7 @@ Ein Name dieses Kapitels ist ein Name wie die aus [[73-library]]: Bindet ein `le
 (smoothstep 0.0 1.0 (generate (rel 1.0) (fn [p] p.uv.x)))
 ```
 
-Die Regeln zu `sin` bis `pow` sagen, welche Funktion es ist; auf welches Bit sie rundet, sagen [[NUM-20]] und [[NUM-21]]. Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). NaN und Unendlich rechnet das Modell nicht (Kasten `non-finite` in [[20-expressions]]). Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
+Die Regeln zu `sin` bis `pow` sagen, welche Funktion es ist; auf welches Bit sie rundet, sagen [[NUM-20]] und [[NUM-21]]. Wo eine Funktion an einer endlichen Stelle keinen reellen Wert hat, sagt ein Satz, was herauskommt ([[MATH-16]] bis [[MATH-19]], [[MATH-22]]). Was sie an NaN und Unendlich geben, sagt [[MATH-52]]. Alles andere in diesem Kapitel sind Grundrechenarten nach [[NUM-11]] und `hash` ([[RAND-06]]), jede Rechnung einzeln gerundet, und auf das Bit bestimmt.
 
 Im Delegate von `generate` hat `p` die Felder aus [[RASTER-10]] und ist selbst keine Zahl, kein Vektor und keine Farbe, und `p.px` ist ein `IVec2`:
 
@@ -141,9 +141,9 @@ def f_clamp(x, lo, hi):
     return SCALAR['min'](SCALAR['max'](x, lo), hi)
 
 
-def no_real_number(head, node, what):
-    """NaN or infinity, which the model does not compute (box non-finite)."""
-    not_modelled('non-finite', f'{head} in Zeile {node.line} ergibt {what}')
+def first_known(*values):
+    """The first of these a rule gives; None where none does, and the exact value is to be computed."""
+    return next((v for v in values if v is not None), None)
 ```
 
 ## Namen und Eigenschaften
@@ -197,6 +197,8 @@ def no_real_number(head, node, what):
 ![[MATH-21]]
 
 ![[MATH-22]]
+
+![[MATH-52]]
 
 ![[MATH-23]]
 

@@ -24,6 +24,10 @@ Satz N16 zu P5 ([[ADR-0088]]), wie WGSL `clamp` beschreibt. Ist `lo` größer al
 (clamp 0.5 1.0 0.0)
 ```
 
+```fuga clean value=[0.0|1.0]
+[(clamp (/ 0.0 0.0) 0.0 1.0) (clamp (/ 1.0 0.0) 0.0 1.0)]
+```
+
 ```fuga finding=E-AUFRUF-01@1
 (clamp 1 2)
 ```
