@@ -55,6 +55,24 @@ Mit `:range`, auch unter null:
 (Bindings Desk (Bind (midi-cc 1) schwung))
 ```
 
+Eine `0` neben `1.0` ist auch ein `Float` ([[SRC-10]]). Wo der Prüfer den Typ nicht kennt, meldet er nichts: an einem Loch und an einem Namen, den es zweimal gibt ([[MOD-15]]):
+
+```fuga clean
+(Control w :default 0 :range [0.0 1.0])
+(Bindings Desk (Bind (midi-cc 1) w))
+```
+
+```fuga open=holes unfinished=1
+(Control w :default _ :range [0 1])
+(Bindings Desk (Bind (midi-cc 1) w))
+```
+
+```fuga finding=E-NAME-02@2
+(Control w :default 0.0 :range [0 1])
+(Control w :default 1 :range [0 1])
+(Bindings Desk (Bind (midi-cc 1) w))
+```
+
 ## Modell
 
 ```python
@@ -62,7 +80,7 @@ Mit `:range`, auch unter null:
 def unfit_for_a_fader(facts):
     for bind, source, does in binds_in(facts.top):
         control = next((n for n in facts.notes.get('controls', []) if n.items[1].text == text_of(does)), None)
-        if control is not None and option(read_parts(control, 1)[1], ':range') is not None and control_type(does.text, typing(facts)) == FLOAT:
+        if control is not None and option(read_parts(control, 1)[1], ':range') is not None and resolved(control_type(does.text, typing(facts))) in (FLOAT, ANY):
             continue
         if source[0] == 'midi-cc' and not from_elsewhere(does, facts):
             yield Finding('E-CUE-03', bind.line, f'{text_of(does)} ist kein Control vom Typ Float mit :range')
