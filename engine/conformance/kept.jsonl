@@ -2911,3 +2911,4 @@
 ["(Keyboard tasten)\n[(port tasten held) (if (fired? (port tasten released)) [\"los\"] [])]\n;; @ 1 tasten pressed \"a\"\n;; @ 1 tasten held (list \"a\")\n;; @ 2 tasten pressed \"b\"\n;; @ 2 tasten held (list \"a\" \"b\")\n;; @ 3 tasten :gone", "a keyboard that goes lets go of its keys (DEVICE-42, DEVICE-43, #598)"]
 ["(defisland a :tick 60 :out [(e (Events Float))] (send 1.0 -> e))\n(let [t (seconds now) m (merge (for-each [x (port a e)] t))]\n  (generate (rel 1.0) (fn [p] (+ t (float (count m))))))", "what runs in every tick beside a merge, whose type the model asks for once without this hint"]
 ["(if false (merge [1]) 2)", "a merge of no events where nothing reads an output: the model looks at its type a second time"]
+["(defisland a :tick 60 :out [(e (Events (List Int)))] (send [1] -> e))\n(generate (rel 1.0) (fn [p] (count (for-each [x (merge (port a e))] x))))", "a list that a texel would write, which only the type of what a merge gives shows (#786)"]
