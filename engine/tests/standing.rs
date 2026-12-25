@@ -126,6 +126,41 @@ fn another_version_gives_what_it_says() {
     }
 }
 
+/// ENTER-04, SWAP-01: what stood over a reset has forgotten nothing that another version asks for: which branch was
+/// active and which elements there were.
+#[test]
+fn another_version_that_asks_for_state_finds_it() {
+    let names = "n (+ (prev n 0) 1) same (min n 1) e (if (= n 2) (B) (A 1))";
+    let asks = |x: &str| format!("(if (entered?) (+ {x} 100) (+ {x} 1))");
+    let counts = |x: &str| format!("(let [h (+ (prev h 0) 1)] (+ {x} h))");
+    for around in [
+        "(reset-when (= n 2) BODY)",
+        "(reset-when (= n 3) (+ same BODY))",
+        "(int (xfade e :inactive :reset ((A x) (float BODY)) ((B) 1.0)))",
+        "(for-each [z [1 2] :key z] (reset-when (= n (+ z 1)) BODY))",
+    ] {
+        for body in [
+            "(sum (for-each [x [1 2]] ASKS))",
+            "(sum (for-each [x [2 same] :key x] (count (range ASKS))))",
+            "(sum (range (if (< same 9) (let [x 1] ASKS) 2)))",
+            "(sum (range (match e ((A x) ASKS) ((B) 2))))",
+        ] {
+            let of = |asks: &str| {
+                let main = around.replace("BODY", &body.replace("ASKS", asks));
+                format!("{DEFINED}\n(let [{names}] {main})")
+            };
+            for (asks, k) in [(asks("x"), 3), (counts("x"), 3), (asks("x"), 5)] {
+                let text = format!("{}\n;; === swap {k}\n{}", of("(+ x 1)"), of(&asks));
+                let outcome = both_ways(&text);
+                assert!(
+                    matches!(outcome, Outcome::Values { .. }),
+                    "{text}: {outcome:?}"
+                );
+            }
+        }
+    }
+}
+
 /// IF-02: a number that is not finite stops the engine where it is needed, and only there, also where the
 /// expression with it stood before.
 #[test]

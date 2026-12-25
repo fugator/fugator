@@ -236,8 +236,10 @@ for the time or a random number. Each call of an operator, each branch and each 
 own (INCR-19), in the rounds of a loop and in the calls that an operator makes of itself there is none (INCR-21).
 What was found changed four times in a row is computed without a look for 4 to 32 ticks, as that costs time,
 too. A `for-each` with state whose keys are those of the tick before does not look for the lanes of its elements
-(`src/compute/each.rs`). A swap begins with nothing that stands: that it stays over one (INCR-40) is not built. All
-of this changes no value, only how often the engine computes it.
+(`src/compute/each.rs`). A swap begins with nothing that stands: that it stays over one (INCR-40) is not built. While
+another version of the program may come, nothing stands over a `reset-when` either. All of this changes no value, only
+how often the engine computes it, and no limit comes earlier: the elements of a `for-each` without state have as many
+lanes as there are, and what it takes to compare counts for none.
 
 ## On the GPU
 

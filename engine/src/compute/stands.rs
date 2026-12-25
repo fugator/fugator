@@ -14,9 +14,10 @@
 //! To write down and to compare costs time, too. So an expression that has changed again and again is computed for
 //! some ticks without a look at what it reads, and then watched again ([`Restless`]).
 //!
-//! What stands belongs to its instance and its lane, as a cell does, and ends with them (INCR-19); it is no state,
-//! so a `reset-when` leaves it. Nothing stands by itself in an instance that is gone with the tick, as that of a
-//! `fn` is, nor in the calls that an operator makes of itself (INCR-21).
+//! What stands belongs to its instance and its lane, as a cell does, and ends with them (INCR-19). It is no state, so a
+//! `reset-when` leaves it, but not where another version of the program may come: that asks for what only computing
+//! leaves behind, as which branches ran. Nothing stands by itself in an instance that is gone with the tick, as that
+//! of a `fn` is, nor in the calls that an operator makes of itself (INCR-21).
 
 #[cfg(test)]
 mod tests;
@@ -135,7 +136,7 @@ struct Open {
     moves: bool,
     /// Whether nobody watches it from the next tick on, so that what it reads says nothing.
     rests: bool,
-    /// How many steps the tick had made when it began.
+    /// How many steps the tick had made when it began, with those to compare.
     before: u64,
     /// Whether it stands in some of the lanes that need it.
     stands: bool,
@@ -305,7 +306,8 @@ impl Walk<'_, '_, '_> {
             let Some(read) = read.filter(|_| stands.contains(&true)) else {
                 return self.gives_what_stands(at, &stands, active);
             };
-            self.more_steps(EXPRESSION + active.len())?;
+            // It takes no more than what it saves or what was done to compute this, so no limit counts it.
+            self.looks += (EXPRESSION + active.len()) as u64;
             let (stands, task) = self.look_again(at, around, &read, stands, asked);
             let next = next + usize::from(task.is_none());
             let mut opens = self.opens.of.borrow_mut();
@@ -352,7 +354,7 @@ impl Walk<'_, '_, '_> {
             looks: false,
             moves: false,
             rests,
-            before: self.steps,
+            before: self.steps + self.looks,
             stands: false,
         });
     }
@@ -513,7 +515,7 @@ impl Walk<'_, '_, '_> {
         if open.rests {
             return;
         }
-        let steps = self.steps - open.before;
+        let steps = self.steps + self.looks - open.before;
         let stood = self.cells.stood.remove(&at);
         // To compute it in some lanes can take as long as in all of them, as each step goes over all.
         let in_all = stood.as_ref().map_or(0, |stood| stood.steps);
@@ -770,6 +772,30 @@ impl Stood {
     pub(super) fn ends_in(&mut self, lanes: &[bool]) -> bool {
         self.lanes = without(&self.lanes, lanes);
         !self.lanes.contains(&true)
+    }
+
+    /// Each lane is from now on the one that had this number.
+    pub(super) fn move_lanes(&mut self, from: &[usize]) {
+        let stands = |&lane: &usize| self.lanes.get(lane) == Some(&true);
+        let lanes: Vec<bool> = from.iter().map(stands).collect();
+        let mut value = Column::clone(&self.value);
+        let most = from.iter().max().map_or(0, |&lane| lane + 1);
+        value.grow(most.max(value.active.len()));
+        self.value = Rc::new(value.over(from));
+        self.lanes = lanes;
+        let stay = from.iter().enumerate().all(|(lane, &from)| lane == from);
+        for read in &mut self.read {
+            // What it has read has the numbers of then.
+            read.sees = match &read.sees {
+                None => (!stay).then(|| from.into()),
+                Some(sees) => {
+                    let saw = |&lane: &usize| sees.get(lane).copied().unwrap_or_default();
+                    Some(from.iter().map(saw).collect())
+                }
+            };
+            let has_read = |&lane: &usize| read.lanes.get(lane) == Some(&true);
+            read.lanes = from.iter().map(has_read).collect();
+        }
     }
 
     /// The same with what stood before in other lanes.

@@ -165,6 +165,14 @@ fn it_stands_for_each_call_and_each_element() {
         );
         // An element that was gone is a new one.
         is_computed_in(&of("(if (= n 2) [1] [1 2])"), "(range k)", &[2, 0, 1, 0]);
+        // One that stays when others go does so also in another lane, and hangs on what it did before.
+        let of = |body: &str| {
+            let xs = "(if (< n 3) [1 2 3 4 5] (if (< n 5) [5 1 4] [4]))";
+            counting(&format!("(for-each [x {xs} :key x] {body})"))
+        };
+        is_computed_in(&of(body), "(range k)", &[5, 0, 0, 0, 0, 0]);
+        let body = body.replace("x)", "(+ x (if (= n 6) 1 0)))");
+        is_computed_in(&of(&body), "(range k)", &[5, 0, 0, 0, 0, 1]);
     }
     let each = "(for-each [x [1 late]] (f x))";
     let text = counting(&format!("(let [f (fn [k] (count (range k)))] {each})"));

@@ -269,6 +269,8 @@ struct Walk<'t, 'a, 'r> {
     lets_stand: bool,
     /// The expressions that may stand and are begun.
     opens: Opens,
+    /// How many steps it took beside the others to compare what these have read.
+    looks: u64,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -339,6 +341,7 @@ pub(crate) fn tick(
         makers: RefCell::default(),
         lets_stand,
         opens: Opens::default(),
+        looks: 0,
     };
     walk.no_events_from_before()?;
     walk.walk(roots)?;

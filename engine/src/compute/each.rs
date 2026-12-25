@@ -473,10 +473,10 @@ impl<'t> Walk<'t, '_, '_> {
         if self.cells.are_untold(inner) {
             return Err(NO_KERNEL);
         }
-        if self.has_no_state(id) {
-            self.cells.make_room(inner, elements_there.len());
-        }
-        let (lanes, new) = self.cells.elements_of(inner, elements_there, active);
+        let (lanes, new) = match self.has_no_state(id) {
+            true => self.cells.only_elements_of(inner, elements_there),
+            false => self.cells.elements_of(inner, elements_there, active),
+        };
         if on_the_device {
             (each.given, each.device) = (given, Some(OnTheDevice::of(new)));
             each.lanes = Some(lanes.into());
