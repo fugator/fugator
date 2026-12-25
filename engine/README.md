@@ -275,7 +275,9 @@ needs it:
 - for `GPU body without a kernel` (#564) at `draw` and `draw-strokes`, which no kernel computes yet
   (ADR-0119 sentence 3); at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
-  body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps from tick
+  body, since a kernel computes with `Int` and `Float` only; at a source of which each texel, round or element
+  asks for another picture ("Pictures, films and sound" below), or which is on a raster of the size of reference
+  where nobody gave one; at a raster that an element of a pool keeps from tick
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
@@ -902,15 +904,17 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   `(let [c (sample a p.uv)] c.g)`.
 - What a body of a raster reads of a source, such as `(sample (texture film t) p.uv)`, the CPU finds out before it
   computes the texels, as it is the same in all of them. It does so for each branch of the body, so a film with
-  `:preload :on-use` is also read where no texel takes its branch yet. Where each texel asks for another picture, as in
-  `(texture bilder p.px.x)`, the body has no kernel: the CPU computes it texel by texel, and a GPU stops
-  (`GPU body without a kernel`, #564).
+  `:preload :on-use` is also read where no texel takes its branch yet. Where each texel, each round of a loop or each
+  element of a pool asks for another picture, as in `(texture bilder p.px.x)`, the body has no kernel: the CPU computes
+  it texel by texel, and a GPU stops (`GPU body without a kernel`, #564), so a program in the window ends there.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
   begin (#746).
-- A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors. What computes over all
-  its texels does not on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three
+- A film of 1920 x 1080 texels that a program shows as it is keeps its time with `fugator-media play` on four processors
+  as long as nobody asks for the pictures. In the window each picture still goes over the CPU, which makes its numbers
+  for the screen: there ticks are late at that size, and at 1280 x 720 they are not. What computes over all its texels
+  does not keep its time on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three
   ticks. A `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind,
   and its sound goes back to where it is, again and again.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of

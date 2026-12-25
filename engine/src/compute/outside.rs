@@ -370,11 +370,19 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.row(of)
     }
 
-    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    /// A raster from outside whose texels a kernel reads part by part, and its number. The same one keeps its number
+    /// wherever it is found again: by that a loop knows it in each round.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
+        let texels: *const Data = raster.texels();
+        let known = self.numbers_of_images.get(&texels).copied();
+        if let Some(known) = known.filter(|&of| self.images[of].raster.size == raster.size) {
+            return Ok(known);
+        }
         let shape = Rc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
-        Ok(self.images.len() - 1)
+        let number = self.images.len() - 1;
+        self.numbers_of_images.insert(texels, number);
+        Ok(number)
     }
 
     fn shape_of_a_raster(&mut self, raster: &Raster) -> Result<Shape, &'static str> {

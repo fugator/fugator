@@ -294,14 +294,22 @@ class Window:
         return 'it ends with 0'
 
     def plays(self):
-        """Without its film the program gives one black picture after another."""
         film = self.folder / 'beispiele' / '6-film.fuga'
         self.starts(film)
         self.waits(lambda: self.title() == film.name, 'it does not open the program')
         self.runs()
         self.shot('6-film')
         self.closes()
-        return 'it runs'
+        # The water moves also where the film stands still. Without it only the film does.
+        text = film.read_text(encoding='utf-8')
+        still = re.sub(r'(\(Control wasser +:default) \S+', r'\1 0.0', text)
+        holds(still != text, 'there is no water in the program')
+        film.write_text(still, encoding='utf-8')
+        self.starts(film)
+        self.runs()
+        self.closes()
+        film.write_text(text, encoding='utf-8')
+        return 'it runs, also without the water'
 
     def says(self):
         """No program, and nobody who reads standard error: the window has to say it, and to stay."""
@@ -366,7 +374,13 @@ def defects(folder):
     window.opens()
     passed.append(notices('a picture that stands still', window.chooses))
     window.ends()
-    (folder / 'beispiele' / '6-film.mp4').unlink()
+    film = folder / 'beispiele' / '6-film.fuga'
+    text = film.read_text(encoding='utf-8')
+    film.write_text(text.replace('(texture film t)', '(texture film (seconds 0.0))'), encoding='utf-8')
+    passed.append(notices('a film that stands still', window.plays))
+    window.ends()
+    film.write_text(text, encoding='utf-8')
+    film.with_suffix('.mp4').unlink()
     passed.append(notices('a film that is not there', window.plays))
     window.ends()
     program = bytearray((folder / 'Fugator.exe').read_bytes())

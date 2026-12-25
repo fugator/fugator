@@ -17,7 +17,7 @@
 //! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
 //! the program, although the CPU alone would not have computed it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -42,11 +42,11 @@ use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a raster or a time that an element keeps; another picture of a source in each
-/// texel; a list or a function as the value so far of a loop; a function that puts lists together or looks for
-/// an element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a
-/// reading with an edge rule or a filter that no text names. The README says all of them.
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a round or an
+/// element computes; a raster or a time that an element keeps; another picture of a source in each texel, round or
+/// element; a list or a function as the value so far of a loop; a function that puts lists together or looks for an
+/// element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading
+/// with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -237,6 +237,8 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) images: Vec<Image>,
+    /// Their numbers, by where their texels lie.
+    pub(super) numbers_of_images: HashMap<*const Data, usize>,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -424,6 +426,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             outside: Vec::new(),
             rasters: Vec::new(),
             images: Vec::new(),
+            numbers_of_images: HashMap::new(),
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
             fields: BTreeMap::new(),

@@ -394,35 +394,46 @@ impl Builder<'_, '_, '_, '_> {
                 })
             });
         }
-        // Where a place only stands for one that is not computed yet, no picture is asked for: whoever unpacks a film
-        // would go there.
-        let is_to_come = args.iter().any(|arg| self.is_marked(arg));
-        let shown = self.computed_before(&args, &mut |builder, args| {
+        let shown = self.found_before(&args, &mut |builder, args, known| {
             let which = match declared.kind.name {
-                _ if is_to_come => {
-                    let any = OnARaster {
-                        of: None,
-                        onto: Onto {
-                            size: [1, 1],
-                            fit: Fit::default(),
-                        },
+                // What only stands for a place or a time that is not computed yet asks for no picture: whoever unpacks a
+                // film would go there. And a loop would not know the one that stands here in its next round.
+                _ if builder.are_late(args)? => {
+                    if builder.round > 0 {
+                        return Err(NO_KERNEL);
+                    }
+                    let onto = Onto {
+                        size: [1, 1],
+                        fit: Fit::default(),
                     };
-                    return Ok(Data::Raster(vec![any.raster()]));
+                    let any = OnARaster { of: None, onto }.raster();
+                    let mut held = What::Raster(builder.image(any)?).into();
+                    for step in args.iter().filter_map(|arg| arg.step) {
+                        held = builder.with_its_mark(&held, step)?;
+                    }
+                    return Ok(held);
                 }
                 "Image" => content.map_or(Which::Missing, |_| Which::Of(1)),
-                "Images" => in_the_folder(content, args[0], 0),
-                _ => of_the_film(content, Some(time(args)), loops)?,
+                "Images" => in_the_folder(content, known[0], 0),
+                _ => of_the_film(content, Some(time(known)), loops)?,
             };
-            let shown = walk.shown(of, content, which)?;
-            let raster = match otherwise.as_ref().filter(|_| shown.is_missing) {
-                Some(otherwise) => match otherwise.what {
-                    What::Raster(number) => builder.image_of(number).raster.clone(),
-                    _ => return Err(NO_KERNEL),
-                },
-                None => walk.picture(of, shown)?,
-            };
-            Ok(Data::Raster(vec![raster]))
+            // Where the size of reference is not known, only the walk finds out whether any texel needs it.
+            let shown = walk.shown(of, content, which);
+            let shown = shown.map_err(|_| NO_KERNEL)?;
+            if let Some(otherwise) = otherwise.as_ref().filter(|_| shown.is_missing) {
+                return Ok(otherwise.clone());
+            }
+            shown.onto.map_err(|_| NO_KERNEL)?;
+            let picture = walk.picture(of, shown)?;
+            Ok(What::Raster(builder.image(picture)?).into())
         })?;
         self.with(shown, otherwise.and_then(|otherwise| otherwise.step))
+    }
+
+    /// Whether one of these hangs on a value that is not there yet.
+    fn are_late(&self, args: &[Held]) -> Result<bool, &'static str> {
+        let late = args.iter().map(|arg| self.is_late(arg));
+        let late: Option<Vec<bool>> = late.collect();
+        Ok(late.ok_or(NO_KERNEL)?.contains(&true))
     }
 }

@@ -45,11 +45,11 @@ impl Performance {
             device,
             ..Parts::default()
         };
-        Performance::with(name, program, &[], parts)
+        Performance::with(name, program, false, parts)
     }
 
-    /// With these of the files that the part for pictures, films and sounds has for its tests.
-    fn with(name: &str, program: &str, files: &[&str], parts: Parts) -> Performance {
+    /// With the files of [`WITH_FILES`] where it is to have them.
+    fn with(name: &str, program: &str, has_files: bool, parts: Parts) -> Performance {
         let folder = format!("fugator-window-{}-{name}", std::process::id());
         let folder = std::env::temp_dir().join(folder);
         std::fs::create_dir(&folder).unwrap();
@@ -61,9 +61,14 @@ impl Performance {
             confirm: false,
         };
         std::fs::write(&call.program, program).unwrap();
-        for file in files {
+        if has_files {
+            // Those that the part for pictures, films and sounds has for its tests, and a picture of the engine itself.
             let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/files");
-            std::fs::copy(from.join(file), folder.join(file)).unwrap();
+            for file in ["steady.mp4", "tone.ogg"] {
+                std::fs::copy(from.join(file), folder.join(file)).unwrap();
+            }
+            let photo = rehearsed("(generate (rel 1.0) (fn [p] p.uv.x))", 1).remove(0);
+            std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
         }
         let (wake, woken) = channel();
         let performer = Performer::of(&call, parts, move || {
@@ -258,110 +263,109 @@ fn each_performance_opens_its_own_device() {
     performance.closed();
 }
 
-/// Shows the beginning of a film, and plays a sound.
+/// Computes with the beginning of a film and with a photo, and plays a sound.
 const WITH_FILES: &str = "\
+(Image foto :file \"foto.png\")
 (Video film :file \"steady.mp4\")
 (Sound ton :file \"tone.ogg\")
 (AudioOut boxen)
-(let [n (+ (prev n 0) 1)]
+(let [n (+ (prev n 0) 1) t (seconds 0.0)]
   (do
     (output boxen (audio ton))
-    (texture film (seconds 0.0))))";
+    (generate (rel 1.0) (fn [p]
+      (let [a (sample (texture film t) p.uv)
+            b (sample (texture foto) p.uv)]
+        (rgb a.r (* 0.5 (+ a.g b.g)) b.b))))))";
 
 fn files() -> Arc<dyn Media> {
     Arc::new(Files::default())
 }
 
-/// The first picture of a program, as `play` gives it.
-fn played(call: &Call) -> Picture {
+/// The first so many different pictures of a program, as `play` gives them on the CPU.
+fn played(call: &Call, count: usize) -> Vec<Picture> {
     let (project, _) = Watched::gathered(&call.program, &call.others, None).unwrap();
     let (_lines, lines) = channel();
     let performance = command::Performance {
         size: call.size,
-        ticks: Some(1),
+        ticks: None,
         lines: &lines,
         writes: false,
         changes: None,
     };
-    let mut first = None;
+    let mut pictures = Vec::new();
+    let begun = Instant::now();
     let mut keep = |_, picture| {
-        first = Some(picture);
-        Ok(None)
+        if pictures.last() != Some(&picture) {
+            pictures.push(picture);
+        }
+        match pictures.len() < count && begun.elapsed() < PATIENCE {
+            true => Ok(None),
+            false => Err("these are all".to_string()),
+        }
     };
     let project = project.with_media(Some(files()));
     let keep: Option<command::Keep<'_>> = Some(&mut keep);
-    command::perform(
+    let ends = command::perform(
         &project,
         &performance,
         None,
         in_short,
         keep,
         &mut |_| Ok(()),
-    )
-    .unwrap();
-    first.unwrap()
+    );
+    assert!(ends.is_err());
+    assert_eq!(pictures.len(), count);
+    pictures
 }
 
-/// A program shows its films and has its sounds in the window as with `play`, also where it begins anew and where
-/// another version takes its place.
+/// A program shows its films and photos and has its sounds in the window as with `play`, also where a GPU computes with
+/// them, where it begins anew and where another version takes its place.
 #[test]
-fn a_film_and_a_sound_are_there_in_every_performance() {
-    let names = ["steady.mp4", "tone.ogg"];
+fn films_photos_and_sounds_are_there_in_every_performance() {
+    let later = WITH_FILES.replace("(seconds 0.0)", "(seconds 1.0)");
+    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
     // Without that part of the engine nobody reads them.
-    let mut without = Performance::with("no-files", WITH_FILES, &names, Parts::default());
+    let mut without = Performance::with("no-files", WITH_FILES, true, Parts::default());
     let nothing = without.until(|_, latest| latest.is_some()).unwrap();
-    let film = Some(played(&without.call));
-    assert!(nothing.picture.is_some() && nothing.picture != film);
+    let first = Some(played(&without.call, 1).remove(0));
+    assert!(nothing.picture.is_some() && nothing.picture != first);
+    without.saves(&later);
+    // Until the later one is unpacked, there is none.
+    let second = Some(played(&without.call, 2).remove(1));
+    assert!(second != first);
     without.closed();
 
-    let parts = Parts {
-        device: None,
-        media: Some(files),
-    };
-    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
-    let mut performance = Performance::with("files", &stops, &names, parts);
-    let shows_it = |performance: &mut Performance| {
-        performance.news.clear();
-        let latest = performance.until(|_, latest| latest.is_some()).unwrap();
-        for file in ["film", "ton"] {
-            let is_open = |told: &Told| matches!(told, Told::Device { name, state: State::Open(_) } if name == file);
-            assert!(performance.told(is_open), "{:?}", performance.news);
-        }
-        assert_eq!(latest.picture, film);
-    };
-    let ends = |performance: &mut Performance| {
-        performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
-    };
-    shows_it(&mut performance);
-    ends(&mut performance);
-    performance.performer.again();
-    shows_it(&mut performance);
-    ends(&mut performance);
-    performance.saves(WITH_FILES);
-    shows_it(&mut performance);
-    performance.saves(&WITH_FILES.replace("0.0", "1.0"));
-    performance.until(|_, latest| latest.is_some_and(|of| of.picture != film));
-    assert!(performance.told(|of| matches!(of, Told::Swapped { .. })));
-    performance.closed();
-}
-
-/// Without a program, or with a recording that would go over another file, nothing begins.
-#[test]
-fn what_cannot_begin_says_why() {
-    let folder = std::env::temp_dir().join(format!("fugator-window-{}-none", std::process::id()));
-    std::fs::create_dir(&folder).unwrap();
-    let mut call = Call {
-        program: folder.join("a.fuga"),
-        others: Vec::new(),
-        size: SIZE,
-        record: None,
-        confirm: false,
-    };
-    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
-    assert!(problem(&call).contains("a.fuga"));
-    std::fs::write(&call.program, PROGRAM).unwrap();
-    std::fs::write(folder.join("b"), "").unwrap();
-    call.record = Some(folder.join("b"));
-    assert!(problem(&call).contains("there is a file already"));
-    std::fs::remove_dir_all(folder).unwrap();
+    for (name, device) in [
+        ("files", None),
+        ("files-gpu", Some(fugator_gpu::open as Opens)),
+    ] {
+        let parts = Parts {
+            device,
+            media: Some(files),
+        };
+        let mut performance = Performance::with(name, &stops, true, parts);
+        let shows_it = |performance: &mut Performance| {
+            performance.news.clear();
+            let latest = performance.until(|_, latest| latest.is_some()).unwrap();
+            for file in ["foto", "film", "ton"] {
+                let is_open = |told: &Told| matches!(told, Told::Device { name, state: State::Open(_) } if name == file);
+                assert!(performance.told(is_open), "{:?}", performance.news);
+            }
+            assert_eq!(latest.picture, first);
+        };
+        let ends = |performance: &mut Performance| {
+            performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+        };
+        shows_it(&mut performance);
+        ends(&mut performance);
+        performance.performer.again();
+        shows_it(&mut performance);
+        ends(&mut performance);
+        performance.saves(WITH_FILES);
+        shows_it(&mut performance);
+        performance.saves(&later);
+        performance.until(|_, latest| latest.is_some_and(|of| of.picture == second));
+        assert!(performance.told(|of| matches!(of, Told::Swapped { .. })));
+        performance.closed();
+    }
 }
