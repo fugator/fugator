@@ -101,7 +101,6 @@ def by_raster(table, got, what, node, t, item):
     """What the table has for the type of this item, a texture, a volume or the size of one, once it is known; any other
     type there is E-TYP-09."""
     out = t.var(node.line, left=WAITS)
-    t.facts.notes.setdefault('follows', []).append(([got], out))    # what a hole here leaves open (TYPE-35)
 
     def check():
         whole = seen(got, t)

@@ -80,6 +80,13 @@ Mit `[60.0 180.0]` hinter `:range` ist `bpm` ein `Float` ([[SRC-10]]):
 (* (control bpm) 0.5)
 ```
 
+```fuga clean open=holes unfinished=3
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell Float (hell [x] 1.0))
+(Control bpm :default 120 :range _)
+(hell (control bpm))
+```
+
 Steht hinter `:time` ein `false`, ist ein Record mit einem Feld `time` richtig ([[FILE-80]]):
 
 ```fuga clean open=holes unfinished=2
@@ -330,6 +337,10 @@ Zwei Raster können gleich groß werden ([[FAIL-37]]), und ein Operator, der noc
 
 ```fuga clean value=_ unfinished=1 size=2x1
 (output main (+ (fill (rel 1.0) 0.5) (fill (_ 1.0) 1.0)))
+```
+
+```fuga clean value=_ unfinished=1 size=2x1
+(output main (+ (fill (pixels 2 1) 0.5) (fill (pixels _ 1) 1.0)))
 ```
 
 ```fuga clean value=(),() effects=2x1[1.5;1.5]->main,2x1[1.5;1.5]->main unfinished=2 size=2x1

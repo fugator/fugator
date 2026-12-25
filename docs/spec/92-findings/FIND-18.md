@@ -67,7 +67,12 @@ Am Kopf eines Aufrufs steht auch kein `prev`, das einen späteren Namen lesen d�
 (let [a (_ a 0)] a)
 ```
 
-Der Ausgang, den das Loch in der `Venue` noch bringt, macht aus `q` keinen Ausgang für ein Bild:
+Ein Ausgang für ein Bild entsteht nur in einer `Venue`, und der, den das Loch dort noch bringt, macht aus `q` keinen:
+
+```fuga finding=E-PORT-04@2 unfinished=1
+(do (send 1 -> q) _)
+(output wand 0.5)
+```
 
 ```fuga finding=E-PORT-04@3 open=holes unfinished=1
 (Venue Foyer _)
@@ -85,6 +90,13 @@ Was hinter `:read` auch steht, es kommt ein `Int` heraus oder Ereignisse mit ein
 ```fuga finding=E-TYP-09@2 open=holes unfinished=1
 (Control bpm :default 120 :range _)
 (not (control bpm))
+```
+
+```fuga finding=E-TYP-12@4 unfinished=4
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell String (hell [x] 1.0))
+(defisland a :tick 60 :out [(n Int :init 0)] (send 1 -> n))
+(hell (port a n :read _))
 ```
 
 Der Typ von `n` steht da, und `:latest` gibt eine Zahl, kein Ereignis:
