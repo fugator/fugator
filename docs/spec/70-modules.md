@@ -334,7 +334,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
-    if is_form(node, 'module') or is_form(node, 'use'):
+    if is_form(node, 'module') or is_form(node, 'use') or is_form(node, 'Moved'):    # a Stelle names what it names as that is written (SWAP-39)
         return node
     taken = taken | names_bound(node)
     own = kept(node, taken)

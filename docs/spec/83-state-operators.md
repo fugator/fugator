@@ -39,7 +39,9 @@ def activated(step, node, run, *values):
     """One activation of an operator with state. step(before, node, run, *values) gives its value and what its cell
     holds then, from what it held: None at the first activation and after a reset."""
     cell = (node.path, STATE)
-    value, run.fresh[cell] = step(run.cells.get(cell), node, run, *values)
+    before = run.cells.get(cell)
+    before = before and after_swap(before, cell, (), lambda: (values[0], None), node, run)       # SWAP-64
+    value, run.fresh[cell] = step(before, node, run, *values)
     return value
 
 
