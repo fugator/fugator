@@ -122,7 +122,7 @@ const INTERFACES: &str = "Eq Ord Hash Lerp";
 fn is_of_the_library(name: &str) -> bool {
     OF_THE_LIBRARY.iter().any(|(_, names)| holds(names, name))
         || holds(INTERFACES, name)
-        || name == "Result"
+        || matches!(name, "Result" | "OscMessage")
 }
 
 /// Whether every module sees the name without a `use` (MOD-05).
@@ -208,6 +208,7 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Vector(_)
             | Value::Size(_)
             | Value::ToWrite { .. }
+            | Value::OscMessage { .. }
             | Value::Medium(_) => {}
         }
     }
@@ -1594,10 +1595,14 @@ impl<'a> Within<'_, '_, 'a> {
                     // Maybe the pictures of a folder.
                     if let ("count", Some(&of)) = (head, children.get(1))
                         && !self.is_taken(head, bound.as_deref())
-                        && self.seen(of).is_some()
+                        && self.prefixed(of).is_some()
                     {
-                        self.unique(of, true, out);
-                        kept.insert(of);
+                        if self.seen(of).is_some() {
+                            self.unique(of, true, out);
+                            kept.insert(of);
+                        }
+                        // The model takes a text with a `/` in it for a name with a prefix, too.
+                        out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                     }
                 }
                 names.extend(self.view.names_from_show(children));

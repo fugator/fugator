@@ -25,7 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
-- the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
+- the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -367,8 +367,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   checker of the model (NR-137, NR-135). The engine types such a program a second time with the types these
   values have, and stops where that finds more, where a value comes to a reader that expects another
   type, and where `main` reads an output of its own to which it sends what it reads there;
-- `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
-  they bring, such as `TouchPoint`;
+- `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
+  `TouchPoint`;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
@@ -541,7 +541,7 @@ src/port.rs           the outputs, their messages and what a tick reads of them
 src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
-src/osc.rs            messages of OSC, out of a packet
+src/osc.rs            messages of OSC, out of a packet and into one
 src/message.rs        a message as the line of a script that delivers it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
@@ -789,12 +789,13 @@ engine does not yet take from the computer itself (#733).
 - What a tick gives is told at once. Where the engine stops at a tick of an island before the next one of
   `main`, that of `main` has been told already; `run` leaves it out.
 
-#### Messages in, light out
+#### Messages in and out, and light
 
-The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter `86-devices`):
+The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program declares (chapter `86-devices`):
 
 ```
 (OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
+(OscOut qlab :address "10.0.0.5" :port 53000)
 (DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
 ```
 
@@ -807,7 +808,7 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   sensor (ZS-10).
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
-  the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
+  the engine lacks, such as `TouchPoint` (#801), and where no line can write the value: it needs `vec2` or
   another name of the library that the program gives a meaning of its own where the line is read, or a type that no
   line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
   type of an entry and those in it are not to be `:private`, and a root that defines one of them needs a
@@ -817,6 +818,12 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
   has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
   and the command says why.
+- `OscOut` sends each message in a packet of its own over UDP, in the order in which the program sends them and after
+  the tick of `show` with which it does (DEVICE-90). An `Int` goes out as `i`, a `Float` as `f`, a `String` as `s` and
+  a `Bool` as `T` or `F`. The address is one of IPv4, as the engine asks no server for a name. What is no message of
+  OSC does not go out: one with a number that is not finite (DEVICE-99), with an address without a `/` in front, or
+  longer than 65 507 bytes. The command says so once for each address. Nobody answers a packet of UDP, so that one
+  went out does not say that someone took it.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
@@ -842,6 +849,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
 - What a `Pen` does the engine does not see; it comes in as lines.
+- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the
+  beginning, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
+  delivers, such as `knopf pressed`. What the program sends to a `Serial` goes nowhere.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

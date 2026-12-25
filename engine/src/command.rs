@@ -622,6 +622,8 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn sends(&mut self, sent: Vec<Sent>) {
+        let told = self.network.sends(&sent);
+        self.tell_all(told);
         if let Some(begun) = self.begun {
             let told = self.disk.sends(sent, begun);
             self.tell_all(told);

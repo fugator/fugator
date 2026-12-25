@@ -10,8 +10,8 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
-//! and the devices `Pen`, `OscIn`, `DmxOut` and `AudioOut` with `ok?`, `ready?` and `age`, the pictures, films,
-//! sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and `osc`, the
+//! pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
 //! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
 //! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
@@ -40,8 +40,7 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "OscOut"
-        | "MidiOut" => DEVICES,
+        "MidiIn" | "Touch" | "Camera" | "MidiOut" => DEVICES,
         _ => return None,
     })
 }
@@ -50,7 +49,7 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "anim" | "anim-at" | "fit-anim" => "anim",
-        "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
+        "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"

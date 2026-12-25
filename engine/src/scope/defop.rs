@@ -47,6 +47,8 @@ pub(crate) enum Declared {
     ToWrite {
         is_a_picture: bool,
     },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     Id,
@@ -96,6 +98,7 @@ impl Declared {
             "WriteText" | "WriteImage" => Declared::ToWrite {
                 is_a_picture: name == "WriteImage",
             },
+            "OscMessage" => Declared::OscMessage,
             "Camera" => Declared::Camera,
             _ if let Some(of) = Civil::named(name) => Declared::Civil(of),
             _ => Declared::Vector(Vector::named(name)?),
@@ -146,7 +149,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
         ("Anim", _) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
-        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage", 0) => part::DEVICES,
+        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         _ => return None,
     })
 }

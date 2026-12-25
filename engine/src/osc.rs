@@ -1,5 +1,5 @@
 //! Messages of Open Sound Control 1.0, as they come in one packet: a message, or a bundle of messages and
-//! further bundles.
+//! further bundles; and one message as it goes out in a packet of its own.
 //!
 //! An argument is a number, a text or a truth value (DEVICE-08); any other stands as [`Argument::Other`],
 //! so that a message with one still has its address and still is one (DEVICE-14). A sender writes an address
@@ -47,6 +47,54 @@ impl fmt::Display for Message {
             Argument::Other => f.write_str(" ?"),
         })
     }
+}
+
+impl Message {
+    /// The packet that carries it, or why none does.
+    pub fn packet(&self) -> Result<Vec<u8>, &'static str> {
+        if !self.address.starts_with('/') {
+            return Err("its address does not begin with /");
+        }
+        let (mut tags, mut arguments) = (String::from(","), Vec::new());
+        for of in &self.arguments {
+            let (tag, bytes) = match of {
+                &Argument::Whole(n) => match i32::try_from(n) {
+                    Ok(n) => ('i', n.to_be_bytes().to_vec()),
+                    Err(_) => ('h', n.to_be_bytes().to_vec()),
+                },
+                Argument::Single(x) if x.is_finite() => ('f', x.to_be_bytes().to_vec()),
+                Argument::Double(x) if x.is_finite() => ('d', x.to_be_bytes().to_vec()),
+                // DEVICE-99.
+                Argument::Single(_) | Argument::Double(_) => {
+                    return Err("a number in it is not finite");
+                }
+                Argument::Text(text) => ('s', written(text)?),
+                Argument::Truth(true) => ('T', Vec::new()),
+                Argument::Truth(false) => ('F', Vec::new()),
+                Argument::Other => return Err("an argument is none that the engine writes"),
+            };
+            tags.push(tag);
+            arguments.extend(bytes);
+        }
+        let packet = [written(&self.address)?, written(&tags)?, arguments].concat();
+        match packet.len() <= LONGEST {
+            true => Ok(packet),
+            false => Err("it is longer than a packet"),
+        }
+    }
+}
+
+/// How many bytes one packet of UDP carries over IPv4.
+const LONGEST: usize = 65_507;
+
+/// A text as [`Bytes::text`] reads it. None has a zero in it, as that ends it.
+fn written(text: &str) -> Result<Vec<u8>, &'static str> {
+    if text.contains('\0') {
+        return Err("a text in it has a zero");
+    }
+    let mut bytes = text.as_bytes().to_vec();
+    bytes.resize((bytes.len() / 4 + 1) * 4, 0);
+    Ok(bytes)
 }
 
 /// What a bundle begins with.
