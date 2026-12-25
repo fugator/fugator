@@ -39,6 +39,16 @@ Sein Typ ist der, den `audio` in derselben Island hat ([[FILE-19]]):
   (output boxen (audio stueck.ton (seconds 1.0))))
 ```
 
+Die Stelle ist auch hier eine `Duration` und keine Zahl ([[LINE-10]]), und was herauskommt, ist ein Ton:
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4
+(Sound gong :file "gong.wav")
+(Timeline stueck (Track ton (Clip gong 0:00)))
+(let [a (audio stueck.ton 5.0)
+      b (+ 1.0 (audio stueck.ton (seconds 5.0)))]
+  1)
+```
+
 Einen Ton lesen ist lesen ([[PURE-49]]), einen Film auch:
 
 ```fuga finding=E-FREI-01@3
