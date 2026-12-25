@@ -28,9 +28,9 @@ Der Körper läuft für jedes Element, mit `_` wie mit einem Namen; nur liest er
   x)
 ```
 
-Weil `_` nichts bindet, ist es im Körper ein Loch, wie im `let` ([[LET-09]]), und das Modell hält dort an (Kasten `holes` in [[20-expressions]]):
+Weil `_` nichts bindet, ist es im Körper ein Loch, wie im `let` ([[LET-09]]):
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=2
 (for-each [_ [1 2]]
   _)
 ```

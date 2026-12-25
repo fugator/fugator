@@ -153,7 +153,9 @@ PLACING = []              # functions(points, element, options, run, node): the 
 
 def draw_options(node, env, run):
     """The values of the options of a call of draw or draw-strokes, by keyword."""
-    return {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+    values = {word: evaluate(value, env, run) for word, value in call_parts(node)[1].items()}
+    whole_kernel(node, run)
+    return values
 
 
 def slot_value(options, word, args, run, node):

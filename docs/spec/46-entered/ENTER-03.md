@@ -48,4 +48,7 @@ Die oberste Ebene läuft in jedem Tick. Ihr Bit hält fest, dass sie schon lief;
 ```python
 def top_level_runs(run):
     run.fresh[(TOP, ENTRY)] = True
+
+
+LACKING.append(top_level_runs)                           # what does not compute, for it lacks a value, may read the bit in a later tick (ENTER-02)
 ```

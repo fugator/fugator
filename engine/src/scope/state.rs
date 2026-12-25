@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
-use crate::library::Head;
+use crate::library::{Head, constant};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -271,7 +271,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let Some(used) = self.resolve(target, name, context, true) else {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
-                self.open_at(target, TIME_VALUES);
+                // Nothing binds `pi` or `tau`, so no rule says which form holds the cell (PREV-06). In a
+                // `for-each` the checker of the model takes it for no state of an element, and its run does.
+                let reason = match constant(name) {
+                    Some(_) => part::FAULT,
+                    None => TIME_VALUES,
+                };
+                self.open_at(target, reason);
             }
             return Target::Unsaid(target);
         };

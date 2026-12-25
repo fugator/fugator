@@ -173,11 +173,15 @@ pub(crate) fn as_written(value: &mut Value) {
                 name.truncate(written(name).len());
                 todo.extend(fields.iter_mut().map(|(_, value)| value));
             }
+            Value::Layers(fields) => todo.extend(fields.iter_mut().map(|(_, value)| value)),
             Value::Case { name, payload } => {
                 name.truncate(written(name).len());
                 todo.extend(payload);
             }
-            Value::List(values) | Value::Events(values) => todo.extend(values),
+            Value::List(values)
+            | Value::Events(values)
+            | Value::Curve(values)
+            | Value::Mesh(values) => todo.extend(values),
             Value::Audio(voices) => {
                 for voice in voices {
                     voice.name.truncate(written(&voice.name).len());
@@ -186,7 +190,7 @@ pub(crate) fn as_written(value: &mut Value) {
             Value::Pool { places, .. } => todo.extend(places.iter_mut().flatten()),
             Value::Raster { texels, .. } => match texels {
                 Texels::Others(values) => todo.extend(values),
-                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) => {}
+                Texels::Int(_) | Texels::Float(_) | Texels::Bool(_) | Texels::Vector(_) => {}
             },
             Value::Int(_)
             | Value::Float(_)

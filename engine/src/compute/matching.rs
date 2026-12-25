@@ -131,6 +131,19 @@ impl Walk<'_, '_, '_> {
         all.ok_or(HOLES)
     }
 
+    /// In each lane whether the value is of this case (LIB-56).
+    pub(super) fn compute_is(
+        &self,
+        value: Key,
+        case: Option<(usize, usize)>,
+        active: Vec<bool>,
+    ) -> Column {
+        let (_, case) = case.expect("the engine stops at a case that nobody knows");
+        let (cases, _) = self.computed(value).data.payload(case);
+        let of = cases.iter().map(|&of| of == case).collect();
+        Column::new(Data::Bool(of), active)
+    }
+
     /// The names in the pattern of a branch that runs write their cells.
     pub(super) fn write_the_names(&mut self, instance: usize, branch: usize) {
         let Role::Branch { pattern, .. } = self.scoped.roles[branch] else {

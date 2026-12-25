@@ -72,12 +72,25 @@ Wer ein ganzes Bild mit derselben Zahl will, rechnet sie außerhalb und fängt s
 (let [r (random 1)] (generate (rel 1.0) (fn [p] r)))
 ```
 
+Wo ein Loch steht, kann der erste Parameter noch hinein; das ist kein Fehler ([[TYPE-07]]):
+
+```fuga clean value=_ size=3x1 unfinished=1
+(generate (rel 1.0) (fn [p] (random _)))
+```
+
+```fuga clean value=_ size=3x1 unfinished=1
+(generate (rel 1.0) (fn [p] (let [i _] (random i))))
+```
+
 ## Modell
 
 ```python
 def reads_first(node, fn, facts, seen=()):
     """Does what stands here read the first parameter of the fn, also through a name that a let in the fn binds? None
-    where it reads a name that something else in the fn binds: the model follows no call and no element."""
+    where it reads a name that something else in the fn binds: the model follows no call and no element. What a hole
+    will read, nobody knows yet: it is no fault (TYPE-07)."""
+    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+        return True
     unknown = False
     for u in facts.uses:
         b = u.binding

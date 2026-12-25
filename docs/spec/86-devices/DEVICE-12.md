@@ -20,3 +20,11 @@ Satz N12 zu P2 ([[ADR-0124]]). Der letzte Wert bleibt, und die Nachricht ist auc
 >>> delivered([a], '/n', [1.5]), delivered([a], '/n', [True]), delivered([a], '/v', [0.5]), delivered([a], '/vs', [0.5, 0.5, 0.5])
 ([], [], [], [])
 ```
+
+Auch eine ganze Zahl außerhalb von 32 Bit passt nicht an `Int` ([[NUM-01]]); OSC kennt auch ganze Zahlen mit 64 Bit:
+
+```pycon
+>>> a, = read('(OscIn a :port 9000 :out [(n Int :init 0)])')
+>>> [delivered([a], '/n', [n]) for n in (2147483647, 2147483648, -2147483648, -2147483649)]
+[[('n', 2147483647)], [], [('n', -2147483648)], []]
+```

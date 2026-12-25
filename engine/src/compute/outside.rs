@@ -12,6 +12,7 @@
 //! from then on (PREV-06). These are two expressions, so such a delegate has two kernels.
 
 use std::rc::Rc;
+use std::slice;
 
 use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
@@ -21,7 +22,7 @@ use crate::column::{Data, Extent, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{NONE, SOME, Vector};
 use crate::read::Item;
 use crate::reading::Edge;
 use crate::scope::{Declared, Dimensions, Parts, Role};
@@ -548,15 +549,16 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 types.position(|of| Rc::ptr_eq(&of.names, names))
             }),
         };
-        let cases = match known.map(|of| &types[of].parts) {
-            Some(Parts::Enum(cases)) => &cases[..],
-            _ => &[],
+        let cases: Vec<&[Declared]> = match (of, known.map(|of| &types[of].parts)) {
+            (Type::Of(Declared::Option(held)), _) => vec![slice::from_ref(held), &[]],
+            (_, Some(Parts::Enum(cases))) => cases.iter().map(Vec::as_slice).collect(),
+            _ => Vec::new(),
         };
         let last = there.iter().max().map_or(0, |&last| last + 1);
         let every_lane = vec![0; data.len()];
         let mut payloads = Vec::new();
         for number in 0..last.max(cases.len()) {
-            let types = cases.get(number).map_or(&[][..], |types| types);
+            let types = cases.get(number).copied().unwrap_or(&[]);
             if there.contains(&number) {
                 payloads.push((number, data.payload(number).1.to_vec(), types));
                 continue;
@@ -618,6 +620,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }),
                 None => return Ok(None),
             },
+            Declared::Option(held) => {
+                let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+                match self.anything(held, depth + 1)? {
+                    Some(held) => Data::case(names, SOME, vec![held], 1),
+                    None => Data::case(names, NONE, Vec::new(), 1),
+                }
+            }
             &Declared::Named(of) => {
                 let of = &self.walk.scoped.types[of];
                 let parts = match &of.parts {
@@ -650,6 +659,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             Declared::Function(_)
             | Declared::Events(_)
+            | Declared::Geometry(..)
+            | Declared::Camera
             | Declared::Variable(_)
             | Declared::Untyped => return Ok(None),
         }))

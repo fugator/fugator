@@ -329,7 +329,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 }
 
-/// Whether the head of a call is that of a list, a pool or an operation over collections.
+/// Whether the head of a call is that of a list, a pool or an operation over collections (`64-collections`).
 pub(super) fn is_of_collections(head: &str) -> bool {
     matches!(head, "list" | "pool") || Operation::of(head).is_some()
 }

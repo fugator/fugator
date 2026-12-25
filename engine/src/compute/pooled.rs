@@ -20,18 +20,23 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::{Element, ElementKey, Key};
+use super::composed::Steps;
 use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
-use super::held::{Held, What};
+use super::held::{Agree, Held, What};
 use super::instances::Types;
 use super::kernel::{Around, At, Builder, Callee, Entered, NO_KERNEL, Ready, Slower, fields_of};
+use super::lifted::Texel;
 use super::outside::Type;
+use super::stateful::covered;
 use super::{Task, Walk, both, raster};
 use crate::column::{Column, Data, Extent};
 use crate::kernel::{Note, Scalar, Step};
 use crate::library::Head;
 use crate::op::Op;
 use crate::scope::{Role, Target};
+use crate::stateful::Stateful;
+use crate::time::Moment;
 
 /// What the body of a `for-each` becomes for the elements in one lane around it.
 enum Built {
@@ -559,7 +564,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             keeps || branches.any(|&branch| elements.entering.contains_key(&(body, branch)))
         };
         let writes = match role {
-            Role::EveryWhen { .. } | Role::ResetWhen { .. } | Role::Pulse { .. } => true,
+            Role::EveryWhen { .. }
+            | Role::ResetWhen { .. }
+            | Role::Pulse { .. }
+            | Role::Stateful { .. } => true,
             Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
@@ -793,6 +801,104 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.unless_reset(at, beats, first == 0).map(Held::of_step)
     }
 
+    /// An operator with state of the library over these arguments: one that compares a value with the last one, goes
+    /// from there to the new one, or only asks whether there was one (STATE-04 to STATE-06, STATE-19, STATE-24).
+    pub(super) fn stateful(
+        &mut self,
+        at: At,
+        of: Stateful,
+        args: &[Held],
+    ) -> Result<Held, &'static str> {
+        if args.iter().any(|of| matches!(of.what, What::Unknown)) {
+            return Ok(What::Unknown.into());
+        }
+        let like = match args.first() {
+            Some(value) => value.clone(),
+            None => self.value(Step::Literal(Scalar::Bool(true)))?,
+        };
+        let not = |of: usize| Step::Call(Op::Not, vec![of]);
+        let (ran, before) = match of {
+            Stateful::Rising
+            | Stateful::Falling
+            | Stateful::Changed
+            | Stateful::Became
+            | Stateful::First
+            | Stateful::Smooth => self.cell_of_each(at, "", &like)?,
+            _ => return Err(NO_KERNEL),
+        };
+        if of == Stateful::Smooth {
+            return self.smooth(at, (ran, &before), &like, &args[1]);
+        }
+        let holds = match of {
+            Stateful::First => return self.value(not(ran)),
+            Stateful::Changed => {
+                let same = self.agree(&before, &like, Agree::Bits)?;
+                self.push(not(same))?
+            }
+            _ => {
+                let [was, now] = [self.number(&before)?, self.number(&like)?];
+                let (was, now) = match of {
+                    Stateful::Falling => (was, self.push(not(now))?),
+                    _ => (self.push(not(was))?, now),
+                };
+                self.both(Some(was), now)?
+            }
+        };
+        let held = self.both(Some(ran), holds)?;
+        // The value goes to the cell also where there was none before.
+        let (leaves, more) = self.leaves_that_count(&like)?.ok_or(NO_KERNEL)?;
+        self.with(Held::of_step(held), leaves.into_iter().chain(more))
+    }
+
+    /// A `smooth` that goes to this value within this time (STATE-24 to STATE-27).
+    fn smooth(
+        &mut self,
+        at: At,
+        (ran, before): (usize, &Held),
+        value: &Held,
+        time: &Held,
+    ) -> Result<Held, &'static str> {
+        let share = self.share_of_the_way(at, time)?;
+        let time = self.number(time)?;
+        let zero = self.push(Step::Literal(Scalar::Float(0.0)))?;
+        let takes_time = self.push(Step::Call(Op::Less, vec![zero, time]))?;
+        let goes = self.both(Some(ran), takes_time)?;
+        let of = Texel::Smoothed(self.way_at(at));
+        let smoothed = self.texel(&of, &[before.clone(), value.clone(), share])?;
+        let held = self.either(goes, &smoothed, value)?;
+        let (leaves, more) = self.leaves_that_count(value)?.ok_or(NO_KERNEL)?;
+        self.with(held, leaves.into_iter().chain(more).chain([time]))
+    }
+
+    /// How much of the way the `smooth` at this place goes in this tick if it takes this time (STATE-24), as `covered`
+    /// has it. It has a meaning only where the time is above zero.
+    fn share_of_the_way(&mut self, at: At, time: &Held) -> Result<Held, &'static str> {
+        // Where the length of the tick and the time are the same for all elements the CPU computes it once, rounded
+        // exactly.
+        let mut covers = |_: &Self, times: &[&Data]| match times {
+            [Data::Duration(length), Data::Float(time)] => {
+                let share = match time[0] > 0.0 {
+                    true => covered(length[0].into(), time[0]).ok_or(NO_KERNEL)?,
+                    false => 1.0,
+                };
+                Ok(Data::Float(vec![share]))
+            }
+            _ => unreachable!("the checker gives it a Float"),
+        };
+        let once = self
+            .moment(at, Moment::TickDt)
+            .and_then(|length| self.computed_before(&[length, time.clone()], &mut covers));
+        if !matches!(once, Err(NO_KERNEL)) {
+            return once;
+        }
+        let length = Held::of_step(self.seconds_of_a_tick(at)?);
+        let back = self.call(Op::Subtract, &[&length])?;
+        let exponent = self.call(Op::Divide, &[&back, time])?;
+        let left = self.name(Head::Exp, &[&exponent])?;
+        let whole = self.float(1.0)?;
+        self.call(Op::Subtract, &[&whole, &left])
+    }
+
     /// `(entered?)` in this context, and in the body of this `every-when` in it.
     pub(super) fn entered(
         &mut self,
@@ -911,6 +1017,13 @@ impl<'t> Builder<'_, 't, '_, '_> {
                     target: Target::Expression(of) | Target::Unsaid(of),
                     ..
                 } => cells.push((mark, at, None, (body, *of))),
+                Role::Stateful { of, args, .. } => {
+                    let of = match of {
+                        Stateful::First | Stateful::Smooth => node,
+                        _ => args[0],
+                    };
+                    cells.push((mark, at, None, (body, of)));
+                }
                 Role::ResetWhen { condition, .. } => {
                     let holds = self.number(&self.given((body, *condition)))?;
                     notes.add(mark, at, Some(holds), Vec::new(), Wrote::Reset);

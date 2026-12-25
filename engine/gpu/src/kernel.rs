@@ -119,6 +119,15 @@ impl Kernel {
                 kernel::Step::HashFloat(hash) => {
                     of.push(What::Computed(wgsl::hash_float(*hash)), Kind::Float);
                 }
+                kernel::Step::Noise(at, seed) => {
+                    of.push(What::Computed(wgsl::noise(at, *seed)), Kind::Float);
+                }
+                kernel::Step::Same(a, b) => {
+                    of.push(
+                        What::Computed(wgsl::same(*a, *b, of.steps[*a].1)),
+                        Kind::Bool,
+                    );
+                }
                 kernel::Step::Half(value) => {
                     of.push(What::Rounded(wgsl::half(*value)), Kind::Float);
                 }

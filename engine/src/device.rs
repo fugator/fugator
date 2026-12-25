@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use crate::collection::Operation;
-use crate::compute::{Side, string_of};
+use crate::compute::Side;
+use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;

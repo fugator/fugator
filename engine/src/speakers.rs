@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use crate::command::{State, Told};
-use crate::compute::string_of;
+use crate::leaf::string_of;
 use crate::media::{Media, Output, Played, Speaker};
 use crate::play::{Incoming, Peripheral};
 

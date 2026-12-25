@@ -54,6 +54,20 @@ Hat das Control in der neuen Fassung einen anderen Typ, hier `Float` statt `Int`
 (control w)
 ```
 
+Fehlt dem `:default`, von dem `:slew` ausgeht, der Wert, hat auch der nächste Schritt keinen, und `show` sendet nichts; ebenso, wenn eine Grenze oder die Zeit scheitert ([[FAIL-02]]):
+
+```fuga finding=W-HINWEIS-30@1 value=_,_,_,_
+(Control c :default (at! [0.8] 3) :range [0 1] :slew 0.2)
+(control c)
+;; @ 1 c 0.5
+```
+
+```fuga finding=W-HINWEIS-30@1 value=0.25,0.25,0.25,0.25
+(Control c :default 0.25 :range [0 1] :slew (at! [0.2] 3))
+(control c)
+;; @ 1 c 0.5
+```
+
 Auch ohne `:slew`, denn bis zur nächsten Nachricht läse `(control w)` hier `1.0` als `Bool`:
 
 ```fuga clean open=shapes ticks=4
@@ -73,5 +87,5 @@ def slew_from(islands, name, start):
     if name in islands.shown:
         return islands.shown[name]
     earlier = islands.letters.get(('show', name))
-    return earlier[-1].value if earlier else start
+    return earlier[-1].value if earlier else all_of([start])[0]
 ```

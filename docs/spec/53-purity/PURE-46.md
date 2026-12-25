@@ -4,7 +4,7 @@ id: PURE-46
 title: "Rekursion nur rein und auf der CPU"
 status: decided
 source: "kern 3 Nr. 6"
-implementation: "[[PURE-27]] meldet Rekursion mit Zustand, [[PURE-30]] hält vor der Grenze der Tiefe an; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
+implementation: "[[PURE-27]] meldet Rekursion mit Zustand, [[PURE-30]] begrenzt die Tiefe; `:gpu` kennt das Modell nicht (Kasten `options` in [[52-defop]])"
 ---
 # PURE-46 Rekursion nur rein und auf der CPU
 
@@ -41,9 +41,9 @@ Die Tiefe ist zur Laufzeit begrenzt. Unter der Grenze rechnet das Modell; `(tief
 (tief 3)
 ```
 
-Eine Rekursion ohne Ende erreicht die Grenze, und der Satz verlangt dort einen Fehler ([[PURE-47]]). So tief rechnet das Modell nicht, und es hält an (Kasten `depth` in [[53-purity]]):
+Eine Rekursion ohne Ende erreicht die Grenze, und der Satz verlangt dort einen Fehler ([[PURE-47]]):
 
-```fuga clean open=depth
+```fuga clean value=_
 (defop f [(x Int)] -> Int (f x))
 (f 1)
 ```
