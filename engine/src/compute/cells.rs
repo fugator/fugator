@@ -12,6 +12,7 @@ use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::rc::Rc;
 
+use super::each::Arranged;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
@@ -246,6 +247,8 @@ pub(crate) struct Cells {
     pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
+    /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
+    pub(super) arranged: BTreeMap<usize, Arranged>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
@@ -404,6 +407,7 @@ impl Cells {
                     None => (lanes.clone(), end),
                     // All the elements that these lanes have (EACH-15).
                     Some(elements) => {
+                        self.arranged.remove(&callee);
                         let gone = |of: &mut Option<Element>| {
                             of.take_if(|element| lanes[element.around]).is_some()
                         };
@@ -484,6 +488,7 @@ impl Cells {
         now: Vec<Element>,
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
+        self.arranged.remove(&instance);
         let held = self.elements.entry(instance).or_default();
         // Most elements come in the order of their lanes, as in the run before: those need no map.
         let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());

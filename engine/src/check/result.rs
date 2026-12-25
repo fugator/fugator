@@ -21,7 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, Stay, resolve_with, stays};
+use crate::scope::{Declared, Dimensions, Role, Scoped, Stays, resolve_with, stays};
 use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
@@ -552,9 +552,8 @@ impl Checker<'_, '_> {
         types
     }
 
-    /// What each node is where something stands from tick to tick, and in the elements of which `for-each`
-    /// something does.
-    fn what_stays(&self) -> (Vec<Stay>, Vec<bool>) {
+    /// What may stand from tick to tick.
+    fn what_stays(&self) -> Stays {
         let over_texels = self.lifts.iter().copied();
         let over_texels = over_texels.filter(|&id| self.types.has_sides(self.typ(id)));
         let in_a_zone = self.zone_reads.iter().map(|&(node, _)| node);
@@ -577,7 +576,7 @@ impl Checker<'_, '_> {
             || self.hands_on_open && findings.iter().any(Finding::is_error);
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
-        let (stays, keeps_elements) = self.what_stays();
+        let stays = self.what_stays();
         Checked {
             findings,
             unstated: self.unstated.or(is_a_fault.then_some(FAULT)),
@@ -600,7 +599,6 @@ impl Checker<'_, '_> {
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
                 stays,
-                keeps_elements,
             },
             elements: outputs.iter().map(element).collect(),
             held,

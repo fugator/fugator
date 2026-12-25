@@ -26,14 +26,25 @@ pub(crate) enum Stay {
     Moves,
 }
 
-/// What each node is, and for each `for-each` whether something may stand by itself in one of its elements, also in
-/// what the body calls (INCR-19). `over_texels` are the calls that give a raster because an argument is one, and
-/// `in_a_zone` what reads the time zone.
+/// What the text says of what stands, for each node.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct Stays {
+    /// What it is.
+    pub(crate) of: Vec<Stay>,
+    /// For each `for-each` whether something may stand by itself in one of its elements, also in what the body calls
+    /// (INCR-19).
+    pub(crate) in_elements: Vec<bool>,
+    /// For each `for-each` whether the keys are the same as long as its collections are.
+    pub(crate) keys: Vec<bool>,
+}
+
+/// What stands. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone` what reads
+/// the time zone.
 pub(crate) fn stays(
     scoped: &Scoped,
     over_texels: &HashSet<usize>,
     in_a_zone: &HashSet<usize>,
-) -> (Vec<Stay>, Vec<bool>) {
+) -> Stays {
     // How many nodes before this one have state.
     let mut before = vec![0; scoped.roles.len() + 1];
     for node in 0..scoped.roles.len() {
@@ -77,12 +88,33 @@ pub(crate) fn stays(
         }
         holds = stand(&stays);
     }
-    let of_elements = scoped.roles.iter().map(|role| match role {
+    let in_elements = scoped.roles.iter().map(|role| match role {
         Role::ForEach { body, .. } => body.iter().any(|&node| is_in(scoped, &holds, node)),
         _ => false,
     });
-    let of_elements = of_elements.collect();
-    (stays, of_elements)
+    let nodes = scoped.roles.iter().enumerate();
+    let keys = nodes.map(|(node, role)| match role {
+        Role::ForEach { key: Some(key), .. } => reads_only_this(scoped, &stays, node, *key),
+        Role::ForEach { key: None, .. } => true,
+        _ => false,
+    });
+    Stays {
+        in_elements: in_elements.collect(),
+        keys: keys.collect(),
+        of: stays,
+    }
+}
+
+/// Whether what this node gives hangs only on names that this form binds.
+fn reads_only_this(scoped: &Scoped, stays: &[Stay], form: usize, node: usize) -> bool {
+    let inside = node..scoped.ends[node];
+    inside.clone().all(|node| match scoped.roles[node] {
+        Role::Name(used) | Role::Apply(used) => {
+            let binds = scoped.bindings[scoped.uses[used].binding].form();
+            binds == form || inside.contains(&binds)
+        }
+        _ => stays[node] != Stay::Moves,
+    })
 }
 
 /// Which nodes these are, and with them every call of an operator in whose body one of them is.

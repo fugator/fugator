@@ -128,7 +128,7 @@ pub(crate) use record::{Defined, KEYWORD_AS_VALUE, Parts};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
-pub(crate) use stay::{Stay, stays};
+pub(crate) use stay::{Stay, Stays, stays};
 pub(crate) use texel::{Dimensions, Holder};
 
 /// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a

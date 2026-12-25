@@ -1192,7 +1192,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             let list = self.given((body, list));
             return self.all_elements(at, &list);
         }
-        if walk.typed.stays[node] == Stay::Moves {
+        if walk.typed.stays.of[node] == Stay::Moves {
             walk.note_what_moves(node, self.slower(at).is_some());
         }
         let held = match &walk.scoped.roles[node] {

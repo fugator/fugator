@@ -191,7 +191,7 @@ impl Walk<'_, '_, '_> {
     /// Whether the value of this node may stand by itself.
     pub(super) fn may_stand(&self, (instance, id): Key) -> bool {
         self.lets_stand
-            && self.typed.stays[id] == Stay::Stands
+            && self.typed.stays.of[id] == Stay::Stands
             && self.frames[&instance].lets_stand()
     }
 
@@ -475,7 +475,7 @@ impl Walk<'_, '_, '_> {
         if self.opens.now() == 0 {
             return;
         }
-        if self.typed.stays[id] == Stay::Moves {
+        if self.typed.stays.of[id] == Stay::Moves {
             self.note_what_moves(id, self.slower(instance, id).is_some());
             return;
         }
@@ -584,7 +584,7 @@ impl Walk<'_, '_, '_> {
             && instance == own
             && root < node
             && node < self.scoped.ends[root]
-            && self.typed.stays[node] == Stay::Part
+            && self.typed.stays.of[node] == Stay::Part
     }
 }
 
@@ -755,7 +755,7 @@ fn is_told_by_its_bits(data: &Data) -> bool {
 
 /// For each entry whether the value in this lane is the one in the lane beside it (INCR-10). A raster is only where
 /// it was not computed anew, and so is all else that lies on the GPU (INCR-11).
-fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
+pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
     match (then, now) {
         // What it reads where it is called the expression has read, too (INCR-12).
         (Data::Function(a), Data::Function(b)) => {

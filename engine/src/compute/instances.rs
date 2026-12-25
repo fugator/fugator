@@ -214,12 +214,13 @@ impl Frame {
     }
 
     /// The column takes over the lanes in which this one is computed.
-    pub(super) fn set(&mut self, node: usize, column: Column) {
+    pub(super) fn set(&mut self, node: usize, column: impl Into<Rc<Column>>) {
+        let column = column.into();
         match &mut self.columns[node - self.base] {
-            place @ None => *place = Some(Rc::new(column)),
+            place @ None => *place = Some(column),
             place => {
                 let mut old = place.take().map(Rc::unwrap_or_clone);
-                Column::keep(&mut old, column);
+                Column::keep(&mut old, Rc::unwrap_or_clone(column));
                 *place = old.map(Rc::new);
             }
         }
@@ -415,7 +416,7 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         at: Key,
         of: Callee,
-        given: Vec<Column>,
+        given: Vec<impl Into<Rc<Column>>>,
         active: &[bool],
     ) -> Result<usize, &'static str> {
         let callee = match self.called.get(&at) {
@@ -455,14 +456,15 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Gives an instance the values of its parameters.
-    pub(super) fn give(&mut self, callee: usize, given: Vec<Column>) {
+    pub(super) fn give(&mut self, callee: usize, given: Vec<impl Into<Rc<Column>>>) {
         let params = self.params(self.frames[&callee].base);
         let frame = self.frames.get_mut(&callee).expect("it computes");
         for (column, param) in given.into_iter().zip(params) {
+            let column: Rc<Column> = column.into();
             // The cell of a parameter belongs to the instance and runs with it (DEFOP-03), that of
             // a binder of a `for-each` to the element (EACH-13).
             if let Some(name) = self.scoped.cell_of(param).filter(|_| !frame.stateless) {
-                self.written.push(((callee, name), column.clone()));
+                self.written.push(((callee, name), Column::clone(&column)));
             }
             frame.set(param, column);
         }
