@@ -22,8 +22,8 @@ to 30, and its work comes as issues of the kind `engine`.
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
 - the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
-- what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
-  hole `_` (`88-failure`; #754);
+- what an output shows when nothing new comes, `:fallback` (`86-devices`; #861);
+- what `check` lists as unfinished, the holes with their types and the cases that lack (HOLE-02; #862);
 - the operators of another language, `delay` among them (`89-native`; #755);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
@@ -58,6 +58,14 @@ in the first tick in which it is computed, where its condition holds, and in the
 `reset-when` around it fires (EVERY-06), and holds the value in between (EVERY-02, EVERY-03);
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
+
+**Values that are missing.** In a tick an expression has a value or none (FAIL-01), and what needs one that lacks has
+none either (FAIL-02). Beside the column of a node its instance keeps in which lanes it is computed and has no value,
+each with its text (FAIL-14, FAIL-18), and only a program in which something can fail has such lists
+(`src/compute/lacking.rs`). A lane that lacks something goes no further at a node: no branch is taken, no body begins,
+and no cell is written (FAIL-03 to FAIL-07), while the others go on. A `catch` reads the reason as an `Error`, and the
+reader writes a `try` out as what it stands for (FAIL-22, FAIL-23). Which hints a program gets for it (FAIL-37 to
+FAIL-41), `src/check/failing.rs` finds with the types.
 
 **Several cases.** The reader writes a `cond` out as the `if` in each other that it stands for (COND-04, COND-07), and
 notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Only what sees the cases side by side asks
@@ -331,7 +339,7 @@ needs it:
 - for `lost GPU` where the device goes while it computes or before the CPU has the texels that it needs, as
   after a crash of its driver, or where it has no memory left: nothing moves to the CPU in its place
   (GPU-09);
-- for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
+- for any reason to stop, such as `non-finite`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
   call site of a `random` in such a branch has no name that is known, for `call-sites`.
@@ -366,9 +374,9 @@ The program goes through these steps, and the first reason that comes up counts:
    place and fixes none (TYPE-06, TYPE-07); beside others in a list or a map it has theirs (TYPE-34). A `_` where a
    call wants something written in the text, such as the `n` of an `every`, is no error either (HOLE-05).
 7. Without an error a program with something that nobody knows has no value (ADR-0010). It stops for
-   `call without a name`, `field path without a name`, `holes` or `unknown name`, by the first one in the
-   order of the text. Every other one is computed. At a `_` the model computes what does not need the hole
-   (HOLE-01); the engine does not yet (#754).
+   `call without a name`, `field path without a name` or `unknown name`, by the first one in the order of the
+   text, and for `holes` at a `_` in a declaration. Every other one is computed, and beside a `_` in an
+   expression what does not need it (HOLE-01).
 
 ### Parts that it lacks, and faults of the model
 
@@ -389,16 +397,8 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
-- `native operator` (#755) and `holes` (#754), the parts above;
-- `failure` (#754): the forms of `88-failure`; the `results` of a `Folder`, which are of its type `Result` (FILE-89); a
-  way to mix two rasters that does not exist (DRAW-96); an `at!` in a tick in which its list has no such place
-  (DATA-30); and one, or rasters that are lifted together, whose sizes the text does not show to be equal, where
-  something keeps or sends what comes of it: where it fails in a tick, nothing comes (RASTER-24), a cell keeps what
-  it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
-- `sizes that differ in a tick` (#754): where that happens and nothing keeps it;
-- `depth` (#754): more than a thousand calls inside one another (PURE-59), of which the model takes the value for a
-  missing one;
-- `fallback` (#754): what stands behind `:fallback` at an output;
+- `native operator` (#755), the part above;
+- `fallback` (#861): what stands behind `:fallback` at an output;
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
@@ -956,8 +956,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
   zone, or in the one that the variable `TZ` names.
 - A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
-  command says which file it could not write and why. The program does not hear of that yet, as the engine lacks
-  the `Result` that `results` delivers (#326). A picture has greys alone (#327). What waits to be written can be as
+  command says which file it could not write and why. The program hears of it at `results` (FILE-89). A picture has greys alone (#327). What waits to be written can be as
   large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
 - When the run ends, the engine waits up to three seconds until all is written, and says what is not. Ctrl-C ends it at
   once: then the lines of the last quarter of a second and the files that still wait are lost, and a half-written one

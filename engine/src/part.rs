@@ -1,30 +1,30 @@
 //! The parts of Fuga that the engine cannot compute yet, as reasons to stop: one for each issue
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
-//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
-//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`],
-//! [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
-//! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
-//! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
-//! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
-//! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
-//! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`, Controls,
-//! triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and
-//! `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
-//! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
-//! lists from `first` to `find-last` and those of `85-data`, `is-none`, pairs, maps and the functions from `get` to
-//! `group-by`, the operators with state, the functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and
-//! of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the
-//! aggregates over one, and the operators and `defop`s that get one, vectors, own signs, the functions over text,
-//! `format` among them, and of drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
+//! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part it lacks names
+//! the reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`], [`UNKNOWN`]) it passes
+//! (`scope/unknown.rs`); that is a reason only for a program without an error (ADR-0010), and a `_` in an expression
+//! is none: it has no value (HOLE-01). The parts it has are the leaves that are values, the calls of the eight
+//! operators, `let`, `do`, the names they bind, `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`,
+//! `(entered?)`, `fn`, `defop` and their calls, `|>`, lists, pools on the CPU, the operations over collections and
+//! `for-each`, `defrecord`, `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and
+//! `derive`, `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, `merge`,
+//! Controls, triggers and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age`
+//! and `osc`, the pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! of time, with days and times of day, `raise`, `catch`, `try`, `Result` and what gives or takes one, ids, `hash`
+//! and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to `find-last` and those of
+//! `85-data`, `is-none`, pairs, maps and the functions from `get` to `group-by`, the operators with state, the
+//! functions of `78-math`, `Quat`, `Pose`, `Hit` and those over them, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
+//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
 pub(crate) const HEADLESS: &str = "call without a name";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
-/// `_` where an expression stands (HOLE-01). What does not need it, the model computes, and the engine does not yet.
+/// A `_` in a declaration, or one that leaves open which instance has the method: there the model stops for its box.
 pub(crate) const HOLES: &str = "holes";
 /// The operators that are written in another language, `delay` among them (`89-native`).
 pub(crate) const NATIVE: &str = "native operator";

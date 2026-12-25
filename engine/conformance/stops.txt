@@ -7,10 +7,6 @@ device #801
 pools that show the same #642
 random in a hold-when #687
 what a compared value holds #694
-holes #754
-failure #754
-fallback #754
-depth #754
-sizes that differ in a tick #754
+fallback #861
 island-rasters #773
 native operator #755
