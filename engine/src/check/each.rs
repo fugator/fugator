@@ -65,7 +65,7 @@ impl Checker<'_, '_> {
         if let Some(key) = *key {
             self.soon(Later::Key {
                 of: self.typ(key),
-                node: key,
+                about: key.into(),
             });
         }
         let inner = self.body(body);
@@ -258,7 +258,7 @@ impl Checker<'_, '_> {
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
-                if self.holds_an_unseen_call(first) {
+                if self.holds_an_unseen_call(first) || self.begins_as_a_module(first) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("W-ZUSTAND-02", line);
@@ -272,6 +272,36 @@ impl Checker<'_, '_> {
             matches!(self.scoped.roles[k], Role::Hole { .. } | Role::Apart(_))
                 && self.tree.nodes()[k].chain().is_some()
         })
+    }
+
+    /// Whether the value of this collection is that of a `use` or a `module` as far as it goes on from what stands
+    /// first in it. For the model the type of such an `if` is not known, though the other branch shows a list, as it
+    /// does beside a hole (FIND-12, TYPE-33).
+    fn begins_as_a_module(&self, collection: usize) -> bool {
+        let scoped = self.scoped;
+        let of_a_name = |used: usize| {
+            let binding = &scoped.bindings[scoped.uses[used].binding];
+            binding.expression
+        };
+        let mut seen = HashSet::new();
+        let mut at = Some(collection);
+        while let Some(node) = at.filter(|&node| seen.insert(node)) {
+            if scoped.is_a_nested_module(self.tree, node) {
+                return true;
+            }
+            at = match &scoped.roles[node] {
+                Role::Name(used) => Some(of_a_name(*used)),
+                Role::If { then, .. } => Some(*then),
+                Role::Prev { start, .. } => *start,
+                Role::Body { body, .. } => body.last().copied(),
+                Role::Operation {
+                    of: Operation::Append,
+                    ..
+                } => self.tree.children(node).get(1).copied(),
+                _ => None,
+            };
+        }
+        false
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
@@ -505,16 +535,20 @@ impl Checker<'_, '_> {
                 continue;
             };
             let mut inside = each..scoped.ends[each];
-            let holds_a_module = inside.clone().any(is_of_a_module);
+            // What a chain writes into the call stands in it (DEFOP-31), but not for the model.
+            let value = tree.value_of_a_stage(each);
+            let mut value = value.map_or(each..each, |value| value..scoped.ends[value]);
+            let is_a_hole = |k: usize| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k);
             // What a part that is like a hole holds, the checker does not know (FIND-03).
             if scoped.state_of_elements[each]
-                || inside.any(|k| scoped.is_like_a_hole(tree, k) && !is_of_a_module(k))
+                || inside.clone().any(|k| is_a_hole(k) && !value.contains(&k))
             {
                 continue;
             }
+            let holds_what_the_model_misses = inside.any(is_of_a_module) || value.any(is_a_hole);
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
-                Ok(false) if holds_a_module => is_misread = true,
+                Ok(false) if holds_what_the_model_misses => is_misread = true,
                 Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
@@ -570,6 +604,7 @@ impl Checker<'_, '_> {
         let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
         let side = shown.or_else(|| self.side_of_all_pools());
         if side.is_none() && self.makes_a_pool() {
+            self.is_side_open = true;
             self.leave_open_at(pool, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)

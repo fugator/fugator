@@ -829,6 +829,14 @@ pub(crate) struct Scoped {
 }
 
 impl Scoped {
+    /// The line of a node. The beat of an `(every n …)` stands at the place of its `n` (REWRITE-01), but it is a
+    /// `(pulse-every n)` that begins where the form does (FIND-07).
+    pub(crate) fn line(&self, tree: &Tree<'_>, node: usize) -> u32 {
+        let is_a_beat = matches!(self.roles[node], Role::Pulse { .. }) && tree.leaf(node).is_some();
+        let form = tree.parent(node).filter(|_| is_a_beat);
+        tree.nodes()[form.unwrap_or(node)].line
+    }
+
     /// A finding that needs no types.
     pub(crate) fn found(&mut self, code: &str, line: u32) {
         self.findings.push(finding(code, line));
@@ -1056,7 +1064,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     fn line(&self, node: usize) -> u32 {
-        self.tree.nodes()[node].line
+        self.out.line(self.tree, node)
+    }
+
+    /// The line in which an expression begins that stands for a value (FIND-07).
+    fn first_line(&self, node: usize) -> u32 {
+        self.tree.first_line(node)
     }
 
     fn is_an_each(&self, node: usize) -> bool {
@@ -1249,6 +1262,13 @@ impl<'t, 'a> Walk<'t, 'a> {
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
             _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+                // What stands behind the `:else` of a file is an expression, also here (FILE-41).
+                let is_a_file =
+                    crate::device::Kind::of(head).is_some_and(crate::device::Kind::has_a_path);
+                let mut words = children.iter().filter_map(|&word| self.tree.keyword(word));
+                if is_a_file && words.any(|word| word == ":else") {
+                    self.unstated_at(node, part::LIBRARY);
+                }
                 self.hole(node, part::LIBRARY);
             }
             "format" => self.format_form(node, children, context),

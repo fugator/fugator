@@ -26,7 +26,7 @@ use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree};
-use crate::scope::{CORE_FORMS, KERN_FORMS, LETTERS, TOP_LEVEL_FORMS};
+use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
 /// The reason to stop at a program of several modules with a device or an output for a picture: which of them
@@ -49,6 +49,9 @@ pub(crate) fn is_asking(head: &str) -> bool {
 
 /// The other forms in which a word names no definition of a module.
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
+
+/// The heads of rewrites that the model knows nothing of (kern 1.2).
+pub(crate) const NOT_KNOWN: [&str; 2] = ["frame", "try"];
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -231,6 +234,9 @@ pub(crate) enum Why {
     Twice,
     /// It is another module's (MOD-13, MOD-23).
     Hidden,
+    /// It is the head of a rewrite, which every module sees (MOD-05). The model does not know this one and takes it for
+    /// what another module defines.
+    Head,
     /// It is the name of an island or of a declaration behind a prefix, which is no value (MOD-23). The word
     /// stays as it is.
     Declared,
@@ -774,7 +780,7 @@ fn in_calls(
     unique: &HashSet<&str>,
 ) -> Words {
     let calls = read.tree(tree);
-    let calls = calls.pipes_written_out(&KERN_FORMS, &CORE_FORMS);
+    let calls = calls.chains_written_out();
     let calls = calls.in_the_text();
     let mut said = Words::default();
     let none = HashSet::new();
@@ -1745,11 +1751,13 @@ impl<'a> Within<'_, '_, 'a> {
             let why = (brought.len() > 1).then_some(Why::Twice);
             return (brought[0].clone().into(), why);
         }
-        if is_given(word) {
+        let is_a_head = NOT_KNOWN.contains(&word);
+        if is_given(word) && !is_a_head {
             return (word.into(), None);
         }
         let others = self.program.iter().filter(|u| u.index != self.module.index);
         match self.elsewhere(word, others, &sight.unique) {
+            Some(_) if is_a_head => (word.into(), hidden.map(|_| Why::Head)),
             Some((name, _)) => (name.into(), hidden),
             None => (word.into(), None),
         }

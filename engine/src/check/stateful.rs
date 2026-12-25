@@ -1,6 +1,6 @@
 //! The types of the operators with state (`83-state-operators`), and what is wrong with one over a raster.
 
-use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type};
+use super::types::{ANY, About, BOOL, DURATION, FLOAT, INT, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::scope::Common;
@@ -138,7 +138,10 @@ impl Checker<'_, '_> {
         for of in [known, known_key] {
             self.soon(Later::NoFunction { of, node: id });
         }
-        self.soon(Later::Key { of: key, node: id });
+        self.soon(Later::Key {
+            of: key,
+            about: About::Call(id),
+        });
         self.types.list(known)
     }
 
