@@ -29,21 +29,28 @@ impl Builder<'_, '_, '_, '_> {
         if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
             return Ok(What::Unknown.into());
         }
-        // One of two such values gives one of two results.
-        for (k, arg) in args.iter().enumerate() {
-            let What::Either(condition, two) = &arg.what else {
-                continue;
-            };
+        // One of two such values gives one of two results, and all that the same condition chooses go
+        // together.
+        let chosen = args.iter().find_map(|arg| match arg.what {
+            What::Either(condition, _) => Some(condition),
+            _ => None,
+        });
+        if let Some(condition) = chosen {
             self.more_parts(args.len())?;
-            let mut each = two.iter().map(|one| {
-                let mut args = args.to_vec();
-                args[k] = one.clone();
-                self.computed_before(&args, of)
-            });
-            let [a, b] = [each.next(), each.next()].map(|of| of.expect("there are two"));
-            let (a, b) = (a?, b?);
-            let held = self.either(*condition, &a, &b)?;
-            return self.with(held, arg.step);
+            let mut steps = Vec::new();
+            let [mut firsts, mut seconds] = [args.to_vec(), args.to_vec()];
+            for (k, arg) in args.iter().enumerate() {
+                if let What::Either(by, two) = &arg.what
+                    && *by == condition
+                {
+                    (firsts[k], seconds[k]) = (two[0].clone(), two[1].clone());
+                    steps.extend(arg.step);
+                }
+            }
+            let a = self.computed_before(&firsts, of)?;
+            let b = self.computed_before(&seconds, of)?;
+            let held = self.either(condition, &a, &b)?;
+            return self.with(held, steps);
         }
         let known = args.iter().map(|arg| match &arg.what {
             What::Same(data) => Some(Data::clone(data)),
@@ -194,8 +201,19 @@ impl Builder<'_, '_, '_, '_> {
     /// The step of what `hash` has after one more argument (RAND-05, RAND-06).
     pub(super) fn mixed(&mut self, hash: usize, value: &Held) -> Result<usize, &'static str> {
         match &value.what {
-            // An enum without a payload is the number of its case.
-            What::Case(of) => self.push(Step::Hash(hash, of.case)),
+            // An enum is the number of its case, and behind it the values of its payload (IFACE-26).
+            What::Case(of) => {
+                let number = self.push(Step::Hash(hash, of.case))?;
+                let mut hash = number;
+                for (case, payload) in of.payloads.iter().filter(|(_, of)| !of.is_empty()) {
+                    let here = self.is_the_case(of.case, *case)?;
+                    let behind = self.mixed_one_by_one(number, payload)?;
+                    hash = self.push(Step::If(here, behind, hash))?;
+                }
+                Ok(hash)
+            }
+            // A vector or a record is its components or fields, one after the other.
+            What::Record(of) => self.mixed_one_by_one(hash, &of.fields),
             // Of the two that a texel chooses between, each.
             What::Either(condition, two) => {
                 self.more_parts(1)?;
@@ -241,6 +259,13 @@ impl Builder<'_, '_, '_, '_> {
                 self.push(Step::Hash(hash, value))
             }
         }
+    }
+
+    /// The same after each of these values.
+    fn mixed_one_by_one(&mut self, hash: usize, of: &[Held]) -> Result<usize, &'static str> {
+        self.more_parts(of.len())?;
+        of.iter()
+            .try_fold(hash, |hash, value| self.mixed(hash, value))
     }
 
     /// The same after a keyword.

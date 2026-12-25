@@ -83,6 +83,57 @@ fn new_ids_are_new() {
     }
 }
 
+/// ID-03, EACH-29: each element of a `for-each` makes its own ids, with a key and without one, also where two have the
+/// same key, where one stands in another and where an operator or a function makes them.
+#[test]
+fn each_element_makes_its_own_ids() {
+    let made = [
+        "(for-each [x xs] (new-id))",
+        "(for-each [x xs :key x] (new-id))",
+        "(for-each [x xs :key x] (let [n (+ (prev n 0) 1)] (new-id)))",
+        "(for-each [x xs] (new-id 7))",
+        "(for-each [x xs] (one x))",
+        "(for-each [x xs] (let [f (fn [] (new-id))] (f)))",
+        "(flatten (for-each [y [1 1]] (for-each [x xs :key x] (new-id))))",
+        "(flatten (for-each [y [1 1] :key y] (some xs)))",
+    ];
+    for ids in made {
+        let count = values(&format!(
+            "(defop one [(x Int)] -> Id (new-id))
+             (defop some [(xs (List Int))] -> (List Id) (for-each [x xs] (new-id)))
+             (let [xs [3 1 3] ids {ids}]
+               (= (count ids) (sum (for-each [a ids] (count (filter ids (fn [b] (= a b))))))))"
+        ));
+        assert_eq!(count, vec![Value::Bool(true); TICKS], "{ids}");
+    }
+}
+
+/// ID-03, EACH-29: an id that an element makes whose key is the id of the tick before is a new one, and equal to
+/// itself. It does not hold the ids before it: what it costs would grow from tick to tick, here twofold where one
+/// `for-each` stands in the other, and to drop a long chain needs more stack than there is.
+#[test]
+fn an_id_does_not_hold_the_ones_before() {
+    for (ids, count) in [
+        ("(for-each [a o :key a] (new-id))", 20_000),
+        (
+            "(flatten (for-each [a o :key a] (for-each [b o :key b] (new-id))))",
+            2_000,
+        ),
+    ] {
+        let text = format!(
+            "(let [o (prev ids [(id-of 1)]) ids {ids} id (first ids)]
+               (and (= id id) (if (= id (first o)) false true) (= (count ids) 1)))"
+        );
+        let Outcome::Values { ticks, .. } = run(&Program::new(&text), &Recording::ticks(count))
+        else {
+            panic!("{text}");
+        };
+        assert_eq!(ticks.len(), count);
+        let holds = |tick: &Tick| tick.value == Some(Value::Bool(true));
+        assert!(ticks.iter().all(holds), "{ids}");
+    }
+}
+
 /// RAND-01, RAND-05: a random number and that of a hash lie from 0 to below 1.
 #[test]
 fn random_numbers_stay_in_their_bounds() {
@@ -124,6 +175,23 @@ fn a_random_number_hangs_on_its_place() {
     for other in ["(let [b (random)] b)", "(let [a (random 1)] a)"] {
         assert_ne!(values(other), alone, "{other}");
     }
+}
+
+/// RAND-09: the branch of an `xfade` is no part of the place, so that two calls in two of them are as two beside each
+/// other; that of a `match` is.
+#[test]
+fn a_random_number_does_not_hang_on_the_branch_of_an_xfade() {
+    let of = |form: &str, case: &str| {
+        let branches = "((One) (random)) ((Two) (random))";
+        values(&format!(
+            "(defenum Of (One) (Two)) (let [a ({form} ({case}) {branches})] a)"
+        ))
+    };
+    let first = values("(let [a (+ (random) (* 0.0 (random)))] a)");
+    let second = values("(let [a (+ (* 0.0 (random)) (random))] a)");
+    assert_eq!(of("xfade", "One"), first);
+    assert_eq!(of("xfade", "Two"), second);
+    assert_ne!(of("match", "One"), of("xfade", "One"));
 }
 
 /// RAND-02, RAND-04: every texel has a call of its own to a `random` in a delegate, and texels with the

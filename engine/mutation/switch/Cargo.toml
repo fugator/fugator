@@ -1,0 +1,17 @@
+# Not a part of the engine: writes the faults of a mutation run into a copy of it (../README.md). A workspace
+# of its own, so that the engine does not build it.
+[workspace]
+
+[package]
+name = "switch"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# Reads Rust (ADR-0151).
+syn = { version = "2", features = ["full", "visit"] }
+proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
+
+[lints.rust]
+unsafe_code = "forbid"

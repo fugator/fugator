@@ -28,6 +28,8 @@ pub(super) enum Meaning {
     /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
     /// in it (INCR-20).
     Unbuilt,
+    /// A case of the second of two enums that have one name: only the first is built.
+    OfASecond,
     /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
     Unread,
 }
@@ -101,6 +103,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
             };
+            if tree.is_a_branch(node) {
+                return None;
+            }
             Some((
                 node,
                 tree.leaf(head).and_then(Sort::of)?,
@@ -124,7 +129,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     .flat_map(|sign| &sign.types)
                     .any(|of| breaks(of))
                 {
-                    self.unstated(FAULT);
+                    self.unstated_at(node, FAULT);
                 }
                 self.definitions.signs.insert(node, written);
                 continue;
@@ -242,8 +247,17 @@ impl<'t, 'a> Walk<'t, 'a> {
             false => Meaning::Builder(builder),
         };
         let types = self.out.types.iter().enumerate();
-        let types: HashMap<usize, usize> = types.map(|(k, of)| (of.node, k)).collect();
+        let types: HashMap<usize, usize> =
+            types.filter_map(|(k, of)| Some((of.node?, k))).collect();
+        let mut of_a_second = Vec::new();
         for of in &self.definitions.all {
+            let is_on_the_top = of.node == of.top;
+            if of.sort == Sort::Enum && is_on_the_top && !types.contains_key(&of.node) {
+                let parts = self.tree.enum_parts(self.tree.children(of.node));
+                for (case, _) in parts.into_iter().flat_map(|parts| parts.parts) {
+                    of_a_second.extend(self.leaf(case));
+                }
+            }
             if of.sort != Sort::Record {
                 continue;
             }
@@ -257,6 +271,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         for (&name, &(of, number)) in &self.definitions.cases {
             let case = Some(number);
             let meaning = built(name, Builder { of, case });
+            meanings.entry(name).or_insert(meaning);
+        }
+        for name in of_a_second {
+            let meaning = match holes.contains(name) {
+                true => Meaning::Unbuilt,
+                false => Meaning::OfASecond,
+            };
             meanings.entry(name).or_insert(meaning);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
@@ -288,10 +309,43 @@ impl<'t, 'a> Walk<'t, 'a> {
         unmet.collect()
     }
 
+    /// The forms below the top level that would be an instance or a `derive`, where the walk did not come to
+    /// them for the same reason: which type they name says nothing (FIND-10).
+    pub(super) fn unmet_instances(&self) -> HashSet<usize> {
+        let all = 0..self.tree.size();
+        all.filter(|&node| self.is_for_an_instance(node) && !self.is_met(node))
+            .collect()
+    }
+
     /// Whether the checker looks at this definition: the walk came to it, and not as a pattern.
     fn is_met(&self, node: usize) -> bool {
         let is_there = !matches!(self.out.roles[node], Role::Other);
         is_there && !self.definitions.in_patterns.contains(&node)
+    }
+
+    /// Whether a form that defines a name has it at this node.
+    pub(super) fn is_the_name_of_a_definition(&self, node: usize) -> bool {
+        self.definitions.all.iter().any(|of| of.name == node)
+    }
+
+    /// Whether a definition that does not stand on the top level defines the name of this path; then what it
+    /// names is like a hole (FIND-12), and whether the model follows that where a value or a call names it: not
+    /// for an enum, an interface or a record with a small letter, nor for a name with a prefix where the checker
+    /// does not look at the definition.
+    pub(super) fn is_defined_beside_the_top(&self, path: &str) -> Option<bool> {
+        let name = module::without_fields(path);
+        let all = self.definitions.all.iter();
+        let beside = all.filter(|of| of.node != of.top && self.leaf(of.name) == Some(name));
+        let is_followed = |of: &Definition| {
+            let is_named = match of.sort {
+                Sort::Operator => true,
+                Sort::Record => module::without_a_prefix(name).starts_with(char::is_uppercase),
+                Sort::Enum | Sort::Interface => false,
+            };
+            is_named && (!module::is_prefixed(name) || self.is_met(of.node))
+        };
+        let followed: Vec<bool> = beside.map(is_followed).collect();
+        (!followed.is_empty()).then(|| followed.contains(&true))
     }
 
     /// Whether the same names are like holes where these definitions are not met.
@@ -424,7 +478,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_) | Meaning::Unbuilt) => {
+            Some(Meaning::Hole(_) | Meaning::Unbuilt | Meaning::OfASecond) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

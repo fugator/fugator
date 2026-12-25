@@ -75,8 +75,8 @@ def written_as_type(node, scope, owner, facts):
     """An argument of list or pool written as a type: a name with a capital letter first that nothing but a type
     definition binds, or a type such as (List Int) or (Curve Vec2) (COLL-05, N20). A name a let binds means its value (LET-08)."""
     if is_call(node):
-        return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES)
-    if not (is_name(node) and node.text[:1].isupper()):
+        return node.items[0].text in (*TYPE_HEADS, *WITH_ONE_TYPE, *WITH_TWO_TYPES) and resolve(node.items[0], scope, owner).binding is None
+    if not (is_name(node) and capital(node.text)):
         return False
     b = resolve(node, scope, owner).binding
     return b is None or node_at(facts, b.place).items[0].text == 'defrecord'
@@ -139,11 +139,15 @@ def element_type(collection, node, t):
     return element_of(collection, node, t, t.var(node.line, left=WAITS))
 
 
-def same_collection(collection, node, t):
-    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30)."""
+def same_collection(collection, node, t, events=None):
+    """What an operation gives that has the type of its collection; any type where that is none (TYPE-30). events: what it
+    gives where the collection is events, if not events (COLL-74)."""
     out = t.var(node.line, left=WAITS)
-    t.soon(lambda: t.becomes(collection if collection_kind_of(collection, t) else ANY, out, node),
-           lambda: collection_kind_of(collection, t) is not None)
+
+    def check():
+        kind = collection_kind_of(collection, t)
+        t.becomes(events if events and kind == 'Events' else collection if kind else ANY, out, node)
+    t.soon(check, lambda: collection_kind_of(collection, t) is not None)
     return out
 
 
@@ -227,8 +231,9 @@ def type_operation(node, t):
         return list_type(INT)
     if head == 'bounded':
         t.expect(INT, texel_view(args[1], t), argument(node, 1), 'die Grenze von bounded')
-        t.expect(list_type(t.var(node.line)), args[0], argument(node, 0), 'bounded')
-        return same_collection(args[0], node, t)
+        e = t.var(node.line)
+        t.expect(t.listed(e, node), args[0], argument(node, 0), 'bounded')
+        return list_type(e)
     if head == 'append':
         return type_append(args, node, t)
     if head in ('filter', 'fold'):
@@ -286,11 +291,10 @@ def aggregate_type(result, collection, node, t):
 
     def check():
         whole = seen(collection, t)
+        if whole == ANY:
+            return t.becomes(ANY, out, node)              # nothing says whether it is a value here or one on the GPU
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
-        if whole == ANY:                                 # a hole may be on the GPU: its use may say so
-            t.at_end.append(lambda: t.give_up(out))
-        else:
-            t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
     t.soon(check, lambda: shape(collection) is not None)
     return out
 
@@ -299,9 +303,9 @@ def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    for a, whole, item in zip(args, as_one(args), items):
-        if t.expect(e, whole, item, 'ein Element der Liste'):
-            no_function(a, item, t, 'E-FUNKTION-02', e)
+    for a, item in zip(args, items):
+        if t.expect(e, a, item, 'ein Element der Liste'):
+            no_function(a, item, t, 'E-FUNKTION-02', e, items)
     return list_type(e)
 
 
@@ -312,8 +316,8 @@ def type_append(args, node, t):
     """append: a collection to a list or a pool, both of one element type (COLL-22, COLL-24, COLL-27)."""
     xs, ys = args
     e = element_type(xs, argument(node, 0), t)
-    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append')
-    return same_collection(xs, node, t)
+    t.expect(e, element_type(ys, argument(node, 1), t), argument(node, 1), 'die Elemente von append', whole=False)
+    return same_collection(xs, node, t, events=list_type(e))
 
 
 IN_TEXT['pool'] = {1: 'ein Typ'}
@@ -332,10 +336,6 @@ def type_pool(node, t):
     options = got[1]
     expect_option(INT, options, ':capacity', node, t)
     expect_option(fn_type([INT], e), options, ':init', node, t)
-    for option, words in ((':domain', (':cpu', ':gpu')), (':overflow', (':ring',))):             # T4: which keywords, the library says
-        given = call_parts(node)[1].get(option)
-        if given is not None and text_of(given) not in words:
-            leave_open(t.facts, 'library', f'{option} {text_of(given)} in Zeile {node.line}')
     return Con('Pool', (e,))
 ```
 
@@ -487,9 +487,9 @@ Zeigen beide Zweige eines `if` eine Liste, ist das Ziel eines `append` eine List
   (count (append (if true [1] [2]) [n])))
 ```
 
-An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; der Befund ist nur, dass `Lerp` keine solche Methode hat ([[IFACE-09]]), und den Typ `Ton` kennt hier nur die Bibliothek:
+An einem Namen folgt der Prüfer nur einem `let`. Heißt eine Methode in einer Instanz `let`, binden ihre Parameter nichts an einen Ausdruck; `Lerp` hat keine solche Methode ([[IFACE-09]]), ihr Körper ist dennoch zu prüfen ([[IFACE-41]]), und den Typ `Ton` kennt hier nur die Bibliothek:
 
-```fuga finding=E-TYP-16@1 open=library
+```fuga finding=E-AUFRUF-01@1,E-TYP-16@1 open=library
 (instance Lerp Ton (let [a b w] (< w )))
 ```
 
@@ -520,12 +520,17 @@ def built_in(node, facts):
     return None
 
 
+def nobody_knows(node, facts):
+    """Is this a hole, a form that is like one (FIND-12), or a name that nothing binds?"""
+    return is_blank(node) or unchecked(node, facts) or is_name(node) and any(u.path == node.path and u.binding is None for u in facts.uses)
+
+
 def kinds_of(node, facts, seen=()):
     """The kinds a collection here may have, 'list', 'seq', 'pool' or 'gpu-pool', as far as the text shows them; None where it
-    does not, and nothing at a form that is like a hole (FIND-12)."""
+    does not, and nothing where each may come (nobody_knows)."""
     if node.path in seen:
         return {None}
-    if unchecked(node, facts):
+    if nobody_knows(node, facts):
         return set()
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
@@ -549,7 +554,7 @@ def kinds_of(node, facts, seen=()):
             return {None}
         return kinds_of(each_parts(node)[0][0][1], facts, seen)
     if head in ('filter', 'append') and args:
-        return kinds_of(args[0], facts, seen)
+        return kinds_of(args[0], facts, seen) or ({'list'} if head == 'append' else set())      # to a Seq nothing is appended (COLL-65)
     if head == 'prev' and len(args) == 2:
         return {'list' if k == 'seq' else k for k in kinds_of(args[1], facts, seen)}
     if head == 'if':
@@ -580,16 +585,19 @@ def pool_domain(node, t):
 POOL_KINDS.append(pool_domain)
 
 
-def fixed_length(node, facts, seen=()):
-    """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68)."""
+def fixed_length(node, facts, seen=(), unknown=None):
+    """The length of a collection where it is fixed at compile time (COLL-66, COLL-67); None where it is not (COLL-68).
+    unknown: what counts as that of an expression nobody knows, for one of a fixed length may stand there (TYPE-35)."""
     if node.path in seen:
         return None
+    if nobody_knows(node, facts):
+        return unknown
     seen += (node.path,)
     if isinstance(node, Seq) and node.open == '[':
         return written_length(node.items, facts)
     if is_name(node):
         e = bound_expression(node, facts)
-        return None if e is None else fixed_length(e, facts, seen)
+        return None if e is None else fixed_length(e, facts, seen, unknown)
     head = built_in(node, facts)
     if head is None:
         return None
@@ -600,7 +608,7 @@ def fixed_length(node, facts, seen=()):
         return max(integer(args[0].text), 0)
     if head == 'for-each' and each_parts(node) is not None and gives_collection(node, facts):
         pairs, options, body = each_parts(node)
-        lengths = [fixed_length(c, facts, seen) for name, c in pairs]
+        lengths = [fixed_length(c, facts, seen, unknown) for name, c in pairs]
         return None if None in lengths else lengths[0] if ':wrap' in options and all(lengths) else min(lengths)
     return None
 
@@ -878,13 +886,20 @@ Mit welchen Elementen ein Aggregat rechnet, sagen die Typen ([[COLL-50]], [[ADR-
 Zeigt erst ein Aufruf, was die Sammlung trägt, hält der Prüfer es dann gegen `:else` und gegen alles, was schon feststeht; das gilt auch für die Namen eines `for-each`:
 
 ```fuga finding=E-TYP-09@1
-(let [f (fn [xs] (max-of xs :else 0))]
+(let [f (fn [xs] (max-of xs :else 0.5))]
   (f [true]))
 ```
 
 ```fuga finding=E-TYP-09@1
 (let [f (fn [xs] (for-each [x xs] (if x 1 2)))]
   (f [1]))
+```
+
+Dass es Zahlen sein müssen, sagt schon `max-of`; eine 0 an der Stelle von `:else` sagt nicht mehr. Falsch ist dann das Argument, wie ohne `:else` ([[TYPE-32]]):
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [xs] (max-of xs :else 0))]
+  (f [true]))
 ```
 
 Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente es sind ([[NUM-08]]):
@@ -896,6 +911,16 @@ Eine Zahl ohne Punkt an der Stelle von `:else` ist ein `Float`, wo die Elemente 
 ```fuga clean value=1
 (count [true])
 ```
+
+## Events an einem Listenoperator
+
+Ein Port mit Events gibt eine Sammlung, die nur diesen Tick lebt ([[PORT-05]]). `for-each`, `fold` und die Aggregate gehen über sie wie über jede ([[EACH-03]], [[COLL-34]], [[COLL-46]]); die Operatoren, die eine Liste nehmen, nehmen sie auch:
+
+![[COLL-74]]
+
+![[COLL-75]]
+
+![[COLL-76]]
 
 ## Wo eine `Seq` ankommt
 
@@ -1389,7 +1414,7 @@ Zwei Aufrufe, die derselben `fn` verschiedene `Seq` mitgeben, hält er auseinand
 
 Mit einem Typfehler kann eine Liste bei jedem Schritt in sich selbst liegen. Der Prüfer folgt einem Wert deshalb höchstens zehn Listen tief und kommt auch hier zu Ende:
 
-```fuga finding=E-TYP-07@1
+```fuga finding=E-TYP-09@1
 (append (iterate [1] 3 (fn [a i] [a])) (range 3))
 ```
 

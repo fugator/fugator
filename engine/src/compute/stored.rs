@@ -33,7 +33,7 @@ impl Walk<'_, '_, '_> {
             Some(_) => Vec::new(),
             None => vec![Task {
                 at: self.start_of(of),
-                active: vec![true],
+                active: [true].into(),
             }],
         }
     }
