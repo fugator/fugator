@@ -867,18 +867,34 @@ fn each_part(data: &Data, holds: impl Fn(&Data, usize) -> bool) -> bool {
     true
 }
 
-/// Whether the bits say all of a value but for its parts: not on the GPU (INCR-11), and of no function.
+/// Whether the bits say all of a value but for its parts: not on the GPU (INCR-11), and of no function. A kind of value
+/// that comes to the engine later is to have its line here.
 fn is_compared(data: &Data) -> bool {
-    !matches!(
-        data,
+    match data {
+        Data::Int(_)
+        | Data::Float(_)
+        | Data::Bool(_)
+        | Data::String(_)
+        | Data::Keyword(_)
+        | Data::Unit(_)
+        | Data::ShowTime(_)
+        | Data::Duration(_)
+        | Data::Civil(..)
+        | Data::Id(_)
+        | Data::Size(_)
+        | Data::Record(_)
+        | Data::Case(_)
+        | Data::List(_)
+        | Data::Pool(_) => true,
         Data::Function(_)
-            | Data::Events(_)
-            | Data::TexelPlace(_)
-            | Data::Away(_)
-            | Data::Raster(_)
-            | Data::Audio(_)
-            | Data::ToWrite(_)
-    )
+        | Data::Events(_)
+        | Data::TexelPlace(_)
+        | Data::Raster(_)
+        | Data::Audio(_)
+        | Data::ToWrite(_)
+        | Data::OscMessage(_)
+        | Data::Away(_) => false,
+    }
 }
 
 /// The parts of a value that is made of others.
