@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 
 use super::effect::top_of;
-use super::{Context, Role, Walk};
+use super::{Context, Role, Walk, unknown};
 use crate::module::{self, Why};
 use crate::part;
 
@@ -204,7 +204,11 @@ impl Walk<'_, '_> {
             let is_itself = unseen.prefixed == module::is_prefixed(word);
             let beside = (!unseen.unique).then(|| self.is_defined_beside_the_top(word));
             if let Some(is_followed) = beside.flatten() {
-                if !(is_itself && is_followed && is_meant) {
+                // At the head of a declaration the model finds it, too.
+                let is_a_declaration =
+                    |form| self.tree.parent(form).is_none() && unknown::declares(self.tree, form);
+                let is_a_head = form.is_some_and(is_a_declaration);
+                if !(is_itself && is_followed && is_meant) || is_a_head {
                     self.unstated_at(node, part::FAULT);
                 }
                 continue;

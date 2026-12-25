@@ -1145,11 +1145,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             // A definition hides what is built in and what the library names (DEFOP-08, MOD-30).
             if let Some(&meaning) = self.definitions.meanings.get(head) {
-                // What the declaration of a record or a case means, no rule says (REC-15).
                 let is_top = tree.tops().binary_search(&node).is_ok();
-                if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
-                {
-                    self.open_at(node, part::LIBRARY);
+                if is_top && unknown::declares(tree, node) {
+                    self.out.defined.push(node);
+                    // What the declaration of a record or a case means, no rule says (REC-15); an operator with such a
+                    // name has its finding (DEFOP-12).
+                    return match meaning {
+                        Meaning::Builder(_) => self.nobody_knows(node, part::LIBRARY),
+                        _ => self.apart(node, &[], context),
+                    };
                 }
                 if is_top && module::is_a_definition(tree, node) {
                     // The model takes a `derive` that a method, a record or a case has the name of for no expression of
