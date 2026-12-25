@@ -26,17 +26,9 @@ const RATES: &str = "rates";
 /// The heads of what is another value in every tick, beside the name `now` (INCR-13, RAND-07).
 const RATED: [&str; 4] = ["random", "random2", "random3", "new-id"];
 
-/// The forms from whose third part on a context stands (ENTER-01).
-const CONTEXTS: [&str; 8] = [
-    "if",
-    "when",
-    "match",
-    "xfade",
-    "for-each",
-    "every-when",
-    "every",
-    "reset-when",
-];
+/// The forms of the core language from whose third part on a context stands (ENTER-01). The other forms with one may
+/// be the name of something else ([`in_a_context`]).
+const CONTEXTS: [&str; 4] = ["if", "for-each", "every-when", "reset-when"];
 
 /// Where a rate comes from, as bits.
 type Rate = u8;
@@ -142,7 +134,9 @@ impl<'x, 'a> Program<'x, 'a> {
                 functions[child] = functions[node];
                 around[child] = match head {
                     _ if starts[child] => Around::Runs(IN),
-                    Some("every-when" | "every") if k >= 2 => Around::Runs(IN),
+                    _ if matches!(out.roles[node], Role::EveryWhen { .. }) && k >= 2 => {
+                        Around::Runs(IN)
+                    }
                     Some("instance") => Around::Runs(VALUE),
                     Some("fn" | "defop") => {
                         functions[child] = Some(node);
@@ -183,7 +177,7 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// What may not be small: a list or a map, but not one that stands directly in another (INCR-06), a form that
-    /// goes over a collection (INCR-17) and a call of a `defop` (INCR-18).
+    /// goes over a collection (INCR-17), a call of a `defop` or a method and what mixes with an instance (INCR-18).
     fn is_costly(&self, node: usize) -> bool {
         let (tree, out) = (self.small.tree, self.small.out);
         let is_written_out = |node: usize| {
@@ -191,8 +185,8 @@ impl<'x, 'a> Program<'x, 'a> {
         };
         match &out.roles[node] {
             _ if is_written_out(node) => !tree.parent(node).is_some_and(is_written_out),
-            Role::Call { defop, .. } => out.defops[*defop].method.is_none(),
-            _ => self.small.is_a_loop(node),
+            Role::Call { defop, .. } if out.defops[*defop].method.is_none() => true,
+            _ => self.small.is_a_loop(node) || self.small.leads_to_a_method(node),
         }
     }
 
@@ -273,8 +267,8 @@ impl<'x, 'a> Program<'x, 'a> {
                 entering[node] = rates.cell();
             }
             let children = tree.children(node);
-            let is_a_context = head.is_some_and(|head| CONTEXTS.contains(&head));
-            let inside = is_a_context.then(|| {
+            let is_inside = |k: usize| in_a_context(self.small, node, k);
+            let inside = (0..children.len()).any(is_inside).then(|| {
                 let inside = rates.cell();
                 rates.give(deciding[node], inside);
                 rates.give(children.get(1).copied().unwrap_or(node), inside);
@@ -283,7 +277,7 @@ impl<'x, 'a> Program<'x, 'a> {
             for (k, &child) in children.iter().enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
                 entering[child] = entering[node];
-                if let Some(inside) = inside.filter(|_| k >= 2) {
+                if let Some(inside) = inside.filter(|_| is_inside(k)) {
                     deciding[child] = inside;
                     if !tree.goes_on(child) {
                         entering[child] = inside;
@@ -401,9 +395,9 @@ impl<'x, 'a> Program<'x, 'a> {
                 Role::Call { defop: index, .. } | Role::Bare { defop: index, .. } => {
                     let index = *index;
                     let defop = &out.defops[index];
-                    match defop.method {
-                        Some(_) => read(instance, None, false),
-                        None => read(defop.node, None, false),
+                    // A method reads nothing but its parameters (PURE-22).
+                    if defop.method.is_none() {
+                        read(defop.node, None, false);
                     }
                     if self.asks[index] {
                         read(entering[node], None, true);
@@ -481,8 +475,8 @@ impl<'x, 'a> Program<'x, 'a> {
         while let Some(mut at) = todo.pop() {
             while let Some(form) = tree.around(at) {
                 let items = tree.children(form);
-                let is_a_context = tree.head(form).is_some_and(|head| CONTEXTS.contains(&head));
-                let is_inside = is_a_context && !items.iter().take(2).any(|&item| item == at);
+                let place = items.iter().position(|&item| item == at);
+                let is_inside = place.is_some_and(|k| in_a_context(self.small, form, k));
                 if is_inside && (!found.is_empty() || !tree.goes_on(at)) {
                     found.push(items[1]);
                 }
@@ -530,7 +524,7 @@ impl<'x, 'a> Program<'x, 'a> {
                 Some("fold") => &[&[0, 1, 2], &[1]],
                 Some(
                     "filter" | "find" | "find-last" | "remove-where" | "update-where" | "added"
-                    | "removed" | "group-by",
+                    | "removed" | "group-by" | "sort-by",
                 ) => &[&[0]],
                 _ => &[],
             };
@@ -570,6 +564,22 @@ pub(super) fn has_its_own_rate(head: Option<&str>) -> bool {
 /// Whether this word gives another value in every tick by itself (INCR-13).
 pub(super) fn is_rated(word: Option<&str>) -> bool {
     word.is_some_and(|word| RATED.contains(&word))
+}
+
+/// Whether this part of a form, the one with this number, stands in a context that the form makes (ENTER-01).
+fn in_a_context(small: &Small<'_, '_>, form: usize, k: usize) -> bool {
+    let is_of_the_core = small
+        .tree
+        .head(form)
+        .is_some_and(|head| CONTEXTS.contains(&head));
+    match &small.out.roles[form] {
+        _ if k < 2 => false,
+        _ if is_of_the_core => true,
+        Role::EveryWhen { .. } | Role::Match { .. } => true,
+        Role::If { then, .. } => small.tree.children(form)[k] == *then,
+        Role::Fade { branches, .. } => branches.contains(&small.tree.children(form)[k]),
+        _ => false,
+    }
 }
 
 /// Whether the value here is another in every tick (INCR-13).

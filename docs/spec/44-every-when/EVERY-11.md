@@ -52,6 +52,15 @@ Ein Name eines Musters steht für keine Events, wenn der Wert, auf den das `matc
   (every-when true k))
 ```
 
+Auch eine Zelle hält keine ([[PREV-13]]), selbst wenn ein Loch ihren Typ offen lässt:
+
+```fuga clean value=_ unfinished=3
+(defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
+(let [es (port takt e)
+      n  (prev n _)]
+  (every-when (= (count es) 1) n))
+```
+
 Steckt in dem Wert etwas mit Events, sieht das Modell nicht, wofür der Name steht, und hält an (Kasten `signatures` in [[20-expressions]]):
 
 ```fuga clean open=signatures

@@ -36,17 +36,17 @@ use crate::check::NON_FINITE;
 use crate::collection::Operation;
 use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
-use crate::library::{Generic, Head, SOME};
+use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Stay, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
-/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
-/// rule or a filter that no text names. The README says all of them.
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a round or an
+/// element computes; a raster or a time that an element keeps; another picture of a source in each texel, round or
+/// element; a list or a function as the value so far of a loop; a function that puts lists together or looks for an
+/// element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading
+/// with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -1030,7 +1030,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Call { args, .. } => handed_on(args),
             Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
-            Role::Vector { parts, .. } => here(parts),
+            Role::Vector { parts, .. } | Role::Merge(parts) => here(parts),
             Role::Record { values, .. } => handed_on(&values_of(values)),
             Role::With { record, values, .. } => {
                 [here(&[*record]), handed_on(&values_of(values))].concat()
@@ -1075,6 +1075,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1205,10 +1206,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
             Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.operator_at(at, op, args)?
-            }
+            Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
             Role::Name(used) => self.read(body, *used, walk.tree.fields(node))?,
             Role::Body { bound, body: last } => {
@@ -1307,6 +1305,19 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
                     (Generic::Pair, _) => self.record(Names::of_a_pair(), args)?,
+                    (Generic::IsNone, [option]) => self.is_of(option, NONE)?,
+                    (Generic::At(edge), [list, place]) => {
+                        match self.element_of(list, place, *edge)? {
+                            Some((held, is_there)) => self.option_of(held, is_there)?,
+                            None => What::Unknown.into(),
+                        }
+                    }
+                    (Generic::Contains, [list, wanted]) => {
+                        match self.contains(at, [list, wanted])? {
+                            Some(held) => held,
+                            None => return Ok(None),
+                        }
+                    }
                     _ => match of.case() {
                         Some(case) => self.case_of(walk.scoped.option, case, args)?,
                         // The functions over lists and maps.
@@ -1379,7 +1390,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.made(at, *maker, &args)?
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
+            Role::Look { .. } => self.looked_at(at)?,
             Role::Fired(read) => self.fired(at, *read)?,
+            Role::Merge(args) => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                self.merge(&args)?
+            }
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {
@@ -1568,6 +1584,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let number = self.push(Step::Literal(number_of(case)))?;
         let names = &self.walk.scoped.types[of].names;
         self.case(names, number, vec![(case, payload)])
+    }
+
+    /// A `Some` with this value where the condition holds, else a `None`.
+    fn option_of(&mut self, held: Held, is_there: usize) -> Result<Held, &'static str> {
+        let [some, none] = [SOME, NONE].map(|case| self.push(Step::Literal(number_of(case))));
+        let case = self.push(Step::If(is_there, some?, none?))?;
+        let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+        self.case(names, case, vec![(SOME, vec![held]), (NONE, Vec::new())])
     }
 
     /// What is in a `Some`, else the other value (LIB-45). Both are computed.

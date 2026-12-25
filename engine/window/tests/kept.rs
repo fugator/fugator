@@ -6,7 +6,7 @@ use egui::Context;
 use fugator_window::areas::Areas;
 use fugator_window::kept::{Kept, on_this_computer};
 
-const MOVED: &str = "(above 0.6 (tabs 1 picture) 0.4 (tabs 1 controls))";
+const MOVED: &str = "(above 0.6 (tabs 1 picture) 0.4 (tabs 1 controls graph))";
 
 fn folder(name: &str) -> PathBuf {
     let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
@@ -37,7 +37,7 @@ fn a_window_opens_without_it() {
     let folder = folder("not-kept");
     std::fs::create_dir_all(&folder).unwrap();
     let file = folder.join("areas.txt");
-    let later = b"(beside 1 (tabs 1 picture) 1 (tabs 1 controls) 1 (tabs 1 graph))";
+    let later = b"(beside 1 (tabs 1 picture graph) 1 (tabs 1 controls) 1 (tabs 1 text))";
     for unknown in [&b"(above 0.6 (tabs"[..], b"\xff\xfe", b"", later] {
         std::fs::write(&file, unknown).unwrap();
         let mut kept = Kept::of(Some(file.clone()));

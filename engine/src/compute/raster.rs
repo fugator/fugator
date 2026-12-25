@@ -179,7 +179,6 @@ impl<'t> Walk<'t, '_, '_> {
         args: &'t [usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
-        self.cells.lifted.insert(at);
         let mut generated = self.generated.remove(&at).unwrap_or_default();
         generated.rasters.resize(active.len(), None);
         let of = Texelwise::Lifted { defop, args };
@@ -467,11 +466,11 @@ impl<'t> Walk<'t, '_, '_> {
         of: &OfATexel,
         size: Extent,
     ) -> Result<InBlocks, &'static str> {
-        let counted = self.texels;
+        let counted = self.texels.get();
         self.more_texels(of.value.size(), size.texels() as usize)?;
         let given = self.texels_in_blocks(of, size, true);
         if !matches!(given, InBlocks::Computed(_)) {
-            self.texels = counted;
+            self.texels.set(counted);
         }
         Ok(given)
     }
@@ -500,23 +499,24 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Counts the texels of a raster that is computed next.
-    pub(super) fn count(&mut self, size: Extent) -> Result<(), &'static str> {
+    pub(super) fn count(&self, size: Extent) -> Result<(), &'static str> {
         let texels = size.texels();
         if texels > MOST_TEXELS as u128 {
             return Err(LARGE);
         }
-        self.texels += texels as usize;
-        if self.texels > MOST_IN_A_TICK {
+        self.texels.set(self.texels.get() + texels as usize);
+        if self.texels.get() > MOST_IN_A_TICK {
             return Err(LARGE);
         }
         Ok(())
     }
 
     /// Counts what so many texels, each of so many plain values, hold beyond the four numbers of a colour.
-    pub(super) fn more_texels(&mut self, size: usize, texels: usize) -> Result<(), &'static str> {
+    pub(super) fn more_texels(&self, size: usize, texels: usize) -> Result<(), &'static str> {
         let beyond = size.saturating_sub(2) / 4;
-        self.texels = self.texels.saturating_add(beyond.saturating_mul(texels));
-        match self.texels > MOST_IN_A_TICK {
+        let beyond = beyond.saturating_mul(texels);
+        self.texels.set(self.texels.get().saturating_add(beyond));
+        match self.texels.get() > MOST_IN_A_TICK {
             true => Err(LARGE),
             false => Ok(()),
         }
@@ -529,7 +529,7 @@ impl<'t> Walk<'t, '_, '_> {
             unreachable!("the checker gives a generate its size")
         };
         let lanes = sizes.iter().zip(active).filter(|&(_, &active)| active);
-        let texels = lanes.fold(self.texels as u128, |sum, (size, _)| {
+        let texels = lanes.fold(self.texels.get() as u128, |sum, (size, _)| {
             sum.saturating_add(size.texels())
         });
         if texels > MOST_IN_A_TICK as u128 {

@@ -11,7 +11,9 @@ STARTEN
 
 SPIELEN
   Auf der ersten Seite stehen die Programme aus dem Ordner beispiele. Eins anklicken, und es läuft.
-  Rechts liegen seine Regler und Taster. F11 zeigt nur das Bild, F11 oder Esc holt alles zurück.
+  Rechts steht sein Bild, darunter liegen seine Regler und Taster. F11 zeigt nur das Bild, F11 oder Esc holt alles
+  zurück. Links steht sein Graph, nur zum Ansehen: Ziehen bewegt ihn, das Mausrad vergrößert ihn, und ein Klick auf
+  einen Knoten sagt, wo er im Text steht. Jeder Bereich lässt sich an seinem Reiter an eine andere Stelle ziehen.
   „programs“ unten rechts führt zur ersten Seite zurück.
 
 ÄNDERN
@@ -20,6 +22,12 @@ SPIELEN
   der Zeile. „unknown name“ heißt: Ein Name ist falsch geschrieben. Welcher, steht noch nicht da.
   Ein Programm, das aus dem Bild davor rechnet, wie 3-spuren und 5-leben, lässt sich noch nicht ändern, während es
   läuft. Dann über „programs“ neu öffnen.
+
+FILME, FOTOS UND TON
+  6-film zeigt einen Film und spielt seinen Ton. Für einen eigenen Film die Datei in den Ordner beispiele legen und in
+  6-film.fuga ihren Namen eintragen. Gelesen werden Filme als MP4 oder MOV mit H.264 und als MOV mit HAP, Fotos als
+  PNG, JPEG und WebP, Ton als WAV, FLAC, MP3, OGG und M4A. Viele Handys filmen in HEVC (H.265): Das muss man vorher in
+  H.264 umwandeln. Kann eine Datei nicht gelesen werden, steht unten im Fenster, warum.
 
 EIGENE PROGRAMME
   Einen Ordner neben Fugator.exe anlegen und darin sammeln: Was dort liegt, steht auf der ersten Seite. Am einfachsten

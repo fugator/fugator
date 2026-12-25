@@ -958,7 +958,7 @@ pub(super) fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bo
         }
         // Mostly a tick has none.
         (Data::Events(a), Data::Events(b)) => {
-            let none = |&[i, j]: &[usize; 2]| a[i].is_empty() && b[j].is_empty();
+            let none = |&[i, j]: &[usize; 2]| a[i].values.is_empty() && b[j].values.is_empty();
             lanes.iter().map(none).collect()
         }
         (Data::Record(_), Data::Record(_)) => {

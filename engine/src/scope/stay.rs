@@ -170,6 +170,7 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         | Role::SizeOf(_)
         | Role::Select(_)
         | Role::Texel { .. }
+        | Role::AnimAt { .. }
         | Role::Camera(_) => Stay::Part,
         Role::Body { bound, .. } => {
             let runs = |&of: &usize| scoped.eager[of] || scoped.cell_of(of).is_some();
@@ -195,7 +196,7 @@ fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
         | Role::Fill { .. }
         | Role::Draw(_)
         | Role::Geometry { .. }
-        | Role::FitCurve { .. }
+        | Role::Fit { .. }
         | Role::Grain { .. }
         | Role::Text(_)
         | Role::Format(_) => Stay::Stands,

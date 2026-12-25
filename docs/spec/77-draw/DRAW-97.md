@@ -83,6 +83,26 @@ Eine Kurve über einer anderen Typvariable hilft nicht:
 1
 ```
 
+Wo im Typ eines Parameters ein Loch steht, kann noch eine Kurve über `v` hinkommen, und gemeldet wird nur das Loch ([[TYPE-35]]):
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k _) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k (Curve _)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
+```fuga finding=E-TYP-03@1
+(defop zweite [(k (_ v)) (xs (List v))] -> Int
+  (let [n (curve xs)] 1))
+(zweite (curve [(vec2 0.0 0.0)]) [(vec2 1.0 1.0)])
+```
+
 Steht die Kurve in einer Liste, kann ein Aufruf ohne eine Kurve auskommen:
 
 ```fuga finding=E-ZEICHNEN-01@2
@@ -120,7 +140,7 @@ Für einen festen Typ baut ein `defop` die Kurve wie überall, und ein Typ, der 
 (let [k (gleich (curve [(vec2 0.0 0.0)]))] 1)
 ```
 
-Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Baut sie dort eine über einer Typvariable, spricht der Satz nicht davon, und das Modell hält an ([[NR-195]]):
+Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Für eine Typvariable, die dort keinen Typ bekommt, gilt derselbe Satz ([[LAYER-05]]):
 
 ```fuga clean value=1
 (definterface Bau [t] (bau [(x t)] -> (Curve t)))
@@ -133,25 +153,33 @@ Bringt eine Methode die Kurve, prüft der Prüfer sie an der Instanz. Baut sie d
 
 ```python
 def vertex_built(vertex, node, t):
-    """The vertex of a curve or a mesh that this call builds: a type variable is one only if each call of the defop
-    brings a curve or a mesh of it. Of a method of an instance, NR-195 asks."""
+    """The vertex of a curve or a mesh that this call builds: a type variable is one only if each call of the defop, or
+    of the method (LAYER-05), brings a curve or a mesh of it."""
     vertex_of(vertex, node, t)
 
     def check():
         name = seen(vertex, t)
-        if not (isinstance(name, Con) and name.name[0].islower()):
-            return
-        defop = next((d for d, b in t.facts.notes.get('defops', []) if d.path == node.path[:1]), None)
-        if defop is None:
-            leave_open(t.facts, 'NR-195', f'eine Methode baut in Zeile {node.line} über der Typvariable {name.name}')
-        elif not brought(name.name, defop):
+        if isinstance(name, Con) and small(name.name) and not brought(name.name, signed_params(node, t.facts)):
             t.report('E-ZEICHNEN-01', node.line, f'die Typvariable {name.name} steht für jeden Typ, auch für einen, der kein Eckpunkt ist')
     t.known(vertex, check)
 
 
-def brought(name, defop):
-    """Has the defop a parameter (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a mesh, and whoever
-    built that one looked at its vertex; a list, an Option or a default may hold none."""
-    return any(text_of(p.items[1]) in (f'({CURVE} {name})', f'({MESH} {name})')
-               for p in defop_parts(defop)[1] if isinstance(p, Seq) and len(p.items) == 2)
+def signed_params(node, facts):
+    """The parameters of the defop this node stands in, or of the method, as its interface writes them."""
+    form = facts.top[node.path[0]]
+    if form.items[0].text == 'defop':
+        return defop_parts(form)[1]
+    iface, _, methods = instance_parts(form)
+    method = next(m.items[0].text for m, _, _ in methods if lies_in(node.path, m.path))
+    written = [interface_parts(i) for i in facts.notes['interfaces']]
+    return next(params for name, _, all_of_it in written if name.text == iface.text for m, params, _ in all_of_it if m.items[0].text == method)
+
+
+def brought(name, params):
+    """Is one of them (k (Curve name)) or (k (Mesh name))? Every call gives it a curve or a mesh, and whoever
+    built that one looked at its vertex; a list, an Option or a default may hold none. Where a hole stands, it may."""
+    def may_be(typ):
+        head, arg = typ.items if isinstance(typ, Seq) and len(typ.items) == 2 else (typ, typ)
+        return text_of(head) in (CURVE, MESH, '_') and text_of(arg) in (name, '_')
+    return any(may_be(p.items[1]) for p in params if isinstance(p, Seq) and len(p.items) == 2)
 ```

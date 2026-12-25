@@ -15,6 +15,7 @@ use fugator::command::{
     Changed, Opened, Opens, Performance, Shown, Told, computes, in_short, perform,
 };
 use fugator::files::{Record, Watched};
+use fugator::media::Media;
 use fugator::picture::Picture;
 use fugator::project::Project;
 
@@ -35,11 +36,21 @@ pub struct Call {
     pub confirm: bool,
 }
 
+/// The parts that the engine itself does not have, as they take crates from outside.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Parts {
+    /// Opens the device that computes the rasters and pools of a program; without one the CPU does.
+    pub device: Option<Opens>,
+    /// Reads the pictures, films and sounds of a program and plays its sound; without it such a file is as one that no
+    /// one can read.
+    pub media: Option<fn() -> Arc<dyn Media>>,
+}
+
 /// What the performance tells the window, in its order. The ticks stand in [`Latest`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum News {
-    /// A performance begins, of a program with this text. What the engine finds in it comes behind it.
-    Begins(String),
+    /// A performance of this program begins. What the engine finds in it comes behind it.
+    Begins(Project),
     Told(Told),
     /// The performance has ended, by an error or a stop that was told before, or by this problem. The next version of
     /// the program begins anew, and so does [`Performer::again`].
@@ -70,14 +81,14 @@ pub struct Performer {
 }
 
 impl Performer {
-    /// Reads the program and lets it perform on a device that is opened so, or without one on the CPU. Each time there
-    /// is something new, it wakes the window. The error says why there is nothing to perform.
+    /// Reads the program and lets it perform with these parts of the engine. Each time there is something new, it
+    /// wakes the window. The error says why there is nothing to perform.
     pub fn of(
         call: &Call,
-        opens: Option<Opens>,
+        parts: Parts,
         wake: impl Fn() + Send + 'static,
     ) -> Result<Performer, String> {
-        let device = opens.map(|opens| opens()).transpose()?;
+        let device = parts.device.map(|opens| opens()).transpose()?;
         let record = call.record.as_deref();
         let (project, watched) = Watched::gathered(&call.program, &call.others, record)?;
         if let Some(to) = record {
@@ -92,7 +103,7 @@ impl Performer {
         watched.tells(changes.clone(), call.confirm);
         let stage = Stage {
             call: call.clone(),
-            opens,
+            parts,
             lines: lines_in,
             changes: changes_in,
             news: news_out,
@@ -156,7 +167,7 @@ const PATIENCE: Duration = Duration::from_millis(50);
 /// The performance, as its thread has it.
 struct Stage {
     call: Call,
-    opens: Option<Opens>,
+    parts: Parts,
     lines: Receiver<Result<String, String>>,
     changes: Receiver<Changed>,
     news: Sender<News>,
@@ -169,15 +180,16 @@ struct Stage {
 impl Stage {
     fn performs(&self, mut project: Project, mut first: Option<Opened>) {
         loop {
+            project = project.with_media(self.parts.media.map(|media| media()));
             // What was turned while nothing performed was turned at another program.
             self.lines.try_iter().for_each(drop);
             self.begins_anew.store(false, Ordering::Relaxed);
-            self.tell(News::Begins(project.text().to_string()));
+            self.tell(News::Begins(project.clone()));
             // Whatever breaks down in the engine, the window stays, and the program can begin anew.
             let performance = AssertUnwindSafe(|| {
                 // The device of the performance before may be lost, so each one after the first opens its own.
                 let mut device = match first.take() {
-                    None => self.opens.map(|opens| opens()).transpose()?,
+                    None => self.parts.device.map(|opens| opens()).transpose()?,
                     device => device,
                 };
                 self.performance(&project, &mut device)

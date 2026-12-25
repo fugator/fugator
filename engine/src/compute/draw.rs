@@ -272,7 +272,6 @@ impl<'t> Walk<'t, '_, '_> {
             let texels = rasters[lane].texels();
             return Ok((part(texels, 0, texels.len()), texels.len()));
         }
-        self.no_events(at)?;
         let lists = self.elements_in(at);
         let (instances, begin, count) = lists.piece(lane);
         Ok((part(instances, begin, count), count))

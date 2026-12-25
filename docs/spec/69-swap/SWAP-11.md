@@ -11,7 +11,7 @@ source: "Schritt 4"
 
 > In beiden Fällen nur bei verträglichem Typ, sonst entscheidet E17.
 
-Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an:
+Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an; nur eine Zelle auf der GPU beginnt dann neu ([[SWAP-63]]):
 
 ```fuga clean open=shapes ticks=4
 (let [n (+ (prev n 0) 1)]
@@ -123,6 +123,20 @@ Das gilt auch, wo das `prev` nur ein Feld des Namens liest: Es liest die Zelle d
 (let [n (+ (prev n 0) 1)
       b (if (< n 1) (Aus) (Show (Lauf :t n :nr 0)))]
   (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
+```
+
+Das gilt auch, wenn der Startwert selbst ein Name ist:
+
+```fuga clean open=shapes ticks=4
+(defrecord Lauf (t Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1))]
+  l.t)
+;; === swap 3
+(defrecord Lauf (t Int) (nr Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1) :nr 0)]
+  l.t)
 ```
 
 Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):

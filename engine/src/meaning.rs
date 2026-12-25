@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
 
@@ -147,9 +147,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 out.given
                     .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares = |head: &str| {
-                TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
-            };
+            let declares =
+                |head: &str| TOP_LEVEL_FORMS.contains(&head) || leaf::begins_with_a_capital(head);
             out.slots[top] = match head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
@@ -248,15 +247,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
     /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
     /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
     fn is_a_type(&self, node: usize) -> bool {
-        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option" | "Pair" | "Map") =
-            self.form(node)
+        if let Some("List" | "Fn" | "Events" | "Seq" | "Option" | "Pair" | "Map") = self.form(node)
         {
             return true;
         }
         let name = self.tree.name(node);
         name.is_some_and(|name| {
-            leaf::initial(name) == Initial::Capital
-                && self.seen_from(node, name, false) == Meaning::Free
+            leaf::begins_with_a_capital(name) && self.seen_from(node, name, false) == Meaning::Free
         })
     }
 
@@ -407,7 +404,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
-            "control" | "fired?" | "stored" | "Save" => self.words(&children[1..], 1),
+            "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
+            | "ok?" | "ready?" | "age" => self.words(&children[1..], 1),
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
