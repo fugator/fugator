@@ -191,7 +191,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
-    if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
+    if !checker.found.is_empty() || of_a_sequence || !checker.meant().is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
     // A Control whose first reader starts with what it reads of another has its type only now.
@@ -314,7 +314,7 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
         }
     };
     // An own sign is meant that no node of the tree names.
-    let is_of_types = !checker.own_calls.is_empty()
+    let is_of_types = !checker.meant().is_empty()
         || is_open
         || of_types(&second) != of_types(first)
         || second.lacking != first.lacking
