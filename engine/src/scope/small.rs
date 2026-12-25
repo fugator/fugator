@@ -365,9 +365,10 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Err(INSTANCES);
             }
             // What these compute, no rule says yet.
-            _ if self.tree.head(id).is_some_and(|head| {
-                matches!(head, "output" | "event-id") || civil::weekday(head).is_some()
-            }) =>
+            _ if self
+                .tree
+                .head(id)
+                .is_some_and(|head| head == "event-id" || civil::weekday(head).is_some()) =>
             {
                 return Err(part::LIBRARY);
             }

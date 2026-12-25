@@ -744,6 +744,11 @@ impl<'v, 't, 'a> Reader<'v, 't, 'a> {
     /// The words that mean the types of the program and their cases in the module, by their names in the program:
     /// the name alone, or behind the prefix of its module.
     fn types(&self) -> HashMap<String, String> {
+        let [_, by_the_rules] = &self.sights;
+        if by_the_rules.unsure && !self.is_reached(self.module.index) {
+            // The engine reads no such word there ([`Reader::is_misread`]).
+            return HashMap::new();
+        }
         let within = self.within();
         let prefixes: BTreeMap<_, _> = within.sight.prefixed.iter().collect();
         let mut words = HashMap::new();

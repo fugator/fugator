@@ -371,12 +371,12 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
-  module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. So it is at a chain where this model does not read the call that the chain
-  writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an own sign; the model
-  of `main` reads that call everywhere. For an `Option` it is so
-  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
-  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  module another place in the program or another name, or takes over the bit of a branch behind a `:key`
+  (COLL-58), and where a port is called `module` or `use`. So it is at a chain where this model does not read the
+  call that the chain writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an
+  own sign; the model of `main` reads that call everywhere. For an `Option` it is so at `(Some x)` and `(None)`
+  as an expression of the top level, a declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is
+  one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
   events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
   the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about

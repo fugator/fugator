@@ -552,9 +552,8 @@ impl Post {
                     };
                     let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
                     if let Some([a, b]) = nodes {
-                        let same = sides[0].tree.text(a) == sides[1].tree.text(b)
-                            && from.events == to.events
-                            && sides[0].definitions_in(a) == sides[1].definitions_in(b);
+                        let same = from.events == to.events
+                            && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -605,7 +604,7 @@ impl Post {
             };
             self.opened[device] = before.opened[last];
             let [was, is] = [(here, last), (there, device)].map(|(of, k)| &of.sources.devices[k]);
-            for (from, to) in kept(was, is, [old, new]) {
+            for (from, to) in kept(was, is, [old, new], &before.letters)? {
                 self.letters[to] = before.letters[from].clone();
             }
         }
@@ -638,19 +637,24 @@ impl Post {
 
 /// The outputs of a device that keep over a swap what it has delivered there, each with its number before and
 /// after it: those with one name and one type (DEVICE-53, DEVICE-55), and what tells of the device itself.
-fn kept(was: &Declaration, is: &Declaration, [old, new]: [Side<'_>; 2]) -> Vec<(usize, usize)> {
-    let stays = |name: &str| {
-        let Some((a, b)) = was.entry(name).zip(is.entry(name)) else {
-            return false;
+fn kept(
+    was: &Declaration,
+    is: &Declaration,
+    [old, new]: [Side<'_>; 2],
+    letters: &[VecDeque<Letter>],
+) -> Result<Vec<(usize, usize)>, &'static str> {
+    let mut out = vec![(was.there, is.there), (was.heard, is.heard)];
+    for (name, to) in &is.outputs {
+        let from = was.output(name);
+        let from = from.filter(|&from| !letters[from].is_empty());
+        let (Some(from), Some((a, b))) = (from, was.entry(name).zip(is.entry(name))) else {
+            continue;
         };
-        old.tree.text(a.of) == new.tree.text(b.of)
-            && a.events == b.events
-            && old.definitions_in(a.of) == new.definitions_in(b.of)
-    };
-    let outputs = is.outputs.iter().filter(|(name, _)| stays(name));
-    let outputs = outputs.filter_map(|(name, to)| Some((was.output(name)?, *to)));
-    let of_itself = [(was.there, is.there), (was.heard, is.heard)];
-    outputs.chain(of_itself).collect()
+        if a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))? {
+            out.push((from, *to));
+        }
+    }
+    Ok(out)
 }
 
 impl Read {
