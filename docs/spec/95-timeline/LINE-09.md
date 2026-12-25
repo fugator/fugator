@@ -46,13 +46,16 @@ Neben einem `let` desselben Namens meint `track` die `Timeline` ([[MOD-14]]):
 Was in der `Timeline` steht, ist ein Eingang der Form, die sie liest ([[INCR-09]]): Verschiebt jemand im laufenden Programm einen Wert, rechnet sie neu:
 
 ```pycon
->>> report('''(Timeline stueck (Track wind (Key 0:00 0.5)))
-... (count [(track stueck.wind (seconds 1.0))])
+>>> text = '''(Timeline stueck (Track wind (Key 0:00 0.5)))
+... (sum [(track stueck.wind (seconds 1.0))])
 ... ;; === swap 2
-... (Timeline stueck (Track wind (Key 0:00 0.7)))
-... (count [(track stueck.wind (seconds 1.0))])''')
-L S L S  (count [(track stueck.wind (seconds 1.0))])
+... (Timeline stueck (Track wind (Key 0:00 0.75)))
+... (sum [(track stueck.wind (seconds 1.0))])'''
+>>> report(text)
+L S L S  (sum [(track stueck.wind (seconds 1.0))])
 L S L S  [(track stueck.wind (seconds 1.0))]
+>>> both_runs(text)
+([(0.5, []), (0.5, []), (0.75, []), (0.75, [])], [(0.5, []), (0.5, []), (0.75, []), (0.75, [])])
 ```
 
 Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]); hier bis vor den dritten `Key`. `check` nennt, was dann stehen bleibt ([[FAIL-37]]):
@@ -85,5 +88,5 @@ def eval_track(node, env, run):
 
 def key_value(key, node, run):
     """What stands at a Key, with the definitions of the program; it hangs on nothing else (LINE-08)."""
-    return evaluate(key.args[1], defined_env(run.types[('Timeline', named_in(node)[0])][1]), Run({}, {}, types=run.types, island=run.island, size=run.size))
+    return evaluate(key.args[1], defined_env(run.island.islands.trees), Run({}, {}, types=run.types, island=run.island, size=run.size))
 ```

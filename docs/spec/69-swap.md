@@ -596,6 +596,11 @@ def defop_of(side, node):
     return side.nodes[defops_at(side.facts)[node.path].path]
 
 
+def methods(side):
+    """The methods of the instances, by interface, type and name; none holds state (IFACE-03)."""
+    return {(*key, m.items[0].text): side.nodes[m.path] for key, inst in instances_in(tuple(side.trees))[1].items() for m in inst.items[3:]}
+
+
 INSIDE = []               # functions(place, pair) -> the pair of bodies in a form in APART that a written place lies in: None where it lies in none, False where the swap finds none for it (chapter 91)
 
 
@@ -619,6 +624,12 @@ def frame(place, p, name=None):
             return frame(place, inner, name) if inner else None
     if cut is None:
         return p, (), place
+    for key, method in methods(p.a).items():
+        if place[cut:][:len(method.path) + 1] == (AT,) + method.path:      # in the same method of B, at the call that B has for this one
+            at, other = p.old.at.get(place[:cut]), methods(p.b).get(key)
+            call = at and partner(at, None, p)
+            f = call and other and frame(place[cut + 1:], Pair(p.a, p.b, [method], [other]))
+            return f and (f[0], call.node.path + (AT,) + f[1], f[2])
     there = p.once(instances, lambda: instances(p)).get(place[:cut])
     if there is None:
         return None

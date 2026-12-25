@@ -211,6 +211,34 @@ Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das 
   (count [now]))
 ```
 
+Der Aufruf einer Methode zählt wie der eines `defop`, und was mit einer Instanz von `Lerp` mischt, zählt mit deren Körper ([[INCR-18]]). Alle drei Programme zählen in jedem Tick drei Elemente:
+
+```fuga finding=W-KOSTEN-02@2 ticks=1
+(defop hell [(a Float)] -> Float (+ a (float (count (range 3)))))
+(hell (seconds now))
+```
+
+```fuga finding=W-KOSTEN-02@3 ticks=1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Float (hell [a] (+ a (float (count (range 3))))))
+(hell (seconds now))
+```
+
+```fuga finding=W-KOSTEN-02@3 ticks=1
+(defrecord S (n Float))
+(instance Lerp S (lerp [a b w] (S :n (+ a.n (float (count (range 3)))))))
+(let [s (mix (S :n (seconds now)) (S :n 1.0) 0.5)] s.n)
+```
+
+Ist der Körper klein, gibt es keinen Hinweis, auch wenn eine andere Instanz derselben Methode es nicht ist:
+
+```fuga clean ticks=1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Int (hell [a] (float (count (range 3)))))
+(instance Hell Float (hell [a] a))
+(+ (hell (seconds now)) (hell 3))
+```
+
 ## Modell
 
 ```python
@@ -252,15 +280,16 @@ def every_tick(facts):
 
 def costly(facts):
     """What may not be small: a list or a map written out, but not one written directly in another (INCR-06), a form that
-    runs over a collection (INCR-17), a call of a defop (INCR-18)."""
-    vectors, defops = facts.notes.get('vectors', []) + facts.notes.get('maps', []), {u.path for u, d in operator_names(facts)}
+    runs over a collection (INCR-17), a call of a defop or a method, and what mixes with an instance (INCR-18)."""
+    vectors = facts.notes.get('vectors', []) + facts.notes.get('maps', [])
+    called = {u.path for u in facts.uses + mixes(facts) if leads(u, facts)}
     for tree in facts.top:
         for n in nodes_in(tree):
             if any(v is n for v in vectors):
                 outer = node_at(facts.top, n.path[:-1]) if len(n.path) > 1 else None
                 if not any(v is outer for v in vectors):
                     yield n
-            elif is_call(n) and (built_in(n, facts) in LOOPS or n.items[0].path in defops):
+            elif is_call(n) and (built_in(n, facts) in LOOPS or n.items[0].path in called):
                 yield n
 
 
@@ -421,8 +450,8 @@ def deciding(path, facts, joined, bit=False):
 def name_parts(b, facts, joined):
     """What gives a name its value, as groups of expressions, each with the word for how its rate comes: the value of a
     let, a collection of a for-each, what a match or an xfade looks at, the start value and the source of an input of
-    an island, a defop by its text, a record or an enum by nothing, a parameter by its arguments. Any other name has
-    a rate only an instance knows (kern 9.4)."""
+    an island, a defop by its text, a record or an enum by nothing, a method too, which reads nothing but its parameters
+    (E-FREI-01), a parameter by its arguments. Any other name has a rate only an instance knows (kern 9.4)."""
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
     head = form.items[0].text if is_call(form) else None
@@ -435,7 +464,7 @@ def name_parts(b, facts, joined):
         return [([around.items[1]], None)]
     if head == 'defop' and b.index is None:
         return [([form], None)]
-    if head in ('defrecord', 'defenum'):
+    if head in ('defrecord', 'defenum', 'definterface'):
         return []
     if head == 'defisland':
         entry = next(e for i, e in facts.notes.get('inputs', []) if i is b)

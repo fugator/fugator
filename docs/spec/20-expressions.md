@@ -786,6 +786,7 @@ NAMES = {}                # name -> function(node, run): the value of a name the
 FIELDS = []               # functions(value, name, run) giving the field of that name of a value; None where they do not know it (chapters 56, 67)
 OVER_TEXELS = [lambda args, compute, what, call, run: compute(args)]    # what a lifted call computes with (chapter 67)
 ON_GPU = [lambda value: value]                               # what a value is in a GPU body (chapter 67)
+READ = [lambda value, run: value]                            # hands on what is read that is the value of no form and of no name: the time zone (chapter 74), which picture of a file (chapter 87); the report sees it (chapter 71)
 
 
 def types_of(trees):

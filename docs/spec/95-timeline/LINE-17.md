@@ -50,6 +50,19 @@ Wie `(texture film)` ist es ein Raster aus `Color` mit zwei Dimensionen:
 (+ (texture stueck.v (seconds 0.0)) (generate (vox 2 2 2) (fn [p] 1.0)))
 ```
 
+Was für die Bilder gelesen wird, ist ein Eingang der Form, die sie braucht ([[INCR-09]]): die `Timeline`, was die Quelle geliefert hat, und auch, was in ihrer Deklaration steht, obwohl nur der `Clip` sie nennt:
+
+```pycon
+>>> text = '''(Video a :file "a.mov")
+... (Timeline stueck (Track v (Clip a 0:00)))
+... [(texture stueck.v (seconds 0.5))]
+... '''
+>>> report(text + ';; @ 2 a (Video :size 1 1 :duration 2.0 :fps 10)', size=(1, 1))
+L S L S  [(texture stueck.v (seconds 0.5))]
+>>> report(text + ';; === swap 2\n' + text.replace('"a.mov"', '"a.mov" :fit :stretch'), size=(1, 1))
+L S L S  [(texture stueck.v (seconds 0.5))]
+```
+
 ## Modell
 
 ```python
