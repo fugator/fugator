@@ -6,13 +6,18 @@ use super::instances::TOP;
 use super::kernel::{At, Builder, NO_KERNEL};
 use super::outside::Type;
 use super::{Task, Walk};
-use crate::Value;
+use crate::carried;
 use crate::column::{Column, Data, Mask};
+use crate::effect::SIGNATURES;
 use crate::port::Read;
 use crate::scope::Status;
+use crate::{Events, Value};
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
+/// How many elements of a column take about as much memory as a number in an event does, which is a value of its own
+/// and has its place beside it.
+const AN_EVENT: usize = 16;
 
 /// A reader in a kernel for which there is no value. The kernel computes it for every texel, also where
 /// none of them needs it, and there the CPU would not stop.
@@ -103,9 +108,44 @@ impl Walk<'_, '_, '_> {
         let Some(Data::Events(events)) = self.read[&at].as_ref().map(|read| &read.data) else {
             unreachable!("a trigger gives events")
         };
-        let fired = events.iter().map(|events| !events.is_empty()).collect();
-        Column::new(Data::Bool(fired), active)
+        let fired = events.iter().map(|events| !events.values.is_empty());
+        Column::new(Data::Bool(fired.collect()), active)
     }
+
+    /// `(merge a b)`: the events of all arguments in the order of their messages (EACH-33).
+    pub(super) fn compute_merge(
+        &mut self,
+        instance: usize,
+        args: &[usize],
+        active: Mask,
+    ) -> Result<Column, &'static str> {
+        let mut size = 0;
+        for &arg in args {
+            let Data::Events(events) = &self.computed((instance, arg)).data else {
+                return Err(SIGNATURES);
+            };
+            let lanes = events.iter().zip(&*active).filter(|&(_, &active)| active);
+            let values = lanes.flat_map(|(events, _)| &events.values);
+            size += values.map(carried::size).sum::<usize>();
+        }
+        self.more_elements(size)?;
+        let lanes = active.iter().enumerate().map(|(lane, &active)| {
+            let args = args.iter().filter(|_| active);
+            merged(args.map(|&arg| (&self.computed((instance, arg)).data, lane)))
+        });
+        let events = lanes.collect::<Result<_, _>>()?;
+        Ok(Column::new(Data::Events(events), active))
+    }
+}
+
+/// These values of the arguments of a `merge` in one place, one behind the other as EACH-33 says. What an argument
+/// gives that is no events, the model does not say.
+fn merged<'d>(args: impl Iterator<Item = (&'d Data, usize)>) -> Result<Events, &'static str> {
+    let events = args.map(|(data, lane)| match data {
+        Data::Events(events) => Ok(&events[lane]),
+        _ => Err(SIGNATURES),
+    });
+    Ok(Events::merged(&events.collect::<Result<Vec<_>, _>>()?))
 }
 
 /// The reason to stop at the first of these readers that a texel needs, by what the kernel says of the ones
@@ -120,8 +160,8 @@ pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'s
 }
 
 /// How many events each lane has.
-pub(super) fn count(events: &[Vec<Value>]) -> Result<Data, &'static str> {
-    let count = |events: &Vec<Value>| i32::try_from(events.len()).ok();
+pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
+    let count = |events: &Events| i32::try_from(events.values.len()).ok();
     let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
 }
@@ -214,7 +254,7 @@ impl Builder<'_, '_, '_, '_> {
     /// Any value that this reader can give, as a column of one lane; none where nobody knows its type.
     fn any_at(&mut self, node: usize, read: &Read) -> Result<Option<Data>, &'static str> {
         match self.type_of(node) {
-            _ if read.events => Ok(Some(Data::Events(vec![Vec::new()]))),
+            _ if read.events => Ok(Some(Data::Events(vec![Events::default()]))),
             Type::Of(of) => self.anything(of, 0),
             _ => Ok(None),
         }
@@ -226,7 +266,20 @@ impl Builder<'_, '_, '_, '_> {
             let Data::Events(events) = args[0] else {
                 unreachable!("a trigger gives events")
             };
-            Ok(Data::Bool(vec![!events[0].is_empty()]))
+            Ok(Data::Bool(vec![!events[0].values.is_empty()]))
+        })
+    }
+
+    /// `(merge a b)` (EACH-33).
+    pub(super) fn merge(&mut self, args: &[Held]) -> Result<Held, &'static str> {
+        self.computed_before(args, &mut |builder, args| {
+            let held = args.iter().filter_map(|data| match data {
+                Data::Events(events) => Some(&events[0].values),
+                _ => None,
+            });
+            builder.more_copied(AN_EVENT * held.flatten().map(carried::size).sum::<usize>())?;
+            let events = merged(args.iter().map(|&data| (data, 0)))?;
+            Ok(Data::Events(vec![events]))
         })
     }
 

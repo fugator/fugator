@@ -5,6 +5,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use super::cells::Key;
+use super::held::{Held, What};
+use super::kernel::{At, Builder, NO_KERNEL};
 use super::raster::LARGE;
 use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
@@ -43,6 +45,56 @@ enum Which {
     NoneYet,
     /// There is none to show (FILE-24, FILE-35, FILE-36).
     Missing,
+}
+
+/// What a `texture` shows.
+struct ToShow {
+    picture: Option<Shown>,
+    /// Whether a picture stands behind `:else` for it, if the program names one.
+    is_missing: bool,
+    /// Nobody knows how large it is where the reason to stop stands here.
+    onto: Result<Onto, &'static str>,
+}
+
+/// Which picture of a folder stands at the place or under the name of this lane.
+fn in_the_folder(content: Option<&Arc<Medium>>, which: &Data, lane: usize) -> Which {
+    let number = content.and_then(|content| match which {
+        Data::Int(places) => content.at_the_place(places[lane]),
+        Data::String(names) => content.of_the_name(&names[lane]),
+        _ => unreachable!("the checker saw a place or a name"),
+    });
+    number.map_or(Which::Missing, Which::Of)
+}
+
+/// Which picture of a film stands so long after its beginning.
+fn of_the_film(
+    content: Option<&Arc<Medium>>,
+    time: Option<i128>,
+    loops: bool,
+) -> Result<Which, &'static str> {
+    match (content, time) {
+        (None, _) => Ok(Which::Missing),
+        (_, None) => Ok(Which::NoneYet),
+        (Some(content), Some(time)) => content.picture_at(time, loops).map(Which::Of),
+    }
+}
+
+fn duration(content: Option<&Arc<Medium>>) -> i64 {
+    content.map_or(0, |content| content.duration())
+}
+
+fn count(content: Option<&Arc<Medium>>) -> Result<i32, &'static str> {
+    let count = content.map_or(0, |content| content.count());
+    i32::try_from(count).map_err(|_| LARGE)
+}
+
+/// The time that a program names, in this lane.
+fn time_of(data: &Data, lane: usize) -> i128 {
+    match data {
+        Data::ShowTime(times) => times[lane],
+        Data::Duration(times) => times[lane].into(),
+        _ => unreachable!("the checker saw a time"),
+    }
 }
 
 /// No voices in so many lanes.
@@ -88,18 +140,13 @@ impl<'t> Walk<'t, '_, '_> {
         let loops = declared.says(self.tree, ":loop", "true");
         let content = self.turn.content(self.scoped, of);
         if content.is_none() && active.contains(&true) {
-            self.turn.post.asked.insert(of);
+            self.turn.post.asked.borrow_mut().insert(of);
         }
         let content = content.as_ref();
         let lanes = active.len();
         let data = match reads.look {
-            Look::Duration => {
-                Data::Duration(vec![content.map_or(0, |content| content.duration()); lanes])
-            }
-            Look::Count => {
-                let count = content.map_or(0, |content| content.count());
-                Data::Int(vec![i32::try_from(count).map_err(|_| LARGE)?; lanes])
-            }
+            Look::Duration => Data::Duration(vec![duration(content); lanes]),
+            Look::Count => Data::Int(vec![count(content)?; lanes]),
             Look::Ended => {
                 let times = self.times_since(at, reads, &active)?.into_iter();
                 let is_over = |time: Option<i128>| {
@@ -159,7 +206,7 @@ impl<'t> Walk<'t, '_, '_> {
                 }) if active.get(lane) == Some(&true) => Some(sums[lane]),
                 _ => None,
             };
-            let time = |lane: usize| match events[lane].is_empty() {
+            let time = |lane: usize| match events[lane].values.is_empty() {
                 false => Some(0),
                 true => Some(before(lane)? + lengths[lane]),
             };
@@ -174,11 +221,10 @@ impl<'t> Walk<'t, '_, '_> {
         let Some(&time) = reads.args.first() else {
             return Ok(vec![Some(self.turn.clock.time(self.turn.k)); active.len()]);
         };
-        Ok(match &self.computed((instance, time)).data {
-            Data::ShowTime(times) => times.iter().map(|&time| Some(time)).collect(),
-            Data::Duration(times) => times.iter().map(|&time| Some(time.into())).collect(),
-            _ => unreachable!("the checker saw a time"),
-        })
+        let times = &self.computed((instance, time)).data;
+        Ok((0..active.len())
+            .map(|lane| Some(time_of(times, lane)))
+            .collect())
     }
 
     fn compute_texture(
@@ -199,61 +245,67 @@ impl<'t> Walk<'t, '_, '_> {
             },
             "Images" => {
                 let which = &self.computed((instance, reads.args[0])).data;
-                let shown = |lane: usize| {
-                    let content = content.filter(|_| active[lane])?;
-                    let number = match which {
-                        Data::Int(places) => content.at_the_place(places[lane]),
-                        Data::String(names) => content.of_the_name(&names[lane]),
-                        _ => unreachable!("the checker saw a place or a name"),
-                    };
-                    Some(Which::Of(number?))
+                let shown = |lane: usize| match active[lane] {
+                    true => in_the_folder(content, which, lane),
+                    false => Which::Missing,
                 };
-                (0..lanes)
-                    .map(|lane| shown(lane).unwrap_or(Which::Missing))
-                    .collect()
+                (0..lanes).map(shown).collect()
             }
             _ => {
                 let times = self.times_since(at, reads, &active)?;
                 let loops = declared.says(self.tree, ":loop", "true");
-                let which = times.into_iter().map(|time| match (content, time) {
-                    (None, _) => Ok(Which::Missing),
-                    (_, None) => Ok(Which::NoneYet),
-                    (Some(content), Some(time)) => content.picture_at(time, loops).map(Which::Of),
-                });
+                let which = times
+                    .into_iter()
+                    .map(|time| of_the_film(content, time, loops));
                 which.collect::<Result<_, _>>()?
             }
         };
-        let fit = declared
-            .option(":fit")
-            .and_then(|node| self.tree.leaf(node));
-        let fit = fit.and_then(Fit::of).unwrap_or_default();
-        let is_as_the_file = declared.says(self.tree, ":size", ":original");
-        let every = self.turn.clock.ticks_of_show();
         let mut rasters = vec![Raster::none(); lanes];
         for (lane, which) in which.into_iter().enumerate().filter(|of| active[of.0]) {
-            let size = match (which, content) {
-                (Which::Of(number), Some(content)) if is_as_the_file => Ok(content.size_of(number)),
-                (Which::NoneYet, Some(content)) if is_as_the_file => Ok(content.size()),
-                _ => self.size_of_reference(),
-            };
-            let onto = |size| Onto { size, fit };
-            // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
-            let shown = match (which, content) {
-                (Which::Of(number), Some(content)) => content.picture(number, onto(size?), every),
-                _ => None,
-            };
-            let is_missing = shown.is_none() && !matches!(which, Which::NoneYet);
-            rasters[lane] = match reads.otherwise.filter(|_| is_missing) {
+            let shown = self.shown(of, content, which)?;
+            rasters[lane] = match reads.otherwise.filter(|_| shown.is_missing) {
                 Some(otherwise) => {
                     let Data::Raster(others) = &self.computed((instance, otherwise)).data else {
                         unreachable!("the checker saw a picture behind `:else`")
                     };
                     others[lane].clone()
                 }
-                None => self.picture(of, shown, onto(size?))?,
+                None => self.picture(of, shown)?,
             };
         }
         Ok(Column::new(Data::Raster(rasters), active))
+    }
+
+    /// What a `texture` of this source shows, and on which raster.
+    fn shown(
+        &self,
+        of: usize,
+        content: Option<&Arc<Medium>>,
+        which: Which,
+    ) -> Result<ToShow, &'static str> {
+        let declared = &self.scoped.outside.sources.devices[of];
+        let fit = declared
+            .option(":fit")
+            .and_then(|node| self.tree.leaf(node));
+        let fit = fit.and_then(Fit::of).unwrap_or_default();
+        let is_as_the_file = declared.says(self.tree, ":size", ":original");
+        let size = match (which, content) {
+            (Which::Of(number), Some(content)) if is_as_the_file => Ok(content.size_of(number)),
+            (Which::NoneYet, Some(content)) if is_as_the_file => Ok(content.size()),
+            _ => self.size_of_reference(),
+        };
+        let onto = size.map(|size| Onto { size, fit });
+        // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
+        let every = self.turn.clock.ticks_of_show();
+        let picture = match (which, content) {
+            (Which::Of(number), Some(content)) => content.picture(number, onto?, every),
+            _ => None,
+        };
+        Ok(ToShow {
+            is_missing: picture.is_none() && !matches!(which, Which::NoneYet),
+            picture,
+            onto,
+        })
     }
 
     /// The size of reference (FILE-26).
@@ -266,22 +318,22 @@ impl<'t> Walk<'t, '_, '_> {
         }
     }
 
-    /// This picture of a source on a raster of this size, or a transparent one. The one that a tick shows is there for
-    /// the next, which most often shows the same.
-    fn picture(
-        &mut self,
-        of: usize,
-        shown: Option<Shown>,
-        onto: Onto,
-    ) -> Result<Raster, &'static str> {
-        let picture = OnARaster { of: shown, onto };
+    /// The picture on its raster, or a transparent one. The one that a tick shows is there for the next, which most
+    /// often shows the same.
+    fn picture(&self, of: usize, shown: ToShow) -> Result<Raster, &'static str> {
+        let onto = shown.onto?;
+        let picture = OnARaster {
+            of: shown.picture,
+            onto,
+        };
         let now = self.turn.clock.time(self.turn.k);
-        if let Some(raster) = self.turn.post.pictures.shown(of, &picture, now) {
+        let mut pictures = self.turn.post.pictures.borrow_mut();
+        if let Some(raster) = pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
         self.count(Extent::of(&onto.size))?;
         let raster = picture.raster();
-        self.turn.post.pictures.shows(of, picture, now, &raster);
+        pictures.shows(of, picture, now, &raster);
         Ok(raster)
     }
 
@@ -334,5 +386,84 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let made = (0..active.len()).map(made).collect();
         Ok(Column::new(Data::OscMessage(made), active))
+    }
+}
+
+impl Builder<'_, '_, '_, '_> {
+    /// What a read of a source gives in a GPU body: the CPU finds it out before, as it is the same in all texels. One
+    /// that is not, such as another picture in each texel, has no kernel.
+    pub(super) fn looked_at(&mut self, (body, node): At) -> Result<Held, &'static str> {
+        let reads = self.walk.look(node);
+        let walk = self.walk;
+        // It counts the time since an event, and so has state.
+        if reads.on.is_some() || matches!(reads.look, Look::Audio | Look::File) {
+            return Err(NO_KERNEL);
+        }
+        let of = reads.of.expect("the checker saw the source");
+        let content = walk.turn.content(walk.scoped, of);
+        if content.is_none() {
+            walk.turn.post.asked.borrow_mut().insert(of);
+        }
+        let content = content.as_ref();
+        let declared = &walk.scoped.outside.sources.devices[of];
+        let loops = declared.says(walk.tree, ":loop", "true");
+        let given = |of: &usize| self.given((body, *of));
+        let args: Vec<Held> = reads.args.iter().map(given).collect();
+        let otherwise = reads.otherwise.as_ref().map(given);
+        let now = walk.turn.clock.time(walk.turn.k);
+        let time = |args: &[&Data]| args.first().map_or(now, |data| time_of(data, 0));
+        if !matches!(reads.look, Look::Texture) {
+            return self.computed_before(&args, &mut |_, args| {
+                Ok(match reads.look {
+                    Look::Duration => Data::Duration(vec![duration(content)]),
+                    Look::Count => Data::Int(vec![count(content)?]),
+                    _ => {
+                        let is_over = |of: &Arc<Medium>| of.is_over(time(args), loops);
+                        Data::Bool(vec![content.is_none_or(is_over)])
+                    }
+                })
+            });
+        }
+        let shown = self.found_before(&args, &mut |builder, args, known| {
+            let which = match declared.kind.name {
+                // What only stands for a place or a time that is not computed yet asks for no picture: whoever unpacks a
+                // film would go there. And a loop would not know the one that stands here in its next round.
+                _ if builder.are_late(args)? => {
+                    if builder.round > 0 {
+                        return Err(NO_KERNEL);
+                    }
+                    let onto = Onto {
+                        size: [1, 1],
+                        fit: Fit::default(),
+                    };
+                    let any = OnARaster { of: None, onto }.raster();
+                    let mut held = What::Raster(builder.image(any)?).into();
+                    for step in args.iter().filter_map(|arg| arg.step) {
+                        held = builder.with_its_mark(&held, step)?;
+                    }
+                    return Ok(held);
+                }
+                "Image" => content.map_or(Which::Missing, |_| Which::Of(1)),
+                "Images" => in_the_folder(content, known[0], 0),
+                _ => of_the_film(content, Some(time(known)), loops)?,
+            };
+            // Where the size of reference is not known, only the walk finds out whether any texel needs it.
+            let shown = walk.shown(of, content, which);
+            let shown = shown.map_err(|_| NO_KERNEL)?;
+            if let Some(otherwise) = otherwise.as_ref().filter(|_| shown.is_missing) {
+                return Ok(otherwise.clone());
+            }
+            shown.onto.map_err(|_| NO_KERNEL)?;
+            let picture = walk.picture(of, shown)?;
+            Ok(What::Raster(builder.image(picture)?).into())
+        })?;
+        self.with(shown, otherwise.and_then(|otherwise| otherwise.step))
+    }
+
+    /// Whether one of these hangs on a value that is not there yet.
+    fn are_late(&self, args: &[Held]) -> Result<bool, &'static str> {
+        let late = args.iter().map(|arg| self.is_late(arg));
+        let late: Option<Vec<bool>> = late.collect();
+        Ok(late.ok_or(NO_KERNEL)?.contains(&true))
     }
 }

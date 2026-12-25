@@ -23,6 +23,7 @@ use crate::column::{
 };
 use crate::effect::SIGNATURES;
 use crate::library::Vector;
+use crate::port::Position;
 
 /// How many steps one tick makes before the engine stops, and how many elements its lists have
 /// together. A short program can ask for more than any computer does. To look at an element is a
@@ -155,8 +156,8 @@ impl Walk<'_, '_, '_> {
             Data::List(lists) => lists.clone(),
             Data::Pool(pools) => pools.values.clone(),
             Data::Events(events) => {
-                let lengths = events.iter().map(Vec::len);
-                let values = events.iter().flatten();
+                let lengths = events.iter().map(|events| events.values.len());
+                let values = events.iter().flat_map(|events| &events.values);
                 let values = values.map(|value| Data::of(value, 1, &self.scoped.types));
                 let values: Vec<Data> = values.collect();
                 let pieces: Vec<Piece<'_>> = values.iter().map(|of| (of, 0, 1)).collect();
@@ -632,8 +633,8 @@ impl Walk<'_, '_, '_> {
                 };
                 Column::new(Data::List(lists), active)
             }
+            // Of events these two give a list (COLL-74).
             Operation::Bounded => {
-                self.no_events(first)?;
                 let mut lists = self.elements_in(first);
                 let most = self.ints((instance, args[1]));
                 for ((_, length), &n) in lists.spans.iter_mut().zip(most) {
@@ -642,7 +643,6 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Append => {
-                self.no_events(first)?;
                 if let Data::Pool(pools) = &self.computed(first).data {
                     let pools = pools.clone();
                     let new = self.elements_in((instance, args[1]));
@@ -663,8 +663,14 @@ impl Walk<'_, '_, '_> {
                 Column::new(Data::List(lists), active)
             }
             Operation::Filter => {
-                self.no_events(first)?;
-                self.compute_filter(at)
+                let mut events = None;
+                if let Data::Events(of) = &self.computed(first).data {
+                    let text = self.computed(first).data.text();
+                    events = Some(of.iter().map(|of| of.at.clone()).collect());
+                    // Each event has a copy of its text.
+                    self.more_elements(text)?;
+                }
+                self.compute_filter(at, events)
             }
             Operation::Retain => {
                 let time = self.option(options, ":for");
@@ -733,8 +739,8 @@ impl Walk<'_, '_, '_> {
         })
     }
 
-    /// The elements that stay, in their order.
-    fn compute_filter(&mut self, at: Key) -> Column {
+    /// The elements that stay, in their order; of events where each of them stood among the messages.
+    fn compute_filter(&mut self, at: Key, events: Option<Vec<Vec<Position>>>) -> Column {
         let Some(Loop::Filter {
             active,
             lists,
@@ -765,10 +771,23 @@ impl Walk<'_, '_, '_> {
             }
         }
         let lists = Lists::of_lengths(lengths, lists.of.pick(&stay));
-        let data = match pools {
-            None => Data::List(lists),
+        let data = match (pools, events) {
+            // Events stay events (COLL-75).
+            (_, Some(at)) => {
+                let mut kept = kept.into_iter();
+                let mut stays = |lane: usize, at: Vec<Position>| match active[lane] {
+                    true => at
+                        .into_iter()
+                        .filter(|_| kept.next().expect("one for each element"))
+                        .collect(),
+                    false => Vec::new(),
+                };
+                let at = at.into_iter().enumerate();
+                lists.as_events(at.map(|(lane, at)| stays(lane, at)).collect())
+            }
+            (None, None) => Data::List(lists),
             // Places become empty, and none moves (COLL-36).
-            Some(pools) => {
+            (Some(pools), None) => {
                 let on = |lane: usize| {
                     if active[lane] {
                         pools.places(lane)
@@ -847,8 +866,8 @@ impl Walk<'_, '_, '_> {
     }
 }
 
-/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has
-/// there, and is filled after the others (SWAP-32).
+/// What a `prev` reads of these pools: a place that a swap has brought holds what the start value has there, and is
+/// filled after the others (SWAP-32); where that has nothing there, the place is empty (SWAP-55).
 pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
     let (mut lengths, mut filled) = (vec![0; active.len()], vec![0; active.len()]);
     let (mut places, mut pieces) = (Vec::new(), Vec::new());
@@ -869,7 +888,11 @@ pub(super) fn begun(pools: &Pools, start: &Pools, active: &[bool]) -> Pools {
             if let Some(k) = kept {
                 pieces.push((old, k, 1));
             }
-            if let Some(k) = begun.filter(|_| place.awaits) {
+            if !place.awaits {
+                continue;
+            }
+            place.awaits = false;
+            if let Some(k) = begun {
                 pieces.push((new, k, 1));
                 *place = Place {
                     filled: true,

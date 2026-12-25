@@ -7,14 +7,17 @@
 
 use std::convert::Infallible;
 
-use super::held::{Held, What};
-use super::kernel::Builder;
+use std::rc::Rc;
+
+use super::held::{Held, What, number_of};
+use super::kernel::{Builder, NO_KERNEL};
 use super::library::noises;
 use super::operators::apply;
-use super::reading;
-use crate::column::{Column, Data, finite_in_both};
+use super::spatial;
+use crate::column::{Column, Data, Names, finite_in_both};
+use crate::draw;
 use crate::kernel::{Scalar, Step};
-use crate::library::{Head, Noise, Vector};
+use crate::library::{Head, NONE, Noise, SOME, Vector, names_of_an_option};
 use crate::op::Op;
 
 /// The least and the most octaves that count, and those of an `fbm` that does not say (MATH-39).
@@ -45,14 +48,38 @@ pub(super) trait Steps {
     /// The noise at the place with these components (MATH-30).
     fn noise(&mut self, at: &[Self::Value], seed: &Self::Value) -> Result<Self::Value, Self::Stop>;
 
-    /// The vector of these components.
-    fn vector(&mut self, components: &[Self::Value]) -> Result<Self::Value, Self::Stop>;
+    /// The record or the vector with these names of these fields.
+    fn record(
+        &mut self,
+        names: Rc<Names>,
+        fields: Vec<Self::Value>,
+    ) -> Result<Self::Value, Self::Stop>;
 
-    /// The components of a vector.
+    /// The fields of a record or the components of a vector.
     fn parts(&self, of: &Self::Value) -> Vec<Self::Value>;
+
+    /// A `Some` of this where the condition holds, else a `None`, which does not need it.
+    fn option(
+        &mut self,
+        is_there: &Self::Value,
+        of: &Self::Value,
+    ) -> Result<Self::Value, Self::Stop>;
+
+    /// `2·tan(fov/2)` for an angle in degrees, rounded once (CAM-11); any number for one of 0 or less, or of 180 or
+    /// more.
+    fn double_tangent(&mut self, fov: &Self::Value) -> Result<Self::Value, Self::Stop>;
 
     /// The `Int` that this is everywhere, where that is known.
     fn known(&self, of: &Self::Value) -> Option<i32>;
+
+    /// The vector of these components.
+    fn vector(&mut self, components: &[Self::Value]) -> Result<Self::Value, Self::Stop> {
+        let of = Vector {
+            of_int: false,
+            count: components.len(),
+        };
+        self.record(of.names(), components.to_vec())
+    }
 
     fn float(&mut self, x: f32) -> Result<Self::Value, Self::Stop> {
         self.literal(Scalar::Float(x))
@@ -154,7 +181,7 @@ fn composed<S: Steps>(s: &mut S, head: Head, args: &[S::Value]) -> Result<S::Val
             s.plus(&sum, &products[2])
         }
         (Head::GradientMap, [x, colours @ ..]) => between(s, x, colours),
-        _ => unreachable!("the checker gives each of these names its arguments"),
+        _ => spatial::of_poses(s, head, args),
     }
 }
 
@@ -372,14 +399,39 @@ impl Steps for Lanes<'_> {
         Ok(Lanes::behind(Lanes::behind(values, &at), &[seed]))
     }
 
-    fn vector(&mut self, components: &[Column]) -> Result<Column, Infallible> {
-        let components: Vec<&Column> = components.iter().collect();
-        let of = Vector {
-            of_int: false,
-            count: components.len(),
+    fn record(&mut self, names: Rc<Names>, fields: Vec<Column>) -> Result<Column, Infallible> {
+        let data = fields.iter().map(|field| field.data.clone()).collect();
+        let record = Data::record(&names, data, self.0.len());
+        let fields: Vec<&Column> = fields.iter().collect();
+        Ok(Lanes::behind(Column::new(record, self.0.to_vec()), &fields))
+    }
+
+    fn option(&mut self, is_there: &Column, of: &Column) -> Result<Column, Infallible> {
+        let Data::Bool(holds) = &is_there.data else {
+            unreachable!("a condition is a Bool")
         };
-        let vector = reading::vector(of, &components, self.0.into());
-        Ok(Lanes::behind(vector, &components))
+        let case = holds.iter().map(|&holds| if holds { SOME } else { NONE });
+        let payloads = vec![(SOME, vec![of.data.clone()]), (NONE, Vec::new())];
+        let names = Rc::new(names_of_an_option());
+        let data = Data::of_cases(&names, case.collect(), payloads);
+        let mut option = Column::new(data, self.0.to_vec());
+        option.finite = of.finite.as_ref().map(|finite| {
+            let lanes = holds.iter().zip(&**finite);
+            lanes.map(|(&holds, &finite)| !holds || finite).collect()
+        });
+        Ok(Lanes::behind(option, &[is_there]))
+    }
+
+    fn double_tangent(&mut self, fov: &Column) -> Result<Column, Infallible> {
+        let Data::Float(angles) = &fov.data else {
+            unreachable!("an angle is a Float")
+        };
+        let of_each = angles.iter().map(|&fov| match fov > 0.0 && fov < 180.0 {
+            true => draw::double_tangent(fov),
+            false => 0.0,
+        });
+        let data = Data::Float(of_each.collect());
+        Ok(Lanes::behind(Column::new(data, self.0.to_vec()), &[fov]))
     }
 
     fn parts(&self, of: &Column) -> Vec<Column> {
@@ -434,12 +486,24 @@ impl Steps for Builder<'_, '_, '_, '_> {
         self.value(Step::Noise(at, seed))
     }
 
-    fn vector(&mut self, components: &[Held]) -> Result<Held, &'static str> {
-        let of = Vector {
-            of_int: false,
-            count: components.len(),
-        };
-        self.record(of.names(), components.to_vec())
+    fn record(&mut self, names: Rc<Names>, fields: Vec<Held>) -> Result<Held, &'static str> {
+        Builder::record(self, names, fields)
+    }
+
+    fn option(&mut self, is_there: &Held, of: &Held) -> Result<Held, &'static str> {
+        let is_there = self.number(is_there)?;
+        let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+        // What was computed on the way to the value counts only in the `Some`.
+        let [some, none] = [(SOME, vec![of.clone()]), (NONE, Vec::new())].map(|(case, payload)| {
+            let number = self.push(Step::Literal(number_of(case)))?;
+            self.case(names, number, vec![(case, payload)])
+        });
+        Builder::either(self, is_there, &some?, &none?)
+    }
+
+    /// No kernel has the angle of a camera.
+    fn double_tangent(&mut self, _: &Held) -> Result<Held, &'static str> {
+        Err(NO_KERNEL)
     }
 
     fn parts(&self, of: &Held) -> Vec<Held> {
@@ -460,6 +524,12 @@ impl Steps for Builder<'_, '_, '_, '_> {
 impl Builder<'_, '_, '_, '_> {
     /// What such a name gives in a kernel.
     pub(super) fn composed(&mut self, head: Head, args: &[Held]) -> Result<Held, &'static str> {
+        // A field of a pose may hang on what is not computed yet.
+        for arg in args {
+            if self.leaves(arg)?.is_none() {
+                return Ok(What::Unknown.into());
+            }
+        }
         composed(self, head, args)
     }
 }

@@ -74,7 +74,7 @@ def tick_inputs(trees):
              + [(n, 'control ' + n.items[1].text) for n in facts.notes.get('control-reads', [])]
              + [(n, 'fired? ' + n.items[1].text) for n in facts.notes.get('fired-reads', [])]
              + [(n, ' '.join(i.text for i in n.items)) for n in facts.notes.get('status-reads', [])]
-             + [(n, ' '.join(i.text for i in n.items[:2])) for n in facts.notes.get('file-reads', [])]
+             + [(n, ' '.join(i.text for i in n.items[:2])) for n in facts.notes.get('file-reads', []) + facts.notes.get('timeline-files', [])]
              + [(u, u.name) for u in facts.uses if u.binding is None and u.name in ('tick-rate',) + TIME]
              + [(n, 'tick-dt') for calls in AT_TICK_DT for n in calls(facts)])
     found = {}

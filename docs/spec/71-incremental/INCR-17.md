@@ -11,7 +11,7 @@ source: "kern 7 Nr. 15"
 
 > Auf der CPU ist nichts klein, was über eine Sammlung läuft.
 
-Der vierte Satz von kern 7 Nr. 15, wörtlich ([[ADR-0085]]). Über eine Sammlung laufen `for-each` und jeder Operator über Sammlungen aus [[64-collections]], auch wo er eine baut, und eine Liste als Literal (P8). Ebenso laufen über eine Sammlung `take`, `take-last`, `drop-last`, `find`, `find-last`, `remove-where`, `update-where` und `flatten` ([[73-library]]), `merge` ([[EACH-33]]), `retain` ([[FADE-41]]) und, was aus einer Liste etwas zum Zeichnen baut, `curve`, `fit-curve` und `mesh` ([[77-draw]]). `draw-strokes` zeichnet je Element einen Strich ([[DRAW-54]]), und `draw` nennt F2, Antwort A, bei dem, was nicht feste Arbeit je Texel ist. `first` und `last` nehmen ein Element und laufen nicht über die Liste. Aus dem Paket „Text und Daten“ kommen dazu, was über einen Text läuft oder einen baut ([[82-text]]), und was über eine Liste oder eine Map läuft oder eine baut ([[85-data]]). Ein `for-each` ist nicht klein, auch wenn sein Körper klein ist ([[INCR-06]]):
+Der vierte Satz von kern 7 Nr. 15, wörtlich ([[ADR-0085]]). Über eine Sammlung laufen `for-each` und jeder Operator über Sammlungen aus [[64-collections]], auch wo er eine baut, und eine Liste als Literal (P8). Ebenso laufen über eine Sammlung `take`, `take-last`, `drop-last`, `find`, `find-last`, `remove-where`, `update-where` und `flatten` ([[73-library]]), `merge` ([[EACH-33]]), `retain` ([[FADE-41]]) und, was aus einer Liste etwas zum Zeichnen baut, `curve`, `fit-curve` und `mesh` ([[77-draw]]). `draw-strokes` zeichnet je Element einen Strich ([[DRAW-54]]), und `draw` nennt F2, Antwort A, bei dem, was nicht feste Arbeit je Texel ist. `first` und `last` nehmen ein Element und laufen nicht über die Liste. Aus dem Paket „Text und Daten“ kommen dazu, was über einen Text läuft oder einen baut ([[82-text]]), und was über eine Liste oder eine Map läuft oder eine baut ([[85-data]]). Aus „Schrift und Stereo“ kommen `layout`, `text` und `hud` dazu, die über einen Text laufen, und `draw-text`, das je Element einen zeichnet ([[96-lettering]]). Ein `for-each` ist nicht klein, auch wenn sein Körper klein ist ([[INCR-06]]):
 
 ```fuga clean value=2,2,2,2
 (let [xs (range 3)]
@@ -29,6 +29,13 @@ L S S S  (filter xs (fn [x] (< 0 x)))
 >>> report('(let [xs (range 3) n (+ (prev n 0) 1)] (+ n (or-else (first (take xs 2)) 0)))')
 L S S S  (range 3)
 L S S S  (take xs 2)
+```
+
+```pycon
+>>> report('(hud (draw-text (layout "a")) "b")', size=(4, 2))
+L S S S  (hud (draw-text (layout "a")) "b")
+L S S S  (draw-text (layout "a"))
+L S S S  (layout "a")
 ```
 
 Heißt ein eigener Operator wie eine dieser Formen, meint der Name ihn, und er ist klein, wenn sein Körper es ist ([[INCR-18]]):

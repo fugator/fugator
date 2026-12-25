@@ -312,6 +312,22 @@ Ebenso an jedem Texel eines Rasters ([[FADE-52]]). Der Körper braucht das Raste
   (every-when (= t 1) (let [r (mitte (fill (rel 1.0) (Stufe :n 1)) (fill (rel 1.0) (Stufe :n 2)))] t)))
 ```
 
+Ruft er nach dem Swap eine Instanz nicht mehr auf, die er davor aufrief, ist er auch geändert, obwohl sein Text derselbe ist. Hier mischt `mix` erst zwei Stufen und dann zwei Zahlen:
+
+```fuga clean value=1,1,1,4,4
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] a))
+(let [t (+ (prev t 0) 1)
+      x (Stufe :n 1)]
+  (every-when (= t 1) (let [m (mix x x 0.5)] t)))
+;; === swap 3
+(defrecord Stufe (n Int))
+(instance Lerp Stufe (lerp [a b w] a))
+(let [t (+ (prev t 0) 1)
+      x 1.0]
+  (every-when (= t 1) (let [m (mix x x 0.5)] t)))
+```
+
 Ein generischer `defop` kann sich mit immer größeren Typen aufrufen, hier mit einem Paar aus dem, was er bekam. An einem Paar mischt `lerp` jeden Teil mit dessen Instanz ([[DATA-07]]):
 
 ```fuga clean value=1,1,1,4,4

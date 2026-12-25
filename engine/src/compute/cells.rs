@@ -243,13 +243,12 @@ impl Standing {
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
-    /// The calls that computed an operator for the texels of a raster. They have no state (GPU-31),
-    /// but the model keeps bits of them, and so a swap must know of them.
-    pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
     /// How these stood when the `for-each` ran last, as long as no lane of it has lost one since.
     pub(super) arranged: BTreeMap<usize, Arranged>,
+    /// The instances of each `for-each` over a pool on the GPU: the state of its elements lies there (SWAP-58).
+    pub(super) on_the_gpu: BTreeSet<usize>,
     /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
     /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Rc<Column>>,

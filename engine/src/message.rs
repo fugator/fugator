@@ -67,7 +67,7 @@ pub(crate) fn heard<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Vec<Heard<'d>> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
@@ -82,7 +82,7 @@ pub(crate) fn heard<'d>(
             scoped,
             has_a_zone: zone.is_some(),
             needs_a_zone: false,
-            zone: zone.unwrap_or(Zone::UTC),
+            zone: zone.cloned().unwrap_or(Zone::utc()),
             left: &message.arguments,
         };
         let value = match cases(scoped, entry) {
@@ -132,7 +132,7 @@ pub(crate) fn written_as(
     value: &Value,
     of: &Declared,
     version: &Version<'_>,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Result<String, &'static str> {
     let mut line = String::new();
     let mut text = Text {
@@ -273,7 +273,7 @@ impl Arguments<'_> {
                 let count = match of {
                     Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
-                        Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
+                        Argument::Text(text) => civil::parsed(*of, text, &Zone::utc()),
                         _ => None,
                     },
                 };
@@ -296,14 +296,14 @@ impl Arguments<'_> {
             _ => return None,
         };
         self.needs_a_zone |= !self.has_a_zone && matches!(told, Told::Shown(..));
-        told.point(self.zone)
+        told.point(&self.zone)
     }
 }
 
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
-    zone: Option<Zone>,
+    zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
     out: &'t mut String,

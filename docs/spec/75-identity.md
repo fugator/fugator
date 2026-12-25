@@ -99,6 +99,8 @@ library_calls('event-id', 'new-id', 'id-of')
 
 ![[ID-06]]
 
+![[ID-09]]
+
 ![[ID-07]]
 
 ## `hash` und `hash-float`
@@ -148,6 +150,8 @@ library_calls('random', 'random2', 'random3')
 ![[RAND-01]]
 
 ![[RAND-02]]
+
+![[RAND-10]]
 
 ![[RAND-09]]
 

@@ -27,7 +27,7 @@ Satz S6 aus F1 Teil 4 ([[ADR-0104]], Karte 1, „A: Wie bei draw“; beantwortet
 ... (let [a (vec2 -1.0 0.0) b (vec2 1.0 0.0)]
 ...   (draw-strokes [(Spur :curve (curve [a a b b]) :width 1.0 :color (rgb 1.0 0.0 0.0))] :fragment {}))'''
 >>> picture(strich.format('(fn [f s] (Lage :color s.color :wet 0.5))'), 2, 2)
-'(:color 2x2[(0.5 0.0 0.0 0.5);(0.5 0.0 0.0 0.5)|(0.5 0.0 0.0 0.5);(0.5 0.0 0.0 0.5)] :wet 2x2[0.25;0.25|0.25;0.25])'
+'2x2[(Lage :color (0.5 0.0 0.0 0.5) :wet 0.25);(Lage :color (0.5 0.0 0.0 0.5) :wet 0.25)|(Lage :color (0.5 0.0 0.0 0.5) :wet 0.25);(Lage :color (0.5 0.0 0.0 0.5) :wet 0.25)]'
 >>> picture(strich.format('(fn [f s] 0.5)'), 2, 2)
 '2x2[0.25;0.25|0.25;0.25]'
 >>> picture(strich.format('(fn [f s] (rgb 0.0 1.0 0.0))'), 2, 2, None)

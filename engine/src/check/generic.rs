@@ -1,11 +1,11 @@
 //! What the library gives for values of any type: `Option` with its cases `Some` and `None`, `or-else` and the
-//! functions over lists (`73-library`), and those of curves, pairs and maps (`85-data`).
+//! functions over lists (`73-library`), and those of curves, pairs, maps and further ones over lists (`85-data`).
 
 use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::Generic;
-use crate::scope::Geometry;
+use crate::scope::{Common, Geometry};
 
 impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
@@ -14,6 +14,8 @@ impl Checker<'_, '_> {
             // Its first argument says over what it goes.
             Generic::OrElse => {
                 let out = self.types.left(self.line(id), Left::Waits);
+                let given = args.iter().map(|&arg| self.typ(arg));
+                self.followers.push(given.chain([out]).collect());
                 self.soon(Later::OrElse {
                     of: self.typ(args[0]),
                     node: id,
@@ -63,16 +65,20 @@ impl Checker<'_, '_> {
     fn with_its_signature(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         let line = self.line(id);
         let a = self.types.left(line, Left::Call);
-        let b = match of.is_of_pairs() {
+        let b = match of.is_of_pairs() || of == Generic::SortBy {
             true => self.types.left(line, Left::Call),
             false => ANY,
         };
         let wants = self.wanted_by(of, [a, b]);
         let in_each: Vec<_> = wants.iter().map(|&want| self.types.open(want)).collect();
         let mut known = [a, b];
-        let given = self.given(args);
-        for k in self.holes_last(&given) {
-            let (want, (got, arg)) = (wants[k], given[k]);
+        // Behind the place of an `at` may stand an edge rule that is none.
+        let given = self.given(&args[..wants.len()]);
+        for (k, (&want, &(got, arg))) in wants.iter().zip(&given).enumerate() {
+            let want = match self.types.name(want) {
+                Some(Name::List) => self.listed(self.types.args(want)[0], id),
+                _ => want,
+            };
             // An argument that does not fit says nothing of the variables in its type.
             if !self.expect(want, got, arg, MISFIT) {
                 for (known, variable) in known.iter_mut().zip([a, b]) {
@@ -85,7 +91,26 @@ impl Checker<'_, '_> {
         for of in known {
             self.soon(Later::NoFunction { of, node: id });
         }
-        if of != Generic::OrElse && self.unknown(&given) {
+        // DATA-21, DATA-23, DATA-36.
+        let needed = match of {
+            Generic::SortBy => Some((Common::Ord, known[1])),
+            Generic::Sort => Some((Common::Ord, known[0])),
+            Generic::Contains | Generic::Distinct => Some((Common::Eq, known[0])),
+            _ => None,
+        };
+        if let Some((interface, of)) = needed {
+            self.soon(Later::Needs {
+                interface: self.scoped.common(interface),
+                of,
+                node: id,
+            });
+        }
+        if let (Generic::At(_), &[_, _, rule]) = (of, args) {
+            // Another edge rule, or a hole that may become one (DATA-29).
+            self.give_up(&[self.typ(rule)]);
+        }
+        let gives_what_it_gives = matches!(of, Generic::OrElse | Generic::At(_));
+        if !gives_what_it_gives && self.unknown(&given) {
             return ANY;
         }
         // What becomes the key of a map is one (DATA-15, DATA-43).
@@ -100,9 +125,10 @@ impl Checker<'_, '_> {
 
     /// What a call gives that has another number of arguments.
     pub(super) fn of_a_wrong_generic(&mut self, of: Generic, args: &[usize]) -> Type {
-        match of == Generic::OrElse || self.has_a_hole(&self.given(args)) {
-            true => ANY,
-            false => self.given_by(of, [ANY; 2]),
+        match of {
+            Generic::OrElse => ANY,
+            _ if self.unknown(&self.given(args)) => ANY,
+            _ => self.given_by(of, [ANY; 2]),
         }
     }
 
@@ -140,6 +166,12 @@ impl Checker<'_, '_> {
                 vec![types.list(pair)]
             }
             Generic::GroupBy => vec![types.list(b), types.function(&[b], a)],
+            Generic::SortBy => vec![types.list(a), types.function(&[a], b)],
+            Generic::Sort | Generic::Reverse | Generic::Distinct => vec![types.list(a)],
+            Generic::Drop | Generic::At(_) | Generic::AtOrFail => vec![types.list(a), INT],
+            Generic::SetAt => vec![types.list(a), INT, a],
+            Generic::Contains => vec![types.list(a), a],
+            Generic::IsNone => vec![types.made(Name::Option, &[a])],
         }
     }
 
@@ -147,13 +179,15 @@ impl Checker<'_, '_> {
     fn given_by(&mut self, of: Generic, [a, b]: [Type; 2]) -> Type {
         let types = &mut self.types;
         match of {
-            Generic::OrElse => a,
+            Generic::OrElse | Generic::AtOrFail => a,
+            Generic::Contains | Generic::IsNone => BOOL,
             Generic::Some
             | Generic::None
             | Generic::First
             | Generic::Last
             | Generic::Find
-            | Generic::FindLast => types.made(Name::Option, &[a]),
+            | Generic::FindLast
+            | Generic::At(_) => types.made(Name::Option, &[a]),
             Generic::RemoveWhere
             | Generic::UpdateWhere
             | Generic::Flatten
@@ -161,7 +195,13 @@ impl Checker<'_, '_> {
             | Generic::TakeLast
             | Generic::DropLast
             | Generic::Points
-            | Generic::Keys => types.list(a),
+            | Generic::Keys
+            | Generic::SortBy
+            | Generic::Sort
+            | Generic::Reverse
+            | Generic::Drop
+            | Generic::SetAt
+            | Generic::Distinct => types.list(a),
             Generic::LengthOf => FLOAT,
             Generic::Pair => types.made(Name::Pair, &[a, b]),
             Generic::Get => types.made(Name::Option, &[b]),
