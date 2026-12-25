@@ -440,6 +440,7 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
+| `a larger film or picture than the engine counts` | a side, a rate, a duration or the number of a picture beyond what the engine holds, also one that a line of a script names |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
@@ -847,7 +848,9 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   the recording holds that as well, as an input of the tick: `film :late 26 :shows 25`, or `fotos :late "a.jpg"` of a
   folder (MEDIA-05). What stands is found out once in a tick of `show`, for all that read it there (MEDIA-06).
 - A film that comes into a show that has begun long ago, with a swap or because the program reads it only then, is
-  opened where the clock of `main` is, so that its first tick shows it (MEDIA-02).
+  opened where the show is, and follows it until the first tick can read it (MEDIA-02). That holds for one that the
+  program reads without a time; any other comes there as with a jump, and so does one that takes longer to unpack than
+  it lasts.
 - There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
   through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,

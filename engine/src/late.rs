@@ -3,7 +3,6 @@
 //! and a rehearsal with that line shows the same picture without the files.
 
 use std::collections::HashMap;
-use std::collections::hash_map::Entry;
 
 use crate::Value;
 use crate::leaf::{self, Kind as Leaf, string_of};
@@ -73,11 +72,14 @@ impl Late {
 }
 
 /// Which picture stands where a tick reads one, in one tick of `show`: that is found out once, and holds for every tick
-/// that begins in it (MEDIA-06).
+/// that begins in it (MEDIA-06). No island reads a picture so far whose ticks begin between two of `show`; one that does
+/// can find another content there than the tick before it, and has to ask that anew.
 #[derive(Debug, Default)]
 pub(crate) struct Stands {
-    /// Of these sources, by their numbers, and these pictures; none where none stands.
-    found: HashMap<(usize, Named), Option<usize>>,
+    /// What the lines of a script say of these sources, by their numbers, and these pictures; none where none stands.
+    said: HashMap<(usize, Named), Option<usize>>,
+    /// What was found out, by the numbers of the pictures: two files of a folder can have one name.
+    found: HashMap<(usize, usize), Option<usize>>,
     /// Those that were not there, and that no line has said, each with its source.
     late: Vec<(usize, Late)>,
 }
@@ -85,12 +87,13 @@ pub(crate) struct Stands {
 impl Stands {
     /// The next tick of `show` begins.
     pub(crate) fn begins(&mut self) {
+        self.said.clear();
         self.found.clear();
     }
 
     /// A line of a script says that this one is not there.
     pub(crate) fn lacks(&mut self, source: usize, late: Late) {
-        self.found.insert((source, late.picture), late.shows);
+        self.said.insert((source, late.picture), late.shows);
     }
 
     /// The number of the picture that stands where a tick reads this one, whose number is `number`; none where none does.
@@ -101,17 +104,18 @@ impl Stands {
         (picture, number): (Named, usize),
         finds: impl FnOnce() -> Option<usize>,
     ) -> Option<usize> {
-        match self.found.entry((source, picture)) {
-            Entry::Occupied(found) => *found.get(),
-            Entry::Vacant(place) => {
-                let shows = finds();
-                if shows != Some(number) {
-                    let picture = place.key().1.clone();
-                    self.late.push((source, Late { picture, shows }));
-                }
-                *place.insert(shows)
-            }
+        let of = (source, picture);
+        if let Some(shows) = self.said.get(&of) {
+            return *shows;
         }
+        *self.found.entry((source, number)).or_insert_with(|| {
+            let shows = finds();
+            if shows != Some(number) {
+                let picture = of.1;
+                self.late.push((source, Late { picture, shows }));
+            }
+            shows
+        })
     }
 
     /// Those that were not there since this was asked last.
@@ -159,6 +163,29 @@ mod tests {
         assert_eq!(stands.told(), []);
         stands.begins();
         assert_eq!(stands.instead_of(0, picture(), || Some(26)), Some(26));
+        assert_eq!(stands.told(), []);
+    }
+
+    /// Two files of a folder can have one name, such as `ké.png` once with one character and
+    /// once with two: a line means both, and otherwise each is looked for by itself.
+    #[test]
+    fn two_pictures_of_one_name_are_two() {
+        let mut stands = Stands::default();
+        let picture = |number| (Named::Name("a.jpg".to_string()), number);
+        for number in [0, 1] {
+            let finds = || Some(number);
+            assert_eq!(stands.instead_of(0, picture(number), finds), Some(number));
+        }
+        stands.begins();
+        let late = Late {
+            picture: picture(0).0,
+            shows: None,
+        };
+        stands.lacks(0, late);
+        for number in [0, 1] {
+            let finds = || Some(number);
+            assert_eq!(stands.instead_of(0, picture(number), finds), None);
+        }
         assert_eq!(stands.told(), []);
     }
 }

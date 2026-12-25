@@ -6,8 +6,8 @@ use std::fmt::Debug;
 use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::medium::{Fit, Medium};
 
@@ -32,6 +32,8 @@ pub trait Media: Debug + Send + Sync {
 pub struct Opening<'o> {
     /// `Image`, `Images`, `Video` or `Sound`.
     pub kind: &'static str,
+    /// The name of the source in the program.
+    pub source: &'o str,
     /// The file, or the folder of an `Images`: what it is known by. It is opened through `lies`.
     pub path: &'o Path,
     pub lies: &'o Arc<dyn Lies>,
@@ -44,9 +46,25 @@ pub struct Opening<'o> {
     pub fit: Fit,
     /// Whether it begins again at its end (FILE-05).
     pub loops: bool,
-    /// How long the show goes on by now, where the program reads the film without a time and so sees the picture of that
-    /// time (FILE-02); none before the show begins.
-    pub now: Option<Duration>,
+    /// The clock by which a film goes that the program reads without a time (FILE-02).
+    pub show: Option<&'o Show>,
+}
+
+/// How long the show goes on. All that have it see when it begins.
+#[derive(Clone, Debug, Default)]
+pub struct Show(Arc<Mutex<Option<Instant>>>);
+
+impl Show {
+    /// It began then.
+    pub fn begins(&self, at: Instant) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
+    }
+
+    /// Its time by now; none before it has begun.
+    pub fn time(&self) -> Option<Duration> {
+        let begun = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        Some(begun?.elapsed())
+    }
 }
 
 /// Where a source lies. Whoever reads from it, also later, opens it here each time.

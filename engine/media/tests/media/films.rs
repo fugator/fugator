@@ -4,9 +4,9 @@
 use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use fugator::media::{Media, Opened, Opening};
+use fugator::media::{Media, Opened, Opening, Show};
 use fugator::medium::{Fit, Inside, Onto};
 use fugator_media::Files;
 
@@ -111,18 +111,7 @@ fn a_program_shows_two_places_of_a_film_at_once() {
 
 #[test]
 fn a_film_that_begins_again_has_its_first_picture_ready() {
-    let path = file("steady.mp4");
-    let film = Files::default().opens(&Opening {
-        kind: "Video",
-        path: &path,
-        lies: &(Arc::new(path.clone()) as _),
-        files: &[],
-        size: Some(SIZE),
-        fit: Fit::Contain,
-        loops: true,
-        now: None,
-    });
-    let inside = inside(&film.unwrap());
+    let inside = film_of(&Files::default(), "a", true, None);
     comes(&*inside, 48, 48);
     comes(&*inside, 49, 49);
     // As long as the last one stands, those behind it are unpacked.
@@ -134,27 +123,43 @@ fn a_film_that_begins_again_has_its_first_picture_ready() {
     }
 }
 
-/// MEDIA-02: a film that comes into a show that has begun long ago stands in its first tick where the show is, and so one
-/// begins there that is read from its begin.
+/// Opens a film of a source with this name.
+fn film_of(files: &Files, source: &str, loops: bool, show: Option<&Show>) -> Arc<dyn Inside> {
+    let path = file("steady.mp4");
+    let film = files.opens(&Opening {
+        kind: "Video",
+        source,
+        path: &path,
+        lies: &(Arc::new(path.clone()) as _),
+        files: &[],
+        size: Some(SIZE),
+        fit: Fit::Contain,
+        loops,
+        show,
+    });
+    inside(&film.unwrap())
+}
+
+/// MEDIA-02: a film that comes into a show that has begun long ago stands in its first tick where the show is, also where
+/// another source shows the same file elsewhere, and so one begins there that is read from its begin.
 #[test]
 fn a_film_that_comes_later_is_there_at_once() {
-    let path = file("steady.mp4");
     for (now, loops, number) in [(1000, false, 25), (3000, true, 25), (90_000, false, 49)] {
-        let film = Files::default().opens(&Opening {
-            kind: "Video",
-            path: &path,
-            lies: &(Arc::new(path.clone()) as _),
-            files: &[],
-            size: Some(SIZE),
-            fit: Fit::Contain,
-            loops,
-            now: Some(Duration::from_millis(now)),
-        });
-        let inside = inside(&film.unwrap());
+        let files = Files::default();
+        let other = film_of(&files, "a", loops, None);
+        comes(&*other, 10, 10);
+        let show = Show::default();
+        show.begins(Instant::now() - Duration::from_millis(now));
+        let inside = film_of(&files, "b", loops, Some(&show));
         // Reading it takes some time too, and the show goes on meanwhile.
-        let stands = seen(&*inside, number, ONTO).unwrap();
-        assert!((number..number + 5).contains(&stands), "{stands}");
+        let there = seen(&*inside, number, ONTO).unwrap();
+        assert!((number..number + 5).contains(&there), "{there}");
         assert_eq!(seen(&*inside, 0, ONTO), Some(0));
+        // A source without a clock has shown nothing yet, and once it is read anew it goes on where it was.
+        let inside = film_of(&files, "c", loops, None);
+        assert_eq!(stands(&*inside, 40, ONTO), None);
+        let again = film_of(&files, "a", loops, None);
+        assert_eq!(stands(&*again, 40, ONTO), Some(10));
     }
 }
 

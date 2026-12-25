@@ -278,13 +278,14 @@ fn a_file_is_opened_only_as_long_as_it_is_in_reach() {
     let lies: Arc<dyn Lies> = Arc::clone(&closes) as _;
     let opened = Files::default().opens(&Opening {
         kind: "Images",
+        source: "a",
         path: &folder.0,
         lies: &lies,
         files: &files,
         size: Some([4, 4]),
         fit: Fit::Contain,
         loops: false,
-        now: None,
+        show: None,
     });
     let inside = inside(&opened.unwrap());
     closes.1.store(true, Ordering::Relaxed);

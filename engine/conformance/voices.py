@@ -22,7 +22,7 @@ HEAD = '''(Sound a :file "a.wav")
 '''
 SCRIPT = ''';; @ 0 a (Sound :duration 1.5)
 ;; @ 0 b (Video :fps 25 :duration 4.0 :size 2 1)
-;; @ 0 e (Images :size 2 1 :names "a.png" "b.png" "c.png")
+;; @ 0 e (Images :size 2 1 :names "a.png" "b.png" "a.png")
 '''
 ANEW = ''';; @ 0 a (Sound :duration 0.75)
 ;; @ 0 b (Video :fps 50 :duration 1.0 :size 2 1)

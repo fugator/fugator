@@ -551,13 +551,14 @@ mod tests {
     fn opened(path: &Path) -> Result<Arc<Sound>, String> {
         let opened = sound(&Opening {
             kind: "Sound",
+            source: "a",
             path,
             lies: &(Arc::new(path.to_path_buf()) as _),
             files: &[],
             size: None,
             fit: Fit::Contain,
             loops: false,
-            now: None,
+            show: None,
         })?;
         let inside: Arc<dyn Any + Send + Sync> = Arc::clone(opened.medium.inside().unwrap()) as _;
         Ok(Arc::clone(&inside.downcast::<Heard>().unwrap().0))

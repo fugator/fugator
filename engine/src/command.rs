@@ -511,6 +511,12 @@ impl Stage<'_, '_, '_> {
         });
     }
 
+    fn begins_now(&mut self) {
+        let now = Instant::now();
+        self.begun = Some(now);
+        self.disk.show.begins(now);
+    }
+
     /// The lines that have come in until this moment; none after a problem, or behind the last one.
     fn lines_until(&mut self, begins: Instant) -> Option<Vec<Incoming>> {
         let left = || begins.saturating_duration_since(Instant::now());
@@ -552,13 +558,12 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         self.screen.is_of_a_version_before = true;
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
-        self.disk.begun = self.begun;
         self.disk.loads(sources);
     }
 
@@ -566,13 +571,12 @@ impl Host for Stage<'_, '_, '_> {
         let loaded = self.disk.loaded(waits)?;
         if waits {
             // The show begins once everything is there.
-            self.begun = Some(Instant::now());
+            self.begins_now();
         }
         Some(loaded)
     }
 
     fn uses(&mut self, sources: Vec<&str>) {
-        self.disk.begun = self.begun;
         self.disk.uses(&sources);
     }
 
