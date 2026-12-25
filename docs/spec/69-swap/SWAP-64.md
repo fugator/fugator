@@ -392,6 +392,20 @@ Liest für jedes Bild ein eigenes `prev`, zählt für jedes sein eigener Startwe
   s.b)
 ```
 
+Eine Größe hat nur, was ein `prev` liest. Steht ein `prev` allein in einem Zweig, merkt sich die Island an derselben Stelle auch, ob der Zweig lief ([[ENTER-04]]); das übernimmt der Swap, wie es ist. Hier zeigt das Stück ab Tick 3 das vorige Bild, und der Swap ändert nichts:
+
+```fuga clean value=1.0,2.0,2.0,3.0
+(defrecord Lage (bild Float) (n Int))
+(let [t (+ (prev t 0) 1)
+      s (Lage :bild (+ (prev s.bild 0.0) 1.0) :n t)]
+  (if (< t 3) s.bild (prev s.bild 0.0)))
+;; === swap 2
+(defrecord Lage (bild Float) (n Int))
+(let [t (+ (prev t 0) 1)
+      s (Lage :bild (+ (prev s.bild 0.0) 1.0) :n t)]
+  (if (< t 3) s.bild (prev s.bild 0.0)))
+```
+
 Beim Programm mit `u` und `v` hält das Modell ohne `confirm` an. Ob das Bild kleiner wird, muss es vor dem Swap wissen, und im Startwert eines ganzen Records folgt es der Größe nicht (Kasten `gpu-state`):
 
 ```fuga clean open=gpu-state size=2x1 ticks=4
@@ -492,7 +506,7 @@ def beginnings(cell, side):
         form = side.nodes[site(cell)]
         return [((), start, form) for start in form.items[1:2]]
     forms = [side.nodes[p.place] for p in side.facts.notes.get('prevs', [])
-             if p.head == 'prev' and (p.place == site(cell) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side))]
+             if p.head == 'prev' and ((p.place, None) == (site(cell), cell[1]) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side))]
     return [(fields_behind(form, cell), form.items[2], form) for form in forms]
 
 
