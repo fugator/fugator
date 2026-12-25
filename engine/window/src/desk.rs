@@ -1,5 +1,5 @@
-//! What stands in the window and what one does there: the picture, beside it the Controls and triggers, or where one has
-//! put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
+//! What stands in the window and what one does there: the picture, beside it the graph and the Controls and triggers, or
+//! where one has put them (ADR-0155, ADR-0163), below what the engine has to say. It knows neither the window nor the GPU: it takes
 //! what was told, and gives what was asked for.
 
 use std::collections::VecDeque;
@@ -15,6 +15,7 @@ use fugator::{Program, Size, Value};
 use crate::areas::{Area, Areas};
 use crate::paint::PICTURE;
 use crate::performer::{Latest, News};
+use crate::sheet::Sheet;
 
 /// The key that makes the picture fill the screen, and brings everything back.
 pub const ALONE: Key = Key::F11;
@@ -40,6 +41,8 @@ pub struct Desk {
     /// What the program is called.
     name: String,
     size: Size,
+    /// Its graph.
+    sheet: Sheet,
     faders: Vec<Fader>,
     triggers: Vec<String>,
     /// The lines that are not judged yet, in their order.
@@ -172,6 +175,7 @@ impl Desk {
         Desk {
             name,
             size,
+            sheet: Sheet::default(),
             faders: Vec::new(),
             triggers: Vec::new(),
             sent: VecDeque::new(),
@@ -190,6 +194,11 @@ impl Desk {
     /// What the program is called.
     pub fn name(&self) -> &str {
         &self.name
+    }
+
+    /// Its graph, as it stands there.
+    pub fn sheet(&self) -> &Sheet {
+        &self.sheet
     }
 
     /// Whether nothing is to be seen but the picture, on the whole screen (ADR-0155 sentence 2).
@@ -287,6 +296,7 @@ impl Desk {
     /// The program has this text from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
     fn has(&mut self, text: &str) {
+        self.sheet.has(text);
         let size = self.size;
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
@@ -308,6 +318,7 @@ impl Desk {
         if is_pressed(ALONE, ui) || (self.is_alone && is_pressed(Key::Escape, ui)) {
             self.is_alone = !self.is_alone;
         }
+        self.sheet.hides();
         let mut asked = Vec::new();
         if self.is_alone {
             let central = egui::CentralPanel::default().frame(Frame::NONE);
@@ -319,14 +330,15 @@ impl Desk {
         egui::Panel::bottom("says").show(ui, |ui| self.says(areas, ui, &mut asked));
         let moves_nothing = self.faders.is_empty() && self.triggers.is_empty();
         let seen: &[Area] = if moves_nothing {
-            &[Area::Picture]
+            &[Area::Graph, Area::Picture]
         } else {
-            &[Area::Picture, Area::Controls]
+            &Area::ALL
         };
         let filled = Frame::NONE.fill(ui.visuals().panel_fill);
         let central = egui::CentralPanel::default().frame(filled);
         central.show(ui, |ui| {
             areas.show(ui, seen, |area, ui| match area {
+                Area::Graph => self.sheet.show(ui),
                 Area::Picture => self.sees(ui),
                 Area::Controls => self.moves(ui, &mut asked),
             });

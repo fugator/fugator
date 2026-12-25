@@ -16,9 +16,11 @@
 mod build;
 mod command;
 mod data;
+pub mod drawing;
 mod face;
 mod known;
 mod layout;
+pub mod look;
 mod page;
 mod svg;
 
@@ -71,6 +73,28 @@ pub enum Kind {
     Function,
     /// An expression that stands too deep in others to be drawn, as its text.
     Text,
+}
+
+impl Kind {
+    /// What it is called.
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Divider => "divider",
+            Kind::Main => "main",
+            Kind::Definition => "definition",
+            Kind::Island => "island",
+            Kind::Card => "card",
+            Kind::Call => "call",
+            Kind::Effect => "effect",
+            Kind::Source => "source",
+            Kind::Value => "value",
+            Kind::Before => "before",
+            Kind::Form => "form",
+            Kind::Branch => "branch",
+            Kind::Function => "function",
+            Kind::Text => "text",
+        }
+    }
 }
 
 /// A node, or a region with nodes inside.
@@ -175,5 +199,48 @@ impl Graph {
             End::Input(node, _) => self.nodes[node].parent,
             End::Output(node) => Some(node),
         }
+    }
+
+    /// The wires that lead to a node and away from it, by their numbers. One that goes through the edge of
+    /// a region goes on beyond it, and so do these.
+    pub fn wires_of(&self, node: usize) -> Vec<usize> {
+        let goes_on = |end: End| match end {
+            End::Input(node, k) => self.nodes[node].inputs[k].of == Entry::Through,
+            End::Output(_) => false,
+        };
+        let mut out = Vec::new();
+        // The ends from which it goes on, and whether back to where a value comes from.
+        let inputs = 0..self.nodes[node].inputs.len();
+        let mut todo: Vec<(End, bool)> = inputs.map(|k| (End::Input(node, k), true)).collect();
+        todo.push((End::Output(node), false));
+        while let Some((end, is_back)) = todo.pop() {
+            for (k, &Wire { from, to, .. }) in self.wires.iter().enumerate() {
+                let (near, far) = if is_back { (to, from) } else { (from, to) };
+                if near == end {
+                    out.push(k);
+                    todo.extend(goes_on(far).then_some((far, is_back)));
+                }
+            }
+        }
+        out.sort_unstable();
+        out
+    }
+
+    /// What there is to say about a node besides what it is: the names of its value, and what it keeps, reads
+    /// and does.
+    pub fn says(&self, node: usize) -> Vec<String> {
+        let of = &self.nodes[node];
+        let mut out = Vec::new();
+        if !of.names.is_empty() {
+            out.push(format!("named {}", of.names.join(", ")));
+        }
+        if of.state {
+            out.push("keeps state".to_string());
+        }
+        if !of.reads.is_empty() {
+            out.push(format!("reads {}", of.reads.join(", ")));
+        }
+        out.extend(of.effect.map(|number| format!("effect {number}")));
+        out
     }
 }

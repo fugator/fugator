@@ -4,8 +4,8 @@
 
 use std::fmt::Write;
 
-use super::svg::{escaped, word};
-use super::{End, Entry, Graph, Kind, Layout, Node, svg};
+use super::svg::{code, escaped};
+use super::{Graph, Kind, Layout, Node, look, svg};
 use crate::json::Json;
 
 const STYLE: &str = include_str!("page.css");
@@ -21,6 +21,9 @@ pub fn page(name: &str, text: &str, graph: &Graph, layout: &Layout) -> String {
         let _ = writeln!(lines, "{line}");
     }
     let name = escaped(name);
+    let key =
+        look::KEY.map(|(is, what)| format!("<span style=\"--is:{}\">{what}</span>", code(is)));
+    let key = key.concat();
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
@@ -32,10 +35,7 @@ pub fn page(name: &str, text: &str, graph: &Graph, layout: &Layout) -> String {
          <main><div id=\"text\"><pre class=\"lines\" aria-hidden=\"true\">\n{lines}</pre>\
          <pre class=\"text\">\n{}</pre></div>\n<div id=\"graph\">{}</div></main>\n\
          <footer><span id=\"said\">Click a node to see its text, or the text to see its node.</span>\
-         <span class=\"key\"><span style=\"--is:#7fb2ff\">reads from outside</span>\
-         <span style=\"--is:#f0cf57\">keeps state</span>\
-         <span style=\"--is:#ff9d6b\">effect</span>\
-         <span style=\"--is:#b79cf5\">fn</span></span></footer>\n\
+         <span class=\"key\">{key}</span></footer>\n\
          <script type=\"application/json\" id=\"places\">{}</script>\n\
          <script>\n{SCRIPT}</script>\n</body>\n</html>\n",
         count(nodes, "node"),
@@ -47,8 +47,8 @@ pub fn page(name: &str, text: &str, graph: &Graph, layout: &Layout) -> String {
     )
 }
 
-/// What the script needs of each node and of each wire. The names in it are from the text, so a `<`
-/// stands as its number: nothing in it can end the element around it.
+/// What the script needs of each node: its place in the text, its wires and what is said of it. The names in
+/// it are from the text, so a `<` stands as its number: nothing in it can end the element around it.
 fn places(text: &str, graph: &Graph) -> String {
     // The script counts the text as browsers do, in units of UTF-16.
     let mut units = vec![0; text.len() + 1];
@@ -58,48 +58,20 @@ fn places(text: &str, graph: &Graph) -> String {
         count += c.len_utf16() as i64;
     }
     units[text.len()] = count;
-    let nodes = Json::list(&graph.nodes, |node| {
+    let nodes = Json::list(graph.nodes.iter().enumerate(), |(k, node)| {
+        let wires = graph.wires_of(k);
+        let title = match node.title.as_str() {
+            "" => node.kind.word(),
+            title => title,
+        };
+        let mut says = vec![format!("line {}: {title}", node.line)];
+        says.extend(graph.says(k));
         Json::object([
             ("from", Json::Int(units[node.range.start])),
             ("to", Json::Int(units[node.range.end])),
-            ("says", Json::Text(says(node))),
+            ("wires", Json::list(wires, |k| Json::Int(k as i64))),
+            ("says", Json::Text(says.join(", "))),
         ])
     });
-    // An end is the number of the node with `o` for its output, `i` for an input, and `t` for one
-    // through which the wire goes on inside.
-    let end = |end: End| {
-        Json::Text(match end {
-            End::Output(node) => format!("{node}o"),
-            End::Input(node, k) => match graph.nodes[node].inputs[k].of {
-                Entry::Through => format!("{node}t{k}"),
-                _ => format!("{node}i{k}"),
-            },
-        })
-    };
-    let wires = Json::list(&graph.wires, |wire| {
-        Json::List(vec![end(wire.from), end(wire.to)])
-    });
-    let all = Json::object([("nodes", nodes), ("wires", wires)]);
-    all.to_string().replace('<', "\\u003c")
-}
-
-/// A line about a node.
-fn says(node: &Node) -> String {
-    let mut out = format!("line {}: {}", node.line, node.title);
-    if node.title.is_empty() {
-        out.push_str(word(node.kind));
-    }
-    if !node.names.is_empty() {
-        let _ = write!(out, ", named {}", node.names.join(", "));
-    }
-    if node.state {
-        out.push_str(", keeps state");
-    }
-    if !node.reads.is_empty() {
-        let _ = write!(out, ", reads {}", node.reads.join(", "));
-    }
-    if let Some(number) = node.effect {
-        let _ = write!(out, ", effect {number}");
-    }
-    out
+    nodes.to_string().replace('<', "\\u003c")
 }
