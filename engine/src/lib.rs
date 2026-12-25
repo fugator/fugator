@@ -907,9 +907,13 @@ fn value_beside(
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
     let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
-    // What has a finding, reads, acts or has state is no value of a script.
+    // What has a finding, reads, acts or has state is no value of a script. That nothing fixes the type of a `Result`
+    // is none: the output that delivers it says it (FILE-89).
     let first = tree.nodes()[node].line;
-    if checked.findings.iter().any(|of| of.line >= first) {
+    let is_a_result = matches!(tree.head(node), Some("Ok" | "Err"));
+    let is_fixed = |of: &Finding| is_a_result && of.code == "E-TYP-01";
+    let mut findings = checked.findings.iter().filter(|of| of.line >= first);
+    if findings.any(|of| !is_fixed(of)) {
         return Err(source::NO_LINE);
     }
     if let Some(reason) = checked.unstated.or(checked.open) {
@@ -930,7 +934,8 @@ fn value_beside(
 fn is_the_same_anywhere(value: &str, hides: Option<&HashSet<String>>) -> bool {
     let of_the_library = |word: &str| {
         let is_hidden = || hides.is_none_or(|hides| hides.contains(word));
-        matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
+        // No definition hides the cases of a `Result` and its `Error` (MOD-31, FAIL-42).
+        matches!(word, "+" | "-" | "Ok" | "Err" | "Error") || message::WORDS.contains(&word) && !is_hidden()
     };
     let is_one = |tree: Tree<'_>| {
         let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {

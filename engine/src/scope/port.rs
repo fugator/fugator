@@ -2,6 +2,7 @@
 //! which outputs a program has, who reads them, and what the checker finds on that without types.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
 use super::defop::{Declared, Reading};
 use super::device::is_a_declaration;
@@ -198,6 +199,17 @@ impl<'a> Walk<'_, 'a> {
             }
         }
         self.out.outside.islands = islands;
+        // A `Folder` delivers the name of each file that is written, or why it is not (FILE-89).
+        let result = [Declared::String, Declared::Named(self.out.error)];
+        let result = Declared::Result(Rc::new(result));
+        let outside = &mut self.out.outside;
+        for device in &outside.sources.devices {
+            if let Ports::Files(port) = device.kind.ports
+                && let Some(output) = device.output(port)
+            {
+                outside.outputs[output].declared = Some(result.clone());
+            }
+        }
     }
 
     /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
