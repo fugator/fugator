@@ -31,7 +31,7 @@
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
-//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `seconds` and `cycle` (`74-time`);
+//! - [`time`]: `now`, `tick-dt`, `tick-rate`, `wall-clock` and the functions over times (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`text`]: the functions over text, and the pattern of a `format` (`82-text`);
 //! - [`unknown`]: forms that are not written as they must be, and what nobody knows (ADR-0109, ADR-0010);
@@ -85,10 +85,12 @@ mod time;
 mod unknown;
 
 use std::collections::{HashMap, HashSet};
+use std::ops::Range;
 use std::rc::Rc;
 
 use crate::calls;
 use crate::check::NON_FINITE;
+use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
 use crate::effect::Goal;
@@ -97,7 +99,6 @@ use crate::identity::Maker;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::{Generic, Noise, Vector};
 use crate::medium::Look;
-use crate::message;
 use crate::module::{self, Modules};
 use crate::op::Op;
 use crate::part;
@@ -111,12 +112,14 @@ use crate::{Finding, Size};
 use definitions::{Definitions, Meaning};
 use effect::Effects;
 use purity::Site;
+use record::Builder;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
+pub(crate) use identity::CallSite;
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
@@ -210,6 +213,8 @@ pub(crate) enum Hole {
     /// The name of a `defop` that is not written as it must be: nothing says what type it has, but each use
     /// of it is one of some type.
     Defop,
+    /// The name of a method that an interface declares, or a call of one, where another definition has the name, too.
+    Method,
 }
 
 /// What a node is for the checker and the tick.
@@ -356,6 +361,15 @@ pub(crate) enum Role {
     Constant(f32),
     /// A call of `seconds` or `cycle` over the other children (TIME-09, TIME-12).
     Timed(Timed),
+    /// A call of a function over civil time (`74-time`, from TIME-33 on) over the other children.
+    Dated(Dated),
+    /// A `format-time` (TIME-44): its arguments; its pattern, where that stands in the text of the call; and what
+    /// stands behind `:lang`, in which no language is one that nobody knows (TIME-47).
+    FormatTime {
+        args: Vec<usize>,
+        pattern: Option<Vec<civil::Part>>,
+        lang: Option<Option<Language>>,
+    },
     /// A call of a function of `75-identity` over the other children.
     Make(Maker),
     /// A call of a function of `82-text` over the other children.
@@ -443,6 +457,8 @@ pub(crate) enum Role {
     Element,
     /// A list with its elements (COLL-05).
     List(Vec<usize>),
+    /// A map in braces: each key and behind it its value (DATA-09).
+    Map(Vec<usize>),
     /// The empty list of a type that is written (COLL-60).
     Empty(Declared),
     /// A call of an operation over collections (COLL-01): its arguments, and its options, each with
@@ -538,9 +554,8 @@ pub(crate) enum Given {
         on_the_gpu: bool,
         is_read: bool,
     },
-    /// A list or an `Option`, and nobody knows of what.
-    List,
-    Option,
+    /// What this name of the library gives, and nobody knows of what.
+    Generic(Generic),
     /// A camera (CAM-04).
     Camera,
     /// A picture in colour (MATH-49).
@@ -577,6 +592,10 @@ impl Role {
                 | Role::Texel { .. }
                 | Role::Draw(_)
                 | Role::Grain { .. }
+                | Role::Miscalled {
+                    gives: Given::Picture,
+                    ..
+                }
                 | Role::Vector { .. }
                 | Role::Prev { delay: Some(_), .. }
         )
@@ -607,10 +626,11 @@ impl Role {
         }
     }
 
-    /// Whether it is a list, or goes over a collection: none of these is small (INCR-17).
+    /// Whether it is a list or a map, or goes over a collection: none of these is small (INCR-17).
     fn is_over_a_collection(&self) -> bool {
         match self {
             Role::List(_)
+            | Role::Map(_)
             | Role::Empty(_)
             | Role::Operation { .. }
             | Role::Pool { .. }
@@ -685,6 +705,16 @@ impl Use {
     }
 }
 
+/// A name in a form where the checker does not look.
+#[derive(Debug)]
+pub(crate) struct Unseen {
+    pub(crate) leaf: usize,
+    /// What it means.
+    pub(crate) binding: usize,
+    /// Whether the form defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42).
+    pub(crate) is_in_a_definition: bool,
+}
+
 /// A program of which the engine lacks no part, with its names resolved.
 #[derive(Debug)]
 pub(crate) struct Scoped {
@@ -709,8 +739,8 @@ pub(crate) struct Scoped {
     pub(crate) open: Option<&'static str>,
     /// Of the reasons to stop those that one node gives, with the first such node of each.
     places: Vec<(&'static str, usize)>,
-    /// The bindings that a name means in a form where the checker does not look (FIND-04, FIND-14).
-    pub(crate) under_unknown: Vec<usize>,
+    /// The names in the forms where the checker does not look (FIND-04, FIND-14).
+    pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
     /// The names of definitions of the program as values, and the calls of them.
@@ -718,6 +748,12 @@ pub(crate) struct Scoped {
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
     /// output, of a port or of a case in a pattern is none.
     holes: HashSet<usize>,
+    /// Each form that stands for another tree: `hold-when`, and `prev` with `:reset`. As long as there is one,
+    /// nothing else here says anything ([`Tree::rewritten`]).
+    pub(crate) rewrites: HashSet<usize>,
+    /// Whether a `hold-when` stands as a case of a `defenum`, where it is a `let`, and another one as an expression.
+    /// The model takes that one for a call of this case and leaves it as it is, against REWRITE-03.
+    pub(crate) is_a_rewrite_called: bool,
     /// The effects of the program and where they stand.
     effects: Effects,
     /// The islands of the program and its ports.
@@ -739,10 +775,14 @@ pub(crate) struct Scoped {
     pub(crate) texels: Vec<(Declared, usize)>,
     /// The same for the vertices of curves and meshes (DRAW-06, DRAW-17).
     pub(crate) vertices: Vec<(Declared, usize)>,
+    /// The same for the keys of maps (DATA-08).
+    pub(crate) keys: Vec<(Declared, usize)>,
     /// The variables of the types in their signatures (TYPE-08).
     pub(crate) variables: Vec<Variable>,
     /// The operators of which an own sign is not read (FIND-12).
     pub(crate) unread_signs: Vec<Op>,
+    /// What a chain hands to a form where the checker does not look, in reading order (DEFOP-31).
+    pub(crate) handed_on: Vec<usize>,
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
     /// What each form names that would be an instance or a `derive` but is none (FIND-15).
@@ -751,10 +791,12 @@ pub(crate) struct Scoped {
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
-    /// calls one of the first two.
-    pub(crate) sites: HashMap<usize, String>,
+    /// calls one of the first two; or why it has none.
+    pub(crate) sites: HashMap<usize, CallSite>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
+    /// The nodes that read the time zone of the computer, as only their types say.
+    zone_reads: ZoneReads,
     /// The size of the device `main` writes to (RASTER-16).
     pub(crate) size: Size,
     /// What each `generate` computes with, behind the names that stand for it.
@@ -771,10 +813,11 @@ pub(crate) struct Scoped {
     pub(crate) resizes: HashMap<usize, usize>,
     /// Each `prev` with something behind its start value that may not stand there (PREV-16).
     pub(crate) miswritten: HashSet<usize>,
-    /// The records and enums, in reading order, and behind them `Option`.
+    /// The records and enums, in reading order, and behind them `Option` and `Weekday`.
     pub(crate) types: Vec<Defined>,
-    /// Which of them `Option` is.
+    /// Which of them `Option` and `Weekday` are.
     pub(crate) option: usize,
+    pub(crate) weekday: usize,
     /// Whether each of them has `=`.
     equalities: Vec<bool>,
     /// A value of its script reads, acts or has state.
@@ -783,8 +826,6 @@ pub(crate) struct Scoped {
     pub(crate) versions: bool,
     /// What each step of its sequences is.
     pub(crate) sequences: Sequences,
-    /// The names of [`message::WORDS`] that mean something of the program.
-    pub(crate) hides: Vec<&'static str>,
 }
 
 impl Scoped {
@@ -995,6 +1036,8 @@ struct Walk<'t, 'a> {
     meant: HashSet<usize>,
     /// How often the walk has met something at which the model is not determined.
     opened: usize,
+    /// The nodes that the walk meets and of which the checker takes no type.
+    untyped: Vec<Range<usize>>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -1095,7 +1138,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         match bracket {
             Bracket::Square => return self.list(node, children, context),
-            Bracket::Curly => return self.is_lacking(node, part::MAPS),
+            Bracket::Curly => return self.map(node, children, context),
             Bracket::Round => {}
         }
         if let Some(top) = tree.nodes()[node].sign() {
@@ -1127,6 +1170,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 if matches!(meaning, Meaning::Builder(_)) && is_top && unknown::declares(tree, node)
                 {
                     self.open_at(node, part::LIBRARY);
+                }
+                if is_top && head == "derive" {
+                    // The model takes it for no expression of `main`, though the name means what is defined (LET-11).
+                    self.unstated(part::FAULT);
                 }
                 return self.meant(node, meaning, children, context);
             }
@@ -1160,6 +1207,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "xfade" => self.fade_form(node, context),
             "prev" => self.state_form(node, children, context),
             "readback" => self.readback_form(node, children, context),
+            "hold-when" => self.hold_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
             "sequence" => self.sequence_form(node, children, context),
             "wait" | "wait-for" | "stay" => self.waiting_form(node, head, children, context),
@@ -1200,9 +1248,14 @@ impl<'t, 'a> Walk<'t, 'a> {
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
             "Stored" => self.stored_elsewhere(node, children),
-            _ if source::is_source(head) => self.hole(node, part::LIBRARY),
+            _ if source::is_source(head) || part::of_declaration(head).is_some() => {
+                self.hole(node, part::LIBRARY);
+            }
             "format" => self.format_form(node, children, context),
+            "format-time" => self.format_time_form(node, children, context),
+            _ if civil::weekday(head).is_some() => self.weekday(node, head, children, context),
             _ if self.is_timed(node, head)
+                || self.is_dated(node, head)
                 || self.is_made(node, head)
                 || self.is_of_a_text(node, head) =>
             {
@@ -1224,6 +1277,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// A call of a day of the week, a case of the library (TIME-26).
+    fn weekday(&mut self, node: usize, head: &str, children: &[usize], context: Context) {
+        let of = Builder {
+            of: self.out.weekday,
+            case: civil::weekday(head),
+        };
+        self.build(node, of, &children[1..], context);
+    }
+
     fn children(&mut self, node: usize, children: &[usize], context: Context) {
         self.steps.push(Step::Leave(node));
         for &child in children.iter().rev() {
@@ -1240,7 +1302,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
             Kind::Blank => return self.hole(node, part::HOLES),
-            Kind::TimeOfDay | Kind::Date => return self.is_lacking(node, part::CALENDAR),
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {
@@ -1265,7 +1326,9 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some(&meaning) => self.meant(node, meaning, &[], context),
             None if module::is_prefixed(name) => self.apart(node, &[], context),
             // REC-16 for the cases of the library, too.
-            None if Generic::of(name).is_some_and(|of| of.case().is_some()) => {
+            None if civil::weekday(name).is_some()
+                || Generic::of(name).is_some_and(|of| of.case().is_some()) =>
+            {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
@@ -1298,15 +1361,30 @@ fn ends(tree: &Tree<'_>) -> Vec<usize> {
 /// Resolves the names of a program that the engine has read. A program with no node has an empty `main`
 /// (TICK-04).
 pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped {
+    resolve_with(tree, modules, size, &ZoneReads::new())
+}
+
+/// The same where these nodes read the time zone of the computer, as their types say.
+pub(crate) fn resolve_with(
+    tree: &Tree<'_>,
+    modules: &Modules,
+    size: Size,
+    zone_reads: &ZoneReads,
+) -> Scoped {
     let ends = ends(tree);
-    let mut walk = Walk::new(tree, modules, size, &ends);
+    let new = || {
+        let mut walk = Walk::new(tree, modules, size, &ends);
+        walk.out.zone_reads.clone_from(zone_reads);
+        walk
+    };
+    let mut walk = new();
     walk.through(&HashSet::new());
     // What the name of a definition means that the checker does not meet, only its uses say.
     let mut unmet = walk.unmet_definitions();
     let unmet_instances = walk.unmet_instances();
     if !unmet_instances.is_empty() || !unmet.is_empty() && !walk.has_the_holes_without(&unmet) {
         unmet = &unmet | &unmet_instances;
-        walk = Walk::new(tree, modules, size, &ends);
+        walk = new();
         walk.through(&unmet);
     } else {
         unmet.clear();
@@ -1314,9 +1392,13 @@ pub(crate) fn resolve(tree: &Tree<'_>, modules: &Modules, size: Size) -> Scoped 
     // What a step is for its sequence, only the whole program says.
     let sequences = walk.out.sequences(tree);
     if !sequences.is_empty() {
-        walk = Walk::new(tree, modules, size, &ends);
+        walk = new();
         walk.out.sequences = sequences;
         walk.through(&unmet);
+    }
+    walk.rewrites_beside_expressions();
+    if !walk.out.rewrites.is_empty() {
+        return walk.out;
     }
     walk.after()
 }
@@ -1337,6 +1419,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 of_types: Vec::new(),
                 texels: Vec::new(),
                 vertices: Vec::new(),
+                keys: Vec::new(),
                 eager: Vec::new(),
                 unstated: None,
                 open: None,
@@ -1345,6 +1428,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 functions: Vec::new(),
                 defined: Vec::new(),
                 holes: HashSet::new(),
+                rewrites: HashSet::new(),
+                is_a_rewrite_called: false,
                 effects: Effects::default(),
                 outside: Outside::default(),
                 ends: ends.to_vec(),
@@ -1355,10 +1440,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 variables: Vec::new(),
                 interfaces: Vec::new(),
                 unread_signs: Vec::new(),
+                handed_on: Vec::new(),
                 maybe_given: Vec::new(),
                 slower: Vec::new(),
                 sites: HashMap::new(),
                 makes_ids: false,
+                zone_reads: ZoneReads::new(),
                 defaults: HashSet::new(),
                 size,
                 delegates: HashSet::new(),
@@ -1369,11 +1456,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 unbound: HashSet::new(),
                 types: Vec::new(),
                 option: 0,
+                weekday: 0,
                 equalities: Vec::new(),
                 binds_values: false,
                 versions: false,
                 sequences: Sequences::default(),
-                hides: Vec::new(),
             },
             frames: Vec::new(),
             sight: HashMap::new(),
@@ -1390,6 +1477,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             inits: Vec::new(),
             meant: HashSet::new(),
             opened: 0,
+            untyped: Vec::new(),
         }
     }
 
@@ -1406,13 +1494,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|&top| Step::Enter(top, Context::default()))
             .collect();
         self.walk();
+        self.holes_of_the_unmet();
     }
 
     /// What only the whole program shows.
     fn after(mut self) -> Scoped {
         let (tree, modules) = (self.tree, self.modules);
-        let is_hidden = |word: &&str| self.definitions.meanings.contains_key(word);
-        self.out.hides = message::WORDS.into_iter().filter(is_hidden).collect();
         self.names_of_definitions();
         self.types_of_texels();
         self.circles();
@@ -1433,6 +1520,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.stored();
         self.of_modules();
         self.effects();
+        self.out.handed_on = self.handed_on();
         let mut out = self.out;
         calls::add(tree, &mut out);
         time::add(tree, &mut out);

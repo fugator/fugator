@@ -3,6 +3,7 @@
 
 use std::rc::Rc;
 
+use super::civil::over_civil;
 use super::components::over_all;
 use super::composed::over_lanes;
 use super::library;
@@ -74,7 +75,7 @@ pub(super) fn apply(op: Op, args: &[&Column], active: Vec<bool>) -> Column {
     if args.iter().any(|arg| matches!(arg.data, Data::Audio(_))) {
         return over_sounds(op, args, active);
     }
-    if let Some(data) = over_times(op, args) {
+    if let Some(data) = over_civil(op, args).or_else(|| over_times(op, args)) {
         return Column::new(data, active);
     }
     let data = match (op, &args[0].data) {

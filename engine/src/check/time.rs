@@ -35,11 +35,11 @@ impl Checker<'_, '_> {
             false => whole.clone(),
         };
         let on_a_hole = self.has_a_hole(&args);
-        if maker == Maker::EventId && nodes.len() == 1 {
-            self.leave_open_at(id, EVENT_IDS);
-        }
         if !maker.takes(nodes.len()) {
             self.miscalled(id, nodes);
+        } else if maker == Maker::EventId {
+            // Nor does it say what is none.
+            self.leave_open_at(id, EVENT_IDS);
         } else if !on_a_hole {
             for (of, node) in args {
                 self.soon(match is_lifted {
@@ -61,6 +61,15 @@ impl Checker<'_, '_> {
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
             self.give_up(&[of]);
+        } else {
+            self.mixed_later(of);
+        }
+    }
+
+    /// Asks once more for the parts of a pair that are not known yet.
+    fn mixed_later(&mut self, of: Type) {
+        if self.types.name(of) == Some(Name::Pair) && !self.types.open_but_numbers(of).is_empty() {
+            self.soon(Later::PartsOfAMix { of });
         }
     }
 
@@ -70,6 +79,8 @@ impl Checker<'_, '_> {
             self.leave_open(LIBRARY);
         } else if !self.has(Common::Hash, of, call) {
             self.mismatched((of, call));
+        } else {
+            self.mixed_later(of);
         }
     }
 }

@@ -15,7 +15,7 @@ use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
     State, Told, as_text, computes, in_short, perform, rehearse,
 };
-use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
+use crate::files::{Record, Root, Watched, gathered, told};
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
@@ -377,32 +377,9 @@ impl Call {
             writes: true,
             changes: Some(&changes),
         };
-        self.look_at(watched, send);
+        watched.tells(send, self.confirm);
         perform(project, &performance, device, show, keep, &mut hear)?;
         Ok(is_whole)
-    }
-
-    /// Sends the program again whenever one of its files has changed.
-    fn look_at(&self, mut files: Watched, changes: Sender<Changed>) {
-        let (confirm, is_recorded) = (self.confirm, self.record.is_some());
-        if !files.can_change() {
-            return;
-        }
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Watched::PAUSE);
-                let Some(mut project) = files.look() else {
-                    continue;
-                };
-                if is_recorded {
-                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
-                }
-                let changed = Changed::Version { project, confirm };
-                if changes.send(changed).is_err() {
-                    return;
-                }
-            }
-        });
     }
 
     /// The program with the files that hold its modules.

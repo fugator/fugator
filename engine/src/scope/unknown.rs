@@ -10,6 +10,7 @@
 
 use super::collections::is_of_collections;
 use super::{Context, Hole, Role, Step, Walk, rates};
+use crate::civil::{self, Dated};
 use crate::effect::SIGNATURES;
 use crate::library::{Generic, Head};
 use crate::module;
@@ -107,13 +108,15 @@ impl Walk<'_, '_> {
         if part != part::UNKNOWN && !is_called {
             return self.is_lacking(node, part);
         }
+        let is_known = |name: &str| {
+            matches!(name, "format" | "format-time")
+                || Text::of(name).is_some()
+                || Dated::of(name).is_some()
+                || Stateful::of(name).is_some()
+        };
         match self.leaf(node) {
             // What a function of the library is as a value, no rule says.
-            Some(_)
-                if Text::of(name).is_some() || name == "format" || Stateful::of(name).is_some() =>
-            {
-                self.hole(node, part::LIBRARY);
-            }
+            Some(_) if is_known(name) => self.hole(node, part::LIBRARY),
             Some(_) => self.hole(node, part),
             None => self.nobody_knows(node, part),
         }
@@ -144,8 +147,12 @@ impl Walk<'_, '_> {
             }
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15). The model stops there at a case of the
-            // program, and passes over one of the library.
+            // program and at a day of the week, and passes over one of an `Option`.
             "Some" | "None" => self.is_lacking(node, part::FAULT),
+            _ if civil::weekday(head).is_some() => {
+                self.open_at(node, part::LIBRARY);
+                self.weekday(node, head, children, context);
+            }
             _ => match part::of_declaration(head) {
                 Some(part) => self.is_lacking(node, part),
                 None => self.unknown_name(node, head),

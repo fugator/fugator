@@ -108,6 +108,16 @@ impl Steps for Watched {
     }
 }
 
+/// For steps whose last result shows whether each before it was a number.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Unwatched;
+
+impl Steps for Unwatched {
+    fn seen(&self, result: f32) -> f32 {
+        result
+    }
+}
+
 /// For steps of which it is certain beforehand that each gives a number.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Certain;

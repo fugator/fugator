@@ -4,6 +4,7 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::Walk;
+use crate::civil::{self, Civil, Zone};
 use crate::column::{Column, Data, Lists};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
@@ -12,6 +13,8 @@ use crate::text::{self, Part, Place, Text};
 const LONGEST_INT: usize = 11;
 const LONGEST_FLOAT: usize = 48;
 const LONGEST_BOOL: usize = 5;
+/// And that of a time, whose year has six digits at most.
+const LONGEST_TIME: usize = 24;
 
 /// To find the clusters of a text takes about as long for a byte as so many steps.
 const CLUSTERED: usize = 16;
@@ -38,9 +41,10 @@ impl Walk<'_, '_, '_> {
             _ => unreachable!("the checker gives a String"),
         };
         let first = |lane: usize| string(0, lane);
+        let zone = self.zone_for(&args, &active)?;
         let data = match of {
             Text::Str => strings(&active, |lane| {
-                Ok(args.iter().map(|of| text_of(of, lane)).collect())
+                Ok(args.iter().map(|of| text_of(of, lane, zone)).collect())
             })?,
             Text::Upper => strings(&active, |lane| text::upper(first(lane)))?,
             Text::Lower => strings(&active, |lane| text::lower(first(lane)))?,
@@ -54,7 +58,7 @@ impl Walk<'_, '_, '_> {
                 };
                 strings(&active, |lane| {
                     let (of, begin, length) = lists.piece(lane);
-                    let texts = (begin..begin + length).map(|k| text_of(of, k));
+                    let texts = (begin..begin + length).map(|k| text_of(of, k, zone));
                     Ok(texts.collect::<Vec<_>>().join(string(1, lane)))
                 })?
             }
@@ -81,8 +85,17 @@ impl Walk<'_, '_, '_> {
         Ok(Column::new(data, active))
     }
 
+    /// The time zone of the computer, where the text of one of these rests on it.
+    fn zone_for(&self, args: &[&Data], active: &[bool]) -> Result<Zone, &'static str> {
+        let is_one = |of: &&Data| matches!(of, Data::Civil(Civil::WallTime, _));
+        match args.iter().any(is_one) {
+            true => self.zone(active),
+            false => Ok(Zone::UTC),
+        }
+    }
+
     /// Each number as a `Some`, and a `None` where there is none (LIB-44).
-    fn numbers<T: Copy + Default>(
+    pub(super) fn numbers<T: Copy + Default>(
         &self,
         of: &[Option<T>],
         data: impl Fn(Vec<T>) -> Data,
@@ -104,12 +117,13 @@ impl Walk<'_, '_, '_> {
         self.more_elements(self.length_of_texts(instance, nodes, &active))?;
         let args = nodes[1..].iter();
         let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
+        let zone = self.zone_for(&args, &active)?;
         let data = strings(&active, |lane| {
             let mut args = args.iter();
             let mut next = || *args.next().expect("the checker counts the arguments");
             let texts = parts.iter().map(|part| match part {
                 Part::Written(text) => text.into(),
-                Part::Place(Place::Text) => text_of(next(), lane),
+                Part::Place(Place::Text) => text_of(next(), lane, zone),
                 Part::Place(Place::Rounded(places)) => match next() {
                     Data::Float(x) => text::rounded(x[lane], *places).into(),
                     _ => unreachable!("the checker gives a Float"),
@@ -156,17 +170,19 @@ fn length_of(of: &Data, lane: usize) -> usize {
         Data::Int(_) => LONGEST_INT,
         Data::Float(_) => LONGEST_FLOAT,
         Data::Bool(_) => LONGEST_BOOL,
-        _ => text_of(of, lane).len(),
+        Data::Civil(..) => LONGEST_TIME,
+        _ => text_of(of, lane, Zone::UTC).len(),
     }
 }
 
-/// The text of a value (TEXT-08).
-fn text_of(of: &Data, lane: usize) -> Cow<'_, str> {
+/// The text of a value (TEXT-08), in this time zone (TIME-43).
+fn text_of(of: &Data, lane: usize, zone: Zone) -> Cow<'_, str> {
     match of {
         Data::String(texts) | Data::Keyword(texts) => (&*texts[lane]).into(),
         Data::Int(n) => n[lane].to_string().into(),
         Data::Float(x) => text::of_float(x[lane]).into(),
         Data::Bool(b) => b[lane].to_string().into(),
+        Data::Civil(of, values) => civil::text(*of, values[lane], zone).into(),
         _ => {
             let (names, cases) = of.names_of_cases().zip(of.cases()).expect("it has a text");
             module::written(&names.parts[cases[lane]]).into()
@@ -189,7 +205,7 @@ fn each<T: Clone>(
         .collect()
 }
 
-fn strings(
+pub(super) fn strings(
     active: &[bool],
     text: impl Fn(usize) -> Result<String, &'static str>,
 ) -> Result<Data, &'static str> {

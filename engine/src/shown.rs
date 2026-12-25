@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Value, Voice, time};
+use crate::{Effect, Value, Voice, civil, time};
 
 /// How a value is written.
 #[derive(Clone, Copy)]
@@ -83,6 +83,15 @@ fn shown(value: &Value, way: Way) -> String {
             let items: Vec<String> = items.iter().map(shown_value).collect();
             format!("[{}]", items.join("|"))
         }
+        Value::Pair(parts) => {
+            let parts = parts.each_ref().map(shown_value);
+            format!("(pair {})", parts.join(" "))
+        }
+        Value::Map(entries) => {
+            let entries = entries.iter();
+            let entries = entries.map(|(k, v)| format!("{} {}", shown_value(k), shown_value(v)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(" "))
+        }
         Value::Pool { places, on_the_gpu } => {
             let empty = || "_".to_string();
             let places = places.iter();
@@ -144,6 +153,7 @@ fn shown(value: &Value, way: Way) -> String {
             format!("{kind}[{name}|{}]", shown_value(content))
         }
         Value::Medium(of) => format!("({} …)", of.kind()),
+        Value::Civil(of, count) => civil::shown(*of, *count),
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.

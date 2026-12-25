@@ -1,0 +1,18 @@
+; Ein Schlag im Takt. Der Regler bpm sagt, wie viele es in der Minute sind.
+(Control bpm   :default 90.0  :range [40.0 180.0])
+(Control breite :default 0.2  :range [0.05 0.9])
+(Control hell  :default 1.0   :range [0.0 1.0])
+(Trigger blitz)
+
+(let [schlag (fract (+ (prev schlag 0.0) (/ (* (seconds tick-dt) (control bpm)) 60.0)))
+      weiss  (if (fired? blitz) 1.0 (max 0.0 (- (prev weiss 0.0) (* 3.0 (seconds tick-dt)))))
+      dick   (control breite)
+      licht  (control hell)]
+  (generate (rel 1.0)
+    (fn [p]
+      (let [x (* 1.7778 (- p.uv.x 0.5))
+            y (- p.uv.y 0.5)
+            r (sqrt (+ (* x x) (* y y)))
+            t (fract (- schlag (* r 2.0)))
+            ring (if (< t dick) (- 1.0 (/ t dick)) 0.0)]
+        (* licht (max ring weiss))))))
