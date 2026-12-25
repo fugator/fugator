@@ -1765,10 +1765,24 @@ impl Data {
                         })
                 });
             }
-            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
-                unreachable!(
-                    "no cell holds a function or events, and none here the place of a texel"
-                )
+            // They come through a port in a case, a record or a list.
+            (Data::Events(a), Data::Events(b)) => {
+                let steps = |of: &Events| of.values.iter().map(carried::size).sum::<usize>();
+                same = once(
+                    lanes,
+                    |[i, j]| [i, j],
+                    |[i, j]| {
+                        let (a, b) = (&a[i], &b[j]);
+                        *left = left.saturating_sub(COMPARED.saturating_mul(steps(a)));
+                        let mut each = a.values.iter().zip(&b.values);
+                        let is_same = a.values.len() == b.values.len()
+                            && each.all(|(a, b)| carried::same(a, b));
+                        *left == 0 || is_same && (!also_hidden || a.at == b.at)
+                    },
+                );
+            }
+            (Data::Function(_) | Data::TexelPlace(_), _) => {
+                unreachable!("no cell holds a function, and none here the place of a texel")
             }
             _ => unreachable!("the checker gives both one type"),
         }

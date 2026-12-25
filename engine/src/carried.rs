@@ -1,4 +1,4 @@
-//! Which values a port carries (PORT-17): those of the types without parts, records, enums and lists of
+//! Which values a port carries (PORT-17): those of the types without parts, records, enums, lists and events of
 //! them. The checker sees the types of what a program sends; what a script sends and a start value are
 //! looked at when they come, as the model does.
 
@@ -9,32 +9,44 @@ use crate::library::{Generic, Vector};
 use crate::scope::{Declared, Defined, Parts};
 
 impl Declared {
-    /// Whether the engine sends values of this type: all but functions, rasters and those of a type that
-    /// nobody knows, also where one lies in another value.
+    /// Whether the engine sends values of this type: all but functions and those of a type that nobody knows, also
+    /// where one lies in another value. Nothing outside of `main` makes a raster (box `island-rasters`), so a value of
+    /// a type in which one can lie holds none.
     pub(crate) fn can_be_sent(&self, types: &[Defined]) -> bool {
+        self.holds_only(types, &|of| {
+            !matches!(
+                of,
+                Declared::Function(_) | Declared::Variable(_) | Declared::Untyped
+            )
+        })
+    }
+
+    /// Whether no function, raster or events can lie in a value of this type.
+    pub(crate) fn is_of_plain_parts(&self, types: &[Defined]) -> bool {
+        self.can_be_sent(types)
+            && self.holds_only(types, &|of| {
+                !matches!(of, Declared::Raster(..) | Declared::Events(_))
+            })
+    }
+
+    /// Whether this holds of the type and of each that can lie in it.
+    fn holds_only(&self, types: &[Defined], holds: &dyn Fn(&Declared) -> bool) -> bool {
         let mut seen = HashSet::new();
         let mut todo = vec![self];
         while let Some(of) = todo.pop() {
-            match of {
-                Declared::List(_) | Declared::Option(_) | Declared::Pair(_) | Declared::Map(_) => {
-                    todo.extend(of.args())
-                }
-                Declared::Named(k) => {
-                    if !seen.insert(*k) {
-                        continue;
-                    }
-                    match &types[*k].parts {
-                        Parts::Record(fields) => todo.extend(fields),
-                        Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
-                    }
-                }
-                Declared::Events(_)
-                | Declared::Raster(..)
-                | Declared::Function(_)
-                | Declared::Variable(_)
-                | Declared::Untyped => return false,
-                _ => {}
+            if !holds(of) {
+                return false;
             }
+            if let Declared::Named(k) = of {
+                if !seen.insert(*k) {
+                    continue;
+                }
+                match &types[*k].parts {
+                    Parts::Record(fields) => todo.extend(fields),
+                    Parts::Enum(cases) => todo.extend(cases.iter().flatten()),
+                }
+            }
+            todo.extend(of.args());
         }
         true
     }
@@ -90,6 +102,10 @@ impl Declared {
             (Declared::List(of), Value::List(values)) => values
                 .iter()
                 .all(|value| of.has_the_value(value, types, at_a_port)),
+            (Declared::Events(of), Value::Events(events)) => events
+                .values
+                .iter()
+                .all(|value| of.has_the_value(value, types, at_a_port)),
             (Declared::Option(of), Value::Case { name, payload }) => {
                 match (Generic::of(name), &payload[..]) {
                     (Some(Generic::Some), [value]) => of.has_the_value(value, types, at_a_port),
@@ -130,6 +146,36 @@ impl Declared {
     }
 }
 
+/// Whether two values of one type are the same to the bit (INCR-10): 0.0 and -0.0 are not.
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
+    let all = |a: &[Value], b: &[Value]| {
+        let mut each = a.iter().zip(b);
+        a.len() == b.len() && each.all(|(a, b)| same(a, b))
+    };
+    match (a, b) {
+        (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
+        (Value::List(a), Value::List(b)) | (Value::Vector(a), Value::Vector(b)) => all(a, b),
+        (Value::Events(a), Value::Events(b)) => all(&a.values, &b.values),
+        (Value::Pair(a), Value::Pair(b)) => all(&a[..], &b[..]),
+        (Value::Map(a), Value::Map(b)) => {
+            let mut each = a.iter().zip(b);
+            a.len() == b.len() && each.all(|(a, b)| same(&a.0, &b.0) && same(&a.1, &b.1))
+        }
+        (Value::Record { fields: a, .. }, Value::Record { fields: b, .. }) => {
+            let mut each = a.iter().zip(b);
+            a.len() == b.len() && each.all(|((_, a), (_, b))| same(a, b))
+        }
+        (
+            Value::Case { name, payload: a },
+            Value::Case {
+                name: other,
+                payload: b,
+            },
+        ) => name == other && all(a, b),
+        _ => a == b,
+    }
+}
+
 /// How much a value holds: each number, list, record, pair and map counts, and each character of a text.
 pub(crate) fn size(value: &Value) -> usize {
     match value {
@@ -140,6 +186,7 @@ pub(crate) fn size(value: &Value) -> usize {
             payload: values, ..
         } => 1 + values.iter().map(size).sum::<usize>(),
         Value::Record { fields, .. } => 1 + fields.iter().map(|(_, of)| size(of)).sum::<usize>(),
+        Value::Events(events) => 1 + events.values.iter().map(size).sum::<usize>(),
         Value::Audio(voices) => 1 + voices.len(),
         Value::ToWrite { name, content } => {
             let texels = match &**content {
