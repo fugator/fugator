@@ -451,7 +451,7 @@ def begun(original):
             return pool
         start = evaluate(node.items[2], env, run).places
         new = tuple(i for i, (v, s) in enumerate(zip(pool.places, start)) if v is AWAITED and s is not EMPTY)
-        return Pool(tuple(s if v is AWAITED else v for v, s in zip(pool.places, start)), pool.fills + new, pool.filled + new, pool.ring)
+        return Pool(tuple(s if v is AWAITED else v for v, s in zip(pool.places, start)), pool.fills + new, pool.filled + new, pool.ring, pool.gpu)
     return eval_prev
 
 

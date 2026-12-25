@@ -316,25 +316,25 @@ Ein Loch gibt keinen Pool ([[HOLE-01]]); hier kommt der in der Zelle allein aus 
 (+ 1 (count (prev (pool Int :capacity 1 :domain :cpu) _)))
 ```
 
-Was ein Swap mit einem Pool auf der GPU macht, hängt davon ab, ob sein Zustand flüchtig ist (B1 Regel 1), und gehört zum Kasten `gpu-state`, auch in einer Liste; ebenso ein Pool, den der Swap mit `:domain` auf die GPU legt („Von CPU nach GPU wird hochgeladen, von GPU nach CPU beginnt der Pool neu“, `nd-abschluss.md`, Abschnitt 1):
+Ein Pool auf der GPU ist flüchtig, solange sein Wert nicht in die Logik kommt ([[SWAP-58]], [[SWAP-59]]). Seine Plätze bleiben ebenso, und er darf ohne Bestätigung kleiner werden:
 
-```fuga clean open=gpu-state ticks=4
+```fuga clean value=gpu<1|_>,gpu<1|1>,gpu<1|1|1|_>,gpu<1|1|1|1>,gpu<1>
 (let [ps (append (prev ps (pool Int :capacity 2)) [1])] ps)
-;; === swap 3
-(let [ps (append (prev ps (pool Int :capacity 5)) [1])] ps)
+;; === swap 2
+(let [ps (append (prev ps (pool Int :capacity 4)) [1])] ps)
+;; === swap 4
+(let [ps (append (prev ps (pool Int :capacity 1)) [1])] ps)
 ```
 
-```fuga clean open=gpu-state ticks=4
+In einer Liste bleibt er, wie er ist, wenn der Swap an ihm nichts ändert:
+
+```fuga clean value=1,1,1,2
 (let [r (prev r [(pool Int :capacity 2)])] (count r))
 ;; === swap 3
-(let [r (prev r [(pool Int :capacity 2)])] (count r))
+(let [r (prev r [(pool Int :capacity 2)])] (+ 1 (count r)))
 ```
 
-```fuga clean open=gpu-state ticks=4
-(let [ps (append (prev ps (pool Int :capacity 2 :domain :cpu)) [1])] ps)
-;; === swap 3
-(let [ps (append (prev ps (pool Int :capacity 2)) [1])] ps)
-```
+Was gilt, wenn ein Pool den Ort wechselt, sagt [[SWAP-65]].
 
 ## Modell
 
@@ -442,7 +442,7 @@ def written_pool(node, calls, side, read=lambda node: node):
     options = call_parts(node)[1] if built_in(node, side.facts) == 'pool' else {}
     init = origin(options[':init'], calls, side) if ':init' in options else None
     return Written(traced(options.get(':capacity', node), calls, side, read), ':overflow' in options, init,
-                   kinds_of(node, side.facts) != {'gpu-pool'})
+                   not pool_on_gpu(node, typing(side.facts)))
 
 
 def places_in(text):
@@ -463,9 +463,8 @@ def refitted(value, cell, there, p, exact):
     read_a, read_b = p.reads(p.a), p.reads(p.b)
     old, new = ([written_pool(*x, side, read) for x in cell_sources(c, side, isinstance(value, Pool))]
                 for c, side, read in ((cell, p.a, read_a), (there, p.b, read_b)))
-    if not all(x.cpu for x in new):
-        raise Unspecified('gpu-state', f'der Swap legt den Pool in Zeile {line} auf die GPU')
     n = isinstance(value, Pool) and len(value.places)
+    value = where_it_lies(value, line, old, new)
     before, after = ({places_in(x.size) for x in xs} for xs in (old, new))
     awaits = any(v is AWAITED for v in contents(value))
     kept = n is False or (None in before or n in before) and value.ring in {x.ring for x in old}
