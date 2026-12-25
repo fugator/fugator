@@ -207,6 +207,16 @@ L L L L  [(texture a)]
 L S S S  [(texture a (seconds 0.5))]
 ```
 
+Ist ein Bild in einem Tick noch nicht da ([[MEDIA-05]]), steht dort ein anderes, und der Verbraucher rechnet neu, danach noch einmal mit dem richtigen:
+
+```pycon
+>>> report('''(Video a :file "a.mov")
+... [(texture a (seconds 0.5))]
+... ;; @ 0 a (Video :size 1 1 :duration 2.0 :fps 10)
+... ;; @ 4 a :late 5 :shows 4''', size=(1, 1))
+L S L L  [(texture a (seconds 0.5))]
+```
+
 Ebenso jedes andere Raster, das ein Name hält: Es zählt mit dem, was sein Ausdruck liest:
 
 ```pycon
@@ -344,8 +354,8 @@ Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als 
 
 ```python
 # What reads what no name of the program holds (RAND-07); count reads how many pictures a folder has (FILE-30).
-READING = ('port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
-           'entered?', 'random', 'random2', 'random3', 'new-id')
+READING = ['port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
+           'entered?', 'random', 'random2', 'random3', 'new-id']    # a list: 94-states and 95-timeline add their own
 READ_NAMES = ('now', 'wall-clock', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
 
 
@@ -375,8 +385,9 @@ def code_of(trees, path):
     def text(p):
         node = node_at(trees, written(p))
         return (text_of(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
-                [text_of(declared[text_of(n.items[1])]) for n in nodes_in(node)
-                 if built_in(n, facts) in READING and len(n.items) > 1 and text_of(n.items[1]) in declared and not bound_here(n.items[1], facts)])
+                [text_of(declared[name]) for n in nodes_in(node)
+                 if built_in(n, facts) in READING and len(n.items) > 1 and not bound_here(n.items[1], facts)
+                 for name in [text_of(n.items[1]).partition('.')[0]] if name in declared])      # of a part of a Timeline, the Timeline
 
     def calls(p):
         return ([(use.path, place_beside(p, use.path) + (AT,) + defop.path) for use, defop in calls_and_names(facts) if lies_in(use.path, written(p))]

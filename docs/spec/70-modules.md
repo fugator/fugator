@@ -285,7 +285,7 @@ NO_CALLS.append(no_calls)
 def kept(node, taken):
     """The places under a form, counted from the form, where a word names no definition of a module: the field of a
     record or of a payload, the name of an island, of its entries and of what stands after :from and :to, what a form
-    reads, a port, and a target."""
+    reads, a port, a target, and the word that begins a line of a states."""
     if not is_call(node) or node.items[0].text in taken:
         return set()
     head, items = node.items[0].text, node.items
@@ -295,14 +295,20 @@ def kept(node, taken):
         return {(i, j, 0) for i, c in enumerate(items) if is_call(c) for j, p in enumerate(c.items) if payload_part(p) is not p}
     if head == 'defisland':
         return {(1,)} | {(i, j, 0) for i, j, e in island_entries(node)} | named_after(node, ':from', ':to')
+    if head == 'states':                                 # to and back-to begin a line of a group (94-states)
+        return {(i, j, 0) for i, g in enumerate(items) if i > 1 and isinstance(g, Seq) and not is_keyword(items[i - 1])
+                for j, line in enumerate(g.items) if is_form(line, 'to') or is_form(line, 'back-to')}
     return unique_refs(node, taken) | targets(node) | ({(2,)} if head == 'port' else set())
 
 
 def names_itself(tree):
-    """The places on the top level where a declaration names itself, its entries, and a Venue what stands in it."""
+    """The places on the top level where a declaration names itself, its entries, and a Venue or a Timeline what stands in
+    it; the words there, such as Output and Key, are its own, whatever the module calls so."""
     if not is_declaration(tree):
         return set()
-    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_form(tree, 'Venue') and is_declaration(x)}
+    parts = [(i, x) for i, x in enumerate(tree.items) if tree.items[0].text in ('Venue', 'Timeline') and is_declaration(x)]
+    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, k) for i, x in parts for k in (0, 1)} \
+        | {(i, k, 0) for i, x in parts for k, y in enumerate(x.items) if is_declaration(y)}
 
 
 def island_entries(node):
@@ -318,7 +324,8 @@ def named_after(node, *words):
             if text_of(x) in words}
 
 
-ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration')     # whose first word names an island or a declaration
+ASKS = ('port', 'control', 'stored', 'fired?', 'Save', 'output', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'ended?', 'duration',
+        'track', 'playhead', 'passed?', 'Clip')     # whose first word names an island or a declaration
 
 
 def unique_refs(node, taken=()):
