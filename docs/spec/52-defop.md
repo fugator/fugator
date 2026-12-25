@@ -494,11 +494,18 @@ GIVES_BACK.append(gives_back)
 
 
 def not_chosen(path, facts):
-    """Is this a call whose operator is not chosen yet: with a hole at its head, or a name there that a let binds to one? It may
-    call what it gets, or leave it be (FIND-17)."""
-    holes = [hole.path for hole in facts.notes.get('holes', [])]
-    names = [let_binding(hole, facts) for hole in holes]
-    return path + (0,) in holes or any(call.path == path and any(head.binding is b is not None for b in names) for call, head in facts.notes.get('calls', []))
+    """May this form call what it gets, or leave it be (FIND-17)? One that is written wrong itself (FIND-12), and a call whose
+    operator is not chosen yet: with a hole at its head, with what is like one, with what such a call gives, or with a name
+    there that a let binds to one of them."""
+    apart = facts.notes.get('apart', {})
+    wrong = [use.path for use in facts.uses if use.name in facts.notes.get('like-holes', ()) and getattr(use.binding, 'index', None) is None]
+    places = [*(hole.path for hole in facts.notes.get('holes', [])), *apart, *wrong]
+    for place in places:
+        named = let_binding(value_place(place, facts), facts)
+        places += [use.path for use in facts.uses if use.binding is named is not None and use.path not in places]
+        if place[1:] and place[-1] == 0 and is_call(node_at(facts, place[:-1])):
+            places.append(place[:-1])                     # nor is what it gives
+    return path in places
 
 
 def functions_around(path, facts):
