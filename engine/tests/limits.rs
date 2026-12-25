@@ -237,3 +237,26 @@ fn what_lies_in_a_message_counts() {
         }
     }
 }
+
+/// TYPE-20, TYPE-22: what is wrong beside the uses of a name is wrong however many uses there are. The time that the
+/// check takes for each of them does not grow with their number.
+#[test]
+fn a_name_may_have_many_uses() {
+    let findings = |bindings: &str, first: &str, one: &str, uses: usize| {
+        let text = format!("(let [{bindings}]\n(+ {first}{}))", one.repeat(uses));
+        match run(&Program::new(&text), &Recording::ticks(1)) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let wrong = "(or-else (Some 1) true)";
+    for (bindings, first, one) in [
+        ("xs []", "", " (sum xs)"),
+        (&format!("f (fn [x] (+ x 1)) y {wrong}"), "", " (f 1)"),
+        ("f (fn [x] (+ x 1))", wrong, " (f 1)"),
+        (&format!("y {wrong} xs []"), "", " (sum xs)"),
+    ] {
+        let few = findings(bindings, first, one, 3);
+        assert_eq!(findings(bindings, first, one, 4_000), few, "{bindings}");
+    }
+}

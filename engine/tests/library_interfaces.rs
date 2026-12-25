@@ -428,8 +428,8 @@ fn a_smooth_over_a_record_smooths_the_raster_in_it() {
     }
 }
 
-/// A method can ask for a value of its own type to be mixed, without an end: the engine stops, or it finds that
-/// already in the text of a GPU body (GPU-37), and nothing overflows.
+/// A method can ask for a value of its own type to be mixed, without an end: the engine stops, and in a GPU body the
+/// text shows it already, so that it is an error there (GPU-37). Nothing overflows.
 #[test]
 fn a_method_without_an_end_stops() {
     for body in ["(lerp b a w)", "(+ (lerp a b w) (lerp b a w))"] {
@@ -440,8 +440,13 @@ fn a_method_without_an_end_stops() {
         ] {
             let text = format!("(instance Lerp Int (lerp [a b w] {body}))\n{main}");
             let answer = answer(&text);
-            let is_found = main.contains("generate") && matches!(answer, Outcome::Error { .. });
-            assert!(is_found || matches!(answer, Outcome::Stop { .. }), "{text}");
+            match main.contains("generate") {
+                true => assert!(
+                    matches!(answer, Outcome::Error { .. }),
+                    "{text}: {answer:?}"
+                ),
+                false => assert!(matches!(answer, Outcome::Stop { .. }), "{text}: {answer:?}"),
+            }
         }
     }
 }

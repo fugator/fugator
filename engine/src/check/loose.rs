@@ -12,13 +12,13 @@ use crate::scope::{Fit, Role};
 /// How many expressions the comparison looks at before it takes sizes for different.
 const MOST_LOOKED_AT: usize = 1 << 16;
 
-/// The size of a raster, or a size, as the text shows it: equal for two that are equal in every tick.
+/// The size of a raster, or a size, as the text shows it: two that are equal here are equal in every tick.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Shown {
     /// This text, with what the names in it stand for.
     Text(String, Vec<Shown>),
-    /// What stands at this node, and nowhere else.
-    At(usize),
+    /// What this node gives, reached by these calls, and no other place.
+    At(usize, Vec<usize>),
     /// What this binding has.
     Bound(usize),
     /// What this name stands for that no text shows.
@@ -35,7 +35,11 @@ impl Shown {
 /// What a call gives the parameters of an operator: for the binding of each the argument, and what is given where the
 /// call stands.
 #[derive(Default)]
-struct Given(HashMap<usize, (usize, Rc<Given>)>);
+struct Given {
+    args: HashMap<usize, (usize, Rc<Given>)>,
+    /// The calls that lead there, from the outside in.
+    calls: Vec<usize>,
+}
 
 struct Sizes<'c, 't, 'a> {
     checker: &'c Checker<'t, 'a>,
@@ -45,6 +49,8 @@ struct Sizes<'c, 't, 'a> {
     used: HashMap<usize, usize>,
     /// For each operator the calls of it.
     calls: Vec<Vec<usize>>,
+    /// Whether what an operator gives may be something else at each of its calls.
+    differing: Vec<bool>,
     looked_at: usize,
 }
 
@@ -74,6 +80,14 @@ impl Checker<'_, '_> {
             self.unstated.get_or_insert(FAILURE);
         }
     }
+}
+
+/// Whether it may give something else at each place where its text stands: it has a state of its own, or it reads its
+/// place (RAND-02). A `prev` looks at its name, which the text shows.
+fn differs_by_its_place(role: &Role) -> bool {
+    role.cells() > 0
+        || matches!(role, Role::EveryWhen { .. })
+        || matches!(role, Role::Make(maker) if maker.reads_its_place())
 }
 
 /// Whether it has a cell, is an effect or declares a port.
@@ -257,6 +271,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             bindings: bindings.map(|(k, binding)| (binding.name, k)).collect(),
             used: scoped.uses.iter().map(|of| (of.node, of.binding)).collect(),
             calls: calls_of(checker),
+            differing: scoped.reaching(|_, role| differs_by_its_place(role)),
             looked_at: 0,
         }
     }
@@ -312,13 +327,17 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         let given = given.filter_map(|(param, &arg)| {
             Some((*self.bindings.get(param)?, (arg, Rc::clone(outer))))
         });
-        Rc::new(Given(given.collect()))
+        let calls = outer.calls.iter().copied().chain([call]);
+        Rc::new(Given {
+            args: given.collect(),
+            calls: calls.collect(),
+        })
     }
 
     fn shown(&mut self, node: usize, given: &Rc<Given>, seen: &mut Vec<usize>) -> Shown {
         self.looked_at += 1;
         if seen.contains(&node) || self.looked_at > MOST_LOOKED_AT {
-            return Shown::At(node);
+            return Shown::At(node, given.calls.clone());
         }
         seen.push(node);
         let shown = self.shown_by(node, given, seen);
@@ -333,7 +352,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
         }
         if let Some(&binding) = self.used.get(&node) {
             let of = &scoped.bindings[binding];
-            return match given.0.get(&binding) {
+            return match given.args.get(&binding) {
                 Some((arg, outer)) => self.shown(*arg, &Rc::clone(outer), seen),
                 None if scoped.roles[of.form()].is_let() => self.shown(of.expression, given, seen),
                 None => Shown::Bound(binding),
@@ -349,7 +368,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
             let mut shown = shown.into_iter();
             match (shown.next(), shown.next()) {
                 (Some(only), None) => only,
-                _ => Shown::At(node),
+                _ => Shown::At(node, given.calls.clone()),
             }
         };
         match (&scoped.roles[node], scoped.form_at(tree, node), args) {
@@ -367,7 +386,7 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 let shown = self.shown(start, given, seen);
                 match shown.is_settled() {
                     true => shown,
-                    false => Shown::At(node),
+                    false => Shown::At(node, given.calls.clone()),
                 }
             }
             (Role::Call { defop, .. }, ..) => match tree.children(scoped.defops[*defop].node) {
@@ -375,12 +394,13 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                     let given = self.given_by(node, given);
                     self.shown(*last, &given, seen)
                 }
-                [] => Shown::At(node),
+                [] => Shown::At(node, given.calls.clone()),
             },
             _ => match self.checker.lifted_there(node).first() {
                 Some(&first) if self.checker.lifts.contains(&node) => {
                     self.shown(first, given, seen)
                 }
+                _ if self.differs_by_its_place(node) => Shown::At(node, given.calls.clone()),
                 _ => {
                     let names = (node..tree.end(node)).filter(|&k| {
                         k != node
@@ -396,6 +416,26 @@ impl<'c, 't, 'a> Sizes<'c, 't, 'a> {
                 }
             },
         }
+    }
+
+    /// Whether something in this text may give something else at each place where the same text stands.
+    fn differs_by_its_place(&mut self, node: usize) -> bool {
+        let scoped = self.checker.scoped;
+        let nodes = node..scoped.ends[node];
+        self.looked_at += nodes.len();
+        scoped.roles[nodes].iter().any(|role| match *role {
+            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.differing[defop],
+            Role::Apply(used) => {
+                let function = scoped.bindings[scoped.uses[used].binding].expression;
+                match scoped.roles[function] {
+                    Role::Fn { .. } => scoped.roles[function..scoped.ends[function]]
+                        .iter()
+                        .any(differs_by_its_place),
+                    _ => false,
+                }
+            }
+            ref role => differs_by_its_place(role),
+        })
     }
 
     /// Whether a field path stands here: what it leads to, no other text says.

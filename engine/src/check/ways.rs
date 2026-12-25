@@ -163,6 +163,19 @@ impl Checker<'_, '_> {
             part.and_then(|&part| tree.leaf(part)).unwrap_or_default()
         };
         let instance = |method: usize| tree.parent(method).expect("it stands in an instance");
+        let is_of_lerp = |&&method: &&usize| name(instance(method), 1) == "Lerp";
+        // An `xfade` that is not written as one, and the bare name of an operator with which the library mixes: nobody
+        // knows what they mix.
+        let is_left_open = |node: usize| match (tree.leaf(node), &scoped.roles[node]) {
+            (Some("xfade"), Role::Other) => {
+                let form = tree.parent(node);
+                form.is_some_and(|form| {
+                    tree.head(form) == Some("xfade") && !scoped.mixes(tree, form)
+                })
+            }
+            (Some("lerp" | "mix" | "smooth"), Role::Hole { .. }) => true,
+            _ => false,
+        };
         let mut uses = HashMap::new();
         for (node, role) in scoped.roles.iter().enumerate() {
             let mut of = Use::default();
@@ -174,6 +187,12 @@ impl Checker<'_, '_> {
                     Some((interface, name(scoped.defops[defop].node, 0)))
                 }
                 _ if scoped.mixes(tree, node) => None,
+                _ if is_left_open(node) => {
+                    of.mixes = true;
+                    of.forms = methods.iter().filter(is_of_lerp).copied().collect();
+                    uses.insert(node, of);
+                    continue;
+                }
                 _ => continue,
             };
             let typ = match *role {
@@ -244,8 +263,15 @@ impl Checker<'_, '_> {
                 }
                 None => {
                     of.mixes = true;
-                    let is_one = |&&method: &&usize| name(instance(method), 1) == "Lerp";
-                    of.forms = methods.iter().filter(is_one).copied().collect();
+                    of.forms = methods.iter().filter(is_of_lerp).copied().collect();
+                    // A call with too many or too few arguments mixes nothing.
+                    if types.is_empty() && !matches!(role, Role::Fade { .. }) {
+                        of.ways.push(Way {
+                            forms: Vec::new(),
+                            calls: Vec::new(),
+                            by_texel: false,
+                        });
+                    }
                     for (typ, calls) in types {
                         if self.types.has_variable(typ) {
                             continue; // what the calls give for them comes beside

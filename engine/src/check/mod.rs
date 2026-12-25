@@ -72,7 +72,6 @@ mod waiting;
 mod ways;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::iter::Peekable;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -253,6 +252,14 @@ struct Meeting {
     all_join: bool,
     /// What is wrong without the use that comes.
     before: FoundIn,
+}
+
+impl Meeting {
+    /// These uses are one type with that of the name.
+    fn hold(&mut self, uses: &[(Type, usize)]) {
+        self.held
+            .extend(uses.iter().map(|&(want, _)| (self.own, want)));
+    }
 }
 
 /// Names whose uses have still to meet, by the order in which they got their types.
@@ -1469,9 +1476,13 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
         }
         self.meet_all();
-        for check in std::mem::take(&mut self.at_end) {
-            self.run(check);
-            self.run_waiting();
+        self.run_waiting();
+        // What waits for the end may bring more that does, as in `(count (count (count _)))`.
+        while !self.at_end.is_empty() {
+            for check in std::mem::take(&mut self.at_end) {
+                self.run(check);
+                self.run_waiting();
+            }
         }
         // What a name stands for that is used where nothing is checked, or that is a hole there, and what
         // stands where nothing is expected (FIND-04, FIND-13, FIND-14).
@@ -1752,24 +1763,21 @@ impl<'t, 'a> Checker<'t, 'a> {
         };
         let is_there = |&(_, node): &(Type, usize)| self.scoped.is_in_a_written_body(node);
         let may_be_either = self.types.has_open(own) && uses.iter().any(is_there);
-        let mut uses = uses.into_iter().peekable();
-        let mut is_first = true;
-        while uses.peek().is_some() {
-            // Where nothing is wrong, all of them meet at once.
-            if meeting.is_one_of_many
-                && !may_be_either
-                && meeting.before.is_empty()
-                && self.meet_at_once(&mut meeting, &mut uses)
-            {
-                break;
-            }
-            if std::mem::take(&mut is_first) && meeting.is_one_of_many {
+        let meet_at_once = meeting.is_one_of_many && !may_be_either;
+        // Where nothing is wrong, all of them meet at once.
+        if !(meet_at_once && self.all_meet(&mut meeting, &uses)) {
+            if meeting.is_one_of_many {
                 // What is wrong without this name is no fault of a use.
                 meeting.before = self.findings_now();
             }
-            if let Some((want, node)) = uses.next() {
+            let mut uses = uses.as_slice();
+            while let Some((&(want, node), others)) = uses.split_first() {
                 self.here = Some(node);
                 self.meet_one(&mut meeting, want, node);
+                uses = match meet_at_once {
+                    true => &others[self.meet_those_that_fit(&mut meeting, others)..],
+                    false => others,
+                };
             }
         }
         self.here = here;
@@ -1788,39 +1796,57 @@ impl<'t, 'a> Checker<'t, 'a> {
         meeting.all_join
     }
 
-    /// The next uses of a name meet its type, as long as each fits and nothing is wrong with what they fix. Whether these
-    /// were all of them: then the checks that waited for them have run.
-    fn meet_at_once(
-        &mut self,
-        meeting: &mut Meeting,
-        uses: &mut Peekable<impl Iterator<Item = (Type, usize)>>,
-    ) -> bool {
+    /// All uses of a name meet its type, if each of them fits and nothing is wrong with what they fix: then the checks
+    /// that waited for them have run.
+    fn all_meet(&mut self, meeting: &mut Meeting, uses: &[(Type, usize)]) -> bool {
         let trial = self.try_out();
-        self.run_waiting();
-        let mut all_fit = self.found.is_empty();
-        let first = meeting.held.len();
-        while all_fit && let Some(&(want, node)) = uses.peek() {
-            self.here = Some(node);
+        let all_fit = self.fit(meeting.own, uses);
+        if all_fit {
+            self.run_waiting();
+        }
+        if !all_fit || !self.found.is_empty() || self.types.is_large() {
+            self.go_back(trial);
+            return false;
+        }
+        self.keep(trial);
+        meeting.hold(uses);
+        true
+    }
+
+    /// Whether these uses fit the type of a name one after the other, which they then have met.
+    fn fit(&mut self, own: Type, uses: &[(Type, usize)]) -> bool {
+        uses.iter().all(|&(want, _)| {
             let met = self.types.met();
-            all_fit = self.types.unify_without_holes(meeting.own, want) && self.types.met() == met;
+            self.types.unify_without_holes(own, want) && self.types.met() == met
+        })
+    }
+
+    /// The next uses of a name meet its type, as many as fit without that more is wrong than before: how many that are.
+    /// What is wrong after some of them is so after all of them, and so are found those that fit by trying a few numbers
+    /// and not each.
+    fn meet_those_that_fit(&mut self, meeting: &mut Meeting, uses: &[(Type, usize)]) -> usize {
+        let (mut fit, mut too_many) = (0, uses.len() + 1);
+        while fit + 1 < too_many {
+            let tried = match too_many > uses.len() {
+                true => (2 * fit).clamp(1, uses.len()),
+                false => fit.midpoint(too_many),
+            };
+            let trial = self.try_out();
+            let all_fit = self.fit(meeting.own, &uses[..tried]);
             if all_fit {
                 self.run_waiting();
-                all_fit = self.found.is_empty();
             }
-            if all_fit {
-                meeting.held.push((meeting.own, want));
-                uses.next();
+            let now = self.go_back(trial);
+            if all_fit && now.keys().all(|at| meeting.before.contains_key(at)) {
+                (fit, meeting.before) = (tried, now);
+            } else {
+                too_many = tried;
             }
         }
-        if all_fit && !meeting.is_spoiled && !self.types.is_large() {
-            self.keep(trial);
-            return true;
-        }
-        self.go_back(trial);
-        for &(a, b) in &meeting.held[first..] {
-            self.types.unify_without_holes(a, b);
-        }
-        false
+        let uses = &uses[..fit];
+        self.fit(meeting.own, uses);
+        meeting.hold(uses);
+        fit
     }
 
     /// One use of a name meets its type.
