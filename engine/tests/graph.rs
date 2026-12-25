@@ -8,8 +8,8 @@ use std::path::PathBuf;
 use std::process::{Command, Output};
 
 use fugator::graph::{
-    Carries, End, Entry, Graph, Inside, Kind, Layout, Places, Point, Rect, beside, json, of_text,
-    page, svg,
+    Carries, End, Entry, Graph, Inside, Kind, Layout, Opened, Places, Point, Rect, beside, json,
+    of_text, page, svg,
 };
 use fugator::json::Json;
 use fugator::{Outcome, Program, Recording, Value, run};
@@ -561,6 +561,88 @@ fn what_one_puts_somewhere_stays_there() {
         }
     });
     assert!(together > 100, "{together}");
+}
+
+/// As long as a node is open the others make room: none lies on another, and what lay beside or below another one still
+/// does. The places are those that all have once it is closed, so that nothing is left of it (ADR-0158), and what one puts
+/// somewhere meanwhile lies there, but for a few with which others go that lie on something there.
+#[test]
+fn an_open_node_changes_no_place() {
+    let mut chance = Chance(41);
+    let (mut made, mut there, mut elsewhere) = (0, 0, 0);
+    with_each(|text, graph| {
+        let nodes = &graph.nodes;
+        let mut shut = graph.clone();
+        shut.nodes.iter_mut().for_each(|of| of.is_open = false);
+        if shut == *graph {
+            return;
+        }
+        let mut places = Places::default();
+        let mut put_there: Vec<usize> = Vec::new();
+        let any = |chance: &mut Chance| {
+            let node = chance.below(nodes.len());
+            let by = [0; 2].map(|_| chance.below(500) as f64 - 250.0);
+            let by = Point { x: by[0], y: by[1] };
+            (nodes[node].kind != Kind::Divider).then_some((node, by))
+        };
+        for _ in 0..chance.below(3) {
+            if let Some((node, by)) = any(&mut chance) {
+                (places, _) = put(&shut, &places, node, by);
+                put_there.push(node);
+            }
+        }
+        let mut open = graph.clone();
+        for of in &mut open.nodes {
+            of.is_open &= chance.below(4) > 0;
+        }
+        let closed = Layout::with(&shut, &places);
+        let opened = Opened::of(&open, &places);
+        holds_together(text, &open, &opened.seen, &put_there);
+        assert!(opened.after(&open, &places) == places.after(&shut, &closed));
+        let beside = |k: usize, of: usize| k != of && nodes[k].parent == nodes[of].parent;
+        for a in 0..nodes.len() {
+            for b in (0..a).filter(|&b| beside(a, b)) {
+                let [was, is] = [&closed, &opened.seen].map(|of| {
+                    let (a, b) = (of.boxes[a], of.boxes[b]);
+                    [
+                        a.x + a.width <= b.x + NEAR,
+                        b.x + b.width <= a.x + NEAR,
+                        a.y + a.height <= b.y + NEAR,
+                        b.y + b.height <= a.y + NEAR,
+                    ]
+                });
+                let is_kept = was.iter().zip(is).any(|(was, is)| *was && is);
+                assert!(is_kept || was == [false; 4], "{a} {b} in\n{text}");
+            }
+        }
+        made += usize::from(closed.boxes != opened.seen.boxes);
+        let Some((node, by)) = any(&mut chance) else {
+            return;
+        };
+        let held = opened.seen.moved(&open, node, by);
+        let is_free = |k: usize| apart(&held.boxes[k], &held.boxes[node]);
+        // One that is alone in its region but for what goes with it stays at the edge of that.
+        let goes = |k: usize| std::iter::successors(Some(k), |&k| nodes[k].with).any(|k| k == node);
+        let others = (0..nodes.len()).filter(|&k| beside(k, node) && !goes(k));
+        let others: Vec<usize> = others.collect();
+        if others.is_empty() || !others.into_iter().all(is_free) {
+            return;
+        }
+        let after = opened.put(&open, &places, &held, node);
+        let after = Opened::of(&open, &after);
+        let from = |at: Rect, ground: Point| [at.x - ground.x, at.y - ground.y];
+        let lies = from(held.boxes[node], opened.ground(&open, node));
+        let is_there = is_as_far(
+            lies,
+            from(after.seen.boxes[node], after.ground(&open, node)),
+        );
+        there += usize::from(is_there);
+        elsewhere += usize::from(!is_there);
+    });
+    assert!(
+        made > 100 && there > 100 && elsewhere * 20 < there,
+        "{made} {there} {elsewhere}"
+    );
 }
 
 /// Whether this wire runs through a box. It swings over from each point to the next as it is drawn.

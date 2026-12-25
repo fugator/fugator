@@ -95,7 +95,8 @@ fn node(number: usize, of: &Node, layout: &Layout) -> Json {
 }
 
 /// The diagram of a `states`: its boxes, each with the number of the one around it, and an arrow for each line, from and
-/// to a box by its number, or `null` where it leads away from all or the text does not say where to.
+/// to a box by its number, or `null` where it leads away from all or the text does not say where to. `says` is what the
+/// box does not say of its goal.
 fn states(of: &Machine) -> Json {
     let number = |of: Option<usize>| of.map_or(Json::Null, count);
     Json::object([
@@ -118,6 +119,7 @@ fn states(of: &Machine) -> Json {
                     ("goal", number(line.to)),
                     ("back", Json::Bool(line.is_back)),
                     ("words", text(&line.words)),
+                    ("says", line.goal.as_deref().map_or(Json::Null, text)),
                     ("from", count(line.range.start)),
                     ("to", count(line.range.end)),
                 ])

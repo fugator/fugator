@@ -14,7 +14,8 @@ use std::collections::HashMap;
 
 use super::diagram::Diagram;
 use super::face::{self, Face, Shown};
-use super::places::{Places, Spot};
+use super::places::{By, Places, Spot};
+use super::room;
 use super::score::Score;
 use super::settle::Lot;
 use super::ways::Ways;
@@ -188,8 +189,40 @@ impl Layout {
 
     /// Lays out a graph whose nodes lie where these places say it, as far as they have one.
     pub fn with(graph: &Graph, places: &Places) -> Layout {
+        Layout::by(graph, &places.spots(graph), None)
+    }
+
+    /// Lays out a graph of which some nodes are open as in this layout, in which none is: where one has grown the others
+    /// make room, and so do those beside the region in which it lies.
+    pub(super) fn opened(graph: &Graph, closed: &Layout) -> Layout {
+        let nodes = &graph.nodes;
+        let mut grows = vec![false; nodes.len()];
+        for k in (0..nodes.len()).filter(|&k| nodes[k].is_open) {
+            let around = std::iter::successors(nodes[k].parent, |&k| nodes[k].parent);
+            around.for_each(|region| grows[region] = true);
+        }
+        let spots = (0..nodes.len()).map(|k| {
+            let region = nodes[k].parent;
+            if !region.is_none_or(|of| grows[of]) && closed.point_of(region).is_none() {
+                return None;
+            }
+            let from = match nodes[k].with {
+                Some(other) => closed.boxes[other].corner(),
+                None => room::point(closed, region),
+            };
+            let at = closed.boxes[k].corner();
+            let at = Point {
+                x: at.x - from.x,
+                y: at.y - from.y,
+            };
+            let by = By::Itself;
+            Some(Spot { at, by })
+        });
+        Layout::by(graph, &spots.collect::<Vec<_>>(), Some(closed))
+    }
+
+    fn by(graph: &Graph, spots: &[Option<Spot>], closed: Option<&Layout>) -> Layout {
         let count = graph.nodes.len();
-        let spots = places.spots(graph);
         let faces: Vec<Face> = graph.nodes.iter().map(face::of).collect();
         let mut wires: Vec<Vec<usize>> = vec![Vec::new(); count];
         for (k, wire) in graph.wires.iter().enumerate() {
@@ -217,7 +250,8 @@ impl Layout {
                 };
                 continue;
             }
-            let inside = Inside::arranged(graph, node, &wires[node], (&boxes, face), &spots);
+            let inside =
+                Inside::arranged(graph, node, &wires[node], (&boxes, face), (spots, closed));
             let inside =
                 inside.unwrap_or_else(|| Inside::of(graph, node, &wires[node], &boxes, face));
             let width = face.width.max(inside.width + 2.0 * WITHIN);
@@ -248,7 +282,7 @@ impl Layout {
             ..Layout::default()
         };
         out.on_the_sheet(graph, &boxes);
-        out.arrange_the_sheet(graph, &spots);
+        out.arrange_the_sheet(graph, spots, closed);
         for node in 0..count {
             let (of, at) = (&boxes[node], out.boxes[node]);
             let pins = of.pins.iter();
@@ -322,7 +356,12 @@ impl Layout {
     }
 
     /// Puts the forms of the sheet where they have their places, if one of them has one.
-    fn arrange_the_sheet(&mut self, graph: &Graph, spots: &[Option<Spot>]) {
+    fn arrange_the_sheet(
+        &mut self,
+        graph: &Graph,
+        spots: &[Option<Spot>],
+        closed: Option<&Layout>,
+    ) {
         let tops = (0..self.boxes.len()).filter(|&k| graph.nodes[k].parent.is_none());
         let tops: Vec<usize> = tops.collect();
         let corners: Vec<Point> = tops.iter().map(|&k| self.boxes[k].corner()).collect();
@@ -331,6 +370,7 @@ impl Layout {
                 .iter()
                 .map(|&k| (k, [self.boxes[k].width, self.boxes[k].height]))
                 .collect(),
+            closed: closed.map(|of| of.sizes(&tops)),
             with: vec![None; tops.len()],
             spots: tops.iter().map(|&k| spots[k]).collect(),
             links: Vec::new(),
@@ -357,6 +397,12 @@ impl Layout {
             x: SHEET - first.x,
             y: SHEET - first.y,
         });
+    }
+
+    /// How wide and high each of these nodes is.
+    fn sizes(&self, nodes: &[usize]) -> Vec<[f64; 2]> {
+        let boxes = nodes.iter().map(|&k| self.boxes[k]);
+        boxes.map(|of| [of.width, of.height]).collect()
     }
 
     /// The point from which the places in a region are counted, or on the sheet; none where nothing in it has one.
@@ -536,7 +582,7 @@ impl Inside {
         region: usize,
         wires: &[usize],
         (boxes, face): (&[Box], &Face),
-        spots: &[Option<Spot>],
+        (spots, closed): (&[Option<Spot>], Option<&Layout>),
     ) -> Option<Inside> {
         let node = &graph.nodes[region];
         let mut number = HashMap::new();
@@ -555,6 +601,7 @@ impl Inside {
                 .iter()
                 .map(|&k| (k, [boxes[k].width, boxes[k].height]))
                 .collect(),
+            closed: closed.map(|of| of.sizes(&node.inner)),
             with: node
                 .inner
                 .iter()

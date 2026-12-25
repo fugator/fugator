@@ -3,18 +3,21 @@
 //!
 //! The boxes are the patterns of the groups, the goals and the start. One lies in another where that stands for all it
 //! stands for, as `(Show (Intro))` in `(Show _)`, so a line for all states of a kind is one arrow from the edge around
-//! them and not one from each. A line for whatever holds leads away from the diagram itself, and one whose goal only
-//! shows while the program runs leads there.
+//! them and not one from each. Where two patterns overlap, what both stand for lies in one of them, in that which says
+//! more or else in the first. A line for whatever holds leads away from the diagram itself, and one whose goal only
+//! shows while the program runs leads there. What a box does not say of a goal, the line says in words.
 
 use std::ops::Range;
 
 use super::face::short;
+use crate::leaf;
 use crate::read::Tree;
 
 /// How many cases may stand in one another; what stands deeper counts as a word.
 const DEEPEST: usize = 6;
-/// How many characters are shown of a pattern and of what stands behind a goal.
+/// How many characters are shown of a pattern and of what stands behind a goal, and how many of a goal.
 const LONGEST: usize = 40;
+const LONGEST_GOAL: usize = 60;
 
 /// The diagram of a `states`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -47,8 +50,10 @@ pub struct Line {
     pub to: Option<usize>,
     /// Whether it leads back to where that was left (STATES-19).
     pub is_back: bool,
-    /// What stands behind its goal, and the goal where the text does not say which state it is.
+    /// What stands behind its goal.
     pub words: String,
+    /// The goal, where the box to which it leads does not say all of it, as of one that is computed.
+    pub goal: Option<String>,
     pub range: Range<usize>,
 }
 
@@ -67,8 +72,7 @@ impl Shape {
     fn of(tree: &Tree, node: usize, depth: usize) -> Shape {
         if let Some(leaf) = tree.leaf(node) {
             // A name binds what stands there, in a goal it gives a value that nobody knows yet, and so does a hole.
-            let is_a_value = leaf.starts_with(|c: char| c.is_ascii_digit() || "\":-".contains(c));
-            return match is_a_value || matches!(leaf, "true" | "false") {
+            return match leaf::is_value(leaf) || leaf.starts_with('#') {
                 true => Shape::Word(leaf.to_string()),
                 false => Shape::Any,
             };
@@ -76,10 +80,9 @@ impl Shape {
         let Some(&[head, ref payload @ ..]) = tree.call_of(node) else {
             return Shape::Any;
         };
-        let Some(case) = tree
-            .leaf(head)
-            .filter(|of| of.starts_with(char::is_uppercase))
-        else {
+        // In one `states` a case is the same with the prefix of its module and without it (MOD-19).
+        let case = tree.leaf(head).and_then(|of| of.rsplit('/').next());
+        let Some(case) = case.filter(|of| of.starts_with(char::is_uppercase)) else {
             return Shape::Any;
         };
         if depth == DEEPEST {
@@ -135,7 +138,7 @@ impl Shape {
     /// is one thing.
     fn title(&self, around: Option<&Shape>) -> String {
         if let (Shape::Case(_, payload), Some(Shape::Case(_, those))) = (self, around) {
-            let mut open = payload.iter().zip(those).filter(|(a, b)| a != b);
+            let mut open = payload.iter().zip(those).filter(|(_, of)| !of.is_whole());
             if let (Some((this, that)), None) = (open.next(), open.next()) {
                 return this.title(Some(that));
             }
@@ -152,11 +155,21 @@ impl Shape {
     }
 }
 
+impl Line {
+    /// What stands in its row.
+    pub fn text(&self) -> String {
+        let goal = self.goal.iter().map(|goal| format!("→ {goal}"));
+        let words = Some(self.words.clone()).filter(|of| !of.is_empty());
+        words.into_iter().chain(goal).collect::<Vec<_>>().join(" ")
+    }
+}
+
 impl Machine {
-    /// The diagram of the `states` at this node of the tree.
-    pub(super) fn of(tree: &Tree, node: usize) -> Machine {
+    /// The diagram of the `states` at this node of the tree. Its start stands elsewhere where that is the stage before it
+    /// in a chain.
+    pub(super) fn of(tree: &Tree, node: usize, starts: bool) -> Machine {
         let children = tree.children(node);
-        let (start, groups) = parts(tree, children);
+        let (start, groups) = parts(tree, children, starts);
         let mut met: Vec<(Shape, Range<usize>)> = Vec::new();
         // The number of a box in the order in which they are met.
         let mut meets = |of: usize| {
@@ -181,11 +194,15 @@ impl Machine {
             for &line in of.unwrap_or(&[]) {
                 let goal = tree.call_of(line).and_then(|of| of.get(1)).copied();
                 let to = goal.and_then(&mut meets);
+                let is_back = tree.head(line) == Some("back-to");
                 lines.push(Line {
                     from,
                     to,
-                    is_back: tree.head(line) == Some("back-to"),
-                    words: words(tree, line, to.is_some()),
+                    is_back,
+                    words: words(tree, line),
+                    goal: goal
+                        .filter(|&of| to.is_none() || !is_said(tree, of, is_back, 0))
+                        .map(|of| short(&bare(tree, of), LONGEST_GOAL)),
                     range: tree.nodes()[line].range(),
                 });
             }
@@ -250,10 +267,10 @@ impl Machine {
 }
 
 /// The start of a `states` and its groups, without `:events` and what follows it (STATES-01).
-fn parts(tree: &Tree, children: &[usize]) -> (Option<usize>, Vec<usize>) {
+fn parts(tree: &Tree, children: &[usize], starts: bool) -> (Option<usize>, Vec<usize>) {
     let rest = children.get(1..).unwrap_or(&[]);
     let (start, rest) = match rest.split_first() {
-        Some((&start, rest)) if tree.keyword(start).is_none() => (Some(start), rest),
+        Some((&start, rest)) if starts && tree.keyword(start).is_none() => (Some(start), rest),
         _ => (None, rest),
     };
     let mut groups = Vec::new();
@@ -267,19 +284,35 @@ fn parts(tree: &Tree, children: &[usize]) -> (Option<usize>, Vec<usize>) {
     (start, groups)
 }
 
-/// What stands behind the goal of a line: a message as it is, and the others behind their keyword. A line whose goal is
-/// no box, or that is none at all, says that, too.
-fn words(tree: &Tree, line: usize, has_a_goal: bool) -> String {
-    let Some(&[_, goal, ref rest @ ..]) = tree.call_of(line) else {
-        return short(&tree.text(line), LONGEST);
-    };
-    let bare = |node: usize| {
-        let text = tree.text(node);
-        let is_bare = tree.call_of(node).is_some_and(|of| of.len() == 1);
-        match text.strip_prefix('(').and_then(|of| of.strip_suffix(')')) {
-            Some(inner) if is_bare => inner.to_string(),
-            _ => text,
+/// Whether a box says all of this goal, or of the pattern behind a `back-to`, whose names bind nothing (STATES-09).
+fn is_said(tree: &Tree, goal: usize, is_a_pattern: bool, depth: usize) -> bool {
+    match Shape::of(tree, goal, depth) {
+        Shape::Any => is_a_pattern || tree.leaf(goal) == Some("_"),
+        Shape::Word(_) => true,
+        Shape::Case(..) => {
+            let payload = tree.children(goal).iter().skip(1);
+            payload
+                .copied()
+                .all(|of| is_said(tree, of, is_a_pattern, depth + 1))
         }
+    }
+}
+
+/// The text of a message or a state, without the brackets around it, but not of what is computed.
+fn bare(tree: &Tree, node: usize) -> String {
+    let text = tree.text(node);
+    let is_a_case = matches!(Shape::of(tree, node, 0), Shape::Case(..));
+    match text.strip_prefix('(').and_then(|of| of.strip_suffix(')')) {
+        Some(inner) if is_a_case => inner.to_string(),
+        _ => text,
+    }
+}
+
+/// What stands behind the goal of a line: a message as it is, and the others behind their keyword. Of what is no line
+/// at all its text.
+fn words(tree: &Tree, line: usize) -> String {
+    let Some(&[_, _, ref rest @ ..]) = tree.call_of(line) else {
+        return short(&tree.text(line), LONGEST);
     };
     let mut out: Vec<String> = Vec::new();
     let mut is_a_message = false;
@@ -287,12 +320,9 @@ fn words(tree: &Tree, line: usize, has_a_goal: bool) -> String {
         match tree.keyword(k) {
             Some(":on") => is_a_message = true,
             Some(word) => out.push(word.trim_start_matches(':').to_string()),
-            None if std::mem::take(&mut is_a_message) => out.push(bare(k)),
+            None if std::mem::take(&mut is_a_message) => out.push(bare(tree, k)),
             None => out.push(tree.text(k)),
         }
-    }
-    if !has_a_goal {
-        out.push(format!("→ {}", bare(goal)));
     }
     short(&out.join(" "), LONGEST)
 }

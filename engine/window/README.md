@@ -89,8 +89,9 @@ soon as the new version performs, and a sheet that was moved stays where it is. 
 
 A `states` is a small node with a sign at the right of its head, and a `Timeline` is its text with one. A click there
 opens it, so that one sees the states and the lines between them, or the tracks over their scale of time
-(`../README.md`), and another click closes it. The others make room for that and go back afterwards, but for one that
-has been put somewhere meanwhile. A program begins with all of them closed.
+(`../README.md`), and another click closes it. As long as it is open, what lies beside it goes to the right and what
+lies below it goes down. The places that are kept are those with all closed, so nothing is left of that afterwards, in
+the graph or in its file, and one can put nodes somewhere meanwhile. A program begins with all of them closed.
 
 One takes a node with the mouse, a region such as a `for-each` or a `defop` by its words above, and puts it somewhere
 else (ADR-0158). A node without a name goes with the one in whose text it stands: whoever moves `licht` moves the

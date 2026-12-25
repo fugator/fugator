@@ -1120,9 +1120,10 @@ wires and places as data. Without it the page goes to standard output.
 - A `states` has its diagram in it, made from its text alone (`src/graph/machine.rs`, `src/graph/diagram.rs`): a
   box for each state, and for each line an arrow from the state of its group to its goal, whose words stand in
   the box it leads away from. One pattern that stands for others is the box around them, as `(Show _)` around
-  `(Show (Intro))`, so its lines are one arrow each and not one for each state. A line for every state leads
-  away from the diagram itself, one with `back-to` is dashed, and one whose goal only shows while the program
-  runs ends beside the boxes and says it in words.
+  `(Show (Intro))`, so its lines are one arrow each and not one for each state; where two patterns overlap,
+  what both stand for lies in one of them. A line for every state leads away from the diagram itself, and one
+  with `back-to` is dashed. Where a goal is computed, as in `(Stufe (+ n 1))`, the line says it in words, and
+  one whose goal only shows while the program runs ends beside the boxes. Long words end with `…`.
 - A `Timeline` has its score in it (`src/graph/timeline.rs`, `src/graph/score.rs`): a row for each track over
   one scale of time, with a point at each Key, the way of a `Float` between them, a bar for each Clip, the
   loops as stretches above and a line for each marker. What is written in another way than the rules say

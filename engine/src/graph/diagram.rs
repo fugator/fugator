@@ -1,8 +1,8 @@
 //! Where the boxes and the arrows of a `states` lie in its node: the boxes one below the other in one column, one that
 //! holds others around them, and in each the lines that lead away from it, a row each. An arrow leaves at the end of
-//! its row, runs beside the boxes and comes in at the head of its goal. All that lead to one goal share a lane there,
-//! so that no arrow runs over a box or a word, however many there are. One whose goal the text does not say ends beside the
-//! boxes.
+//! its row, runs beside the boxes and comes in at the head of its goal. All that lead to one goal share a lane there, and
+//! those that lead back to it another one, so that no arrow runs over a box or a word, however many there are. One whose
+//! goal the text does not say ends beside the boxes.
 
 use super::drawing::{Mark, Piece, Way, Word};
 use super::face::{LINE, SMALL_LINE, headline, small};
@@ -20,6 +20,8 @@ const LANE: f64 = 9.0;
 /// How far a corner of an arrow is rounded, and how long its head is.
 const CORNER: f64 = 5.0;
 const HEAD: f64 = 5.0;
+/// How far below the others an arrow comes in that leads back.
+const ASIDE: f64 = 4.0;
 /// How far a box is rounded, and the point where it begins.
 const BOX: f64 = 5.0;
 const START: f64 = 3.5;
@@ -40,6 +42,7 @@ pub struct Diagram {
 /// An arrow, before it has a lane.
 struct Lane {
     goal: usize,
+    is_back: bool,
     /// How far up and down it reaches.
     from: f64,
     to: f64,
@@ -98,7 +101,7 @@ impl Diagram {
         let titles = (0..states.len()).map(|k| title(k) + 2.0 * EDGE * depths[k] as f64);
         let words = machine.lines.iter().map(|line| {
             let depth = line.from.map_or(0, |from| depths[from]) as f64;
-            small(&line.words) + 2.0 * EDGE + 2.0 * EDGE * depth
+            small(&line.text()) + 2.0 * EDGE + 2.0 * EDGE * depth
         });
         let wide = titles.chain(words).fold(0.0, f64::max);
         for at in &mut out.boxes {
@@ -122,9 +125,10 @@ impl Diagram {
     /// Finds the way of each arrow beside boxes that are so wide.
     fn leads(&mut self, machine: &Machine, wide: f64) {
         // Where an arrow comes in, at the head of its goal.
-        let head = |goal: usize| {
+        let head = |goal: usize, is_back: bool| {
             let at = &self.boxes[goal];
-            (at.right(), at.y + LINE / 2.0)
+            let down = if is_back { ASIDE } else { 0.0 };
+            (at.right(), at.y + LINE / 2.0 + down)
         };
         let row = |k: usize| {
             let right = machine.lines[k]
@@ -136,11 +140,17 @@ impl Diagram {
         for (k, line) in machine.lines.iter().enumerate() {
             let Some(goal) = line.to else { continue };
             let (_, at) = row(k);
-            let found = lanes.iter().position(|of| of.goal == goal);
+            let is_back = line.is_back;
+            let found = (lanes.iter()).position(|of| (of.goal, of.is_back) == (goal, is_back));
             let found = found.unwrap_or_else(|| {
-                let (_, y) = head(goal);
+                let (_, y) = head(goal, is_back);
                 let (from, to) = (y, y);
-                lanes.push(Lane { goal, from, to });
+                lanes.push(Lane {
+                    goal,
+                    is_back,
+                    from,
+                    to,
+                });
                 lanes.len() - 1
             });
             let lane = &mut lanes[found];
@@ -164,9 +174,8 @@ impl Diagram {
         }
         let arrows = machine.lines.iter().enumerate().map(|(k, line)| {
             let (left, from) = row(k);
-            let lane = line
-                .to
-                .zip(lanes.iter().position(|of| Some(of.goal) == line.to));
+            let is_its = |of: &Lane| (Some(of.goal), of.is_back) == (line.to, line.is_back);
+            let lane = line.to.zip(lanes.iter().position(is_its));
             let Some((goal, lane)) = lane else {
                 return Way {
                     from: Point { x: left, y: from },
@@ -177,7 +186,7 @@ impl Diagram {
                 };
             };
             let x = wide + LANE * (places[lane] + 1) as f64 + HEAD;
-            let (goal, to) = head(goal);
+            let (goal, to) = head(goal, line.is_back);
             let (up, corner) = (to < from, CORNER.min((to - from).abs() / 2.0));
             let step = if up { -corner } else { corner };
             let point = |x, y| Point { x, y };
@@ -241,7 +250,7 @@ impl Diagram {
                 at: *at,
                 is_the_end: false,
                 letters: look::of_a_condition(),
-                text: line.words.clone(),
+                text: line.text(),
             }));
         }
         out
