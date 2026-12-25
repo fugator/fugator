@@ -12,7 +12,12 @@ use crate::Gpu;
 
 /// The GPU, told on standard error. Without one nothing computes in its place (GPU-09).
 pub fn open() -> Result<Opened, String> {
-    let passed_over = |of: &str| eprintln!("no use   {of}");
+    open_telling(|line| eprintln!("{line}"))
+}
+
+/// The GPU, and to whom a line is told about each one that is passed over, the one that is taken, and why that is gone.
+pub fn open_telling(tell: fn(&str)) -> Result<Opened, String> {
+    let passed_over = |of: &str| tell(&format!("no use   {of}"));
     let gpu = Gpu::best(passed_over).map_err(|problem| {
         format!("{problem}, so nothing was computed; the program fugator computes on the CPU")
     })?;
@@ -20,15 +25,31 @@ pub fn open() -> Result<Opened, String> {
         true => ", which is software and no graphics card",
         false => "",
     };
-    let name: Arc<str> = gpu.name().into();
-    eprintln!("device   {name}{in_software}");
-    Ok(Box::new(Told { gpu, name }))
+    let teller = Teller {
+        name: gpu.name().into(),
+        tell,
+    };
+    tell(&format!("device   {}{in_software}", teller.name));
+    Ok(Box::new(Told { gpu, teller }))
 }
 
-/// A GPU that says on standard error why it is gone: the answer has only that it is.
+/// Who tells why a GPU is gone.
+#[derive(Clone, Debug)]
+struct Teller {
+    name: Arc<str>,
+    tell: fn(&str),
+}
+
+impl Teller {
+    fn lost(&self, why: &str) {
+        (self.tell)(&format!("lost     {}: {why}", self.name));
+    }
+}
+
+/// A GPU that tells why it is gone: the answer has only that it is.
 struct Told {
     gpu: Gpu,
-    name: Arc<str>,
+    teller: Teller,
 }
 
 impl Device for Told {
@@ -40,7 +61,7 @@ impl Device for Told {
     ) -> Result<Given, Refusal> {
         let given = self.gpu.texels(kernel, sides, outside);
         if let Err(Refusal::Lost(why)) = &given {
-            tell(&self.name, why);
+            self.teller.lost(why);
         }
         given
     }
@@ -53,14 +74,14 @@ impl Device for Told {
     ) -> Result<Kept, Refusal> {
         let mut kept = self.gpu.keep(kernel, sides, outside);
         match &mut kept {
-            Err(Refusal::Lost(why)) => tell(&self.name, why),
+            Err(Refusal::Lost(why)) => self.teller.lost(why),
             Err(_) => {}
             Ok(kept) => {
                 for of in &mut kept.texels {
                     if let Computed::There(there) = of {
                         let there = ToldThere {
-                            gpu: Arc::clone(&self.name),
                             there: Rc::clone(there),
+                            teller: self.teller.clone(),
                         };
                         *of = Computed::There(Rc::new(there));
                     }
@@ -74,8 +95,8 @@ impl Device for Told {
 /// Texels on such a GPU.
 #[derive(Debug)]
 struct ToldThere {
-    gpu: Arc<str>,
     there: Rc<dyn There>,
+    teller: Teller,
 }
 
 impl There for ToldThere {
@@ -88,14 +109,10 @@ impl There for ToldThere {
     }
 
     fn read(&self) -> Result<Texels, String> {
-        self.there.read().inspect_err(|why| tell(&self.gpu, why))
+        self.there.read().inspect_err(|why| self.teller.lost(why))
     }
 
     fn as_any(&self) -> &dyn Any {
         self.there.as_any()
     }
-}
-
-fn tell(gpu: &str, why: &str) {
-    eprintln!("lost     {gpu}: {why}");
 }

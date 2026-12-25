@@ -23,4 +23,4 @@ pub use gpu::{Error, Gpu, wait};
 pub use kernel::{Kernel, Step};
 pub use lanes::{Kind, Lanes};
 pub use near::near;
-pub use opened::open;
+pub use opened::{open, open_telling};
