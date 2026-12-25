@@ -74,3 +74,10 @@ Ohne das eigene `Eq` schreibt `derive` die Instanz von `Eq` der Bibliothek ([[IF
 (derive Eq P)
 (= (P :x 1) (P :x 1))
 ```
+
+Auch wo der eigene Name selbst falsch ist ([[REC-13]]): `sin` meint in Zeile 2 das Enum und nicht mehr die Funktion, also sagt der Prüfer nichts über deren Argument:
+
+```fuga finding=E-NAME-04@1 open=library
+(defenum sin (A))
+(sin "x")
+```

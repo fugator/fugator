@@ -1165,7 +1165,7 @@ def swap(s, trees, confirm):
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost, bare = False, Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
-        state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
+        state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
             lost = lost or any(is_loss(c, a, name) for c in state)          # no island but main has state on the GPU here (67-rasters)
             continue

@@ -145,14 +145,13 @@ def as_defop(tree):
     return Seq('(', (Atom('defop', line), *written, *([*pure, code] if len(written) == 4 else [])), line)
 
 
-def natives_apart(node, taken=frozenset()):
-    """The tree with each defnative as a defop, but not where a binding hides that word."""
+def natives_apart(node, taken=frozenset(), called=True):
+    """The tree with each defnative as a defop, but not where a binding hides that word, nor in brackets that are no call."""
     if isinstance(node, Atom):
         return node
-    taken = taken | names_bound(node)
-    items = tuple(natives_apart(item, taken) for item in node.items)
+    items = tuple(natives_apart(item, hiding(node, i, taken), (i,) not in no_calls(node, taken)) for i, item in enumerate(node.items))
     tree = replace(node, items=items)
-    return as_defop(tree) if is_form(tree, 'defnative') and 'defnative' not in taken else tree
+    return as_defop(tree) if called and is_form(tree, 'defnative') and 'defnative' not in taken else tree
 
 
 def natives_read(text, trees):

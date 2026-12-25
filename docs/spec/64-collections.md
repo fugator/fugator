@@ -572,12 +572,13 @@ def collection_kind(node, facts):
 
 
 def pool_domain(node, t):
-    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; where these
-    lie apart, the model stops (box pool-domains)."""
+    """Does the pool here lie on the GPU: as the text shows it, else as every pool the program makes does; None where these
+    lie apart, and the model stops (box pool-domains)."""
     kind = collection_kind(node, t.facts)
     domains = {k for n in t.facts.notes.get('operations', []) if n.items[0].text == 'pool' for k in kinds_of(n, t.facts)}
     if kind is None and len(domains) > 1:
         leave_open(t.facts, 'pool-domains', f'der Pool in Zeile {node.line} kann auf der CPU oder der GPU liegen')
+        return None
     return (kind or next(iter(domains), None)) == 'gpu-pool'
 
 
@@ -1030,7 +1031,8 @@ class Following:
         if not isinstance(node, Seq):
             return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
-            return Shape(inside=one_of(self.each(node.items, names, way)))
+            inside = one_of(self.each(node.items, names, way))
+            return UNHEARD if node.open == '(' else Shape(inside=inside)     # a call without a name is like a hole (box values)
         head, args = node.items[0], node.items[1:]
         known = None if head.path in self.meant else head.text
         if known == 'let' and let_parts(node) is not None:

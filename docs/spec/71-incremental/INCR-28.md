@@ -239,6 +239,14 @@ Ist der Körper klein, gibt es keinen Hinweis, auch wenn eine andere Instanz der
 (+ (hell (seconds now)) (hell 3))
 ```
 
+Eine Methode ist auch dann eine, wenn sie heißt wie eine Form; hier ist nur sie falsch, weil ihr Interface keine solche hat ([[IFACE-09]]):
+
+```fuga finding=E-TYP-16@2 ticks=1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Float (let [a] (+ a 1.0)))
+1
+```
+
 ## Modell
 
 ```python
@@ -452,7 +460,7 @@ def name_parts(b, facts, joined):
     (E-FREI-01), a parameter by its arguments. Any other name has a rate only an instance knows (kern 9.4)."""
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
-    head = form.items[0].text if is_call(form) else None
+    head = form.items[0].text if is_call(form) and not (is_call(around) and around.items[0].text == 'instance') else None      # a method, whatever its name
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
     if head == 'for-each':

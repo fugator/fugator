@@ -97,7 +97,7 @@ def measured(word, values):
     if word == ':size':
         return tuple(number_of(v) for v in values) if all(is_whole(v) for v in values) else None
     number, parts, negative = exact(values[0].text)
-    return (number, parts) if word == ':fps' else number * SECOND // parts
+    return (number, parts) if word == ':fps' else number * SECOND // parts or None    # shorter than one unit: no duration
 
 
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
@@ -162,6 +162,8 @@ falsch: (Sound :duration "lang")
 falsch: (Sound :duration 1.0 :size 2 1)
 >>> said('Image', '(Image :size 2.5 1)'), said('Images', '(Images :size 2 1 :names a)')
 ('falsch: (Image :size 2.5 1)', 'falsch: (Images :size 2 1 :names a)')
+>>> said('Sound', '(Sound :duration 0.000000000001)'), said('Sound', '(Sound :duration 0.000000001)').duration
+('falsch: (Sound :duration 0.000000000001)', 254)
 >>> run_session('(Sound gong :file "gong.wav")\n(ok? gong)\n;; @ 0 gong 1.5', 1)
 Traceback (most recent call last):
     ...
