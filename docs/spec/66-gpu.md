@@ -539,7 +539,7 @@ def unwound(functions, worth):
     held = functions_within(worth)
     return frozenset(found for function in functions for within in [functions_within(function[1])]
                      for found in ([function] if function in held or not any(f in held for f in within) else
-                                   [(place, frozenset(pair for pair in there if isinstance(pair[0], str)), line) for place, there, line in (function, *within)]))
+                                   [(place, frozenset(), line) for place, there, line in (function, *within)]))
 
 
 def ways_led(use, worth, facts, texels=None):
@@ -566,24 +566,25 @@ def bodies_of(function, facts, call=None, worth=None):
     return [(form.items[-1].path, frozenset({**dict(there), **come}.items())), *[(e.path, frozenset()) for e in defaults.values()]]
 
 
-def bodies_begun(place, worth, facts, texels=None, follow=True):
+def bodies_begun(place, worth, facts, given=None, texels=None):
     """The bodies that what stands at this place computes: of the functions called there, of those named there without a call,
     and of the instances with which the library mixes there. Each with what the names are worth in it, and with the line there.
-    texels: only what is lifted there, or mixed texel by texel. follow: whether what a call gives a parameter counts there."""
+    given: worth where the functions that a call there gives are followed, None where they count already where they stand.
+    texels: only what is lifted there, or mixed texel by texel."""
     calls, heads = facts.notes.get('calls', []), {head.path for call, head in facts.notes.get('calls', [])}
     found = [(function, call, call.line) for call, head in calls if lies_in(call.path, place) and (texels is None or lifts(call.path, facts))
              for function in functions_from(head.path, worth, facts)]
     found += [(function, None, use.line) for use in facts.uses if texels is None and lies_in(use.path, place) and use.path not in heads
               for function in functions_from(use.path, worth, facts)]
     found += [((form.path, frozenset(), None), None, use.line) for use in mixes(facts) if lies_in(use.path, place) for form in ways_led(use, worth, facts, texels)]
-    return [(*body, line) for function, call, line in found for body in bodies_of(function, facts, call, worth if follow else None)]
+    return [(*body, line) for function, call, line in found for body in bodies_of(function, facts, call, given)]
 
 
-def bodies_reached(found, facts, follow=False):
+def bodies_reached(found, facts):
     """These bodies, each with what the names are worth there and with a line or None, and those they reach, each with its line
-    or with that of the first call. follow: see bodies_begun."""
+    or with that of the first call. On the CPU it follows the functions that a call gives; on the GPU all that stands there counts."""
     for place, worth, line in found:                      # it grows while it is read
-        begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts, None, follow)]
+        begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts, worth if line == 'CPU' else None)]
         found += [entry for entry in dict.fromkeys(begun) if entry not in found]
     return found
 
@@ -592,17 +593,17 @@ def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
     parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
     if 'computed' not in facts.notes:
-        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts, True)
+        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
                 found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts)]
-                bodies_reached(found, facts, True)
+                bodies_reached(found, facts)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 
 
 def bodies_lifted(facts):
     """The bodies that compute texel by texel because a call is lifted, or because the library mixes so."""
-    return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, True)]
+    return [entry for place, worth in bodies_computed(facts) for entry in bodies_begun(place, worth, facts, None, True)]
 
 
 def bodies_per_element(nodes, facts, also=()):

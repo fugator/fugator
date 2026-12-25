@@ -231,6 +231,19 @@ Nimmt eine Methode die Funktion, zählt die Instanz, die der Aufruf nimmt, auch 
 (+ (um 1.0 hell) (um 1 klein))
 ```
 
+Auch ein `fn`, das ein solcher Operator zurückgibt, behält den Typ des Aufrufs:
+
+```fuga finding=E-GPU-07@8 open=native-code
+(defnative roh [(x Float)] -> Float
+  :crate "fugator-test" :symbol "roh")
+(definterface Mass [t] (mass [(a t)] -> Float))
+(instance Mass Float (mass [a] (roh a)))
+(instance Mass Int (mass [a] 1.0))
+(defop ab [(k t)] -> (Fn [Float] Float) :where [(Mass t)] (fn [x] (+ x (mass k))))
+(let [ps (pool Float :capacity 2) f (ab 1) a (for-each [x ps] (f x)) g (ab 1.0)]
+  (for-each [x ps] (g x)))
+```
+
 Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen:
 
 ```fuga finding=E-GPU-07@6 open=native-code
@@ -252,6 +265,17 @@ Läuft davon nur ein Teil über dem Pool, zählt auch nur der; hier läuft `hell
   (let [ps (filter (pool Float :capacity 2) f) k (count (filter [1.0] g))]
     (if (< n 1) k (oft (fn [x] (f x)) g (- n 1)))))
 (oft klein hell 2)
+```
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool)
+  (fn [x] (f x)))
+(defop mal [(f (Fn [Float] Bool)) (n Int)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f)] (if (< n 1) n (mal f (- n 1)))))
+(mal (nur klein hell) 2)
 ```
 
 Auch ein Typ darf dabei um den anderen kommen; jedem Aufruf folgt der Prüfer einmal:
