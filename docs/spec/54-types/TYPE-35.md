@@ -73,7 +73,7 @@ Steht dort in der falschen Reihenfolge auch noch eine Liste, wo der `fn` hingeh�
   [1]))
 ```
 
-Eine Summe ist nie eine Funktion, was auch immer im Loch steht. Falsch ist also nur der Zweig, der zu ihr nicht passt ([[TYPE-25]]), und das `if` gibt keine Funktion:
+Was `+` und `max` hier geben, ist nie eine Funktion, was auch immer im Loch steht ([[LIB-14]], [[LIB-33]]). Falsch ist also nur der Ausdruck, der nicht dazu passt ([[TYPE-25]]), und das `if` gibt keine Funktion:
 
 ```fuga finding=E-TYP-09@3 unfinished=2
 (if true
@@ -349,9 +349,10 @@ Schreibt ein `prev` eine Liste seiner eigenen Zelle hinein, passt sie zu keinem 
 
 Ebenso, wenn der Startwert der Parameter `a` ist und in die Zelle der `fn` selbst käme. Ein Gebrauch von `x` im Loch darunter könnte sagen, welchen Typ `a` hat, aber eine Funktion, die sich selbst nimmt, hat keinen:
 
-```fuga finding=E-TYP-05@2 unfinished=3
+```fuga finding=E-TYP-05@2 unfinished=4
 (let [x (fn [a]
-          (prev x a))
+          (prev x
+                a))
       y _]
   1)
 ```

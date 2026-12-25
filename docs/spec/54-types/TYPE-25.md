@@ -58,7 +58,7 @@ Passen die Zweige zueinander, zählt der Typ des Ganzen, und der Befund steht am
     ((B) 2)))
 ```
 
-Ein Zweig, der rechnet, gibt nie eine Funktion ([[LIB-33]]), auch wo der Typ von `a` erst am Aufruf steht. Der `fn` daneben passt also nicht zu ihm, und dass das `if` eine Funktion gäbe ([[FN-29]]), kommt nicht dazu:
+`(+ a 1)` gibt hier nie eine Funktion ([[LIB-33]]), auch wenn der Typ von `a` erst am Aufruf steht. Der `fn` im anderen Zweig passt also nicht dazu, und dass das `if` eine Funktion gäbe ([[FN-29]]), kommt nicht dazu:
 
 ```fuga finding=E-TYP-09@4
 (let [f (fn [a]

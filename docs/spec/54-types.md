@@ -134,8 +134,6 @@ def joined(a, b, trail, holes, by=None):
             return False
         if isinstance(b, Var) and a.added:
             bind(b, 'added', True, trail)                 # or only one of ADDED
-        if isinstance(b, Var) and a.valued:
-            bind(b, 'valued', True, trail)                # or no function
         if a.listed and not joined_elements(a, b, trail, holes, by):
             return False
         if occurs(a, b) or isinstance(b, Con) and (a.number and b not in (INT, FLOAT, ANY) or a.added and b not in ADDED or a.valued and b.name == 'Fn'):
@@ -313,7 +311,7 @@ class Typing:
         knew = {v for typ in (want, got) for v in open_vars(typ) if known_of(v)}
         if unify(want, got, self.trail):
             for v, slot, old in self.trail[mark:]:
-                if slot not in ('met', 'valued') and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
+                if slot != 'met' and not (v in knew and isinstance(v.to, Var)):     # one that knew as much learns nothing here
                     where, all_of_it = having.get(v, (node, False))
                     v.by = code, where, v in given, all_of_it, isinstance(v.to, Con)
             if self.trail.met is not met:
@@ -1033,7 +1031,6 @@ def settle(t):
     either_number(under + alone, t)
     leave(under + alone, t)
     t.give_up(*beside_any(t))
-    waiting(t)
     unused(t)
     for fix in FAILING:
         fix(t, [*t.types.values(), *t.own.values()], t.facts.notes.get('waits', []), set())
