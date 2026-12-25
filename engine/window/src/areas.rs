@@ -36,14 +36,54 @@ pub struct Areas {
     tree: Option<Tree<Area>>,
     /// The areas that are not seen and lay in front of others before.
     in_front: Vec<Area>,
+    /// How they lay at first, in the words of `text`; none where they were moved before.
+    first: Option<String>,
 }
 
 impl Areas {
+    /// The areas as this text says it, which `text` gave; none where it does not say it of each one.
+    pub fn read(text: &str) -> Option<Areas> {
+        let text = text.replace('(', " ( ").replace(')', " ) ");
+        let mut words = text.split_whitespace();
+        let mut tiles = Tiles::default();
+        let root = read(&mut tiles, words.next()?, &mut words, 0)?;
+        let is_once = |area: &Area| {
+            let there = |of: &&Tile<Area>| matches!(of, Tile::Pane(there) if there == area);
+            tiles.tiles().filter(there).count() == 1
+        };
+        let is_whole = words.next().is_none() && Area::ALL.iter().all(is_once);
+        is_whole.then(|| Areas {
+            tree: Some(Tree::new(id(), root, tiles)),
+            ..Areas::default()
+        })
+    }
+
+    /// Where the areas are, as a text of one line; none where they lie as at first.
+    pub fn text(&self) -> Option<String> {
+        let text = self.said()?;
+        (self.first.as_ref() != Some(&text)).then_some(text)
+    }
+
+    fn said(&self) -> Option<String> {
+        let tree = self.tree.as_ref()?;
+        Some(said(&tree.tiles, tree.root()?, &self.in_front))
+    }
+
+    /// Lays the areas as at first.
+    pub fn reset(&mut self) {
+        *self = Areas::default();
+    }
+
     /// Shows each of these areas where it is, and takes what one does with them. Any other has nothing to show just now:
     /// it is not seen, and comes back where it was.
     pub fn show(&mut self, ui: &mut Ui, seen: &[Area], mut shows: impl FnMut(Area, &mut Ui)) {
-        let width = ui.available_width();
-        let tree = self.tree.get_or_insert_with(|| at_first(width));
+        if self.tree.is_none() {
+            self.tree = Some(at_first(ui.available_width()));
+            self.first = self.said();
+        }
+        let Some(tree) = &mut self.tree else {
+            return;
+        };
         for area in Area::ALL {
             let Some(tile) = tree.tiles.find_pane(&area) else {
                 continue;
@@ -71,7 +111,10 @@ impl Areas {
         // One alone has no other place to go to, so it needs no tab.
         let has_tabs = seen.len() > 1;
         let shows = &mut shows;
-        tree.ui(&mut Shown { shows, has_tabs }, ui);
+        let mut shown = Shown { shows, has_tabs };
+        tree.ui(&mut shown, ui);
+        // Else it tidies up only in the next frame, and until then `text` says what an area leaves behind.
+        tree.simplify(&shown.simplification_options());
     }
 }
 
@@ -85,7 +128,105 @@ fn at_first(width: f32) -> Tree<Area> {
     let picture = 1.0 - (SIDE / width).min(0.5);
     let beside = Linear::new_binary(LinearDir::Horizontal, beside, picture);
     let root = tiles.insert_container(beside);
-    Tree::new(Id::unique("areas"), root, tiles)
+    Tree::new(id(), root, tiles)
+}
+
+fn id() -> Id {
+    Id::unique("areas")
+}
+
+/// Says where the areas of a tile are: `(beside 3 (tabs 1 picture) 1 (tabs 1 controls))` gives the picture three times the
+/// width of the Controls. `above` does so with the height, and `tabs` begins with the number of the one in front.
+fn said(tiles: &Tiles<Area>, tile: TileId, in_front: &[Area]) -> String {
+    let within = |of: &TileId| said(tiles, *of, in_front);
+    match tiles.get(tile) {
+        Some(Tile::Pane(area)) => area.title().to_string(),
+        Some(Tile::Container(Container::Linear(of))) => {
+            let word = match of.dir {
+                LinearDir::Horizontal => "beside",
+                LinearDir::Vertical => "above",
+            };
+            let part = |tile: &TileId| format!(" {} {}", of.shares[*tile], within(tile));
+            format!(
+                "({word}{})",
+                of.children.iter().map(part).collect::<String>()
+            )
+        }
+        Some(Tile::Container(of)) => {
+            // One that has nothing to show just now comes to the front again, if it was there.
+            let is_kept = |of: &&TileId| tiles.get_pane(of).is_some_and(|of| in_front.contains(of));
+            let is_active = |tile: &&TileId| match of {
+                Container::Tabs(tabs) => tabs.is_active(**tile),
+                _ => false,
+            };
+            let children: Vec<&TileId> = of.children().collect();
+            let front = children.iter().position(is_kept);
+            let front = front.or_else(|| children.iter().position(is_active));
+            let titles = children.iter().map(|of| format!(" {}", within(of)));
+            let front = front.unwrap_or_default() + 1;
+            format!("(tabs {front}{})", titles.collect::<String>())
+        }
+        None => String::new(),
+    }
+}
+
+/// How deep tiles can lie in each other in a text; no window needs as many.
+const DEPTH: usize = 16;
+
+/// The most that a text gives a tile as its part of a width or height, and what it gives at least is as far below 1. The
+/// mouse comes to neither, and egui stops where the parts are so far apart that it reckons with NaN.
+const MOST: f32 = 1e3;
+
+/// Reads the tile that begins with this word.
+fn read<'a>(
+    tiles: &mut Tiles<Area>,
+    word: &str,
+    words: &mut impl Iterator<Item = &'a str>,
+    depth: usize,
+) -> Option<TileId> {
+    if word != "(" {
+        let area = Area::ALL.into_iter().find(|of| of.title() == word)?;
+        return Some(tiles.insert_pane(area));
+    }
+    if depth == DEPTH {
+        return None;
+    }
+    let mut children = Vec::new();
+    let dir = match words.next()? {
+        "beside" => LinearDir::Horizontal,
+        "above" => LinearDir::Vertical,
+        "tabs" => {
+            let front: usize = words.next()?.parse().ok()?;
+            loop {
+                match words.next()? {
+                    ")" => break,
+                    word => children.push(read(tiles, word, words, depth + 1)?),
+                }
+            }
+            let front = *children.get(front.checked_sub(1)?)?;
+            let mut tabs = Tabs::new(children);
+            tabs.set_active(front);
+            return Some(tiles.insert_container(tabs));
+        }
+        _ => return None,
+    };
+    let mut parts = Vec::new();
+    loop {
+        match words.next()? {
+            ")" => break,
+            part => {
+                let part: f32 = part.parse().ok().filter(|of: &f32| !of.is_nan())?;
+                let word = words.next()?;
+                let tile = read(tiles, word, words, depth + 1)?;
+                parts.push((tile, part));
+            }
+        }
+    }
+    let mut of = Linear::new(dir, parts.iter().map(|(tile, _)| *tile).collect());
+    for (tile, part) in parts {
+        of.shares.set_share(tile, part.clamp(1.0 / MOST, MOST));
+    }
+    Some(tiles.insert_container(of))
 }
 
 /// What stands on the tab of a tile: its area, or those that lie in it.

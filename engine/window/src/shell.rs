@@ -18,6 +18,7 @@ use fugator::files::Record;
 
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
+use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target};
 use crate::performer::{Call, News, Performer};
 use crate::start::{Start, is_program};
@@ -71,13 +72,15 @@ pub fn show(wish: Wish, opens: Option<Opens>) -> Result<(), String> {
     start.about(version());
     let first = wish.program.clone();
     let first = first.map(|program| wish.call(program, wish.others.clone(), wish.record.clone()));
+    let kept = Kept::of(on_this_computer());
     let mut shell = Shell {
         wish,
         opens,
         wakes: events.create_proxy(),
         start,
         stage: None,
-        areas: Areas::default(),
+        areas: kept.areas(),
+        kept,
         dropped: Vec::new(),
         fonts,
         window: None,
@@ -115,6 +118,7 @@ struct Shell {
     /// What performs; without it one sees the page on which a program is chosen.
     stage: Option<Stage>,
     areas: Areas,
+    kept: Kept,
     /// The files that were dropped on the window just now.
     dropped: Vec<PathBuf>,
     fonts: FontDefinitions,
@@ -308,6 +312,8 @@ impl Shell {
             Some(stage) => asked.extend(stage.desk.show(&mut self.areas, ui)),
             None => chosen = self.start.show(ui).or(chosen.take()),
         });
+        // Not only when the window is closed, as it could end otherwise.
+        self.kept.keep(&self.areas, &drawing.context);
         let mut leaves = false;
         if let Some(Stage { desk, performer }) = &mut self.stage {
             for of in asked {
