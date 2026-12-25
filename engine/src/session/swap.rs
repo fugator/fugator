@@ -8,7 +8,7 @@ use crate::port::{Owner, Reads};
 use crate::scope::Role;
 
 impl<'v> Version<'v> {
-    pub(super) fn side(&'v self) -> Side<'v> {
+    pub(crate) fn side(&'v self) -> Side<'v> {
         Side {
             tree: &self.tree,
             modules: self.modules,
@@ -44,7 +44,11 @@ impl<'v> Version<'v> {
         roles.any(|(node, role)| {
             matches!(
                 role,
-                Role::Read(_) | Role::Content { .. } | Role::Fired(_) | Role::Status { .. }
+                Role::Read(_)
+                    | Role::Content { .. }
+                    | Role::Fired(_)
+                    | Role::Status { .. }
+                    | Role::Look { .. }
             ) && !in_main(node)
         }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
     }
@@ -127,6 +131,7 @@ impl Session {
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
+        session.sounds = self.sounds.of_another_version();
         Ok(Some(session))
     }
 }

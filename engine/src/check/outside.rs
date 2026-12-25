@@ -38,6 +38,17 @@ impl Checker<'_, '_> {
                 self.walk_these([init]);
                 self.start_of_a_port(of, init); // DEVICE-17
             }
+            let otherwise = device.option(":else");
+            if let Some(otherwise) = otherwise.filter(|_| device.kind.name == "File") {
+                self.walk_these([otherwise]);
+                let is_read = device
+                    .content
+                    .is_some_and(|k| outside.outputs[k].declared.is_some());
+                if let Some(entry) = device.file.as_ref().filter(|_| is_read) {
+                    let of = self.type_of_a_port(&entry.declared, false, false);
+                    self.start_of_a_port(of, otherwise); // FILE-41
+                }
+            }
         }
         for entry in outside.islands.iter().flat_map(|island| &island.inputs) {
             self.input(entry);
@@ -350,18 +361,24 @@ impl Checker<'_, '_> {
                     self.expect(want, got, value, MISFIT);
                 }
             }
-            Goal::Shown(sink) => self.shown(sink, got, value),
+            Goal::Shown(sink) | Goal::Told(sink) => self.shown(sink, got, value),
             Goal::Stored(_) | Goal::None => {}
         }
         UNIT
     }
 
-    /// The type of what a program gives to an output for a picture (DEVICE-67), or to a lamp: its own type, and
-    /// where it stands for several a list of it (DEVICE-82, DEVICE-83).
+    /// The type of what a program gives to an output for a picture (DEVICE-67) or for sound, to a device as a
+    /// message, or to a lamp: its own type, and where it stands for several a list of it (DEVICE-82, DEVICE-83).
     fn shown(&mut self, sink: usize, got: Type, node: usize) {
         let outside = &self.scoped.outside;
         match outside.sinks[sink].shows {
             Shows::Picture => self.soon(Later::Presented { of: got, node }),
+            Shows::Sound(_) => self.soon(Later::Heard { of: got, node }),
+            Shows::Messages(device) => self.soon(Later::Told {
+                of: got,
+                device,
+                node,
+            }),
             Shows::Light { device, entry } => {
                 let lamp = outside.lamp(device, entry);
                 let of = self.declared(&lamp.declared);

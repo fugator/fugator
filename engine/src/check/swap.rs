@@ -47,6 +47,12 @@ impl Written {
             Declared::Unit => self.add("Unit"),
             Declared::ShowTime => self.add("ShowTime"),
             Declared::Duration => self.add("Duration"),
+            Declared::Audio => self.add("Audio"),
+            Declared::ToWrite { is_a_picture } => self.add(match is_a_picture {
+                true => "WriteImage",
+                false => "WriteText",
+            }),
+            Declared::OscMessage => self.add("OscMessage"),
             Declared::Civil(of) => self.add(of.name()),
             Declared::Id => self.add("Id"),
             Declared::Camera => self.add("Camera"),

@@ -27,10 +27,11 @@ HUNTING = 4_000_000_000               # bytes for the hunt, which has a fault on
 STACK = 1 << 30                       # for the stack of each
 QUICK = 1                             # seconds: tests that take less run in one process, one after the other
 ALONE = ('--quiet', '--test-threads=1', '--exact')      # and the names of the tests to run
+SHARED = ('CARGO_TARGET_TMPDIR', 'UdpSocket')      # in the code of a test program: a folder, the ports of the machine
 NOTICED, TIME = 'CaughtMutant', 'Timeout'      # as cargo-mutants calls them
 SILENT, TELLS, SLOW, ENDS = range(4)      # faults of its own (switch/src/fault.rs); the numbers of the others follow
-# Errors that come from the form a switch needs, not from the fault: every other error at what the fault puts there
-# would be the same if it stood there alone.
+# Errors that come from the form a switch needs, not from the fault: every other error with a number, at what the
+# fault puts there, would be the same if it stood there alone.
 OF_THE_SWITCH = {'E0004', 'E0282', 'E0283', 'E0381', 'E0382', 'E0499', 'E0502', 'E0503', 'E0505', 'E0506', 'E0507',
                  'E0515', 'E0597', 'E0716'}
 
@@ -40,7 +41,7 @@ class Stop(Exception):
 
 
 Place = collections.namedtuple('Place', 'kind start end faults')
-Program = collections.namedtuple('Program', 'path folder lock')      # lock: its tests write where all runs of it do
+Program = collections.namedtuple('Program', 'path folder lock')      # lock: all runs of it share what is in SHARED
 Test = collections.namedtuple('Test', 'program name seconds reached')
 
 
@@ -115,14 +116,18 @@ class Together:
         return subprocess.run(['cargo', *args], cwd=self.folder, text=True, env=os.environ | self.settings, **more)
 
     def errors(self):
-        done = self.cargo('check', '--workspace', '--all-targets', '--message-format=json',
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
-        said = [line['message'] for line in said if line.get('reason') == 'compiler-message']
-        errors = [message for message in said if message['level'] == 'error' and message['spans']]
-        if done.returncode and not errors:
-            raise Stop('the copy with every fault does not build:\n' + done.stderr[-3000:])
-        return errors
+        """What the compiler refuses. Some it says only where it builds, such as `u32::MAX + 1`, so it does that too."""
+        for command in (['check', '--all-targets'], ['test', '--no-run']):
+            done = self.cargo(*command, '--workspace', '--message-format=json',
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            said = [json.loads(line) for line in done.stdout.splitlines() if line.startswith('{')]
+            said = [line['message'] for line in said if line.get('reason') == 'compiler-message']
+            errors = [message for message in said if message['level'] == 'error' and message['spans']]
+            if done.returncode and not errors:
+                raise Stop('the copy with every fault does not build:\n' + done.stderr[-3000:])
+            if errors:
+                return errors
+        return []
 
     def blame(self, error):
         """Takes the faults out that this error stands at."""
@@ -139,7 +144,10 @@ class Together:
                 if not inside:
                     continue
                 place = min(inside, key=lambda place: place.end - place.start)
-                own = place.kind == 'instead' and code not in OF_THE_SWITCH
+                # A lint, such as `arithmetic_overflow`, depends on the code around too, which may stand behind other
+                # switches: whether it is there without them only a build of its own can say.
+                is_a_lint = code is not None and code.islower()
+                own = place.kind == 'instead' and code not in OF_THE_SWITCH and not is_a_lint
                 (self.unbuilt if own else self.alone).update(place.faults)
                 hit = True
             if hit:
@@ -208,7 +216,7 @@ class Together:
         expected = report.read_text(encoding='utf-8')
 
         def judged(n, file=answers, seconds=3600):
-            kind, said = self.said(program, [file, '--report'], seconds, FAULT=str(n))
+            kind, said, _ = self.said(program, [file, '--report'], seconds, FAULT=str(n))
             return kind or (NOTICED if said != expected else None)
 
         def unchanged():
@@ -233,12 +241,13 @@ class Together:
         for line in done.stdout.splitlines():
             line = json.loads(line) if line.startswith('{') else {}
             if line.get('executable') and line['profile']['test']:
-                shared = 'CARGO_TARGET_TMPDIR' in pathlib.Path(line['target']['src_path']).read_text(encoding='utf-8')
+                code = pathlib.Path(line['target']['src_path']).read_text(encoding='utf-8')
                 yield Program(line['executable'], pathlib.Path(line['manifest_path']).parent,
-                              threading.Lock() if shared else None)
+                              threading.Lock() if any(what in code for what in SHARED) else None)
 
     def reach(self):
-        """Runs each test alone and without a fault: it must pass, and says how long it takes and what it reaches."""
+        """Runs each test without a fault: it must pass, and says how long it takes and what it reaches. It runs twice
+        at once, as it later does with two faults: a test that then fails would say that it notices them."""
         tests = []
         for program in self.programs():
             listed = subprocess.run([program.path, '--list', '--format', 'terse'], cwd=program.folder, text=True,
@@ -248,15 +257,15 @@ class Together:
         def one(test):
             program, name = test
             file = pathlib.Path(tempfile.mkstemp(dir=self.out)[1])
-            began = time.time()
-            if self.said(program, [*ALONE, name], 3600, REACHED=str(file))[0]:
+            kind, _, seconds = self.said(program, [*ALONE, name], 3600, REACHED=str(file))
+            if kind:
                 raise Stop(f'the test {name} fails without a fault')
-            seconds = time.time() - began
             reached = {int(n) for n in file.read_text().split()}
             file.unlink()
             return Test(program, name, seconds, reached)
         with concurrent.futures.ThreadPoolExecutor(self.jobs) as pool:
-            self.tests = sorted(pool.map(one, tests), key=lambda test: test.seconds)
+            twice = pool.map(one, [test for test in tests for _ in range(2)])
+            self.tests = sorted(itertools.islice(twice, 0, None, 2), key=lambda test: test.seconds)
 
     def test(self):
         """Turns on each fault left in the tests that reach it, the quick ones first."""
@@ -273,7 +282,7 @@ class Together:
                 runs[test.program, None if test.seconds < QUICK else test.name].append(test)
             for (program, _), tests in sorted(runs.items(), key=lambda run: sum(test.seconds for test in run[1])):
                 seconds = max(LEAST, SLOWER * sum(test.seconds for test in tests))
-                kind, _ = self.said(program, [*ALONE, *(test.name for test in tests)], seconds, FAULT=str(n))
+                kind, *_ = self.said(program, [*ALONE, *(test.name for test in tests)], seconds, FAULT=str(n))
                 if kind:
                     return n, kind
             return n, None
@@ -289,9 +298,10 @@ class Together:
                     print(f'{k} of {len(numbers)}', file=sys.stderr, flush=True)
 
     def said(self, program, args, seconds, **variables):
-        """How a run of the program ended, None if well, and what it printed."""
+        """How a run of the program ended, None if well, what it printed and how long it took."""
         with tempfile.TemporaryDirectory(dir=self.out) as folder, program.lock or contextlib.nullcontext():
             with open(pathlib.Path(folder) / 'printed', 'w+', encoding='utf-8') as printed:
+                began = time.time()
                 process = subprocess.Popen(
                     ['prlimit', f'--as={MEMORY}', program.path, *args], cwd=program.folder, start_new_session=True,
                     env=os.environ | {'TMPDIR': folder} | variables, stdout=printed, stderr=subprocess.DEVNULL,
@@ -300,9 +310,10 @@ class Together:
                     code = process.wait(seconds)
                 except subprocess.TimeoutExpired:
                     code = None
+                took = time.time() - began
                 with contextlib.suppress(ProcessLookupError):      # it, or what it started
                     os.killpg(process.pid, signal.SIGKILL)
                 process.wait()
                 printed.seek(0)
                 text = printed.read()
-        return {None: TIME, 0: None}.get(code, NOTICED), text
+        return {None: TIME, 0: None}.get(code, NOTICED), text, took
