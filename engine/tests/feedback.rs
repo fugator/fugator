@@ -312,8 +312,7 @@ fn a_gpu_body_knows_how_long_a_list_can_be() {
     }
 }
 
-/// SWAP-02, SWAP-08: a swap to the same text leaves a raster and what is on its way back from the GPU where
-/// it is, as far as the engine follows it there; it never goes on with other values.
+/// SWAP-02, SWAP-08: a swap to the same text leaves a raster and what is on its way back from the GPU where it is.
 #[test]
 fn a_swap_never_loses_what_lies_on_the_gpu() {
     let summed = "(sum (generate (vox 2 1 1) (fn [p] (+ t p.px.x))))";
@@ -325,18 +324,39 @@ fn a_swap_never_loses_what_lies_on_the_gpu() {
         let text = format!("(let [t (+ (prev t 0) 1)] {last})");
         let plain: Vec<String> = values(&text).iter().map(shown).collect();
         for k in [1, 3] {
-            match answer(&format!("{text}\n;; === swap {k}\n{text}")) {
-                Outcome::Stop {
-                    reason, findings, ..
-                } => {
-                    assert_eq!((&reason[..], findings.len()), ("gpu-state", 0), "{text}");
-                }
-                Outcome::Values { ticks, .. } => {
-                    let given = ticks.iter().filter_map(|tick| tick.value.as_ref());
-                    assert_eq!(given.map(shown).collect::<Vec<_>>(), plain, "{text}");
-                }
-                other => panic!("{text}: {other:?}"),
-            }
+            let swapped = values(&format!("{text}\n;; === swap {k}\n{text}"));
+            assert_eq!(swapped.iter().map(shown).collect::<Vec<_>>(), plain);
+        }
+    }
+}
+
+/// SWAP-60: a name says nothing about a raster in a cell, so another one changes nothing, wherever the cell lies; what
+/// waits in a `readback` goes along.
+#[test]
+fn a_new_name_loses_no_raster() {
+    let feedback = "(+ (prev NAME (generate (vox 2 1 1) (fn [p] (float p.px.x)))) t)";
+    let read = "(let [r (generate (vox 2 1 1) (fn [p] (+ t (float p.px.x)))) NAME (* 2.0 (sum r))]
+                  (readback NAME 0.0 :delay 2))";
+    let bound = format!("(let [NAME {feedback}] NAME)");
+    for whole in [
+        bound.clone(),
+        format!("(for-each [i [1 2] :key i] {bound})"),
+        format!("(for-each [i [1 2] :key i] (for-each [k (range i)] {bound}))"),
+        format!("(sequence (stay {bound} :for 10.0) (stay (fill (vox 2 1 1) 0.0)))"),
+        "(let [NAME [(fill (vox 2 1 1) t) (fill (vox 2 1 1) (* t t))]]
+           (prev NAME [(fill (vox 2 1 1) 0.0)]))"
+            .to_string(),
+        read.to_string(),
+    ] {
+        let text = |name: &str| {
+            let whole = whole.replace("NAME", name);
+            format!("(let [t (+ (prev t 0.0) 1.0)] {whole})")
+        };
+        let plain: Vec<String> = values(&text("a")).iter().map(shown).collect();
+        for k in [1, 3] {
+            let swapped = format!("{}\n;; === swap {k}\n{}", text("a"), text("b"));
+            let given: Vec<String> = values(&swapped).iter().map(shown).collect();
+            assert_eq!(given, plain, "{swapped}");
         }
     }
 }
