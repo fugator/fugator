@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Civil, Outcome, Program, Recording, Texels, Value, run};
+use fugator::{Civil, Outcome, Program, Recording, Texels, Value, Voice, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -81,6 +81,10 @@ const VALUES: &[&str] = &[
     "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
+    "(silence)",
+    "(Sound a :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (+ (* 0.1 (audio a)) (audio a (seconds 0.5))))\n;; @ 0 a (Sound :duration 7)",
+    "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
+    "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -235,6 +239,9 @@ fn shown(value: &Option<Value>) -> String {
         }
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
+        Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
+        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
     }
 }
 
@@ -277,6 +284,33 @@ fn time_of_day(micros: i64) -> String {
 /// The text of a value that is there.
 fn one(value: &Value) -> String {
     shown(&Some(value.clone()))
+}
+
+/// The units of time in a second (TIME-01).
+const SECOND: i128 = 254_016_000_000;
+
+/// A voice as the model writes it: how loud it is, whose it is and where it begins.
+fn voice(of: &Voice) -> String {
+    let begin = one(&Value::Float((of.time as f64 / SECOND as f64) as f32));
+    let factor = match of.factor == 1.0 {
+        true => String::new(),
+        false => one(&Value::Float(of.factor)) + "*",
+    };
+    format!("{factor}{}@{begin}", of.name)
+}
+
+/// A sound as the model writes it, from the texts of its voices.
+fn sounds(voices: Vec<String>) -> String {
+    format!("Ton[{}]", voices.join("|"))
+}
+
+/// What a folder takes, as the model writes it, from the texts of its name and of what it holds.
+fn to_write(content: &Value, name: &str, whole: &str) -> String {
+    let kind = match content {
+        Value::Raster { .. } => "WriteImage",
+        _ => "WriteText",
+    };
+    format!("{kind}[{name}|{whole}]")
 }
 
 /// The text of a place of a pool, which can be empty.
@@ -583,6 +617,40 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
             others
         }
+        Some(Value::Audio(voices)) => {
+            let texts: Vec<String> = voices.iter().map(voice).collect();
+            let mut others = another_row(&texts, sounds);
+            for (k, of) in voices.iter().enumerate() {
+                let later = Voice {
+                    time: of.time + SECOND,
+                    ..of.clone()
+                };
+                let louder = Voice {
+                    factor: of.factor.next_up(),
+                    ..of.clone()
+                };
+                let other = Voice {
+                    name: of.name.clone() + "0",
+                    ..of.clone()
+                };
+                let wrong = [&later, &louder, &other].map(|of| sounds(with(&texts, k, &voice(of))));
+                others.extend(wrong);
+            }
+            others
+        }
+        Some(Value::ToWrite { name, content }) => {
+            let (name, whole) = (json(name), one(content));
+            let mut others = vec![
+                to_write(content, &json("other"), &whole),
+                to_write(&Value::Unit, &name, &whole).replacen("Text", "Texts", 1),
+                name.clone(),
+            ];
+            others.extend(with_another_part(&[(**content).clone()], |of| {
+                to_write(content, &name, &of[0])
+            }));
+            others
+        }
+        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
     };
     others.retain(|other| *other != shown(value));
     others

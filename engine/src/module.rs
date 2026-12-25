@@ -181,6 +181,11 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Events(values)
             | Value::Curve(values)
             | Value::Mesh(values) => todo.extend(values),
+            Value::Audio(voices) => {
+                for voice in voices {
+                    voice.name.truncate(written(&voice.name).len());
+                }
+            }
             Value::Pair(parts) => todo.extend(parts.iter_mut()),
             Value::Map(entries) => {
                 todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
@@ -201,7 +206,9 @@ pub(crate) fn as_written(value: &mut Value) {
             | Value::Civil(..)
             | Value::Id(_)
             | Value::Vector(_)
-            | Value::Size(_) => {}
+            | Value::Size(_)
+            | Value::ToWrite { .. }
+            | Value::Medium(_) => {}
         }
     }
 }
@@ -390,6 +397,13 @@ impl Modules {
         let place = tree.tops().binary_search(&top).ok();
         let of = place.and_then(|k| self.of.get(k).copied());
         of.unwrap_or(self.of_a_value)
+    }
+
+    /// The number in the block of the module in which this node stands.
+    pub(crate) fn in_the_block(&self, tree: &Tree<'_>, node: usize) -> usize {
+        let after = tree.tops().partition_point(|&top| top <= node);
+        let top = tree.tops()[after - 1];
+        self.modules[self.of(tree, top)].number
     }
 
     /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
@@ -1580,10 +1594,14 @@ impl<'a> Within<'_, '_, 'a> {
                     // Maybe the pictures of a folder.
                     if let ("count", Some(&of)) = (head, children.get(1))
                         && !self.is_taken(head, bound.as_deref())
-                        && self.seen(of).is_some()
+                        && self.prefixed(of).is_some()
                     {
-                        self.unique(of, true, out);
-                        kept.insert(of);
+                        if self.seen(of).is_some() {
+                            self.unique(of, true, out);
+                            kept.insert(of);
+                        }
+                        // The model takes a text with a `/` in it for a name with a prefix, too.
+                        out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                     }
                 }
                 names.extend(self.view.names_from_show(children));

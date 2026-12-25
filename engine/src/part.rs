@@ -10,7 +10,8 @@
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
-//! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
+//! and the devices `Pen`, `OscIn`, `DmxOut` and `AudioOut` with `ok?`, `ready?` and `age`, the pictures, films,
+//! sounds and files that a program reads and writes, `Stored` and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
 //! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
 //! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
@@ -27,8 +28,6 @@ pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 pub(crate) const HOLES: &str = "holes";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// A source from a file, or a file that a program writes (`87-files`).
-pub(crate) const FILES: &str = "file";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -41,9 +40,8 @@ pub(crate) const FAULT: &str = "fault of the model";
 /// The part that a declaration with this head needs and the engine lacks.
 pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
     Some(match head {
-        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
-        | "OscOut" | "MidiOut" => DEVICES,
-        "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "OscOut"
+        | "MidiOut" => DEVICES,
         _ => return None,
     })
 }
@@ -53,8 +51,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
-        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
-        | "WriteImage" => FILES,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
@@ -68,6 +64,8 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
         | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
         | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
+        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
+        "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,
     }
 }
