@@ -101,6 +101,8 @@ FIELD_TYPES.append(type_of_layer)
 
 ![[DRAW-97]]
 
+![[LAYER-05]]
+
 ![[NR-195]]
 
 ### Die Form
@@ -141,7 +143,7 @@ Eine Kurve besteht aus kubischen Bezier-Stücken ([[DRAW-08]], [[DRAW-09]]); fü
 
 ## `draw`
 
-`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Welche Raster ein Aufruf gibt, weiß der Prüfer aus dem Typ des Werts von `:fragment`, bei einem Record je Feld ein Raster ([[DRAW-38]]), und aus dem Ziel von `:into` ([[DRAW-22]]); daran prüft er, ob der Wert zu dem Ziel passt ([[DRAW-92]], [[DRAW-93]]) und ob Größe und Ziel zwei Achsen haben ([[DRAW-94]]). Ob ein `draw` eine Tiefe gibt, sieht er nur, wo `:depth true` oder `:depth false` dasteht; steht es erst im Lauf fest, hält das Modell an ([[NR-150]]).
+`draw` und `draw-strokes` zeichnen nach demselben Ablauf: Das Ziel beginnt leer oder mit dem Inhalt von `:into` ([[DRAW-22]]); jede Form, ein Dreieck oder ein Strich, deckt Probepunkte ([[DRAW-41]], [[DRAW-53]]) und mischt ihren Wert hinein, in der Reihenfolge der Instanzen ([[DRAW-42]]); das Texel bekommt den Mittelwert seiner Probepunkte. Welche Raster ein Aufruf gibt, weiß der Prüfer aus dem Typ des Werts von `:fragment`, bei einem Record je Feld ein Raster ([[DRAW-38]]), und aus dem Ziel von `:into` ([[DRAW-22]]); daran prüft er, ob der Wert zu dem Ziel passt ([[DRAW-92]], [[DRAW-93]]) und ob Größe und Ziel zwei Achsen haben ([[DRAW-94]]). Ob ein `draw` eine Tiefe gibt, steht im Text: Hinter `:depth` steht `true` oder `false` ([[LAYER-03]]).
 
 ```python
 DRAW_OPTIONS = (':instances', ':size', ':into', ':vertex', ':fragment', ':blend', ':order', ':depth', ':camera')
@@ -245,7 +247,15 @@ def slot_value(options, word, args, run, node):
 
 ![[NR-105]]
 
+![[LAYER-01]]
+
+![[LAYER-02]]
+
+![[LAYER-03]]
+
 ![[NR-150]]
+
+![[LAYER-04]]
 
 ![[NR-151]]
 

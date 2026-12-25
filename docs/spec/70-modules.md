@@ -623,7 +623,7 @@ def meant_here(place, word, facts):
     use = next((u for u in facts.uses if u.path == place), None)
     if use is not None:
         return use.binding is None or defines(use.binding, facts)
-    if word[:1].islower() and not is_prefixed(word):
+    if small(word) and not is_prefixed(word):
         return False                                      # a type variable (TYPE-08) or the name of a method in an instance
     return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
 
@@ -695,6 +695,8 @@ def forced_findings(facts, code, prefixed):
 ![[MOD-30]]
 
 ![[MOD-31]]
+
+![[MOD-54]]
 
 ## Namen mit Vorsatz
 

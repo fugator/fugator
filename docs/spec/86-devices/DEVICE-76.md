@@ -79,7 +79,7 @@ Was der Kopf sagt, zählt, nicht wie groß der Block ist:
 1
 ```
 
-Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Fehler ([[TYPE-07]]):
+Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Fehler ([[TYPE-35]]):
 
 ```fuga clean value=_ unfinished=2
 (AudioOut boxen)
@@ -93,7 +93,7 @@ def for_the_boxes(sink, value, got, t):
     """A sample as a Float or a Stereo, or an Audio; which of them fits the island that gives it, the rule says."""
     def check():
         whole = seen(got, t)
-        if whole != ANY:                                  # which of them a hole gives, nobody knows yet (TYPE-07)
+        if whole != ANY:                                  # which of them a hole gives, nobody knows yet (TYPE-35)
             t.facts.note('sound-given', (value.path, whole == AUDIO))
         if whole not in (AUDIO, SAMPLE):
             t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')

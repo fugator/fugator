@@ -39,7 +39,7 @@ Der Prüfer liest das Feld `pos` aus der Definition des Records: Eine Signatur k
 def vertex_named(typ, t):
     """Is this type a vertex of a curve or a mesh (DRAW-17), or does it stand for one a call brings (a type variable)?"""
     typ = seen(typ, t)
-    if typ == ANY or typ in (VEC2, VEC3) or isinstance(typ, Con) and typ.name[0].islower():
+    if typ == ANY or typ in (VEC2, VEC3) or isinstance(typ, Con) and small(typ.name):
         return True
     if is_record(typ, t):
         return any(f.text == 'pos' and is_name(written) and seen(type_from(written, t), t) in (VEC2, VEC3)

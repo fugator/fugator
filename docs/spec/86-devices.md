@@ -808,6 +808,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 
 ![[DEVICE-93]]
 
+![[MIDI-01]]
+
 ![[NR-155]]
 
 ![[DEVICE-94]]
