@@ -74,6 +74,14 @@ Ein Name, den niemand bindet, ist wie überall einer, den das Modell nicht kennt
 (state-time x)
 ```
 
+Ist das `states` falsch geschrieben, gilt es wie ein Loch ([[FIND-12]]), und nur das ist der Fehler:
+
+```fuga finding=E-FORM-03@2
+(defenum Z (A) (B))
+(let [z (states (A) ((A) (to (B) :affter 0.05)))]
+  (seconds (state-time z)))
+```
+
 ## Modell
 
 ```python
@@ -81,6 +89,13 @@ def behind_when(node, states):
     """Does it stand behind :when of a line of the innermost states around it?"""
     return states is not None and any(lies_in(node.path, line.behind[':when'].path) for group in states_parts(states)[2]
                                       for line in group.lines if ':when' in line.behind)
+
+
+def still_states(node, facts):
+    """May this still be the name of a states: a form that counts as a hole (FIND-12) stands here, or a let binds the name to one?"""
+    b = next((u.binding for u in facts.uses if u.path == node.path), None)
+    said = [node, let_value(b, facts) if b is not None else None]
+    return any(x is not None and unchecked(x, facts) for x in said)
 
 
 @rule('STATES-22')
@@ -91,6 +106,6 @@ def time_of_no_state(facts):
             continue
         unknown = any(u.path == node.items[-1].path and u.binding is None and not given(u.name) for u in facts.uses)
         if (not behind_when(node, next((s for s in around if lies_in(node.path, s.path)), None)) if len(node.items) == 1
-                else len(node.items) > 2 or not unknown and named_states(node, facts) is None):
+                else len(node.items) > 2 or not unknown and named_states(node, facts) is None and not still_states(node.items[1], facts)):
             yield Finding('E-AUTOMAT-01', node.line, f'{text_of(node)}: hier gibt es keinen Zustand, dessen Zeit gemeint sein kann')
 ```

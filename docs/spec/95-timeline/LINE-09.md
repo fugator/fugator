@@ -85,7 +85,13 @@ Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]
 ## Modell
 
 ```python
-TYPERS['track'] = track_typed(lambda node, t: track_type(track_named(node, t.facts), t))
+def type_of_track_read(node, t):
+    """The type of the values of the Track; which of two is meant nothing says, and only that is reported (TYPE-36)."""
+    tracks = tracks_named(node, t.facts)
+    return track_type(tracks[0], t) if len(tracks) == 1 else ANY
+
+
+TYPERS['track'] = track_typed(type_of_track_read)
 
 
 @form('track')

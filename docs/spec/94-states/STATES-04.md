@@ -54,13 +54,20 @@ Eine Funktion steckt darin nicht, denn ein `states` hält seinen Zustand in eine
   (_ (to (Some (fn [x] true)) :after 0.05)))
 ```
 
-Zeigt erst ein Aufruf, dass eine darin steckt, steht er am `start`:
+Zeigt erst ein Aufruf oder ein `if`, dass eine darin steckt, steht er dort:
 
-```fuga finding=E-FUNKTION-02@3
+```fuga finding=E-FUNKTION-02@4
 (let [f (fn [x] (Some x))]
   (states
     (None)
     (_ (to (f (fn [y] true)) :after 0.05))))
+```
+
+```fuga finding=E-FUNKTION-02@3
+(states
+  (None)
+  (_ (to (if (< 1 2) (Some (fn [x] true)) (None))
+         :after 0.05)))
 ```
 
 Eine Funktion selbst ist kein Enum, und das ist der einzige Fehler:
