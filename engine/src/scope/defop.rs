@@ -11,7 +11,7 @@ use std::rc::Rc;
 use super::definitions::Meaning;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
+use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
@@ -21,9 +21,6 @@ use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
 
-/// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
-/// engine writes chains out before it knows what is bound where.
-const BOUND_HEAD: &str = "chain beside a bound head of a rewrite";
 
 /// A type that a definition names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -130,6 +127,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
         ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
+        ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
         _ => return None,
     })
@@ -322,7 +320,7 @@ impl Tree<'_> {
     /// does.
     pub(crate) fn is_a_defop(&self, children: &[usize]) -> bool {
         let is_parameter = |&entry: &usize| {
-            let named = self.part_of(entry).filter(|of| of.len() > 1);
+            let named = self.call_of(entry).filter(|of| of.len() > 1);
             self.keyword(entry).is_some() || named.is_some_and(|of| self.is_name_or_blank(of[0]))
         };
         children.len() > BODY
@@ -344,7 +342,7 @@ impl Tree<'_> {
                 Some(_) => *entries.next()?,
                 None => entry,
             };
-            let (name, of, default) = match *self.part_of(written)? {
+            let (name, of, default) = match *self.call_of(written)? {
                 [name, of] => (name, of, None),
                 [name, of, word, default]
                     if keyword.is_some() && self.leaf(word) == Some(":default") =>
@@ -651,11 +649,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         depth: usize,
         reading: &mut Reading<'a>,
     ) -> Declared {
-        // The model does not write out a `|>` that stands for a type (DEFOP-31).
-        if self.tree.nodes()[node].chain().is_some() {
-            reading.lacks.get_or_insert((node, part::FAULT));
-            return Declared::Untyped;
-        }
         if depth > DEEPEST_TYPE {
             reading.lacks.get_or_insert((node, LARGE_TYPES));
             return Declared::Untyped;
@@ -663,11 +656,12 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(name) = self.name(node) {
             return self.named_type(node, name, reading);
         }
-        let written = self.part_of(node).and_then(|children| {
+        let written = self.call_of(node).and_then(|children| {
             let (&head, args) = children.split_first()?;
             Some((self.name(head)?, args))
         });
         match written {
+            Some((head, _)) if self.definitions.holes.contains(head) => Declared::Untyped,
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
                 Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
             }
@@ -754,7 +748,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if let Some(part) = lacking_type(name, 0) {
             reading.lacks.get_or_insert((node, part));
-        } else if initial == Initial::Capital && !["Op", "Seq"].contains(&name) {
+        } else if initial == Initial::Capital && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -774,6 +768,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
+            return false;
+        }
+        if head == "Result" && lacking_type(head, args).is_none() {
             return false;
         }
         let of_one = head == "Anim" && args == 0;
@@ -908,7 +905,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
             (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
             (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
-            (Meaning::Builder(_) | Meaning::OfASecond, []) => {
+            (Meaning::Builder(_), []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
@@ -917,14 +914,13 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Meaning::Hole(None)
                 | Meaning::HoleOfAMethod
                 | Meaning::Unbuilt
-                | Meaning::OfASecond
                 | Meaning::Unread,
                 _,
             ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
-                    Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
+                    Meaning::Unbuilt => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
                     Meaning::HoleOfAMethod => Hole::Method,
                     _ => Hole::Anything,
@@ -934,22 +930,24 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A chain `|>` that is not written as one. What is written as DEFOP-31 shows it stands written out
-    /// already (DEFOP-32), unless a program may bind a head of a chain. The value and what the steps hold
-    /// are read, but nothing in a step that binds names (FIND-10).
-    pub(super) fn broken_chain(&mut self, node: usize, children: &[usize], context: Context) {
-        if self.tree.bindable() {
-            return self.is_lacking(node, BOUND_HEAD);
+    /// A chain `|>`. One that is written as DEFOP-31 shows it is noted: the calls it stands for take its place before
+    /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
+    /// names (FIND-10).
+    pub(super) fn chain(&mut self, node: usize, children: &[usize], context: Context) {
+        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
+        let is_a_form = |head: &str| {
+            let is_bound = || {
+                self.definitions.meanings.contains_key(head)
+                    || self.sight.get(head).is_some_and(|of| !of.is_empty())
+            };
+            KERN_FORMS.contains(&head) && (CORE_FORMS.contains(&head) || !is_bound())
+        };
+        if self.tree.is_a_chain(node, is_a_form) {
+            self.out.chains.push(node);
+            return self.apart(node, &[], context);
         }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
-        if children[first..]
-            .iter()
-            .any(|&step| self.tree.is_a_chain(step))
-        {
-            // The model reads the steps of such a chain without the value that it hands to them, against DEFOP-31.
-            self.unstated_at(node, part::FAULT);
-        }
         for &step in &children[first..] {
             let call = self.tree.call_of(step);
             match call.map(|call| (self.leaf(call[0]), call)) {

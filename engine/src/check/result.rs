@@ -566,9 +566,7 @@ impl Checker<'_, '_> {
             false => HashMap::new(),
         };
         let findings = self.findings();
-        let is_a_fault = self.is_counted_twice()
-            || self.takes_two_types_for_one()
-            || self.hands_on_open && findings.iter().any(Finding::is_error);
+        let is_a_fault = self.is_counted_twice() || self.takes_two_types_for_one();
         let types = &self.scoped.types;
         let element = |of: &Option<Declared>| of.clone().filter(|of| of.can_be_sent(types));
         Checked {

@@ -180,8 +180,6 @@ fn is_over_a_collection(head: &str) -> bool {
 enum Part {
     /// These nodes, up to the second one.
     Nodes(usize, usize),
-    /// This stage of a chain, but for the value that the chain writes into it.
-    Stage(usize, usize),
     /// Nothing more of the body of the function that the walk is in.
     End,
 }
@@ -257,21 +255,10 @@ impl<'x, 'a> Small<'x, 'a> {
                 Part::Nodes(id, end) if id == end => continue,
                 Part::Nodes(id, end) => {
                     todo.push(Part::Nodes(ends[id], end));
-                    // The value of a chain computes before the stage that it is written into (DEFOP-31).
-                    if let Some(value) = self.tree.value_of_a_stage(id) {
-                        todo.push(Part::Stage(id, value));
-                        todo.push(Part::Nodes(value, ends[value]));
-                        continue;
-                    }
                     match self.parts_of(id) {
                         Some(parts) => todo.extend(ranges(&parts)),
                         None => todo.push(Part::Nodes(id + 1, ends[id])),
                     }
-                    id
-                }
-                Part::Stage(id, value) => {
-                    todo.push(Part::Nodes(ends[value], ends[id]));
-                    todo.push(Part::Nodes(id + 1, value));
                     id
                 }
                 Part::End => {

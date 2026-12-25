@@ -42,8 +42,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
             let children = tree.children(top);
-            let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
-            if let Some(head) = head.filter(|head| is_a_declaration(head)) {
+            if let Some(head) = tree.head(top).filter(|head| is_a_declaration(head)) {
                 self.declare(top, head);
             }
             match tree.head(top) {

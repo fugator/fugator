@@ -190,12 +190,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
         let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
         let mut each = rates::misread(self.tree, &self.out, is_word);
-        // It takes what a chain hands on for one also where the checker does not look.
-        let is_in_a_chain = |node: usize| {
-            let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
-            around.any(|node| self.tree.nodes()[node].chain().is_some())
-        };
-        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node) || is_in_a_chain(node));
+        each.retain(|&node| rates::is_looked_at(self.tree, &self.out, node));
         let has_options = |&id: &usize| {
             let parts = self.tree.children(id).iter();
             parts.skip(1).any(|&part| self.keyword(part).is_some())

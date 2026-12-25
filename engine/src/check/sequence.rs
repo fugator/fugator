@@ -290,11 +290,7 @@ impl Checker<'_, '_> {
             }
         }
         for (code, node) in found {
-            // A step that is a chain begins where that does.
-            let of_the_chain = tree.nodes()[node].chain();
-            let of_the_chain =
-                of_the_chain.filter(|_| code == "W-HINWEIS-27" && tree.is_a_chain(node));
-            self.found_there(code, of_the_chain.unwrap_or(self.line(node)));
+            self.found_there(code, self.line(node));
         }
         let never = never.into_iter().filter(|&(_, never)| never);
         self.sequences.never_ending = never.map(|(step, _)| step).collect();

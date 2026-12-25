@@ -1141,7 +1141,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             for (step, _) in &held {
                 let codes = match versions[OLD].steps.contains(step) {
                     false => between.codes,
-                    true => match both.partner(*step)? {
+                    true => match both.partner(*step) {
                         Some(there) => [*step, there].map(Whose::Step),
                         None => continue,
                     },
@@ -1154,7 +1154,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 let Some(callee) = cells.called_at((from, step)) else {
                     continue;
                 };
-                if let Some(there) = both.partner(step)?
+                if let Some(there) = both.partner(step)
                     && of.iter().any(stands)
                 {
                     self.moves.push([(from, step), (to, there)]);

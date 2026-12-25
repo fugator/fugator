@@ -268,8 +268,7 @@ impl Checker<'_, '_> {
                 // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
                 let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
                 let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
-                let is_unseen = pairs.iter().any(|&(_, k)| self.holds_an_unseen_call(k));
-                if pools + on_the_gpu > 0 && (is_unseen || within.any(is_a_module)) {
+                if pools + on_the_gpu > 0 && within.any(is_a_module) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("E-SAMMLUNG-05", line);
@@ -290,20 +289,9 @@ impl Checker<'_, '_> {
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
-                if self.holds_an_unseen_call(first) {
-                    self.unstated.get_or_insert(FAULT);
-                }
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
-    }
-
-    /// Whether a chain in this collection calls what nobody knows: the model does not see that it is a call (DEFOP-31).
-    fn holds_an_unseen_call(&self, collection: usize) -> bool {
-        (collection..self.scoped.ends[collection]).any(|k| {
-            matches!(self.scoped.roles[k], Role::Hole { .. } | Role::Apart(_))
-                && self.tree.nodes()[k].chain().is_some()
-        })
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where

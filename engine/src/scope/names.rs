@@ -162,7 +162,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         if let Some(meant) = self.binding_of(name, false) {
             self.out.under_unknown.push(Unseen {
-                leaf,
                 binding: meant.binding,
                 is_in_a_definition: false,
             });

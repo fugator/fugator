@@ -8,7 +8,6 @@
 //! At a part that Fuga has and the engine lacks, the engine stops (`part.rs`): what the checker says around
 //! it depends on what the part means.
 
-use super::collections::is_of_collections;
 use super::{Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::device::Kind;
@@ -38,9 +37,6 @@ impl Walk<'_, '_> {
     /// The same with a context for each of the parts.
     pub(super) fn apart_in(&mut self, node: usize, parts: &[(usize, Context)]) {
         self.out.roles[node] = Role::Apart(parts.iter().map(|of| of.0).collect());
-        if parts.is_empty() && self.may_run_in_every_tick(node) {
-            self.unstated_at(node, part::FAULT);
-        }
         let mut at = node;
         for &(part, _) in parts {
             self.may_be_fixed_in(at..part);
@@ -51,23 +47,6 @@ impl Walk<'_, '_> {
         for &(part, context) in parts.iter().rev() {
             self.steps.push(Step::Enter(part, context));
         }
-    }
-
-    /// Whether the checker looks at nothing in this call, although a chain writes something into it that goes over
-    /// a collection and is another value in every tick. In a chain the model gives the hint on that
-    /// (`W-KOSTEN-02`), in the call that the chain stands for (DEFOP-31) it does not.
-    fn may_run_in_every_tick(&self, node: usize) -> bool {
-        let Some(value) = self.tree.value_of_a_stage(node) else {
-            return false;
-        };
-        let goes_over = |k: &usize| {
-            let head = self.tree.head(*k);
-            head.is_some_and(|head| head == "for-each" || is_of_collections(head))
-        };
-        (value..self.out.ends[value]).filter(goes_over).any(|k| {
-            let mut inside = k..self.out.ends[k];
-            inside.any(|k| rates::is_rated(self.tree.head(k)))
-        })
     }
 
     fn may_be_fixed_in(&mut self, nodes: std::ops::Range<usize>) {
@@ -183,8 +162,7 @@ impl Walk<'_, '_> {
 }
 
 /// Whether a form on the top level is a declaration, which is no expression of `main` (TICK-05):
-/// its head is a name with a capital letter first. That of a chain is `|>`, whatever it is written
-/// out as (DEFOP-31).
+/// its head is a name with a capital letter first.
 pub(super) fn declares(tree: &Tree<'_>, top: usize) -> bool {
     module::is_a_declaration(tree, top)
 }

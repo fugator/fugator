@@ -205,10 +205,6 @@ impl Checker<'_, '_> {
                             ..
                         }
                 ));
-        // The model takes a chain for something else than the call that it stands for (DEFOP-31).
-        if makes_one && self.tree.is_a_chain(value) {
-            self.unstated.get_or_insert(FAULT);
-        }
         makes_one
     }
 

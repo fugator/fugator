@@ -375,9 +375,6 @@ struct Checker<'t, 'a> {
     zone_reads: ZoneReads,
     /// The names of which a GPU body left open what one of their uses is, when they met it (GPU-79).
     left_open: BTreeSet<usize>,
-    /// Whether a chain hands a name to a form that nobody knows, and nothing fixes the type of that name. The model
-    /// takes one for it all the same, and beside another error it finds something else at the other uses ([`FAULT`]).
-    hands_on_open: bool,
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
@@ -472,7 +469,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             unmet: Unmet::default(),
             zone_reads: ZoneReads::new(),
             left_open: BTreeSet::new(),
-            hands_on_open: false,
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
@@ -1259,8 +1255,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         let (mut node, mut code) = (node, code);
         // No place is met twice on the way.
         let mut seen = HashSet::new();
-        // What gives the value of a chain begins where the chain does (FIND-07).
-        while !self.tree.is_a_chain(node) && seen.insert(node) {
+        while seen.insert(node) {
             self.types.visited += 1;
             node = match &self.scoped.roles[node] {
                 Role::Body { body, .. }
@@ -1287,14 +1282,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return (self.line(node), code);
         }
         let (node, code) = self.origin(node, code);
-        let chain = self.tree.nodes()[node]
-            .chain()
-            .filter(|_| self.tree.is_a_chain(node));
-        let line = self.line(node);
-        (
-            chain.map_or(line, |chain| chain | line & sources::ALONE),
-            code,
-        )
+        (self.line(node), code)
     }
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
@@ -1464,18 +1452,11 @@ impl<'t, 'a> Checker<'t, 'a> {
         let under = &self.scoped.under_unknown;
         let unseen = under.iter().map(|of| &of.binding).chain(&self.unseen);
         let mut free: Vec<Type> = unseen.map(|&k| self.own[k].unwrap_or(ANY)).collect();
-        // The model says at what a chain hands to such a form that nothing fixes its type, and at what stands in a
-        // definition beside the top level (DEFOP-31, FIND-09, FIND-14).
+        // The model says at what stands in a definition beside the top level that nothing fixes its type (FIND-09,
+        // FIND-14).
         for (unseen, &of) in under.iter().zip(&free) {
-            let is_handed_on = self.scoped.handed_on.binary_search(&unseen.leaf).is_ok();
-            let open = self.types.open(of);
-            let is_used_elsewhere = self.wanted[unseen.binding]
-                .as_ref()
-                .is_some_and(|uses| !uses.is_empty());
-            self.hands_on_open |= is_handed_on && is_used_elsewhere && !open.is_empty();
-            if (unseen.is_in_a_definition || is_handed_on)
-                && open.into_iter().any(|v| self.is_wrong_alone(v))
-            {
+            let mut open = self.types.open(of).into_iter();
+            if unseen.is_in_a_definition && open.any(|v| self.is_wrong_alone(v)) {
                 self.unstated.get_or_insert(FAULT);
             }
         }
@@ -1719,16 +1700,6 @@ impl<'t, 'a> Checker<'t, 'a> {
                 .any(|(of, _)| self.types.has_hole(of))
     }
 
-    /// Whether a chain hands a name to itself there, as in `(|> f (f))`.
-    fn is_handed_to_itself(&self, node: usize) -> bool {
-        let Some(stage) = self.tree.parent(node) else {
-            return false;
-        };
-        let handed = self.tree.value_of_a_stage(stage);
-        let handed = handed.and_then(|handed| self.tree.leaf(handed));
-        handed.is_some() && handed == self.tree.head(stage)
-    }
-
     /// The uses of one name meet its own type (TYPE-02), in the order of the text. A use that fits that
     /// type alone but not together with an earlier one is `E-TYP-10` (TYPE-03, TYPE-22, FN-10); one that
     /// does not fit because the type of the name has become another is a finding of the place that fixed
@@ -1739,11 +1710,6 @@ impl<'t, 'a> Checker<'t, 'a> {
     fn meet(&mut self, binding: usize) -> bool {
         let mut uses = self.wanted[binding].clone().unwrap_or_default();
         uses.sort_by_key(|&(_, node)| node);
-        if uses.iter().any(|&(_, node)| self.is_handed_to_itself(node)) {
-            // The model lets go of the whole chain, against DEFOP-31: what else is wrong with the call, it does
-            // not find.
-            self.unstated.get_or_insert(FAULT);
-        }
         let own = self.own[binding].expect("it has a type of its own");
         let here = self.here;
         let mut meeting = Meeting {

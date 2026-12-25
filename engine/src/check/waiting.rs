@@ -736,7 +736,7 @@ impl<'a> Checker<'_, 'a> {
                 of,
                 node,
             } => self.needs(interface, of, node),
-            Later::With { of, node } => self.with_of(of, node),
+            Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::Word { of, leaf } => self.word(of, leaf),
             Later::Ordering { of, node } => self.ordering(of, node),

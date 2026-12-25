@@ -87,8 +87,7 @@ impl<'a> Tree<'a> {
                     let is_a_leaf = matches!(item, Item::Leaf(_));
                     let new = out.add(&open, line, from_text, item);
                     let of = &mut out.nodes[new];
-                    (of.written, of.chain) = (old.written, old.chain);
-                    (of.unseen, of.whole) = (old.unseen, old.whole);
+                    (of.written, of.unseen) = (old.written, old.unseen);
                     if is_a_leaf {
                         continue;
                     }
@@ -100,7 +99,6 @@ impl<'a> Tree<'a> {
             let parts = parts.into_iter().rev();
             todo.extend(parts.map(|part| Some((part, from, depth))));
         }
-        out.bindable = self.bindable;
         Some(out.with_values_behind(self.tops.len()))
     }
 

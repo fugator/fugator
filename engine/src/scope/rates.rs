@@ -580,13 +580,11 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> Option<EveryTick> {
     let (tree, out) = (small.tree, small.out);
     let is_a_module = |&node: &usize| out.is_a_nested_module(tree, node);
     let modules: Vec<usize> = (0..out.roles.len()).filter(is_a_module).collect();
-    // The model looks, too, where a chain hands something to a form that the checker does not read (DEFOP-31).
     let is_looked_at = |&node: &usize| {
         let mut around = modules
             .iter()
             .filter(|&&of| of < node && node < out.ends[of]);
         is_looked_at(tree, out, *around.next().unwrap_or(&node))
-            || out.handed_on.binary_search(&node).is_ok()
     };
     let mut draws = misread(tree, out, is_a_drawing);
     draws.retain(is_looked_at);

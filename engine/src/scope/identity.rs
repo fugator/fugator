@@ -253,24 +253,7 @@ fn without_a_place(
                 .map(|&salt| reads_the_first(scoped, &uses, salt, written))
                 .collect();
             if reads.iter().any(|&reads| reads != Reads::No) {
-                // Of a chain the model asks only the stage before this one, without what a chain writes into that,
-                // against DEFOP-31.
-                let reads_it = reads.contains(&Reads::Yes);
-                let before = tree.value_of_a_stage(node);
-                let handed = before.and_then(|before| tree.value_of_a_stage(before));
-                is_beyond |= handed.is_some_and(|handed| {
-                    let before = before.expect("the stage that it is handed to");
-                    let salts = tree.children(node)[1..]
-                        .iter()
-                        .filter(|&&salt| salt != before);
-                    let parts = tree.children(before).iter().filter(|&&part| part != handed);
-                    let mut asked = salts.chain(parts);
-                    asked.all(|&part| {
-                        let reads = reads_the_first(scoped, &uses, part, written);
-                        reads == Reads::No || (reads_it && reads == Reads::Unknown)
-                    })
-                });
-                if reads_it {
+                if reads.contains(&Reads::Yes) {
                     continue;
                 }
             }

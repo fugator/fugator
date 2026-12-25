@@ -59,11 +59,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.forms_there();
         let bodies: Vec<usize> = self.places.bodies.iter().map(|body| body.node).collect();
         let mut inside = scoped.inside(&bodies);
-        // The model finds what no GPU body does also where a chain hands it to a form that the checker does not read,
-        // though it stands in that form then (DEFOP-31), and it takes a `module` or a `use` there for a call.
-        let mut brackets = scoped.handed_on.iter();
-        let is_misread =
-            |&node: &usize| inside[node] && scoped.holds_one_like_a_form(self.tree, node);
+        // The model takes a `module` or a `use` there for a call.
         let is_a_module = |node: usize| {
             inside[node]
                 && match bodies.contains(&node) {
@@ -71,7 +67,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     false => scoped.is_a_module_in_a_form(self.tree, node),
                 }
         };
-        if brackets.any(is_misread) || (0..inside.len()).any(is_a_module) {
+        if (0..inside.len()).any(is_a_module) {
             self.unstated.get_or_insert(FAULT);
         }
         // Where a name is bound stands no expression.
@@ -259,15 +255,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
     }
 
-    /// The finding in each line in which one of these nodes is reported: where a chain ends, its value stands in the
-    /// line in which it begins, too.
+    /// The finding in each line in which one of these nodes is reported.
     fn found_at(&mut self, code: &'static str, nodes: &[usize]) {
-        let mut lines = self.lines_on_the_gpu(nodes);
-        let ends = nodes.iter().filter(|&&id| self.tree.is_a_chain(id));
-        for &id in ends.filter(|&&id| self.places.is_there(id)) {
-            lines.extend(self.tree.nodes()[id].chain());
-        }
-        self.found_in(code, lines);
+        self.found_in(code, self.lines_on_the_gpu(nodes));
     }
 
     fn found_in(&mut self, code: &'static str, lines: BTreeSet<u32>) {
