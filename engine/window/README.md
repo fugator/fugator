@@ -16,11 +16,13 @@ src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/areas.rs        its areas, and where one has put them
+src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/paint.rs        the piece between egui and wgpu
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
 tests/performer.rs  a program that performs beside a window, and its recording
@@ -68,8 +70,14 @@ each other by the bar beside their tabs, and lets go at an edge of another area,
 below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
 line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
 without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
-Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it. The areas stay
-where they are when another program is opened in the window, but after a restart it does not know them any more.
+Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it.
+
+Where the areas are belongs to the window and not to a program, so they stay when another one is opened, and also
+after a restart: as soon as one has let go of an area, that is kept in the file `fugator/areas.txt` where the system
+has the settings of programs (`%APPDATA%` with Windows, `~/Library/Application Support` with macOS, else
+`$XDG_CONFIG_HOME` or `~/.config`). The button "areas as at first" in the lowest line, which is there once something
+was moved, brings back the beginning and removes the file. A file that this window does not understand counts as none
+and stays as it is until something is moved, as a later version may have written it.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
 where it was; Escape does the latter too.
@@ -107,4 +115,4 @@ window can only be pasted there.
 ## Not there yet
 
 The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
-for a projector or for an area on a second screen, a layout that is still there after a restart, and a cue list.
+for a projector or for an area on a second screen, and a cue list.

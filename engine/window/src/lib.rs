@@ -7,6 +7,7 @@
 pub mod areas;
 pub mod desk;
 mod fonts;
+pub mod kept;
 pub mod paint;
 pub mod performer;
 pub mod report;
