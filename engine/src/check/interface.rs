@@ -1,7 +1,7 @@
 //! What the text asks of a type (`59-interfaces`, `54-types`): `=`, `<`, an instance of an interface, and
 //! that it can be a key.
 
-use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
+use super::types::{ANY, About, FLOAT, ID, INT, Left, Name, STRING, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Met};
 use crate::part::{FAULT, LIBRARY};
@@ -247,7 +247,7 @@ impl Checker<'_, '_> {
             Some(texel)
                 if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
             {
-                self.sides.push((node, "E-TYP-12"));
+                self.sides.push((About::Call(node), "E-TYP-12"));
                 if self.types.is_any(texel) {
                     self.holes_there.insert(node);
                 }
@@ -314,12 +314,12 @@ impl Checker<'_, '_> {
 
     /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
     /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
-    pub(super) fn key(&mut self, of: Type, node: usize) {
+    pub(super) fn key(&mut self, of: Type, about: About) {
         let held = self.types.behind_options(of);
         if self.types.is_open(held) {
             self.unstated.get_or_insert(FAULT);
         } else if !self.is_a_key(held) {
-            let (line, _) = self.blamed(node, MISFIT);
+            let (line, _) = self.blamed(about, MISFIT);
             self.report("E-TYP-02", line);
         } else {
             return;

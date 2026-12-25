@@ -168,12 +168,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         self.found_in_inits(&mut found);
         self.found_in_defops(&mut found);
-        self.found_in_defaults(&mut found);
-        if found.len() > MOST_FINDINGS {
+        let defaults = self.bound_defaults();
+        if found.len() + defaults.len() > MOST_FINDINGS {
             return self.unstated(MANY_FINDINGS);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
+        }
+        for default in defaults {
+            self.found("E-FREI-01", self.first_line(default));
         }
     }
 
@@ -545,15 +548,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
-    /// DEFOP-38: a default is free of its surroundings.
-    fn found_in_defaults(&self, found: &mut Vec<(&'static str, usize)>) {
+    /// The defaults that are not free of their surroundings (DEFOP-38).
+    fn bound_defaults(&self) -> Vec<usize> {
         if self.out.defaults.is_empty() {
-            return;
+            return Vec::new();
         }
         let needing = self.needing_their_place();
         let defaults = self.out.defaults.iter().copied();
         let bound = defaults.filter(|&default| self.is_bound_to_its_place(default, &needing));
-        found.extend(bound.map(|default| ("E-FREI-01", default)));
+        bound.collect()
     }
 }
 

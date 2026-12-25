@@ -65,7 +65,7 @@ impl Checker<'_, '_> {
         if let Some(key) = *key {
             self.soon(Later::Key {
                 of: self.typ(key),
-                node: key,
+                about: key.into(),
             });
         }
         let inner = self.body(body);
@@ -233,10 +233,11 @@ impl Checker<'_, '_> {
             let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
             let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
             if are_apart && !is_unsure {
-                let is_unseen = |&(_, k): &(usize, usize)| {
-                    self.holds_an_unseen_call(k) || self.holds_a_module(k)
-                };
-                if pools + on_the_gpu > 0 && pairs.iter().any(is_unseen) {
+                // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
+                let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
+                let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
+                let is_unseen = pairs.iter().any(|&(_, k)| self.holds_an_unseen_call(k));
+                if pools + on_the_gpu > 0 && (is_unseen || within.any(is_a_module)) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("E-SAMMLUNG-05", line);
@@ -257,7 +258,7 @@ impl Checker<'_, '_> {
                 && scoped.state_of_elements[id]
                 && (is_a_list || events[first] == Some(true))
             {
-                if self.holds_an_unseen_call(first) || self.holds_a_module(first) {
+                if self.holds_an_unseen_call(first) || self.begins_as_a_module(first) {
                     self.unstated.get_or_insert(FAULT);
                 }
                 self.found_there("W-ZUSTAND-02", line);
@@ -273,11 +274,34 @@ impl Checker<'_, '_> {
         })
     }
 
-    /// Whether a `use` or a `module` stands in this collection: the model takes it for something else than a hole
-    /// (FIND-12).
-    fn holds_a_module(&self, collection: usize) -> bool {
-        let mut within = collection..self.scoped.ends[collection];
-        within.any(|k| self.scoped.is_a_nested_module(self.tree, k))
+    /// Whether the value of this collection is that of a `use` or a `module` as far as it goes on from what stands
+    /// first in it. For the model the type of such an `if` is not known, though the other branch shows a list, as it
+    /// does beside a hole (FIND-12, TYPE-33).
+    fn begins_as_a_module(&self, collection: usize) -> bool {
+        let scoped = self.scoped;
+        let of_a_name = |used: usize| {
+            let binding = &scoped.bindings[scoped.uses[used].binding];
+            binding.expression
+        };
+        let mut seen = HashSet::new();
+        let mut at = Some(collection);
+        while let Some(node) = at.filter(|&node| seen.insert(node)) {
+            if scoped.is_a_nested_module(self.tree, node) {
+                return true;
+            }
+            at = match &scoped.roles[node] {
+                Role::Name(used) => Some(of_a_name(*used)),
+                Role::If { then, .. } => Some(*then),
+                Role::Prev { start, .. } => *start,
+                Role::Body { body, .. } => body.last().copied(),
+                Role::Operation {
+                    of: Operation::Append,
+                    ..
+                } => self.tree.children(node).get(1).copied(),
+                _ => None,
+            };
+        }
+        false
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where
