@@ -6,7 +6,6 @@ use super::events::Paths;
 use super::{Role, Scoped, Target};
 use crate::calls::LARGE;
 use crate::effect::SIGNATURES;
-use crate::part::FAULT;
 use crate::port::Owner;
 use crate::read::Tree;
 
@@ -27,7 +26,6 @@ struct Messages<'s, 'a> {
     open: Vec<usize>,
     is_again: bool,
     is_large: bool,
-    has_a_fault: bool,
 }
 
 /// Whether one of them is, as far as the text shows it.
@@ -65,7 +63,6 @@ impl<'s, 'a> Messages<'s, 'a> {
             open: Vec::new(),
             is_again: false,
             is_large: false,
-            has_a_fault: false,
         }
     }
 
@@ -124,7 +121,7 @@ impl<'s, 'a> Messages<'s, 'a> {
     }
 
     /// Whether a reader of a port gives events of a device; for an input its head says from where they come.
-    fn is_a_message(&mut self, read: usize) -> bool {
+    fn is_a_message(&self, read: usize) -> bool {
         let outside = &self.scoped.outside;
         let read = &outside.reads[read];
         if !read.is_input {
@@ -141,17 +138,11 @@ impl<'s, 'a> Messages<'s, 'a> {
         let Some(from) = from.next() else {
             return false; // The show sends it (SRC-08).
         };
-        let Some(source) = self.tree.leaf(from[1]) else {
-            // The model takes a bracket for a device.
-            self.has_a_fault |= read.seen;
-            return false;
-        };
-        // The model takes an island whose head has a fault, or is not written as one, for something outside of the
-        // program.
-        let is_a_head = outside.islands.iter().any(|island| island.name == source);
-        self.has_a_fault |= read.seen && !is_a_head && outside.written.contains(source);
-        let is_inside = matches!(source, "main" | "show") || outside.written.contains(source);
-        read.seen && !is_inside && !outside.sources.triggers.contains_key(source)
+        // An island whose head has a fault and a name that nothing declares are like holes (FIND-12).
+        self.tree.leaf(from[1]).is_some_and(|source| {
+            let is_an_island = outside.islands.iter().any(|island| island.name == source);
+            read.seen && !is_an_island && outside.sources.device(source).is_some()
+        })
     }
 
     /// Whether the value of a name is events from outside: of an input that reads them, or what a `let` binds.
@@ -284,10 +275,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             None => unclear.push(node),
         }
     }
-    let unstated = match messages.is_large || messages.paths.is_large() {
-        true => Some(LARGE),
-        false => messages.has_a_fault.then_some(FAULT),
-    };
+    let is_large = messages.is_large || messages.paths.is_large();
     // A call of an operator computes what its body computes (ISLAND-39).
     let mut is_met = vec![false; scoped.roles.len()];
     for &node in found.iter().chain(&unclear) {
@@ -313,7 +301,7 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     let there = scoped.may_rest(tree);
     let unclear = unclear.into_iter().find(|&node| there[node]);
-    scoped.unstated = scoped.unstated.or(unstated);
+    scoped.unstated = scoped.unstated.or(is_large.then_some(LARGE));
     if let Some(node) = unclear {
         scoped.stops_at(node, SIGNATURES);
         scoped.open(SIGNATURES);
