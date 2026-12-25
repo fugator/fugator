@@ -482,7 +482,8 @@ fn adapters() -> Vec<wgpu::Adapter> {
 }
 
 /// What the first of these GPUs gives that gives something: a graphics card is tried before the graphics of the
-/// processor, and one made of software last. It tells of each that it passes over, by its name and the reason.
+/// processor, and one made of software last. It tells of each that it passes over, by its name and the reason; the
+/// backend stands with the name, as one card can be there for each.
 pub fn first<T>(
     gpus: Vec<wgpu::Adapter>,
     mut on: impl FnMut(&wgpu::Adapter) -> Result<T, String>,
@@ -492,7 +493,8 @@ pub fn first<T>(
     gpus.iter().find_map(|gpu| match on(gpu) {
         Ok(of) => Some(of),
         Err(reason) => {
-            passed_over(&format!("{}: {reason}", gpu.get_info().name));
+            let wgpu::AdapterInfo { name, backend, .. } = gpu.get_info();
+            passed_over(&format!("{name} ({backend}): {reason}"));
             None
         }
     })
@@ -553,7 +555,7 @@ fn the_next_gpu_takes_the_place_of_one_that_gives_nothing() {
         }
     };
     let given = first(gpus, on, |of| passed_over.push(of.to_string()));
-    let told = format!("{}: no", gpu.get_info().name);
+    let told = format!("{} ({}): no", gpu.get_info().name, gpu.get_info().backend);
     assert_eq!((given, tried, passed_over), (Some(2), 2, vec![told]));
     let none = |_: &wgpu::Adapter| Err::<(), _>("no".to_string());
     assert_eq!(first(vec![gpu], none, |_| {}), None);

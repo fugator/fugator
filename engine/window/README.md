@@ -44,7 +44,7 @@ cargo run --release --locked -- tests/rings.fuga
 builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
 cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others, and
 standard error says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same
-order that can draw into it; one that cannot is passed over and told there, too. It ends with 0 when the window is
+order that can draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is
 closed, and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard
 error.
 
@@ -98,7 +98,8 @@ that takes the new one all the same. Where the engine has stopped, or the first 
 is saved with another text begins anew, and so does the program as its files are, with the button for it.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
-after it opens the card again. The window looks for a card by itself, twice a second.
+after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
+five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
 of the last tick, how many pictures were shown within the last second, and how many ticks have been late.
