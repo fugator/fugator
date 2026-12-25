@@ -13,6 +13,7 @@ use super::defop::Declared;
 use super::events::Paths;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
+use crate::desk::is_of_the_desk;
 use crate::device::{
     self, CONTENT, Declaration, FALLBACK, HEARD, Kind, Ports, SAMPLES, Shows, Sink, Sounding, THERE,
 };
@@ -94,7 +95,8 @@ impl<'a> Walk<'_, 'a> {
             let is_known = self.name(name).is_some() && self.names_only_outputs(rest);
             return self.declare_as(tree.text(name), top, is_known);
         }
-        let is_known = is_known && self.name(name).is_some() && tree.pairs(rest).is_some();
+        let is_written = || self.name(name).is_some() && tree.pairs(rest).is_some();
+        let is_known = is_known && (is_of_the_desk(head) || is_written());
         self.declare_as(tree.text(name), top, is_known);
     }
 

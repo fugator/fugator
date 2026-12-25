@@ -147,6 +147,18 @@ through twice.
 the move of a fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a
 picture is an effect of the tick. Only `fugator play` opens a device, below.
 
+**Cues.** `Presets`, `Cues` and `Bindings` (`99-cues`) belong to `show`, like the Controls that they move
+(`src/desk.rs`): a cue moves faders as a hand does, and the last one to move a fader wins (CUE-23, CUE-32). What
+happens at the desk comes in as a line, `(Go l)`, `(Go l :cue k)`, `(Panic)`, `Desk (key :t)` for a key of the
+declaration `(Bindings Desk …)` and `Desk (midi-cc 7) 0.5` for one of its controls, so a recording holds it (ZS-10).
+Before each tick of `show` the faders on their way go on, then the lines take effect in their order, and last what
+waits behind a `:then` (CUE-35, CUE-58). A Control of an enum has, beside its value, the weight of each case while
+a cue takes it from one to another; an `xfade` without `:time` straight over the Control reads them (CUE-27 to
+CUE-30). The values in cues and presets are computed outside a tick (CUE-12), each one once. `Panic` changes nothing of
+what is computed: the tick only says that it is on (`Tick::is_dark`), and whoever shows its picture shows black, and
+every voice at an output for sound goes on without being heard (CUE-49, CUE-50). At an `Output` with a `:role`, which
+would stay bright, the engine stops (`library`). It hears no controls of MIDI by itself yet (#801).
+
 **Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
 (FILE-65, ZS-10), and stays when what comes later cannot be read (FILE-43). Of a picture, a film and a sound a
@@ -557,6 +569,8 @@ src/stored.rs         what a program declares as Stored, and what each holds in 
 src/port.rs           the outputs, their messages and what a tick reads of them
 src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
+src/desk.rs           presets, cues and what the keys of a desk do, as a program declares them; and in
+                      desk/run.rs what they do in a run
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
 src/osc.rs            messages of OSC, out of a packet and into one
 src/message.rs        a message as the line of a script that delivers it
@@ -569,7 +583,7 @@ src/effect.rs, src/time.rs, src/identity.rs
 src/shown.rs          a value and an effect as text, as the model shows them
 src/project.rs        a program out of several files, and in which of them a line of it stands
 src/picture.rs        a value as a picture, and that as a PNG
-src/movable.rs        the Controls and triggers of a program, for whoever shows them
+src/movable.rs        the Controls, triggers, lists of cues and keys of a program, for whoever shows them
 src/play.rs           a program that runs on while values and new versions come in, and its recording
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
@@ -639,6 +653,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
 | Controls, triggers, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
+| `Presets`, `Cues`, `Bindings` | `desk.rs` | `desk.rs` | `fade.rs`, `mixing.rs` |
 | the kinds of device, `Venue`, `osc`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |
 | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | `time.rs` | `time.rs` | `time.rs` |
 | `wall-clock`, days, times of day, `format-time` | `time.rs` | `civil.rs` | `civil.rs` |
@@ -747,7 +762,8 @@ A version that cannot take the place of the one that plays changes nothing of th
   which nobody names a size.
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
   of a `Venue`. It stays until another one is given (DEVICE-63), also over a swap; of several outputs it is
-  that of the one which was given something first. A program that gives none shows the value of `main`.
+  that of the one which was given something first. A program that gives none shows the value of `main`. While
+  `Panic` is on, the picture is black (CUE-49).
 - A picture is a raster of `Float` or `Color` with two axes; any other value is none. A picture output shows
   a `Float` `v` like `(rgb v v v)` (DEVICE-68), and a file holds the colours that a picture output would
   show, so that 0.5 stands in a PNG as 188 of 255 (package #419, N92). A `Float` gives a grey; a `Color` stands
@@ -1001,7 +1017,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 {"device", "open" | "gone" | "closed"}
 {"heard", "at", "after"}
 {"missed", "device", "reason"}
-{"tick", "value", "effects", "picture", "no_picture", "late"}
+{"moved", "to"}
+{"tick", "value", "effects", "picture", "no_picture", "dark", "late"}
 {"swapped", "findings"}
 {"kept", "where", "findings"}
 {"stops", "where"}
@@ -1011,11 +1028,13 @@ With `--json` each thing that is told is one line of data, in the order it happe
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
 `heard` is a line that came from a device, as `took` is one that was typed, and `missed` a message that
-nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+nothing was taken of. `moved` is a Control whose fader a cue has moved since the last tick, and `to` where it stands
+now. `dark` stands at a tick only while `Panic` is on, whose picture is black then. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or
-late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not. The
+late, how it is with a device, and why there is no picture, stands on standard error; what was heard does not, nor
+what a cue has moved. The
 same comes from `fugator::command::perform`, and without a clock from `fugator::play`.
 
 ### For a language model

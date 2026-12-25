@@ -626,6 +626,7 @@ mod tests {
             ticks: vec![fugator::Tick {
                 value,
                 effects: vec![],
+                is_dark: false,
             }],
         };
         assert_eq!(judge(&said("None"), &engine(None)), Judgement::Same);

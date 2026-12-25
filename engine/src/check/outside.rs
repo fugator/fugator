@@ -3,7 +3,7 @@
 //! its head, and that of a Control its `:default` says; that of an output of `main` the checker of the model does not
 //! know where a reader reads it ([`super::result`]).
 
-use super::types::{ANY, FLOAT, Name, Type, Types, UNIT};
+use super::types::{ANY, FLOAT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES};
 use crate::device::Shows;
@@ -137,8 +137,8 @@ impl Checker<'_, '_> {
                 self.walk_these([default]);
                 self.typ(default)
             }
-            None if self.known.is_some_and(|known| known.opens_controls) => {
-                self.types.var(self.line(control.node))
+            None if self.has_a_type_of_its_readers(control) => {
+                self.types.left(self.line(control.node), Left::Waits)
             }
             None => ANY,
         };
@@ -249,7 +249,12 @@ impl Checker<'_, '_> {
     }
 
     /// What an entry names: one that says a wrong type fits every other.
-    fn type_of_a_port(&mut self, declared: &Declared, events: bool, is_unread: bool) -> Type {
+    pub(super) fn type_of_a_port(
+        &mut self,
+        declared: &Declared,
+        events: bool,
+        is_unread: bool,
+    ) -> Type {
         let value = self.value_of_a_port(declared);
         match events {
             true if is_unread => ANY,
@@ -314,9 +319,17 @@ impl Checker<'_, '_> {
         if controls.iter().filter(|of| of.name == *name).count() > 1 {
             return Some(ANY);
         }
-        let is_open = self.known.is_some_and(|known| known.opens_controls);
-        let is_named = controls[control].default.is_some() || is_open;
+        let of = &controls[control];
+        let is_named = of.default.is_some() || self.has_a_type_of_its_readers(of);
         self.controls[control].filter(|_| is_named)
+    }
+
+    /// Whether this Control, which has no `:default`, has the one type that its readers give it together: in the second
+    /// look (NR-134), and wherever a preset or a cue gives it a value, which has that type, too (CUE-10).
+    fn has_a_type_of_its_readers(&self, control: &Control) -> bool {
+        let board = &self.scoped.outside.sources.board;
+        let is_it = |(name, _): (usize, usize)| self.tree.leaf(name) == Some(&control.name);
+        self.known.is_some_and(|known| known.opens_controls) || board.pairs().any(is_it)
     }
 
     /// Whether a reader reads a Control of a name that none has: `(control c)` and `(port show c)`.

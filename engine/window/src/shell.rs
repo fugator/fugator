@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use egui::{FontDefinitions, ViewportId};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{StartCause, WindowEvent};
+use winit::event::{ElementState, KeyEvent, StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
 
@@ -17,12 +17,12 @@ use fugator::command::Opens;
 use fugator::files::Record;
 
 use crate::areas::Areas;
-use crate::desk::{Asked, Desk};
+use crate::desk::{ALONE, Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
 use crate::paint::{Painter, Target};
 use crate::performer::{Call, News, Performer};
 use crate::start::{Start, is_program};
-use crate::{fonts, report};
+use crate::{fonts, keys, report};
 
 /// How large the window is at first, in points.
 const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
@@ -437,6 +437,25 @@ impl Shell {
         }
     }
 
+    /// Gives the program a key that it takes, at once and not only with the next frame, and says whether that is all this
+    /// key does. While one types a text it is a letter of that, and the window keeps its own.
+    fn is_taken(&mut self, of: &KeyEvent) -> bool {
+        let is_typing = |of: &Drawing| of.context.text_edit_focused();
+        let (Some(stage), Some(name)) = (&mut self.stage, keys::named(&of.logical_key)) else {
+            return false;
+        };
+        if self.drawing.as_ref().is_some_and(is_typing) || !stage.desk.takes_the_key(&name) {
+            return false;
+        }
+        if of.state == ElementState::Pressed
+            && !of.repeat
+            && let Some(Asked::Line(line)) = stage.desk.presses(&name)
+        {
+            stage.performer.send(line);
+        }
+        name != ALONE.name().to_lowercase()
+    }
+
     fn asks_for_a_frame(&self) {
         if let Some(window) = &self.window {
             window.request_redraw();
@@ -479,6 +498,15 @@ impl ApplicationHandler<()> for Shell {
         let Some(window) = self.window.clone() else {
             return;
         };
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = &event
+            && self.is_taken(event)
+        {
+            return;
+        }
         let drawing = self.drawing.as_mut();
         let answer = drawing.map(|of| of.input.on_window_event(&window, &event));
         match event {

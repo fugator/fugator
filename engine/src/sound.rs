@@ -22,6 +22,8 @@ pub(crate) struct Sounds {
     outputs: HashMap<String, Vec<Run>>,
     /// How many voices there were.
     voices: u64,
+    /// `Panic` is on: each voice goes on, and none is heard (CUE-49, CUE-50).
+    pub(crate) is_silent: bool,
 }
 
 /// A voice from tick to tick.
@@ -137,11 +139,12 @@ impl Sounds {
         };
         let mut runs = Vec::with_capacity(voices.len());
         for voice in voices {
+            let factor = if self.is_silent { 0.0 } else { voice.factor };
             runs.push(match goes_on(voice) {
-                Some(run) => run.goes_on(at, voice),
+                Some(run) => run.goes_on(at, voice, factor),
                 None => {
                     self.voices += 1;
-                    Run::begins(self.voices, at, voice)
+                    Run::begins(self.voices, at, voice, factor)
                 }
             });
         }
@@ -160,7 +163,7 @@ impl Sounds {
 
 impl Run {
     /// In its first tick a voice waits (FILE-10).
-    fn begins(voice: u64, at: i128, of: &Voice) -> Run {
+    fn begins(voice: u64, at: i128, of: &Voice, factor: f32) -> Run {
         Run {
             voice,
             name: of.name.clone(),
@@ -169,11 +172,11 @@ impl Run {
             time: of.time,
             does: Does::Waits,
             place: of.time,
-            factor: [of.factor; 2],
+            factor: [factor; 2],
         }
     }
 
-    fn goes_on(self, at: i128, of: &Voice) -> Run {
+    fn goes_on(self, at: i128, of: &Voice, factor: f32) -> Run {
         let place = match self.does {
             Does::Waits => self.place,
             Does::Plays | Does::Jumps => self.place + at - self.at,
@@ -194,7 +197,7 @@ impl Run {
             does,
             place,
             // FILE-23.
-            factor: [self.factor[1], of.factor],
+            factor: [self.factor[1], factor],
         }
     }
 }

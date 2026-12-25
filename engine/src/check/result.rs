@@ -331,6 +331,7 @@ impl Checker<'_, '_> {
         self.what_stands();
         self.no_function_is_sent();
         self.sounds();
+        self.of_the_desk();
         let Some(mut before) = self.before.take() else {
             return;
         };

@@ -145,7 +145,7 @@ pub(crate) fn run(
     let mut version = &versions[0];
     let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
     let show = &mut session.show;
-    show.follow(script, &version.scoped, &version.checked)?;
+    show.follow(script, version)?;
     let mut stages = stages.iter().peekable();
     let mut given = Given::default();
     let mut wanted = 0;
@@ -284,13 +284,17 @@ impl Session {
             ..
         } = self;
         if show.begins() == now {
-            show.turn(post, &version.scoped, &version.checked)?;
+            let told = show.turn(post, version)?;
+            if let Some(out) = &mut given.out {
+                let told = told.into_iter().map(|(sink, value)| (sink, now, value));
+                out.told.extend(told);
+            }
         }
         for island in running {
             while island.begins() == now {
                 let out = given.out.as_mut().map(|out| (&mut *sounds, out));
                 let out = (&mut *post, &mut *lights, out);
-                let tick = turn(version, *number, island, out, by.again())?;
+                let tick = turn(version, *number, island, out, by.again(), show.is_dark())?;
                 if island.owner == Owner::Main {
                     given.ticks.push(tick);
                 }
@@ -349,6 +353,7 @@ fn turn(
     island: &mut Running,
     (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
     by: By<'_>,
+    is_dark: bool,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -376,6 +381,7 @@ fn turn(
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
     if let Some((sounds, out)) = &mut out {
+        sounds.is_silent = is_dark;
         out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
     }
     let outside = &scoped.outside;
@@ -407,5 +413,9 @@ fn turn(
         }
         effects.push(effect);
     }
-    Ok(Tick { value, effects })
+    Ok(Tick {
+        value,
+        effects,
+        is_dark,
+    })
 }

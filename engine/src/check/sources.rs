@@ -10,7 +10,6 @@ use std::ops::Range;
 use super::result::alone;
 use super::types::{FLOAT, INT, Types};
 use super::{Checked, Checker, NON_FINITE};
-use crate::Finding;
 use crate::leaf::{self, Kind};
 use crate::module::Modules;
 use crate::part;
@@ -18,6 +17,7 @@ use crate::port::Post;
 use crate::read::Tree;
 use crate::scope::{Hole, Role, Scoped, has_the_name_of_an_island, resolve};
 use crate::source::Control;
+use crate::{Finding, Size};
 use crate::{compute, source};
 
 /// The reason to stop where a Control calls an operator that has a finding, or something that no rule
@@ -87,7 +87,10 @@ pub(super) fn add_findings(
             let codes = |of: &Control| (of.node, codes_of_numbers(tree, scoped, checked, of));
             controls.iter().filter(has_numbers).map(codes).collect()
         }
-        false => beside_definitions(tree, modules, scoped, controls.iter().filter(has_numbers)),
+        false => {
+            let nodes = controls.iter().filter(has_numbers).map(|of| of.node);
+            beside_definitions(tree, modules, scoped.size, nodes)
+        }
     };
     for control in controls {
         let mut codes = Vec::new();
@@ -115,6 +118,7 @@ pub(super) fn add_findings(
                 line,
             }));
     }
+    of_the_desk(tree, modules, scoped, checked);
     checked
         .findings
         .sort_by(|a, b| (a.line, &a.code).cmp(&(b.line, &b.code)));
@@ -123,27 +127,77 @@ pub(super) fn add_findings(
 /// The codes of the findings on the numbers of a Control, or why nobody knows them.
 type Found = Result<Vec<&'static str>, Stop>;
 
+/// Adds the findings on the values that a preset or a cue gives to a Control outside its `:range` (CUE-11). Such a
+/// value is looked at as if it stood as the `:default` of the Control, with the type of that one.
+fn of_the_desk(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped, checked: &mut Checked) {
+    let sources = &scoped.outside.sources;
+    let control_of = |name: usize| {
+        let control = &sources.controls[scoped.control_called(tree.leaf(name)?)?];
+        (control.default.is_some() && control.has_range).then_some(control.node)
+    };
+    let pairs = sources.board.pairs();
+    let pairs = pairs.filter_map(|(name, value)| Some((control_of(name)?, value)));
+    let pairs: Vec<(usize, usize)> = pairs.collect();
+    if pairs.is_empty() {
+        return;
+    }
+    // Each has a name that nothing else in the program has.
+    let is_taken = |name: &str| {
+        let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
+        leaves.any(|leaf| leaf.starts_with(name))
+    };
+    let mut name = "cue".to_string();
+    while is_taken(&name) {
+        name.push('s');
+    }
+    let names: Vec<String> = (0..pairs.len()).map(|k| format!("{name}-{k}")).collect();
+    let controls = pairs.iter().zip(&names);
+    let controls = controls.map(|(&(control, value), name)| (control, name.as_str(), value));
+    let (beside, controls) = tree.with_starts(controls);
+    let modules = modules.with(tree, pairs.iter().map(|&(_, value)| value));
+    let numbers = beside_definitions(&beside, &modules, scoped.size, controls.iter().copied());
+    for (control, &(_, value)) in controls.iter().zip(&pairs) {
+        match numbers.get(control) {
+            Some(Ok(codes)) if codes.contains(&"E-QUELLE-01") => {
+                checked.findings.push(Finding {
+                    code: "E-QUELLE-01".to_string(),
+                    line: tree.nodes()[value].line,
+                });
+            }
+            Some(Err(Stop::Open(reason))) => {
+                checked.place.get_or_insert((reason, value));
+                checked.open.get_or_insert(reason);
+            }
+            Some(Err(Stop::Unstated(reason))) => {
+                checked.place.get_or_insert((reason, value));
+                checked.unstated.get_or_insert(reason);
+            }
+            Some(Ok(_)) | None => {}
+        }
+    }
+}
+
 /// What is found of the numbers of each of these Controls, by its node, in a program of which only the definitions
 /// count that it uses. Those that use the same ones are looked at together, as long as nothing is wrong there; at
 /// the first one of which nobody can say it, that is all.
-fn beside_definitions<'c>(
+fn beside_definitions(
     tree: &Tree<'_>,
     modules: &Modules,
-    scoped: &Scoped,
-    controls: impl Iterator<Item = &'c Control>,
+    size: Size,
+    controls: impl Iterator<Item = usize>,
 ) -> HashMap<usize, Found> {
     let mut together: BTreeMap<Vec<usize>, Vec<usize>> = BTreeMap::new();
     let about = about(tree);
     for control in controls {
-        let used = definitions_of(tree, &about, control.node);
-        together.entry(used).or_default().push(control.node);
+        let used = definitions_of(tree, &about, control);
+        together.entry(used).or_default().push(control);
     }
     let mut todo: Vec<(Vec<usize>, Vec<usize>)> = together.into_iter().collect();
     let mut found = HashMap::new();
     while let Some((definitions, nodes)) = todo.pop() {
         let kept = definitions.iter().chain(&nodes).copied().collect();
         let (modules, tree) = (modules.only(tree, &kept), tree.only(&kept));
-        let scoped = resolve(&tree, &modules, scoped.size);
+        let scoped = resolve(&tree, &modules, size);
         let (scoped, checked) = alone(&tree, &modules, scoped);
         let is_wrong = checked.unstated.or(checked.open).is_some()
             || checked.findings.iter().any(Finding::is_error);

@@ -1,6 +1,7 @@
 //! What one can ask the engine for, whoever asks: the command line, a language model over MCP, and later
 //! an editor (ADR-0120 sentence 4). A command takes data and answers with data.
 
+use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
@@ -17,7 +18,7 @@ use crate::play::{
     self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
-use crate::shown::{readable_value, shortened_value, tame};
+use crate::shown::{readable_value, shortened_value, shown_value, tame};
 use crate::speakers::Speakers;
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
@@ -112,6 +113,8 @@ pub struct Shown {
     pub picture: Option<String>,
     /// Why there is none, where one was to be taken.
     pub no_picture: Option<String>,
+    /// Whether `Panic` is on, so that the picture is black (CUE-49).
+    pub is_dark: bool,
 }
 
 /// What keeps the picture of a tick, by the number of the tick, counted from 1: it says where the
@@ -214,7 +217,8 @@ impl Screen {
     }
 }
 
-/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value.
+/// What a tick gives, as text, with its picture kept, or why it has none: what an output shows, or else the value. Under
+/// `Panic` it is black, as the engine stops at the only output that would stay bright, one with a `:role` (CUE-49).
 fn shown(
     number: usize,
     tick: Tick,
@@ -222,13 +226,18 @@ fn shown(
     keep: &mut Option<Keep<'_>>,
     screen: &mut Screen,
 ) -> Result<Shown, String> {
-    let Tick { value, effects } = tick;
+    let Tick {
+        value,
+        effects,
+        is_dark,
+    } = tick;
     let (mut picture, mut no_picture) = (None, None);
     if let Some(keep) = keep {
         screen.is_given(&effects);
         let given = screen.shows.as_ref().map(|(_, value)| value);
         let nothing = || Err("the program has no value".to_string());
         match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
+            Ok(of) if is_dark => picture = keep(number, of.black())?,
             Ok(of) => picture = keep(number, of)?,
             Err(why) => no_picture = Some(why),
         }
@@ -239,6 +248,7 @@ fn shown(
         effects: effects.map(|of| (show(&of.value), of.target)).collect(),
         picture,
         no_picture,
+        is_dark,
     })
 }
 
@@ -331,6 +341,8 @@ pub enum Told {
         message: String,
         reason: String,
     },
+    /// A cue has moved the fader of this Control to this value (CUE-23, CUE-24), in the tick that is told next.
+    Moved { control: String, value: String },
     /// What a tick gives, with its number, counted from 1.
     Tick {
         number: usize,
@@ -402,6 +414,7 @@ pub fn perform(
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
         screen: Screen::default(),
+        moved: BTreeMap::new(),
         failed: None,
     };
     let outcome = play::play(&program, device, &mut stage);
@@ -460,6 +473,8 @@ struct Stage<'s, 'k, 'h> {
     disk: Disk,
     speakers: Speakers,
     screen: Screen,
+    /// Where cues have moved the faders of these Controls since the last tick that was told.
+    moved: BTreeMap<String, Value>,
     failed: Option<String>,
 }
 
@@ -639,10 +654,22 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
     }
 
+    fn moves(&mut self, faders: Vec<(&str, Value)>) {
+        let faders = faders.into_iter();
+        self.moved
+            .extend(faders.map(|(name, value)| (name.to_string(), value)));
+    }
+
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
         if self.failed.is_some() {
             return ControlFlow::Break(());
         }
+        let moved = std::mem::take(&mut self.moved).into_iter();
+        let moved = moved.map(|(control, value)| Told::Moved {
+            control,
+            value: shown_value(&value),
+        });
+        self.tell_all(moved.collect());
         let k = OF_SHOW * self.ticks as u64;
         self.ticks += 1;
         let (keep, screen) = (&mut self.keep, &mut self.screen);
@@ -824,6 +851,7 @@ impl Shown {
                 .as_deref()
                 .map(|why| ("no_picture", why.into())),
         );
+        entries.extend(self.is_dark.then_some(("dark", Json::Bool(true))));
         entries
     }
 }
@@ -874,6 +902,10 @@ impl Told {
                 ("missed", message.as_str().into()),
                 ("device", device.as_str().into()),
                 ("reason", reason.as_str().into()),
+            ],
+            Told::Moved { control, value } => vec![
+                ("moved", control.as_str().into()),
+                ("to", value.as_str().into()),
             ],
             Told::Tick {
                 number: tick,

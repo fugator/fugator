@@ -528,6 +528,87 @@ impl<'a> Tree<'a> {
         out
     }
 
+    /// The tree with a declaration more for each of these: the Control at this node once again, under this name and with
+    /// `(if true value default)` as its `:default`, so that the value has the type of the one it is for. Each stands
+    /// on a line of its own; the new nodes come back in their order.
+    pub(crate) fn with_starts<'b>(
+        &self,
+        controls: impl Iterator<Item = (usize, &'b str, usize)>,
+    ) -> (Tree<'b>, Vec<usize>)
+    where
+        'a: 'b,
+    {
+        let mut out: Tree<'b> = self.clone();
+        let last = self.nodes.iter().map(|node| node.line).max().unwrap_or(0);
+        let mut added = Vec::new();
+        for (line, (control, name, value)) in (last + 1..).zip(controls) {
+            let bracket = Bracket::Round;
+            let call = || Item::Seq {
+                bracket,
+                children: Vec::new(),
+            };
+            let top = out.add(&[], line, 0, call());
+            added.push(top);
+            for word in ["Control", name] {
+                out.add(&[top], line, 0, Item::Leaf(word));
+            }
+            for (word, option) in self.pairs(&self.children(control)[2..]).unwrap_or_default() {
+                match word {
+                    ":default" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        let either = out.add(&[top], line, 0, call());
+                        for word in ["if", "true"] {
+                            out.add(&[top, either], line, 0, Item::Leaf(word));
+                        }
+                        for part in [value, option] {
+                            out.copy(self, part, &[top, either], line);
+                        }
+                    }
+                    ":range" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        out.copy(self, option, &[top], line);
+                    }
+                    _ => {}
+                }
+            }
+        }
+        (out, added)
+    }
+
+    /// Adds a node of another tree with all that stands in it, on this line.
+    fn copy(&mut self, from: &Tree<'a>, node: usize, open: &[usize], line: u32) {
+        let mut open = open.to_vec();
+        // The nodes still to copy, the next on top; none closes the bracket that is open.
+        let mut todo = vec![Some(node)];
+        while let Some(next) = todo.pop() {
+            let Some(id) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &from.nodes[id];
+            let (item, children) = match &old.item {
+                Item::Leaf(text) => (Item::Leaf(text), None),
+                Item::Seq { bracket, children } => {
+                    let (bracket, none) = (*bracket, Vec::new());
+                    let item = Item::Seq {
+                        bracket,
+                        children: none,
+                    };
+                    (item, Some(children))
+                }
+            };
+            let new = self.add(&open, line, old.from, item);
+            let new_node = &mut self.nodes[new];
+            (new_node.written, new_node.unseen) = (old.written, old.unseen);
+            (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
+            if let Some(children) = children {
+                open.push(new);
+                todo.push(None);
+                todo.extend(children.iter().rev().copied().map(Some));
+            }
+        }
+    }
+
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
         match &self.nodes[node].item {
             Item::Seq { bracket, children } if *bracket == of => Some(children),

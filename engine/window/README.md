@@ -3,7 +3,7 @@
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
 depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
 ([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
-Controls and triggers with which one plays it. The graph comes next to them, painting after that; so far there is
+Controls, triggers and lists of cues with which one plays it. The graph comes next to them, painting after that; so far there is
 neither.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the part for the GPU
@@ -15,6 +15,7 @@ src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/keys.rs         how a key is called
 src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
@@ -22,6 +23,7 @@ src/paint.rs        the piece between egui and wgpu
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/keys.rs       the names of keys, against those of browsers
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
@@ -62,8 +64,15 @@ pictures out, never a tick.
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
 A Control of `Float` or `Int` with a `:range` is a slider, without one a number to drag, a `Bool` is a box, and for
 every other type one types an expression and Enter. A number can be typed, too, and counts with Enter. A trigger is a
-button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
-its fader stands, not what `show` sends on its way there under `:slew`.
+button, and so is each list of cues: `(Go l)` goes on in it. Where the engine does not take a line, the fader goes back
+and the reason stands below. A Control shows where its fader stands, also while a cue moves it, not what `show` sends on
+its way there under `:slew`.
+
+**A key** that the program names in its `Bindings` writes its line, such as `Desk (key :space)`, at once and not only with
+the next picture (CUE-41). It is called as browsers call it, in lower case, whatever Shift does to it, and one that is held
+counts once. The window then does nothing else with it: Escape is `Panic` where the program says so and does not leave the
+whole screen, which F11 always does. While one types a text or a number, a key is a letter of that. As long as `Panic` is
+on, the picture is black, and a line below says why (CUE-49).
 
 **The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
 each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
@@ -80,7 +89,7 @@ was moved, brings back the beginning and removes the file. A file that this wind
 and stays as it is until something is moved, as a later version may have written it.
 
 **F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
-where it was; Escape does the latter too.
+where it was; Escape does the latter too, unless the program takes that key.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -115,4 +124,4 @@ window can only be pasted there.
 ## Not there yet
 
 The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
-for a projector or for an area on a second screen, and a cue list.
+for a projector or for an area on a second screen, and a view of a list of cues that says which one is active.

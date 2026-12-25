@@ -1228,14 +1228,35 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let also = self.steps_of(body, &[*value, *time]);
                 self.with(mean, also)?
             }
-            // Without a `:time` an `xfade` gives the value of one branch (FADE-06, FADE-17).
+            Role::Fade {
+                value,
+                time: None,
+                branches,
+                ..
+            } if let Some(weights) = self.weights_there(*value) => {
+                let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let Some(taken) = self.fades_by_a_cue(at, *value, weights, branches)? else {
+                        return Ok(Some(What::Unknown.into()));
+                    };
+                    self.bodies[body].branches.insert(node, taken);
+                    return Ok(None);
+                };
+                let mean = self.mean_of_the_branches(at, &taken)?;
+                let also = self.steps_of(body, &[*value]);
+                self.with(mean, also)?
+            }
+            // Else an `xfade` without a `:time` gives the value of one branch (FADE-06, FADE-17).
             Role::Match { value, branches }
             | Role::Fade {
                 value, branches, ..
             } => {
                 let steps = self.steps_of(body, &[*value]);
-                let value = self.given((body, *value));
                 let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let still = match walk.scoped.roles[node] {
+                        Role::Fade { .. } => self.still_by_a_cue(*value)?,
+                        _ => None,
+                    };
+                    let value = still.unwrap_or_else(|| self.given((body, *value)));
                     let Some(taken) = self.branches(body, &value, branches)? else {
                         return Ok(Some(What::Unknown.into()));
                     };

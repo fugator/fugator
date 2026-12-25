@@ -310,7 +310,7 @@ impl Call {
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Took { .. } | Told::Heard { .. } | Told::Moved { .. }, _) => Ok(()),
                 (Told::Device { name, state }, _) => {
                     match state {
                         State::Open(how) => eprintln!("open     {name}: {how}"),
@@ -477,6 +477,7 @@ fn a_reason_for_no_picture_is_told_once() {
         effects: Vec::new(),
         picture: None,
         no_picture: why.map(str::to_string),
+        is_dark: false,
     };
     let mut pictures = Pictures::default();
     let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];

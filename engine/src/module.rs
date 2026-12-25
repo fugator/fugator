@@ -20,6 +20,7 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 
+use crate::desk::{Board, is_of_the_desk};
 use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
@@ -112,7 +113,7 @@ const GIVEN: &str = "module use defop defrecord defenum definterface instance de
      id-of new-id hash hash-float random random2 random3 lerp retain Stored stored Save Keep \
      Moved readback generate fill pixels size-of rel vox select texel sample camera curve over mesh \
      draw draw-strokes fit-curve rgba cond OscIn Serial AudioIn MidiIn Gpio Keyboard Touch \
-     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age";
+     AudioOut DmxOut OscOut MidiOut Venue osc ok? ready? age Presets Cues Bindings";
 
 /// The interfaces that decided text gives the library.
 const INTERFACES: &str = "Eq Ord Hash Lerp";
@@ -424,6 +425,19 @@ impl Modules {
         let tops = tree.tops().iter().filter(|top| kept.contains(top));
         Modules {
             of: tops.map(|&top| self.of(tree, top)).collect(),
+            modules: self.modules.clone(),
+            are_many: self.are_many,
+            ..Modules::default()
+        }
+    }
+
+    /// The modules of a tree that has a form more on the top level for each of these nodes, in the module of that one.
+    pub(crate) fn with(&self, tree: &Tree<'_>, nodes: impl Iterator<Item = usize>) -> Modules {
+        let tops = tree.tops();
+        let around = |node: usize| tops[tops.partition_point(|&top| top <= node) - 1];
+        let there = tops.iter().copied().chain(nodes.map(around));
+        Modules {
+            of: there.map(|top| self.of(tree, top)).collect(),
             modules: self.modules.clone(),
             are_many: self.are_many,
             ..Modules::default()
@@ -1155,7 +1169,7 @@ impl<'t, 'a> View<'t, 'a> {
     }
 
     /// The places where a declaration on the top level names itself, its entries, and a `Venue` what stands
-    /// in it.
+    /// in it; and in one for the desk the words that are its own or name an island or a declaration.
     fn named_by_itself(&self, form: usize) -> Vec<usize> {
         if !is_a_declaration(self.tree, form) {
             return Vec::new();
@@ -1171,7 +1185,8 @@ impl<'t, 'a> View<'t, 'a> {
         };
         let entries = entries.into_iter();
         let entries = entries.filter_map(|entry| self.tree.children(entry).first().copied());
-        named.chain(entries).collect()
+        let (own, of_others) = Board::words(self.tree, form);
+        named.chain(entries).chain(own).chain(of_others).collect()
     }
 
     /// The names of forms with such places that a `let`, a `fn` or a `defop` binds in its vector.
@@ -1205,12 +1220,13 @@ impl<'t, 'a> View<'t, 'a> {
     /// Whether what stands in the vectors of a declaration are entries with names: in one that no device is, they
     /// are expressions.
     fn has_entries(&self, form: usize) -> bool {
-        !matches!(self.tree.head(form), Some("Control" | "Trigger" | "Stored"))
+        let head = self.tree.head(form);
+        !matches!(head, Some("Control" | "Trigger" | "Stored")) && !head.is_some_and(is_of_the_desk)
     }
 
     /// The places under a call where a word names an island or a declaration and nothing else: what a form
-    /// reads, saves or gives out to, and what stands behind `:from` and `:to` in the head of an island (MOD-14,
-    /// MOD-21).
+    /// reads, saves or gives out to, what a declaration for the desk names, and what stands behind `:from` and `:to` in
+    /// the head of an island (MOD-14, MOD-21).
     fn unique(&self, children: &[usize]) -> Vec<usize> {
         let head = self.tree.leaf(children[0]).unwrap_or("");
         if is_asking(head) {
@@ -1218,6 +1234,10 @@ impl<'t, 'a> View<'t, 'a> {
                 && (children.get(1)).is_some_and(|&of| self.tree.leaf(of) == Some("show"));
             let named = children.get(if of_the_show { 2 } else { 1 });
             return named.copied().into_iter().collect();
+        }
+        if is_of_the_desk(head) {
+            let form = self.tree.parent(children[0]);
+            return form.map_or_else(Vec::new, |form| Board::words(self.tree, form).1);
         }
         if head != "defisland" {
             return Vec::new();
@@ -1490,7 +1510,9 @@ impl<'a> Within<'_, '_, 'a> {
             stays: false,
         }];
         // To the model a bracket in the vector of a Control or of a `Stored` is an entry, whose name is its own.
-        if unique.is_some() && is_a_declaration(tree, form) && !self.view.has_entries(form) {
+        let is_of_the_desk = tree.head(form).is_some_and(is_of_the_desk);
+        let is_one = is_a_declaration(tree, form) && !is_of_the_desk;
+        if unique.is_some() && is_one && !self.view.has_entries(form) {
             let entries = self.view.entries(tree.children(form)).into_iter();
             let names = entries.filter_map(|entry| tree.children(entry).first().copied());
             let mut words =

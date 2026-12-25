@@ -11,7 +11,7 @@
 //! stops where it reads a start value or a value of a script that the port does not carry
 //! ([`crate::carried`]).
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 use crate::Value;
@@ -279,6 +279,14 @@ impl Outside {
         !self.hidden.contains(source) && self.islands.iter().any(|i| i.name == source)
     }
 
+    /// The input of this name that an island has.
+    pub(crate) fn input(&self, island: &str, port: &str) -> Option<&Entry> {
+        let is_there = |_: &&Island| self.is_an_island(island);
+        let of = self.islands.iter().find(|of| of.name == island);
+        let mut inputs = of.filter(is_there)?.inputs.iter();
+        inputs.find(|entry| entry.word == port)
+    }
+
     /// Whether a Control or a trigger has this name, an output of `show` (PORT-26).
     pub(crate) fn is_of_the_show(&self, port: &str) -> bool {
         let mut outputs = self.outputs.iter();
@@ -426,6 +434,9 @@ struct Opened {
 /// they were sent; what it knows of the devices, and what the `Stored` hold.
 pub(crate) struct Post {
     letters: Vec<VecDeque<Letter>>,
+    /// Of the Controls with an enum that a cue has moved, by their outputs, the messages with the weights of its
+    /// cases (CUE-27): each a list of the values with their weights.
+    weights: BTreeMap<usize, VecDeque<Letter>>,
     /// The devices, as [`Sources::devices`] has them.
     opened: Vec<Opened>,
     /// What the `Stored` hold.
@@ -464,6 +475,7 @@ impl Post {
         });
         Ok(Post {
             letters: vec![VecDeque::new(); scoped.outside.outputs.len()],
+            weights: BTreeMap::new(),
             opened: opened.collect(),
             store: Store::default(),
             pictures: Pictures::default(),
@@ -491,6 +503,29 @@ impl Post {
             sent,
             leaves,
             value: value.clone(),
+            size,
+        });
+        Ok(())
+    }
+
+    /// `show` sends the weights of the cases of the Control with this output, where they are others than those it
+    /// sent last (CUE-27).
+    pub(crate) fn weigh(
+        &mut self,
+        output: usize,
+        at: i128,
+        weights: &Value,
+    ) -> Result<(), &'static str> {
+        let letters = self.weights.entry(output).or_default();
+        if letters.back().is_some_and(|last| last.value == *weights) {
+            return Ok(());
+        }
+        let size = carried::size(weights);
+        self.held.take(size)?;
+        letters.push_back(Letter {
+            sent: at,
+            leaves: at,
+            value: weights.clone(),
             size,
         });
         Ok(())
@@ -569,7 +604,8 @@ impl Post {
             is_behind
         };
         let gone = self.gone.values_mut().map(|of| &mut of.letters);
-        for letters in self.letters.iter_mut().chain(gone) {
+        let weights = self.weights.values_mut();
+        for letters in self.letters.iter_mut().chain(gone).chain(weights) {
             while (letters.get(1)).is_some_and(|letter| behind(letter.sent, letter.leaves)) {
                 letters.pop_front();
             }
@@ -733,13 +769,19 @@ impl Post {
                 None => {}
             }
         }
+        for (&from, letters) in &before.weights {
+            if let Some(to) = there.output("show", &here.outputs[from].name) {
+                self.weights.insert(to, letters.clone());
+            }
+        }
         self.held = self.load();
         Ok(())
     }
 
     fn load(&self) -> Load {
         let gone = self.gone.values().map(|of| &of.letters);
-        let letters = self.letters.iter().chain(gone).flatten();
+        let letters = self.letters.iter().chain(gone);
+        let letters = letters.chain(self.weights.values()).flatten();
         Load::of(letters.map(|letter| letter.size))
     }
 
@@ -960,6 +1002,22 @@ impl Turn<'_> {
         Ok(Some(Column::new(events, active.to_vec())))
     }
 
+    /// The weights of its cases that this tick reads beside the value of a Control with an enum, each a pair of a value
+    /// and its weight (CUE-29); none where no cue has moved it so far.
+    pub(crate) fn weights(&self, scoped: &Scoped, read: &Read) -> Option<&[Value]> {
+        let output = read.output?;
+        if read.is_input || scoped.outside.outputs[output].owner != Owner::Show {
+            return None;
+        }
+        let letters = self.post.weights.get(&output)?;
+        let arrives = |letter: &Letter| self.clock.arrival(letter.sent, letter.leaves, 0);
+        let last = letters.partition_point(|letter| arrives(letter) <= self.k);
+        match &letters[last.checked_sub(1)?].value {
+            Value::List(weights) => Some(weights),
+            _ => None,
+        }
+    }
+
     /// A start value is computed at every read (PORT-40) and has the type of its port (PORT-17). An output of
     /// `main` carries only values without parts, and a Control without a `:default` any.
     pub(crate) fn begins_with(
@@ -1072,6 +1130,7 @@ impl Turn<'_> {
 fn a_message_for_a_version_to_come_takes_no_room() {
     let mut post = Post {
         letters: vec![VecDeque::new(); 2],
+        weights: BTreeMap::new(),
         opened: Vec::new(),
         store: Store::default(),
         pictures: Pictures::default(),

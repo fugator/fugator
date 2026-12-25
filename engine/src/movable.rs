@@ -1,16 +1,26 @@
-//! What one moves of a program while it plays: its Controls and its triggers (`72-sources`), for whoever
-//! shows them, such as a window. A line with the name of one, as [`play`](crate::play) takes it, moves it.
+//! What one moves of a program while it plays: its Controls and its triggers (`72-sources`), its lists of cues and the
+//! keys of its desk (`99-cues`), for whoever shows them, such as a window. A line with the name of one, as
+//! [`play`](crate::play) takes it, moves it.
 
+use std::collections::BTreeMap;
+
+use crate::desk::Source;
 use crate::port::Post;
 use crate::read::apart;
+use crate::scope::declared_name;
 use crate::{Program, Value, compute, module, passed, read_as_far, version};
 
-/// The Controls and the triggers of a program, each in the order of the text.
+/// What one can move of a program, the Controls, the triggers and the lists each in the order of the text.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Movable {
     pub controls: Vec<Control>,
     /// Their names.
     pub triggers: Vec<String>,
+    /// The names of the lists of cues: `(Go l)` goes on in one (CUE-15).
+    pub lists: Vec<String>,
+    /// The keys that do something, by the name that `KeyboardEvent.key` has for each, in lower case and `space` for the
+    /// space bar, each with the line that says it was pressed, such as `Desk (key :t)` (CUE-41, CUE-42).
+    pub keys: BTreeMap<String, String>,
 }
 
 /// A Control of a program.
@@ -61,9 +71,23 @@ impl Movable {
         let mut triggers: Vec<(&String, &usize)> = sources.triggers.iter().collect();
         triggers.sort_by_key(|&(_, output)| output);
         let triggers = triggers.into_iter().map(|(name, _)| name.clone());
+        let board = &sources.board;
+        let mut keys = BTreeMap::new();
+        for bind in &board.binds {
+            let Source::Key(key) = &bind.source else {
+                continue;
+            };
+            let mut tops = tree.tops().iter();
+            let desk = tops.find(|&&top| tree.children(top).contains(&bind.node))?;
+            let (_, desk) = declared_name(tree, *desk)?;
+            let name = key.strip_prefix(':')?;
+            keys.insert(name.to_string(), format!("{desk} (key {key})"));
+        }
         Some(Movable {
             controls,
             triggers: triggers.collect(),
+            lists: board.lists.iter().map(|of| of.name.clone()).collect(),
+            keys,
         })
     }
 }

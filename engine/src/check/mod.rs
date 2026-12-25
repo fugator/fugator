@@ -41,6 +41,7 @@
 
 mod civil;
 mod collections;
+mod desk;
 mod draw;
 mod each;
 mod following;
@@ -645,6 +646,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return self.settle();
         }
         self.walk_outside();
+        self.walk_desk();
         let main = self.scoped.main(self.tree);
         self.walk_these(main.iter().copied());
         self.body(&main);

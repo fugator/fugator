@@ -10,7 +10,7 @@
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use super::cells::Key;
+use super::cells::{Cells, Key};
 use super::collections::Loop;
 use super::function::APPLIED;
 use super::held::{Held, What};
@@ -19,12 +19,14 @@ use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
 use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
-use crate::check::LARGE_TYPES;
-use crate::check::NON_FINITE;
+use crate::Value;
+use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Extent, Raster};
 use crate::library::Head;
 use crate::op::Op;
 use crate::part::FAULT;
+use crate::port::{Post, Turn};
+use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Parts, Role, Scoped};
 
 /// What mixes two values of a type.
@@ -330,6 +332,44 @@ pub(super) fn methods(scoped: &Scoped, of: &Declared) -> Result<Vec<usize>, &'st
         }
     }
     Ok(out)
+}
+
+/// Two values of this type mixed by this share of the second, outside of any tick of the program, as the host does it
+/// for a fader on its way (CUE-26). `node` is the declaration for which it does that.
+pub(crate) fn mixed_alone(
+    (tree, scoped, typed): (&Tree<'_>, &Scoped, &Typed),
+    (of, node): (&Declared, usize),
+    [a, b]: [&Value; 2],
+    share: f32,
+) -> Result<Value, &'static str> {
+    let active = vec![true];
+    let share = Column::new(Data::Float(vec![share]), active.clone());
+    let [a, b] = [a, b].map(|of| Column::of(of, &active, &scoped.types));
+    let Some(mixer) = Mixer::of(scoped, of) else {
+        let mixed = Way::Library.mixed([&a.data, &b.data], &share, &mut std::iter::empty())?;
+        return Ok(Column::new(mixed, active).value(0));
+    };
+    let first = Portion {
+        value: a,
+        share: share.clone(),
+    };
+    let portions = Portions {
+        all: vec![first, Portion { value: b, share }],
+        of_a_smooth: false,
+    };
+    let post = &mut Post::new(tree, scoped, 0)?;
+    let (mut cells, mut turn) = (Cells::default(), Turn::of_show(post));
+    let mut walk = Walk::new(tree, scoped, typed, &mut cells, &mut turn);
+    let at = (TOP, node);
+    walk.begin_a_mean(at, mixer, portions)?;
+    while let Some(needed) = walk.needs_of_the_methods(at)
+        && !needed.is_empty()
+    {
+        walk.compute_these(needed)?;
+        walk.advance_the_mixing(at)?;
+    }
+    let mixed = walk.all_mixed(at).ok_or(FAULT)?;
+    Ok(Column::new(mixed, active).value(0))
 }
 
 impl Walk<'_, '_, '_> {

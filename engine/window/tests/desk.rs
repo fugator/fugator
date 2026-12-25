@@ -8,7 +8,7 @@ use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
-use fugator_window::desk::{ALONE, Asked, Desk};
+use fugator_window::desk::{ALONE, Asked, DARK, Desk};
 use fugator_window::kept::Kept;
 use fugator_window::paint::PICTURE;
 use fugator_window::performer::{Latest, News};
@@ -46,6 +46,7 @@ impl Table {
                 effects: Vec::new(),
                 picture: None,
                 no_picture: None,
+                is_dark: false,
             },
             picture: Some(picture),
             late: 0,
@@ -807,5 +808,84 @@ fn one_key_leaves_only_the_picture() {
     for _ in 0..5 {
         table.frame(vec![pressed(ALONE, true)]);
         assert!(table.desk.is_alone());
+    }
+}
+
+const SHOW: &str = "\
+(Control w :default 0.0 :range [0 4])
+(Cues Evening (Cue 1 :set {w 1.0}))
+(Bindings Keys (Bind (key :space) (Go Evening)) (Bind (key :escape) (Panic)))
+(control w)";
+
+/// A key that the program binds is a line, as is the button of a list of cues; every other one is none (CUE-41, CUE-15).
+#[test]
+fn a_key_of_the_program_is_a_line() {
+    let mut table = Table::new(SHOW);
+    for (key, line) in [
+        ("space", "Keys (key :space)"),
+        ("escape", "Keys (key :escape)"),
+    ] {
+        assert!(table.desk.takes_the_key(key));
+        assert_eq!(table.desk.presses(key), Some(Asked::Line(line.to_string())));
+    }
+    assert!(!table.desk.takes_the_key("w"));
+    assert_eq!(table.desk.presses("w"), None);
+    let line = words(&table.clicks(table.place("(Go Evening)").center()));
+    assert_eq!(line, ("(Go".to_string(), "Evening)".to_string()));
+    // Another version can have others.
+    table.is_told(swapped(PROGRAM));
+    assert!(!table.desk.takes_the_key("space") && !table.shows("Evening"));
+    table.is_told(swapped(SHOW));
+    assert!(table.desk.takes_the_key("space"));
+    // Where nothing performs, nobody would judge the line.
+    table.desk.hears(News::Ended(None));
+    assert!(!table.desk.takes_the_key("space"));
+    assert_eq!(table.desk.presses("space"), None);
+}
+
+/// A fader that a cue moves is seen where it stands, as one that a hand has moved (CUE-23), and goes on from there.
+#[test]
+fn a_fader_goes_along_with_a_cue() {
+    let mut by_a_cue = Table::new(SHOW);
+    let mut by_hand = Table::new(SHOW);
+    let before = by_a_cue.texts.clone();
+    let moved = |value: &str| Told::Moved {
+        control: "w".to_string(),
+        value: value.to_string(),
+    };
+    by_a_cue.is_told(moved("0.5"));
+    by_a_cue.is_told(moved("1.25"));
+    by_hand.is_told(took("w 1.25"));
+    assert_eq!(by_a_cue.texts, by_hand.texts);
+    assert_ne!(by_a_cue.texts, before);
+    by_a_cue.is_told(Told::Moved {
+        control: "v".to_string(),
+        value: "2.0".to_string(),
+    });
+    assert_eq!(by_a_cue.texts, by_hand.texts);
+}
+
+/// As long as `Panic` is on, the desk says why the picture is black (CUE-49), and a value stands nowhere in its place.
+#[test]
+fn a_desk_says_why_it_is_dark() {
+    let mut table = Table::new(SHOW);
+    for is_dark in [true, false] {
+        table.desk.takes(&Latest {
+            number: 2,
+            shown: Shown {
+                value: Some("0.125".to_string()),
+                effects: Vec::new(),
+                picture: None,
+                no_picture: None,
+                is_dark,
+            },
+            picture: None,
+            late: 0,
+        });
+        table.settles();
+        assert_eq!(
+            (table.shows(DARK), table.shows("0.125")),
+            (is_dark, !is_dark)
+        );
     }
 }

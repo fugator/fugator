@@ -325,7 +325,7 @@ impl Record {
                 let text = recorded(text).ok_or_else(|| io::Error::other(NOT_RECORDED))?;
                 format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))
             }
-            Told::Tick { .. } => String::new(),
+            Told::Tick { .. } | Told::Moved { .. } => String::new(),
             _ => return Ok(()),
         };
         let file = match &mut self.file {

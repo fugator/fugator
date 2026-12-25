@@ -3,6 +3,8 @@
 //! bits. Only a GPU made of software has to: a graphics card may round otherwise (AN-03), and there
 //! the tests say how many texels differ.
 
+#[path = "../../tests/shared/cues.rs"]
+mod cues;
 #[path = "shared/gpus.rs"]
 mod gpus;
 #[path = "../../tests/shared/rasters.rs"]
@@ -21,8 +23,11 @@ fn is_exact(gpu: &Gpu) -> bool {
 fn every_texel_is_the_same_on_the_gpu() {
     for gpu in gpus() {
         let mut compared = Compared::on(gpu);
-        for text in rasters::all_programs() {
-            let recording = Recording::of_block(&text, 4);
+        let of_cues = cues::PROGRAMS
+            .iter()
+            .map(|text| (text.to_string(), cues::TICKS));
+        for (text, ticks) in rasters::all_programs().map(|text| (text, 4)).chain(of_cues) {
+            let recording = Recording::of_block(&text, ticks);
             let program = rasters::program(&text);
             let before = compared.rasters;
             let on_the_gpu = run_on(&program, &recording, &mut compared);

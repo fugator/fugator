@@ -12,6 +12,7 @@ use std::sync::Arc;
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
+use crate::desk::{self, Around, Board, Desk, Does, Sent, Source, To};
 use crate::device::{self, Declaration, HELD, RELEASED, SAMPLES};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
@@ -20,6 +21,7 @@ use crate::medium::{Look, Medium};
 use crate::part::FAULT;
 use crate::port::{Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
+use crate::reading::mixed;
 use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
@@ -29,7 +31,7 @@ use crate::{Input, Recording, Value, compute};
 pub(crate) const NO_LINE: &str = "no line of a script";
 
 /// The question whether a Control without a `:default` may stand on a value of another type than its readers give it.
-const OF_ITS_READERS: &str = "NR-134";
+pub(crate) const OF_ITS_READERS: &str = "NR-134";
 
 /// The question whether an output that the program names `notes`, `held`, `level` or `audio` falls when its device goes.
 const OF_THE_NAMES: &str = "NR-218";
@@ -50,6 +52,8 @@ pub(crate) struct Sources {
     pub(crate) devices: Vec<Declaration>,
     /// The declarations that are written as one, in reading order, and their names.
     pub(crate) declared: Vec<(usize, String)>,
+    /// What it says for the desk.
+    pub(crate) board: Board,
 }
 
 impl Sources {
@@ -106,6 +110,13 @@ enum Moves {
     Clock(Setting),
     /// The show sends to an input with `:from`.
     Elsewhere,
+    /// The list of this number goes to its cue of this number, or to the next one (`99-cues`).
+    Go(usize, Option<usize>),
+    /// The key of this one of [`Board::binds`] is pressed.
+    Press(usize),
+    /// The control of the desk of this one goes to this value between 0 and 1.
+    Turn(usize, f32),
+    Panic,
 }
 
 /// What a line says of a device.
@@ -273,6 +284,14 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let rest = rest.trim_matches(is_space);
     // A tick beyond every run is one that never comes.
     let k = tick.parse().unwrap_or(u64::MAX);
+    if let Some(moves) = desk_line(tree, scoped, word, rest) {
+        return Some(Line {
+            k,
+            moves,
+            value: None,
+            medium: None,
+        });
+    }
     // That it happened is all that such an event says.
     let is_without_a_value = |device: &Declaration, port: &str| match device.entry(port) {
         Some(entry) => entry.events && tree.text(entry.of) == "Unit",
@@ -387,6 +406,49 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     })
 }
 
+/// A line that says what happens at the desk: a `Go`, a `Panic`, or a source in a declaration `Bindings` by its name,
+/// that of a control with a number between 0 and 1.
+fn desk_line(tree: &Tree<'_>, scoped: &Scoped, word: &str, rest: &str) -> Option<Moves> {
+    let board = &scoped.outside.sources.board;
+    match word {
+        "(Panic)" => return rest.is_empty().then_some(Moves::Panic),
+        "(Go" => {
+            let written = format!("(Go {rest}");
+            let line = read::read(&written).ok()?;
+            let &[go] = line.tops() else {
+                return None;
+            };
+            let (list, cue) = board.named(&line, desk::go_of(&line, go)?)?;
+            return Some(Moves::Go(list, cue));
+        }
+        _ => {}
+    }
+    let is_of_this_name = |&&top: &&usize| declared_name(tree, top) == Some(("Bindings", word));
+    let bindings = *tree.tops().iter().find(is_of_this_name)?;
+    let line = read::read(rest).ok()?;
+    let (&source, at) = line.tops().split_first()?;
+    let source = desk::source_of(&line, source)?;
+    let is_this = |bind: &&desk::Bind| bind.source == source;
+    let entries = tree.children(bindings);
+    let mut here = board.binds.iter().filter(is_this);
+    if !here.any(|bind| entries.contains(&bind.node)) {
+        return None;
+    }
+    let bind = board.binds.iter().position(|bind| bind.source == source)?;
+    match (source, at) {
+        (Source::Key(_), []) => Some(Moves::Press(bind)),
+        (Source::Turns(_), &[number]) => {
+            let number = line.leaf(number)?;
+            let is_one = leaf::kind(number) == Kind::Number;
+            let number = is_one.then(|| number.parse().ok()).flatten()?;
+            (0.0..=1.0)
+                .contains(&number)
+                .then_some(Moves::Turn(bind, number))
+        }
+        _ => None,
+    }
+}
+
 /// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
 /// None at any other text or Control.
 fn float_at(
@@ -414,6 +476,7 @@ fn word_of(text: &str) -> (&str, &str) {
 }
 
 /// The island `show` in a run (PORT-24): what it sends in each of its ticks.
+#[derive(Clone)]
 pub(crate) struct Show {
     begun: u64,
     faders: Vec<Fader>,
@@ -424,10 +487,17 @@ pub(crate) struct Show {
     clock: Option<Setting>,
     /// How much may still come in for its next tick.
     room: Load,
+    desk: Desk,
 }
 
 /// What `show` does with a line of a script in its tick.
+#[derive(Clone)]
 enum Sends {
+    /// The fader of this Control stands on the value; the number is that of the line that says so.
+    Hand(usize, Value, usize),
+    Go(usize, Option<usize>),
+    Press(usize),
+    Panic,
     /// The value goes to this output.
     To(usize, Value),
     /// This device is there from the beginning, or not (DEVICE-52).
@@ -456,29 +526,22 @@ struct Delivering {
 }
 
 /// A Control in a run.
-struct Fader {
+#[derive(Clone)]
+pub(crate) struct Fader {
     output: usize,
     /// Its `:default`, where the fader stands until something moves it (SRC-16); none where that is a function.
     start: Option<Value>,
     bounds: Option<[Value; 2]>,
     /// The step of a `:slew` (SRC-14).
     step: Option<f32>,
-    /// From which tick on it stands on which value: the last one before the next tick, and those to
-    /// come.
-    moves: VecDeque<Move>,
+    /// Where something has moved it, and the number of the line that says so, as in [`Happens`].
+    stands: Option<(Value, Option<usize>)>,
+    /// Whether a cue has moved it since [`Show::moved_by_cues`] was asked last.
+    is_moved_by_a_cue: bool,
     /// What `show` computed of it last.
     shown: Option<Value>,
     /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
     sent: Option<Value>,
-}
-
-/// A fader stands on this value from a tick on.
-#[derive(Clone)]
-struct Move {
-    k: u64,
-    value: Value,
-    /// The number of the line that says so, as in [`Happens`].
-    line: usize,
 }
 
 impl Show {
@@ -532,7 +595,8 @@ impl Show {
                 start,
                 bounds,
                 step,
-                moves: VecDeque::new(),
+                stands: None,
+                is_moved_by_a_cue: false,
                 shown: None,
                 sent: None,
             });
@@ -544,6 +608,7 @@ impl Show {
             sends: VecDeque::new(),
             clock: None,
             room: Load::default(),
+            desk: Desk::default(),
         })
     }
 
@@ -551,22 +616,22 @@ impl Show {
     pub(crate) fn follow(
         &mut self,
         script: Vec<Happens>,
-        scoped: &Scoped,
-        checked: &Checked,
+        version: &Version<'_>,
     ) -> Result<(), Halt> {
         script.into_iter().try_for_each(|of| {
             let line = Some(of.line);
-            let placed = self.place(of, scoped, checked);
+            let placed = self.place(of, version);
             placed.map_err(|reason| Halt { reason, line })
         })
     }
 
-    fn place(
-        &mut self,
-        of: Happens,
-        scoped: &Scoped,
-        checked: &Checked,
-    ) -> Result<(), &'static str> {
+    fn place(&mut self, of: Happens, version: &Version<'_>) -> Result<(), &'static str> {
+        let Version {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = version;
         let Happens {
             line,
             k,
@@ -575,9 +640,15 @@ impl Show {
         } = of;
         match moves {
             Moves::Fader(control) => {
-                let moves = &mut self.faders[control].moves;
-                moves.push_back(Move { k, value, line });
+                self.sends.push_back((k, Sends::Hand(control, value, line)));
             }
+            Moves::Turn(bind, at) => {
+                let (control, value) = self.turned(bind, at, tree, scoped)?;
+                self.sends.push_back((k, Sends::Hand(control, value, line)));
+            }
+            Moves::Go(list, cue) => self.sends.push_back((k, Sends::Go(list, cue))),
+            Moves::Press(bind) => self.sends.push_back((k, Sends::Press(bind))),
+            Moves::Panic => self.sends.push_back((k, Sends::Panic)),
             Moves::Fire(output) => self.sends.push_back((k, Sends::To(output, value))),
             Moves::Send(output) => {
                 fits(output, &value, scoped, checked)?;
@@ -698,23 +769,32 @@ impl Show {
     /// Lets one thing more happen in the next tick, in a run that goes on. What would stop the run in
     /// that tick, or as soon as something reads it, does not happen: the reason comes back, and the run
     /// is as it was.
-    pub(crate) fn take(
-        &mut self,
-        of: Happens,
-        scoped: &Scoped,
-        checked: &Checked,
-    ) -> Result<(), &'static str> {
-        let control = match of.moves {
-            Moves::Fader(control) => control,
+    pub(crate) fn take(&mut self, of: Happens, version: &Version<'_>) -> Result<(), &'static str> {
+        let Version {
+            tree,
+            scoped,
+            checked,
+            ..
+        } = version;
+        let turned;
+        let (control, value) = match of.moves {
+            Moves::Fader(control) => (control, &of.value),
+            Moves::Turn(bind, at) => {
+                turned = self.turned(bind, at, tree, scoped)?;
+                (turned.0, &turned.1)
+            }
+            Moves::Go(..) | Moves::Press(_) | Moves::Panic => {
+                return self.take_from_the_desk(of, version);
+            }
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
             Moves::Device(device, Says::Gone) => {
                 let released = self.devices[device].held.clone().map_or(Vec::new(), let_go);
                 let size = released.iter().map(carried::size).sum();
                 self.room.take_from(released.len(), size)?;
-                return self.place(of, scoped, checked);
+                return self.place(of, version);
             }
             Moves::Device(_, Says::Back | Says::Unreadable) | Moves::Clock(_) => {
-                return self.place(of, scoped, checked);
+                return self.place(of, version);
             }
             _ => {
                 // With what a device delivers goes a second message, that it did.
@@ -724,18 +804,61 @@ impl Show {
                 };
                 self.room
                     .take_from(1 + more, carried::size(&of.value) + more)?;
-                return self.place(of, scoped, checked);
+                return self.place(of, version);
             }
         };
-        is_read_as(self.faders[control].output, &of.value, scoped, checked)?;
+        let fader = &self.faders[control];
+        is_read_as(fader.output, value, scoped, checked)?;
+        let there = Some((value, None));
+        fader.value_at(there).map_err(|halt| halt.reason)?;
+        self.place(of, version)
+    }
+
+    /// The same for what a cue may do: it is tried beside the run, with all that comes before it in this tick.
+    fn take_from_the_desk(
+        &mut self,
+        of: Happens,
+        version: &Version<'_>,
+    ) -> Result<(), &'static str> {
         let k = of.k;
-        self.place(of, scoped, checked)?;
-        let fader = &mut self.faders[control];
-        if let Err(halt) = fader.value(k) {
-            fader.moves.pop_back();
-            return Err(halt.reason);
+        let mut tried = self.clone();
+        tried.place(of.clone(), version)?;
+        let halted = |halt: Halt| halt.reason;
+        let acts = tried.act(k, version).map_err(halted)?;
+        for fader in &tried.faders {
+            if let Some(value) = fader.value().map_err(halted)? {
+                is_read_as(fader.output, &value, &version.scoped, &version.checked)?;
+            }
         }
-        Ok(())
+        let new = &acts.sent[acts.before_the_last..];
+        let stays = new.iter().filter(|(to, _)| matches!(to, To::Output(_)));
+        let sizes: Vec<usize> = stays.map(|(_, value)| carried::size(value)).collect();
+        self.room.take_from(sizes.len(), sizes.iter().sum())?;
+        self.desk.learn(tried.desk);
+        self.place(of, version)
+    }
+
+    /// The Control that a control of the desk moves by this [`Bind`], and the value on which its fader stands with it at
+    /// this place between 0 and 1 (CUE-40).
+    fn turned(
+        &self,
+        bind: usize,
+        at: f32,
+        tree: &Tree<'_>,
+        scoped: &Scoped,
+    ) -> Result<(usize, Value), &'static str> {
+        let sources = &scoped.outside.sources;
+        let Does::Else(name) = sources.board.binds[bind].does else {
+            return Err(FAULT);
+        };
+        let name = tree.leaf(name);
+        let mut controls = sources.controls.iter();
+        let control = controls.position(|of| Some(&*of.name) == name);
+        let control = control.ok_or(FAULT)?;
+        let Some([Value::Float(lo), Value::Float(hi)]) = self.faders[control].bounds else {
+            return Err(FAULT);
+        };
+        Ok((control, Value::Float(finite(mixed(lo, hi, at))?)))
     }
 
     /// After a swap a fader that something has moved stands where it stood in the version before (SRC-16,
@@ -774,13 +897,34 @@ impl Show {
             let Some(stood) = old.iter().position(|of| of.name == control.name) else {
                 continue;
             };
-            let moves = &before.faders[stood].moves;
-            for of in moves {
-                is_read_as(fader.output, &of.value, new, checked)?;
+            let stands = &before.faders[stood].stands;
+            if let Some((value, _)) = stands {
+                is_read_as(fader.output, value, new, checked)?;
             }
-            fader.moves.clone_from(moves);
+            fader.stands.clone_from(stands);
         }
+        let controls = &new.outside.sources.controls;
+        self.desk = before.desk.after_a_swap([from, to], |control| {
+            controls.iter().position(|of| of.name == old[control].name)
+        });
         Ok(())
+    }
+
+    /// Whether `Panic` is on (CUE-46).
+    pub(crate) fn is_dark(&self) -> bool {
+        self.desk.is_dark()
+    }
+
+    /// The Controls whose faders a cue has moved since the last time, by their names, and where they stand.
+    pub(crate) fn moved_by_cues<'n>(&mut self, version: &'n Version<'_>) -> Vec<(&'n str, Value)> {
+        let controls = &version.scoped.outside.sources.controls;
+        let faders = controls.iter().zip(&mut self.faders);
+        let moved = faders.filter_map(|(control, fader)| {
+            let is_moved = std::mem::take(&mut fader.is_moved_by_a_cue);
+            let stands = is_moved.then(|| fader.stands().ok()).flatten()??;
+            Some((control.name.as_str(), stands))
+        });
+        moved.collect()
     }
 
     /// How the wall clock stands behind all lines so far.
@@ -793,22 +937,24 @@ impl Show {
         Clock::SHOW.begins(self.begun)
     }
 
-    /// Its next tick: each Control whose value changes, then what the script lets it send
-    /// (PORT-24, SRC-08, SRC-19).
+    /// Its next tick: each Control whose value changes, then what the script and the cues let it send
+    /// (PORT-24, SRC-08, SRC-19, CUE-59). Gives what the cues send to devices, each by its number among the
+    /// [`Outside::sinks`](crate::port::Outside).
     pub(crate) fn turn(
         &mut self,
         post: &mut Post,
-        scoped: &Scoped,
-        checked: &Checked,
-    ) -> Result<(), Halt> {
+        version: &Version<'_>,
+    ) -> Result<Vec<(usize, Value)>, Halt> {
+        let (scoped, checked) = (&version.scoped, &version.checked);
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
+        let acts = self.act(k, version)?;
         for fader in &mut self.faders {
             if fader.shown.is_none() && fader.sent.is_none() {
                 fader.sent = post.last(fader.output).cloned();
             }
-            let value = fader.value(k)?;
+            let value = fader.value()?;
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
@@ -821,74 +967,142 @@ impl Show {
                             Some(_) => SIGNATURES,
                             None => OF_ITS_READERS,
                         },
-                        line: fader.moved(k).map(|of| of.line),
+                        line: fader.stands.as_ref().and_then(|of| of.1),
                     });
                 }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
-            fader.forget(k);
         }
-        while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
-            match sends {
-                Sends::Clock(setting) => post.clock = Some(setting),
-                _ if of < k => {}
-                Sends::To(output, value) => post.send(output, at, at, &value)?,
-                Sends::Begins(device, is_there) => post.begins_with(device, is_there),
-                Sends::Loads(device, content) => post.begins_with_content(device, content),
+        for (output, weights) in self.desk.weights(version)? {
+            post.weigh(output, at, &weights)?;
+        }
+        if let Some(setting) = acts.clock {
+            post.clock = Some(setting);
+        }
+        for (device, is_there) in acts.begins {
+            post.begins_with(device, is_there);
+        }
+        for (device, content) in acts.loads {
+            post.begins_with_content(device, content);
+        }
+        let mut told = Vec::new();
+        for (to, value) in acts.sent {
+            match to {
+                To::Output(output) => post.send(output, at, at, &value)?,
+                To::Device(sink) => told.push((sink, value)),
             }
         }
-        Ok(())
+        Ok(told)
+    }
+
+    /// What happens in tick `k` before `show` sends: the faders on their way go on, then each line in its order, and
+    /// last what a cue lets happen after it (CUE-58).
+    fn act(&mut self, k: u64, version: &Version<'_>) -> Result<Acts, Halt> {
+        let (desk, faders) = (&mut self.desk, &mut self.faders);
+        let mut around = Around { version, faders, k };
+        let mut acts = Acts::default();
+        desk.goes_on(&mut around)?;
+        while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
+            let sent = &mut acts.sent;
+            acts.before_the_last = sent.len();
+            match sends {
+                Sends::Clock(setting) => acts.clock = Some(setting),
+                Sends::Hand(control, value, line) => {
+                    let fader = &mut around.faders[control];
+                    desk.by_hand(fader, control, value, Some(line));
+                }
+                _ if of < k => {}
+                Sends::To(output, value) => sent.push((To::Output(output), value)),
+                Sends::Begins(device, is_there) => acts.begins.push((device, is_there)),
+                Sends::Loads(device, content) => acts.loads.push((device, content)),
+                Sends::Go(list, cue) => sent.extend(desk.go(&mut around, (list, cue))?),
+                Sends::Press(bind) => sent.extend(desk.press(&mut around, bind)?),
+                Sends::Panic => desk.panic(),
+            }
+        }
+        acts.sent.extend(desk.what_follows(&mut around)?);
+        Ok(acts)
     }
 }
 
+/// What a tick of `show` does beside its Controls.
+#[derive(Default)]
+struct Acts {
+    clock: Option<Setting>,
+    /// Which devices are there when the run begins, or not (DEVICE-52).
+    begins: Vec<(usize, bool)>,
+    /// What stands in the files of the sources then.
+    loads: Vec<(usize, Option<Value>)>,
+    sent: Vec<Sent>,
+    /// How much of that came before the last line.
+    before_the_last: usize,
+}
+
 impl Fader {
-    /// Drops the values it has left by tick `k`.
-    fn forget(&mut self, k: u64) {
-        let begun = self.moves.partition_point(|of| of.k <= k);
-        self.moves.drain(..begun.saturating_sub(1));
+    /// Lets it stand on this value from now on, by the line of this number if one says so.
+    pub(crate) fn put(&mut self, value: Value, line: Option<usize>) {
+        self.is_moved_by_a_cue = line.is_none();
+        self.stands = Some((value, line));
     }
 
-    /// The line that has moved it to where it stands in tick `k`.
-    fn moved(&self, k: u64) -> Option<&Move> {
-        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
-        moved.map(|k| &self.moves[k])
+    /// Its `:default`.
+    pub(crate) fn start(&self) -> Option<&Value> {
+        self.start.as_ref()
     }
 
-    /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
-    fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
-        let moved = self.moved(k);
-        let stands = moved.map(|of| &of.value).or(self.start.as_ref());
-        let Some(stands) = stands else {
+    /// The value on which it stands, within the bounds of its `:range` (SRC-11).
+    pub(crate) fn stands(&self) -> Result<Option<Value>, &'static str> {
+        let stands = self.stands.as_ref().map(|of| &of.0);
+        let stands = stands.or(self.start.as_ref());
+        stands.map(|of| self.within_its_bounds(of)).transpose()
+    }
+
+    /// What `show` computes of it now; none where it sends nothing (SRC-09).
+    fn value(&self) -> Result<Option<Value>, Halt> {
+        self.value_at(self.stands.as_ref().map(|(value, line)| (value, *line)))
+    }
+
+    /// The same, had something moved it to this value.
+    fn value_at(&self, moved: Option<(&Value, Option<usize>)>) -> Result<Option<Value>, Halt> {
+        let start = self.start.as_ref();
+        let Some(stands) = moved.map(|of| of.0).or(start) else {
             return Ok(None);
         };
-        let start = self.start.as_ref();
         if start.is_some_and(|s| std::mem::discriminant(s) != std::mem::discriminant(stands)) {
             // It is another one than the start value, so a line has moved it there.
             return Err(Halt {
                 reason: SIGNATURES,
-                line: moved.map(|of| of.line),
+                line: moved.and_then(|of| of.1),
             });
         }
-        let Some([lo, hi]) = &self.bounds else {
-            return Ok(Some(stands.clone()));
-        };
-        // SRC-11.
-        let value = match (stands, lo, hi) {
-            (Value::Int(f), Value::Int(lo), Value::Int(hi)) => {
-                return Ok(Some(Value::Int(clamped(*f, *lo, *hi))));
+        let value = match (self.within_its_bounds(stands)?, self.step) {
+            (Value::Float(value), Some(step)) => {
+                let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
+                let Some(&Value::Float(before)) = before else {
+                    return Err(SIGNATURES.into());
+                };
+                Value::Float(slewed(before, value, step)?)
             }
-            (Value::Float(f), Value::Float(lo), Value::Float(hi)) => clamped(*f, *lo, *hi),
-            _ => return Err(SIGNATURES.into()),
+            (value, _) => value,
         };
-        let Some(step) = self.step else {
-            return Ok(Some(Value::Float(value)));
+        Ok(Some(value))
+    }
+
+    /// This value within the bounds of its `:range` (SRC-11).
+    fn within_its_bounds(&self, stands: &Value) -> Result<Value, &'static str> {
+        let Some([lo, hi]) = &self.bounds else {
+            return Ok(stands.clone());
         };
-        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
-        let Some(&Value::Float(before)) = before else {
-            return Err(SIGNATURES.into());
-        };
-        Ok(Some(Value::Float(slewed(before, value, step)?)))
+        match (stands, lo, hi) {
+            (Value::Int(f), Value::Int(lo), Value::Int(hi)) => {
+                Ok(Value::Int(clamped(*f, *lo, *hi)))
+            }
+            (Value::Float(f), Value::Float(lo), Value::Float(hi)) => {
+                Ok(Value::Float(clamped(*f, *lo, *hi)))
+            }
+            _ => Err(SIGNATURES),
+        }
     }
 }
 
@@ -955,7 +1169,7 @@ fn is_read_as(
 }
 
 /// Whether two values show as the same: 0.0 and -0.0 do not.
-fn same(a: &Value, b: &Value) -> bool {
+pub(crate) fn same(a: &Value, b: &Value) -> bool {
     match (a, b) {
         (Value::Float(a), Value::Float(b)) => a.to_bits() == b.to_bits(),
         _ => a == b,

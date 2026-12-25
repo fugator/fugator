@@ -11,7 +11,8 @@
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
 //! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
 //! and the devices but for `MidiIn`, `MidiOut`, `Touch` and `Camera`, with `ok?`, `ready?`, `age` and `osc`, the
-//! pictures, films, sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! pictures, films, sounds and files that a program reads and writes, `Presets`, `Cues` and `Bindings`, `Stored`
+//! and `Save`, the names
 //! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
 //! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
 //! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
