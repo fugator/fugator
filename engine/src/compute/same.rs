@@ -19,12 +19,27 @@ use crate::time::Moment;
 /// What the CPU computes over such values.
 type Computes<'c, B> = dyn FnMut(&B, &[&Data]) -> Result<Data, &'static str> + 'c;
 
+/// The same where that is no plain value, with the arguments that these came from.
+type Finds<'c, B> = dyn FnMut(&mut B, &[Held], &[&Data]) -> Result<Held, &'static str> + 'c;
+
 impl Builder<'_, '_, '_, '_> {
     /// What this gives over arguments that are the same in all texels.
     pub(super) fn computed_before(
         &mut self,
         args: &[Held],
         of: &mut Computes<'_, Self>,
+    ) -> Result<Held, &'static str> {
+        self.found_before(args, &mut |builder, _, known| {
+            let value = of(builder, known)?;
+            builder.held_outside(&value, 0, Type::Unknown)
+        })
+    }
+
+    /// What this finds for arguments that are the same in all texels: where they are one of two, for each of the two.
+    pub(super) fn found_before(
+        &mut self,
+        args: &[Held],
+        of: &mut Finds<'_, Self>,
     ) -> Result<Held, &'static str> {
         if args.iter().any(|arg| matches!(arg.what, What::Unknown)) {
             return Ok(What::Unknown.into());
@@ -47,8 +62,8 @@ impl Builder<'_, '_, '_, '_> {
                     steps.extend(arg.step);
                 }
             }
-            let a = self.computed_before(&firsts, of)?;
-            let b = self.computed_before(&seconds, of)?;
+            let a = self.found_before(&firsts, of)?;
+            let b = self.found_before(&seconds, of)?;
             let held = self.either(condition, &a, &b)?;
             return self.with(held, steps);
         }
@@ -59,14 +74,18 @@ impl Builder<'_, '_, '_, '_> {
         });
         let known: Option<Vec<Data>> = known.collect();
         let known = known.ok_or(NO_KERNEL)?;
-        let value = of(self, &known.iter().collect::<Vec<_>>())?;
-        let held = self.held_outside(&value, 0, Type::Unknown)?;
+        let held = of(self, args, &known.iter().collect::<Vec<_>>())?;
         self.with(held, args.iter().filter_map(|arg| arg.step))
     }
 
     /// The value of a step that is the same in all texels, as a column of one lane; none where it
     /// hangs on the texel or on the round of a loop, or leaves the finite numbers.
     pub(super) fn known(&self, step: usize) -> Option<Data> {
+        Some(self.known_and_late(step)?.0)
+    }
+
+    /// The same, and whether a mark is needed on the way there: then another value may stand there later.
+    fn known_and_late(&self, step: usize) -> Option<(Data, bool)> {
         if !self.needs.is_empty() {
             // The step may stand for a value that is not there yet.
             return None;
@@ -98,11 +117,16 @@ impl Builder<'_, '_, '_, '_> {
             of.renumber(&place);
             of
         });
-        let last = all.len() - 1;
+        let steps: Vec<Step> = steps.collect();
+        let marks = steps.iter().enumerate();
+        let marks = marks.filter(|(_, step)| matches!(step, Step::Mark));
+        let gives = Step::Give(
+            vec![all.len() - 1],
+            Vec::new(),
+            marks.map(|(k, _)| k).collect(),
+        );
         let kernel = Kernel {
-            steps: steps
-                .chain([Step::Give(vec![last], Vec::new(), Vec::new())])
-                .collect(),
+            steps: steps.into_iter().chain([gives]).collect(),
         };
         let rasters = self.rasters.iter().map(|of| Raster {
             sides: of.size.sides(),
@@ -113,7 +137,18 @@ impl Builder<'_, '_, '_, '_> {
             rasters: &rasters.collect::<Vec<_>>(),
         };
         let mut traced = kernel.trace(&[1, 1], outside, 0..1);
-        (!traced.not_finite[0]).then_some(Data::of_a_kernel(traced.given.texels.pop()?))
+        let is_late = traced.given.needed.contains(&true);
+        let value = Data::of_a_kernel(traced.given.texels.pop()?);
+        (!traced.not_finite[0]).then_some((value, is_late))
+    }
+
+    /// Whether a value that is the same in all texels hangs on one that is not there yet; none where only a texel can
+    /// say so.
+    pub(super) fn is_late(&self, held: &Held) -> Option<bool> {
+        match held.step.filter(|_| self.is_marked(held)) {
+            Some(step) => Some(self.known_and_late(step)?.1),
+            None => Some(false),
+        }
     }
 
     /// The value of all texels, as a column of one lane, where it is the same in all of them; none where

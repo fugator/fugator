@@ -6,8 +6,8 @@
 unpacks it into a new folder with a space and an umlaut in its name and looks at five things: whether a licence stands
 there for each crate; whether each program asks only for libraries that a bare Windows has; whether both commands
 compute every program of the folder; whether the window opens as at a double click, shows a program, takes a fader, a
-saved file, F11 and a closed window; and whether one is told where there is no such file, and where there is no window.
-With --pictures it writes what the screen showed. With --defects it builds defects
+saved file, F11 and a closed window, and shows a film; and whether one is told where there is no such file, and where
+there is no window. With --pictures it writes what the screen showed. With --defects it builds defects
 into the folder and fails unless each is noticed. The last line is `Result: ok` or `Result: failed`.
 
 It takes the mouse and the screen for a minute, so it is made for a computer that nobody uses, such as those of GitHub.
@@ -166,8 +166,8 @@ class Window:
     def steps(self):
         return [('double click', self.opens), ('a program of the first page', self.chooses), ('close', self.closes),
                 ('a program that is given to it', self.is_given), ('a fader', self.moves), ('a saved file', self.saves),
-                ('F11', self.fills), ('close with a recording', self.closes), ('a file that is not there', self.says),
-                ('no window', self.fails)]
+                ('F11', self.fills), ('close with a recording', self.closes), ('a film', self.plays),
+                ('a file that is not there', self.says), ('no window', self.fails)]
 
     def starts(self, *parameters):
         self.ends()
@@ -303,12 +303,30 @@ class Window:
         self.process = None
         return 'it ends with 0'
 
+    def plays(self):
+        film = self.folder / 'beispiele' / '6-film.fuga'
+        self.starts(film)
+        self.waits(lambda: self.title() == film.name, 'it does not open the program')
+        self.runs()
+        self.shot('6-film')
+        self.closes()
+        # The water moves also where the film stands still. Without it only the film does.
+        text = film.read_text(encoding='utf-8')
+        still = re.sub(r'(\(Control wasser +:default) \S+', r'\1 0.0', text)
+        holds(still != text, 'there is no water in the program')
+        film.write_text(still, encoding='utf-8')
+        self.starts(film)
+        self.runs()
+        self.closes()
+        film.write_text(text, encoding='utf-8')
+        return 'it runs, also without the water'
+
     def says(self):
         """No program, and nobody who reads standard error: the window has to say it, and to stay."""
         self.starts(self.folder / 'fehlt.fuga')
         self.waits(lambda: self.title() == 'Fugator', 'the first page does not come')
         time.sleep(1)
-        self.shot('6-not-there')
+        self.shot('7-not-there')
         self.closes()
         return 'the first page comes, and stays'
 
@@ -323,7 +341,7 @@ class Window:
             return next((of for of in new if 'fugator-window' in of.title), None)
         there = self.waits(editor, 'no editor opens')
         time.sleep(1)
-        self.shot('7-editor')
+        self.shot('8-editor')
         desktop.close(there)
         return f'the editor opens {there.title!r}'
 
@@ -365,6 +383,15 @@ def defects(folder):
     window.program.write_text('(generate (rel 1.0) (fn [p] 0.5))', encoding='utf-8')
     window.opens()
     passed.append(notices('a picture that stands still', window.chooses))
+    window.ends()
+    film = folder / 'beispiele' / '6-film.fuga'
+    text = film.read_text(encoding='utf-8')
+    film.write_text(text.replace('(texture film t)', '(texture film (seconds 0.0))'), encoding='utf-8')
+    passed.append(notices('a film that stands still', window.plays))
+    window.ends()
+    film.write_text(text, encoding='utf-8')
+    film.with_suffix('.mp4').unlink()
+    passed.append(notices('a film that is not there', window.plays))
     window.ends()
     program = bytearray((folder / 'Fugator.exe').read_bytes())
     # What Windows opens for it stands in its head: 2 is a window, 3 a console.

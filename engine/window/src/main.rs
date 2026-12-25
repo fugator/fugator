@@ -1,4 +1,5 @@
-//! `fugator-window`: programs that perform in a window, their rasters and pools computed on a GPU.
+//! `fugator-window`: programs that perform in a window, their rasters and pools computed on a GPU, with their pictures,
+//! films and sounds.
 
 // Windows opens no console beside the window. The tests are a program of the console as ever.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
@@ -6,9 +7,12 @@
 use std::panic::catch_unwind;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use std::sync::Arc;
 
 use fugator::Size;
-use fugator_window::{Wish, report, show};
+use fugator::media::Media;
+use fugator_media::Files;
+use fugator_window::{Parts, Wish, report, show};
 
 const USAGE: &str = "\
 usage: fugator-window [PROGRAM [FILE | FOLDER]...] [--size WxH] [--record FILE] [--confirm]
@@ -29,7 +33,11 @@ fn main() -> ExitCode {
     report::keep_panics();
     let args: Vec<String> = std::env::args().skip(1).collect();
     let shown = called(&args).and_then(|wish| {
-        let shown = catch_unwind(|| show(wish, Some(|| fugator_gpu::open_telling(report::tell))));
+        let parts = Parts {
+            device: Some(|| fugator_gpu::open_telling(report::tell)),
+            media: Some(|| Arc::new(Files::default()) as Arc<dyn Media>),
+        };
+        let shown = catch_unwind(|| show(wish, parts));
         shown.unwrap_or_else(|_| Err(format!("Fugator broke down: {}", report::last_panic())))
     });
     match shown {
