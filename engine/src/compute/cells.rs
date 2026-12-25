@@ -312,6 +312,15 @@ impl Cells {
         calls.map(|(&(_, call), &callee)| (call, callee))
     }
 
+    /// The node of this instance in which the place lies: that of the place, or the call that leads there.
+    pub(super) fn node_in(&self, instance: usize, mut place: Key) -> Option<usize> {
+        while place.0 != instance {
+            let (&way, _) = self.ways.iter().find(|&(_, &callee)| callee == place.0)?;
+            place = way;
+        }
+        Some(place.1)
+    }
+
     /// The number of the instance at the end of this way, a new one for a new way.
     pub(super) fn instance(&mut self, way: Way) -> usize {
         let next = self.ways.len() + 1;
