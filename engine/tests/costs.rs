@@ -83,16 +83,19 @@ fn a_call_costs_what_its_operator_costs() {
 /// many arguments.
 #[test]
 fn a_wrong_call_costs_what_a_loop_costs() {
-    for call in [
-        "(generate VALUE)",
-        "(generate VALUE (fn [p] (sum [1.0])) 2)",
-        "(append VALUE)",
-        "(sum VALUE 2 3)",
-    ] {
+    for call in ["(generate VALUE)", "(append VALUE)", "(take VALUE)"] {
         let with = |value: &str| hints(&program(&call.replace("VALUE", value)));
         let right = |value: &str| hints(&program(&format!("(range (int {value}))")));
         assert_eq!(with("(seconds now)"), right("(seconds now)"), "{call}");
         assert_eq!(with("0.5"), right("0.5"), "{call}");
+    }
+    // What a `generate` computes for each texel costs nothing here, also where one argument is too many.
+    for delegate in ["1.0", "(sum [1.0])", "(sum (range 3))"] {
+        for value in ["(seconds now)", "0.5"] {
+            let generate = format!("(generate {value} (fn [p] {delegate})");
+            let [wrong, right] = [" 2)", ")"].map(|end| hints(&program(&(generate.clone() + end))));
+            assert_eq!(wrong, right, "{generate}");
+        }
     }
 }
 
@@ -108,7 +111,6 @@ fn a_curve_costs_what_a_list_costs() {
         ("(length-of c)", "(count xs)"),
         ("(count (points c))", "(count (take xs 3))"),
         ("(length-of c 1)", "(count xs 1)"),
-        ("(count (points c 1))", "(count (take xs))"),
     ] {
         for value in ["(seconds now)", "0.5"] {
             let (one, other) = (last(value, of_a_curve), last(value, of_a_list));

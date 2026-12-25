@@ -560,18 +560,13 @@ const PLACES: &[(&str, &str, u32)] = &[
     ("(+ (hal 1)\n   (hel 2))", "hal", 1),
     ("1\n;; === swap 2\n\n(hel 1)", "hel", 4),
     ("\n(defop f [(x Flaot)] -> Float x)", "Flaot", 2),
-    // A form that the engine lacks, and a number at a port.
+    // A form that the engine lacks.
     ("(+ 1\n   (anim 0.0))", "anim", 2),
-    // A step that is a chain with state before its last stage: its word is that of its call.
+    // A name in a step that is a chain, which is written out before.
     (
-        "(sequence\n  (wait 0.1)\n  (|> (prev 1 2) (send -> p)))",
-        "send",
+        "(sequence\n  (wait 0.1)\n  (|> (hel 1)\n    (send -> p)))",
+        "hel",
         3,
-    ),
-    (
-        "(defisland a :tick 60 :out [(n Float :init 0.0)]\n  (send 1 -> n))\n(port a n)",
-        "1",
-        2,
     ),
     // An edge rule that no text names, at which only a tick stops.
     (

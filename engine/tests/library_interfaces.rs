@@ -428,8 +428,8 @@ fn a_smooth_over_a_record_smooths_the_raster_in_it() {
     }
 }
 
-/// A method can ask for a value of its own type to be mixed, without an end: the engine stops, and nothing
-/// overflows.
+/// A method can ask for a value of its own type to be mixed, without an end: the engine stops, or it finds that
+/// already in the text of a GPU body (GPU-37), and nothing overflows.
 #[test]
 fn a_method_without_an_end_stops() {
     for body in ["(lerp b a w)", "(+ (lerp a b w) (lerp b a w))"] {
@@ -439,13 +439,15 @@ fn a_method_without_an_end_stops() {
             "(lerp (generate (rel 1.0) (fn [p] p.px.x)) 2 0.5)",
         ] {
             let text = format!("(instance Lerp Int (lerp [a b w] {body}))\n{main}");
-            assert!(matches!(answer(&text), Outcome::Stop { .. }), "{text}");
+            let answer = answer(&text);
+            let is_found = main.contains("generate") && matches!(answer, Outcome::Error { .. });
+            assert!(is_found || matches!(answer, Outcome::Stop { .. }), "{text}");
         }
     }
 }
 
-/// GPU-37: a kernel calls nothing that calls itself. Without a device such a method gives its values, and with one
-/// the engine stops as at everything without a kernel.
+/// GPU-37: a kernel calls nothing that calls itself, also through a method. That shows in the text, so it is the same
+/// with a device and without one, and nothing computes.
 #[test]
 fn a_method_that_calls_what_calls_itself_has_no_kernel() {
     const RASTER: &str = "(generate (rel 1.0) (fn [p] p.px.x))";
@@ -458,16 +460,17 @@ fn a_method_that_calls_what_calls_itself_has_no_kernel() {
         let text = format!(
             "(defop deep [(n Int)] -> Int (if (< n 1) 0 (deep (- n 1))))\n{method}\n{main}"
         );
-        values(&text);
         let program = Program {
             text: &text,
             size: REFERENCE,
         };
         let mut device = StepByStep::default();
         let on_a_device = run_on(&program, &Recording::ticks(TICKS), &mut device);
-        let Outcome::Stop { reason, .. } = &on_a_device else {
-            panic!("{text}: {on_a_device:?}");
-        };
-        assert_eq!(reason, "GPU body without a kernel", "{text}");
+        let without = answer(&text);
+        assert!(
+            matches!(without, Outcome::Error { .. }),
+            "{text}: {without:?}"
+        );
+        assert_eq!(on_a_device, without, "{text}");
     }
 }

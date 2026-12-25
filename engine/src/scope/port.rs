@@ -235,6 +235,16 @@ impl<'a> Walk<'_, 'a> {
         declared
     }
 
+    /// The type of an entry of a device that nobody reads and that has one the device can deliver: the checker looks at
+    /// it, and nothing computes with it. None where it is one that the engine lacks.
+    pub(super) fn type_of_an_idle_port(&mut self, entry: &Entry) -> Option<Declared> {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        let is_lacking = reading.drops_what_the_engine_lacks();
+        self.read_types(&reading);
+        (!is_lacking).then_some(declared)
+    }
+
     /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
     /// engine knows.
     pub(super) fn type_of_an_unread_port(&self, entry: &Entry) -> Option<Declared> {

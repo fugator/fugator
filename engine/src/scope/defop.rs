@@ -170,6 +170,11 @@ impl<'a> Reading<'a> {
         self.wrong.is_empty() && self.unknown.is_none() && self.lacks.is_none()
     }
 
+    /// Whether the model knows a type here that the engine lacks. That is no reason to stop any more then.
+    pub(super) fn drops_what_the_engine_lacks(&mut self) -> bool {
+        self.lacks.take_if(|(_, why)| *why != LETTERS).is_some()
+    }
+
     /// Of a signature that has these variables from the start.
     pub(super) fn signature(variables: impl IntoIterator<Item = &'a str>) -> Reading<'a> {
         Reading {

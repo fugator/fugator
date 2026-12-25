@@ -650,14 +650,16 @@ impl<'a> Walk<'_, 'a> {
                 let output = outputs.find(|output| output.0 == entry.word);
                 let is_read = output.is_some_and(|output| read.contains(&output.1));
                 let fits = of.kind.ports != Ports::Lamps && self.fits_an_entry(entry);
-                if fits && entry.init.is_some() {
+                let has_a_start = fits && entry.init.is_some();
+                if has_a_start {
                     of.starts.push(k);
                 }
-                let is_looked_at = is_read || fits || given.contains(&(index, k));
-                let declared = match is_looked_at {
-                    true => Some(self.type_of_a_port(entry)),
-                    // What the device delivers there has the type, too.
-                    false => self.type_of_an_unread_port(entry),
+                let is_used = is_read || has_a_start || given.contains(&(index, k));
+                // What the device delivers there has the type, too.
+                let declared = match (is_used, fits) {
+                    (true, _) => Some(self.type_of_a_port(entry)),
+                    (false, true) => self.type_of_an_idle_port(entry),
+                    (false, false) => self.type_of_an_unread_port(entry),
                 };
                 let Some(declared) = declared else {
                     continue;
