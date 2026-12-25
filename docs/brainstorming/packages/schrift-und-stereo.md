@@ -409,3 +409,15 @@ Ein Agent, der weder das Dokument noch den Code geschrieben hatte, hat den Bau d
 - **Eine neue Schriftdatei (Z1).** Kommt sie an, geht sie weg oder nennt ein Swap eine andere, wird neu gesetzt; das zeigt jetzt auch der Bericht des Modells ([[INCR-09]]).
 - **`W-KOSTEN-03` ([[INCR-31]])** meldet das Modell an `draw-text` hinter `:text`, `:at`, `:color`, `:pose` und `:order` und an `text` hinter `:at`, `:color` und `:pose`. An `draw-strokes` und den anderen Formen, die nativer Code rechnet, meldet es ihn noch nicht, obwohl der Satz ihn auch dort verlangt.
 - **Der alte Korpus.** Hinter `hud` und `draw-text` findet der Prüfer jetzt in drei Dateien je einen Fehler: in `02-partikel` ein `(readback n)` ohne Startwert, in `23-auswege` ein `length` an einer Liste, im Gutfall G01 der Probe ein `draw-text` an einer Liste von Texten ohne `:text`. Die alten Dateien bleiben, wie sie sind.
+
+## Nachtrag 3, 25.12.2026, 00:46 UTC: „Löcher und Fehler“ ist da
+
+Auf `main` steht jetzt das Paket „Löcher und Fehler“ (Pull Request 407, [[ADR-0125]]). Damit rechnet das Modell, was mit einem Aufruf geschieht, der scheitert. Keiner dieser Punkte hat eine Karte; dein Merge entscheidet sie.
+
+- **N22 und N45 ergeben jetzt, was oben bei ihnen steht**, und halten nicht mehr am Kasten `failure` an. `(let [art (fn [k] k)] (text "a" :align (art :links)))` hat in diesem Tick kein Bild. `(hud bild (at! namen 5))` mit drei Namen ist `bild`, ohne Zeile und ohne Feld, und an einem Loch, `(hud bild _)`, ebenso. Was Nachtrag 1 dazu sagt, gilt nicht mehr.
+- **N65 (P7)** „Scheitert ein Aufruf an `:align`, `:anchor` oder `:digits`, steht im Fehler `"align"`, `"anchor"` oder `"digits"`, bei mehreren falschen Keywords das erste im Text.“ Ein Programm kann einen Fehler fangen und seinen Text anzeigen; [[FAIL-18]] nennt den Text nur für `:blend`. `(match (catch (layout "a" :align (art :links))) ((Ok l) "ok") ((Err f) f.text))` ergibt `"align"`.
+- **Der Hinweis `W-HINWEIS-30`** ([[FAIL-37]]) warnt, wo etwas scheitern kann und dann ein Ausgang stehen bleibt. An `(output wand (hud bild (at! namen 5)))` kommt er nicht, denn die Wand bekommt ihr Bild auch dann.
+- **Mehrere Fehler in einem Aufruf.** Es gilt der erste im Text ([[FAIL-19]]), auch zwischen dem Text und den Angaben dahinter.
+- **Ein Feld, das heißt wie eine Form.** Dass es nichts aufruft, sagt der Prüfer auf `main` inzwischen selbst; was dieses Paket dafür brachte (Nachtrag 1), fällt weg.
+- **Hinter `:depth`** steht auch an `draw-text` im Text `true` oder `false`, sonst ist es `E-ZEICHNEN-07`. N30 sagt „mit `:depth` wie `draw`“, und an `draw` verlangt es Satz K1 aus [[ADR-0150]] ([[LAYER-03]]).
+- **Drei Beispiele aus dem Bau** rechnen Ton mit 6000 statt 48 000 Samples in der Sekunde ([[STEREO-51]], [[STEREO-60]]). Ihre Werte sind dieselben; mit 48 000 brauchte eines auf einem langsamen Rechner über 30 Sekunden.
