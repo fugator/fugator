@@ -308,9 +308,12 @@ impl Cells {
         self.ticks > 0
     }
 
-    /// Whether a `readback` has read something.
+    /// Whether a `readback` holds something that it has read; that lies on the GPU.
     pub(super) fn holds_a_readback(&self) -> bool {
-        !self.readbacks.is_empty()
+        self.readbacks.iter().any(|(at, held)| {
+            let last = self.values.get(at);
+            held.has_read() || last.is_some_and(|last| last.active.contains(&true))
+        })
     }
 
     /// The calls and the `for-each` that have an instance in this one, each with its number.

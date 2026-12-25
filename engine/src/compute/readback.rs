@@ -57,6 +57,12 @@ impl Written {
 }
 
 impl Held {
+    /// Whether it has read a value before the last tick.
+    pub(super) fn has_read(&self) -> bool {
+        let mut older = self.older.iter().flatten();
+        older.any(|read| read.active.contains(&true))
+    }
+
     pub(super) fn columns(&mut self) -> impl Iterator<Item = &mut Column> {
         self.start.iter_mut().chain(self.older.iter_mut().flatten())
     }

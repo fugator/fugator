@@ -421,6 +421,10 @@ pub(crate) fn carried(
     if from.holds_a_readback() || holds_on_the_gpu(sides[OLD], from) {
         return Err(GPU_STATE);
     }
+    // Of one that has read nothing yet the model loses the start value at every swap, against SWAP-08 and SWAP-19.
+    if !from.readbacks.is_empty() {
+        return Err(FAULT);
+    }
     let read = |reading: Reading| Taken::over(sides, roots, from, exact, reading);
     let swap = read(Reading::default())?;
     // The model tells the modules apart by their numbers in the block, and so another one before
