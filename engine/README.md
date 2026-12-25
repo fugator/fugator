@@ -232,8 +232,9 @@ value. So the walk computes operators over single numbers that lie in one anothe
 one go under up to 64 lanes, with the names and the cells of a `prev` that they read (`src/compute/formula.rs`); where
 a value is no single number, it computes them node by node, with the same bits. A literal it reads from the text once.
 A name, a cell and an argument give their column on without a copy, and nodes under the same lanes share these. What
-an instance computed in serves the next tick as memory (`Frames` in `src/compute/instances.rs`). What a tick costs
-counts for the limits as if each node were computed by itself.
+an instance computed in serves the next tick as memory (`Frames` in `src/compute/instances.rs`). For the limits a
+tick costs at most what it costs node by node. All that such a formula reads is computed before its first operator:
+where a tick has two reasons to stop, the engine can so name the other one.
 
 **What stands.** What has not changed the engine does not compute again (`71-incremental`, `src/compute/stands.rs`). While
 it computes an expression that is not small, it writes down what that reads outside of itself: names, cells,
