@@ -33,7 +33,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.resizes.insert(node, how);
                 (target, Some(start))
             }
-            _ if self.tree.is_a_rewrite(node) => return self.rewrite(node, children, context),
+            _ if self.tree.is_a_rewrite(node) => {
+                return self.rewrite(node, &children[1..], context);
+            }
             // PREV-16: it is like a hole, but what stands in it is read.
             [_, target, start, ..] => {
                 self.found("E-FORM-03", self.line(node));
@@ -77,16 +79,16 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// `(hold-when c k :init start)` (REWRITE-03); written otherwise its parts are read for themselves (REWRITE-04).
     pub(super) fn hold_form(&mut self, node: usize, children: &[usize], context: Context) {
         match self.tree.is_a_rewrite(node) {
-            true => self.rewrite(node, children, context),
+            true => self.rewrite(node, &children[1..], context),
             false => self.broken(node, "E-FORM-03", &children[1..], context),
         }
     }
 
     /// Notes a form that stands for another tree, which takes its place before the walk begins anew. What stands in
-    /// it can hold another one.
-    fn rewrite(&mut self, node: usize, children: &[usize], context: Context) {
+    /// it, these parts, can hold another one.
+    pub(super) fn rewrite(&mut self, node: usize, parts: &[usize], context: Context) {
         self.out.rewrites.insert(node);
-        self.children(node, &children[1..], context);
+        self.children(node, parts, context);
     }
 
     pub(super) fn is_in_a_pattern(&self, node: usize) -> bool {

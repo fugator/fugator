@@ -667,10 +667,22 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let tree = program.tree(read);
-    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
-    scoped.versions = names.is_some();
-    let (mut scoped, checked) = check::check(&tree, &program.modules, scoped);
+    let checked = |tree| -> Result<_, &'static str> {
+        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+        scoped.versions = names.is_some();
+        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
+        Ok((tree, scoped, checked))
+    };
+    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
+    if let (Some(node), None) = (found.misread, found.unstated) {
+        // It matters only where the model finds something else.
+        let (.., misread) = checked(program.tree(read).misread())?;
+        if misread.unstated.is_some() || misread.findings != found.findings {
+            scoped.stops_at(node, part::FAULT);
+            found.unstated = Some(part::FAULT);
+        }
+    }
+    let checked = found;
     if let Some(names) = names {
         scoped.name_as(names);
     }

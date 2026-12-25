@@ -1,8 +1,10 @@
-//! What the heads of rewrites stand for that the reader writes out itself: `prev` with `:reset` (PREV-15) and
-//! `hold-when` (REWRITE-03). Places and findings are then those of the tree that is written out (REWRITE-02).
+//! What the heads of rewrites stand for that the reader writes out itself: `prev` with `:reset` (PREV-15),
+//! `hold-when` (REWRITE-03) and `cond` (COND-04). Places and findings are then those of the tree that is written out
+//! (REWRITE-02, COND-07).
 
 use std::collections::HashSet;
 
+use super::cond::Cond;
 use super::write::Part;
 use super::{Bracket, Tree};
 
@@ -44,8 +46,12 @@ impl<'a> Tree<'a> {
         Some(tree)
     }
 
-    /// Whether it is written as what another tree stands for: `(hold-when c k :init start)` or `(prev x start :reset c)`.
+    /// Whether it is written as what another tree stands for: `(hold-when c k :init start)`, `(prev x start :reset c)`
+    /// or `(cond (c k) … :else k)`.
     pub(crate) fn is_a_rewrite(&self, node: usize) -> bool {
+        if self.head(node) == Some("cond") {
+            return self.cond(node).is_some();
+        }
         let Some(&[head, _, _, word, _]) = self.call_of(node) else {
             return false;
         };
@@ -60,9 +66,11 @@ impl<'a> Tree<'a> {
         self.head(node) == Some("hold-when")
     }
 
-    /// What a rewrite with its five parts stands for, a `hold-when` as the one that this depth says among those
-    /// that stand in each other.
+    /// What a rewrite stands for, a `hold-when` as the one that this depth says among those that stand in each other.
     fn stands_for(&self, node: usize, names: &'a str, depth: usize) -> Part<'a> {
+        if let Some(cond) = self.cond(node) {
+            return self.staircase(node, &cond);
+        }
         let &[head, first, second, _, last] = self.children(node) else {
             unreachable!("only what is written as its rule says is written out")
         };
@@ -83,6 +91,25 @@ impl<'a> Tree<'a> {
         }
     }
 
+    /// The `if` that a `cond` stands for, with one for each later case in the last branch of the one before (COND-04).
+    /// Each stands in the line of its case, the first one in that of the `cond`.
+    fn staircase(&self, node: usize, cond: &Cond) -> Part<'a> {
+        let mut otherwise = Part::Old(cond.last);
+        for (k, &case) in cond.cases.iter().enumerate().rev() {
+            let &[condition, value] = self.children(case) else {
+                unreachable!("a case is a pair")
+            };
+            let at = if k == 0 { node } else { case };
+            let (condition, value) = (Part::Old(condition), Part::Old(value));
+            let parts = vec![Part::Word("if", at), condition, value, otherwise];
+            otherwise = match k {
+                0 => Part::New(Bracket::Round, node, parts),
+                _ => Part::LaterCase(case, parts),
+            };
+        }
+        otherwise
+    }
+
     /// How many nodes the tree has with these rewrites written out, up to the most that can be counted.
     fn size_rewritten(&self, rewrites: &HashSet<usize>) -> usize {
         let mut sizes = vec![1_usize; self.nodes.len()];
@@ -92,11 +119,13 @@ impl<'a> Tree<'a> {
             sizes[node] = inside.fold(1, usize::saturating_add);
             if rewrites.contains(&node) {
                 // More than the words and brackets that each brings, and the start value of a `prev` once more.
-                let start = match self.is_a_hold(node) {
-                    true => 0,
-                    false => sizes[self.children(node)[2]],
+                let children = self.children(node);
+                let more = match self.head(node) {
+                    Some("cond") => children.len(),
+                    Some("hold-when") => 10,
+                    _ => sizes[children[2]].saturating_add(10),
                 };
-                sizes[node] = sizes[node].saturating_add(10).saturating_add(start);
+                sizes[node] = sizes[node].saturating_add(more);
             }
         }
         let tops = self.tops.iter().chain(&self.values);

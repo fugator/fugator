@@ -5,7 +5,7 @@
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
-use crate::scope::{Role, Target};
+use crate::scope::{Cases, Role, Target};
 
 impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
@@ -14,6 +14,32 @@ impl Checker<'_, '_> {
         let given = [then, otherwise].map(|branch| (self.typ(branch), branch));
         let of = self.together(&given);
         self.no_function(of, id)
+    }
+
+    /// A `cond` with several cases: each condition is that of an `if`, and the values get their type together, like the
+    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own.
+    pub(super) fn choice_of_cases(&mut self, id: usize, cases: &Cases) -> Type {
+        for &condition in &cases.conditions {
+            self.condition(condition);
+        }
+        let given = cases.values.iter().map(|&value| (self.typ(value), value));
+        let given: Vec<(Type, usize)> = given.collect();
+        self.in_cases.extend(&given);
+        let of = match self.tree.misreads() {
+            true => self.together_beside(&given, id),
+            false => self.together(&given),
+        };
+        self.no_function(of, id)
+    }
+
+    /// The same as the model does it: behind a hole in a case it can expect nothing of the others, against TYPE-34.
+    fn together_beside(&mut self, given: &[(Type, usize)], id: usize) -> Type {
+        let whole = self.types.var(self.line(id));
+        let mut fit = true;
+        for &(got, node) in given {
+            fit &= self.expect(whole, got, node, MISFIT);
+        }
+        if fit { whole } else { ANY }
     }
 
     /// The start value comes before what the `prev` looks back at.

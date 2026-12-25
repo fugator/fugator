@@ -11,7 +11,6 @@ file #607
 pools that show the same #642
 random in a hold-when #687
 what a compared value holds #694
-cond #753
 holes #754
 failure #754
 fallback #754

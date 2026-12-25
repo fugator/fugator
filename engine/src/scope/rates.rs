@@ -258,14 +258,18 @@ impl<'x, 'a> Program<'x, 'a> {
         rates.cells[tick] = TICK;
         rates.cells[instance] = if joined { INSTANCE } else { 0 };
 
-        // For each node what decides whether its contexts run, and what begins its state anew.
+        // For each node what decides whether its contexts run, whether the innermost of them begins, which is the bit
+        // that an `(entered?)` reads there, and what begins its state anew. For that bit the conditions of a `cond`
+        // before the one in which the node stands decide nothing: its context is the one around the `cond` (COND-03).
         let nothing = rates.cell();
         let (mut deciding, mut renewing) = (vec![nothing; count], vec![nothing; count]);
+        let mut entering = vec![nothing; count];
         for node in 0..count {
             let head = tree.head(node);
             let is_a_defop = matches!(out.roles[node], Role::Defop(_)) && head == Some("defop");
             if is_a_defop && joined {
                 (deciding[node], renewing[node]) = (rates.cell(), rates.cell());
+                entering[node] = rates.cell();
             }
             let children = tree.children(node);
             let is_a_context = head.is_some_and(|head| CONTEXTS.contains(&head));
@@ -277,8 +281,12 @@ impl<'x, 'a> Program<'x, 'a> {
             });
             for (k, &child) in children.iter().enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
+                entering[child] = entering[node];
                 if let Some(inside) = inside.filter(|_| k >= 2) {
                     deciding[child] = inside;
+                    if !tree.goes_on(child) {
+                        entering[child] = inside;
+                    }
                 }
             }
             let begins_anew = match &out.roles[node] {
@@ -309,6 +317,7 @@ impl<'x, 'a> Program<'x, 'a> {
             {
                 for &place in self.small.named(defop.node) {
                     rates.give(deciding[place], deciding[defop.node]);
+                    rates.give(entering[place], entering[defop.node]);
                     rates.give(renewing[place], renewing[defop.node]);
                 }
             }
@@ -381,13 +390,13 @@ impl<'x, 'a> Program<'x, 'a> {
                         None => read(defop.node, None, false),
                     }
                     if self.asks[index] {
-                        read(deciding[node], None, true);
+                        read(entering[node], None, true);
                     }
                     if defop.stateful {
                         read(renewing[node], None, true);
                     }
                 }
-                Role::Entered { .. } => read(deciding[node], None, true),
+                Role::Entered { .. } => read(entering[node], None, true),
                 Role::Prev { .. } | Role::EveryWhen { .. } => read(renewing[node], None, true),
                 Role::Read(_) if word(0) == Some("port") => {
                     let from = word(1).zip(word(2));

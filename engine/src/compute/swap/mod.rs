@@ -117,6 +117,8 @@ struct Pair {
     calls: [usize; 2],
     /// The type variables of its operator stand for other types.
     varied: bool,
+    /// The context in which its body stands in the new version, or which that is.
+    context: Key,
 }
 
 /// What a swap takes over of the state of an island, in a sequence that begins anew nothing.
@@ -174,6 +176,8 @@ struct Swap<'v, 'c> {
     /// Where the bit of a branch goes, and the first expression of the body of a `for-each`, which
     /// stands for the context that an element is.
     contexts: HashMap<Key, Key>,
+    /// The `if` of later cases of a `cond` in the new version that get a bit, each with the context around the `cond`.
+    later: Vec<[Key; 2]>,
     /// Where an `every-when` goes.
     slower: HashMap<Key, Key>,
     /// The sequence in which each step of the old version stands.
@@ -626,6 +630,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             asking: reaching(sides[OLD].scoped, |role| matches!(role, Role::Is { .. })),
             is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
+            later: Vec::new(),
             slower: HashMap::new(),
             sequences: HashMap::new(),
             looks,
@@ -646,6 +651,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             codes: [Whose::Island; 2],
             calls: [NO_CALL; 2],
             varied: false,
+            context: OUTERMOST,
         }];
         while let Some(pair) = todo.pop() {
             let found = swap.found(pair.codes);
@@ -661,6 +667,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         swap.entries();
+        swap.side_by_side();
         if reading.is_as_a_match && from.ran && !looks {
             swap.look_at_each_is()?;
         }
@@ -995,10 +1002,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             match found.form(place, Kind::Branch)? {
                 Some(there) => {
+                    let context = self.context(pair, found, there);
                     let there = found.bodies[NEW].places[there].node;
                     let at = self.moved((from, node), (to, there));
                     self.contexts.insert((from, node), at);
                     self.to.branches.insert(at, bits.clone());
+                    if self.versions[NEW].side.tree.goes_on(there) {
+                        self.later.push([at, context]);
+                    }
                 }
                 None => {
                     let form = found.bodies[OLD].places[place].around;
@@ -1008,6 +1019,21 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// The context in the new version around this place of it, or the one that it is itself. A later case of a `cond`
+    /// is none (COND-03).
+    fn context(&self, pair: &Pair, found: &Found<'v>, place: usize) -> Key {
+        let places = &found.bodies[NEW].places;
+        let tree = self.versions[NEW].side.tree;
+        let mut around = Some(place);
+        while let Some(place) = around.map(|k| places[k]) {
+            if place.part == Part::Branch && !tree.goes_on(place.node) {
+                return (pair.instances[NEW], place.node);
+            }
+            around = place.around;
+        }
+        pair.context
     }
 
     /// The instances of the calls in this pair.
@@ -1056,6 +1082,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             let codes = codes.map(Whose::Form);
             let at = self.moved((from, call), (to, other));
             let instance = self.to.instance(at);
+            let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
+            let mut context = self.context(pair, found, place);
             if let Some(elements) = cells.elements.get(&callee) {
                 self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
                 if !self.looks && cells.are_untold(callee) && self.reads_elements(call, other) {
@@ -1066,7 +1094,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { body, .. } => body[0],
                     _ => unreachable!("a for-each"),
                 };
-                let context = (instance, first(there, other));
+                context = (instance, first(there, other));
                 self.contexts.insert((callee, first(here, call)), context);
             }
             let of_the_calls = [call, other];
@@ -1082,6 +1110,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     true => self.varies(pair, of_the_calls)?,
                     false => pair.varied,
                 },
+                context,
             });
         }
         Ok(())
@@ -1438,6 +1467,46 @@ impl<'v, 'c> Swap<'v, 'c> {
             // Where one of them finds no place, its own state is lost, too.
             if let Some((&context, &every)) = to {
                 self.to.seen.insert((context, every), seen.clone());
+            }
+        }
+    }
+
+    /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
+    /// version has an `if` in the last branch of another one there (COND-07). Where that `if` did not run, no case in it
+    /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now, and
+    /// where its body has seen each time that the `if` was entered (ENTER-08), it has seen each of that context.
+    fn side_by_side(&mut self) {
+        let side = self.versions[NEW].side;
+        for [later, around] in std::mem::take(&mut self.later) {
+            let bits = self
+                .to
+                .branches
+                .remove(&later)
+                .expect("the bit of a later case");
+            for value in side.scoped.cases(side.tree, later.1).values {
+                let of = self.to.branches.get_mut(&(later.0, value));
+                for (of, bit) in of.into_iter().flatten().zip(&bits) {
+                    of.was &= !bit.known || bit.was;
+                }
+            }
+            let readers = self
+                .to
+                .seen
+                .range((later, (0, 0))..=(later, (usize::MAX, usize::MAX)));
+            let readers: Vec<Key> = readers.map(|(&(_, every), _)| every).collect();
+            for every in readers {
+                let seen = self.to.seen.remove(&(later, every)).expect("it is there");
+                let has_seen_all = seen
+                    .iter()
+                    .zip(&bits)
+                    .map(|(seen, bit)| *seen == Some(bit.entries));
+                let entries = self.to.branches.get(&around);
+                let entries = |lane: usize| entries.map_or(0, |bits| bits[lane].entries);
+                let seen = has_seen_all
+                    .enumerate()
+                    .map(|(lane, all)| all.then(|| entries(lane)));
+                let seen = seen.collect();
+                self.to.seen.insert((around, every), seen);
             }
         }
     }
