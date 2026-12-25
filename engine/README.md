@@ -388,17 +388,15 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
 - `fault of the model` (#796): the model says something else than a rule. The issue names the faults, each with
   the issue that says at which programs, and the comments in the code name each place; the largest groups are
-  in `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that
-  goes whose `held`, `level` or `audio` begins with a list in brackets or an operation over one, which the
-  model computes without the types there (DEVICE-43), where a swap changes the clock of an island and an island
-  reads (#735), brings back a port that was gone, gives a module another place in the program or another name, or
-  takes over the bit of a branch behind a `:key` (COLL-58), and where a port is called `module` or `use`. For an
-  `Option` it is so at an `xfade` over one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot
-  hold where only a later place says so or it lies in one in another (COLL-15); and beside them at a `Stored`
-  of a raster, or of events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by
-  an `instance` of the program for them (RASTER-32), where the model gives the method their texels one by one.
-  So it is where a `changed?` or a `debounce` goes over a `draw` that gives a record of rasters, as the model
-  does not see them there (NR-121); at a method with a further type variable that stands for the type of
+  in `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap
+  changes the clock of an island and an island reads (#735), brings back a port that was gone, gives a module another
+  place in the program or another name, or takes over the bit of a branch behind a `:key` (COLL-58), and where a port is
+  called `module` or `use`. For an `Option` it is so at an `xfade` over one (FADE-21), at a key that is one in another
+  (EACH-24), and at what a pool cannot hold where only a later place says so or it lies in one in another (COLL-15);
+  and beside them at a `Stored` of a raster, or of events in a field or a payload (STORE-07), and at an `xfade` that
+  mixes whole rasters by an `instance` of the program for them (RASTER-32), where the model gives the method their
+  texels one by one. So it is where a `changed?` or a `debounce` goes over a `draw` that gives a record of rasters, as
+  the model does not see them there (NR-121); at a method with a further type variable that stands for the type of
   another instance, which the model takes, too (IFACE-11, #784); at a `defop` that calls itself and has a
   `random` or a `new-id`, or an instance to choose that is another one deeper down, as the model computes each
   call where the outermost one stands (RAND-02, IFACE-11, #794); and at a line of a script in a module that the
