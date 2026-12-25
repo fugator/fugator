@@ -842,6 +842,7 @@ class Missing(Exception):
 IN_TEXT = {}              # head -> {the position, or the word before it: what} for the places of a call at which it wants a number, a text or a type written in the text (HOLE-05), or function(call) -> that
 UNWRITTEN = 'unwritten'   # the run's types name each loop over a raster at which a hole stands for its number, by its place (chapter 66)
 OWN_NEEDS = []            # the heads of the forms of which the parts behind one that lacks do not run; any other call needs all its arguments (INCR-03)
+NEEDED = []               # functions: the facts -> (an expression with which nothing stands in where it has no value, what it is) (FAIL-43)
 LACKING = []              # functions(run), told that an expression has no value in this tick (chapter 46)
 
 

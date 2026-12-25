@@ -266,6 +266,12 @@ CELLS.append(lambda facts: [(node, 'nativer Zustand') for node in facts.notes.ge
 
 ![[NR-180]]
 
+![[NATIVE-48]]
+
+![[NATIVE-49]]
+
+![[NATIVE-50]]
+
 ![[NR-181]]
 
 ![[NATIVE-32]]
