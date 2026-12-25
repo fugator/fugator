@@ -6,9 +6,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use super::Checker;
 use super::operators::Call;
 use super::raster::ByRaster;
-use super::types::{Name, Type, Types, UNIT};
+use super::types::{Name, Shape, Type, Types, UNIT};
 use crate::library::Generic;
-use crate::scope::{Geometry, Limited};
+use crate::scope::{Dimensions, Geometry, Limited};
 
 /// A check that may have to wait for a type.
 #[derive(Clone)]
@@ -483,7 +483,11 @@ impl<'a> Checker<'_, 'a> {
         match check {
             Later::Field { of, .. } | Later::Presented { of, .. } => {
                 let waits = root(&mut self.types, *of);
-                match self.types.texel_of(*of) {
+                // Without two axes it is no picture, whatever its texels are.
+                let is_presented = matches!(check, Later::Presented { .. });
+                let needs_its_texels =
+                    !is_presented || self.types.shape(*of) == Shape::Raster(Dimensions::Two);
+                match self.types.texel_of(*of).filter(|_| needs_its_texels) {
                     Some(texel) => root(&mut self.types, texel),
                     None => waits,
                 }
