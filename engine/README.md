@@ -367,8 +367,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   checker of the model (NR-137, NR-135). The engine types such a program a second time with the types these
   values have, and stops where that finds more, where a value comes to a reader that expects another
   type, and where `main` reads an output of its own to which it sends what it reads there;
-- `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
-  they bring, such as `TouchPoint`;
+- `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
+  `TouchPoint`;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
@@ -763,8 +763,16 @@ engine does not yet take from the computer itself (#733).
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
   tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
-- A value is an expression over the definitions of the program, as in a script. In a program of several modules the
-  last one reads its names, as the line stands in its text in the recording (`72-sources`). A line that the engine
+- A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
+  the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
+  program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
+  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. The prefix
+  is the name of the module, with a `-` for each point in it, as a prefix is one word: `geraete-osc/x` for `x` of
+  `geraete.osc`. Where that is another name or a program names an `outside` of its own, a number stands behind it, as
+  the recording shows. A value can name nothing that a module keeps `:private` (MOD-26), and nothing of a root that has
+  no `(module …)`. The Control or trigger at the head of a line stands there without a prefix, whichever module has
+  it. No module of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of
+  several versions gets none, and `run` adds none. A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
 - A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
@@ -803,10 +811,10 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program has given a meaning of its own, or a type that the last module of the
-  text does not see, which reads the line, or lies more than 64 values deep. In a program out of several files the
-  last module is the one that a `use` reaches last; a `use` of the module with the type there, also one with a prefix,
-  lets the message in (#775).
+  another name of the library that the program gives a meaning of its own where the line is read, or a type that no
+  line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
+  type of an entry and those in it are not to be `:private`, and a root that defines one of them needs a
+  `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine

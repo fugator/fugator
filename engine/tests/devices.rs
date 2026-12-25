@@ -626,6 +626,79 @@ fn a_device_in_a_module_takes_what_comes_in() {
     }
 }
 
+/// What the command and MCP let play has a module behind the others that sees each of them behind its name (MOD-21):
+/// so a value comes in whichever module is the last one, also where two of them have a type of that name and where
+/// one calls something `vec2`, and it gives the same in the recording (ZS-10).
+#[test]
+fn no_module_has_to_see_what_comes_in() {
+    let devices = "(defrecord Ort (x Int) (wo Vec2))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (orte (Events (List Ort)))])";
+    let come = [
+        message("/ort", &floats(&[3.0, 0.5, 0.25])),
+        message(
+            "/ort",
+            &[&[Argument::Whole(3)][..], &floats(&[0.5, 0.25])].concat(),
+        ),
+        message("/orte", &[]),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (technik, bild, behind) in [
+        ("technik", "bild", ""),
+        (
+            "technik",
+            "bild",
+            "\n(defrecord Ort (y Int))\n(defop vec2 [(x Float)] -> Float x)",
+        ),
+        ("outside", "bild", ""),
+        ("geraete.osc", "geraete-osc", ""),
+    ] {
+        let block = format!(
+            "(module haupt)\n(use {technik})\n(use {bild})\n(send (port s ort) -> a)\n(send (port s orte) -> b)\n\
+             ;; ---\n(module {technik})\n{devices}\n;; ---\n(module {bild}){behind}"
+        );
+        assert_eq!(played(&block, 3, come.clone()).refused.len(), 2, "{block}");
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 3, come.clone());
+        // An `Int` is no `Float` (DEVICE-13).
+        assert_eq!(host.taken.lines().count(), 2, "{text}");
+        assert!(host.refused.is_empty(), "{text}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{text}");
+    }
+}
+
+/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name, which
+/// no `use` can name (MOD-46). What comes in with it is lost until #804, and the host hears of it.
+#[test]
+fn what_no_line_can_name_does_not_come_in() {
+    let devices =
+        "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort)) (n (Events Int))])";
+    let whole = |n| [Argument::Whole(n)];
+    let come = vec![
+        (1, message("/ort", &whole(3))),
+        (1, message("/n", &whole(4))),
+    ];
+    for (block, comes_in) in [
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b)\n{devices}"),
+            2,
+        ),
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b :private [Ort])\n{devices}"),
+            1,
+        ),
+        (
+            format!("(module a)\n(use b)\n{devices}\n1\n;; ---\n(module b)"),
+            2,
+        ),
+        (format!("(use b)\n{devices}\n1\n;; ---\n(module b)"), 1),
+    ] {
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), comes_in, "{text}");
+        assert_eq!(host.refused.len(), 2 - comes_in, "{text}");
+    }
+}
+
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it
 /// while it is gone the program does not hear.
 #[test]

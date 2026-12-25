@@ -657,6 +657,38 @@ fn the_command_records_a_performance() {
     std::fs::remove_dir_all(folder).unwrap();
 }
 
+/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
+/// the recording gives the same again (ZS-10).
+#[test]
+fn the_command_reads_a_line_with_the_names_of_the_modules() {
+    let folder = folder("modules");
+    let write = |name: &str, text: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let show = write(
+        "show.fuga",
+        "(module show)\n(use b c)\n(Control k :default 0.0)\n(defop halb [] -> Float 0.5)\n(+ (control k) (viertel))",
+    );
+    let b = write("b.fuga", "(module b)\n(defop viertel [] -> Float 0.25)");
+    let c = write("c.fuga", "(module c)");
+    let record = folder.join("recording.fuga");
+    let record = record.to_str().unwrap();
+    let args = ["play", &show, &b, &c, "--ticks", "10", "--record", record];
+    let played = fugator(
+        &args,
+        "k (b/viertel)\nk (viertel)\nk (+ (show/halb) (b/viertel))\n",
+    );
+    assert!(played.status.success(), "{played:?}");
+    let told = text(&played.stderr);
+    let refused = told.lines().filter(|line| line.starts_with("refused"));
+    assert_eq!(refused.count(), 1, "{told}");
+    let run = fugator(&["run", record, "--ticks", "10"], "");
+    assert_eq!(text(&run.stdout), text(&played.stdout));
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
 /// As data, one line for each thing that is told.
 #[test]
 fn the_command_tells_a_performance_as_data() {
