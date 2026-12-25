@@ -231,7 +231,7 @@ def in_branch(node, pair, value, env, run):
 
 ## Typen
 
-Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]).
+Das erste Argument hat den Typ des Enums, dessen Fälle die Muster nennen; die Zweige bekommen ihren Typ gemeinsam wie bei `match` ([[TYPE-04]]), und dieser Typ braucht eine Instanz von `Lerp` ([[FADE-20]]). Die Instanz für `Float` hat die Bibliothek ([[FADE-19]]); für einen Typparameter eines `defop` fragt der Prüfer, was `:where` verlangt ([[IFACE-03]]). Über Rastern genügt die Instanz ihres Texel-Typs ([[FADE-52]]); eine für das Raster selbst geht vor ([[FADE-18]]).
 
 ```python
 @typer('xfade')
@@ -248,7 +248,9 @@ def type_xfade(node, t):
     t.known(got, lambda: fading(node, got, cases, branches, t))
     result = t.together(given, 'die Zweige des xfade')
     lerped(result, node, t)
-    t.lifts.append((node, [pair.items[1] for pair in branches]))     # over rasters it mixes texel by texel (FADE-52)
+    t.soon(lambda: any(interface == 'Lerp' and may_name(name, result) for interface, name in t.facts.notes['instance-of'])
+           or t.lifts.append((node, [pair.items[1] for pair in branches])),      # over rasters it mixes texel by texel (FADE-52)
+           lambda: not open_vars(result))
     return no_function(result, node, t)
 ```
 
@@ -356,10 +358,11 @@ def goes_to(fn, facts, outer=()):
         if up.path in keyed:
             found.append((up.path, [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
             continue
-        holder = let_binding(q, facts) or parameter_given(q, facts)[1]
+        bound = let_binding(q, facts)
+        holders = parameters_given(q, facts)[1] if bound is None else [bound]
         last = q == up.items[-1].path
-        if holder is not None:
-            more = [u.path for u in facts.uses if u.binding is holder]
+        if holders:
+            more = [u.path for u in facts.uses if any(u.binding is b for b in holders)]
         elif value_place(q, facts) != q:
             more = [value_place(q, facts)]
         elif last and head == 'fn' and up.path not in outer:
