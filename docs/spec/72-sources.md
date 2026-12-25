@@ -813,7 +813,8 @@ def new_content(islands, line):
     if not set_up(tree):
         raise ValueError(f'Zeile {line.line}: {g} nennt keine Datei')
     if line.port == LATE:
-        islands.late[(line.k, g, line.value[0])] = line.value[1]
+        if islands.late.setdefault((line.k, g, line.value[0]), line.value[1]) != line.value[1]:
+            raise ValueError(f'Zeile {line.line}: für dieses Bild steht in Tick {line.k} schon ein anderes')
         return
     if there:
         of_port(islands.heads.outside[(g, CONTENT)], line.value, f'Zeile {line.line}: {g} enthält', islands.trees)

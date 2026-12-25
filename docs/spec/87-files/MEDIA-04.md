@@ -25,6 +25,22 @@ Satz 4 von [[ADR-0165]]. Anders als bei einer `File` ([[FILE-47]]) gilt nach dem
 [None, None, None, 25.0]
 ```
 
+Ob der Film da ist, sieht das Programm, und hinter `:else` steht, was es dann zeigt:
+
+```pycon
+>>> kaputt = '''(Video finale :file "finale.mp4" :watch true)
+... (texture finale (seconds 1.0) :else (generate (rel 1.0) (fn [p] (rgb 0.5 0.5 0.5))))
+... ;; @ 0 finale :unreadable'''
+>>> pictures(kaputt, 2)
+[0.5, 0.5]
+```
+
+```fuga clean value=false
+(Video finale :file "finale.mp4")
+(ok? finale)
+;; @ 0 finale :unreadable
+```
+
 In einem Ordner ist das einzelne Bild nicht da, das sich nicht lesen lässt, und die übrigen stehen da ([[FILE-32]]):
 
 ```fuga clean value=1

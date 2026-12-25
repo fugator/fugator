@@ -23,7 +23,17 @@ Satz 1 von [[ADR-0165]]. Wer während der Show speichert, unterbricht die Musik 
 True
 >>> voices_played(musik, 'boxen', 6)
 [['musik wartet'], ['musik spielt'], ['musik spielt'], ['musik spielt'], ['musik spielt'], ['musik spielt']]
->>> [gliding(1.0, 0.5, k, 800) for k in (0, 400)]
+>>> def factors(text, swapped, ticks):
+...     s, out = begin(read(text), {}, text=text), []
+...     for k in range(ticks):
+...         s = swapped_with_files(s, swapped) if k == 3 else s
+...         while s.done['main'] <= k:
+...             given = next_instant(s.islands, s.cells, s.done)
+...         out += [voice.factor for voice in dict(s.islands.given['boxen'])[DISPLAY.time(k)].voices]
+...     return out
+>>> factors(musik, leiser, 5)
+[1.0, 1.0, 1.0, 0.5, 0.5]
+>>> [gliding(*factors(musik, leiser, 5)[2:4], k, 800) for k in (0, 400)]
 [1.0, 0.75]
 ```
 

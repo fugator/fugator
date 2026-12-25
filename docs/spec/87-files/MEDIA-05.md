@@ -10,7 +10,7 @@ decisions:
 
 > Ist ein Bild eines Films oder eines Ordners noch nicht da, wenn ein Tick es liest, ist das ein Eingang dieses Ticks, und eine Aufnahme hält fest, welches Bild stattdessen gilt.
 
-Satz 5 von [[ADR-0165]]. Wie schnell der Rechner am Abend entpackt hat, weiß beim Nachspielen niemand mehr; ohne den Eintrag gäbe dieselbe Aufnahme andere Werte ([[ZS-10]]). So stockt der Film beim Nachspielen an denselben Stellen. Im Drehbuch nennt eine Zeile das Bild, das fehlt, und hinter `:shows` das, das noch steht ([[FILE-06]]). Beide Nummern zählen in dem Film, der dann in der Datei steht. `k` zählt die Ticks von `show`, zwei für einen von `main`; für welche Ticks die Zeile gilt, sagt [[MEDIA-06]]:
+Satz 5 von [[ADR-0165]]. Wie schnell der Rechner am Abend entpackt hat, weiß beim Nachspielen niemand mehr; ohne den Eintrag gäbe dieselbe Aufnahme andere Werte ([[ZS-10]]). So stockt der Film beim Nachspielen an denselben Stellen. Im Drehbuch nennt eine Zeile das Bild, das fehlt, und hinter `:shows` das, das noch steht ([[FILE-06]]). Beide Nummern zählen in dem Film, den der Tick liest. `k` zählt die Ticks von `show`, zwei für einen von `main`; für welche Ticks die Zeile gilt, sagt [[MEDIA-06]]:
 
 ```pycon
 >>> film = '''(Video film :file "wal.mp4")
@@ -68,6 +68,14 @@ Eine Zeile, die anders geschrieben ist, lehnt das Werkzeug ab:
 Traceback (most recent call last):
     ...
 ValueError: Zeile 3: ;; @ 0 foto :late 1 ist keine Zeile ;; @ k des Drehbuchs
+>>> pictures('''(Video film :file "wal.mp4")
+... (texture film)
+... ;; @ 0 film (Video :fps 25 :duration 4.0 :size 1 1)
+... ;; @ 2 film :late 2 :shows 1
+... ;; @ 2 film :late 2''', 1)
+Traceback (most recent call last):
+    ...
+ValueError: Zeile 5: für dieses Bild steht in Tick 2 schon ein anderes
 ```
 
 ## Modell
