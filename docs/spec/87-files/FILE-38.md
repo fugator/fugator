@@ -10,7 +10,7 @@ decisions:
 
 > Der Host rechnet die Farben einer Datei in den Raum von `Color` um; nennt sie keinen, sind sie sRGB.
 
-Satz N38 zu P11 ([[ADR-0133]]). Ein Foto, unverändert ausgegeben, sieht damit aus wie in einem Bildprogramm. `linear` rechnet den Kanal einer sRGB-Datei um, 0 bis 255, nach der Kurve der Norm (IEC 61966-2-1):
+Satz N38 zu P11 ([[ADR-0133]]). Ein Foto, unverändert ausgegeben, sieht damit aus wie in einem Bildprogramm, und ein Film wie in einem Programm zum Abspielen ([[MEDIA-03]]). `linear` rechnet den Kanal einer sRGB-Datei um, 0 bis 255, nach der Kurve der Norm (IEC 61966-2-1):
 
 ```pycon
 >>> [round(linear(v), 2) for v in (0, 188, 255)]
@@ -19,7 +19,7 @@ Satz N38 zu P11 ([[ADR-0133]]). Ein Foto, unverändert ausgegeben, sieht damit a
 (0.0030352699104696512, 0.0033465358428657055)
 ```
 
-Nennt eine Datei einen anderen Farbraum, rechnet der Host mit dessen Kurve und Farben; das Modell kennt nur sRGB.
+Nennt eine Datei einen anderen Farbraum, rechnet der Host mit dessen Kurve und Farben, bei einem Film in BT.709 oder BT.601 aber mit der Kurve von sRGB ([[MEDIA-03]]); das Modell kennt nur sRGB.
 
 ## Modell
 
