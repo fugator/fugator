@@ -5,12 +5,8 @@ use std::collections::{HashMap, HashSet};
 use super::{Binding, Context, Frame, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
 
-/// For each `fn` of a program in which something can have no value the expressions of the names from outside that
-/// it reads.
+/// For each `fn` the expressions of the names from outside that it reads: where one of them has no value, it has none.
 pub(super) fn captures(scoped: &Scoped) -> HashMap<usize, Vec<usize>> {
-    if !scoped.can_lack() {
-        return HashMap::new();
-    }
     let read = scoped.uses.iter();
     let read = read.map(|used| (used.node, scoped.bindings[used.binding].expression));
     let mut read: Vec<(usize, usize)> = read.collect();

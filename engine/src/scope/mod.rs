@@ -771,8 +771,8 @@ pub(crate) struct Scoped {
     pub(crate) under_unknown: Vec<Unseen>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
-    /// For each `fn` the expressions of the names from outside that it reads (FN-03), where something in the program
-    /// can have no value: what a `fn` reads from outside it needs like an argument (FAIL-02).
+    /// For each `fn` the expressions of the names from outside that it reads (FN-03): it needs them like arguments
+    /// (FAIL-02).
     captures: HashMap<usize, Vec<usize>>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
@@ -949,16 +949,6 @@ impl Scoped {
     /// What the `fn` at this node reads from outside ([`Scoped::captures`]).
     pub(crate) fn captures(&self, function: usize) -> impl Iterator<Item = usize> {
         self.captures.get(&function).into_iter().flatten().copied()
-    }
-
-    /// Whether an expression of the program can have no value in some tick (FAIL-02).
-    pub(crate) fn can_lack(&self) -> bool {
-        let is_deep = self.defops.iter().any(|defop| defop.is_counted);
-        is_deep
-            || self
-                .roles
-                .iter()
-                .any(|role| matches!(role, Role::Hole { .. }))
     }
 
     /// Whether something in the node, or it itself, is like a hole (FIND-03, FIND-12): then nothing can be
