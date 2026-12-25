@@ -3,6 +3,9 @@
 //! is held against a rehearsal of the recording (ZS-10), against the same program with something else coming in,
 //! or against the effects that it has.
 
+#[path = "devices/files.rs"]
+mod files;
+
 use std::net::UdpSocket;
 use std::ops::ControlFlow;
 use std::sync::mpsc::channel;
@@ -1074,6 +1077,7 @@ fn performed(
         size: Size::Unknown,
         ticks: Some(ticks),
         lines: &lines,
+        writes: false,
         changes: Some(&changing),
     };
     let mut told = Vec::new();
@@ -1095,6 +1099,7 @@ fn a_line_ends_the_performance() {
         size: Size::Unknown,
         ticks: None,
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let mut ticks = 0;

@@ -13,6 +13,7 @@ use crate::civil;
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
 use crate::library::Generic;
+use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
 use crate::stateful::Stateful;
 use crate::text::goes_over_a_text;
@@ -485,6 +486,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 role,
                 Role::Generate { .. } | Role::Text(_) | Role::Format(_)
             )
+            || matches!(role, Role::Look { look, .. } if *look == Look::Count)
             || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)

@@ -500,7 +500,9 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     while let Some((instance, step, variables)) = todo.pop() {
         let range = (instance, 0)..=(instance, usize::MAX);
         let holds = |node: usize, column: &Column| {
-            lies_there(&column.data, &active(column), node, variables)
+            // Of a film the cell is the time behind its `:on`, and not the picture that it gives.
+            let is_a_time = matches!(scoped.roles[node], Role::Look { .. });
+            !is_a_time && lies_there(&column.data, &active(column), node, variables)
         };
         let mut values = cells.values.range(range.clone());
         let mut retained = cells.retained.range(range.clone());
@@ -868,7 +870,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let range = (from, 0)..=(from, usize::MAX);
         for (&(_, node), column) in cells.values.range(range.clone()) {
             let is_an_every = match here.roles[node] {
-                Role::Prev { .. } => false,
+                Role::Prev { .. } | Role::Look { .. } => false,
                 Role::EveryWhen { .. } => true,
                 Role::Stateful { .. } => false,
                 // A name.
@@ -880,6 +882,12 @@ impl<'v, 'c> Swap<'v, 'c> {
             let Some(other) = self.form(found, node)? else {
                 continue;
             };
+            // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
+            if let Role::Look { .. } = here.roles[node] {
+                let at = self.moved((from, node), (to, other));
+                self.to.values.insert(at, column.clone());
+                continue;
+            }
             self.same_types([node, other], pair.varied)?;
             let at = self.moved((from, node), (to, other));
             let anew = match is_an_every {
