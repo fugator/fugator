@@ -576,3 +576,15 @@ Die zu N14, N17, N23, N30, N32, N35, N36, N40 und N53 bis N55 stehen oben bei F1
 - Die Zahlen kommen aus dem Programm, das unter „Womit ich gerechnet habe“ steht; die Island `welt` aus F4 mit der Zeile `;; @ 14 welt cmd (Clear)` ist im Modell auf 2cdd25e1 gerechnet.
 - Heute hält `SZ-01` an `Cues` (Zeile 14 des Moduls) und im Wurzelmodul an den drei Bildern, die keine Datei erklärt. `SZ-16` hält nach dem Paket noch an `Venue`, `pen-overlay` und den Typen des Stifts, `SZ-17` ebenso.
 - Vorbilder: QLab (Abspielkopf vor dem ersten Cue, Escape als Panic) und ETC Eos (Tracking; was von Hand steht, bleibt, bis ein Cue den Kanal bewegt) nach `research/research-showcontrol.md`, A10 und A14; das Umgreifen am Regler nach `spec-v0.2.md`, Tabelle der Engines („Soft-Takeover“).
+
+## Nachtrag, 25.12.2026, 03:23 UTC
+
+Aus der Durchsicht des Baus mit frischem Kontext (PR 743). Alle zehn Karten waren da beantwortet; an den Antworten ändert sich nichts.
+
+1. **N21 bekommt einen neuen Wortlaut.** Löscht ein Swap den aktiven Cue 2 und ändert er zugleich `w` in Cue 1 von 0,25 auf 0,75, bewegt sich nichts (K10, A). Nach dem alten Satz käme der neue Wert auch beim nächsten Go nicht an, denn er kommt vom selben Cue wie vorher; W1 sagt aber, dass der Stand am neuen Cue gilt. Mit dem neuen Satz holt das nächste Go ihn nach. In jedem anderen Fall gibt er dasselbe:
+
+- **N21 (W1, P4)** „Ein `Go` bewegt jedes Control, das der neue Cue selbst setzt oder dessen Wert im Stand jetzt ein anderer ist oder von einem anderen Cue kommt als vorher.“
+
+2. **Umnummerieren** steht oben beim Plan des Swaps. Bis `:was` kommt, ist ein Cue mit einer neuen Nummer für den Swap ein gelöschter und ein neuer, auch der aktive: Das Bild bleibt, sein wartendes `:then` entfällt, und `(Go Main)` geht zum ersten, der auf ihn folgte. B2 Regel 5 verlangt für diesen Fall `:was` oder eine Bestätigung; das bringt der Plan.
+3. **Die Folge der Aktionen in N59** gilt so: erst die aller Drucke eines Ticks, dann die hinter `:then`, die in diesem Tick dran sind. `(Go L)` und `(Go M)` im selben Tick, beide ohne `:fade`, schicken das `:do` von `L`, das `:do` von `M`, dann das `:then` von `L`.
+4. **Ein Neustart des Hosts** ist nicht Teil des Pakets: Was dann mit dem aktiven Cue, den Fadern und Panic geschieht, sagt kein Satz.

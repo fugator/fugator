@@ -13,7 +13,7 @@ diagnostic: E-PORT-04
 
 Satz N38 zu P6 ([[ADR-0170]]). Der Reihe nach: ein Eingang, den es nicht gibt, einer, der schon von einem Gerät liest, eine Island ohne Eingang, `main`, ein Gerät, das nur liefert, ein Name, den nichts erklärt, und ein Gerät mit einem Eingang:
 
-```fuga finding=E-PORT-04@6,E-PORT-04@7,E-PORT-04@8,E-PORT-04@9,E-PORT-04@10,E-PORT-04@11,E-PORT-04@12
+```fuga finding=E-PORT-04@6,E-PORT-04@7,E-PORT-04@8,E-PORT-04@9,E-PORT-04@10,E-PORT-04@11,E-PORT-04@12,E-PORT-04@13
 (OscIn knopf :port 9000 :out [(druck (Events Int))])
 (OscOut saal :address "10.0.0.5" :port 9000)
 (defisland welt :tick 120 :in [(cmd (Events Int)) (druck (Events Int) :from knopf)]
@@ -25,7 +25,8 @@ Satz N38 zu P6 ([[ADR-0170]]). Der Reihe nach: ein Eingang, den es nicht gibt, e
   (Send main x 1)
   (Send knopf (osc "/a"))
   (Send nirgends 1)
-  (Send saal x (osc "/a"))]))
+  (Send saal x (osc "/a"))
+  (Send saal x 1)]))
 ```
 
 Hinter einer Taste gilt dasselbe, und kann der Name aus einem Modul kommen, das nicht im Programm steht, meldet ihn der Prüfer nicht ([[MOD-52]]):

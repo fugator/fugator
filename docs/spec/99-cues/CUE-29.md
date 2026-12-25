@@ -26,6 +26,18 @@ Satz N29 zu W2 ([[ADR-0170]]). So schreiben es alle Programme schon. Auch `(port
 ;; @ 2 (Go Abend)
 ```
 
+Wer dort einen eigenen Operator `control` ruft, liest kein Control und keine Gewichte ([[DEFOP-08]]):
+
+```fuga clean value=0.0,0.0,0.0,0.0
+(defenum Szene (Intro) (Drop))
+(Control szene :default (Intro))
+(defop control [(x Float)] -> Szene (if (> x 0.5) (Intro) (Drop)))
+(Cues M (Cue 1 :set {szene (Drop)} :fade 0.1))
+(let [szene 1.0]
+  (+ (xfade (control szene) ((Drop) 1.0) (_ 0.0)) (xfade (control szene) :time 0.05 ((Drop) 1.0) (_ 0.0))))
+;; @ 0 (Go M)
+```
+
 Auch eine Island liest sie:
 
 ```pycon
@@ -47,16 +59,14 @@ Auch eine Island liest sie:
 ```python
 def control_read(node):
     """The name of the control whose value (control c) or (port show c) is; None for anything else."""
-    words = [text_of(x) for x in node.items] if is_call(node) else []
-    if words[:1] == ['control'] and len(words) > 1:
-        return words[1]
-    return words[2] if words[:2] == ['port', 'show'] and len(words) > 2 else None
+    words = [text_of(x) for x in node.items] if is_call(node) else [None]
+    return words[1] if words[0] == 'control' else words[2] if words[:2] == ['port', 'show'] else None
 
 
-def weighed(node, value, run):
+def weighed(node, value, env, run):
     """The cases an xfade without :time gets of its first argument: of a control the weights show sent last."""
-    name, turn = control_read(node), run.island
-    letter = last_arrived(turn, 'show', (name, WEIGHTS)) if name is not None and turn is not None and turn.islands is not None else None
+    name, turn = control_read(node) if is_call(node) and form_here(node.items[0].text, env) else None, run.island
+    letter = last_arrived(turn, 'show', (name, WEIGHTS)) if name is not None else None
     return READ[0](((value, 1.0),) if letter is None else letter.value, run)
 
 

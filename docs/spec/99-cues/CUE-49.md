@@ -10,7 +10,7 @@ decisions:
 
 > Solange Panic an ist, zeigt jeder Ausgang für Bild ohne `:role :performer` Schwarz und jeder für Ton Stille.
 
-Satz N49 zu F5 ([[ADR-0170]]). Was das Publikum sieht und hört, ist weg; Julia sieht auf ihrem Display weiter, was sie malt. Eine Sitzung, in der Panic von `k` = 2 bis `k` = 6 an ist und das Programm die ganze Zeit dasselbe ausgibt:
+Satz N49 zu F5 ([[ADR-0170]]). Was das Publikum sieht und hört, ist weg; Julia sieht auf ihrem Display weiter, was sie malt. Eine Sitzung, in der Panic von `k` = 2 bis `k` = 6 und wieder ab `k` = 10 an ist und das Programm die ganze Zeit dasselbe ausgibt:
 
 ```pycon
 >>> text = '''(Venue saal (Output wand :size [1 1]))
@@ -18,12 +18,13 @@ Satz N49 zu F5 ([[ADR-0170]]). Was das Publikum sieht und hört, ist weg; Julia 
 ... (defisland ton :tick 48000 :block 400 (output boxen 0.5))
 ... (output wand (generate (rel 1.0) (fn [p] 1.0)))
 ... ;; @ 2 (Panic)
-... ;; @ 6 (Panic)'''
->>> islands = run_until(text, 5, (1, 1))
->>> [str(goes_out(islands, 'wand', SHOW.time(k))) for k in (0, 1, 2, 4, 5, 6, 8)]
-['1x1[1.0]', '1x1[1.0]', 'None', 'None', 'None', '1x1[1.0]', '1x1[1.0]']
->>> [goes_out(islands, 'boxen', SHOW.time(k)) for k in (0, 1, 2, 4, 5, 6, 8)]
-[0.5, 0.5, 0.0, 0.0, 0.0, 0.5, 0.5]
+... ;; @ 6 (Panic)
+... ;; @ 10 (Panic)'''
+>>> islands = run_until(text, 7, (1, 1))
+>>> [str(goes_out(islands, 'wand', SHOW.time(k))) for k in (0, 1, 2, 4, 5, 6, 8, 10)]
+['1x1[1.0]', '1x1[1.0]', 'None', 'None', 'None', '1x1[1.0]', '1x1[1.0]', 'None']
+>>> [goes_out(islands, 'boxen', SHOW.time(k)) for k in (0, 1, 2, 4, 5, 6, 8, 10)]
+[0.5, 0.5, 0.0, 0.0, 0.0, 0.5, 0.5, 0.0]
 ```
 
 Welches Display eines auf der Bühne ist, sagt `:role :performer` am `Output`; mehr weiß das Modell davon nicht und hält sonst daran (Kasten `library`):

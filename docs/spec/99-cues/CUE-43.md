@@ -33,6 +33,6 @@ Eine Taste und ein Regler mit derselben Ziffer sind zwei Quellen:
 ```python
 @rule('CUE-43')
 def source_twice(facts):
-    for bind in later_ones([(b, source) for b, source, does in binds_in(facts.top)]):
-        yield Finding('E-CUE-01', bind.line, f'an {text_of(bind.items[1])} hängt schon etwas')
+    for bind, source in later_ones([(b, source) for b, source, does in binds_in(facts.top)]):
+        yield Finding('E-CUE-01', bind.line, 'an ({} {}) hängt schon etwas'.format(*source))
 ```

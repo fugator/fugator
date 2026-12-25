@@ -58,7 +58,7 @@ def sent_after(islands, k):
     for name, waits in list(islands.desk.waiting.items()):
         if seconds_since(k, waits.since) >= waits.lasts:
             del islands.desk.waiting[name]
-            for action in still_there(islands, name, waits):
+            for action in waits.actions:
                 sent += do_action(islands, action, k)
     return sent
 ```

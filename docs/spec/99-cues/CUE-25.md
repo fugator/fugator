@@ -38,8 +38,6 @@ def bring(islands, name, k, goal, lasts):
     desk, start, way = islands.desk, fader_stands(islands, name, k), way_between(islands.trees, name)
     weights = desk.weights.get(name, {} if start is None or way != ENUM else {start.name: (start, 1.0)})
     by_hand(islands, name, k, goal)
-    if way == ENUM:
-        desk.weights[name] = {goal.name: (goal, 1.0)}
     if start is not None and way is not None and lasts > 0.0:
         desk.blends[name] = Blend(weights if way == ENUM else start, goal, k, lasts)
         on_its_way(islands, name, desk.blends[name], k)

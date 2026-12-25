@@ -36,3 +36,10 @@ Eine Angabe, die das Modell nicht kennt, hält es an, ebenso eine, die zweimal d
 (Control w :default 0.0 :range [0 1])
 (Cues M (Cue 1 :recall _))
 ```
+
+Eine Liste ist kein Ziel für `send` ([[PORT-15]]); ein `Go` kommt vom Pult:
+
+```fuga finding=E-PORT-04@2
+(Cues M (Cue 1))
+(send 1 -> M)
+```

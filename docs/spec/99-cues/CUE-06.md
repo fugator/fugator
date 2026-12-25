@@ -41,6 +41,6 @@ def named_presets(trees):
 
 @rule('CUE-06')
 def preset_twice(facts):
-    for p in later_ones(named_presets(facts.top)):
-        yield Finding('E-CUE-01', p.line, f'es gibt schon ein Preset {p.items[1].text}')
+    for p, name in later_ones(named_presets(facts.top)):
+        yield Finding('E-CUE-01', p.line, f'es gibt schon ein Preset {name}')
 ```

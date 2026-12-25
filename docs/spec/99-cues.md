@@ -14,7 +14,7 @@ needs:
 ---
 # Cues, Presets und das Pult
 
-Auf der Bühne drückt jemand die Leertaste, und in acht Sekunden wird aus dem ruhigen Wald ein Sturm. Was dabei wohin geht, schreibt die Show als Daten: ein Preset je Look, eine Liste von Cues, die Looks aufrufen, und Bindungen, die Tasten und Regler am Pult damit verbinden. Das Kapitel bringt die Regeln des Pakets „Cues“ ([[ADR-0170]]).
+Auf der Bühne drückt jemand die Leertaste, und in acht Sekunden wird aus dem ruhigen Wald ein Sturm. Was dabei wohin geht, schreibt die Show als Daten: ein Preset je Look, eine Liste von Cues, die Looks aufrufen, und Belegungen, die Tasten und Regler am Pult damit verbinden. Das Kapitel bringt die Regeln des Pakets „Cues“ ([[ADR-0170]]).
 
 Alles ruht auf einem Bild: Ein Cue ist eine Hand an den Fadern. Jedes Control hat einen Fader ([[SRC-16]]), und es gilt, wer ihn zuletzt bewegt hat, ein Mensch oder ein Cue ([[CUE-23]]). Das Programm merkt davon nichts als den Wert des Controls. Hier kommt der Sturm in einer Zehntelsekunde:
 
@@ -214,7 +214,45 @@ for head in ENTRY_OF:
     NO_PAIRS.append(head)
 ```
 
+Jeder Eintrag für sich, ob das Modell ihn liest:
+
+```pycon
+>>> def reads(head, *entries):
+...     return [ENTRY_OF[head](read(entry)[0]) is not None for entry in entries]
+>>> reads('Presets', '(Preset a {})', '(Preset a {w 0.1})', '(Preset a {w 0.1 w 0.2})', '(Preset a {w})')
+[True, True, False, False]
+>>> reads('Cues', '(Cue 1)', '(Cue 1 "Einlass")', '(Cue sturm :fade 1.0)', '(Cue)', '(Step 1)', '(Cue 1 :fade)')
+[True, True, True, False, False, False]
+>>> reads('Cues', '(Cue 1 :do [])', '(Cue 1 :do [(Send a b 1)])', '(Cue 1 :do (Send a b 1))', '(Cue 1 :do [(Send 5 b 1)])', '(Cue 1 :do [(Send a 5 1)])')
+[True, True, False, False, False]
+>>> reads('Bindings', '(Bind (midi-cc 127) w)', '(Bind (midi-cc 128) w)', '(Bind (key :a) neu)', '(Bind key neu)')
+[True, False, True, False]
+>>> reads('Bindings', '(Bind (key :a) (Go M))', '(Bind (key :a) (Go M :cue 1))', '(Bind (key :a) (Go M :on 1))', '(Bind (key :a) (Go M :cue [1]))')
+[True, True, False, False]
+```
+
 Die Namen darin löst das Modul auf wie im Code ([[MOD-14]]): Wer in einem Modul `(Send welt …)` schreibt, braucht `use`, und ebenso, wer ein Control, eine Cue-Liste oder einen Trigger eines anderen Moduls nennt. Wie ein Preset und ein Cue heißen, wissen nur die Presets und die Cues selbst.
+
+Hier heißen ein Preset, ein Cue und ein Eingang wie ein Operator des Moduls, und zwei Fälle eines Enums wie `Go` und `Send`:
+
+```fuga clean value=[0.0|0.0],[0.0|0.0],[0.25|3.0],[0.25|3.0]
+(module haupt)
+(use pult)
+[(control w) (float (port welt n))]
+;; @ 2 Desk (key :space)
+;; ---
+(module pult)
+(defop ruhe [] -> Float 0.25)
+(defop einlass [] -> Int 3)
+(defop cmd [] -> Int 4)
+(defenum Signal (Go) (Send))
+(Control w :default 0.0 :range [0 1])
+(Presets Looks (Preset ruhe {w (ruhe)}))
+(Cues M (Cue einlass :recall ruhe :do [(Send welt cmd (cmd)) (Send welt zahl (einlass))]))
+(Bindings Desk (Bind (key :space) (Go M :cue einlass)))
+(defisland welt :tick 120 :in [(cmd (Events Int)) (zahl (Events Int))] :out [(n Int :init 0)]
+  (let [n (+ (prev n 0) (fold 0 zahl (fn [a b] (+ a b))))] (send n -> n)))
+```
 
 ```python
 def places_of(tree, nodes):
@@ -238,8 +276,9 @@ def desk_words(tree):
         own += entry.items[:2] if isinstance(entry, Seq) else []                      # Preset and its name, Cue and its key, Bind and its source
     own += [cue.said[':recall'] for cue in all_cues([tree]) if ':recall' in cue.said]
     for action in actions_in([tree]):
-        own += [action.items[0], *(action.items[2:3] if send_of(action) and len(action.items) == 4 else action.items[2:] if go_of(action) else ())]
-        named += action.items[1:2]
+        target, word, *value = send_of(action) or go_of(action) or (None, None)     # word: the input of the island, the key of the cue
+        own += [action.items[0], word]
+        named.append(target)
     named += [does for bind, source, does in binds_in([tree]) if is_name(does)]
     return places_of(tree, own), places_of(tree, named)
 
@@ -249,14 +288,13 @@ for head in ENTRY_OF:
 
 
 def from_elsewhere(node, facts):
-    """May this name come from a module that is not in the program, or has it E-NAME-07 already (MOD-52)?"""
-    return facts.modules is not None and (any(node.path[:1] in m.places for m in facts.modules.outside)
-                                          or any(place == node.path for code, place, word, m in facts.modules.forced))
+    """May this name come from a module that is not in the program (MOD-52)?"""
+    return facts.modules is not None and any(node.path[:1] in m.places for m in facts.modules.outside)
 
 
 def later_ones(entries):
-    """The nodes of these pairs (node, what it is called) whose name stood there before."""
-    return [node for k, (node, name) in enumerate(entries) if name in [n for _, n in entries[:k]]]
+    """Those of these pairs (node, what it is called) whose name stood there before."""
+    return [(node, name) for k, (node, name) in enumerate(entries) if name in [n for _, n in entries[:k]]]
 
 
 def control_there(name, facts):
@@ -292,7 +330,7 @@ def control_there(name, facts):
 
 ## Go
 
-Was `show` sich von den Cue-Listen, den Blenden und Panic merkt, steht in `Desk`; ein Programm mit Cues, mit Bindungen oder mit einem Drehbuch, das ein `Go` oder ein `Panic` schreibt, hat einen. In jedem Tick von `show` geht erst jede laufende Blende weiter; dann gilt der Reihe nach, was in diesem Tick ankommt ([[CUE-58]]), und dann, was hinter `:then` dran ist. Was ein Cue bewegt, schreibt das Modell als Bewegung des Faders in diesem Tick; aus dem Fader rechnet `show` wie bei einer Hand, was es sendet ([[SRC-11]], [[SRC-14]]).
+Was `show` sich von den Cue-Listen, den Blenden und Panic merkt, steht in `Desk`; ein Programm mit Cues, mit Belegungen oder mit einem Drehbuch, das ein `Go` oder ein `Panic` schreibt, hat einen. In jedem Tick von `show` geht erst jede laufende Blende weiter; dann gilt der Reihe nach, was in diesem Tick ankommt ([[CUE-58]]), und dann, was hinter `:then` dran ist. Was ein Cue bewegt, schreibt das Modell als Bewegung des Faders in diesem Tick; aus dem Fader rechnet `show` wie bei einer Hand, was es sendet ([[SRC-11]], [[SRC-14]]).
 
 ```python
 @dataclass
@@ -316,8 +354,8 @@ class Blend:
 
 @dataclass
 class Waits:
-    """What stands behind the :then of a cue, as it is written, and when its time is over."""
-    actions: list
+    """What stands behind the :then of a cue, and when its time is over."""
+    actions: tuple
     since: int
     lasts: float
 
@@ -329,7 +367,6 @@ class Desk:
     weights: dict = field(default_factory=dict)     # control with an enum that a cue has moved -> {case: (value, weight)}
     waiting: dict = field(default_factory=dict)     # list of cues -> its Waits
     panics: list = field(default_factory=list)      # the times at which Panic went on, off, on …
-    swapped: bool = False                           # no tick of show has run since a swap
 
 
 def begin_desk(islands, text):
@@ -346,8 +383,7 @@ def desk_sends(islands, k):
     if islands.desk is None:
         return lines_sent(islands, k)
     blends_on(islands, k)
-    if islands.desk.swapped:
-        stands_anew(islands, k)
+    stands_anew(islands, k)
     sent = [s for line in islands.script if line.k == k for s in ON_A_LINE.get(line.kind, by_a_line)(islands, line, k)]
     return weights_sent(islands) + sent + sent_after(islands, k)
 
@@ -396,13 +432,13 @@ def go_to(islands, name, key, k):
     lasts = host_value(islands, cue.said[':fade'], k) if ':fade' in cue.said else 0.0
     for control, value in moved_by(islands, name, before, k).items():
         bring(islands, control, k, value, lasts)
-    desk.waiting[name] = Waits([text_of(a) for a in behind_word(cue, ':then')], k, lasts)
+    desk.waiting[name] = Waits(behind_word(cue, ':then'), k, lasts)
     return [s for action in behind_word(cue, ':do') for s in do_action(islands, action, k)]
 
 
 def behind_word(cue, word):
-    """The actions behind :do or :then; none where the cue does not have it."""
-    return cue.said[word].items if word in cue.said else ()
+    """The actions behind :do or :then; none where the cue does not have it or is not there."""
+    return cue.said[word].items if cue is not None and word in cue.said else ()
 
 
 def do_action(islands, action, k):
@@ -475,10 +511,7 @@ def by_hand(islands, name, k, value):
 
 
 def blends_on(islands, k):
-    """Each fader that a hand moves in this tick, and each on its way, goes to where it stands in tick k."""
-    for name, moves in list(islands.faders.items()):
-        if k in moves:
-            by_hand(islands, name, k, moves[k])
+    """Each fader on its way goes to where it stands in tick k."""
     for name, blend in list(islands.desk.blends.items()):
         on_its_way(islands, name, blend, k)
 
@@ -488,10 +521,10 @@ def way_between(trees, name):
     """How the fader of a control goes from one value to another: ENUM, the type the library or an instance mixes, or None for a jump
     (CUE-26, CUE-27)."""
     t = typing(gather(trees))
-    typ = resolved(control_type(name, t))
+    typ, declared = resolved(control_type(name, t)), next(n for n in t.facts.notes['controls'] if n.items[1].text == name)
     if cases_of(typ, t) is not None:
         return ENUM
-    return typ if has('Lerp', typ, t.facts.top[0], t) else None
+    return typ if has('Lerp', typ, declared, t) else None
 
 
 ENUM = 'enum'
@@ -618,16 +651,18 @@ ON_A_LINE = {'(Go': lambda islands, line, k: go_to(islands, *line.value, k), '(P
 
 ## Swap
 
-Was `show` sich merkt, geht über einen Swap mit; der erste Tick danach vergleicht den Stand jeder Liste mit dem, was die neue Fassung sagt. Ein Beispiel mit Trennzeilen schreibt kein Drehbuch ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
+Was `show` sich merkt, geht über einen Swap mit; in jedem Tick vergleicht es den Stand jeder Liste mit dem, was im Programm steht, und nach einem Swap kann das etwas anderes sein. Was ein Neustart des Hosts mit dem aktiven Cue, den Fadern und Panic tut, sagt [[ADR-0170]] nicht; das Modell rechnet kein Beispiel, in dem beides vorkommt. Ein Beispiel mit Trennzeilen schreibt kein Drehbuch ([[72-sources]]). Für die Regeln hier rechnet `over_swaps` eine Sitzung, in der das Drehbuch der ersten Fassung weitergeht.
 
 ```python
 def desk_after_swap(s, new):
-    """What show holds goes on in the new version, for the controls it still has."""
+    """What show holds goes on in the new version, for the lists and the controls it still has (CUE-51, CUE-57)."""
     old, there = s.islands.desk, control_names(new.islands)
     new.islands.script, new.islands.faders = s.islands.script, {c: moves for c, moves in s.islands.faders.items() if c in there}
     if old is not None:
         blends, weights = ({c: x for c, x in held.items() if c in there} for held in (old.blends, old.weights))
-        new.islands.desk = Desk(dict(old.stands), blends, weights, dict(old.waiting), old.panics, True)
+        stands = {name: stand for name, stand in old.stands.items() if list_named(new.islands, name) is not None}
+        new.islands.desk = Desk(stands, blends, weights, {}, old.panics)
+        new.islands.desk.waiting = {name: still_there(new.islands, name, waits) for name, waits in old.waiting.items() if name in stands}
 
 
 SWAPPED.append(desk_after_swap)
@@ -639,10 +674,16 @@ def over_swaps(text, ticks, *later):
     for until, following in zip(later[::2] + (ticks,), later[1::2] + (None,)):
         while next_time(s.islands, s.done) < DISPLAY.begins(until):
             for name, value, effects in next_instant(s.islands, s.cells, s.done, None):
-                s.ran.add(name)
                 seen += [value] if name == 'main' else []
         s = s if following is None else SWAPS[0](s, read(following), True)
     return seen
+```
+
+Was dabei an Zustand verloren geht, gilt als bestätigt ([[SWAP-30]]):
+
+```pycon
+>>> over_swaps('(let [n (+ (prev n 0) 1)] n)', 4, 1, '0')
+[1, 0, 0, 0]
 ```
 
 ![[CUE-51]]
@@ -670,14 +711,16 @@ def enums_blended(facts):
     """The names of the controls with an enum that a cue with :fade sets."""
     t = typing(facts)
     return {c for cue in all_cues(facts.top) if ':fade' in cue.said for c in set_by(cue, facts.top)
-            if control_there(c, facts) and cases_of(resolved(control_type(c, t)), t) is not None}
+            if cases_of(resolved(control_type(c, t)), t) is not None}
 
 
 def weighed_by(node, facts, seen=()):
     """The control whose value the first argument of an xfade is, itself or by a name a let binds to it; None for another."""
     b = next((u.binding for u in facts.uses if u.path == node.path), None) if is_name(node) else None
     value = let_value(b, facts) if b is not None and b not in seen else None
-    return control_read(node) if value is None else weighed_by(value, facts, (*seen, b))
+    if value is not None:
+        return weighed_by(value, facts, (*seen, b))
+    return control_read(node) if any(n is node for key in ('control-reads', 'port-reads') for n in facts.notes.get(key, [])) else None
 ```
 
 ![[CUE-60]]

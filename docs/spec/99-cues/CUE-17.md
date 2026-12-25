@@ -23,6 +23,18 @@ Satz N17 zu F9 ([[ADR-0170]]). Eine Show hat ein Ende, und ein Druck zu viel sol
 ;; @ 8 (Go M :cue 1)
 ```
 
+Eine Liste ohne Cues hat keinen ersten:
+
+```fuga clean value=0.5,0.5
+(Control w :default 0.5 :range [0 1])
+(Cues M)
+(Cues L :update-fade 0.1)
+(Bindings Desk (Bind (key :space) (Go M)) (Bind (key :a) (Go L)))
+(control w)
+;; @ 0 Desk (key :space)
+;; @ 0 Desk (key :a)
+```
+
 Auch seine Aktionen gehen nicht noch einmal hinaus, und was hinter `:then` wartet, wartet weiter ([[CUE-36]]):
 
 ```fuga clean value=0.0,1.0,1.0,1.0

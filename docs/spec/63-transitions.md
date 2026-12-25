@@ -159,14 +159,14 @@ Den Wert hinter `:time` liest der Prüfer wie jeden anderen Ausdruck, dort, wo d
 Jeder Eintrag der Gewichte gehört zum ersten Zweig, dessen Muster seinen Wert trifft; ein Zweig läuft, wenn er einen Eintrag hat, und sein Gewicht ist die Summe seiner Einträge ([[FADE-10]]). Bevor die Zweige laufen, sagt das `xfade` jeder Funktion in `BRANCHING` ([[35-if]]) für jeden Zweig, ob er läuft; dann rechnet jeder Zweig, der läuft, in der Folge im Text, mit den Namen seines Musters an seiner Stelle ([[MATCH-02]]). Mehrere Einträge treffen einen Zweig nur, wo `_` das ganze Muster ist; ein Name ist dort ein Fehler ([[FADE-49]]).
 
 ```python
-WEIGHED = [lambda node, value, run: ((value, 1.0),)]    # the first argument, its value -> (value, weight) for each case it gives (99-cues)
+WEIGHED = [lambda node, value, env, run: ((value, 1.0),)]    # the first argument, its value -> (value, weight) for each case it gives (99-cues)
 
 
 @form('xfade')
 def eval_xfade(node, env, run):
     weights, options, branches = xfade_parts(node)
     value, *t = all_of([tried(evaluate, e, env, run) for e in [weights] + ([options[TIME]] if TIME in options else [])])
-    entries = timed(node, value, *t, run) if t else WEIGHED[0](weights, value, run)
+    entries = timed(node, value, *t, run) if t else WEIGHED[0](weights, value, env, run)
     shares, lost = [[] for _ in branches], []
     for v, w in entries:                                 # one without a branch meets a hole (FADE-12)
         k = next((k for k, pair in enumerate(branches) if matched(pair.items[0], v) is not None), None)

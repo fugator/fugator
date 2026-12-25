@@ -35,6 +35,11 @@ Was anders dasteht, kennt das Modell nicht, auch dasselbe Control zweimal; die E
 
 ```fuga open=library
 (Control w :default 0.0 :range [0 1])
+(Presets Looks (Preset a {w}) (Preset b {w 0.5}))
+```
+
+```fuga open=library
+(Control w :default 0.0 :range [0 1])
 (Presets)
 (do (Presets Looks (Preset a {w 0.5})) 1)
 ```

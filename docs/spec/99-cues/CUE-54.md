@@ -25,3 +25,14 @@ True
 >>> over_swaps(text, 12, 4, '(Control w :default 0.0 :range [0 1]) (control w)') == over_swaps(text, 12)
 True
 ```
+
+Die Liste merkt sich, wo sie stand. Kommt der Cue mit einem späteren Swap wieder, ist er wieder der aktive, und was sich an ihm geändert hat, gilt:
+
+```pycon
+>>> text = '''(Control w :default 0.0 :range [0 1])
+... (Cues M :update-fade 0.0 (Cue 1 :set {w 0.0}) (Cue 2 :set {w 0.8}) (Cue 3 :set {w 0.4}))
+... (control w)
+... ;; @ 0 (Go M :cue 2)'''
+>>> [round(x, 3) for x in over_swaps(text, 6, 2, text.replace(' (Cue 2 :set {w 0.8})', ''), 4, text.replace('0.8', '0.6'))]
+[0.0, 0.8, 0.8, 0.8, 0.8, 0.6]
+```
