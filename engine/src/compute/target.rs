@@ -9,7 +9,6 @@ use super::Walk;
 use super::cells::Key;
 use super::lifted::one_of;
 use super::vertex::numbers;
-use crate::{Lack, Size};
 use crate::check::NON_FINITE;
 use crate::column::{Data, Extent, Names, Of, Raster};
 use crate::draw::{
@@ -18,6 +17,7 @@ use crate::draw::{
 use crate::half::half;
 use crate::library::Vector;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
+use crate::{Lack, Size};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
 const DEPTH: &str = "depth";
@@ -128,7 +128,9 @@ impl Walk<'_, '_, '_> {
             Some(&self.computed((instance, node)).data)
         };
         let blend = match given(Says::Blend) {
-            Some(Data::Keyword(words)) => Blend::of(&words[lane]).expect("there is this way to mix"),
+            Some(Data::Keyword(words)) => {
+                Blend::of(&words[lane]).expect("there is this way to mix")
+            }
             Some(_) => unreachable!("the checker gives it the type Keyword"),
             None => Blend::Over,
         };

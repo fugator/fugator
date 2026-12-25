@@ -150,6 +150,12 @@ fn passed_on(shown: Shown, is_itself: bool) -> Shown {
 }
 
 impl Scoped {
+    /// For each node whether the text shows that its value is no events.
+    pub(crate) fn no_events(&self, tree: &Tree<'_>) -> Vec<bool> {
+        let shown = shown(tree, self);
+        shown.into_iter().map(|of| of == Shown::Nothing).collect()
+    }
+
     /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, without being
     /// that value itself, the one that is matched, for a name in a pattern of a `match`.
     fn bound_to(&self, binding: usize) -> Option<(usize, bool)> {

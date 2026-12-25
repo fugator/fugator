@@ -301,10 +301,12 @@ impl Checker<'_, '_> {
                     of.mixes = true;
                     of.forms = methods.iter().filter(is_of_lerp).copied().collect();
                     of.by_its_place = of.forms.clone();
-                    let is_said = |typ: &Type| !self.types.has_variable(*typ) && !self.types.holds_any(*typ);
+                    let is_said =
+                        |typ: &Type| !self.types.has_variable(*typ) && !self.types.holds_any(*typ);
                     if let Some(typ) = typ.filter(is_said) {
                         let taken = self.instances_at(typ, &instances);
-                        of.by_its_place.retain(|&form| taken.contains(&instance(form)));
+                        of.by_its_place
+                            .retain(|&form| taken.contains(&instance(form)));
                     }
                     // A call with too many or too few arguments mixes nothing.
                     if types.is_empty() && !matches!(role, Role::Fade { .. }) {

@@ -94,10 +94,7 @@ impl<'t> Walk<'t, '_, '_> {
     /// Nothing in this call runs, as it is unfinished (HOLE-05).
     pub(super) fn does_not_run(&mut self, (instance, node): Key, active: &[bool], why: &Lack) {
         self.lacks_any = true;
-        let why: Lacks = active
-            .iter()
-            .map(|&on| on.then(|| why.clone()))
-            .collect();
+        let why: Lacks = active.iter().map(|&on| on.then(|| why.clone())).collect();
         self.leaves_open((instance, node), &why);
         let frame = self.frames.get_mut(&instance).expect("it computes");
         frame.has_no_value(node, why);

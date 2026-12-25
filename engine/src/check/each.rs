@@ -2,6 +2,7 @@
 //! what it gives (EACH-03), and what is found by the kind and the length of its collections (COLL-13,
 //! COLL-19 to COLL-21, COLL-54, COLL-57, COLL-64, EACH-31, EACH-32).
 
+use std::cell::OnceCell;
 use std::collections::HashSet;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
@@ -324,6 +325,7 @@ impl Checker<'_, '_> {
     fn shown_events(&self) -> Vec<Option<bool>> {
         let scoped = self.scoped;
         let mut of = vec![Some(false); scoped.roles.len()];
+        let no_events = OnceCell::new();
         for &id in &scoped.order {
             of[id] = match &scoped.roles[id] {
                 Role::Read(read) => Some(scoped.outside.reads[*read].seen),
@@ -331,20 +333,28 @@ impl Checker<'_, '_> {
                 Role::If { .. } if self.tree.head(id) == Some("when") => Some(false),
                 Role::If {
                     then, otherwise, ..
-                } => either([of[*then], of[*otherwise]])
-                    .or_else(|| self.events_by_type(id, &scoped.roles[id], &of)),
+                } => either([of[*then], of[*otherwise]]),
                 Role::Match { branches, .. } => {
                     let values = branches.iter().map(|&branch| match scoped.roles[branch] {
                         Role::Branch { expression, .. } => of[expression],
                         _ => Some(false),
                     });
-                    either(values).or_else(|| self.events_by_type(id, &scoped.roles[id], &of))
+                    either(values)
                 }
                 Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
                     of[*body.last().expect("a body has an expression")]
                 }
                 Role::ForEach { pairs, .. } => of[pairs[0].1],
-                role => self.events_by_type(id, role, &of),
+                role => self.events_by_type(id, role, &of).or_else(|| {
+                    let Role::Name(used) = role else {
+                        return None;
+                    };
+                    // A name in a pattern, where the value that is matched is none.
+                    let form = scoped.bindings[scoped.uses[*used].binding].form();
+                    let is_matched = matches!(scoped.roles[form], Role::Branch { .. });
+                    let none = || scoped.no_events(self.tree);
+                    (is_matched && no_events.get_or_init(none)[id]).then_some(false)
+                }),
             };
         }
         of
