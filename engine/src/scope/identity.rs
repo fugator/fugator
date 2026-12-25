@@ -12,13 +12,6 @@ use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Item, Tree, apart, is_of_a_hold};
 
-/// The text of a call site, or why nobody knows it.
-pub(crate) type CallSite = Result<String, &'static str>;
-
-/// The reason to stop at a `random` or a `new-id` in a `hold-when`: its call site names the binding that the
-/// `hold-when` stands for, and no rule says what that is called (REWRITE-03, RAND-02).
-const IN_A_HOLD: &str = "random in a hold-when";
-
 /// The reason to stop where no one sees whether a salt reads the place of a texel (box `salt-reads`).
 const SALT: &str = "salt-reads";
 
@@ -59,9 +52,10 @@ pub(super) fn add(tree: &Tree<'_>, modules: &Modules, scoped: &mut Scoped) {
 /// The call site of each call of `random`, `new-id` and an operator of the program, as a text
 /// (RAND-02): the island or definition it stands in, the names of the `let` and the branches around
 /// it from outside in, and the number of the call among those of its kind under the innermost of
-/// them. A call in a method of an instance has none, and neither has one of a method (box
-/// `call-sites`); which one a call in a `hold-when` has, nobody knows ([`IN_A_HOLD`]).
-fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, CallSite> {
+/// them. A binding that takes a pair apart has the name of both (DATA-45), and that of a `hold-when`, which no text
+/// writes, has none. A call in a method of an instance has no site, and neither has one of a method (box
+/// `call-sites`).
+fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, String> {
     /// What counts together under one name.
     #[derive(PartialEq, Eq, Hash)]
     enum Kind {
@@ -95,7 +89,10 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     // For the expression of a binding of a `let` its name; `_` is none.
     let mut names = vec![None; nodes.len()];
     for binding in &scoped.bindings {
-        if scoped.roles[binding.form()].is_let() {
+        let is_written = tree
+            .leaf(binding.name)
+            .is_some_and(|name| !is_of_a_hold(name));
+        if is_written && scoped.roles[binding.form()].is_let() {
             names[binding.expression] = Some(binding.name);
         }
     }
@@ -104,7 +101,7 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     // A node comes before what stands in it.
     for (id, node) in nodes.iter().enumerate() {
         if let (Some(here), Some(name)) = (at[id], names[id]) {
-            at[id] = Some(way(Some(here), leaf(name).into()));
+            at[id] = Some(way(Some(here), apart::as_written(leaf(name)).into()));
         }
         let Some(here) = at[id] else {
             continue;
@@ -144,32 +141,22 @@ fn sites(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> HashMap<usize, 
     let text = |(id, way, number): (usize, usize, usize)| {
         let mut names = Vec::new();
         let mut next = Some(way);
-        let mut unnamed = None;
         while let Some(way) = next {
             let (last, name) = &ways[way];
-            if is_of_a_hold(name) {
-                unnamed = Some(IN_A_HOLD);
-            } else if apart::is_a_pair(name) {
-                unnamed = unnamed.or(Some(apart::UNNAMED));
-            }
             names.push(name.as_ref());
             next = *last;
         }
         names.reverse();
-        let site = match unnamed {
-            Some(reason) => Err(reason),
-            None => Ok(format!("{}#{number}", names.join("/"))),
-        };
-        (id, site)
+        (id, format!("{}#{number}", names.join("/")))
     };
     numbered.into_iter().map(text).collect()
 }
 
-/// ID-06: a `new-id` without a salt in a `fn` that an operator, built in or of the program, gets as
-/// an argument, there or by the name a `let` binds to it.
+/// ID-06, ID-09: a `new-id` without a salt in a `fn` that an operator, built in or of the program, or a method gets
+/// as an argument, there or by the name a `let` binds to it.
 fn without_a_salt(tree: &Tree<'_>, scoped: &mut Scoped) {
     let is_an_operator = |node: usize| match scoped.roles[node] {
-        Role::Call { defop, .. } => scoped.defops[defop].method.is_none(),
+        Role::Call { .. } => true,
         Role::Apply(_)
         | Role::Record { .. }
         | Role::Case { .. }

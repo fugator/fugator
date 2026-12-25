@@ -98,19 +98,21 @@ fn a_name_in_a_vector_looks_back() {
     );
 }
 
-/// NR-120: nothing says how a call site and a cell under such a vector are called.
+/// DATA-45: a binding that takes a pair apart has the name of both, and a cell under it goes there at a swap.
 #[test]
-fn what_is_named_after_a_vector_stops() {
-    for text in [
-        "(let [[a b] (pair (random) 1)] a)",
-        "(let [[a b] (pair (let [n (+ (prev n 0) 1)] n) 1)] a)\n;; === swap 3\n\
-         (let [[a b] (pair (let [n (+ (prev n 0) 1)] n) 2)] a)",
-    ] {
-        let Outcome::Stop { reason, .. } = answer(text) else {
-            panic!("{text}: it does not stop");
-        };
-        assert_eq!(reason, "NR-120", "{text}");
-    }
+fn what_is_named_after_a_vector_has_the_name_of_both() {
+    let counts =
+        |of: &str| format!("(let [[a b] (pair (let [n (+ (prev n 0) 1)] n) {of})] (+ a (* 10 b)))");
+    // The count goes on, so after the swap it is as if the new version had run from the beginning.
+    let swapped = format!("{}\n;; === swap 3\n{}", counts("1"), counts("2"));
+    let [now, before, after] = [swapped, counts("1"), counts("2")].map(|text| values(&text));
+    assert_eq!(now[..3], before[..3]);
+    assert_eq!(now[3..], after[3..]);
+    // Another name for one of both is another call site (RAND-02).
+    let random = |name: &str| values(&format!("(let [[a {name}] (pair (random) 1)] a)"));
+    assert_eq!(random("b"), random("b"));
+    assert_ne!(random("b"), random("c"));
+    assert_ne!(random("b"), values("(let [a (random)] a)"));
 }
 
 /// DATA-12 to DATA-18, DATA-41 to DATA-43: what reads a map says the same as what changed it.

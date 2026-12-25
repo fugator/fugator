@@ -29,7 +29,7 @@ impl Walk<'_, '_, '_> {
     /// The text of the place of this call.
     fn site(&self, id: usize) -> Result<&str, &'static str> {
         let site = self.scoped.sites.get(&id).ok_or(CALL_SITES)?;
-        site.as_deref().map_err(|&reason| reason)
+        Ok(site)
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that

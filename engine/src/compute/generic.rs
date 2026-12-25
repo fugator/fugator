@@ -16,8 +16,8 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        if of.takes_no_events() {
-            for &arg in args {
+        for (place, &arg) in args.iter().enumerate() {
+            if of.takes_no_events(place) {
                 self.no_events((instance, arg))?;
             }
         }

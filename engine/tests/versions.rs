@@ -463,6 +463,44 @@ fn a_changed_body_runs_with_the_swap() {
     }
 }
 
+/// EVERY-25: a function that the body of an `every-when` hands to what calls it is code of that body like one that it
+/// calls itself, whatever way it takes; one that nobody calls is none.
+#[test]
+fn a_function_that_is_handed_on_is_code_of_the_body() {
+    let version = |body: &str, sign: &str| {
+        format!(
+            "(defop own [(a Int) (x Int)] -> Int ({sign} a x))
+             (defop on [(f (Fn [Int Int] Int))] -> Int (f 1 2))
+             (defop named [:f (f (Fn [Int Int] Int))] -> Int (on f))
+             (defop never [(f (Fn [Int Int] Int))] -> Int 7)
+             (defop back [(f (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
+             (defop which [] -> (Fn [Int Int] Int) own)
+             (let [t (+ (prev t 0) 1) here (fn [f] (f 1 2))] (every-when (= t 1) {body}))"
+        )
+    };
+    let over = |body: &str, k: usize| {
+        let [old, new] = ["+", "-"].map(|sign| version(body, sign));
+        numbers(&format!("{old}\n;; === swap {k}\n{new}"))
+    };
+    for k in [2, 5] {
+        let called = over("(own 1 2)", k);
+        assert_ne!(called[k], called[k - 1]);
+        for body in [
+            "(on own)",
+            "(named :f own)",
+            "(here own)",
+            "(fold 1 [2] own)",
+            "(let [f own] (f 1 2))",
+            "(let [f (which)] (f 1 2))",
+            "(on (back own))",
+            "(on (fn [a x] (own a x)))",
+        ] {
+            assert_eq!(over(body, k), called, "{body}");
+        }
+        assert_eq!(over("(never own)", k), over("7", k));
+    }
+}
+
 /// STORE-21, ADR-0076: after a restart the program runs as at its first start, whether its text is
 /// written again or not.
 #[test]

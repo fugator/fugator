@@ -26,15 +26,11 @@ impl Walk<'_, '_, '_> {
     pub(super) fn begin_asking(
         &mut self,
         (instance, id): Key,
-        of: Generic,
         args: &[usize],
         active: &[bool],
     ) -> Result<bool, &'static str> {
         if args.iter().any(|&arg| !self.has((instance, arg), active)) {
             return Ok(false);
-        }
-        if of.takes_no_events() {
-            self.no_events((instance, args[0]))?;
         }
         let lists = self.elements_in((instance, args[0]));
         let calls = self.call_with_each((instance, id), &lists, (instance, args[1]), active)?;

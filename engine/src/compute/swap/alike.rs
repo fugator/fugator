@@ -17,9 +17,7 @@ use super::structure::Sure;
 use super::{NEW, OLD};
 use crate::read::Bracket;
 
-/// The reasons to stop where the ways lead to different pairs: a literal is of structure in one version
-/// alone; no rule says whether one is.
-const IN_ONE_VERSION: &str = "NR-203";
+/// The reason to stop where the ways lead to different pairs: no rule says whether a literal is of structure.
 const STRUCTURE: &str = "structure";
 
 /// The reason to stop at more ways than these, and over how many nodes they go together.
@@ -82,10 +80,12 @@ struct Group {
     texts: Vec<u32>,
     types: Vec<u32>,
     sure: Vec<Sure>,
+    /// Those of each version alone.
+    by_version: [Vec<Sure>; 2],
 }
 
 impl Group {
-    fn add(&mut self, [text, of]: [u32; 2], sure: Sure) {
+    fn add(&mut self, side: usize, [text, of]: [u32; 2], sure: Sure) {
         fn note<T: PartialEq>(all: &mut Vec<T>, one: T) {
             if !all.contains(&one) {
                 all.push(one);
@@ -94,15 +94,18 @@ impl Group {
         note(&mut self.texts, text);
         note(&mut self.types, of);
         note(&mut self.sure, sure);
+        note(&mut self.by_version[side], sure);
     }
 
     /// The ways to count them: each says which of them count by their texts, those from this on; none of
-    /// them where nothing stands. Of the others only their types count.
+    /// them where nothing stands. Of the others only their types count. Those that are of structure in one version all
+    /// count (SWAP-54).
     fn ways(&self) -> Vec<Option<Sure>> {
-        if self.texts.len() == 1 {
+        let is_structure = |sure: &Vec<Sure>| matches!(sure[..], [Sure::Structure]);
+        if self.texts.len() == 1 || self.by_version.iter().any(is_structure) {
             return vec![Some(Sure::Value)];
         }
-        if let ([_], [Sure::Value | Sure::Structure]) = (&self.types[..], &self.sure[..]) {
+        if let ([_], [Sure::Value]) = (&self.types[..], &self.sure[..]) {
             return vec![Some(Sure::Structure)];
         }
         // One way for all of them, and one for each sort of them that does not count.
@@ -115,11 +118,6 @@ impl Group {
             });
         }
         ways
-    }
-
-    /// Whether they are of one type and it is known of each whether it is of structure.
-    fn is_known(&self) -> bool {
-        self.types.len() == 1 && !self.sure.contains(&Sure::Open)
     }
 }
 
@@ -153,7 +151,8 @@ impl Together {
 
 /// The parts of a program in which these forms lie, each once.
 fn parts(version: &Version<'_>, forms: Vec<usize>) -> Vec<Range<usize>> {
-    let forms = forms.into_iter().map(|form| version.side.nodes_of(form));
+    let ends = &version.side.scoped.ends;
+    let forms = forms.into_iter().map(|form| form..ends[form]);
     let mut forms: Vec<Range<usize>> = forms.collect();
     forms.sort_unstable_by_key(|of| (of.start, Reverse(of.end)));
     let mut out: Vec<Range<usize>> = Vec::new();
@@ -243,13 +242,7 @@ pub(super) fn paired(
         match &pairs {
             None => pairs = Some(now),
             Some(before) if *before == now => {}
-            Some(_) => {
-                let is_known = open.iter().all(|root| groups[root].is_known());
-                return Err(match is_known {
-                    true => IN_ONE_VERSION,
-                    false => STRUCTURE,
-                });
-            }
+            Some(_) => return Err(STRUCTURE),
         }
     }
     Ok(pairs.expect("there is one way at least"))
@@ -339,18 +332,10 @@ impl Alike<'_, '_> {
                 let mut todo = vec![(*first.entry(form.masked).or_insert(here), here)];
                 while let Some((a, b)) = todo.pop() {
                     // The `n` of an `every` stands for the `pulse-every` that counts to it.
-                    // Where an `is` has its case, the `match` it stands for has the branch that gives `true`, so
-                    // only these `true` come together, and they are alike.
                     let is_a_leaf = |(side, node): (usize, usize)| trees[side].leaf(node).is_some();
                     let counted =
                         |(side, node): (usize, usize)| (side, trees[side].children(node)[1]);
-                    // What a `became?` or its `is` looks at is what the `match` in the `rising` does.
-                    let is_an_edge = |(side, node): (usize, usize)| {
-                        sides[side].is_of_an_edge(node).is_some() || sides[side].is_in_an_edge(node)
-                    };
-                    let looked = |(side, node): (usize, usize)| (side, sides[side].looked(node));
                     let (a, b) = match (is_a_leaf(a), is_a_leaf(b)) {
-                        _ if is_an_edge(a) || is_an_edge(b) => (looked(a), looked(b)),
                         (true, false) => (a, counted(b)),
                         (false, true) => (counted(a), b),
                         _ => (a, b),
@@ -390,7 +375,7 @@ impl Alike<'_, '_> {
                 let words = [version.code.whole[node], self.type_of(side, node)];
                 let root = self.together.root(self.number(side, node));
                 let sure = version.structure()[node];
-                out.entry(root).or_default().add(words, sure);
+                out.entry(root).or_default().add(side, words, sure);
             }
         }
         out

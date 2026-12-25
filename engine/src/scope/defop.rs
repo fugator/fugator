@@ -13,12 +13,10 @@ use super::definitions::Meaning;
 use super::effect::top_of;
 use super::interface::Variable;
 use super::texel::Dimensions;
-use super::{
-    CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, LETTERS, Role, Step, Walk, unknown,
-};
+use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, Walk, unknown};
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::library::{Spatial, Vector};
 use crate::module;
 use crate::op::Op;
@@ -154,7 +152,9 @@ const DEFAULTS: &str = "default that is no literal";
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
-        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
+        ("NoteEvent" | "ControlChange" | "TouchPoint" | "Body", 0) => part::DEVICES,
+        ("Layout", 0) => part::LETTERING,
+        ("Stereo", 0) => part::STEREO,
         _ => return None,
     })
 }
@@ -189,7 +189,7 @@ impl<'a> Reading<'a> {
 
     /// Whether the model knows a type here that the engine lacks. That is no reason to stop any more then.
     pub(super) fn drops_what_the_engine_lacks(&mut self) -> bool {
-        self.lacks.take_if(|(_, why)| *why != LETTERS).is_some()
+        self.lacks.take().is_some()
     }
 
     /// Of a signature that has these variables from the start.
@@ -248,12 +248,16 @@ pub(crate) struct Defop {
     pub(crate) types: Vec<Declared>,
     pub(crate) result: Declared,
     pub(crate) body: Vec<usize>,
-    /// The checker gives its body types. It does not look at an option that the model does not know, at a
-    /// method that does not fit its interface (IFACE-09), nor at a second instance (IFACE-05).
+    /// The checker gives its body types. It does not look at an option that the model does not know, nor at a method in
+    /// an instance of what is no interface of the program.
     pub(crate) is_typed: bool,
-    /// It stands in an instance of an interface whose name is like a hole: nothing says what its body gives
-    /// (FIND-12).
+    /// It stands in an instance of an interface whose name is like a hole, or two methods there have its name: nothing
+    /// says what its parameters are and what it gives (FIND-12, TYPE-33).
     pub(crate) fits_anything: bool,
+    /// The parameters of a method in an instance of which the interface says nothing: each is like a hole. And whether it
+    /// says nothing of what the method gives (IFACE-41).
+    pub(crate) holes: Vec<usize>,
+    pub(crate) gives_anything: bool,
     /// It promises to be pure (PURE-16).
     pub(super) pure: bool,
     /// It is a method of an instance: it reads nothing and has no state (PURE-22).
@@ -297,6 +301,8 @@ impl Defop {
             body: Vec::new(),
             is_typed: true,
             fits_anything: false,
+            holes: Vec::new(),
+            gives_anything: false,
             pure: false,
             free: false,
             sign: None,
@@ -320,17 +326,6 @@ impl Defop {
         let named = self.named.iter().position(|name| name == word)?;
         Some(self.positional() + named)
     }
-}
-
-/// How the arguments of a call fit the parameters of the `defop` it names.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub(crate) enum Fit {
-    /// Each parameter has its argument or its default.
-    Fits,
-    /// They do not (DEFOP-34): the arguments of the call are those written, without keywords.
-    Misses,
-    /// The name is like a hole (FIND-12): the arguments of the call are those written.
-    Hole,
 }
 
 impl Tree<'_> {
@@ -394,18 +389,10 @@ impl Tree<'_> {
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// A call of a `defop` (DEFOP-02).
-    pub(super) fn call(
-        &mut self,
-        node: usize,
-        defop: usize,
-        children: &[usize],
-        context: Context,
-        is_a_hole: bool,
-    ) {
+    pub(super) fn call(&mut self, node: usize, defop: usize, children: &[usize], context: Context) {
         let written = &children[1..];
-        let (args, walked, fit) = match self.arguments(defop, written) {
-            _ if is_a_hole => (written.to_vec(), written.to_vec(), Fit::Hole),
-            Some((args, walked)) => (args, walked, Fit::Fits),
+        let (args, walked, fits) = match self.arguments(defop, written) {
+            Some((args, walked)) => (args, walked, true),
             None => {
                 let of = &self.out.defops[defop];
                 let is_no_word = |&&k: &&usize| self.keyword(k).is_none();
@@ -413,7 +400,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                     true => written.to_vec(),
                     false => written.iter().filter(is_no_word).copied().collect(),
                 };
-                (args.clone(), args, Fit::Misses)
+                (args.clone(), args, false)
             }
         };
         self.name_of_defop(node, context);
@@ -423,7 +410,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.out.roles[node] = Role::Call {
             defop,
             args,
-            fit,
+            fits,
             branch: context.branch,
             reader: context.reader,
         };
@@ -471,7 +458,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some("instance" | "derive") => {
                     self.broken(node, "E-FORM-04", &[], Context::default());
                 }
-                _ => self.beside_the_top(node),
+                _ => {
+                    self.found("E-FORM-04", self.line(node));
+                    self.unread_definition(node);
+                }
             };
         }
         if let Some(lines) = self.wrong.remove(&node) {
@@ -651,11 +641,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         for node in wrong {
             self.of_a_type("E-TYP-03", self.line(node));
-            if self.is_one_beside_the_top(node) {
-                // Whether the name of such a definition is one of a type hangs in the model on whether anything else
-                // names it, too (FIND-12).
-                self.unstated(part::FAULT);
-            }
         }
         if let Some(node) = reading.unknown {
             self.open_at(node, part::LIBRARY);
@@ -663,29 +648,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some((node, part)) = reading.lacks {
             self.unstated_at(node, part);
         }
-    }
-
-    /// Whether a name that stands for no type is one that a definition beside the top level has, which is like a hole,
-    /// and something else names it, too, or the definition stands in a chain. Beside the parameters of a `defop`, which
-    /// are no type either, the finding stands all the same.
-    fn is_one_beside_the_top(&self, node: usize) -> bool {
-        let tree = self.tree;
-        let Some(name) = self.leaf(node) else {
-            return false;
-        };
-        if self.is_defined_beside_the_top(name).is_none() {
-            return false;
-        }
-        let around = tree.parent(node).map(|of| tree.children(of));
-        let is_beside_parameters = match around {
-            Some(&[_, first, params, ..]) => {
-                first == node
-                    && tree.square(params).is_some()
-                    && self.line(params) == self.line(node)
-            }
-            _ => false,
-        };
-        !is_beside_parameters && self.is_named_beside(name, node)
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
@@ -708,7 +670,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             Some((self.name(head)?, args))
         });
         match written {
-            Some((head, _)) if self.definitions.holes.contains(head) => Declared::Untyped,
+            // `(x/T Int)` is no type (FAIL-42).
+            Some((head, _))
+                if self.definitions.holes.contains_key(head) && !module::is_prefixed(head) =>
+            {
+                Declared::Untyped
+            }
             Some(("List", &[of])) if !self.definitions.types.contains_key("List") => {
                 Declared::List(Rc::new(self.declared(of, depth + 1, reading)))
             }
@@ -770,21 +737,20 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// The type that a name alone means.
     fn named_type(&self, node: usize, name: &'a str, reading: &mut Reading<'a>) -> Declared {
         // What stands behind a prefix that names no module of the program, MOD-23 or MOD-46 reports.
-        if module::is_prefixed(name) || self.definitions.holes.contains(name) {
+        if module::is_prefixed(name) || self.definitions.holes.contains_key(name) {
             return Declared::Untyped;
         }
         if let Some(plain) = Declared::of(name) {
             return plain;
         }
-        let initial = leaf::initial(name);
-        if initial == Initial::Unsaid {
-            reading.lacks.get_or_insert((node, LETTERS));
-            return Declared::Untyped;
-        }
         // TYPE-08: in a signature a small name is a variable of a type.
-        if initial == Initial::Small
+        if leaf::begins_small(name)
             && let Some(variables) = &mut reading.variables
         {
+            // A type of the program may not have such a name (REC-13); the model takes the variable for it all the same.
+            if self.definitions.types.contains_key(name) {
+                reading.lacks.get_or_insert((node, part::FAULT));
+            }
             let known = variables.iter().position(|of| *of == name);
             let number = known.unwrap_or(variables.len());
             if known.is_none() {
@@ -810,7 +776,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if let Some(part) = lacking_type(name, 0) {
             reading.lacks.get_or_insert((node, part));
-        } else if initial == Initial::Capital && !["Op", "Seq", "Result"].contains(&name) {
+        } else if leaf::begins_with_a_capital(name) && !["Op", "Seq", "Result"].contains(&name) {
             reading.unknown.get_or_insert(node);
         } else {
             reading.wrong.push(node);
@@ -841,12 +807,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             reading.lacks.get_or_insert((node, part));
             return true;
         }
-        match leaf::initial(head) {
-            Initial::Capital => _ = reading.unknown.get_or_insert(node),
-            Initial::Unsaid => _ = reading.lacks.get_or_insert((node, LETTERS)),
-            Initial::Small | Initial::Neither => return false,
+        let may_be_one = leaf::begins_with_a_capital(head);
+        if may_be_one {
+            reading.unknown.get_or_insert(node);
         }
-        true
+        may_be_one
     }
 
     /// The lines of the findings on a `defop` that is not written as one (DEFOP-01, DEFOP-21, IFACE-06,
@@ -928,16 +893,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The bare name of a `defop` is a function value (FN-16); what a field path on it means, its type says.
-    pub(super) fn bare_name(
-        &mut self,
-        node: usize,
-        defop: usize,
-        context: Context,
-        is_a_hole: bool,
-    ) {
+    pub(super) fn bare_name(&mut self, node: usize, defop: usize, context: Context) {
         self.out.roles[node] = Role::Bare {
             defop,
-            is_a_hole,
             branch: context.branch,
             reader: context.reader,
         };
@@ -954,20 +912,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         context: Context,
     ) {
         self.out.defined.push(node);
+        let word = children.first().copied().unwrap_or(node);
+        let name = module::without_fields(self.leaf(word).expect("a name"));
+        if let Some(&has_two) = self.definitions.holes.get(name) {
+            self.out.of_holes.insert(node, has_two);
+        }
         match (meaning, children) {
-            (Meaning::Operator(of), []) => self.bare_name(node, of, context, false),
-            (Meaning::Operator(of), _) => self.call(node, of, children, context, false),
-            (Meaning::Hole(Some(of)), []) => self.bare_name(node, of, context, true),
-            (Meaning::Hole(Some(of)), _) => self.call(node, of, children, context, true),
+            (Meaning::Operator(of), []) => self.bare_name(node, of, context),
+            (Meaning::Operator(of), _) => self.call(node, of, children, context),
             (Meaning::Builder(_), []) => {
                 self.out.roles[node] = Role::BareBuilder;
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (
-                Meaning::Hole(None) | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::Unread,
-                _,
-            ) => {
+            (Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::Unread, _) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
@@ -984,7 +942,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// A chain `|>`. One that is written as DEFOP-31 shows it is noted: the calls it stands for take its place before
     /// the walk begins anew. Of any other the value and what the steps hold are read, but nothing in a step that binds
     /// names (FIND-10).
-    pub(super) fn chain(&mut self, node: usize, children: &[usize], context: Context) {
+    pub(super) fn chain(&mut self, node: usize, context: Context) {
         // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
         let is_a_form = |head: &str| {
             let is_bound = || {
@@ -997,36 +955,42 @@ impl<'t, 'a> Walk<'t, 'a> {
             self.out.chains.push(node);
             return self.apart(node, &[], context);
         }
-        let first = if children.len() > 2 { 2 } else { 1 };
-        let parts = children[1..first].iter();
-        let mut parts: Vec<(usize, Context)> = parts.map(|&part| (part, context)).collect();
-        for &step in &children[first..] {
-            let call = self.tree.call_of(step);
-            if let Some([head, name, ..]) = call
-                && matches!(self.leaf(*head), Some("defop" | "defrecord"))
-                && (self.leaf(*name)).is_some_and(|name| CORE_FORMS.contains(&name))
-            {
-                // The model reports the name, against FIND-10; it does not for what else defines one.
-                self.unstated_at(step, part::FAULT);
-            }
+        let parts = self.expressions_in_chain(node, context);
+        self.found("E-FORM-03", self.line(node));
+        self.apart_in(node, &parts);
+    }
+
+    /// The value and what the steps hold, also in a step that is a chain itself.
+    fn expressions_in_chain(&mut self, node: usize, context: Context) -> Vec<(usize, Context)> {
+        let tree = self.tree;
+        let mut parts = Vec::new();
+        // Each with whether it is a step, and no value.
+        let mut todo = vec![(node, true)];
+        while let Some((node, is_a_step)) = todo.pop() {
+            let call = tree.call_of(node).filter(|_| is_a_step);
             match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
+                Some((Some("|>"), call)) => {
+                    // One alone may be the value or a step.
+                    let first = if call.len() > 2 { 2 } else { 1 };
+                    todo.extend(call[first..].iter().rev().map(|&step| (step, true)));
+                    todo.extend(call[1..first].iter().map(|&value| (value, false)));
+                }
                 Some((Some("cond"), _)) => {
-                    let inside = self.expressions_in_cond(step).into_iter();
+                    let inside = self.expressions_in_cond(node).into_iter();
                     parts.extend(inside.map(|of| (of, context)));
                 }
                 // What stands behind the first part of an `if` is a branch, also here (ENTER-02).
                 Some((Some("if"), [_, condition, branches @ ..])) => {
                     parts.push((*condition, context));
                     let each = branches.iter();
-                    parts.extend(each.map(|&of| (of, self.branch_of(step, of, context))));
+                    parts.extend(each.map(|&of| (of, self.branch_of(node, of, context))));
                 }
                 Some((Some(_), call)) => parts.extend(call[1..].iter().map(|&of| (of, context))),
-                _ => parts.push((step, context)),
+                _ => parts.push((node, context)),
             }
         }
-        self.found("E-FORM-03", self.line(node));
-        self.apart_in(node, &parts);
+        parts
     }
 }
 
