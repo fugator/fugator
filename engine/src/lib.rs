@@ -79,6 +79,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
@@ -805,9 +806,9 @@ fn value_beside(
 /// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
 /// literal or a name with which a message is written, unless the program `hides` it where the value is read, so far
 /// as that is known.
-fn is_the_same_anywhere(value: &str, hides: Option<&Vec<&'static str>>) -> bool {
+fn is_the_same_anywhere(value: &str, hides: Option<&HashSet<String>>) -> bool {
     let of_the_library = |word: &str| {
-        let is_hidden = || hides.is_none_or(|hides| hides.contains(&word));
+        let is_hidden = || hides.is_none_or(|hides| hides.contains(word));
         matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
     };
     let is_one = |tree: Tree<'_>| {

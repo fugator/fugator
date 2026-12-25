@@ -375,8 +375,9 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   which the model takes for a target, and where a `changed?` or a `debounce` goes over a `draw` that gives a
   record of rasters, as the model does not see them there (NR-121). And so it is at the two of #734: a
   `format-time` with another option than `:lang` and a name in its arguments, and a line of a script in a module
-  that the program does not reach, where its value names something that only this module sees, or that it does not
-  see: the model takes what the program has by that name.
+  that the program does not reach, where its value names something that only this module sees, something that it
+  does not see, or something of the library where the root defines that name as well: the model takes what the
+  program has by that name.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -725,8 +726,9 @@ engine does not yet take from the computer itself (#733).
   last one reads its names, as the line stands in its text in the recording (`72-sources`). A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
-- A number, `true`, a string, a keyword, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`, `rgb` and `rgba` over
-  such are judged at once. Any other expression, such as a record, has the engine read the whole program
+- A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
+  `rgb`, `rgba`, `wall-time`, `seconds`, `+` and `-` over such are judged at once, but for a name that the program
+  gives a meaning of its own. Any other expression, such as a record, has the engine read the whole program
   again, which in one of several hundred definitions takes longer than a tick.
 - `--record` writes the program into a new file, and behind it each line that was taken with its tick of
   `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
@@ -760,7 +762,8 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program has given a meaning of its own, or lies more than 64 values deep.
+  another name of the library that the program has given a meaning of its own, or a type that the last module of the
+  text does not see, which reads the line, or lies more than 64 values deep.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine

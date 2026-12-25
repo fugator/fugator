@@ -6,6 +6,7 @@ use crate::Value;
 use crate::civil::{self, Civil, Told, Zone};
 use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
+use crate::module::{self, Modules};
 use crate::osc::{Argument, Message};
 use crate::port::Entry;
 use crate::scope::{Declared, Defined, Parts, Scoped};
@@ -13,7 +14,7 @@ use crate::session::Version;
 use crate::shown::shown_value;
 use crate::unicode::normal;
 
-/// The names of the library that a line writes a value with.
+/// The names of the library that a line writes a value with, beside those of the days of the week.
 pub(crate) const WORDS: [&str; 9] = [
     "vec2",
     "vec3",
@@ -25,8 +26,11 @@ pub(crate) const WORDS: [&str; 9] = [
     "wall-time",
     "seconds",
 ];
-/// Why there is no line where the program calls something of its own by one of these names.
+/// Why there is no line where the program calls something of its own by such a name.
 const HIDDEN: &str = "the program defines a name of the library that the value is written with";
+/// Why there is no line for a value with a record or a case that the last module of the block does not see: in its
+/// text the line stands (MOD-01).
+const UNSEEN: &str = "the last module, which reads the lines, does not see a type of the value";
 /// Why the engine does nothing with a message for an entry with a type such as `TouchPoint`.
 const UNKNOWN_TYPE: &str = "the engine lacks the type of the entry";
 
@@ -74,14 +78,16 @@ pub(crate) fn heard<'d>(
         let behind = message.address.strip_prefix(&own)?;
         let mut arguments = Arguments {
             scoped,
-            zone,
+            has_a_zone: zone.is_some(),
+            needs_a_zone: false,
+            zone: zone.unwrap_or(Zone::UTC),
             left: &message.arguments,
         };
         let value = match cases(scoped, entry) {
             Some((names, payloads)) => {
                 let case = behind.strip_prefix('/')?;
-                let number = names.iter().position(|name| name == case)?;
-                arguments.case(case, &payloads[number])
+                let number = (names.iter()).position(|name| module::written(name) == case)?;
+                arguments.case(&names[number], &payloads[number])
             }
             None if !behind.is_empty() => return None,
             None => match &entry.declared {
@@ -93,6 +99,7 @@ pub(crate) fn heard<'d>(
         let value = match value {
             // DEVICE-12.
             Ok(_) if !arguments.left.is_empty() => return None,
+            Ok(_) if arguments.needs_a_zone => return Some(Heard::Refused(NO_ZONE)),
             Ok(value) => value,
             Err(Left::NoEvent) => return Some(Heard::Nothing),
             Err(Left::Unfit) => return None,
@@ -104,7 +111,7 @@ pub(crate) fn heard<'d>(
             let mut text = Text {
                 scoped,
                 zone,
-                hides: &version.modules.hides,
+                modules: version.modules,
                 out: &mut line,
             };
             if let Err(reason) = text.write(&value, &entry.declared) {
@@ -143,7 +150,11 @@ enum Left {
 /// The arguments of a message on their way into a type.
 struct Arguments<'a> {
     scoped: &'a Scoped,
-    zone: Option<Zone>,
+    /// The one of the computer, where a line has said it.
+    zone: Zone,
+    has_a_zone: bool,
+    /// One of them names a point of the wall clock that nobody knows without it.
+    needs_a_zone: bool,
     /// Those that nothing has taken yet.
     left: &'a [Argument],
 }
@@ -239,7 +250,7 @@ impl Arguments<'_> {
             }
             (Declared::Civil(of), _) => {
                 let count = match of {
-                    Civil::WallTime => self.point(argument)?,
+                    Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
                         Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
                         _ => None,
@@ -253,20 +264,18 @@ impl Arguments<'_> {
     }
 
     /// The point of the wall clock that an argument names (TIME-40, TIME-41, DEVICE-96).
-    fn point(&self, argument: &Argument) -> Result<Option<i64>, Left> {
+    fn point(&mut self, argument: &Argument) -> Option<i64> {
         let told = match argument {
-            Argument::Whole(n) => return Ok(civil::moment_of_a_number(&n.to_string())),
+            Argument::Whole(n) => return civil::moment_of_a_number(&n.to_string()),
             // To the microsecond, where it counts seconds.
             Argument::Double(x) if x.is_finite() => {
-                return Ok(civil::moment_of_a_number(&format!("{x:.6}")));
+                return civil::moment_of_a_number(&format!("{x:.6}"));
             }
-            Argument::Text(text) => civil::told(text),
-            _ => None,
+            Argument::Text(text) => civil::told(text)?,
+            _ => return None,
         };
-        match (told, self.zone) {
-            (Some(Told::Shown(..)), None) => Err(Left::Refused(NO_ZONE)),
-            (told, zone) => Ok(told.and_then(|told| told.point(zone.unwrap_or(Zone::UTC)))),
-        }
+        self.needs_a_zone |= !self.has_a_zone && matches!(told, Told::Shown(..));
+        told.point(self.zone)
     }
 }
 
@@ -274,8 +283,8 @@ impl Arguments<'_> {
 struct Text<'t> {
     scoped: &'t Scoped,
     zone: Option<Zone>,
-    /// The names of [`WORDS`] that mean something of the program where the line is read.
-    hides: &'t [&'static str],
+    /// They say what a name means where the line is read.
+    modules: &'t Modules,
     out: &'t mut String,
 }
 
@@ -298,11 +307,11 @@ impl Text<'_> {
                 Ok(())
             }
             (Value::Record { fields, .. }, Declared::Named(of)) => {
-                let Defined { names, parts, .. } = &self.scoped.types[*of];
-                let Parts::Record(types) = parts else {
+                let of = &self.scoped.types[*of];
+                let Parts::Record(types) = &of.parts else {
                     unreachable!("a record has the type of one")
                 };
-                *self.out += &format!("({}", names.name);
+                *self.out += &format!("({}", self.defined(of, &of.names.name)?);
                 for ((field, value), of) in fields.iter().zip(types) {
                     *self.out += &format!(" :{field} ");
                     self.write(value, of)?;
@@ -311,12 +320,12 @@ impl Text<'_> {
                 Ok(())
             }
             (Value::Case { name, payload }, Declared::Named(of)) => {
-                let Defined { names, parts, .. } = &self.scoped.types[*of];
-                let number = names.parts.iter().position(|part| part == name);
-                let (Parts::Enum(payloads), Some(number)) = (parts, number) else {
+                let of = &self.scoped.types[*of];
+                let number = of.names.parts.iter().position(|part| part == name);
+                let (Parts::Enum(payloads), Some(number)) = (&of.parts, number) else {
                     unreachable!("a case has the type of its enum")
                 };
-                *self.out += &format!("({name}");
+                *self.out += &format!("({}", self.defined(of, name)?);
                 for (value, of) in payload.iter().zip(&payloads[number]) {
                     self.out.push(' ');
                     self.write(value, of)?;
@@ -326,7 +335,7 @@ impl Text<'_> {
             }
             (Value::List(values), Declared::List(of)) if values.is_empty() => {
                 self.of_the_library("list")?;
-                *self.out += &format!("(list {})", self.name(of));
+                *self.out += &format!("(list {})", self.name(of)?);
                 Ok(())
             }
             (Value::List(values), Declared::List(of)) => {
@@ -340,10 +349,13 @@ impl Text<'_> {
                 Ok(())
             }
             (&Value::Civil(Civil::WallTime, micros), _) => {
-                self.of_the_library("wall-time")?;
-                self.of_the_library("seconds")?;
                 let zone = self.zone.ok_or(NO_ZONE)?;
-                *self.out += &civil::call(micros, zone).ok_or(FAR_AWAY)?;
+                let call = civil::call(micros, zone).ok_or(FAR_AWAY)?;
+                self.of_the_library("wall-time")?;
+                if call.contains("(seconds ") {
+                    self.of_the_library("seconds")?;
+                }
+                *self.out += &call;
                 Ok(())
             }
             (one, _) => {
@@ -374,25 +386,45 @@ impl Text<'_> {
 
     /// Whether this name still means what the library calls by it.
     fn of_the_library(&self, name: &str) -> Result<(), &'static str> {
-        match self.hides.contains(&name) {
+        match self.modules.hides.contains(name) {
             true => Err(HIDDEN),
             false => Ok(()),
         }
     }
 
+    /// The name of a type, or of one of its cases, as the line writes it, if it means that type there.
+    fn defined<'n>(&self, of: &Defined, name: &'n str) -> Result<&'n str, &'static str> {
+        let written = module::written(name);
+        match of.node {
+            None => self.of_the_library(name)?,
+            Some(_) if self.modules.lacks.contains(written) => return Err(UNSEEN),
+            Some(_) => {}
+        }
+        Ok(written)
+    }
+
     /// The name of a type that a message can have.
-    fn name(&self, of: &Declared) -> String {
-        match of {
+    fn name(&self, of: &Declared) -> Result<String, &'static str> {
+        Ok(match of {
             Declared::Int => "Int".to_string(),
             Declared::Float => "Float".to_string(),
             Declared::Bool => "Bool".to_string(),
             Declared::String => "String".to_string(),
-            Declared::Civil(of) => of.name().to_string(),
-            Declared::Vector(vector) => vector.name().to_string(),
-            Declared::Named(of) => self.scoped.types[*of].names.name.clone(),
-            Declared::List(of) => format!("(List {})", self.name(of)),
+            Declared::Civil(of) => {
+                self.of_the_library(of.name())?;
+                of.name().to_string()
+            }
+            Declared::Vector(vector) => {
+                self.of_the_library(vector.name())?;
+                vector.name().to_string()
+            }
+            Declared::Named(of) => {
+                let of = &self.scoped.types[*of];
+                self.defined(of, &of.names.name)?.to_string()
+            }
+            Declared::List(of) => format!("(List {})", self.name(of)?),
             _ => unreachable!("the checker lets no other type into a list of an entry (DEVICE-08)"),
-        }
+        })
     }
 }
 
