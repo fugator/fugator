@@ -412,6 +412,12 @@ impl Layout {
         }
     }
 
+    /// The places in a region, or on the sheet, are counted from this point.
+    pub(super) fn counts_from(&mut self, region: Option<usize>, point: Point) {
+        let k = region.unwrap_or(self.boxes.len());
+        self.points[k] = Some(point);
+    }
+
     /// The diagram of a node that is open, with the place of its upper left corner.
     pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
         let (Point { x, y }, diagram) = self.faces[node].diagram.as_ref()?;
@@ -470,6 +476,8 @@ impl Layout {
             (out.boxes[k].x, out.boxes[k].y) = (out.boxes[k].x + by.x, out.boxes[k].y + by.y);
             out.pins[k].iter_mut().flatten().for_each(go);
             out.outputs[k].iter_mut().for_each(go);
+            // What lies in it stays where it is in it, and so do the places there.
+            out.points[k].iter_mut().for_each(go);
         }
         let mut ways = Ways::new(
             beside.iter().map(|&k| out.boxes[k]).collect(),

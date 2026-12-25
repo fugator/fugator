@@ -569,11 +569,13 @@ fn what_one_puts_somewhere_stays_there() {
 
 /// As long as a node is open the others make room: none lies on another, and what lay beside or below another one still
 /// does. The places are those that all have once it is closed, so that nothing is left of it (ADR-0158), and what one puts
-/// somewhere meanwhile lies there, but for a few with which others go that lie on something there.
+/// somewhere meanwhile lies there. Only for a few there is no place that gives this one while the node is open; those lie
+/// near it.
 #[test]
 fn an_open_node_changes_no_place() {
     let mut chance = Chance(41);
     let (mut made, mut there, mut elsewhere) = (0, 0, 0);
+    let mut farthest = 0.0_f64;
     with_each(|text, graph| {
         let nodes = &graph.nodes;
         let mut shut = graph.clone();
@@ -632,21 +634,71 @@ fn an_open_node_changes_no_place() {
         if others.is_empty() || !others.into_iter().all(is_free) {
             return;
         }
-        let after = opened.put(&open, &places, &held, node);
-        let after = Opened::of(&open, &after);
-        let from = |at: Rect, ground: Point| [at.x - ground.x, at.y - ground.y];
-        let lies = from(held.boxes[node], opened.ground(&open, node));
-        let is_there = is_as_far(
-            lies,
-            from(after.seen.boxes[node], after.ground(&open, node)),
-        );
+        let from = |of: &Opened| {
+            let (at, ground) = (of.seen.boxes[node], of.ground(&open, node));
+            [at.x - ground.x, at.y - ground.y]
+        };
+        let mut hand = opened.clone();
+        let after = hand.put(&open, &places, held.clone(), node);
+        assert!(hand.seen.boxes == held.boxes && hand.seen.paths == held.paths);
+        let [lies, now] = [&hand, &Opened::of(&open, &after)].map(from);
+        let is_there = is_as_far(lies, now);
+        farthest = farthest.max((lies[0] - now[0]).abs() + (lies[1] - now[1]).abs());
         there += usize::from(is_there);
         elsewhere += usize::from(!is_there);
     });
     assert!(
-        made > 100 && there > 100 && elsewhere * 20 < there,
-        "{made} {there} {elsewhere}"
+        made > 100 && there > 100 && elsewhere * 20 < there && farthest < 150.0,
+        "{made} {there} {elsewhere} {farthest}"
     );
+}
+
+/// A `states` that opens, and two others beside it.
+const OPENS: &str =
+    "(let [lage (states (Aus) ((Aus) (to (An) :after 2.0)) ((An) (to (Aus) :after 1.0)))
+      hell (sin 0.5) dunkel (cos 0.5)]
+  (list lage hell dunkel))";
+
+/// One may put a second node somewhere before the graph is laid out again after the first: both lie there, also while a
+/// node is open.
+#[test]
+fn two_are_put_somewhere_one_after_the_other() {
+    let graph = of_text(OPENS).expect("a text");
+    let mut opened = Opened::of(&graph, &Places::default());
+    let mut places = Places::default();
+    let by = [("hell", [40.0, 120.0]), ("dunkel", [200.0, 60.0])];
+    for (name, [x, y]) in by {
+        let node = named(&graph, name);
+        let held = opened.seen.moved(&graph, node, Point { x, y });
+        places = opened.put(&graph, &places, held, node);
+    }
+    let after = Opened::of(&graph, &places);
+    let [first, second] = by.map(|(name, _)| named(&graph, name));
+    let [were, are] = [&opened.seen, &after.seen].map(|of| away(of, first, second));
+    assert!(is_as_far(were, are), "{were:?} {are:?}");
+}
+
+/// The places in a region are counted from a point that goes with it, so that they stay the same when one puts the region
+/// itself somewhere.
+#[test]
+fn a_region_takes_its_places_with_it() {
+    let graph = of_text(OPENS).expect("a text");
+    let sheet = graph.nodes[named(&graph, "hell")].parent.expect("a region");
+    let mut opened = Opened::of(&graph, &Places::default());
+    let mut puts = |places: &Places, node: usize| {
+        let held = opened.seen.moved(&graph, node, Point { x: 40.0, y: 60.0 });
+        let places = opened.put(&graph, places, held, node);
+        opened = Opened::of(&graph, &places);
+        places
+    };
+    let first = puts(&Places::default(), named(&graph, "hell"));
+    let then = puts(&first, sheet);
+    let text = then.text();
+    let lost = first.text();
+    let lost = lost.lines().filter(|line| line.contains('['));
+    let lost = lost.map(|line| line.trim().trim_end_matches(','));
+    let lost: Vec<&str> = lost.filter(|line| !text.contains(line)).collect();
+    assert!(lost.is_empty() && text != first.text(), "{lost:?}\n{text}");
 }
 
 /// Whether this wire runs through a box. It swings over from each point to the next as it is drawn.
@@ -2019,6 +2071,20 @@ fn the_command_writes_the_graph() {
             "{errors}"
         );
     };
+    // A `states` is open there, and what lies beside it makes room.
+    std::fs::write(at("c.fuga"), OPENS).expect("a file");
+    let drawn = of_text(OPENS).expect("a text");
+    let hell = named(&drawn, "hell");
+    let mut opened = Opened::of(&drawn, &Places::default());
+    let held = opened.seen.moved(&drawn, hell, Point { x: 60.0, y: 90.0 });
+    let places = opened.put(&drawn, &Places::default(), held, hell);
+    places
+        .keep(&beside(&folder.join("c.fuga")))
+        .expect("a file");
+    let to_the_output = graph(&[&at("c.fuga")]);
+    let layout = Opened::of(&drawn, &places).seen;
+    assert!(layout.boxes != Layout::with(&drawn, &places).boxes);
+    assert!(to_the_output.stdout == page("c.fuga", OPENS, &drawn, &layout).as_bytes());
     fails(&[&at("b.fuga"), &at("b.html")], "line 2");
     fails(&[&at("a.fuga"), &at("a.txt")], "a.txt");
     fails(&[&at("a.fuga"), &at("a.fuga")], "a.fuga");
