@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0125]]"
 diagnostic: E-TYP-09
-implementation: "`completed`, `together` und `beside_a_hole` in [[54-types]]"
+implementation: "`hole` und `together` in [[54-types]]"
 ---
 # TYPE-34 Ein Loch neben einem bekannten Typ
 
@@ -75,7 +75,7 @@ Eine Funktion ist auch neben einem Loch kein Element ([[FN-27]]); der Fehler ste
  2 (fn [x] 1)}
 ```
 
-Sagt auch die andere Stelle nichts, bleibt der Typ offen, und das ist kein Fehler ([[TYPE-07]]):
+Sagt auch die andere Stelle nichts, bleibt der Typ offen, und das ist kein Fehler ([[TYPE-35]]):
 
 ```fuga clean value=_ unfinished=1,1
 (if true _ _)
@@ -92,7 +92,7 @@ Sagt auch die andere Stelle nichts, bleibt der Typ offen, und das ist kein Fehle
 Offen lässt das Loch nur, was an seiner Stelle steht. Hier sind die Löcher Schlüssel, und dass kein Typ für die Elemente der Listen feststeht, ist wie ohne sie ein Fehler ([[TYPE-13]]):
 
 ```fuga finding=E-TYP-01@1 unfinished=1,1
-(let [m (if true {_ []} {_ []})] 1)
+(if true {_ []} {_ []})
 ```
 
 Ein Zahlliteral neben dem Loch bekommt seinen Typ weiter vom Gebrauch ([[TYPE-04]]):
@@ -105,9 +105,9 @@ Ein Zahlliteral neben dem Loch bekommt seinen Typ weiter vom Gebrauch ([[TYPE-04
 (+ (prev 1 _) 0.5)
 ```
 
-Sagt ihn nur das Loch, ist es ein `Int` wie überall:
+Sagt ihn nur das Loch, ist er noch offen: Für ein `Int` ist diese Zahl zu groß, mit einem `Float` im Loch ist sie einer ([[TYPE-35]]):
 
-```fuga finding=E-TYP-09@1 unfinished=1
+```fuga clean value=_ unfinished=1
 (+ 3000000000 _)
 ```
 
@@ -124,4 +124,12 @@ Auch neben einem Loch kommt in eine Zelle keine Funktion ([[FN-29]]):
 
 ```fuga finding=E-FUNKTION-02@1,W-ZUSTAND-03@1 unfinished=1
 (prev (fn [x] 1) _)
+```
+
+Ebenso, wo das `prev` nur den Namen seiner eigenen Zelle schreibt und jemand ihn aufruft. Das ist je Zelle ein Fehler, und kein zweiter folgt ihm, auch nicht im zweiten Zweig ([[ZS-23]]):
+
+```fuga finding=E-FUNKTION-02@2,E-FUNKTION-02@3 unfinished=2,3
+(if true
+    (let [x (prev x _)] (x x))
+    (let [x (prev x _)] (x x)))
 ```

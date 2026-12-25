@@ -1,0 +1,354 @@
+//! Rasters whose texels stay on the device that computed them (`Device::keep`): the next kernels read
+//! them there, and the CPU has them once it needs one of them. What a program gives is not stated here
+//! (AGENTS.md rule 30), only that it is the same with a device and without one.
+
+#[path = "shared/pools.rs"]
+mod pools;
+#[path = "shared/rasters.rs"]
+mod rasters;
+
+use std::any::Any;
+use std::cell::Cell;
+use std::rc::Rc;
+
+use fugator::kernel::{
+    Computed, Device, Given, Kept, Kernel, Kind, Outside, Raster, Refusal, Slice, There,
+};
+use fugator::{Outcome, Program, Recording, Texels, run, run_on};
+
+/// Computes the steps of a kernel on the CPU and keeps the texels for itself.
+#[derive(Default)]
+struct Keeps {
+    counts: Rc<Counts>,
+}
+
+#[derive(Default, Debug)]
+struct Counts {
+    /// How many rasters it has kept.
+    kept: Cell<usize>,
+    /// How many of them someone has read.
+    read: Cell<usize>,
+    /// How many it can give before it is gone, where it goes.
+    goes_after: Cell<Option<usize>>,
+}
+
+/// What the device keeps of a raster.
+#[derive(Debug)]
+struct Mine {
+    texels: Texels,
+    counts: Rc<Counts>,
+}
+
+impl Mine {
+    fn slice(&self) -> Slice<'_> {
+        match &self.texels {
+            Texels::Int(texels) => Slice::Int(texels),
+            Texels::Float(texels) => Slice::Float(texels),
+            Texels::Bool(texels) => Slice::Bool(texels),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and bits alone")
+            }
+        }
+    }
+}
+
+impl There for Mine {
+    fn kind(&self) -> Kind {
+        self.slice().kind()
+    }
+
+    fn len(&self) -> usize {
+        self.slice().len()
+    }
+
+    fn read(&self) -> Result<Texels, String> {
+        let read = self.counts.read.get();
+        if self.counts.goes_after.get() == Some(read) {
+            return Err("it went".to_string());
+        }
+        self.counts.read.set(read + 1);
+        Ok(self.texels.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+impl Device for Keeps {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        let rasters = outside.rasters.iter();
+        let rasters = rasters.map(|&raster| match raster.texels {
+            Slice::There(there) => Raster {
+                texels: there
+                    .as_any()
+                    .downcast_ref::<Mine>()
+                    .expect("it is")
+                    .slice(),
+                ..raster
+            },
+            _ => raster,
+        });
+        let outside = Outside {
+            rasters: &rasters.collect::<Vec<_>>(),
+            ..outside
+        };
+        let all = sides.iter().map(|&side| side as usize).product();
+        let traced = kernel.trace(sides, outside, 0..all);
+        match traced.not_finite.contains(&true) {
+            true => Err(Refusal::NotFinite(traced.given.needed)),
+            false => Ok(traced.given),
+        }
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        let Given { texels, needed } = self.texels(kernel, sides, outside)?;
+        self.counts.kept.update(|kept| kept + texels.len());
+        let texels = texels.into_iter().map(|texels| {
+            let counts = Rc::clone(&self.counts);
+            Computed::There(Rc::new(Mine { texels, counts }))
+        });
+        Ok(Kept {
+            texels: texels.collect(),
+            needed,
+        })
+    }
+}
+
+/// The bits of an outcome: two that look alike are the same, also 0.0 and -0.0.
+fn shown(outcome: &Outcome) -> String {
+    format!("{outcome:?}")
+}
+
+/// RASTER-09, GPU-11: wherever the texels lie, a program gives the same.
+#[test]
+fn a_program_gives_the_same_where_its_rasters_stay() {
+    let sides = ["", ":domain :gpu"];
+    let of_pools = sides.into_iter().flat_map(|side| {
+        let read = pools::programs(side).chain(pools::heard(side));
+        read.chain(pools::swapped(side))
+    });
+    let of_pools = of_pools.chain(pools::in_a_raster());
+    for text in rasters::all_programs().chain(of_pools) {
+        let program = rasters::program(&text);
+        let recording = Recording::of_block(&text, 4);
+        let without = run(&program, &recording);
+        let with = run_on(&program, &recording, &mut Keeps::default());
+        assert_eq!(shown(&with), shown(&without), "{text}");
+    }
+}
+
+/// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where
+/// these are there or a record holds them, and where a method of the program mixes them (IFACE-28, RASTER-32).
+#[test]
+fn what_a_method_of_the_program_smooths_is_the_same_where_it_stays() {
+    const NUMBER: &str = "(+ p.px.x (if (< t 3) 1 t))";
+    let of_texels = [
+        ("Int", NUMBER.to_string()),
+        ("IVec2", format!("(ivec2 p.px.x {NUMBER})")),
+        ("R", format!("(R :x {NUMBER} :y (if (< t 2) 0.25 p.uvw.x))")),
+        ("Bool", "(< p.px.x t)".to_string()),
+    ];
+    let own = |of: &str| format!("(instance Lerp {of} (lerp [a b w] (if (< w 0.5) b a)))");
+    for (of, texel) in of_texels {
+        let raster = format!("(generate (vox 3 1 1) (fn [p] {texel}))");
+        let volume = format!("(Volume {of})");
+        let held = format!("(defrecord Held (of {volume}) (n Int))");
+        for (instances, value) in [
+            (own(of), raster.clone()),
+            (own(&volume), raster.clone()),
+            (
+                format!("{held} (derive Lerp Held) {}", own(&volume)),
+                format!("(Held :of {raster} :n 1)"),
+            ),
+            (
+                format!("{held} {}", own("Held")),
+                format!("(Held :of {raster} :n 1)"),
+            ),
+        ] {
+            // The other field of `Held` needs one, too.
+            let numbers = match instances.contains("Lerp Int ") {
+                true => "",
+                false => "(instance Lerp Int (lerp [a b w] b))",
+            };
+            let text = format!(
+                "(defrecord R (x Int) (y Float))\n{numbers} {instances}\n\
+                 (let [t (+ (prev t 0) 1)] (smooth {value} 0.1))"
+            );
+            let program = Program::new(&text);
+            let recording = Recording::ticks(5);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            let with = run_on(&program, &recording, &mut Keeps::default());
+            assert_eq!(shown(&with), shown(&without), "{text}");
+        }
+    }
+}
+
+/// RASTER-50: the channels of a colour that stays there have their format already, and nobody rounds them after.
+#[test]
+fn a_colour_stays_there_in_its_format() {
+    let program = rasters::program(rasters::ROUNDED);
+    let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
+    let with = run_on(&program, &recording, &mut Keeps::default());
+    assert!(shown(&with) == shown(&run(&program, &recording)));
+}
+
+/// What the CPU reads itself: the program, how many rasters of numbers its three ticks compute, and how many
+/// of them come to the CPU.
+const READ: &[(&str, usize, usize)] = &[
+    // Only the last raster is the value of the program.
+    ("(+ (* 2.0 (+ r 1.0)) r)", 12, 3),
+    // Only a component, or a field.
+    (
+        "(let [v (generate (vox 3 1 1) (fn [p] (vec2 p.uvw.x h)))] v.y)",
+        6,
+        3,
+    ),
+    // Of colours too: a kernel gives them in their format.
+    (
+        "(let [c (generate (vox 3 1 1) (fn [p] (rgb h 0.1 p.uvw.x))) d (* 0.3 (* 0.7 c))] d.g)",
+        36,
+        3,
+    ),
+    (
+        "(let [c (generate (vox 3 1 1) (fn [p] (rgb h 0.1 p.uvw.x)))]
+           (generate (vox 2 1 1) (fn [p] (* 0.3 (sample c p.uvw)))))",
+        24,
+        12,
+    ),
+    // An aggregate, a texel outside every kernel, both of one raster, and a filter of a texel.
+    ("(sum r)", 3, 3),
+    ("(texel r (ivec3 1 0 0))", 3, 3),
+    (
+        "(+ (sum r) (max (texel r (ivec3 1 0 0)) (mean r :else 0.0)))",
+        3,
+        3,
+    ),
+    ("(sample r (vec3 0.4 0.5 0.5))", 3, 3),
+    // Only its size, or nothing of it.
+    ("(size-of r)", 3, 0),
+    ("(size-of (+ r 1.0))", 6, 0),
+    ("(if (< h 0.0) r (+ r 1.0))", 6, 3),
+    // The one of the tick before, which nobody reads but the next kernel. The first of them is the start value.
+    (
+        "(let [s (generate (vox 3 1 1) (fn [p] (+ p.uvw.x (texel (prev s r) p.px))))] (count [s]))",
+        4,
+        0,
+    ),
+    // One of the first tick, which the CPU reads in each.
+    ("(let [s (if (= t 1) r (prev s r))] (sum s))", 1, 1),
+    // The one of the tick before comes when it is read, a tick after the kernel.
+    ("(let [s (+ r 1.0)] (texel (prev s r) (ivec3 1 0 0)))", 6, 3),
+    // Those that a list has, not those that it has been cut from.
+    (
+        "(bounded (for-each [i (range 8)] (+ r (float i))) 2)",
+        27,
+        6,
+    ),
+    ("(filter [r (+ r 1.0)] (fn [x] (< t 0)))", 6, 0),
+    // The same raster in two places.
+    ("[r r]", 3, 3),
+    // Each case has a number, and a kernel reads it there.
+    (
+        "(let [e (generate (vox 3 1 1) (fn [p] (if (< p.uvw.x h) (Dead) (Alive))))] \
+         (generate (vox 3 1 1) (fn [p] (match (texel e p.px) ((Dead) 0.0) ((Alive) 1.0)))))",
+        6,
+        3,
+    ),
+    (
+        "(let [e (generate (vox 3 1 1) (fn [p] (if (< p.uvw.x h) (Dead) (Alive))))] e)",
+        3,
+        3,
+    ),
+    // A pool takes it there, and the CPU has the elements.
+    (
+        "(for-each [x (pool Float :capacity 2 :init (fn [i] 0.5))] (+ x (texel r (ivec3 1 0 0))))",
+        3,
+        0,
+    ),
+];
+
+fn whole(of: &str) -> String {
+    format!(
+        "(defenum Cell (Dead) (Alive)) \
+         (defisland i :tick 60 :out [(e (Events Int))] (send 1 -> e)) (let [t (+ (prev t 0) 1) h (* 0.3 (float t)) \
+         r (generate (vox 3 1 1) (fn [p] (* h p.uvw.x)))] {of})"
+    )
+}
+
+/// GPU-09: nothing comes to the CPU but what it reads, and that once.
+#[test]
+fn only_what_the_cpu_reads_comes_there() {
+    for &(of, kept, read) in READ {
+        let text = whole(of);
+        let program = Program::new(&text);
+        let recording = Recording::ticks(3);
+        let mut device = Keeps::default();
+        let without = run(&program, &recording);
+        assert!(
+            matches!(without, Outcome::Values { .. }),
+            "{text}: {without:?}"
+        );
+        assert_eq!(
+            shown(&run_on(&program, &recording, &mut device)),
+            shown(&without),
+            "{text}"
+        );
+        let counts = [&device.counts.kept, &device.counts.read].map(|of| of.get());
+        assert_eq!(counts, [kept, read], "{text}");
+    }
+}
+
+/// GPU-09: where the device goes before the CPU has read what it needs, the program stops, and no texel is
+/// made up.
+#[test]
+fn what_no_one_can_read_any_more_stops_the_program() {
+    let more = [
+        // What is sent is written out at once, and so is an event.
+        "(send r -> o)",
+        "(for-each [x (port i e)] r)",
+    ];
+    let read = READ.iter().map(|&(of, _, read)| (of, read));
+    for (of, read) in read.chain(more.map(|of| (of, 2))) {
+        let text = whole(of);
+        let program = Program::new(&text);
+        for after in 0..read {
+            let mut device = Keeps::default();
+            device.counts.goes_after.set(Some(after));
+            match run_on(&program, &Recording::ticks(3), &mut device) {
+                Outcome::Stop { reason, .. } => assert_eq!(reason, "lost GPU", "{text}"),
+                other => panic!("{text}: {other:?}"),
+            }
+        }
+    }
+}
+
+/// Lists share their elements, so a raster can stand in more places than anyone can go through; each place
+/// is looked at once.
+#[test]
+fn a_raster_in_many_lists_is_brought_once() {
+    let text = whole(
+        "(let [xs (for-each [i (range 5000)] r) ys (for-each [i (range 5000)] xs)] \
+         (for-each [i (range 5000)] ys))",
+    );
+    let program = Program::new(&text);
+    let recording = Recording::ticks(1);
+    let mut device = Keeps::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+    assert_eq!((device.counts.kept.get(), device.counts.read.get()), (1, 1));
+}

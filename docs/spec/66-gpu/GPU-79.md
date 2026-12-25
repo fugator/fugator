@@ -51,7 +51,7 @@ Das gilt auch für einen Namen, dessen Typ erst ein Gebrauch im GPU-Körper fest
   (h a))
 ```
 
-Auch ein Interface braucht dort nur für den Texel eine Instanz ([[IFACE-11]]). Kennt der Prüfer das Raster nicht, ist der Texel wie ein Loch, und an ihm fehlt keine ([[TYPE-07]]):
+Auch ein Interface braucht dort nur für den Texel eine Instanz ([[IFACE-11]]). Kennt der Prüfer das Raster nicht, ist der Texel wie ein Loch, und an ihm fehlt keine ([[TYPE-35]]):
 
 ```fuga open=library size=2x1
 (definterface Hell [t] (heller [(x t)] -> t))

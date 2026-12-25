@@ -29,8 +29,12 @@ Ein eigenes Rechenzeichen und eine Methode heißen nie gleich, denn eine Methode
 ```python
 @rule('IFACE-13')
 def defop_and_method(facts):
-    for node, b in facts.notes.get('defop-names', []):
-        for method in methods_of(facts):
-            if method.items[0].text == b.name:
-                yield Finding('E-NAME-02', max(method.line, node.line), f"'{b.name}' ist ein defop und eine Methode")
+    """At each definition with one of the other kind before it, but not where one of its own kind has given it the
+    finding already (IFACE-39)."""
+    named = sorted([(node.path, node.line, 'defop', b.name) for node, b in facts.notes.get('defop-names', [])]
+                   + [(m.path, m.line, 'Methode', m.items[0].text) for m in methods_of(facts)])
+    for k, (_, line, kind, name) in enumerate(named):
+        before = {kd for _, _, kd, n in named[:k] if n == name}
+        if before and kind not in before:
+            yield Finding('E-NAME-02', line, f"'{name}' ist ein defop und eine Methode")
 ```

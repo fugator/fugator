@@ -47,7 +47,7 @@ Nur der erste Buchstabe eines Teils muss klein sein:
 ```python
 def module_path(word):
     """Parts divided by points, each a name with a small letter first and no / (MOD-36)."""
-    return isinstance(word, Atom) and all(part[:1].islower() and '/' not in part and is_name(Atom(part, word.line))
+    return isinstance(word, Atom) and all(small(part) and '/' not in part and is_name(Atom(part, word.line))
                                           for part in word.text.split('.'))
 
 

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
 use fugator::files::{Watched, as_recorded};
-use fugator::play::{Change, Host, New, VERSIONS, play, swap_line};
+use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
 
@@ -44,13 +44,14 @@ struct Stage {
 impl Host for Stage {
     fn begins(&mut self, _: &[Finding]) {}
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         self.now = k;
         let now = self.lines.iter().filter(|(of, _)| *of == k);
-        (k < self.ends).then(|| now.map(|(_, line)| line.to_string()).collect())
+        let line = |line: &str| Incoming::Line(line.to_string());
+        (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
     }
 
-    fn judged(&mut self, _: u64, _: &str, judged: Result<(), &'static str>) {
+    fn judged(&mut self, _: u64, _: &Incoming, _: &str, judged: Result<(), &'static str>) {
         self.judged.push((self.came.len(), judged));
     }
 
@@ -71,7 +72,7 @@ impl Host for Stage {
             Change::Swapped { after } => Came::Swapped(after),
             Change::Loses => Came::Loses,
             Change::Wrong => Came::Wrong,
-            Change::Kept { reason } => Came::Kept(reason.to_string()),
+            Change::Kept { reason, .. } => Came::Kept(reason.to_string()),
         };
         self.came.push((came, findings.to_vec()));
     }
@@ -225,7 +226,7 @@ fn a_version_that_is_not_taken_changes_nothing() {
     let plain = played(text, &[], &lines, 10).0.ticks;
     let wrong = ["(", "(+ 1 true)", "(let [n (+ (prev n 0) 1)] (+ n true))"];
     let lacks = [
-        "(camera)",
+        "(Pen)",
         "(let [n (+ (prev n 0) 1)] (sqrt (- 0.0 (float n))))",
     ];
     let kept = |of: &Came| matches!(of, Came::Kept(_));
@@ -523,7 +524,7 @@ fn a_performance_tells_of_a_version() {
 #[test]
 fn a_loss_can_be_confirmed_later() {
     let before = Instant::now();
-    let is_loss = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason == LOSS);
+    let is_loss = |of: &Told| matches!(of, Told::Kept { reason, .. } if reason.says == LOSS);
     let is_refused = |of: &Told| matches!(of, Told::Refused { line, .. } if line == CONFIRM);
     let is_swapped =
         |of: &Told, with: bool| matches!(of, Told::Swapped { confirm, .. } if *confirm == with);
@@ -762,6 +763,10 @@ fn the_command_says_what_becomes_of_a_version() {
     std::fs::write(show, "(+ 1 true)").unwrap();
     playing.until("kept     it has an error");
     playing.until("finding  ");
+    // Where the engine stops at it, the word and the line stand there.
+    std::fs::write(show, "(+ 1\n   (hel 1))").unwrap();
+    let told = playing.until("kept     ");
+    assert!(told.last().unwrap().ends_with(": hel, line 2"), "{told:?}");
     std::fs::write(show, "7").unwrap();
     let told = playing.until("kept     ");
     let kept = told.last().unwrap();

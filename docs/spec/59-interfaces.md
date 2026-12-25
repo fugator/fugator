@@ -41,7 +41,7 @@ def one_parameter(node):
 
 def named_low(node):
     """Does a method stand here, a call of a name with a small letter (IFACE-10), and so no type?"""
-    return is_call(node) and is_name(node.items[0]) and node.items[0].text[:1].islower()
+    return is_call(node) and is_name(node.items[0]) and small(node.items[0].text)
 
 
 def instance_parts(node):
@@ -90,7 +90,8 @@ def not_given(node, scope, owner, facts):
 
 def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
-    interface or this type, and no other (FIND-15)? Or does one name both, and one of the two is like a hole (FIND-12)?"""
+    interface or this type, and no other (FIND-15)? Or does one name both, and one of the two is like a hole (FIND-12)?
+    A type the program does not name yet may bring every one (TYPE-35)."""
     def holed(node):
         return any(a.text in facts.notes.get('like-holes', ()) for a in atoms(node))
 
@@ -104,7 +105,12 @@ def may_give(interface, typ, facts):
         named = [i for i in node.items[1:3] if not named_low(i)]
         if named and all(means(i, interface) or means(i, show_type(typ)) for i in named):
             return True
-    return False
+    return typ == NEW
+
+
+def parameter_named(p):
+    """The name of a parameter of a method in an instance, also of one with a type, which is E-TYP-16 (IFACE-09)."""
+    return p if is_name(p) else p.items[0] if is_call(p) and is_name(p.items[0]) else None
 
 
 def scan_instance(node, scope, owner, facts):
@@ -117,7 +123,7 @@ def scan_instance(node, scope, owner, facts):
         return not_given(node, scope, owner, facts)
     facts.note('instance-forms', node)
     for m, params, body in parts[2]:
-        frame = Frame([Binding(p.text, p.line, m.path, i) for i, p in enumerate(params) if is_name(p)], len(params))
+        frame = Frame([Binding(n.text, n.line, m.path, i) for i, n in enumerate(map(parameter_named, params)) if n is not None], len(params))
         facts.bindings.extend(frame.bindings)
         for e in body:
             scan(e, scope + (frame,), None, facts)
@@ -237,13 +243,13 @@ def named_twice(facts):
     """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
     a case that only the second of two enums of one name has."""
     places = {}
-    named = [(b.name, node.path[0]) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n.path[0]) for n, *_ in type_names_of(facts)]
+    named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     methods = [m.items[0].text for m in methods_of(facts)]
-    for name, place in named + [(m.items[0].text, m.path[0]) for m in methods_of(facts)]:
-        places.setdefault(name, set()).add(place)
+    for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
+        places.setdefault(name, set()).add(node.path[0])
+    facts.notes['two-definitions'] = {name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1}
     second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
-    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1 or methods.count(name) > 1),
-                                                       *(names(facts) for names in LIKE_HOLES))
+    facts.notes.setdefault('like-holes', set()).update(second, facts.notes['two-definitions'], *(names(facts) for names in LIKE_HOLES))
 
 
 AFTER.append(named_twice)
@@ -254,6 +260,8 @@ AFTER.append(named_twice)
 ![[IFACE-33]]
 
 ![[IFACE-13]]
+
+![[IFACE-39]]
 
 ## Eigene Interfaces und Instanzen
 
@@ -351,7 +359,7 @@ def where_parts(value):
     """[(interface, type variable)] of [(I t) …]; None where it is not written so."""
     if value is None or not (isinstance(value, Seq) and value.open == '['):
         return None
-    if not all(is_call(w) and len(w.items) == 2 and is_name(w.items[0]) and is_name(w.items[1]) and w.items[1].text[:1].islower()
+    if not all(is_call(w) and len(w.items) == 2 and is_name(w.items[0]) and is_name(w.items[1]) and small(w.items[1].text)
                for w in value.items):
         return None
     return [(w.items[0], w.items[1]) for w in value.items]
@@ -381,8 +389,7 @@ def part_nodes(part):
 
 def declare_instances(t):
     """The instances by interface and type; a second for the same is E-TYP-14 (IFACE-05), also beside the one the
-    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32). Which one a GPU body takes where a value on the
-    GPU has its own, no decided text says (NR-153)."""
+    library has. Of Eq, Ord and Hash only derive writes them (IFACE-32)."""
     table = t.facts.notes['instance-of'] = {}
     for node in t.facts.notes.get('instance-forms', []):
         iface, typ_node, methods = instance_parts(node)
@@ -399,14 +406,21 @@ def declare_instances(t):
         if typ.name == 'Fn':
             t.report('E-FUNKTION-03', node.line, f'eine Funktion erfüllt kein Interface, auch {iface.text} nicht')    # FN-27
         if shape(typ) == 'GpuValue':
-            leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
-        known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
+            t.report('E-TYP-16', node.line, f'eine Instanz für {show_type(typ)}: es gilt die für {show_type(typ.args[0])}')    # IFACE-38
+        library = typ == ANY and is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
         key = (iface.text, show_type(typ) if typ != ANY else text_of(typ_node))
-        t.facts.note('own-instances', (key, node))
-        if known and key in table or typ != ANY and iface.text in HAS and has(iface.text, typ, node, t):
+        t.facts.note('instances-typed', (node, typ))
+        if (says_all(typ) or library) and key in table or says_all(typ) and iface.text in HAS and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
+
+
+def says_all(typ):
+    """Is every part of this type a type? Of one that is not so, nothing says that it is the same as another
+    (IFACE-40)."""
+    typ = resolved(typ)
+    return typ != ANY and all(says_all(a) for a in typ.args)
 
 
 def declare_derives(t):
@@ -426,7 +440,7 @@ def declare_derives(t):
                 t.report('E-TYP-16', node.line, 'derive mit einem Interface des Programms; was es dafür schriebe, sagt nichts')
             else:
                 leave_open(t.facts, 'library', f'derive {interface} in Zeile {node.line}')
-        elif (interface, show_type(typ)) in table:
+        elif says_all(typ) and (interface, show_type(typ)) in table:
             second = max(node, table[(interface, show_type(typ))], key=lambda n: n.path)
             t.report('E-TYP-14', second.line, f'({interface} {show_type(typ)}) hat schon eine Instanz')
         elif typ != ANY and (typ.name in derived[interface] or not is_record(typ, t) and (not is_enum(typ, t) or interface == 'Eq')
@@ -448,9 +462,9 @@ def declare_derives(t):
         for name, node in nodes.items():
             for part in parts_of_type(Con(name), t):
                 answer = has(interface, resolved(part), node, t)
-                if interface == 'Lerp' and not answer and shape(part) and has('Lerp', resolved(part).args[0], node, t):
-                    leave_open(t.facts, 'NR-122', f'derive Lerp für {name} mit einem Feld vom Typ {show_type(part)} in Zeile {node.line}')
-                elif answer is None:
+                if interface == 'Lerp' and not answer and shape(part):
+                    answer = has('Lerp', resolved(part).args[0], node, t)      # that of the texels is enough (IFACE-37)
+                if answer is None:
                     leave_open(t.facts, 'library', f'{interface} an {show_type(part)} in {name} in Zeile {node.line}')
                 elif not answer:
                     t.report('E-TYP-12', node.line, f'{show_type(part)} in {name} hat kein {interface}')
@@ -508,11 +522,13 @@ def wants_where(interface, whole, node, t):
     for d, b in t.facts.notes.get('defops', []):
         written = option_value(d, ':where')
         if lies_in(node.path, d.path) and (written is None or where_parts(written) is not None):
-            first, lacking = t.facts.notes.setdefault('lacking', {}).setdefault(d.line, (d, []))
+            lines = t.facts.notes.setdefault('lacking', {})
+            first, lacking = lines.get(d.line, (d, ()))
             if first is not d:
                 continue                                 # one finding per code and line (54-types)
             if (interface, whole.name) not in lacking:
-                lacking.append((interface, whole.name))
+                lacking = (*lacking, (interface, whole.name))
+            lines[d.line] = d, lacking
             named = ' '.join(f'({i} {v})' for i, v in lacking)
             hidden = any(n.items[1].text != interface == written_name(n.items[1].text) for n in t.facts.notes.get('interfaces', []))
             t.found[('E-TYP-13', d.line)] = Finding('E-TYP-13', d.line, f'{b.name} braucht {named}; ' + (
@@ -566,12 +582,15 @@ def where_holds(interface, typ, node, t):
             elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
             else:
-                t.unfit(whole, 'E-TYP-12', node.line, lacking)
+                t.report('E-TYP-12', node.line, lacking)
 
     def has_instance(whole):
         """None where only the library knows."""
-        both = (whole, Con('GpuValue', (whole,)))         # NR-153
-        if ANY in parts_of(whole) or any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both):
+        both = (whole, Con('GpuValue', (whole,)))         # IFACE-38: such an instance is reported at itself
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
+        for form, typ in t.facts.notes.get('instances-typed', []) if not says_all(whole) else ():
+            written = written or instance_parts(form)[0].text == interface and fits(typ, whole, t.trail)     # with a hole in it, it may be this one
+        if whole == ANY or written:
             return True
         answer = interface in HAS and has(interface, whole, node, t)     # it notes what is compared, also where the derive is wrong
         return any(may_give(interface, typ, t.facts) for typ in both) or answer
@@ -581,14 +600,14 @@ def where_holds(interface, typ, node, t):
 
 def define_instances(t):
     """The body of each method of an instance, its parameters typed as the interface says for the type of the
-    instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09)."""
-    for key, node in t.facts.notes.get('own-instances', []):
-        param, sigs = interfaces_of(t)[key[0]]
+    instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09).
+    What the interface says nothing of is a hole, and the body is checked all the same (IFACE-41)."""
+    for node, typ in t.facts.notes.get('instances-typed', []):
         iface, typ_node, methods = instance_parts(node)
+        param, sigs = interfaces_of(t)[iface.text]
         names = [m.items[0].text for m, params, body in methods]
         if sorted(names) != sorted(sigs):
-            t.report('E-TYP-16', node.line, f'die Instanz ({" ".join(key)}) hat nicht jede Methode genau einmal')
-        fresh = {param: type_from(typ_node, t)}
+            t.report('E-TYP-16', node.line, f'die Instanz ({iface.text} {show_type(typ)}) hat nicht jede Methode genau einmal')
         for m, params, body in methods:
             sig = sigs.get(m.items[0].text)
             if sig is None and m.items[0].text in sigs and all(is_name(p) for p in params):
@@ -596,10 +615,13 @@ def define_instances(t):
                 continue
             if sig is None or len(params) != len(sig.positional) or not all(is_name(p) for p in params):
                 t.report('E-TYP-16', m.line, f'{m.items[0].text} passt nicht zum Interface {iface.text}')
-                continue
+            given = sig.positional if sig else []
             for i, p in enumerate(params):
-                t.own[t.binding(m.path, i)] = substituted(sig.positional[i], fresh)
-            t.expect(substituted(sig.result, fresh), body_type(body, t), body[-1], f'das Ergebnis von {sig.name}')
+                if parameter_named(p) is not None:
+                    t.own[t.binding(m.path, i)] = substituted(given[i], {param: typ}) if i < len(given) else t.hole(p)
+            got = body_type(body, t)
+            if sig:
+                t.expect(substituted(sig.result, {param: typ}), got, body[-1], f'das Ergebnis von {sig.name}')
     for node in t.facts.notes.get('instances-of-a-hole', []):
         for m, params, body in instance_parts(node)[2]:
             if all(is_name(p) for p in params):
@@ -631,7 +653,13 @@ WHERE.append(where_holds)
 
 ![[IFACE-05]]
 
+![[IFACE-40]]
+
 ![[IFACE-09]]
+
+![[IFACE-41]]
+
+![[IFACE-42]]
 
 ![[IFACE-18]]
 
@@ -749,6 +777,26 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
+def method_calls(facts):
+    """The calls of methods, each with the methods it may run: that of the instance for its type, or where the call stands
+    in a defop and its type is a type variable there, that of each instance."""
+    found, notes = [], typing(facts).facts.notes
+    homes = {node.path: node for node in facts.notes.get('interfaces', [])}
+    for call, head in facts.notes.get('calls', []):
+        node = homes.get(head.binding.place) if head.binding is not None else None
+        if node is None or call.path not in notes.get('instantiated', {}):
+            continue
+        typ = resolved(notes['instantiated'][call.path][node.items[2].items[0].text])
+        typ = resolved(typ.args[0]) if shape(typ) == 'GpuValue' else typ
+        found.append((call, [m for inst, own in notes.get('instances-typed', []) if inst.items[1].text == node.items[1].text
+                             and (is_variable(typ) or show_type(own) == show_type(typ))
+                             for m, *_ in instance_parts(inst)[2] if m.items[0].text == head.name]))
+    return found
+
+
+METHOD_CALLS.append(method_calls)
+
+
 def may_mean(use, method, facts):
     """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
     hole stands for the type, it may be any. What the library mixes with has no binding, and computes with those of Lerp."""
@@ -856,6 +904,8 @@ Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut
 ![[IFACE-11]]
 
 ![[IFACE-36]]
+
+![[IFACE-38]]
 
 ![[NR-153]]
 
@@ -1003,6 +1053,8 @@ Vier Interfaces gibt die Bibliothek, und `derive` schreibt sie: `Eq` für `=`, `
 ## `Lerp`
 
 ![[IFACE-28]]
+
+![[IFACE-37]]
 
 ![[NR-122]]
 

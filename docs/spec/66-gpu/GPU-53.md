@@ -27,7 +27,7 @@ Fehlt der Startwert im ersten Tick, fehlt auch der Wert; im nächsten Tick wird 
 
 ## Modell
 
-Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Daneben hält es die Zahl hinter `:scale`; ist sie nicht mehr die aus dem Tick des Bildes, hält das Modell an der Frage an, welche gilt ([[NR-202]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Ein Record mit einem Feld auf der GPU nennt dessen Typ ([[RASTER-91]]):
+Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je Tick eine, und seinen Startwert ([[GPU-59]]). Daneben hält es die Zahl hinter `:scale`, denn es gilt die aus dem Tick des Bildes ([[GPU-86]]). Liest es einen Namen, als bloßen Namen oder über einen Feldpfad ([[LET-07]]), ist die erste Zelle die dieses Namens, wie bei `prev` ([[PREV-02]]), und hinter einem Feldpfad liest es aus ihr die Felder; sonst seine eigene. So rechnet ein `readback`, das über einen Feldpfad nach vorn blickt, ihn nicht dort, wo es steht. Ein Record mit einem Feld auf der GPU nennt dessen Typ ([[RASTER-91]]):
 
 ```fuga clean value=0.5,1.0 size=2x1 ticks=2
 (defrecord R (id Int) (m (GpuValue Float)))
@@ -38,7 +38,7 @@ Ein `readback` hält in Zellen an seinem Ort, was `g` in den Ticks davor gab, je
 
 ```python
 READBACK = 'readback'     # a cell of a readback: (place, READBACK) holds its start value, (place, (READBACK, k)) what g gave k ticks ago,
-                          # (place, (READBACK, ':scale', k)) the number behind :scale k ticks ago (NR-202)
+                          # (place, (READBACK, ':scale', k)) the number behind :scale k ticks ago (GPU-86)
 
 
 def delay_of(options):
@@ -66,8 +66,5 @@ def eval_readback(node, env, run):
             run.fresh[older] = run.cells[newer]
     if cells[-1] not in run.cells:
         return begin
-    if run.cells.get(scales[-1], scale) != scale:
-        open_question('NR-202', f':scale in Zeile {node.line} ist {show_value(scale)}, im Tick des Bildes war es '
-                                f'{show_value(run.cells[scales[-1]])}')
-    return back(read_from_cell(node, first, run.cells[cells[-1]], run), node, scale)
+    return back(read_from_cell(node, first, run.cells[cells[-1]], run), node, run.cells.get(scales[-1], scale))
 ```

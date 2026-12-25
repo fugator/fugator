@@ -5,6 +5,7 @@ use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::collection::{Operation, PoolKind};
+use crate::part::FAULT;
 use crate::scope::{Declared, Dimensions, Holder, Parts};
 
 impl Checker<'_, '_> {
@@ -65,7 +66,7 @@ impl Checker<'_, '_> {
         }
         if !self.types.is_any(collection) {
             let (line, _) = self.blamed(node, MISFIT);
-            self.report("E-TYP-07", line);
+            self.unfit(collection, "E-TYP-07", line);
         }
         let mut given_up = vec![out];
         given_up.extend(self.types.args(collection));
@@ -416,7 +417,7 @@ impl Checker<'_, '_> {
     }
 
     /// A pool holds values of a fixed size (COLL-15): on the GPU those that a texel can be, and an `Id`, which has
-    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73).
+    /// a finding of its own in a record (GPU-33), on the CPU a few more (COLL-73), in an `Option` too.
     pub(super) fn fixed_size(&mut self, of: Type, node: usize, on_the_gpu: bool) {
         let by = match on_the_gpu {
             true => Holder::PoolOnTheGpu,
@@ -424,9 +425,35 @@ impl Checker<'_, '_> {
         };
         // A `T` that is an `Id` itself has no other finding (GPU-84).
         let is_an_id = on_the_gpu && self.types.name(of) == Some(Name::Id);
-        if is_an_id || !self.is_held(by, of) {
+        let mut held = of;
+        if by == Holder::Pool && self.types.name(of) == Some(Name::Option) {
+            held = self.types.args(of)[0];
+            if self.types.is_open(held) || self.types.name(held) == Some(Name::Option) {
+                self.fixed_size_of_the_held(held);
+                return;
+            }
+        }
+        if is_an_id || !self.is_held(by, held) {
+            let is_inside = held != of;
+            let written = self.types.written(held).filter(|_| !is_an_id);
+            let for_the_model = |of| (self.scoped).is_held_for_the_model(by, &of, is_inside);
+            if written.is_some_and(for_the_model) {
+                self.unstated.get_or_insert(FAULT);
+                return;
+            }
             let (line, _) = self.blamed(node, MISFIT);
             self.report(MISFIT, line);
+        }
+    }
+
+    /// The same of what an `Option` in a pool on the CPU holds, where it lies in another one or was not known: there
+    /// the model does not look.
+    pub(super) fn fixed_size_of_the_held(&mut self, of: Type) {
+        let of = self.types.behind_options(of);
+        if self.types.is_open(of) {
+            self.soon(Later::FixedSizeOfTheHeld { of });
+        } else if !self.is_held(Holder::Pool, of) {
+            self.unstated.get_or_insert(FAULT);
         }
     }
 
