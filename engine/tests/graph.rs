@@ -487,7 +487,11 @@ fn everything_has_a_place_of_its_own() {
 /// Someone puts this node somewhere else: the places after that, and the layout they give.
 fn put(graph: &Graph, places: &Places, node: usize, by: Point) -> (Places, Layout) {
     let shown = Layout::with(graph, places).moved(graph, node, by);
-    let places = places.moved(graph, &shown, node);
+    put_as_shown(graph, places, node, &shown)
+}
+
+fn put_as_shown(graph: &Graph, places: &Places, node: usize, shown: &Layout) -> (Places, Layout) {
+    let places = places.moved(graph, shown, node);
     let layout = Layout::with(graph, &places);
     (places, layout)
 }
@@ -518,6 +522,7 @@ fn what_one_puts_somewhere_stays_there() {
     let mut together = 0;
     with_each(|text, graph| {
         let mut places = Places::default();
+        let mut layout = Layout::of(graph);
         let mut put_there: Vec<usize> = Vec::new();
         for _ in 0..4 {
             let node = chance.below(graph.nodes.len().max(1));
@@ -530,9 +535,8 @@ fn what_one_puts_somewhere_stays_there() {
             }
             let by = [0; 2].map(|_| chance.below(600) as f64 - 300.0);
             let by = Point { x: by[0], y: by[1] };
-            let shown = Layout::with(graph, &places).moved(graph, node, by);
-            let layout;
-            (places, layout) = put(graph, &places, node, by);
+            let shown = layout.moved(graph, node, by);
+            (places, layout) = put_as_shown(graph, &places, node, &shown);
             // One that lies with another goes with it.
             put_there.retain(|&k| k != node);
             for &other in &put_there {
