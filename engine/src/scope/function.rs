@@ -4,6 +4,7 @@ use std::collections::HashSet;
 
 use super::{Binding, Context, Frame, Role, Step, Walk};
 use crate::leaf::{self, Kind};
+use crate::part;
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(fn [name …] body…)` (FN-01): the parameters are names of the innermost level.
@@ -14,11 +15,14 @@ impl<'t, 'a> Walk<'t, 'a> {
                 .map(|entries| (entries.to_vec(), body.to_vec())),
             _ => None,
         };
-        let parts =
-            parts.filter(|(params, _)| params.iter().all(|&k| self.tree.is_name_or_blank(k)));
+        let is_param = |&k: &usize| self.tree.is_name_or_blank(k) || self.tree.takes_apart(k);
+        let parts = parts.filter(|(params, _)| params.iter().all(is_param));
         let Some((params, body)) = parts else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
+        if params.iter().any(|&param| self.leaf(param).is_none()) {
+            return self.is_lacking(node, part::TAKEN_APART);
+        }
         for &param in &params {
             self.out.roles[param] = Role::Arg;
             self.out.order.push(param);

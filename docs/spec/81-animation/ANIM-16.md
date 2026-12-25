@@ -72,8 +72,8 @@ def type_fit_anim(node, t):
 @form('fit-anim')
 def eval_fit_anim(node, env, run):
     (xs,), options = call_parts(node)
-    e = evaluate(options[':tolerance'], env, run)
-    return Anim(tuple(fitted_keys(elements(evaluate(xs, env, run), node), e)))
+    keys = elements(evaluate(xs, env, run), node)
+    return Anim(tuple(fitted_keys(keys, evaluate(options[':tolerance'], env, run))))
 
 
 def fitted_keys(xs, e):

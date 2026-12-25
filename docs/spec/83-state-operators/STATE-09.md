@@ -50,6 +50,12 @@ Ein Fall, den das Enum nicht hat, ist der Fehler, den `is` gibt ([[MATCH-02]]):
 (became? (Nass) Rot)
 ```
 
+Über einem Loch hat `became?` keinen Wert ([[HOLE-01]]):
+
+```fuga clean value=_ unfinished=1
+(became? (first _) None)
+```
+
 ## Modell
 
 `became?` liest seinen Wert wie `is` und vergleicht wie `rising`; seine Zelle liegt am Ort der Form.
@@ -75,6 +81,9 @@ def scan_became(node, scope, owner, facts):
 def type_became(node, t):
     whole = next((w for n, w in t.facts.notes.get('became', []) if n is node), None)
     return ANY if whole is None else TYPERS['is'](whole, t)
+
+
+OWN_NEEDS.append('became?')
 
 
 @form('became?')

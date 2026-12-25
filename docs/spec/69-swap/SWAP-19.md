@@ -266,6 +266,28 @@ Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber 
   (+ 1.0 (xfade l ((Hell) 1.0) ((Dunkel) 0.25))))
 ```
 
+Der Wert einer Bindung kann auch ein bloßes Wort sein, etwa ein Loch, eine Zahl oder ein Name. Es ist keine Form und findet keine; die Zelle ist verloren, und ohne `confirm` lehnt der Swap ab:
+
+```fuga clean value=[1|1|1],[2|1|1],[3|2|1],[4|3|2] unfinished=6
+(let [t (+ (prev t 0) 1)
+      h (history t :depth 3)]
+  h)
+;; === swap 2
+(let [t (+ (prev t 0) 1)
+      h _]
+  h)
+```
+
+```fuga clean value=false,true,3,4
+(let [t (+ (prev t 0) 1)
+      h (changed? t)]
+  h)
+;; === swap 2 confirm
+(let [t (+ (prev t 0) 1)
+      h t]
+  h)
+```
+
 ## Modell
 
 ```python
@@ -274,11 +296,11 @@ PARTING = ('if', 'match', 'xfade')    # the forms with branches
 
 
 def form_kind(s, side):
-    """The kind of a form: its head, that of an if also for the when that stands for it; None for a prev that reads the
-    cell of a name, as it holds nothing of its own."""
-    head = head_of(s.node) or s.node.open
-    if s.node.path in named_prevs(side.facts):
+    """The kind of a form: its head, that of an if also for the when that stands for it; None for a word, and for a prev
+    that reads the cell of a name, as it holds nothing of its own."""
+    if not isinstance(s.node, Seq) or s.node.path in named_prevs(side.facts):
         return None
+    head = head_of(s.node) or s.node.open
     return 'if' if head == 'when' else head
 
 
@@ -293,7 +315,7 @@ def kinds(s, side):
     out = [BRANCH] if s.role == 'branch' else []
     if head_of(s.node) == 'let':
         return out + [let_kind(n.text, s.node, side) for n in let_parts(s.node)[0] if not is_blank(n)]
-    kind = form_kind(s, side) if isinstance(s.node, Seq) else None
+    kind = form_kind(s, side)
     return out + [kind] if kind and (s.role != 'value' or kind in PARTING) else out
 
 

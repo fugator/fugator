@@ -12,7 +12,7 @@ implementation: "`count_in_text` hier meldet jedes `(every n k)` und jedes `(pul
 
 > In `(every n k)` und `(pulse-every n)` ist `n` eine ganze Zahl im Text, mindestens 1; anderes meldet der Prüfer mit `E-FORM-03`.
 
-Aus F8, Antwort 1 ([[ADR-0099]], ohne Karte; beantwortet [[NR-88]]): Der Korpus schreibt `n` nur als `256`, und wer später einen Wert braucht, bekommt ihn, ohne dass ein Programm bricht. Ein Code für alles, `E-FORM-03`, weil der Satz die Schreibweise verlangt, wie [[FADE-23]] für `:inactive`.
+Aus F8, Antwort 1 ([[ADR-0099]], ohne Karte; beantwortet [[NR-88]]): Der Korpus schreibt `n` nur als `256`, und wer später einen Wert braucht, bekommt ihn, ohne dass ein Programm bricht. Ein Code für alles, `E-FORM-03`, weil der Satz die Schreibweise verlangt, wie [[FADE-23]] für `:inactive`. Ein Loch dort ist kein Fehler, sondern macht den ganzen Aufruf unfertig ([[HOLE-05]]).
 
 ```fuga clean value=1,1,3,3
 (let [t (+ (prev t 0) 1)]

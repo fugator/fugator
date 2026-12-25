@@ -5,7 +5,7 @@ title: "Die Zeile eines Befunds an einer Kette"
 status: proposed
 decisions:
   - "[[ADR-0147]]"
-implementation: "`piped` in [[DEFOP-31]] gibt jedem Aufruf die Zeile seines Glieds, und `written_out` in [[70-modules]] setzt ihn an die Stelle der Kette"
+implementation: "`piped` in [[DEFOP-31]] gibt jedem Aufruf die Zeile seines Glieds, und `modules_read` in [[70-modules]] setzt ihn an die Stelle der Kette"
 ---
 # DEFOP-41 Die Zeile eines Befunds an einer Kette
 

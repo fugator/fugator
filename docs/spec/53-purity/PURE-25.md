@@ -70,9 +70,9 @@ def recursive_calls(defop, facts):
 [('gerade', [1]), ('ungerade', [2]), ('hoch', [3]), ('vier', [])]
 ```
 
-Über den bloßen Namen ohne Ende: Der Prüfer erkennt den Kreis, und das Modell hält an, bevor es die Grenze erreicht ([[PURE-30]]):
+Über den bloßen Namen ohne Ende: Der Prüfer erkennt den Kreis, und der Aufruf scheitert an der Grenze der Tiefe ([[PURE-29]]):
 
-```fuga clean open=depth
+```fuga clean value=_
 (defop f [(x Int)] -> Int (let [g f] (g x)))
 (f 1)
 ```

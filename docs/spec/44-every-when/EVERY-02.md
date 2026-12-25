@@ -78,7 +78,11 @@ Die Bedingung rechnet `eval_every_when`, alles Übrige `run_slower`, das auch `(
 @form('every-when')
 def eval_every_when(node, env, run):
     condition, body = every_when_parts(node)
-    return run_slower(node, evaluate(condition, env, run), env, run)
+    c = tried(evaluate, condition, env, run)
+    if isinstance(c, NoValue):
+        waited(node, run)                                # the body does not run, and the time since its last run goes on (EVERY-07)
+        raise Missing(c)
+    return run_slower(node, c, env, run)
 
 
 def run_slower(node, c, env, run):

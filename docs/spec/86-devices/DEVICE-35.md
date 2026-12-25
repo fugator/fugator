@@ -21,3 +21,10 @@ Satz N35 zu P8 ([[ADR-0124]]). Die Größe steht im Text und springt nicht, auch
 (Camera kamera :size [2 1])
 (size-of (port kamera image))
 ```
+
+Steht dort etwas anderes als zwei Zahlen, hält das Modell an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures
+(Camera kamera :size [1 [1 2]])
+1
+```

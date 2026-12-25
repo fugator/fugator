@@ -109,10 +109,10 @@ impl Walk<'_, '_> {
     /// from such a type is no finding.
     fn type_of_stored(&mut self, written: usize, node: usize) -> Declared {
         let tree = self.tree;
-        // The type in the lists around it.
+        // The type in the lists and the `Option` around it.
         let mut inner = written;
         while let Some(&[head, of]) = tree.call_of(inner)
-            && tree.leaf(head) == Some("List")
+            && matches!(tree.leaf(head), Some("List" | "Option"))
         {
             inner = of;
         }
@@ -172,22 +172,26 @@ impl Walk<'_, '_> {
         for (stored, named) in self.out.outside.stored.all.iter_mut().zip(named) {
             stored.defined = Rc::new(named);
         }
-        let (mut found, mut saves) = (Vec::new(), Vec::new());
+        let (mut found, mut unknown, mut saves) = (Vec::new(), Vec::new(), Vec::new());
         let stored = &self.out.outside.stored;
         for (node, role) in self.out.roles.iter_mut().enumerate() {
             let (name, of) = match role {
-                Role::Content { name, of } => (tree.leaf(*name), of),
+                Role::Content { name, of } => (*name, of),
                 Role::Save { name, of, .. } => {
                     saves.extend(tree.name(*name).map(|name| (node, name)));
-                    (tree.leaf(*name), of)
+                    (*name, of)
                 }
                 _ => continue,
             };
-            *of = name.and_then(|name| stored.of(name));
-            if !name.is_some_and(|name| stored.names.contains(name)) {
-                found.push(("E-SPEICHER-02", node));
+            let word = tree.leaf(name);
+            *of = word.and_then(|name| stored.of(name));
+            if !word.is_some_and(|name| stored.names.contains(name)) {
+                unknown.push((node, name));
             }
         }
+        // What is no name, no module brings (MOD-52).
+        unknown.retain(|&(_, name)| tree.name(name).is_none() || !self.may_be_brought(name));
+        found.extend(unknown.into_iter().map(|(node, _)| ("E-SPEICHER-02", node)));
         self.savers(&saves, &mut found);
         if !self.out.outside.stored.all.is_empty() {
             let needing = self.needing_their_place();

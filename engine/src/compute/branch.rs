@@ -69,7 +69,7 @@ impl Walk<'_, '_, '_> {
         tasks
             .map(|(branch, active)| Task {
                 at: (instance, branch),
-                active,
+                active: active.into(),
             })
             .collect()
     }

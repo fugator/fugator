@@ -2,32 +2,43 @@
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
 //! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
-//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`], [`NAMELESS_PATH`],
-//! [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
+//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`],
+//! [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
 //! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
 //! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, vectors, and own signs.
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
+//! and the devices `Pen`, `OscIn` and `DmxOut` with `ok?`, `ready?` and `age`, `Stored` and `Save`, the names
+//! of time, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over lists from `first` to
+//! `find-last`, the operators with state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`,
+//! `size-of`, `generate`, `select`, `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the
+//! operators and `defop`s that get one, vectors, own signs, the functions over text, `format` among them, and of
+//! drawing `camera`, `curve`, `mesh`, `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
 pub(crate) const HEADLESS: &str = "call without a name";
-/// A map (box `values` of `20-expressions`).
+/// A map (`85-data`, from DATA-08 on).
 pub(crate) const MAPS: &str = "maps";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (box `holes` of `20-expressions`).
 pub(crate) const HOLES: &str = "holes";
-/// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
-/// `40-state`).
+/// `hold-when`, and `prev` with `:reset` (PREV-15, REWRITE-03).
 pub(crate) const REWRITES: &str = "rewrites";
-/// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
-pub(crate) const SOURCES: &str = "sources";
+/// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
+pub(crate) const DEVICES: &str = "device";
+/// A source from a file, or a file that a program writes (`87-files`).
+pub(crate) const FILES: &str = "file";
+/// A time of day, a day or the wall clock (`74-time`, from TIME-21 on).
+pub(crate) const CALENDAR: &str = "time of day";
+/// A name that a vector of two gives to a part of a pair (DATA-04).
+pub(crate) const TAKEN_APART: &str = "names in a vector";
+/// The value of a line of a script that names something, where one stands in the text of a module that is
+/// not the root (`72-sources`).
+pub(crate) const SCRIPTS: &str = "script of a module";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -37,24 +48,41 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
+/// The part that a declaration with this head needs and the engine lacks.
+pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
+    Some(match head {
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "AudioOut"
+        | "OscOut" | "MidiOut" => DEVICES,
+        "Image" | "Images" | "Video" | "Sound" | "File" | "CsvLog" | "Folder" => FILES,
+        _ => return None,
+    })
+}
+
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "sequence" | "wait" | "wait-for" | "stay" | "repeat" | "together" => "sequence",
-        "anim" | "anim-at" | "fit-anim" | "fade" => "anim",
-        "camera" | "project" => "camera",
-        "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
-        "Pen" => SOURCES,
+        "anim" | "anim-at" | "fit-anim" => "anim",
+        "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
+        "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
+        | "WriteImage" => FILES,
+        "hold-when" => REWRITES,
+        "wall-clock" | "Monday" | "Tuesday" | "Wednesday" | "Thursday" | "Friday" | "Saturday"
+        | "Sunday" => CALENDAR,
         ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
         | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
         | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
         | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
         | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
-        | "unit-circle" | "rgb" | "rgba" | "luma" | "shift-hue" | "gradient-map"
-        | "paper-grain" | "pose" | "compose" | "invert" | "rotate" | "place" | "turn" | "Pose"
-        | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first" | "last" | "find"
-        | "find-last" | "take" | "take-last" | "drop-last" | "remove-where" | "update-where"
-        | "flatten" | "merge" | "event-id" | "random2" | "random3" => LIBRARY,
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
+        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
+        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
+        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
+        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
+        | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
+        "wall-time" | "format-time" | "parse-time" | "parse-date" | "parse-wall-time"
+        | "days-between" | "time-between?" => CALENDAR,
         _ => UNKNOWN,
     }
 }
