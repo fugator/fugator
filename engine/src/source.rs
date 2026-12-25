@@ -31,6 +31,9 @@ pub(crate) const NO_LINE: &str = "no line of a script";
 /// The question whether a Control without a `:default` may stand on a value of another type than its readers give it.
 const OF_ITS_READERS: &str = "NR-134";
 
+/// The question whether an output that the program names `notes`, `held`, `level` or `audio` falls when its device goes.
+const OF_THE_NAMES: &str = "NR-218";
+
 /// With what stands in a file go two more messages: that the device delivered, and that this is there.
 pub(crate) const BESIDE_CONTENT: usize = 2;
 
@@ -443,6 +446,8 @@ struct Delivering {
     has_delivered: bool,
     /// What it delivered last at [`HELD`], where the kind brings that output.
     held: Option<Value>,
+    /// It has delivered something at an output that the program names `notes`.
+    has_played: bool,
     /// The file of the source is not read anew (FILE-66).
     is_read_once: bool,
     /// What it delivers last when it goes (DEVICE-43): each output with its start value, or why the engine does
@@ -500,9 +505,10 @@ impl Show {
                 is_there: of.is_set_up() && !of.is_a_source(),
                 has_delivered: false,
                 held: None,
+                has_played: false,
                 is_read_once: of.says(tree, ":watch", "false"),
-                last: match of.lets_go(tree) || of.falls_without_types(tree) {
-                    true => Err(FAULT),
+                last: match of.names_one_that_falls() {
+                    true => Err(OF_THE_NAMES),
                     false => last.collect(),
                 },
             });
@@ -651,6 +657,7 @@ impl Show {
                 if declared.brings(HELD) == Some(output) {
                     device.held = Some(value.clone());
                 }
+                device.has_played |= declared.named_notes() == Some(output);
                 let is_an_event = Value::Bool(outside.outputs[output].events);
                 send(Sends::To(output, value));
                 send(Sends::To(declared.heard, is_an_event));
@@ -662,12 +669,16 @@ impl Show {
             Says::Holds(_) | Says::Unreadable => unreachable!("only a source has a content"),
         };
         if !is_back && device.is_there && device.has_delivered {
+            if device.has_played && declared.named_notes().is_some() {
+                return Err(OF_THE_NAMES);
+            }
+            let last = device.last.clone()?;
             // DEVICE-42.
             let released = declared.brings(RELEASED);
             for value in device.held.take().map_or(Vec::new(), let_go) {
                 send(Sends::To(released.expect("what is held is let go"), value));
             }
-            for (output, start) in device.last.clone()? {
+            for (output, start) in last {
                 send(Sends::To(output, start));
             }
         }
@@ -749,6 +760,7 @@ impl Show {
             device.is_there = before.devices[last].is_there;
             device.has_delivered = before.devices[last].has_delivered;
             device.held.clone_from(&before.devices[last].held);
+            device.has_played = before.devices[last].has_played;
             let declared = &new.outside.sources.devices[of];
             if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
                 self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;

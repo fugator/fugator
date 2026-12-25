@@ -504,6 +504,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.generated, instance);
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
+            clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
             clear(&mut self.lengths, instance);
@@ -544,6 +545,7 @@ impl<'t> Walk<'t, '_, '_> {
             let masks = [
                 &mut self.begun,
                 &mut self.runs,
+                &mut self.served,
                 &mut self.entering,
                 &mut self.since,
             ];

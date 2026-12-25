@@ -90,9 +90,10 @@ impl Walk<'_, '_> {
                     continue;
                 };
                 let is_behind_a_word = item != part[0];
+                // `for-each` is a form, too, which only may be a stage of a chain.
                 let is_a_form = tree
                     .head(item)
-                    .is_some_and(|head| KERN_FORMS.contains(&head));
+                    .is_some_and(|head| head == "for-each" || KERN_FORMS.contains(&head));
                 if is_behind_a_word && !is_a_form {
                     self.out.misread.get_or_insert(item);
                 }
