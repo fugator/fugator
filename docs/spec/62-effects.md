@@ -474,6 +474,23 @@ def no_effect_may_stand(node, facts):
                    for d, _ in facts.notes.get('defops', [])))
 
 
+def may_act(hole, facts):
+    """May this hole become an effect? At the head of a call it becomes an operator (HOLE-03), and where a call asks for
+    something in the text, a number, a text, a type or a word (HOLE-05)."""
+    call = tree_at(facts, hole.path[:-1]) if len(hole.path) > 1 else None
+    if call is not None and is_call(call) and (hole is call.items[0] or hole.path in unwritten(call)):
+        return False
+    return not no_effect_may_stand(hole, facts)
+
+
+def acts_in_main(hole, facts):
+    """May this hole become an effect in an expression of main?"""
+    return any(hole.path[:1] == tree.path for tree in expressions(facts.top)) and may_act(hole, facts)
+
+
+ACTING.append(acts_in_main)
+
+
 def effect_where_no_effect(facts):
     for node in facts.notes.get('effects', []):
         if no_effect_may_stand(node, facts):

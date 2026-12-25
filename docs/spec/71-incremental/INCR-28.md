@@ -517,8 +517,9 @@ def arguments_at(place, function, index, facts):
 def runs_where(path, facts):
     """Where the part at this path computes: in the body of an every-when or a start value ('in'), outside ('out'), or
     in a function that goes on as a value ('value'), as a method of an interface does. A function computes where it is
-    called (INCR-20), also by a form over a collection; one that nothing calls, as it is written."""
-    return called_where(path, facts, ()) or {'out'}
+    called (INCR-20), also by a form over a collection; one that nothing calls, as it is written, but as in an every-when
+    where a hole may still call it there (FIND-17)."""
+    return called_where(path, facts, ()) or {'in' if any(calling_holes(form, facts) for form in functions_around(path, facts)) else 'out'}
 
 
 def called_where(path, facts, seen):
@@ -533,6 +534,6 @@ def called_where(path, facts, seen):
                 return set()
             places = named_at(form, facts)
             return set().union(*(called_where(calling(p, facts).path, facts, seen + (form.path,))
-                                 if calling(p, facts) is not None else {'value'} for p in places)) if places else {'out'}
+                                 if calling(p, facts) is not None else {'value'} for p in places)) if places or calling_holes(form, facts, seen) else {'out'}
     return {'out'}
 ```
