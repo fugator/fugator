@@ -130,13 +130,15 @@ impl Version<'_> {
                     role,
                     Role::Bare { .. } | Role::Call { .. } | Role::Apply(_) | Role::Body { .. }
                 );
-                if (gives || self.origins.binding(at).is_some()) && self.is_called(at)? {
+                if (gives || self.origins.binding(at).is_some())
+                    && self.is_called(at, frames.types(calls))?
+                {
                     let functions = self.functions_at(frames, (at, calls))?.into_iter();
                     // The text of a function that stands there is that of the expression.
                     let named = functions.filter(|&(code, _)| code != at);
                     out.extend(named.map(|(code, within)| (at - node, code, within)));
                 }
-                for default in self.defaults_called(at)? {
+                for default in self.defaults_called(at, frames.types(calls))? {
                     let within = frames.within(self, calls, at);
                     let functions = self.functions_at(frames, (default, within))?.into_iter();
                     out.extend(functions.map(|(code, within)| (at - node, code, within)));
@@ -175,19 +177,20 @@ pub(super) fn are_the_same_code(
     everies: [usize; 2],
     around: &[Vec<usize>; 2],
 ) -> Result<bool, &'static str> {
-    let follow_all = |all: bool| {
-        versions
-            .iter()
-            .for_each(|of| of.handed.follows_all.set(all))
+    let read = |by_rule: bool| {
+        for of in versions {
+            of.handed.by_rule.set(by_rule);
+        }
+        compare(versions, everies, around)
     };
-    let are_same = compare(versions, everies, around)?;
-    if !versions.iter().any(|of| of.handed.comes_back.take()) {
+    versions
+        .iter()
+        .for_each(|of| of.handed.is_misread.set(false));
+    let are_same = read(false)?;
+    if !versions.iter().any(|of| of.handed.is_misread.get()) {
         return Ok(are_same);
     }
-    follow_all(true);
-    let by_rule = compare(versions, everies, around);
-    follow_all(false);
-    match by_rule? == are_same {
+    match read(true)? == are_same {
         true => Ok(are_same),
         false => Err(FAULT),
     }
@@ -234,7 +237,7 @@ fn compare(
 }
 
 /// Of each of these types the methods of the program that compute there: only by them does the code differ.
-fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
+pub(super) fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
     let of_one = |of: &Declared| {
         let own = scoped.interfaces.iter().filter_map(|i| {
             let methods = i
