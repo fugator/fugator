@@ -52,6 +52,8 @@ Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt 
 | `;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)` | ein Film; sein Bild Nummer n ist ein Grau vom Wert n |
 | `;; @ 0 gong (Sound :duration 1.5)` | ein Ton |
 | `;; @ 0 bilder (Images :size 2 1 :names "b.jpg" "a.jpg")` | ein Ordner mit diesen Dateien; das Bild in der k-ten, von 0 an, ist ein Grau vom Wert k. Hinter `:unreadable` stehen die Namen derer, die der Host nicht lesen kann |
+| `;; @ 4 film :late 26 :shows 25` | wer in einem Tick, der in Tick 4 von `show` beginnt, Bild 26 des Films liest, sieht noch Bild 25; ohne `:shows` ist keines da ([[MEDIA-05]], [[MEDIA-06]]) |
+| `;; @ 4 bilder :late "a.jpg"` | wer dann dieses Bild des Ordners liest, findet es noch nicht geladen; ein `:shows` gibt es hier nicht, denn dann gilt [[FILE-24]] |
 
 So sieht man am Ergebnis, welches Bild es ist. `pictures` rechnet ein Programm und gibt je Tick das Grau jedes Texels von `main`, `None` für einen durchsichtigen, und wo alle gleich sind, eines für alle.
 
@@ -479,7 +481,7 @@ AFTER.append(option_words)
 
 ## Film und Bild
 
-Welches Bild ein Film zu einer Zeit zeigt, rechnet `frame_at`; `eval_texture` macht daraus ein Raster der Größe, die gilt. Ob der Host ein Bild schon entpackt hat, rechnet das Modell nicht: Bei ihm ist jedes sofort da ([[FILE-06]]).
+Welches Bild ein Film zu einer Zeit zeigt, rechnet `frame_at`; `eval_texture` macht daraus ein Raster der Größe, die gilt. Ob der Host ein Bild schon entpackt hat, rechnet das Modell nicht: Bei ihm ist jedes sofort da ([[FILE-06]]), außer wo das Drehbuch sagt, dass es fehlt ([[MEDIA-05]]).
 
 ```python
 def time_read(node, args, options, env, run):
@@ -525,6 +527,9 @@ def picture_of(name, which, node, run, otherwise=None, own_size=True):
     if kind == 'Video' and which is None:
         return transparent(size)                                                              # FILE-18
     number = {'Image': lambda: 1, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
+    number = picture_that_stands(run.island, name, number, content.names)
+    if number is None:
+        return transparent(size) if otherwise is None else otherwise                          # FILE-24, MEDIA-05
     return on_the_target(number, content.size, size, ':contain' if fit is None else fit.text)
 
 
@@ -560,6 +565,12 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 
 ![[FILE-24]]
 
+![[MEDIA-05]]
+
+![[MEDIA-06]]
+
+![[NR-237]]
+
 ### Größe
 
 ![[FILE-26]]
@@ -573,6 +584,10 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ### Farbe und Lage
 
 ![[FILE-38]]
+
+![[MEDIA-03]]
+
+![[NR-235]]
 
 ![[FILE-39]]
 
@@ -634,6 +649,10 @@ def eval_audio(node, env, run):
 ![[FILE-12]]
 
 ![[FILE-96]]
+
+![[MEDIA-01]]
+
+![[NR-234]]
 
 ![[FILE-13]]
 
@@ -953,7 +972,15 @@ Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', va
 
 ![[FILE-47]]
 
+![[MEDIA-04]]
+
+![[NR-236]]
+
 ![[FILE-65]]
+
+![[MEDIA-02]]
+
+![[NR-232]]
 
 ![[FILE-66]]
 

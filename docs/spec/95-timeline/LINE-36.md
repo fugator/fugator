@@ -22,3 +22,15 @@ Aus dem Bau des Pakets ([[ADR-0145]], Nachtrag 2), zu [[FILE-12]]: Dort ist jede
 >>> voices_played(text, 'boxen', 6)
 [['gong wartet'], ['gong spielt'], ['gong spielt'], ['gong endet', 'gong wartet'], ['gong spielt'], ['gong spielt']]
 ```
+
+Wer während der Show an der Timeline schreibt, unterbricht den Ton nicht, der gerade läuft ([[MEDIA-01]]). Hier rückt der zweite Gong nach drei Ticks weiter nach hinten:
+
+```pycon
+>>> text = '''(Sound gong :file "gong.wav")
+... (AudioOut boxen)
+... (Timeline stueck (Track ton (Clip gong 0:00) (Clip gong 0:00.08)))
+... (output boxen (audio stueck.ton (playhead stueck)))
+... ;; @ 0 gong (Sound :duration 1.5)'''
+>>> voices_played(text, 'boxen', 7, [(3, text.replace('0:00.08', '0:00.1'))])
+[['gong wartet'], ['gong spielt'], ['gong spielt'], ['gong spielt'], ['gong spielt'], ['gong spielt'], ['gong endet', 'gong wartet']]
+```
