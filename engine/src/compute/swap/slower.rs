@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use super::forms::Version;
 use super::handed::{Frames, NONE};
-use super::{Side, has_a_cell};
+use super::{Side, called, has_a_cell};
 use crate::compute::instances::Types;
 use crate::compute::mixing;
 use crate::part::FAULT;
@@ -94,7 +94,7 @@ impl Version<'_> {
         false
     }
 
-    fn body_of(&self, every: usize) -> &[usize] {
+    pub(super) fn body_of(&self, every: usize) -> &[usize] {
         match &self.side.scoped.roles[every] {
             Role::EveryWhen { body, .. } => body,
             _ => unreachable!("an every-when"),
@@ -130,15 +130,13 @@ impl Version<'_> {
                     role,
                     Role::Bare { .. } | Role::Call { .. } | Role::Apply(_) | Role::Body { .. }
                 );
-                if (gives || self.origins.binding(at).is_some())
-                    && self.is_called(at, frames.types(calls))?
-                {
+                if (gives || self.origins.binding(at).is_some()) && self.is_called(at)? {
                     let functions = self.functions_at(frames, (at, calls))?.into_iter();
                     // The text of a function that stands there is that of the expression.
                     let named = functions.filter(|&(code, _)| code != at);
                     out.extend(named.map(|(code, within)| (at - node, code, within)));
                 }
-                for default in self.defaults_called(at, frames.types(calls))? {
+                for default in self.defaults_called(at)? {
                     let within = frames.within(self, calls, at);
                     let functions = self.functions_at(frames, (default, within))?.into_iter();
                     out.extend(functions.map(|(code, within)| (at - node, code, within)));
@@ -172,25 +170,18 @@ impl Version<'_> {
 }
 
 /// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first.
+/// Where the program has functions that can go anywhere, the model reads that in its own way ([`super::handed`]).
 pub(super) fn are_the_same_code(
     versions: &[Version<'_>; 2],
     everies: [usize; 2],
     around: &[Vec<usize>; 2],
 ) -> Result<bool, &'static str> {
-    let read = |by_rule: bool| {
-        for of in versions {
-            of.handed.by_rule.set(by_rule);
-        }
-        compare(versions, everies, around)
-    };
-    versions
-        .iter()
-        .for_each(|of| of.handed.is_misread.set(false));
-    let are_same = read(false)?;
-    if !versions.iter().any(|of| of.handed.is_misread.get()) {
-        return Ok(are_same);
+    let by_rule = called::are_the_same(versions, everies, around)?;
+    if !versions.iter().any(Version::hands_on) {
+        return by_rule.ok_or(FAULT);
     }
-    match read(true)? == are_same {
+    let are_same = compare(versions, everies, around)?;
+    match by_rule == Some(are_same) {
         true => Ok(are_same),
         false => Err(FAULT),
     }
