@@ -105,7 +105,7 @@ SPAN_OF.append(lambda x: duration_of_int(x) if is_int(x) else duration_of_float(
 
 ## Uhrzeit und Datum
 
-Welche Zeit die Wanduhr zeigt und auf welche Zeitzone der Rechner gestellt ist, weiß das Modell nicht. Ein Beispiel stellt sie in seinem Drehbuch ([[72-sources]]) mit einer Zeile `;; @ k wall-clock t`, mit `t` in den Formen von [[TIME-41]], die einen Zeitpunkt nennen: Von Tick k von `show` an läuft die Uhr mit der Show weiter, und die Zone der Zeile ist die des Rechners, ohne Angabe UTC. Eine spätere Zeile stellt sie neu, auch zurück. Vor der ersten Zeile und ohne eine hält das Modell an:
+Welche Zeit die Wanduhr zeigt und auf welche Zeitzone der Rechner gestellt ist, weiß das Modell nicht. Ein Beispiel stellt sie in seinem Drehbuch ([[72-sources]]) mit einer Zeile `;; @ k wall-clock t`, mit `t` in den Formen von [[TIME-41]], die einen Zeitpunkt nennen: Von Tick k von `show` an läuft die Uhr mit der Show weiter, und die Zone der Zeile ist die des Rechners, ohne Angabe UTC. Hinter `t` können nach Kommas weitere solche Zeitpunkte stehen, die Umstellungen der Zone: Ab jedem Zeitpunkt der Zeile ist der Rechner UTC so weit voraus, wie er es nennt, und vor dem frühesten so weit wie dieser. Eine spätere Zeile stellt sie neu, auch zurück. Vor der ersten Zeile und ohne eine hält das Modell an:
 
 > [!missing] wall-clock
 > Was die Wanduhr des Rechners zeigt und auf welche Zeitzone er gestellt ist, bevor eine Zeile des Drehbuchs beides nennt.
@@ -146,10 +146,15 @@ def zone_of(run):
 
 
 def wall_line(text):
-    """(WallTime, time zone) a line of the script sets the clock to; None where it writes none."""
-    zone = fixed_zone(0)
-    moment = moment_written(text, zone)
-    return None if moment is None else (moment, zone if is_number(Atom(text, None)) else zone_behind(text, zone)[1])
+    """(WallTime, time zone) a line of the script sets the clock to, the changes of the zone behind commas; None where it
+    writes none, or two distances from UTC for one point."""
+    points = [(moment_written(point, fixed_zone(0)), point) for point in map(str.strip, text.split(','))]
+    if any(moment is None for moment, _ in points):
+        return None
+    offsets = sorted({(moment.micros, 0 if is_number(Atom(point, None)) else zone_behind(point, fixed_zone(0))[1].offset(0) // 10**6) for moment, point in points})
+    if len({start for start, _ in offsets}) < len(offsets):
+        return None
+    return points[0][0], Zone(((-math.inf, offsets[0][1]), *offsets[1:]))
 
 
 SCRIPT_WORDS['wall-clock'] = (wall_line, lambda islands, line: islands.walls.append((SHOW.time(line.k), *line.value)))
@@ -171,6 +176,28 @@ Eine zweite Zeile stellt die Uhr, hier zurück; `show` hat zwei Ticks in einem v
 wall-clock.time
 ;; @ 0 wall-clock 2026-12-22T18:00:00Z
 ;; @ 2 wall-clock 2026-12-22T17:00:00Z
+```
+
+Mit den Umstellungen von Berlin gilt für einen Tag im Sommer die Sommerzeit, auch wenn die Uhr im Winter steht ([[TIME-33]]), und 2:30 gibt es am 28.03.2027 nicht ([[TIME-34]]). Ohne sie gilt der Versatz der Zeile das ganze Jahr:
+
+```fuga clean value=[2027-01-10T17:00:00Z|2027-04-01T16:00:00Z|2027-03-28T01:00:00Z|2027-11-01T17:00:00Z]
+[(wall-time 2027-01-10 18:00) (wall-time 2027-04-01 18:00) (wall-time 2027-03-28 02:30) (wall-time 2027-11-01 18:00)]
+;; @ 0 wall-clock 2026-12-24T18:29:50+01:00, 2027-03-28T03:00+02:00, 2027-10-31T02:00+01:00
+```
+
+```fuga clean value=2027-04-01T17:00:00Z
+(wall-time 2027-04-01 18:00)
+;; @ 0 wall-clock 2026-12-24T18:29:50+01:00
+```
+
+Auch vergangene Umstellungen stehen dort, in beliebiger Reihenfolge. Nennt eine Zeile für denselben Zeitpunkt zwei Versätze, stellt sie nichts:
+
+```pycon
+>>> moment, zone = wall_line('2026-07-01T12:00+02:00, 2026-10-25T02:00+01:00, 2026-03-29T03:00+02:00, 2025-10-26T02:00+01:00')
+>>> str(moment), [str(WallTime(start)) for start, _ in zone.offsets[1:]], [seconds for _, seconds in zone.offsets]
+('2026-07-01T10:00:00Z', ['2026-03-29T01:00:00Z', '2026-07-01T10:00:00Z', '2026-10-25T01:00:00Z'], [3600, 7200, 7200, 3600])
+>>> [wall_line(s) is None for s in ('2026-07-01T12:00+02:00, 2026-07-01T10:00Z', '2026-07-01T12:00+02:00, 2026-07-01T12:00+02:00', '2026-07-01T12:00Z,', '2026-07-01T12:00Z, morgen')]
+[True, False, True, True]
 ```
 
 Über einen Swap läuft sie weiter:

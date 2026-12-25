@@ -23,7 +23,7 @@ Satz N106 zu P3 ([[ADR-0133]]). In Berlin springt die Uhr am 28.03.2027 von 2:00
 ['2027-03-28T00:00:00Z', '2027-03-28T00:59:59Z', '2027-03-28T01:00:00Z', '2027-03-28T01:00:00Z', '2027-03-28T01:00:00Z']
 ```
 
-Ein Drehbuch nennt nur einen Versatz und keine Umstellung.
+Ein Drehbuch nennt die Umstellungen hinter dem Zeitpunkt, auf den es die Uhr stellt ([[74-time]]).
 
 ## Modell
 
