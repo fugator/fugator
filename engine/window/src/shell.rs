@@ -19,7 +19,7 @@ use fugator::files::Record;
 use crate::areas::Areas;
 use crate::desk::{Asked, Desk};
 use crate::kept::{Kept, on_this_computer};
-use crate::paint::{Painter, Target};
+use crate::paint::{Painter, Target, is_lost};
 use crate::performer::{Call, News, Performer};
 use crate::start::{Start, is_program};
 use crate::{fonts, report};
@@ -174,14 +174,7 @@ impl Drawing {
             ..Default::default()
         }))
         .map_err(|e| format!("the GPU for the window gives no device: {e}"))?;
-        let is_lost = Arc::new(AtomicBool::new(false));
-        let lost = Arc::clone(&is_lost);
-        device.set_device_lost_callback(move |reason, why| {
-            if reason != wgpu::DeviceLostReason::Destroyed {
-                eprintln!("lost     the GPU for the window: {why}");
-            }
-            lost.store(true, Ordering::Relaxed);
-        });
+        let is_lost = is_lost(&device);
         let offered = surface.get_capabilities(&adapter).formats;
         let format = Painter::FORMATS.into_iter().find(|of| offered.contains(of));
         let format = format.ok_or("the window takes no colours of 8 bits")?;
@@ -299,9 +292,7 @@ impl Shell {
         {
             desk.takes(&latest);
             if let Some(picture) = &latest.picture
-                && let Err(problem) = drawing
-                    .painter
-                    .picture(picture.size().into(), &picture.rgba())
+                && let Err(problem) = drawing.painter.picture(picture)
             {
                 desk.trouble(problem);
             }
