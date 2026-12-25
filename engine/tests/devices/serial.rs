@@ -41,6 +41,30 @@ fn what_a_line_becomes_is_what_its_recording_says() {
     }
 }
 
+/// DEVICE-17: what an entry holds at first needs nothing around it, as at a device that hears messages.
+#[test]
+fn what_an_entry_holds_at_first_stands_alone() {
+    let found = |device: &str, init: &str| {
+        let entry = format!("(wert Int :init {init})");
+        let text = format!("(Control c :default 1)\n({device} :out [{entry}])\n(port s wert)");
+        match run(&program(&text), &Recording::ticks(3)) {
+            Outcome::Error { findings } | Outcome::Values { findings, .. } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let [serial, osc] = ["Serial s :device \"COM3\"", "OscIn s :port 9000"];
+    assert_eq!(found(serial, "(+ 1 2)"), []);
+    for init in [
+        "(let [n (prev n 1)] n)",
+        "(control c)",
+        "(do (send 1 -> r) 2)",
+    ] {
+        let of_a_line = found(serial, init);
+        assert!(of_a_line.iter().any(Finding::is_error), "{init}");
+        assert_eq!(of_a_line, found(osc, init), "{init}");
+    }
+}
+
 /// DEVICE-07, DEVICE-16, DEVICE-41: a line with more or fewer words than entries, or with one that does not fit, changes
 /// nothing, and is no sign of life.
 #[test]
