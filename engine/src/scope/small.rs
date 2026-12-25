@@ -486,7 +486,7 @@ impl<'x, 'a> Small<'x, 'a> {
             Role::ForEach { .. }
             | Role::Generate { .. }
             | Role::Geometry { .. }
-            | Role::FitCurve { .. }
+            | Role::Fit { .. }
             | Role::Draw(_)
             | Role::Text(_)
             | Role::Format(_) => false,

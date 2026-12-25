@@ -200,6 +200,7 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Mesh(vertices)) => {
             String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
         }
+        Some(Value::Anim(keys)) => String::from("anim") + &in_a_row(keys.iter().map(one).collect()),
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
@@ -256,7 +257,7 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     wrong
 }
 
-/// What a curve or a mesh is not: one with other vertices, the other of the two, and a list.
+/// What a curve, a mesh or an animation is not: one with other vertices, another of them, and a list.
 fn with_other_vertices(vertices: &[Value], of: &str, other: &str) -> Vec<String> {
     let row = in_a_row(vertices.iter().map(one).collect());
     let list = others(&Some(Value::List(vertices.to_vec())));
@@ -464,6 +465,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
         }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
         Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
+        Some(Value::Anim(keys)) => with_other_vertices(keys, "anim", "curve"),
         Some(Value::Case { name, payload }) => {
             let whole = |name: &str, texts: &[String]| {
                 let payload: String = texts.iter().map(|v| format!(" {v}")).collect();

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
+use super::types::{ANY, BOOL, DURATION, FLOAT, INT, KEYWORD, Left, Name, Type, UNIT};
 use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
@@ -95,7 +95,7 @@ impl<'t> Checker<'t, '_> {
         })
     }
 
-    /// `(curve xs)` and `(mesh xs)` take a list of vertices (DRAW-03, DRAW-19).
+    /// `(curve xs)` and `(mesh xs)` take a list of vertices (DRAW-03, DRAW-19), `(anim xs)` one of keys (ANIM-05).
     pub(super) fn geometry(&mut self, id: usize, of: Geometry, list: usize) -> Type {
         match self.types.is_any(self.typ(list)) {
             true => ANY,
@@ -103,9 +103,10 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// `(fit-curve xs :tolerance e)` gives a curve of the same vertices (DRAW-73).
-    pub(super) fn fit_curve(&mut self, id: usize, list: usize, tolerance: usize) -> Type {
-        let of = self.made_of(id, Geometry::Curve, list);
+    /// `(fit-curve xs :tolerance e)` gives a curve of the same vertices (DRAW-73), `fit-anim` an animation of the same
+    /// keys (ANIM-16).
+    pub(super) fn fit(&mut self, id: usize, of: Geometry, list: usize, tolerance: usize) -> Type {
+        let of = self.made_of(id, of, list);
         self.expect(FLOAT, self.typ(tolerance), tolerance, MISFIT);
         of
     }
@@ -115,6 +116,7 @@ impl<'t> Checker<'t, '_> {
         let wanted = self.types.list(vertex);
         self.expect(wanted, self.typ(list), list, MISFIT);
         self.soon(Later::Vertex {
+            geometry: of,
             of: vertex,
             node: id,
             is_built: true,
@@ -122,10 +124,26 @@ impl<'t> Checker<'t, '_> {
         self.types.made(Name::Geometry(of), &[vertex])
     }
 
+    /// `(anim-at a x)` gives a key of the animation, or none (ANIM-07).
+    pub(super) fn key_at(&mut self, id: usize, anim: usize, time: usize) -> Type {
+        if [anim, time]
+            .iter()
+            .any(|&arg| self.types.is_any(self.typ(arg)))
+        {
+            return ANY;
+        }
+        let key = self.types.var(self.line(id));
+        let wanted = self.types.made(Name::Geometry(Geometry::Anim), &[key]);
+        self.expect(wanted, self.typ(anim), anim, MISFIT);
+        self.expect(DURATION, self.typ(time), time, MISFIT);
+        self.types.made(Name::Option, &[key])
+    }
+
     /// The vertex of a curve or a mesh is a `Vec2`, a `Vec3` or a record with such a `pos` (DRAW-06, DRAW-17). In
     /// a definition a type variable stands for the one that a call brings: a call that builds a curve of it needs
-    /// a parameter that is a curve or a mesh of it (DRAW-97).
-    pub(super) fn vertex(&mut self, of: Type, node: usize, is_built: bool) {
+    /// a parameter that is a curve or a mesh of it (DRAW-97). The key of an animation is a record with a `t` that is
+    /// a `Duration` (ANIM-03), and nothing says that of a type variable (ANIM-04).
+    pub(super) fn vertex(&mut self, geometry: Geometry, of: Type, node: usize, is_built: bool) {
         let places = [
             Vector {
                 count: 2,
@@ -133,8 +151,10 @@ impl<'t> Checker<'t, '_> {
             },
             Vector::VEC3,
         ];
+        let is_an_anim = geometry == Geometry::Anim;
         let is_one = match self.types.name(of) {
-            Some(Name::Vector(of)) => places.contains(&of),
+            Some(Name::Vector(of)) => !is_an_anim && places.contains(&of),
+            Some(Name::Rigid(_)) if is_an_anim => !is_built,
             Some(Name::Rigid(variable)) => {
                 if is_built {
                     self.vertex_of_a_call(variable, node);
@@ -143,15 +163,17 @@ impl<'t> Checker<'t, '_> {
             }
             Some(Name::Defined(of)) => {
                 let of = &self.scoped.types[of];
-                let is_place =
-                    |of: &Declared| matches!(of, Declared::Vector(of) if places.contains(of));
-                let number = of.field("pos");
+                let fits = |of: &Declared| match of {
+                    Declared::Vector(of) => !is_an_anim && places.contains(of),
+                    of => is_an_anim && *of == Declared::Duration,
+                };
+                let number = of.field(if is_an_anim { "t" } else { "pos" });
                 match (&of.parts, number) {
                     (Parts::Record(fields), Some(number)) => {
                         // Of two of one name either one counts.
                         let mut twice = of.twice.iter();
-                        is_place(&fields[number])
-                            || twice.any(|(field, of)| *field == number && is_place(of))
+                        fits(&fields[number])
+                            || twice.any(|(field, of)| *field == number && fits(of))
                     }
                     _ => false,
                 }
@@ -159,7 +181,7 @@ impl<'t> Checker<'t, '_> {
             _ => self.types.is_any(of),
         };
         if !is_one {
-            self.report("E-ZEICHNEN-01", self.line(node));
+            self.report(geometry.finding(), self.line(node));
         }
     }
 
@@ -170,7 +192,12 @@ impl<'t> Checker<'t, '_> {
         let Some(defop) = defop else {
             return self.leave_open_at(node, VERTEX_OF_A_METHOD);
         };
-        let brings = |of: &Declared| matches!(of, Declared::Geometry(_, of) if **of == Declared::Variable(variable));
+        let brings = |of: &Declared| match of {
+            Declared::Geometry(Geometry::Curve | Geometry::Mesh, of) => {
+                **of == Declared::Variable(variable)
+            }
+            _ => false,
+        };
         let mut params = defop.types.iter().zip(&defop.defaults);
         if !params.any(|(of, default)| default.is_none() && brings(of)) {
             self.report("E-ZEICHNEN-01", self.line(node));

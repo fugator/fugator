@@ -56,7 +56,6 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 /// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        "anim" | "anim-at" | "fit-anim" => "anim",
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
         | "WriteImage" => FILES,

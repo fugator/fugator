@@ -278,6 +278,8 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

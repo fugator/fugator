@@ -13,7 +13,7 @@ use crate::part::FAULT;
 use crate::read::{Bracket, Item};
 use crate::reading::Filter;
 use crate::scope::{
-    Common, Dimensions, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
+    Common, Dimensions, Geometry, Given, Kinds, Parts, Role, Target, makes_a_collection, most,
 };
 use crate::stateful::Stateful;
 
@@ -331,13 +331,19 @@ impl<'t, 'a> Checker<'t, 'a> {
         true
     }
 
-    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24).
+    /// E-GPU-03 where a body reads a curve or a mesh by a name that is bound outside of it (GPU-24), and E-GPU-04 where
+    /// it is an animation, which counts as a list there (ANIM-24).
     fn geometry_there(&mut self, typed: &[usize]) {
-        let is_one = |&&id: &&usize| {
-            matches!(self.types.name(self.typ(id)), Some(Name::Geometry(_))) && !self.is_a_path(id)
-        };
-        let names: Vec<usize> = typed.iter().filter(is_one).copied().collect();
-        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&names));
+        let (mut drawn, mut anims) = (Vec::new(), Vec::new());
+        for &id in typed.iter().filter(|&&id| !self.is_a_path(id)) {
+            match self.types.name(self.typ(id)) {
+                Some(Name::Geometry(Geometry::Anim)) => anims.push(id),
+                Some(Name::Geometry(_)) => drawn.push(id),
+                _ => {}
+            }
+        }
+        self.found_in("E-GPU-03", self.lines_of_what_is_captured(&drawn));
+        self.found_in("E-GPU-04", self.lines_of_what_is_captured(&anims));
     }
 
     /// E-GPU-04 where a list whose length is not fixed comes into a GPU body or arises there, once: not at what gives

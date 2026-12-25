@@ -54,6 +54,7 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod animation;
 mod blocks;
 mod branch;
 mod cells;
@@ -670,7 +671,10 @@ impl<'t> Walk<'t, '_, '_> {
                 Task::each(instance, fields.iter().map(|&(_, value)| value), active)
             }
             Role::Geometry { list, .. } => Task::each(instance, [*list], active),
-            Role::FitCurve { list, tolerance } => Task::each(instance, [*list, *tolerance], active),
+            Role::Fit {
+                list, tolerance, ..
+            } => Task::each(instance, [*list, *tolerance], active),
+            Role::AnimAt { anim, time } => Task::each(instance, [*anim, *time], active),
             Role::Select(args) => Task::each(instance, *args, active),
             Role::Grain {
                 picture,
@@ -817,8 +821,13 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Draw(_) => self.compute_draw(at, active),
             Role::Camera(fields) => self.compute_camera(instance, fields, active),
             Role::Geometry { of, list } => self.compute_geometry(*of, (instance, *list), active),
-            Role::FitCurve { list, tolerance } => {
-                self.compute_fit((instance, *list), (instance, *tolerance), active)?
+            Role::Fit {
+                of,
+                list,
+                tolerance,
+            } => self.compute_fit(*of, (instance, *list), (instance, *tolerance), active)?,
+            Role::AnimAt { anim, time } => {
+                self.compute_key_at((instance, *anim), (instance, *time), active)?
             }
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {

@@ -181,7 +181,8 @@ pub(crate) fn as_written(value: &mut Value) {
             Value::List(values)
             | Value::Events(values)
             | Value::Curve(values)
-            | Value::Mesh(values) => todo.extend(values),
+            | Value::Mesh(values)
+            | Value::Anim(values) => todo.extend(values),
             Value::Pair(parts) => todo.extend(parts.iter_mut()),
             Value::Map(entries) => {
                 todo.extend(entries.iter_mut().flat_map(|(key, value)| [key, value]));
