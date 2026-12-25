@@ -141,6 +141,40 @@ fn a_condition_changes_at_its_edges() {
     }
 }
 
+/// STATE-06: `changed?` over a list is what `=` says of it and the one before, wherever they differ, also where
+/// several lists share their elements, begin elsewhere in each tick, or have more than are compared in one go.
+#[test]
+fn a_list_changes_with_each_of_its_elements() {
+    let all = |count: usize, at: usize| {
+        format!("(for-each [j (range {count})] (if (= j {at}) (/ t 2) j))")
+    };
+    let long = [0, 65_535, 65_536, 139_999].map(|at| all(140_000, at));
+    let short = [0, 3, 5, 6].map(|at| format!("(flatten (list {0} {0}))", all(4, at)));
+    let lengths = "(list 0 1 3 4 7 8 65536 65537 139999 140000)";
+    for of in long.iter().chain(&short) {
+        for (part, other) in [
+            ("(take c n)", "(take c 0)"),
+            ("(take-last c n)", "(take c 0)"),
+            (
+                "(if (= (mod t 2) 0) (take c n) (take-last c n))",
+                "(take c 0)",
+            ),
+            (
+                "(for-each [m (range 3)] (take c (+ n m)))",
+                "(list (take c 0))",
+            ),
+        ] {
+            let each = |says: &str| {
+                let text =
+                    format!("(let [c {of}] (for-each [n {lengths}] (let [x {part}] {says})))");
+                shown(&values(&over_ticks(&text)))
+            };
+            let before = format!("(if (= t 1) false (if (= x (prev x {other})) false true))");
+            assert_eq!(each("(changed? x)"), each(&before), "{part} of {of}");
+        }
+    }
+}
+
 /// STATE-06, INCR-10: two zeros are two values bit for bit, although `=` takes them for one.
 #[test]
 fn a_zero_with_another_sign_is_a_change() {

@@ -6,7 +6,7 @@ Would anything notice if the engine were wrong in one place? `run.py` builds sin
 [cargo-mutants](https://mutants.rs), in the version `run.py` names: a `+` becomes a `-`, a condition is turned
 around, a function gives a fixed value back. It is a tool like Cargo itself, not a crate of the engine.
 
-`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in four parts, and keeps one issue of
+`.github/workflows/engine-mutation-nightly.yml` runs it every night on `main`, in eight parts, and keeps one issue of
 what is left, "engine mutation: n faults nobody notices on main at ...". No pull request waits for it.
 
 ## All faults in one engine
@@ -21,7 +21,9 @@ them all into one copy of the engine, each behind a switch that is off
   once more as the fault makes it. Reading Rust takes two crates from outside, `syn` and `proc-macro2`; the engine
   itself gets neither.
 - `hunt/` runs the programs of the comparison in the copy: each once without a fault, which also shows the faults it
-  reaches, and then with each of these that nothing has noticed so far.
+  reaches, and then with each of these that nothing has noticed so far. It turns a fault on in one of its own
+  threads: in one that the engine starts there itself, as for a large raster, the fault stays off. In the tests it is
+  on in all of them.
 - `together.py` builds the copy, starts both, and runs the tests of the engine in the same way: each test only with
   the faults that it reaches.
 
@@ -69,9 +71,10 @@ python engine/mutation/run.py ../verdicts.jsonl --only 'src/read.rs'
 ```
 
 `--only` takes a regular expression over the names of the faults, such as a file, a file with a line or the name of a
-function. Without it the run takes every fault: hours on 4 cores for 11713 faults; `--part 1/4` takes a quarter of
-them, in about one. The list of a night names what is new since the run before by the file and by what the fault does,
-not by its line; where a file has several alike, the place it names as new can be that of an older one.
+function. Without it the run takes every fault: on 2026-12-24 there were 17672, and a quarter of them, `--part 1/4`,
+took three and a quarter hours on 4 cores. The list of a night names what is new since the run before by the file and
+by what the fault does, not by its line; where a file has several alike, the place it names as new can be that of an
+older one.
 
 `switch/` and `hunt/` are workspaces of their own, which the checks of the engine do not build. For `switch/`: `cargo
 fmt --check` and `cargo clippy --release --locked -- -D warnings` there. `hunt/` builds only in a copy that `switch/`

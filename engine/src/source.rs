@@ -7,13 +7,15 @@
 //! island, checks both together and computes it before the run begins.
 
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
-use crate::device::{Declaration, Kind};
+use crate::device::{self, Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
+use crate::medium::{Look, Medium};
 use crate::part::FAULT;
 use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
@@ -24,6 +26,10 @@ use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// With what stands in a file go two more messages: that the device delivered, and that this is there.
+pub(crate) const BESIDE_CONTENT: usize = 2;
+
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
@@ -100,6 +106,10 @@ enum Moves {
 enum Says {
     /// It delivers the value at this output.
     Delivers(usize),
+    /// The value stands from now on in its file, which this output says.
+    Holds(usize),
+    /// No one can read its new content.
+    Unreadable,
     Gone,
     Back,
 }
@@ -117,6 +127,8 @@ struct Line<'r> {
     moves: Moves,
     /// What is written as its value; a trigger has none.
     value: Option<Written<'r>>,
+    /// Or what it says of a picture, a film, a sound or a folder.
+    medium: Option<Result<Medium, &'static str>>,
 }
 
 /// The value of a line, as it is written.
@@ -164,7 +176,10 @@ impl<'r> Script<'r> {
             if let Moves::Clock(setting) = of.moves {
                 clock = Some(setting);
             }
-            let value = of.value.map_or(Ok(Value::Unit), |of| value(&of, clock));
+            let value = match &of.medium {
+                Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
+                None => of.value.map_or(Ok(Value::Unit), |of| value(&of, clock)),
+            };
             let line = Some(number);
             Ok(Happens {
                 line: number,
@@ -197,6 +212,21 @@ impl Happens {
             k,
             moves: Moves::Device(device, Says::Delivers(output)),
             value,
+        }
+    }
+
+    /// From this tick on this value stands in the file of a source, whose content this output says; without one
+    /// no one can read the file.
+    pub(crate) fn stands(k: u64, device: usize, content: usize, value: Option<Value>) -> Happens {
+        let says = match value {
+            Some(_) => Says::Holds(content),
+            None => Says::Unreadable,
+        };
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, says),
+            value: value.unwrap_or(Value::Unit),
         }
     }
 }
@@ -247,10 +277,12 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
             k,
             moves: Moves::Clock(setting),
             value: None,
+            medium: None,
         });
     };
     let outside = &scoped.outside;
     let sources = &outside.sources;
+    let mut medium = None;
     let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
@@ -278,22 +310,48 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
             )
         }
         _ => {
+            let said = rest;
             let (port, rest) = rest.split_once(' ').unwrap_or((rest, ""));
             let of = sources.devices.iter().position(|of| of.node == top)?;
             let device = &sources.devices[of];
-            let says = match port {
-                ":gone" => Says::Gone,
-                // One that is not set up does not (DEVICE-58).
-                ":back" if device.is_set_up() => Says::Back,
-                _ => Says::Delivers(device.output(port)?),
-            };
-            let value = match says {
-                Says::Delivers(_) if !device.entry(port).is_some_and(is_without_a_value) => {
-                    Some(rest)
+            if let Some(content) = device.content {
+                let rest = said.trim_matches(is_space);
+                // One that names no file has none.
+                let says = match rest {
+                    _ if !device.is_set_up() => return None,
+                    ":gone" => Says::Gone,
+                    ":unreadable" => Says::Unreadable,
+                    _ => Says::Holds(content),
+                };
+                let holds = matches!(says, Says::Holds(_));
+                if holds && Look::File.is_given_by(kind) {
+                    (Moves::Device(of, says), Some(rest), rest)
+                } else {
+                    if holds {
+                        let tree = read::read(rest).ok()?;
+                        let &[top] = tree.tops() else {
+                            return None;
+                        };
+                        medium = Medium::written(device.kind.name, &tree, top).transpose();
+                        medium.as_ref()?;
+                    }
+                    (Moves::Device(of, says), None, "")
                 }
-                _ => None,
-            };
-            (Moves::Device(of, says), value, rest)
+            } else {
+                let says = match port {
+                    ":gone" => Says::Gone,
+                    // One that is not set up does not (DEVICE-58).
+                    ":back" if device.is_set_up() => Says::Back,
+                    _ => Says::Delivers(device.output(port)?),
+                };
+                let value = match says {
+                    Says::Delivers(_) if !device.entry(port).is_some_and(is_without_a_value) => {
+                        Some(rest)
+                    }
+                    _ => None,
+                };
+                (Moves::Device(of, says), value, rest)
+            }
         }
     };
     match value {
@@ -303,7 +361,12 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         _ => return None,
     }
     let value = value.map(|text| Written { text, module });
-    Some(Line { k, moves, value })
+    Some(Line {
+        k,
+        moves,
+        value,
+        medium,
+    })
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -331,6 +394,8 @@ enum Sends {
     To(usize, Value),
     /// This device is there from the beginning, or not (DEVICE-52).
     Begins(usize, bool),
+    /// This stands in the file of this source from the beginning; none where it is gone.
+    Loads(usize, Option<Value>),
     /// The wall clock stands like this from now on.
     Clock(Setting),
 }
@@ -339,8 +404,10 @@ enum Sends {
 #[derive(Clone)]
 struct Delivering {
     is_there: bool,
-    /// It has delivered something.
+    /// It has delivered something, or a file of a source was there.
     has_delivered: bool,
+    /// The file of the source is not read anew (FILE-66).
+    is_read_once: bool,
     /// What it delivers last when it goes (DEVICE-43): each output with its start value, or why the engine does
     /// not know that.
     last: Result<Vec<(usize, Value)>, &'static str>,
@@ -390,8 +457,9 @@ impl Show {
                 Ok((output, computed(start.ok_or(FAULT)?)?))
             });
             devices.push(Delivering {
-                is_there: of.is_set_up(),
+                is_there: of.is_set_up() && !of.is_a_source(),
                 has_delivered: false,
+                is_read_once: of.says(tree, ":watch", "false"),
                 last: match of.lets_go(tree) || of.falls_without_types(tree) {
                     true => Err(FAULT),
                     false => last.collect(),
@@ -474,8 +542,19 @@ impl Show {
                 self.sends.push_back((k, Sends::To(output, value)));
             }
             Moves::Device(of, says) => {
-                if let Says::Delivers(output) = says {
-                    fits(output, &value, scoped, checked)?;
+                match says {
+                    Says::Delivers(output) => fits(output, &value, scoped, checked)?,
+                    Says::Holds(content) => {
+                        if !matches!(value, Value::Medium(_)) {
+                            fits(content, &value, scoped, checked)?;
+                        }
+                        // It is not read anew (FILE-66).
+                        let device = &self.devices[of];
+                        if device.is_read_once && device.has_delivered {
+                            return Err(NO_LINE);
+                        }
+                    }
+                    Says::Unreadable | Says::Gone | Says::Back => {}
                 }
                 self.hears(k, (of, says), value, scoped)?;
             }
@@ -501,6 +580,31 @@ impl Show {
         let (device, outside) = (&mut self.devices[of], &scoped.outside);
         let declared = &outside.sources.devices[of];
         let mut send = |sends: Sends| self.sends.push_back((k, sends));
+        if let Some(content) = declared.content {
+            // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
+            let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
+            let is_a_file = Look::File.is_given_by(declared.kind.name);
+            device.is_there = is_there;
+            if k == 0 {
+                send(Sends::Begins(of, is_there));
+                if is_there || is_gone {
+                    device.has_delivered = is_there;
+                    send(Sends::Loads(of, is_there.then_some(value)));
+                }
+                return Ok(());
+            }
+            // What a `File` gave last still holds (FILE-43).
+            if is_there || is_gone && !is_a_file {
+                let value = if is_there { value } else { Value::Unit };
+                send(Sends::To(content, value));
+            }
+            device.has_delivered |= is_there || is_gone;
+            send(Sends::To(declared.there, Value::Bool(is_there)));
+            if is_there {
+                send(Sends::To(declared.heard, Value::Bool(false)));
+            }
+            return Ok(());
+        }
         let is_back = match says {
             // What is not there delivers nothing.
             Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
@@ -513,6 +617,7 @@ impl Show {
             }
             Says::Gone => false,
             Says::Back => true,
+            Says::Holds(_) | Says::Unreadable => unreachable!("only a source has a content"),
         };
         if !is_back && device.is_there && device.has_delivered {
             for (output, start) in device.last.clone()? {
@@ -544,12 +649,17 @@ impl Show {
         let control = match of.moves {
             Moves::Fader(control) => control,
             Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
-            Moves::Device(_, Says::Gone | Says::Back) | Moves::Clock(_) => {
+            Moves::Device(_, Says::Gone | Says::Back | Says::Unreadable) | Moves::Clock(_) => {
                 return self.place(of, scoped, checked);
             }
             _ => {
                 // With what a device delivers goes a second message, that it did.
-                self.room.take_from(2, carried::size(&of.value) + 1)?;
+                let more = match of.moves {
+                    Moves::Device(_, Says::Holds(_)) => BESIDE_CONTENT,
+                    _ => 1,
+                };
+                self.room
+                    .take_from(1 + more, carried::size(&of.value) + more)?;
                 return self.place(of, scoped, checked);
             }
         };
@@ -575,7 +685,10 @@ impl Show {
         self.clock = before.clock;
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
-        for (of, last) in new.outside.stay(old).into_iter().enumerate() {
+        for (of, last) in device::stay([from.side(), to.side()])
+            .into_iter()
+            .enumerate()
+        {
             let Some(last) = last else {
                 continue;
             };
@@ -639,6 +752,7 @@ impl Show {
                 _ if of < k => {}
                 Sends::To(output, value) => post.send(output, at, at, &value)?,
                 Sends::Begins(device, is_there) => post.begins_with(device, is_there),
+                Sends::Loads(device, content) => post.begins_with_content(device, content),
             }
         }
         Ok(())

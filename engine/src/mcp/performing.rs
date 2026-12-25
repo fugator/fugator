@@ -104,6 +104,7 @@ impl Performing {
                 size,
                 ticks: None,
                 lines: &lines,
+                writes: false,
                 changes: Some(&changed),
             };
             // It is there before its tick is told.

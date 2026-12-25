@@ -342,7 +342,7 @@ impl Checker<'_, '_> {
         self.give_up(&dropped);
     }
 
-    /// Whether a number, a vector or a time is of this type.
+    /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
         match self.types.name(of) {
             Some(Name::Option) => false,
@@ -355,7 +355,14 @@ impl Checker<'_, '_> {
     fn is_of_the_library(&self, of: Type) -> bool {
         matches!(
             self.types.name(of),
-            Some(Name::Vector(_) | Name::ShowTime | Name::Duration | Name::Civil(_) | Name::Option)
+            Some(
+                Name::Vector(_)
+                    | Name::ShowTime
+                    | Name::Duration
+                    | Name::Civil(_)
+                    | Name::Audio
+                    | Name::Option
+            )
         )
     }
 
@@ -479,12 +486,15 @@ impl Checker<'_, '_> {
     }
 
     /// Two vectors of one type, or a number beside one, whose type is that of its components (LIB-34); and
-    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16, TIME-29).
+    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16, TIME-29); or sounds (FILE-20).
     fn in_the_table(&mut self, call: &Call, op: Option<Op>) -> Type {
         let [a, b] = call.args[..] else {
             unreachable!("a pair")
         };
         let (x, y) = (self.types.now(a.0), self.types.now(b.0));
+        if let Some(of) = op.and_then(|op| self.pair_of_sounds(call.node, op, [a, b])) {
+            return of;
+        }
         if let Some(vector) = self.types.vector(x).or(self.types.vector(y)) {
             if x == y {
                 return x;
