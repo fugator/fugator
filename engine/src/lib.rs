@@ -9,7 +9,7 @@
 //! operators and of the names of the library over single numbers and `Bool`, `let`, `do`, names,
 //! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
 //! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, `lerp`,
-//! `xfade` and `retain`, and islands with their ports, effects, Controls and triggers, `Stored`,
+//! `xfade` and `retain`, `sequence`, and islands with their ports, effects, Controls and triggers, `Stored`,
 //! times, ids and `random`, in one or several modules: it checks them and computes `main` for each
 //! tick, beside it every island, also through the restarts and swaps of a block of versions. A
 //! program that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the
@@ -32,8 +32,10 @@ mod content;
 mod device;
 mod disk;
 pub mod dmx;
+mod draw;
 pub mod edit;
 mod effect;
+mod exact;
 pub mod files;
 mod half;
 mod hints;
@@ -52,6 +54,7 @@ mod message;
 mod module;
 mod network;
 mod nodes;
+mod noise;
 mod op;
 pub mod osc;
 mod part;
@@ -67,7 +70,9 @@ mod shelf;
 pub mod shown;
 mod sign;
 mod source;
+mod stateful;
 mod stored;
+mod text;
 mod time;
 mod unicode;
 mod zone;
@@ -76,6 +81,7 @@ pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -264,6 +270,12 @@ pub enum Value {
         /// (RASTER-10).
         texels: Texels,
     },
+    /// What `draw` gives with more than one raster: each field with its raster, in their order (DRAW-38).
+    Layers(Vec<(String, Value)>),
+    /// A curve: its vertices in their order (DRAW-03).
+    Curve(Vec<Value>),
+    /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
+    Mesh(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
     /// A message to a `Folder` (FILE-88).
@@ -304,7 +316,7 @@ pub enum Step {
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum Texels {
     /// `Int`.
     Int(Vec<i32>),
@@ -312,8 +324,74 @@ pub enum Texels {
     Float(Vec<f32>),
     /// `Bool`.
     Bool(Vec<bool>),
+    /// Vectors and colours: for each component what all texels have there, the first component first.
+    /// So a picture in colour is four long rows of numbers and no value for each texel.
+    Vector(Vec<Texels>),
     /// Values of any other type (RASTER-08).
     Others(Vec<Value>),
+}
+
+/// Texel by texel, also where the components lie apart: `fugator run` prints a value like this.
+impl fmt::Debug for Texels {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Texels::Int(of) => f.debug_tuple("Int").field(of).finish(),
+            Texels::Float(of) => f.debug_tuple("Float").field(of).finish(),
+            Texels::Bool(of) => f.debug_tuple("Bool").field(of).finish(),
+            Texels::Vector(_) => {
+                let each: Vec<Value> = self.values().collect();
+                f.debug_tuple("Vector").field(&each).finish()
+            }
+            Texels::Others(of) => f.debug_tuple("Others").field(of).finish(),
+        }
+    }
+}
+
+impl Texels {
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        match self {
+            Texels::Int(of) => of.len(),
+            Texels::Float(of) => of.len(),
+            Texels::Bool(of) => of.len(),
+            Texels::Vector(components) => components.first().map_or(0, Texels::len),
+            Texels::Others(of) => of.len(),
+        }
+    }
+
+    /// Whether there are none.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+
+    /// The value of one of them.
+    pub fn value(&self, texel: usize) -> Value {
+        match self {
+            Texels::Int(of) => Value::Int(of[texel]),
+            Texels::Float(of) => Value::Float(of[texel]),
+            Texels::Bool(of) => Value::Bool(of[texel]),
+            Texels::Vector(components) => {
+                Value::Vector(components.iter().map(|of| of.value(texel)).collect())
+            }
+            Texels::Others(of) => of[texel].clone(),
+        }
+    }
+
+    /// All of them, the first one first.
+    pub fn values(&self) -> impl Iterator<Item = Value> + '_ {
+        (0..self.len()).map(|texel| self.value(texel))
+    }
+
+    /// The one texel of a value on the GPU (RASTER-33).
+    pub(crate) fn one(of: Value) -> Texels {
+        match of {
+            Value::Int(of) => Texels::Int(vec![of]),
+            Value::Float(of) => Texels::Float(vec![of]),
+            Value::Bool(of) => Texels::Bool(vec![of]),
+            Value::Vector(of) => Texels::Vector(of.into_iter().map(Texels::one).collect()),
+            other => Texels::Others(vec![other]),
+        }
+    }
 }
 
 /// An effect of a tick: a message that `main` sends to one of its outputs (EFFECT-01, PORT-32).

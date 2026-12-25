@@ -11,8 +11,11 @@ use super::matching::{branches_of_a_match, fading_of};
 use super::{GpuBody, Hole, Role, Scoped, TOP_LEVEL_FORMS};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
+use crate::library::Generic;
 use crate::medium::Look;
 use crate::read::{Bracket, Item, Tree};
+use crate::stateful::Stateful;
+use crate::text::goes_over_a_text;
 use crate::{module, part};
 
 /// The box of the model where only a call knows which function a value names (INCR-18).
@@ -152,9 +155,21 @@ impl Within {
     }
 }
 
-/// Whether a form with this head goes over a collection or the texels of a raster.
+/// Whether a form with this head goes over a collection, the texels of a raster or a text.
 pub(super) fn is_a_word_for_a_loop(head: &str) -> bool {
-    head == "generate" || is_of_collections(head)
+    matches!(
+        head,
+        "generate" | "curve" | "fit-curve" | "mesh" | "draw" | "draw-strokes"
+    ) || is_over_a_collection(head)
+        || goes_over_a_text(head)
+        || Stateful::of(head).is_some_and(Stateful::is_over_a_collection)
+}
+
+/// Whether a form with this head goes over a collection, and runs the function that it gets (INCR-17, INCR-21).
+fn is_over_a_collection(head: &str) -> bool {
+    is_of_collections(head)
+        || Generic::of(head).is_some_and(Generic::goes_over_a_collection)
+        || Stateful::of(head).is_some_and(Stateful::compares_lists)
 }
 
 /// What is still to be looked at.
@@ -345,6 +360,7 @@ impl<'x, 'a> Small<'x, 'a> {
                 return Err(part::LIBRARY);
             }
             // Whether what nobody knows is small, nobody knows either, also where the checker does not look.
+            Role::Waits(_) | Role::Repeat { .. } | Role::Together(_) => return Err(part::LIBRARY),
             Role::Apart(_) | Role::Other
                 if self
                     .tree
@@ -448,14 +464,38 @@ impl<'x, 'a> Small<'x, 'a> {
         }
     }
 
-    /// Whether a node is a list, or goes over a collection or the texels of a raster (INCR-17).
+    /// Whether a node is a list, or goes over a collection, the texels of a raster or a text (INCR-17).
     pub(super) fn is_a_loop(&self, id: usize) -> bool {
         let role = &self.out.roles[id];
         role.is_over_a_collection()
-            || matches!(role, Role::Generate { .. })
+            || matches!(
+                role,
+                Role::Generate { .. } | Role::Text(_) | Role::Format(_)
+            )
             || matches!(role, Role::Look { look, .. } if *look == Look::Count)
+            || role.stateful().is_some_and(Stateful::is_over_a_collection)
             || matches!(role, Role::Miscalled { .. })
                 && self.tree.head(id).is_some_and(is_a_word_for_a_loop)
+    }
+
+    /// Whether this is the call of a form over a collection, which runs a function that it gets (INCR-21): not a
+    /// `for-each`, whose body is none, a `generate`, a form that draws, or one over a text.
+    pub(super) fn runs_a_function(&self, id: usize) -> bool {
+        let is_one = match &self.out.roles[id] {
+            Role::ForEach { .. }
+            | Role::Generate { .. }
+            | Role::Geometry { .. }
+            | Role::FitCurve { .. }
+            | Role::Draw(_)
+            | Role::Text(_)
+            | Role::Format(_) => false,
+            Role::Miscalled { .. } => self.tree.head(id).is_some_and(is_over_a_collection),
+            role => match role.stateful() {
+                Some(of) => of.compares_lists(),
+                None => self.is_a_loop(id),
+            },
+        };
+        is_one && self.tree.call_of(id).is_some()
     }
 
     /// Whether this loop, or this call of a `defop`, is not small by itself, whatever its arguments are.
@@ -610,11 +650,7 @@ impl<'x, 'a> Small<'x, 'a> {
                         Item::Seq { bracket: Bracket::Round, children } if children[0] == place
                     )
                 });
-                let is_given_to_one = holder.is_some_and(|holder| match self.out.roles[holder] {
-                    Role::Operation { .. } | Role::Pool { .. } => true,
-                    Role::Miscalled { .. } => self.tree.head(holder).is_some_and(is_of_collections),
-                    _ => false,
-                });
+                let is_given_to_one = holder.is_some_and(|holder| self.runs_a_function(holder));
                 match (is_the_head, is_given_to_one) {
                     (true, _) => called.push(place),
                     (false, true) => {}

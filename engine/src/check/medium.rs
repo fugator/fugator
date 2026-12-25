@@ -76,7 +76,7 @@ impl Checker<'_, '_> {
                 self.expect(STRING, self.typ(name), name, MISFIT);
                 let of = self.typ(content);
                 match is_a_picture {
-                    true => self.soon(Later::Shown { of, node: content }),
+                    true => self.soon(Later::Presented { of, node: content }),
                     false => {
                         self.expect(STRING, of, content, MISFIT);
                     }

@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 use std::ops::Range;
 
+use super::library::noises;
+use super::lifted::same_lanes;
 use super::operators::apply;
 use super::raster::{field_of_a_place, place};
 use super::reading::read_of;
@@ -10,7 +12,8 @@ use crate::Texels;
 use crate::column::{Column, Data, Extent, TexelPlace};
 use crate::half::half;
 use crate::identity::Hash;
-use crate::kernel::{Given, Kernel, Loop, Outside, Read, Scalar, Slice, Step};
+use crate::kernel::{Given, Kernel, Loop, Near, Outside, Read, Scalar, Slice, Step};
+use crate::op::Op;
 use crate::reading;
 
 /// What the CPU gives in some texels, and what each of them meets on the way there.
@@ -66,6 +69,8 @@ type Lanes = Option<Vec<bool>>;
 /// A kernel that is computed in some lanes.
 struct Trace<'k> {
     kernel: &'k Kernel,
+    /// What computes the functions that it does not round exactly.
+    near: Option<Near>,
     lanes: usize,
     loops: Vec<Loop>,
     /// The marks of values that are guesses.
@@ -84,11 +89,31 @@ impl Kernel {
     /// Computes these texels of a raster of this size on the CPU, by their numbers along the rows and
     /// then the layers (RASTER-10): what a device has to give, and what it meets on the way there.
     pub fn trace(&self, sides: &[u32], outside: Outside<'_>, texels: Range<usize>) -> Traced {
-        let all = self.trace_with(Guesses::default(), sides, outside, texels, |_| true);
+        let all = self.traced(Guesses::default(), sides, outside, texels, None, |_| true);
         all.expect("nothing ends it before")
     }
 
-    /// The same where some values are guesses. What a texel only seems to need, since a guess
+    /// The same with the functions of a device, which only comes near to what the CPU gives (AN-03): where it
+    /// rounds every other step as the CPU, what it gives has these bits.
+    pub fn trace_near(
+        &self,
+        sides: &[u32],
+        outside: Outside<'_>,
+        texels: Range<usize>,
+        near: Near,
+    ) -> Traced {
+        let guesses = Guesses::default();
+        let all = self.traced(guesses, sides, outside, texels, Some(near), |_| true);
+        all.expect("nothing ends it before")
+    }
+
+    /// Whether a step calls such a function.
+    pub fn calls_near(&self) -> bool {
+        let mut steps = self.steps().iter();
+        steps.any(|step| matches!(step, Step::Call(Op::Library(head), _) if head.is_rounded_once()))
+    }
+
+    /// The same as [`Kernel::trace`] where some values are guesses. What a texel only seems to need, since a guess
     /// decides it, it says nothing of: neither of a mark nor of a number that is not finite. A texel that
     /// seems to need something needs one of the guesses for sure.
     ///
@@ -100,6 +125,18 @@ impl Kernel {
         sides: &[u32],
         outside: Outside<'_>,
         texels: Range<usize>,
+        make: impl FnMut(u64) -> bool,
+    ) -> Option<Traced> {
+        self.traced(guesses, sides, outside, texels, None, make)
+    }
+
+    fn traced(
+        &self,
+        guesses: Guesses<'_>,
+        sides: &[u32],
+        outside: Outside<'_>,
+        texels: Range<usize>,
+        near: Option<Near>,
         mut make: impl FnMut(u64) -> bool,
     ) -> Option<Traced> {
         let size = Extent::of(sides);
@@ -108,6 +145,7 @@ impl Kernel {
         let places: Vec<TexelPlace> = places.collect();
         let mut trace = Trace {
             kernel: self,
+            near,
             lanes,
             loops: self.loops(),
             guesses: guesses.marks,
@@ -362,7 +400,14 @@ impl Trace<'_> {
             Step::Place(field, k) => field_of_a_place(places, *field, *k),
             Step::Call(op, args) => {
                 let args: Vec<&Column> = args.iter().map(|&k| self.column(k)).collect();
-                return apply(*op, &args, on);
+                match (op, self.near) {
+                    (Op::Library(head), Some(near)) if head.is_rounded_once() => {
+                        let of = |k: usize| floats(args.get(k).unwrap_or(&args[0]));
+                        let both = of(0).iter().zip(of(1));
+                        Data::Float(both.map(|(&a, &b)| near(*head, a, b)).collect())
+                    }
+                    _ => return apply(*op, &args, on),
+                }
             }
             Step::Hash(before, value) => {
                 let before = hashes(self.column(*before));
@@ -373,16 +418,18 @@ impl Trace<'_> {
                 });
                 Data::Int(mixed.collect())
             }
+            Step::Noise(at, seed) => {
+                let at: Vec<&Column> = at.iter().map(|&k| self.column(k)).collect();
+                Data::Float(noises(&at, self.column(*seed)))
+            }
+            Step::Same(a, b) => {
+                let [a, b] = [a, b].map(|&k| &self.column(k).data);
+                Data::Bool(same_lanes(a, b, &on))
+            }
             Step::HashFloat(of) => Data::Float(hashes(self.column(*of)).map(Hash::float).collect()),
             Step::Half(of) => {
-                let Data::Float(of) = &self.column(*of).data else {
-                    unreachable!("a channel is a Float")
-                };
-                Data::Float(
-                    of.iter()
-                        .map(|&x| half(x).unwrap_or(f32::INFINITY))
-                        .collect(),
-                )
+                let of = floats(self.column(*of)).iter();
+                Data::Float(of.map(|&x| half(x).unwrap_or(f32::INFINITY)).collect())
             }
             Step::If(condition, then, otherwise) => {
                 let [then, otherwise] = [then, otherwise].map(|&k| Some(self.column(k)));
@@ -553,6 +600,13 @@ fn holds(condition: &Column) -> &[bool] {
         unreachable!("the checker gives a condition the type Bool")
     };
     holds
+}
+
+fn floats(of: &Column) -> &[f32] {
+    let Data::Float(of) = &of.data else {
+        unreachable!("the checker gives it the type Float")
+    };
+    of
 }
 
 /// What `hash` has given so far in each lane.

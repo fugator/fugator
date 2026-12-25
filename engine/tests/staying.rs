@@ -45,7 +45,9 @@ impl Mine {
             Texels::Int(texels) => Slice::Int(texels),
             Texels::Float(texels) => Slice::Float(texels),
             Texels::Bool(texels) => Slice::Bool(texels),
-            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and bits alone")
+            }
         }
     }
 }
@@ -143,6 +145,56 @@ fn a_program_gives_the_same_where_its_rasters_stay() {
         let without = run(&program, &recording);
         let with = run_on(&program, &recording, &mut Keeps::default());
         assert_eq!(shown(&with), shown(&without), "{text}");
+    }
+}
+
+/// STATE-24, STATE-27: a `smooth` that has arrived gives its value as it is, so it compares the texels, also where
+/// these are there or a record holds them, and where a method of the program mixes them (IFACE-28, RASTER-32).
+#[test]
+fn what_a_method_of_the_program_smooths_is_the_same_where_it_stays() {
+    const NUMBER: &str = "(+ p.px.x (if (< t 3) 1 t))";
+    let of_texels = [
+        ("Int", NUMBER.to_string()),
+        ("IVec2", format!("(ivec2 p.px.x {NUMBER})")),
+        ("R", format!("(R :x {NUMBER} :y (if (< t 2) 0.25 p.uvw.x))")),
+        ("Bool", "(< p.px.x t)".to_string()),
+    ];
+    let own = |of: &str| format!("(instance Lerp {of} (lerp [a b w] (if (< w 0.5) b a)))");
+    for (of, texel) in of_texels {
+        let raster = format!("(generate (vox 3 1 1) (fn [p] {texel}))");
+        let volume = format!("(Volume {of})");
+        let held = format!("(defrecord Held (of {volume}) (n Int))");
+        for (instances, value) in [
+            (own(of), raster.clone()),
+            (own(&volume), raster.clone()),
+            (
+                format!("{held} (derive Lerp Held) {}", own(&volume)),
+                format!("(Held :of {raster} :n 1)"),
+            ),
+            (
+                format!("{held} {}", own("Held")),
+                format!("(Held :of {raster} :n 1)"),
+            ),
+        ] {
+            // The other field of `Held` needs one, too.
+            let numbers = match instances.contains("Lerp Int ") {
+                true => "",
+                false => "(instance Lerp Int (lerp [a b w] b))",
+            };
+            let text = format!(
+                "(defrecord R (x Int) (y Float))\n{numbers} {instances}\n\
+                 (let [t (+ (prev t 0) 1)] (smooth {value} 0.1))"
+            );
+            let program = Program::new(&text);
+            let recording = Recording::ticks(5);
+            let without = run(&program, &recording);
+            assert!(
+                matches!(without, Outcome::Values { .. }),
+                "{text}: {without:?}"
+            );
+            let with = run_on(&program, &recording, &mut Keeps::default());
+            assert_eq!(shown(&with), shown(&without), "{text}");
+        }
     }
 }
 

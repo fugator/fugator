@@ -11,9 +11,8 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::column::{Data, Extent, Raster};
-use crate::compute::string_of;
 use crate::island::SECOND;
-use crate::leaf::{self, Kind as Leaf};
+use crate::leaf::{self, Kind as Leaf, string_of};
 use crate::library::Vector;
 use crate::part::FAULT;
 use crate::read::Tree;

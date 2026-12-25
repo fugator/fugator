@@ -96,7 +96,10 @@ impl Reader<'_> {
 
     /// The fields of a record, each with the node behind its `:else`.
     fn fields(&self, record: usize) -> Vec<(&str, Option<usize>)> {
-        let children = self.tree.children(self.scoped.types[record].node);
+        let node = self.scoped.types[record].node;
+        let children = self
+            .tree
+            .children(node.expect("the checker saw a record of the program"));
         let written = children[2..].iter();
         let written = written.filter_map(|&field| self.tree.call_of(field));
         let fields = written.filter_map(|field| {

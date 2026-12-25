@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Texels, Value, Voice, time};
+use crate::{Effect, Value, Voice, time};
 
 /// How a value is written.
 #[derive(Clone, Copy)]
@@ -62,12 +62,7 @@ fn shown(value: &Value, way: Way) -> String {
             format!("{}[…]", shown_value(&Value::Size(size.clone())))
         }
         Value::Raster { size, texels } => {
-            let texels: Vec<String> = match texels {
-                Texels::Int(v) => v.iter().map(|&x| shown_value(&Value::Int(x))).collect(),
-                Texels::Float(v) => v.iter().map(|&x| shown_value(&Value::Float(x))).collect(),
-                Texels::Bool(v) => v.iter().map(|&x| shown_value(&Value::Bool(x))).collect(),
-                Texels::Others(v) => v.iter().map(shown_value).collect(),
-            };
+            let texels: Vec<String> = texels.values().map(|texel| shown_value(&texel)).collect();
             // A value on the GPU is a raster of no dimension.
             if size.is_empty() {
                 return format!("gpu[{}]", texels.concat());
@@ -101,6 +96,19 @@ fn shown(value: &Value, way: Way) -> String {
             let fields = fields.iter();
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
             format!("({name}{})", fields.collect::<String>())
+        }
+        Value::Layers(fields) => {
+            let fields = fields.iter();
+            let fields = fields.map(|(field, value)| format!(":{field} {}", shown_value(value)));
+            format!("({})", fields.collect::<Vec<_>>().join(" "))
+        }
+        Value::Curve(vertices) | Value::Mesh(vertices) => {
+            let of = match value {
+                Value::Curve(_) => "curve",
+                _ => "mesh",
+            };
+            let vertices: Vec<String> = vertices.iter().map(shown_value).collect();
+            format!("{of}[{}]", vertices.join("|"))
         }
         Value::Vector(components) => {
             let components: Vec<String> = components.iter().map(shown_value).collect();

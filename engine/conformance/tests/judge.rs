@@ -48,6 +48,8 @@ const VALUES: &[&str] = &[
     "(generate (vox 1 2 2) (fn [p] (- p.px.y p.px.z)))",
     "(generate (vox 3 1 1) (fn [p] (= p.px.x 1)))",
     "(sum (generate (vox 3 1 1) (fn [p] (+ (* p.uvw.x p.uvw.x) 0.1))))",
+    "(generate (vox 3 2 1) (fn [p] (vec3 p.uvw.x 0.1 -7.0)))",
+    "(let [n (+ (prev n 0) 1)] (sum (generate (vox 3 2 1) (fn [p] (ivec2 p.px.x n)))))",
     "(let [n (+ (prev n 0) 1)] (texel (generate (vox 9 1 1) (fn [p] (* p.px.x p.px.x))) (ivec3 n 0 0)))",
     "(any (generate (vox 3 1 1) (fn [p] (= p.px.x 1))))",
     "(vec3 0.1 (prev 0.5 -0.0) 7.0)",
@@ -187,6 +189,18 @@ fn shown(value: &Option<Value>) -> String {
             let components: Vec<String> = components.iter().map(one).collect();
             format!("({})", components.join(" "))
         }
+        Some(Value::Layers(fields)) => {
+            let fields = fields
+                .iter()
+                .map(|(field, v)| format!(":{field} {}", one(v)));
+            format!("({})", fields.collect::<Vec<_>>().join(" "))
+        }
+        Some(Value::Curve(vertices)) => {
+            String::from("curve") + &in_a_row(vertices.iter().map(one).collect())
+        }
+        Some(Value::Mesh(vertices)) => {
+            String::from("mesh") + &in_a_row(vertices.iter().map(one).collect())
+        }
         Some(Value::Case { name, payload }) => {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
@@ -266,6 +280,15 @@ fn with_another_part(values: &[Value], whole: impl Fn(&[String]) -> String) -> V
     wrong
 }
 
+/// What a curve or a mesh is not: one with other vertices, the other of the two, and a list.
+fn with_other_vertices(vertices: &[Value], of: &str, other: &str) -> Vec<String> {
+    let row = in_a_row(vertices.iter().map(one).collect());
+    let list = others(&Some(Value::List(vertices.to_vec())));
+    let mut wrong: Vec<String> = list.iter().map(|list| format!("{of}{list}")).collect();
+    wrong.extend([format!("{other}{row}"), row]);
+    wrong
+}
+
 /// The texels of a raster, each as its own value is written.
 fn each(texels: &Texels) -> Vec<String> {
     let of = |value| shown(&Some(value));
@@ -273,6 +296,15 @@ fn each(texels: &Texels) -> Vec<String> {
         Texels::Int(texels) => texels.iter().map(|&n| of(Value::Int(n))).collect(),
         Texels::Float(texels) => texels.iter().map(|&x| of(Value::Float(x))).collect(),
         Texels::Bool(texels) => texels.iter().map(|&b| of(Value::Bool(b))).collect(),
+        Texels::Vector(components) => {
+            let components: Vec<Vec<String>> = components.iter().map(each).collect();
+            let texel =
+                |k: usize| -> Vec<&str> { components.iter().map(|of| &of[k][..]).collect() };
+            let texels = 0..components[0].len();
+            texels
+                .map(|k| format!("({})", texel(k).join(" ")))
+                .collect()
+        }
         Texels::Others(texels) => texels.iter().map(|value| of(value.clone())).collect(),
     }
 }
@@ -369,13 +401,7 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(raster(size, &turned));
             // Each texel counts, the last as the first.
             for k in [0, given.len() - 1] {
-                let one = match texels {
-                    Texels::Int(texels) => Value::Int(texels[k]),
-                    Texels::Float(texels) => Value::Float(texels[k]),
-                    Texels::Bool(texels) => Value::Bool(texels[k]),
-                    Texels::Others(texels) => texels[k].clone(),
-                };
-                for other in self::others(&Some(one)) {
+                for other in self::others(&Some(texels.value(k))) {
                     let mut given = given.clone();
                     given[k] = other;
                     others.push(raster(size, &given));
@@ -413,6 +439,26 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(texts.join(" "));
             others
         }
+        Some(Value::Layers(fields)) => {
+            let (names, parts): (Vec<String>, Vec<Value>) = fields.iter().cloned().unzip();
+            let whole = |names: &[String], texts: &[String]| {
+                let fields = names.iter().zip(texts).map(|(f, v)| format!(":{f} {v}"));
+                format!("({})", fields.collect::<Vec<_>>().join(" "))
+            };
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, |texts| whole(&names, texts));
+            others.push(whole(&names[1..], &texts[1..]));
+            // The fields stand in the order of the target.
+            let turned = |of: &[String]| of.iter().rev().cloned().collect::<Vec<String>>();
+            others.push(whole(&turned(&names), &turned(&texts)));
+            others.push(whole(&turned(&names), &texts));
+            // As a record with a name, and without its brackets.
+            others.push(format!("(Layers {}", &whole(&names, &texts)[1..]));
+            others.push(texts.join(" "));
+            others
+        }
+        Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
+        Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
         Some(Value::Case { name, payload }) => {
             let whole = |name: &str, texts: &[String]| {
                 let payload: String = texts.iter().map(|v| format!(" {v}")).collect();

@@ -96,6 +96,8 @@ const BODIES: &[&str] = &[
     "(min p.px.x (max 1 count))",
     "(+ (min p.uvw.x h) (max p.uvw.x h))",
     "(clamp (- p.px.x 1) 0 count)",
+    "(+ (ease-in p.uvw.x) (ease-out (* 2.0 p.uvw.y)))",
+    "(ease-in-out (- (* 1.5 p.uvw.x) h))",
     "(clamp (* p.uvw.x 3.0) h 2.0)",
     "(abs (- p.px.x 1))",
     "(abs (- p.uvw.x h))",
@@ -114,6 +116,26 @@ const BODIES: &[&str] = &[
     "(hash p.px.x p.uvw.y (< p.px.x 1) count)",
     "(hash (* p.uvw.x (- p.uvw.y 0.5)))",
     "(hash-float p.px.x p.px.y count)",
+    // The functions of `78-math`, also where some texels have a value and others leave the finite numbers.
+    "(- (* (sin (* (- p.uvw.x h) 40.0)) (cos p.uvw.y)) (tan (* (- p.uvw.y h) 700000.0)))",
+    "(+ (asin (- p.uvw.x h)) (acos (- h p.uvw.y)) (atan (* 9.0 (- p.uvw.x h))))",
+    "(atan2 (- p.uvw.y 0.5) (- p.uvw.x h))",
+    "(- (exp (* n p.uvw.x)) (log (* p.uvw.y h)))",
+    "(+ (pow p.uvw.x n) (pow (- p.uvw.x h) (float (- p.px.y 1))))",
+    "(asin (+ p.uvw.x h))",
+    "(if (< p.uvw.x h) 1.0 (log (- p.uvw.x h)))",
+    "(exp (* p.uvw.x 100.0))",
+    "(pow (- p.uvw.x 0.5) p.uvw.y)",
+    "(angle-of (rotate (unit-circle p.uvw.x) (* pi p.uvw.y)))",
+    "(let [q (limit-length (- (* p.uvw 2.0) h) p.uvw.x)] (- q.x (* q.y q.z)))",
+    "(+ (smoothstep h 0.1 p.uvw.x) (smoothstep h h p.uvw.y) (step p.uvw.x p.uvw.y))",
+    "(not= p.uvw.x h)",
+    "(noise2 (* 7.0 (vec2 (- p.uvw.x h) p.uvw.y)) :seed count)",
+    "(noise3 (* 3.7 (- p.uvw h)) :seed p.px.x)",
+    "(fbm (* 3.7 p.uvw) :octaves 3)",
+    "(fbm (vec2 p.uvw.x h) :octaves (* 7 p.px.x) :seed (+ count p.px.y))",
+    "(let [q (shift-hue (fade (rgb p.uvw.x h 0.2) p.uvw.y) (- p.uvw.x 0.4))] (- q.r (* q.g q.b)))",
+    "(luma (gradient-map p.uvw.x (rgb 1.0 h 0.1) (rgba 0.1 p.uvw.y 0.3 h) (rgb p.uvw.y 0.2 0.7)))",
     // Vectors and colours: component by component, a number beside them, and what takes them as one.
     "(let [q (- (* p.uvw 2.0) (vec3 h 0.5 (float count)))] (dot q (max (abs q) (vec3 0.3))))",
     "(let [q (+ (* p.px 65537) p.size count)] (dot q (- p.px 1)))",
@@ -233,6 +255,9 @@ const LOOPS: &[&str] = &[
     "(if (< p.uvw.x 2.0) p.uvw.x (fold 1.0 (range 3) (fn [s i] (/ s 0.0))))",
     "(fold 1.0 (range 3) (fn [s i] (/ s (float (- 2 (* i p.px.x))))))",
     "(sum (for-each [i (range 3)] (* p.uvw.x 200000000000000000000000000000000000000.0)))",
+    // The functions in the rounds of a loop, and one whose number leaves the finite ones in a later round.
+    "(fold p.uvw.x (range 3) (fn [s i] (sin (+ (* s 3.0) (noise2 (vec2 s (float i)) :seed i)))))",
+    "(fold 0.5 (range p.px.x :max 3) (fn [s i] (log (+ s p.uvw.y))))",
     // The texels around one, as where a picture is blurred.
     "(fold 0.0 (range 3) (fn [s i] (+ s (* 0.25 (texel a (ivec3 (+ p.px.x (- i 1)) p.px.y 0))))))",
     "(sum (for-each [i (range 5)] (sample a (vec3 (* h (float i)) p.uvw.y 0.5))))",
@@ -309,6 +334,18 @@ const WHOLE: &[&str] = &[
      ((A x) x) (_ (/ 1.0 (- p.uvw.x 0.1))))))",
     "(defenum E (A) (B)) (defenum F (O E Float) (N)) (generate (vox 5 1 1) (fn [p] \
      (match (O (if (< p.px.x 2) (A) (B)) p.uvw.x) ((O (A) y) y) ((O e y) (- y)) ((N) 0.0))))",
+    // An `is` over a value of any case, of one alone, from outside with another case from tick to tick, of another
+    // raster, and as the value so far.
+    "(defenum E (A Float) (B) (C)) (generate (vox 5 1 1) (fn [p] (let [e (if (< p.px.x 2) (A p.uvw.x) (B))] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is e C) 100 0)))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (let [e (A p.uvw.x)] \
+     (+ (if (is e A) 1 0) (if (is e B) 10 0) (if (is (Some e) Some) 100 0)))))",
+    "(defenum E (A Float) (B)) (let [t (+ (prev t 0) 1) e (if (= (mod t 2) 0) (A 2.0) (B))] \
+     (generate (vox 5 1 1) (fn [p] (if (is e A) p.uvw.x 9.0))))",
+    "(defenum E (A) (B)) (let [r (generate (vox 5 1 1) (fn [p] (if (< p.px.x 2) (A) (B))))] \
+     (generate (vox 5 1 1) (fn [p] (is (texel r p.px) B))))",
+    "(defenum E (A Float) (B)) (generate (vox 5 1 1) (fn [p] (match (fold (B) (range 4) (fn [e i] \
+     (if (and (is e B) (= i p.px.x)) (A 0.5) (B)))) ((A x) x) ((B) p.uvw.x))))",
     // Records and enums as the value so far, whose cases come up in different rounds.
     "(defrecord S (a Float) (b Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :a p.uvw.x :b 0) \
      (range 3) (fn [s i] (with s :b (+ s.b p.px.x) :a (* s.a 0.7))))] (+ s.a (float s.b)))))",
@@ -322,6 +359,23 @@ const WHOLE: &[&str] = &[
     "(defenum E (N) (A Float) (B Int (List Int))) (let [t (+ (prev t 0) 1) m (mod t 3) \
      e (if (= m 0) (N) (if (= m 1) (A 0.3) (B t [t 5])))] (generate (vox 3 1 1) (fn [p] \
      (match e ((N) p.uvw.x) ((A x) (* x p.uvw.x)) ((B n xs) (float (+ n (sum (bounded xs 3)))))))))",
+    // An `Option`: from outside with another case from tick to tick, made of each texel, in another one and in a
+    // record, compared, and as the value so far.
+    "(let [t (+ (prev t 0) 1) o (if (= (mod t 2) 0) (Some (float t)) (None))] (generate (vox 5 1 1) (fn [p] \
+     (+ (or-else o p.uvw.x) (or-else (if (< p.px.x 2) (Some p.uvw.x) o) 0.3)))))",
+    "(let [t (+ (prev t 0) 1) m (mod t 3) o (if (= m 0) (None) (if (= m 1) (Some (None)) (Some (Some 0.7))))] \
+     (generate (vox 5 1 1) (fn [p] (let [q (or-else o (Some p.uvw.x))] \
+     (match (if (< p.px.x 3) o (Some q)) ((Some (Some x)) (- x p.uvw.x)) ((Some (None)) 2.0) ((None) 3.0))))))",
+    "(generate (vox 5 1 1) (fn [p] (let [a (if (< p.px.x 2) (None) (Some p.px.x)) \
+     b (if (< p.px.x 3) (None) (Some 4))] (if (= a b) 1.0 (/ 1.0 (float (+ 1 (or-else a (or-else b 0)))))))))",
+    "(defrecord S (o (Option Float)) (n Int)) (generate (vox 5 2 1) (fn [p] (let [s (fold (S :o (None) :n 0) \
+     (range 3) (fn [s i] (if (< i p.px.x) (with s :o (Some (+ (or-else s.o p.uvw.y) p.uvw.x))) (with s :n i))))] \
+     (+ (or-else s.o -1.0) (float s.n)))))",
+    "(generate (vox 5 1 1) (fn [p] (match (iterate (None) 3 (fn [o i] (if (< p.px.x 1) (None) \
+     (Some (/ 1.0 (float p.px.x)))))) ((Some x) x) ((None) 0.5))))",
+    "(let [t (+ (prev t 0) 1) os (if (= (mod t 2) 0) [(Some 0.5) (None) (Some 0.25)] [(None)])] \
+     (generate (vox 5 1 1) (fn [p] (fold p.uvw.x (bounded os 3) \
+     (fn [a o] (* 0.7 (+ a (or-else o (float p.px.x)))))))))",
     "(defrecord S (a Float) (b Int)) (let [t (+ (prev t 0) 1) \
      xs (if (= (mod t 2) 0) [(S :a 0.3 :b t) (S :a 0.5 :b 2)] (list S))] (generate (vox 3 1 1) \
      (fn [p] (fold p.uvw.x (bounded xs 2) (fn [s x] (+ (* x.a s) (float x.b)))))))",
@@ -431,6 +485,11 @@ const WHOLE: &[&str] = &[
      (generate (vox 2 1 1) (fn [p] (+ (prev c (* w 100)) p.px.x))))))",
     // Rasters that are lifted for each element, of sizes of their own.
     "(for-each [w [1 5 2]] (+ w (generate (vox w 1 1) (fn [p] p.px.x))))",
+    // The functions of `78-math` over whole rasters, and grain over a picture.
+    "(let [r (generate (vox 5 2 1) (fn [p] p.uvw.x))] (- (sin (* r 9.0)) (pow r (atan2 r 0.3))))",
+    "(let [c (generate (rel 1.0) (fn [p] (rgb p.uv.x p.uv.y 0.4))) t (+ (prev t 0) 1)] \
+     (paper-grain (shift-hue c 0.3) (/ (float t) 4.0) :scale (* 5.0 (float t))))",
+    "(paper-grain (gradient-map (generate (rel 2.0) (fn [p] p.uv.x)) (rgb 1.0 0.3 0.1) (rgb 0.0 0.2 0.7)) 0.6)",
     "(defop near [(x Float) (y Float)] -> Float (if (< x y) x (- y x))) (for-each [w [1 5 2]] \
      (near 0.3 (generate (vox w 1 1) (fn [p] p.uvw.x))))",
     "(let [t (+ (prev t 0) 1) r (generate (vox 3 1 1) (fn [p] p.px.x))] (for-each [w [1 5 2]] \
@@ -593,6 +652,10 @@ const LIFTED: &[&str] = &[
     "(if even (+ a b) (- a))",
     "(+ a (generate (size-of a) (fn [p] p.uvw.z)))",
     "(first (+ a b) (if even a b))",
+    // The curves over 0 to 1.
+    "(ease-in a)",
+    "(ease-out (- a))",
+    "(ease-in-out b)",
 ];
 
 /// Two more definitions, which only rasters are passed to.
@@ -643,6 +706,15 @@ const LIFTED_OTHERS: &[&str] = &[
     "(- v)",
     "(= e (Ka))",
     "(= q.k e)",
+    // From the last texel to the new one, where that is another one, such as a zero with another sign; a vector
+    // stays as it was only where all of it does (STATE-27).
+    "(smooth f 0.05)",
+    "(smooth (* f (if even 0.0 -0.0)) 0.1)",
+    "(smooth (if even f (select m f 0.5)) (seconds (+ tick-dt tick-dt)))",
+    "(reset-when (= (mod count 4) 0) (smooth f h))",
+    "(smooth v 0.05)",
+    "(smooth (* -0.0 v) 0.05)",
+    "(smooth (select m v (* v (if even 0.0 -0.0))) 0.05)",
     // What a field path reads of each texel (RASTER-81).
     "v.y",
     "q.p.pos.x",

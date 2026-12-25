@@ -301,7 +301,9 @@ fn in_parts(given: &mut [Texels], count: usize) -> Vec<Part<'_>> {
             Texels::Int(of) => of.chunks_mut(PART).for_each(|of| add(Place::Int(of))),
             Texels::Float(of) => of.chunks_mut(PART).for_each(|of| add(Place::Float(of))),
             Texels::Bool(of) => of.chunks_mut(PART).for_each(|of| add(Place::Bool(of))),
-            Texels::Others(_) => unreachable!("a kernel gives numbers and Bool"),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and Bool")
+            }
         }
     }
     parts.reverse();

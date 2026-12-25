@@ -201,16 +201,19 @@ impl Builder<'_, '_, '_, '_> {
     /// The step of what `hash` has after one more argument (RAND-05, RAND-06).
     pub(super) fn mixed(&mut self, hash: usize, value: &Held) -> Result<usize, &'static str> {
         match &value.what {
-            // An enum without a payload is the number of its case.
-            What::Case(of) => self.push(Step::Hash(hash, of.case)),
-            // A vector is its components, one after the other.
-            What::Record(of) => {
-                let mut hash = hash;
-                for component in &of.fields {
-                    hash = self.mixed(hash, component)?;
+            // An enum is the number of its case, and behind it the values of its payload (IFACE-26).
+            What::Case(of) => {
+                let number = self.push(Step::Hash(hash, of.case))?;
+                let mut hash = number;
+                for (case, payload) in of.payloads.iter().filter(|(_, of)| !of.is_empty()) {
+                    let here = self.is_the_case(of.case, *case)?;
+                    let behind = self.mixed_one_by_one(number, payload)?;
+                    hash = self.push(Step::If(here, behind, hash))?;
                 }
                 Ok(hash)
             }
+            // A vector or a record is its components or fields, one after the other.
+            What::Record(of) => self.mixed_one_by_one(hash, &of.fields),
             // Of the two that a texel chooses between, each.
             What::Either(condition, two) => {
                 self.more_parts(1)?;
@@ -256,6 +259,13 @@ impl Builder<'_, '_, '_, '_> {
                 self.push(Step::Hash(hash, value))
             }
         }
+    }
+
+    /// The same after each of these values.
+    fn mixed_one_by_one(&mut self, hash: usize, of: &[Held]) -> Result<usize, &'static str> {
+        self.more_parts(of.len())?;
+        of.iter()
+            .try_fold(hash, |hash, value| self.mixed(hash, value))
     }
 
     /// The same after a keyword.

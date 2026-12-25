@@ -326,7 +326,8 @@ impl Source<'_> {
         let (tree, scoped) = (&self.version.tree, &self.version.scoped);
         let device = scoped.outside.sources.device(&self.of.name);
         let of = device.map(|device| tree.text(device.node));
-        let types = scoped.types.iter().map(|of| tree.text(of.node));
+        let types = scoped.types.iter().filter_map(|of| of.node);
+        let types = types.map(|of| tree.text(of));
         of.into_iter().chain(types).collect()
     }
 }

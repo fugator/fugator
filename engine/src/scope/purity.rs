@@ -37,13 +37,15 @@ const ACTS: [&str; 4] = ["send", "output", "emit", "Save"];
 /// A place where a form has state, reads the bit of a context or names a `defop`, which may do both.
 #[derive(Clone, Copy)]
 pub(super) struct Site {
-    node: usize,
+    pub(super) node: usize,
     /// The innermost branch or body of a `for-each` around, also around a `fn`.
     through: Option<usize>,
     starts: Reach,
     fns: Reach,
     /// Whether a `fn` is around.
     is_in_a_fn: bool,
+    /// Whether a branch or a step of a `sequence` is around.
+    pub(super) is_in_a_branch: bool,
 }
 
 /// How many of the start values, or of the `fn` and the `:key`, around a place hold what arises there.
@@ -102,6 +104,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 bit: fns,
             },
             is_in_a_fn: self.fns.len() > self.keys,
+            is_in_a_branch: context.is_in_a_branch,
         });
     }
 
@@ -143,7 +146,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// The places in a node.
-    fn sites_in(&self, node: usize) -> &[Site] {
+    pub(super) fn sites_in(&self, node: usize) -> &[Site] {
         let first = self.sites.partition_point(|site| site.node < node);
         let end = self
             .sites
@@ -200,8 +203,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         found.extend(std::iter::repeat_n(("E-REIN-01", node), fns.min(most)));
     }
 
-    /// How many cells arise at a place for each run of this `fn` around it (RASTER-14).
-    fn cells_for(&self, site: &Site, function: usize) -> usize {
+    /// How many cells arise at a place for each run of what stands at this node around it, such as a `fn`
+    /// (RASTER-14).
+    pub(super) fn cells_for(&self, site: &Site, function: usize) -> usize {
         let is_inside = site.through.is_some_and(|branch| branch > function);
         match self.out.roles[site.node] {
             Role::Prev {
