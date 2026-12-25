@@ -1,5 +1,7 @@
 //! Names, `let` and `do` (`30-names`, `52-defop`): one type for all uses of a name (TYPE-02).
 
+use std::collections::HashMap;
+
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -64,6 +66,50 @@ impl<'a> Checker<'_, 'a> {
             true => of,
             false => self.fields(id, of),
         }
+    }
+
+    /// For each node whether it lies in a `fn` with a name that nobody uses, or that only such a `fn` uses: it never
+    /// runs. What else stands in the expression of such a name may run all the same (INCR-27), and with it the `fn` in it.
+    pub(super) fn in_unused_functions(&self) -> Vec<bool> {
+        let scoped = self.scoped;
+        let is_named = |&(form, owner): &(usize, usize)| scoped.bindings[owner].expression == form;
+        let mut fns = scoped.functions.clone();
+        fns.retain(is_named);
+        fns.sort_unstable();
+        // The innermost of them around each node, by its number.
+        let (mut inside, mut open) = (Vec::new(), Vec::new());
+        let mut next = 0;
+        for node in 0..scoped.ends.len() {
+            while open
+                .last()
+                .is_some_and(|&k: &usize| scoped.ends[fns[k].0] <= node)
+            {
+                open.pop();
+            }
+            if fns.get(next).is_some_and(|&(form, _)| form == node) {
+                open.push(next);
+                next += 1;
+            }
+            inside.push(open.last().copied());
+        }
+        let named = fns.iter().enumerate();
+        let mut named: HashMap<usize, usize> = named.map(|(k, &(_, owner))| (owner, k)).collect();
+        let (mut uses, mut todo) = (vec![Vec::new(); fns.len()], Vec::new());
+        for used in &scoped.uses {
+            match inside[used.node] {
+                Some(k) => uses[k].push(used.binding),
+                None => todo.push(used.binding),
+            }
+        }
+        let mut is_used = vec![false; fns.len()];
+        while let Some(binding) = todo.pop() {
+            if let Some(k) = named.remove(&binding) {
+                is_used[k] = true;
+                todo.append(&mut uses[k]);
+            }
+        }
+        let inside = inside.into_iter();
+        inside.map(|k| k.is_some_and(|k| !is_used[k])).collect()
     }
 
     /// The type of the name before the fields.

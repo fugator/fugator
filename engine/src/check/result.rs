@@ -346,7 +346,8 @@ struct Counts {
 }
 
 impl Checker<'_, '_> {
-    /// What is found once every type is known.
+    /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
+    /// in the GPU bodies.
     fn finish(&mut self) {
         self.finish_with(true);
     }
@@ -370,6 +371,16 @@ impl Checker<'_, '_> {
         self.functions_elsewhere();
         self.no_function_is_sent();
         self.sounds();
+        let Some(mut before) = self.before.take() else {
+            return;
+        };
+        before.finish_with(cost);
+        if (&before.found, &before.there) != (&self.found, &self.there) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        self.unstated = self.unstated.or(before.unstated);
+        self.open = self.open.or(before.open);
+        self.before = Some(before);
     }
 
     fn what_counts(&self) -> Counts {
@@ -428,8 +439,12 @@ impl Checker<'_, '_> {
         vectors.collect()
     }
 
-    /// The sums whose elements have no type that has a zero.
+    /// The sums whose elements have no type that has a zero. The model looks at a program once, also where the engine needs
+    /// a second look ([`Checker::keeps_what_is_shared`]).
     fn sums_of_anything(&self) -> HashSet<usize> {
+        if let Some(before) = &self.before {
+            return before.sums_of_anything();
+        }
         let is_one =
             |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
         let is_unknown = |&id: &usize| {
