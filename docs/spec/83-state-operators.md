@@ -79,9 +79,9 @@ def kept(value, node):
     return value
 ```
 
-Events hinter einem Aufruf sieht der Prüfer des Modells nicht, wie an einem `prev` ([[PREV-13]]); an einem Operator, der seinen Wert behält, hält das Modell dort im Lauf an (Kasten `signatures` in [[20-expressions]]):
+Hinter einem Aufruf sagt der Typ, dass es Events sind, wie an einem `prev` ([[PREV-13]]):
 
-```fuga clean open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@5
 (defisland ohr :tick 60
   :out [(beat (Events Int))]
   (send 1 -> beat))
@@ -89,12 +89,28 @@ Events hinter einem Aufruf sieht der Prüfer des Modells nicht, wie an einem `pr
   (history (f (port ohr beat)) :depth 2))
 ```
 
-```fuga clean open=signatures ticks=2
+```fuga finding=E-ZUSTAND-01@5
 (defisland ohr :tick 60
   :out [(beat (Events Int))]
   (send 1 -> beat))
 (let [f (fn [x] x)]
   (changed? (f (port ohr beat))))
+```
+
+Was `merge` ergibt, hat für den Prüfer des Modells jeden Typ ([[73-library]]); an einem Operator, der seinen Wert behält, hält das Modell dort im Lauf an (Kasten `signatures` in [[20-expressions]]):
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(history (merge (port ohr beat) (port ohr beat)) :depth 2)
+```
+
+```fuga clean open=signatures ticks=2
+(defisland ohr :tick 60
+  :out [(beat (Events Int))]
+  (send 1 -> beat))
+(changed? (merge (port ohr beat) (port ohr beat)))
 ```
 
 Ebenso hält es an einem Raster unter `changed?` und `debounce` an, das nur eine Typvariable nennt (Kasten `raster-signatures` in [[67-rasters]]):
@@ -143,6 +159,8 @@ Zustand läuft mit seinem Kontext, auch wenn sich die Argumente nicht ändern ([
 ![[STATE-02]]
 
 ![[STATE-03]]
+
+![[STATE-40]]
 
 ![[NR-125]]
 
@@ -193,6 +211,8 @@ AFTER.append(same_in_branches)
 ![[STATE-06]]
 
 ![[STATE-07]]
+
+![[STATE-41]]
 
 ![[NR-121]]
 

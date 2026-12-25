@@ -95,6 +95,15 @@ Oder an einem Aufruf, der im Text davor steht: `(contains? k [])` macht aus `k` 
   (f 1))
 ```
 
+Hier macht `iterate` aus `k` eine Zahl. Falsch ist `(not k)` in Zeile 2, und der Aufruf mit `1` ist richtig:
+
+```fuga finding=E-TYP-09@2
+(let [f (fn [k]
+          (pair (not k)
+                (+ 1 (iterate k 3 (fn [x i] (* x 0.5))))))]
+  (f 1))
+```
+
 Oder am `defop`, dem ein `:where` fehlt ([[IFACE-03]]). An `(h x)` ist nichts falsch, und `(h 1)` passt nicht dazu:
 
 ```fuga finding=E-TYP-13@1,E-TYP-10@4
