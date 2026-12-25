@@ -1,0 +1,14 @@
+//! The part of the engine that opens a window (ADR-0153): it shows the picture of a program while it performs, and
+//! beside it the Controls and triggers with which one plays it.
+//!
+//! What the program gives is what `fugator play` gives: the window neither chooses its clock nor its size, and whoever
+//! moves a Control writes a line of a script (ADR-0091), so that a recording computes the same performance again.
+
+pub mod desk;
+mod fonts;
+pub mod paint;
+pub mod performer;
+mod shell;
+
+pub use fonts::of_this_computer;
+pub use shell::show;

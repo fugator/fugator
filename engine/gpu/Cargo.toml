@@ -1,4 +1,5 @@
-# The part of the engine that computes on the GPU, and the only one that depends on wgpu (ADR-0117 sentence 3).
+# The part of the engine that computes on the GPU. Only it and the one for the window depend on wgpu (ADR-0117 sentence 3,
+# ADR-0154 sentence 5).
 # A workspace of its own with its own Cargo.lock, so the engine in the folder above builds without a crate from outside.
 [package]
 name = "fugator-gpu"
