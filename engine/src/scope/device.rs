@@ -778,10 +778,12 @@ impl<'a> Walk<'_, 'a> {
             if matches!(outside.sinks[sink].shows, Shows::Sound(_)) {
                 for &(unit, node) in &given {
                     let mut islands = outside.islands.iter();
-                    let island = islands.find(|island| island.node == units[unit].0);
+                    let place = islands.position(|island| island.node == units[unit].0);
+                    let island = place.map(|place| &outside.islands[place]);
                     sounds.push(Sounding {
                         node,
                         sink,
+                        by: place.map_or(Owner::Main, Owner::Island),
                         is_whole: !island.is_some_and(|island| island.samples || island.blocks),
                         is_a_block: island.is_some_and(|island| island.blocks),
                     });

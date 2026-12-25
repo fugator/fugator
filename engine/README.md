@@ -9,8 +9,9 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [package/](package/README.md) makes a folder of
-it that starts on Windows with a double click.
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films and sounds of a
+program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
+[package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -25,7 +26,6 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
-- pictures, films and sound in files (`87-files`; #668): what stands in one comes in with the recording alone;
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -142,7 +142,7 @@ an effect of the tick. Only `fugator play` opens a device, below.
 file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
 (FILE-65, ZS-10), and stays when what comes later cannot be read (FILE-43). Of a picture, a film and a sound a
 script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
-the number k; whoever plays gives the pictures themselves (`Frames` in `src/medium.rs`). `texture` lays a picture
+the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
 on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
 state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
 its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
@@ -560,6 +560,10 @@ src/json.rs           data as JSON
 src/files.rs          what the commands read from files, also when they change, and write into them
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
+src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
+src/speakers.rs       the outputs for sound of a program that plays
 src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -573,8 +577,9 @@ benches/              how long a tick takes, as a report and no check; its progr
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
-window/               the part that opens a window, a workspace of its own too (ADR-0154); only these
-                      two have crates from outside
+window/               the part that opens a window, a workspace of its own too (ADR-0154)
+media/                the part that reads pictures, films and sounds and plays sound, a workspace of its own as
+                      well (ADR-0160); only these three have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```
 
@@ -857,7 +862,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
 - The source of a program that a swap brings along is read before the swap; what stands there comes in with its
-  first tick, so the second one is the first to see it (FILE-65).
+  first tick, so the second one is the first to see it (FILE-65). The first one is to see it already (MEDIA-02, #746).
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
@@ -879,6 +884,31 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - `run` writes none of these files, and what a source delivers there its lines `;; @` say, not the file. Both commands
   give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
   `run` says before the show that a table has a fault.
+
+#### Pictures, films and sound
+
+`fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
+plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+
+- `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
+  as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
+  such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
+  files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
+  picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
+  there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
+  recording is to hold it (#746).
+- There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
+  through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
+- A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
+  FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
+  (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
+  begin (#746).
+- A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
+  of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
+  of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
+- `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
+  each output for sound, at which device it plays and how.
 
 #### Changing it while it plays
 
@@ -979,7 +1009,8 @@ output, and call the same things by the same names.
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
-  read nor written. Without a folder there are no files.
+  read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
+  Without a folder there are no files.
 - `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
   then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
   texels, as 2048x2048 has, and a picture with more of them is not given.

@@ -7,9 +7,8 @@ use std::sync::Arc;
 use super::cells::Key;
 use super::raster::LARGE;
 use super::{Task, Walk};
-use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
-use crate::medium::{Fit, Look, Medium, OnARaster, Shown};
+use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
@@ -36,23 +35,14 @@ impl Reads<'_> {
 }
 
 /// Which picture of a source a lane shows.
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 enum Which {
-    Of(Shown),
+    /// That of this number.
+    Of(usize),
     /// None before the first event: transparent, as large as one would be (FILE-18).
     NoneYet,
-    /// The first one that is to stand is not unpacked yet (FILE-06, FILE-24).
-    NotUnpacked,
     /// There is none to show (FILE-24, FILE-35, FILE-36).
     Missing,
-}
-
-impl Which {
-    fn of(content: &Medium, number: usize) -> Which {
-        content
-            .picture(number)
-            .map_or(Which::NotUnpacked, Which::Of)
-    }
 }
 
 /// No voices in so many lanes.
@@ -97,6 +87,9 @@ impl<'t> Walk<'t, '_, '_> {
         let declared = &self.scoped.outside.sources.devices[of];
         let loops = declared.says(self.tree, ":loop", "true");
         let content = self.turn.content(self.scoped, of);
+        if content.is_none() && active.contains(&true) {
+            self.turn.post.asked.insert(of);
+        }
         let content = content.as_ref();
         let lanes = active.len();
         let data = match reads.look {
@@ -201,7 +194,7 @@ impl<'t> Walk<'t, '_, '_> {
         let missing = || vec![Which::Missing; lanes];
         let which: Vec<Which> = match declared.kind.name {
             "Image" => match content {
-                Some(content) => vec![Which::of(content, 1); lanes],
+                Some(_) => vec![Which::Of(1); lanes],
                 None => missing(),
             },
             "Images" => {
@@ -213,7 +206,7 @@ impl<'t> Walk<'t, '_, '_> {
                         Data::String(names) => content.of_the_name(&names[lane]),
                         _ => unreachable!("the checker saw a place or a name"),
                     };
-                    Some(Which::of(content, number?))
+                    Some(Which::Of(number?))
                 };
                 (0..lanes)
                     .map(|lane| shown(lane).unwrap_or(Which::Missing))
@@ -225,38 +218,39 @@ impl<'t> Walk<'t, '_, '_> {
                 let which = times.into_iter().map(|time| match (content, time) {
                     (None, _) => Ok(Which::Missing),
                     (_, None) => Ok(Which::NoneYet),
-                    (Some(content), Some(time)) => {
-                        let number = content.picture_at(time, loops)?;
-                        Ok(Which::of(content, number))
-                    }
+                    (Some(content), Some(time)) => content.picture_at(time, loops).map(Which::Of),
                 });
                 which.collect::<Result<_, _>>()?
             }
         };
+        let fit = declared
+            .option(":fit")
+            .and_then(|node| self.tree.leaf(node));
+        let fit = fit.and_then(Fit::of).unwrap_or_default();
+        let is_as_the_file = declared.says(self.tree, ":size", ":original");
+        let every = self.turn.clock.ticks_of_show();
         let mut rasters = vec![Raster::none(); lanes];
         for (lane, which) in which.into_iter().enumerate().filter(|of| active[of.0]) {
-            rasters[lane] = match (&which, reads.otherwise, content) {
-                (Which::Missing | Which::NotUnpacked, Some(otherwise), _) => {
+            let size = match (which, content) {
+                (Which::Of(number), Some(content)) if is_as_the_file => Ok(content.size_of(number)),
+                (Which::NoneYet, Some(content)) if is_as_the_file => Ok(content.size()),
+                _ => self.size_of_reference(),
+            };
+            let onto = |size| Onto { size, fit };
+            // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
+            let shown = match (which, content) {
+                (Which::Of(number), Some(content)) => content.picture(number, onto(size?), every),
+                _ => None,
+            };
+            let is_missing = shown.is_none() && !matches!(which, Which::NoneYet);
+            rasters[lane] = match reads.otherwise.filter(|_| is_missing) {
+                Some(otherwise) => {
                     let Data::Raster(others) = &self.computed((instance, otherwise)).data else {
                         unreachable!("the checker saw a picture behind `:else`")
                     };
                     others[lane].clone()
                 }
-                (Which::Missing, None, _) | (_, _, None) => {
-                    let size = self.size_of_reference()?;
-                    self.picture(of, None, size)?
-                }
-                (_, _, Some(content)) => {
-                    let size = match declared.says(self.tree, ":size", ":original") {
-                        true => content.size(),
-                        false => self.size_of_reference()?,
-                    };
-                    let shown = match which {
-                        Which::Of(shown) => Some(shown),
-                        _ => None,
-                    };
-                    self.picture(of, shown, size)?
-                }
+                None => self.picture(of, shown, onto(size?))?,
             };
         }
         Ok(Column::new(Data::Raster(rasters), active))
@@ -278,23 +272,15 @@ impl<'t> Walk<'t, '_, '_> {
         &mut self,
         of: usize,
         shown: Option<Shown>,
-        size: [u32; 2],
+        onto: Onto,
     ) -> Result<Raster, &'static str> {
-        let declared = &self.scoped.outside.sources.devices[of];
-        let fit = declared
-            .option(":fit")
-            .and_then(|node| self.tree.leaf(node));
-        let picture = OnARaster {
-            of: shown,
-            size,
-            fit: fit.and_then(Fit::of).unwrap_or_default(),
-        };
+        let picture = OnARaster { of: shown, onto };
         let now = self.turn.clock.time(self.turn.k);
         if let Some(raster) = self.turn.post.pictures.shown(of, &picture, now) {
             return Ok(raster);
         }
-        self.count(Extent::of(&size))?;
-        let raster = picture.raster().ok_or(NON_FINITE)?;
+        self.count(Extent::of(&onto.size))?;
+        let raster = picture.raster();
         self.turn.post.pictures.shows(of, picture, now, &raster);
         Ok(raster)
     }

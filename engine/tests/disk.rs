@@ -703,9 +703,19 @@ fn a_log_comes_back_with_another_record() {
         logs(FIELDS, RECORDS, ":time false"),
         logs("(anders Int)", "(Zeile :anders 1)", ":time false"),
     ];
+    // What comes in at the time of a tick, the next one sees (ISLAND-03).
     let is_back = |told: &[Told]| {
-        let is_open = states(told, "p").iter().any(|state| !is_gone(state));
-        is_open && matches!(told.last(), Some(Told::Tick { .. }))
+        let is_open = |of: &Told| {
+            matches!(
+                of,
+                Told::Device {
+                    state: State::Open(_),
+                    ..
+                }
+            )
+        };
+        let open = told.iter().position(is_open);
+        open.is_some_and(|open| told[open..].iter().filter_map(value).count() == 2)
     };
     let told = blocked(&folder, versions.each_ref().map(String::as_str), is_back);
     assert!(matches!(
@@ -721,17 +731,22 @@ fn a_log_comes_back_with_another_record() {
 struct Moved {
     after: Option<String>,
     late: Vec<Incoming>,
+    loaded: Vec<Incoming>,
     ticks: Vec<Tick>,
 }
 
 impl Host for Moved {
     fn begins(&mut self, _: &[Finding]) {}
 
-    fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
+    fn loads(&mut self, sources: &[Peripheral]) {
         let sources = sources
             .iter()
             .map(|of| content(&of.name, &of.options[":file"]));
-        sources.collect()
+        self.loaded = sources.collect();
+    }
+
+    fn loaded(&mut self, _: bool) -> Option<Vec<Incoming>> {
+        Some(std::mem::take(&mut self.loaded))
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -780,6 +795,7 @@ fn moved([before, after]: [&str; 2], late: Vec<Incoming>) -> Vec<String> {
     let mut host = Moved {
         after: Some(after.to_string()),
         late,
+        loaded: Vec::new(),
         ticks: Vec::new(),
     };
     let outcome = play(&Program::new(before), None, &mut host);

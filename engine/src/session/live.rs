@@ -3,7 +3,7 @@
 
 use std::ops::ControlFlow;
 
-use super::{Given, Running, Session, Told, Version};
+use super::{Given, Out, Running, Session, Told, Version};
 use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
@@ -39,14 +39,14 @@ pub(crate) enum Judged {
 /// for that, a swap looks whether something is missing.
 const SLOWEST: Clock = Clock::raster(1);
 
-/// A version that has passed the checker and waits for the next tick of `main`.
+/// A version that has passed the checker and waits for the next tick of `main` after its files have been read.
 struct Waiting<'v> {
     version: Version<'v>,
     findings: Vec<Finding>,
     confirm: bool,
-    /// The sources that it reads anew, and what stands in their files.
+    /// The sources that it reads anew, and what stands in their files, once that has been read.
     sources: Vec<Peripheral>,
-    loaded: Vec<Incoming>,
+    loaded: Option<Vec<Incoming>>,
 }
 
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
@@ -61,7 +61,8 @@ pub(crate) fn play<'v>(
 ) -> Result<(), Stopped> {
     let session = Session::begin(&version, 0, 0, true);
     let mut session = session.map_err(|reason| version.stopped(reason))?;
-    let mut loaded = host.loads(&version.sources(None));
+    host.loads(&version.sources(None));
+    let mut loaded = host.loaded(true).unwrap_or_default();
     host.opens(&version.peripherals());
     let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
@@ -104,7 +105,11 @@ pub(crate) fn play<'v>(
         };
         let mut given = None;
         let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(k);
-        if let Some(new) = waiting.take_if(|_| is_with_main) {
+        let mut is_loaded = |new: &mut Waiting<'_>| {
+            new.loaded = new.loaded.take().or_else(|| host.loaded(false));
+            new.loaded.is_some()
+        };
+        if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
             // What still came of the file that a source of this name read before is none of its content, and that a
             // device is gone says nothing of the one that is opened anew in its place.
             let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
@@ -119,7 +124,7 @@ pub(crate) fn play<'v>(
                 !old.zip(now).is_some_and(|(old, now)| is_same(&old, &now))
             };
             let is_of_the_one_before = |of: &Incoming| match of {
-                Incoming::File(name, _) => is_read_anew(name),
+                Incoming::File(name, _) | Incoming::Medium(name, _) => is_read_anew(name),
                 Incoming::Gone(name) | Incoming::Back(name) => {
                     is_read_anew(name) || is_opened_anew(name)
                 }
@@ -129,7 +134,8 @@ pub(crate) fn play<'v>(
                 .iter()
                 .filter(|of| !is_of_the_one_before(of))
                 .cloned();
-            let come: Vec<Incoming> = new.loaded.into_iter().chain(come).collect();
+            let loaded = new.loaded.into_iter().flatten();
+            let come: Vec<Incoming> = loaded.chain(come).collect();
             let swapped = session.swapped([&version, &new.version], new.confirm);
             // Whether the engine can compute it, only its ticks say, and until then the old one could
             // go on.
@@ -159,7 +165,7 @@ pub(crate) fn play<'v>(
                 }
             }
         }
-        let Given { ticks, told } = match given {
+        let Given { ticks, out } = match given {
             Some(given) => given,
             None => {
                 let judged = take(&mut session, &version, &incoming);
@@ -173,19 +179,28 @@ pub(crate) fn play<'v>(
         {
             break;
         }
+        let devices = &version.scoped.outside.sources.devices;
+        let mut asked: Vec<_> = session.post.asked.drain().collect();
+        asked.sort_unstable();
+        host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
         host.shines(&session.lights(&version, end - 1));
-        host.sends(version.sent(told.unwrap_or_default()));
+        let Out { told, heard } = out.unwrap_or_default();
+        for (output, tick) in heard {
+            host.sounds(&output, tick);
+        }
+        host.sends(version.sent(told));
         if waiting.is_none()
             && let Some(new) = host.changes()
         {
             match loads(new.text, Some(&version)) {
                 Ok((next, findings)) => {
                     let sources = next.sources(Some(&version));
+                    host.loads(&sources);
                     waiting = Some(Waiting {
                         version: next,
                         findings,
                         confirm: new.confirm,
-                        loaded: host.loads(&sources),
+                        loaded: None,
                         sources,
                     });
                 }
@@ -297,7 +312,7 @@ impl Session {
     ) -> Result<Given, &'static str> {
         let mut given = Given {
             ticks: Vec::new(),
-            told: Some(Vec::new()),
+            out: Some(Out::default()),
         };
         while let Some(now) = self.next_before(end) {
             let computed = self.compute(version, now, &mut given, by.again());

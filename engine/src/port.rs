@@ -413,6 +413,8 @@ pub(crate) struct Post {
     /// The names of the islands and the outputs whose messages found no place in the program at a swap, and
     /// may in one to come.
     gone: HashSet<(String, String)>,
+    /// The sources that were asked for something while nothing stood in them: these of the devices of the program.
+    pub(crate) asked: HashSet<usize>,
     /// The latest `:offset` of the program.
     latest: u64,
     /// The latest times at which a message was sent and left that the run found every island to have
@@ -443,6 +445,7 @@ impl Post {
             pictures: Pictures::default(),
             clock: None,
             gone: HashSet::new(),
+            asked: HashSet::new(),
             latest,
             behind: None,
             held: Load::default(),
@@ -950,6 +953,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         store: Store::default(),
         pictures: Pictures::default(),
         gone: HashSet::new(),
+        asked: HashSet::new(),
         latest: 0,
         behind: None,
         clock: None,

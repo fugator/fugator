@@ -134,6 +134,7 @@ impl Session {
         session.post.take_over(&self.post, sides, &islands)?;
         session.show.take_over(&self.show, [from, to])?;
         session.lights = self.lights.clone();
+        session.sounds = self.sounds.of_another_version();
         Ok(Some(session))
     }
 }

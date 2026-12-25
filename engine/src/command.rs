@@ -9,6 +9,7 @@ use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
+use crate::media::Played;
 use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
@@ -17,6 +18,7 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::speakers::Speakers;
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -181,7 +183,8 @@ pub fn rehearse(
             at,
         } => (findings, Some(Reason::of(project, &reason, at.as_ref()))),
     };
-    let missing = missing_files(project, rehearsal.size, &mut Disk::of(project, false));
+    let mut disk = Disk::of(project, rehearsal.size, false);
+    let missing = missing_files(project, rehearsal.size, &mut disk);
     Ok(Answer {
         findings: all_placed(project, &findings, &missing),
         ticks,
@@ -396,7 +399,8 @@ pub fn perform(
         coming: None,
         losing: None,
         network: Network::default(),
-        disk: Disk::of(project, performance.writes),
+        disk: Disk::of(project, performance.size, performance.writes),
+        speakers: Speakers::of(project.media().cloned()),
         screen: Screen::default(),
         failed: None,
     };
@@ -454,6 +458,7 @@ struct Stage<'s, 'k, 'h> {
     losing: Option<(Project, Instant)>,
     network: Network,
     disk: Disk,
+    speakers: Speakers,
     screen: Screen,
     failed: Option<String>,
 }
@@ -542,11 +547,31 @@ impl Host for Stage<'_, '_, '_> {
         self.tell_all(told);
         let told = self.disk.opens(devices);
         self.tell_all(told);
+        let is_first = self.speakers.is_first();
+        let told = self.speakers.opens(devices);
+        self.tell_all(told);
+        if is_first {
+            // To open them takes a while, and the first tick is not to be late for that.
+            self.begun = Some(Instant::now());
+        }
         self.screen.is_of_a_version_before = true;
     }
 
-    fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
-        self.disk.loads(sources)
+    fn loads(&mut self, sources: &[Peripheral]) {
+        self.disk.loads(sources);
+    }
+
+    fn loaded(&mut self, waits: bool) -> Option<Vec<Incoming>> {
+        let loaded = self.disk.loaded(waits)?;
+        if waits {
+            // The show begins once everything is there.
+            self.begun = Some(Instant::now());
+        }
+        Some(loaded)
+    }
+
+    fn uses(&mut self, sources: Vec<&str>) {
+        self.disk.uses(&sources);
     }
 
     fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
@@ -556,7 +581,12 @@ impl Host for Stage<'_, '_, '_> {
             return None;
         }
         let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
-        for (come, told) in [self.network.comes_in(), self.disk.comes_in()] {
+        let all = [
+            self.network.comes_in(),
+            self.disk.comes_in(),
+            self.speakers.comes_in(),
+        ];
+        for (come, told) in all {
             self.tell_all(told);
             incoming.extend(come);
         }
@@ -596,6 +626,10 @@ impl Host for Stage<'_, '_, '_> {
             let told = self.disk.sends(sent, begun);
             self.tell_all(told);
         }
+    }
+
+    fn sounds(&mut self, output: &str, tick: Played) {
+        self.speakers.plays(output, tick);
     }
 
     fn shines(&mut self, lights: &[(&str, Levels)]) {
@@ -664,9 +698,15 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn changed(&mut self, change: Change<'_>, findings: &[Finding]) {
-        let Some((project, confirm, missing)) = self.coming.take() else {
+        let Some((project, confirm, mut missing)) = self.coming.take() else {
             return;
         };
+        if self.disk.has_unreadable() {
+            missing = missing_files(&project, self.performance.size, &mut self.disk);
+        }
+        if !matches!(change, Change::Swapped { .. }) {
+            self.disk.stays();
+        }
         let findings = all_placed(&project, findings, &missing);
         let reason = match change {
             Change::Swapped { after } => {

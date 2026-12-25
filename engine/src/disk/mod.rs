@@ -1,24 +1,29 @@
-//! The files of a program that plays (`87-files`), in the folder of its project (FILE-74): what a `File` reads, also
+//! The files of a program that plays (`87-files`), in the folder of its project (FILE-74): what its sources read, also
 //! when it changes, and what a `CsvLog` and a `Folder` write.
 //!
 //! What was read last of each file is kept in a hidden folder beside them, so that it holds where the file cannot be
 //! read when the program begins again (FILE-47).
 
+mod media;
 mod watch;
 mod writer;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::Value;
 use crate::command::{State, Told};
 use crate::content::log::Log;
 use crate::device::{PATHS, plain};
 use crate::leaf::string_of;
+use crate::media::{Media, Opened};
 use crate::play::{self, Contents, Incoming, Peripheral, Sent, Unreadable};
 use crate::project::Project;
-use watch::{Look, Place, Seen, Watch};
+use crate::{Size, Value};
+use media::{Reader, Shown};
+use watch::{Bytes, Look, Place, Reads, Seen, Watch};
 use writer::{Content, Files, Lines};
 
 /// Where the last content is kept that could be read, from the folder of the project on.
@@ -36,10 +41,19 @@ pub(crate) struct Disk {
     is_confined: bool,
     /// Whether anything is written.
     writes: bool,
+    /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
+    media: Option<Arc<dyn Media>>,
+    size: Size,
     /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
     known: HashMap<String, ((Look, String), bool)>,
+    /// Whether the program plays already, whose ticks nothing may hold up.
+    is_playing: bool,
+    /// What was read for that and can be of use for the version that is to come.
+    opened: Vec<(Peripheral, Look, Opened)>,
     sources: Vec<Source>,
-    /// What was read for the version that is to come.
+    shown: Vec<Shown>,
+    /// What is being read for the version that is to come, and what was.
+    loading: Option<Receiver<Vec<Loaded>>>,
     coming: Vec<Loaded>,
     logs: Vec<Written<Lines>>,
     folders: Vec<Written<Folder>>,
@@ -59,7 +73,7 @@ struct Source {
     /// The path as the program has it, for a message.
     path: String,
     /// Looks whether the file changes, if the program wants to know that.
-    watch: Option<Watch>,
+    watch: Option<Watch<Vec<u8>>>,
     /// What stood in the file when it could be read last, as long as nothing else stands there.
     holds: Option<Vec<u8>>,
     /// What is kept of it, and since when, if this run has written it down.
@@ -79,12 +93,87 @@ struct Written<W> {
     is_open: Option<bool>,
 }
 
-/// A file as it was read for a version to come.
+/// A source that is to be read for a version to come.
+struct Job {
+    of: Peripheral,
+    what: ToRead,
+}
+
+enum ToRead {
+    /// The bytes at this place, and beside them what was read last or, where that is not known, what is kept of it.
+    Bytes {
+        place: Option<Place>,
+        known: Option<Vec<u8>>,
+        kept: Option<Place>,
+    },
+    /// Read so, or for this reason not at all; if it looks as before, this was read already.
+    Medium(Result<Reader, String>, Option<(Look, Opened)>),
+}
+
+/// A source as it was read for a version to come.
 struct Loaded {
     of: Peripheral,
-    look: Look,
-    bytes: Option<Vec<u8>>,
-    kept: Option<Vec<u8>>,
+    what: Read,
+}
+
+enum Read {
+    Bytes {
+        look: Look,
+        /// What stands there, or why that cannot be read; none where nothing is there.
+        read: Option<Result<Vec<u8>, String>>,
+        kept: Option<Vec<u8>>,
+    },
+    Medium(media::Read),
+}
+
+impl Loaded {
+    /// What comes in of it; none where nothing is there.
+    fn comes_in(&self) -> Option<Incoming> {
+        let name = self.of.name.clone();
+        match &self.what {
+            Read::Bytes { read, kept, .. } => {
+                let contents = Contents {
+                    bytes: read.clone()?,
+                    before: kept.clone(),
+                    is_whole: true,
+                };
+                Some(Incoming::File(name, contents))
+            }
+            Read::Medium(read) => {
+                let (_, _, read) = read.as_ref().ok()?;
+                let medium = read.as_ref()?.as_ref().ok();
+                let medium = medium.map(|opened| opened.medium.clone());
+                Some(Incoming::Medium(name, medium))
+            }
+        }
+    }
+}
+
+impl Job {
+    fn reads(self) -> Loaded {
+        let what = match self.what {
+            ToRead::Bytes { place, known, kept } => {
+                let look = place.as_ref().and_then(Place::look);
+                let read = place
+                    .filter(|_| look.is_some())
+                    .and_then(|place| place.read());
+                Read::Bytes {
+                    // One of which only the capital letters differ is another file.
+                    look: look.filter(|_| read.is_some()),
+                    read,
+                    kept: known.or_else(|| std::fs::read(kept?.whole()).ok()),
+                }
+            }
+            ToRead::Medium(reader, opened) => Read::Medium(reader.map(|reader| {
+                let look = reader.look();
+                let opened = opened.filter(|opened| opened.0 == look);
+                let read = opened.map(|(_, opened)| Ok(opened));
+                let read = read.or_else(|| reader.reads());
+                (Box::new(reader), look, read)
+            })),
+        };
+        Loaded { of: self.of, what }
+    }
 }
 
 /// The path behind `:file` or `:folder`, as the program has it.
@@ -99,13 +188,19 @@ fn is_now(name: &str, state: State) -> Told {
 }
 
 impl Disk {
-    pub(crate) fn of(project: &Project, writes: bool) -> Disk {
+    pub(crate) fn of(project: &Project, size: Size, writes: bool) -> Disk {
         Disk {
             folder: project.folder().map(Path::to_path_buf),
             is_confined: project.is_confined(),
             writes,
+            media: project.media().cloned(),
+            size,
             known: HashMap::new(),
+            is_playing: false,
+            opened: Vec::new(),
             sources: Vec::new(),
+            shown: Vec::new(),
+            loading: None,
             coming: Vec::new(),
             logs: Vec::new(),
             folders: Vec::new(),
@@ -123,39 +218,57 @@ impl Disk {
         let place = Place {
             folder: folder.clone(),
             path: plain(&path),
+            is_confined: self.is_confined,
         };
-        match self.reaches(&place) {
+        match place.is_in_reach() {
             true => Ok(place),
             false => Err(format!("{path} leads out of the folder of the program")),
         }
-    }
-
-    /// Whether the program may read and write what lies there.
-    fn reaches(&self, place: &Place) -> bool {
-        !self.is_confined || place.lies_there()
     }
 
     /// Whether what a source reads is there and can be read as what it is for the program (FILE-72), also where the
     /// program names no file.
     pub(crate) fn can_read(&mut self, source: &play::Source<'_>) -> bool {
         let of = &source.of;
-        if !self.has(of) || of.kind != "File" {
-            return self.has(of);
+        if !self.has(of) {
+            return false;
         }
-        let Ok(place) = self.place(of) else {
-            return true;
+        let reader = self.reader(of).ok().filter(|_| media::is_one(of.kind));
+        let look = match (&reader, self.place(of)) {
+            (Some(reader), _) => reader.look(),
+            (None, Ok(place)) if of.kind == "File" => place.look(),
+            _ => return true,
         };
         // A large file is not read again for each version of the program that comes.
-        let known = (place.look(), source.types());
+        let known = match &reader {
+            Some(_) => (look, format!("{of:?}")),
+            None => (look, source.types()),
+        };
         if let Some((last, can_read)) = self.known.get(&of.name)
             && *last == known
         {
             return *can_read;
         }
-        let Some(Ok(bytes)) = place.read() else {
-            return false;
+        let can_read = match reader {
+            // It takes too long beside the ticks, and will be known when the version is loaded.
+            Some(_) if self.is_playing => return true,
+            Some(reader) => {
+                let opened = reader.reads().and_then(Result::ok);
+                let can_read = opened.is_some();
+                self.opened.retain(|opened| opened.0.name != of.name);
+                let opened = opened.filter(|_| !media::is_for_later(of));
+                self.opened
+                    .extend(opened.map(|opened| (of.clone(), look, opened)));
+                Some(can_read)
+            }
+            None => {
+                let read = self.place(of).ok().and_then(|place| place.read());
+                let Some(Ok(bytes)) = read else {
+                    return false;
+                };
+                source.takes(&bytes)
+            }
         };
-        let can_read = source.takes(&bytes);
         if let Some(can_read) = can_read {
             self.known.insert(of.name.clone(), (known, can_read));
         }
@@ -173,6 +286,14 @@ impl Disk {
         })
     }
 
+    /// What reads a picture, a film, a sound or a folder of the program, or why nothing does.
+    fn reader(&self, of: &Peripheral) -> Result<Reader, String> {
+        let place = self.place(of)?;
+        let media = self.media.as_ref();
+        let media = media.ok_or("this program reads no pictures, films and sounds")?;
+        Ok(Reader::of(of, place, media, self.size))
+    }
+
     /// Where a file of the program lies in which it writes.
     fn place_to_write(&self, of: &Peripheral) -> Result<Place, String> {
         match self.writes {
@@ -186,63 +307,136 @@ impl Disk {
         let place = Place {
             folder: self.folder.clone()?,
             path: format!("{KEPT}/{}", name_kept(of)?),
+            is_confined: self.is_confined,
         };
-        self.reaches(&place).then_some(place)
+        place.is_in_reach().then_some(place)
     }
 
-    /// The last content of a file that could be read.
+    /// The last content of a file that this run could read: it may still be on its way to where it is kept.
     fn last_read(&self, of: &Peripheral) -> Option<Vec<u8>> {
-        // What this run has read is on its way there.
         let name = name_kept(of);
         let mut sources = self.sources.iter();
-        let source = sources.find(|source| name_kept(&source.of) == name);
-        let known = source.and_then(|source| source.to_keep.as_ref().or(source.kept.as_ref()));
-        known
-            .cloned()
-            .or_else(|| std::fs::read(self.kept(of)?.whole()).ok())
+        let source = sources.find(|source| name_kept(&source.of) == name)?;
+        source.to_keep.as_ref().or(source.kept.as_ref()).cloned()
     }
 
-    /// Reads the files of these sources for the version that is to come, or the first one.
-    pub(crate) fn loads(&mut self, sources: &[Peripheral]) -> Vec<Incoming> {
+    /// Begins to read the files of these sources for the version that is to come, or the first one, all at once and
+    /// beside the ticks (FILE-40).
+    pub(crate) fn loads(&mut self, sources: &[Peripheral]) {
         self.coming.clear();
-        let mut incoming = Vec::new();
-        for of in sources.iter().filter(|of| of.kind == "File") {
-            let place = self.place(of).ok();
-            let look = place.as_ref().and_then(Place::look);
-            let read = place
-                .filter(|_| look.is_some())
-                .and_then(|place| place.read());
-            let kept = self.last_read(of);
-            let bytes = read.as_ref().and_then(|read| read.as_ref().ok()).cloned();
-            // One of which only the capital letters differ is another file.
-            let look = look.filter(|_| read.is_some());
-            incoming.extend(read.map(|bytes| {
-                let contents = Contents {
-                    bytes,
-                    before: kept.clone(),
-                    is_whole: true,
-                };
-                Incoming::File(of.name.clone(), contents)
-            }));
-            self.coming.push(Loaded {
-                of: of.clone(),
-                look,
-                bytes,
-                kept,
-            });
+        self.loading = None;
+        let now = sources.iter().filter(|of| !media::is_for_later(of));
+        let jobs: Vec<Job> = now.filter_map(|of| self.job(of)).collect();
+        self.opened.clear();
+        if jobs.is_empty() {
+            return;
         }
-        incoming
+        let (send, loaded) = channel();
+        self.loading = Some(loaded);
+        std::thread::spawn(move || {
+            let loaded = std::thread::scope(|scope| {
+                let jobs = jobs.into_iter().map(|job| scope.spawn(|| job.reads()));
+                let jobs: Vec<_> = jobs.collect();
+                jobs.into_iter().filter_map(|job| job.join().ok()).collect()
+            });
+            // Who does not ask for it any more has another version.
+            let _ = send.send(loaded);
+        });
+    }
+
+    /// The program reads these sources, in which nothing stands: one that waits for that is loaded now, beside the ticks.
+    pub(crate) fn uses(&mut self, sources: &[&str]) {
+        for number in 0..self.shown.len() {
+            let shown = &self.shown[number];
+            if !shown.is_waiting() || !sources.contains(&shown.of.name.as_str()) {
+                continue;
+            }
+            let of = shown.of.clone();
+            if let Some(job) = self.job(&of) {
+                let (send, loaded) = channel();
+                std::thread::spawn(move || {
+                    // Another version may have it no more.
+                    let _ = send.send(job.reads());
+                });
+                self.shown[number].is_loading(loaded);
+            }
+        }
+    }
+
+    /// How a source is read; none where it is none.
+    fn job(&mut self, of: &Peripheral) -> Option<Job> {
+        let what = match of.kind {
+            "File" => ToRead::Bytes {
+                place: self.place(of).ok(),
+                known: self.last_read(of),
+                kept: self.kept(of),
+            },
+            kind if media::is_one(kind) => {
+                let opened = self.opened.iter().position(|opened| opened.0 == *of);
+                let opened = opened.map(|k| self.opened.swap_remove(k));
+                ToRead::Medium(
+                    self.reader(of),
+                    opened.map(|(_, look, opened)| (look, opened)),
+                )
+            }
+            _ => return None,
+        };
+        let of = of.clone();
+        Some(Job { of, what })
+    }
+
+    /// What was read so; none while that takes.
+    pub(crate) fn loaded(&mut self, waits: bool) -> Option<Vec<Incoming>> {
+        if let Some(loading) = &self.loading {
+            self.coming = match waits {
+                true => loading.recv().unwrap_or_default(),
+                false => match loading.try_recv() {
+                    Err(TryRecvError::Empty) => return None,
+                    loaded => loaded.unwrap_or_default(),
+                },
+            };
+            self.loading = None;
+            for Loaded { of, what } in &self.coming {
+                if let Read::Medium(Ok((_, look, Some(read)))) = what {
+                    let known = (*look, format!("{of:?}"));
+                    self.known.insert(of.name.clone(), (known, read.is_ok()));
+                }
+            }
+        }
+        Some(self.coming.iter().filter_map(Loaded::comes_in).collect())
+    }
+
+    /// Whether one of the pictures, films and sounds that were read for the version to come cannot be read: that was
+    /// not known before.
+    pub(crate) fn has_unreadable(&self) -> bool {
+        let is_unreadable = |loaded: &Loaded| match &loaded.what {
+            Read::Medium(Ok((_, _, read))) => matches!(read, Some(Err(_))),
+            _ => false,
+        };
+        self.coming.iter().any(is_unreadable)
+    }
+
+    /// The version that was to come does not.
+    pub(crate) fn stays(&mut self) {
+        self.coming.clear();
+        self.loading = None;
     }
 
     /// Opens the files of a program, or of the version that takes the place of another one, and closes those that it
     /// no longer has. Says of each that has changed how it is.
     pub(crate) fn opens(&mut self, devices: &[Peripheral]) -> Vec<Told> {
+        self.is_playing = true;
         let mut told = Vec::new();
         let of_kind = |kind: &str| -> Vec<&Peripheral> {
             let is_one = |of: &&Peripheral| of.kind == kind && of.is_set_up;
             devices.iter().filter(is_one).collect()
         };
         self.opens_sources(&of_kind("File"), &mut told);
+        let are_shown = devices
+            .iter()
+            .filter(|of| media::is_one(of.kind) && of.is_set_up);
+        self.opens_media(are_shown, &mut told);
+        self.coming.clear();
         self.opens_logs(&of_kind("CsvLog"), &mut told);
         self.opens_folders(&of_kind("Folder"), &mut told);
         told
@@ -250,12 +444,10 @@ impl Disk {
 
     fn opens_sources(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
         let mut before = std::mem::take(&mut self.sources);
-        let mut coming = std::mem::take(&mut self.coming);
         for &of in devices {
             let last = before.iter().position(|source| source.of.name == of.name);
             let last = last.map(|last| before.swap_remove(last));
-            let loaded = coming.iter().position(|loaded| loaded.of.name == of.name);
-            let loaded = loaded.map(|loaded| coming.swap_remove(loaded));
+            let loaded = self.has_loaded(&of.name);
             let is_watched = of.options.get(":watch").is_none_or(|word| word != "false");
             let path = path_of(of).unwrap_or_default();
             let place = self.place(of);
@@ -267,7 +459,8 @@ impl Disk {
                 last.watch = match (last.watch, is_watched, &place) {
                     (Some(watch), true, _) => Some(watch),
                     (None, true, Ok(place)) => {
-                        Some(Watch::begins(place.clone(), place.look(), held))
+                        let look = place.look();
+                        Some(Watch::begins(Bytes(place.clone(), held), look))
                     }
                     _ => None,
                 };
@@ -279,8 +472,8 @@ impl Disk {
                 self.keeps_what_waits(&mut last);
             }
             let (look, bytes, kept) = match loaded {
-                Some(of) => (of.look, of.bytes, of.kept),
-                None => (None, None, None),
+                Some(Read::Bytes { look, read, kept }) => (look, read.and_then(Result::ok), kept),
+                _ => (None, None, None),
             };
             let problem = match &place {
                 Err(problem) => Some(problem.clone()),
@@ -291,7 +484,7 @@ impl Disk {
             self.sources.push(Source {
                 of: of.clone(),
                 path,
-                watch: watch.map(|place| Watch::begins(place, look, bytes)),
+                watch: watch.map(|place| Watch::begins(Bytes(place, bytes), look)),
                 holds: None,
                 kept,
                 kept_at: None,
@@ -306,6 +499,37 @@ impl Disk {
                 told.push(is_now(&last.of.name, State::Closed));
             }
         }
+    }
+
+    /// Takes what was read of the source of this name for the version that plays now.
+    fn has_loaded(&mut self, name: &str) -> Option<Read> {
+        let loaded = self.coming.iter().position(|loaded| loaded.of.name == name);
+        loaded.map(|loaded| self.coming.swap_remove(loaded).what)
+    }
+
+    fn opens_media<'p>(
+        &mut self,
+        devices: impl Iterator<Item = &'p Peripheral>,
+        told: &mut Vec<Told>,
+    ) {
+        let mut before = std::mem::take(&mut self.shown);
+        for of in devices {
+            let last = before.iter().position(|last| last.of.name == of.name);
+            let last = last.map(|last| before.swap_remove(last));
+            let shown = match (self.has_loaded(&of.name), last) {
+                (None, Some(mut last)) => {
+                    last.goes_on(of, self.reader(of));
+                    last
+                }
+                (Some(Read::Medium(read)), _) => Shown::of(of, read, told),
+                _ => Shown::waits(of, self.has(of), told),
+            };
+            self.shown.push(shown);
+        }
+        let closed = before
+            .iter()
+            .map(|last| is_now(&last.of.name, State::Closed));
+        told.extend(closed);
     }
 
     fn opens_logs(&mut self, devices: &[&Peripheral], told: &mut Vec<Told>) {
@@ -406,6 +630,15 @@ impl Disk {
         to_keep
             .into_iter()
             .for_each(|(name, bytes)| self.keeps(&name, bytes, true));
+        for shown in &mut self.shown {
+            if let Some(loaded) = shown.is_loaded() {
+                incoming.extend(loaded.comes_in());
+                if let Read::Medium(read) = loaded.what {
+                    *shown = Shown::of(&loaded.of, read, &mut told);
+                }
+            }
+            shown.comes_in(&mut incoming, &mut told);
+        }
         for log in &mut self.logs {
             let state = match &log.by {
                 Ok(lines) => lines.state(),
