@@ -142,7 +142,7 @@ def wall_at(run, what):
 
 
 def zone_of(run):
-    return wall_at(run, 'die Zeitzone des Rechners')[1]
+    return READ[0](wall_at(run, 'die Zeitzone des Rechners')[1], run)
 
 
 def wall_line(text):

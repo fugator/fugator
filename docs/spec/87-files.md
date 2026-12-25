@@ -52,6 +52,8 @@ Das Modell öffnet keine Datei ([[ADR-0133]], T1). Was in einer steht, schreibt 
 | `;; @ 0 film (Video :fps 25 :duration 4.0 :size 2 1)` | ein Film; sein Bild Nummer n ist ein Grau vom Wert n |
 | `;; @ 0 gong (Sound :duration 1.5)` | ein Ton |
 | `;; @ 0 bilder (Images :size 2 1 :names "b.jpg" "a.jpg")` | ein Ordner mit diesen Dateien; das Bild in der k-ten, von 0 an, ist ein Grau vom Wert k. Hinter `:unreadable` stehen die Namen derer, die der Host nicht lesen kann |
+| `;; @ 4 film :late 26 :shows 25` | wer in einem Tick, der in Tick 4 von `show` beginnt, Bild 26 des Films liest, sieht noch Bild 25; ohne `:shows` ist keines da ([[MEDIA-05]], [[MEDIA-06]]) |
+| `;; @ 4 bilder :late "a.jpg"` | wer dann dieses Bild des Ordners liest, findet es noch nicht geladen; ein `:shows` gibt es hier nicht, denn dann gilt [[FILE-24]] |
 
 So sieht man am Ergebnis, welches Bild es ist. `pictures` rechnet ein Programm und gibt je Tick das Grau jedes Texels von `main`, `None` für einen durchsichtigen, und wo alle gleich sind, eines für alle.
 
@@ -95,7 +97,7 @@ def measured(word, values):
     if word == ':size':
         return tuple(number_of(v) for v in values) if all(is_whole(v) for v in values) else None
     number, parts, negative = exact(values[0].text)
-    return (number, parts) if word == ':fps' else number * SECOND // parts
+    return (number, parts) if word == ':fps' else number * SECOND // parts or None    # shorter than one unit: no duration
 
 
 MEDIUM = 'Medium{}'       # the type of what stands in such a source; no program can write it
@@ -160,6 +162,8 @@ falsch: (Sound :duration "lang")
 falsch: (Sound :duration 1.0 :size 2 1)
 >>> said('Image', '(Image :size 2.5 1)'), said('Images', '(Images :size 2 1 :names a)')
 ('falsch: (Image :size 2.5 1)', 'falsch: (Images :size 2 1 :names a)')
+>>> said('Sound', '(Sound :duration 0.000000000001)'), said('Sound', '(Sound :duration 0.000000001)').duration
+('falsch: (Sound :duration 0.000000000001)', 254)
 >>> run_session('(Sound gong :file "gong.wav")\n(ok? gong)\n;; @ 0 gong 1.5', 1)
 Traceback (most recent call last):
     ...
@@ -479,7 +483,7 @@ AFTER.append(option_words)
 
 ## Film und Bild
 
-Welches Bild ein Film zu einer Zeit zeigt, rechnet `frame_at`; `eval_texture` macht daraus ein Raster der Größe, die gilt. Ob der Host ein Bild schon entpackt hat, rechnet das Modell nicht: Bei ihm ist jedes sofort da ([[FILE-06]]).
+Welches Bild ein Film zu einer Zeit zeigt, rechnet `frame_at`; `eval_texture` macht daraus ein Raster der Größe, die gilt. Ob der Host ein Bild schon entpackt hat, rechnet das Modell nicht: Bei ihm ist jedes sofort da ([[FILE-06]]), außer wo das Drehbuch sagt, dass es fehlt ([[MEDIA-05]]).
 
 ```python
 def time_read(node, args, options, env, run):
@@ -503,20 +507,33 @@ TYPERS['texture'] = typed_read(lambda node, t: PICTURE)
 @form('texture')
 def eval_texture(node, env, run):
     args, options = call_parts(node)
-    tree, content = run.island.islands.heads.devices[args[0].text], content_of(run.island, args[0].text)
-    kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
+    kind = run.island.islands.heads.devices[args[0].text].items[0].text
 
     def asked():
-        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else 1
+        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else None
     given = {word: evaluate(options[word], env, run) if word == ':else' else asked()
              for word in (options if ':on' in options else ['', *options])}                  # in the order of the text (FAIL-19)
     otherwise, which = given.pop(':else', None), *given.values()
+    return picture_of(args[0].text, which, node, run, otherwise)
+
+
+def picture_of(name, which, node, run, otherwise=None, own_size=True):
+    """What a source gives: an image, a film at the time which, None before the first event, a folder at this place or
+    under this name; otherwise: what stands for it where it is not there; own_size: does its :size count (95-timeline)?"""
+    tree, content = run.island.islands.heads.devices[name], content_of(run.island, name)
+    kind, loop = tree.items[0].text, says(tree, ':loop', 'true')
+    READ[0]((last_arrived(run.island, name, CONTENT), which, text_of(tree)), run)      # a Clip names it, not the form that reads (95-timeline)
     if content is None or kind == 'Images' and picture_in(content, which) is None:
         return transparent(reference_size(node, run)) if otherwise is None else otherwise     # FILE-24, FILE-35, FILE-36
-    size, fit = content.size if says(tree, ':size', ':original') else reference_size(node, run), option(read_parts(tree, 1)[1], ':fit')    # FILE-26, FILE-27
-    if which is None:
+    size = content.size if own_size and says(tree, ':size', ':original') else reference_size(node, run)    # FILE-26, FILE-27
+    fit = option(read_parts(tree, 1)[1], ':fit')
+    if kind == 'Video' and which is None:
         return transparent(size)                                                              # FILE-18
-    number = {'Image': lambda: which, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
+    number = {'Image': lambda: 1, 'Images': lambda: picture_in(content, which), 'Video': lambda: frame_at(content, which, loop)}[kind]()
+    number = picture_that_stands(run.island, name, number, content.names)
+    READ[0](number, run)                                                                      # another one may stand for it (MEDIA-05)
+    if number is None:
+        return transparent(size) if otherwise is None else otherwise                          # FILE-24, MEDIA-05
     return on_the_target(number, content.size, size, ':contain' if fit is None else fit.text)
 
 
@@ -552,6 +569,12 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 
 ![[FILE-24]]
 
+![[MEDIA-05]]
+
+![[MEDIA-06]]
+
+![[NR-237]]
+
 ### Größe
 
 ![[FILE-26]]
@@ -565,6 +588,10 @@ Der Text zeigt, dass `(texture …)` ein Raster mit zwei Dimensionen ist ([[66-g
 ### Farbe und Lage
 
 ![[FILE-38]]
+
+![[MEDIA-03]]
+
+![[NR-235]]
 
 ![[FILE-39]]
 
@@ -626,6 +653,10 @@ def eval_audio(node, env, run):
 ![[FILE-12]]
 
 ![[FILE-96]]
+
+![[MEDIA-01]]
+
+![[NR-234]]
 
 ![[FILE-13]]
 
@@ -945,7 +976,15 @@ Part(kind='object', value=(('a', Part(kind='list', value=(Part(kind='number', va
 
 ![[FILE-47]]
 
+![[MEDIA-04]]
+
+![[NR-236]]
+
 ![[FILE-65]]
+
+![[MEDIA-02]]
+
+![[NR-232]]
 
 ![[FILE-66]]
 

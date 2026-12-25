@@ -297,6 +297,8 @@ def eval_sequence(node, env, run):
     run.fresh[cell] = end.ago if isinstance(end, Past) else RUNNING_ON
     if isinstance(end, Past):                             # it stands behind its last step, and does nothing more (STEP-19)
         run.fresh[(node.items[-1].path, ENDED)] = end.ago
+        if run.types.get(written(node.path)) != 'Unit':
+            open_question('NR-223', f'was der Ablauf in Zeile {node.line} wert ist, den ein Swap an sein Ende gebracht hat')
         return UNIT
     if isinstance(end.value, NoValue) and run.types.get(written(node.path)) != 'Unit':
         raise Missing(end.value)
@@ -384,9 +386,13 @@ def type_sequence(node, t):
     stays = []
     for s in node.items[1:]:
         type_step(s, stays, t)
+    steps = list(steps_in(node.items[1:], t.facts))
     if not stays:                                         # what the checker does not know may be a step with a value
-        return ANY if any(what == 'unknown' for what, s in steps_in(node.items[1:], t.facts)) else UNIT_TYPE
-    return no_function(t.together(stays, STAYS_TEXT), node, t)
+        return ANY if any(what == 'unknown' for what, s in steps) else UNIT_TYPE
+    whole = t.together(stays, STAYS_TEXT)
+    if any(what == 'unknown' or is_blank(s) and head_of(node_at(t.facts.top, s.path[:-1])) != 'repeat' for what, s in steps):
+        t.holes.append(whole)                             # it may be a waiting step, which gives a value of this type too (TYPE-35)
+    return no_function(whole, node, t)
 
 
 STAYS_TEXT = 'die Warteschritte des Ablaufs'
@@ -531,6 +537,8 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 ![[STEP-43]]
 
 ![[STEP-50]]
+
+![[NR-223]]
 
 ![[STEP-51]]
 

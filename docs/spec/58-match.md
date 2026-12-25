@@ -86,17 +86,23 @@ def scan_match(node, scope, owner, facts):
 
 ## Muster
 
-Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]), `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an; ebenso bei dem Namen eines Records, denn welche Fälle die Bibliothek hat, weiß das Modell nicht. Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
+Der Wert hat den Typ der Fälle in den Mustern. Ein Fall eines anderen Typs und ein Payload mit einer anderen Zahl von Teilen sind `E-MUSTER-02` ([[MATCH-04]], [[ENUM-05]]); ein einzelnes Wort, das wie ein Fall des Typs heißt, ist `E-MUSTER-03` ([[MATCH-05]]). `Some` und `None` sind die Fälle von `Option` ([[LIB-44]]), `Ok` und `Err` die von `Result` ([[88-failure]]). Ein anderer Fall, den das Programm nicht definiert, gehört zur Bibliothek (Z1.4), und dort hält der Prüfer an, denn welche Fälle die Bibliothek hat, weiß das Modell nicht; heißt ein Record oder ein Enum des Programms so, ist es keiner ([[MATCH-12]]). Die Zweige bekommen ihren Typ zusammen ([[TYPE-04]]). Fehlt einem `match` ein Zweig für einen Fall, ist es unfertig ([[MATCH-06]]). Ein Record im Muster:
 
-```fuga clean open=library
+```fuga finding=E-MUSTER-02@3
 (defrecord Dot (x Float))
 (let [d (Dot :x 0.5)]
   (match d ((Dot x) x) (_ 0.0)))
 ```
 
-Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; er prüft nicht weiter, was davon abhängt, wie bei einem Loch ([[TYPE-07]]):
+Was ein Name im Payload eines solchen Falls bekommt, kennt der Prüfer nicht; es gilt ihm wie ein Loch ([[TYPE-35]]):
 
 ```fuga clean open=library
+(match (no-such-op 1)
+  ((Mitte v) (+ v 0.5))
+  (_ 0))
+```
+
+```fuga finding=E-TYP-09@2 open=library
 (match (no-such-op 1)
   ((Mitte v) (+ v true))
   (_ 0))
@@ -163,10 +169,12 @@ def pattern_type(pattern, got, place, names, t):
         if enum is None and case in LIBRARY_CASES:
             whole, payload = LIBRARY_CASES[case](pattern, t)  # a case of an enum the library gives (chapter 73)
         elif enum is None:
-            # no case of the program: a case of the library the model does not know (Ok, Err, Z1.4) or none, also a record name
-            leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
+            if is_field_path(pattern.items[0]) or case in {n.text for n, *_ in type_names_of(t.facts)}:
+                t.report('E-MUSTER-02', pattern.line, f'{case} ist kein Fall')    # MATCH-12
+            else:                                         # a case of the library the model does not know (Ok, Err, Z1.4), or none
+                leave_open(t.facts, 'library', f'der Fall {case} in Zeile {pattern.line}')
             for p in pattern.items[1:]:
-                pattern_type(p, ANY, place, names, t)
+                pattern_type(p, t.hole(p), place, names, t)
             return
         else:
             whole, payload = Con(enum), t.facts.notes['payloads'][case]
@@ -193,7 +201,7 @@ def cases_of(typ, t):
 def covered(node, got, t):
     """Does a branch fit every value of the type? Where one is missing, the match has a hole (MATCH-06), and the
     model stops there."""
-    whole = seen(got, t)                                  # a value that depends on a hole is not checked further (TYPE-07)
+    whole = seen(got, t)
     if whole != ANY:
         lacks_cases(node, uncovered([[p] for p, e in match_parts(node)[1]], [whole], t), t.facts)
 
@@ -267,6 +275,8 @@ Ebenso, wo der erste Teil nur Namen hat und dem zweiten ein Fall fehlt:
 ![[MATCH-03]]
 
 ![[MATCH-04]]
+
+![[MATCH-12]]
 
 ![[MATCH-05]]
 

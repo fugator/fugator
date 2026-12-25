@@ -176,16 +176,16 @@ Ebenso ordnet `<` zwei Texte ([[TEXT-33]]):
 (< "a" (port a n))
 ```
 
-Events haben keinen Text ([[TEXT-07]]). Was ein Operator mit Events tut, der eine Liste nimmt, sagt kein Satz, und das Modell hält am Kasten `signatures` in [[20-expressions]] an:
+Events haben keinen Text ([[TEXT-07]]). `join` nimmt eine Liste, also auch Events ([[COLL-74]]):
 
 ```fuga finding=E-TYP-09@2
 (defisland a :tick 120 :out [(n (Events Int))] (send 2 -> n))
 (str (port a n))
 ```
 
-```fuga clean open=signatures
+```fuga clean value="","y-y"
 (defisland a :tick 120 :out [(n (Events String))] (send "y" -> n))
-(join (port a n) ", ")
+(join (port a n) "-")
 ```
 
 ## Kleine Programme

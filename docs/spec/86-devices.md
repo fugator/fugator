@@ -416,10 +416,10 @@ def last_arrived(turn, device, port):
 
 def since_heard(turn, device):
     """How long ago the device sent its last message, at the time of the tick; None before the first. A source from a
-    file that was loaded when the run began has sent it then (FILE-70, FILE-71)."""
+    file that was loaded when it came into the program has sent it then (FILE-70, FILE-71, MEDIA-02)."""
     last = last_arrived(turn, device, HEARD)
     if last is None:
-        return turn.clock.time(turn.k) if device in turn.islands.loaded else None
+        return turn.clock.time(turn.k) - turn.islands.since[device] if device in turn.islands.loaded else None
     return turn.clock.time(turn.k) - last.message.sent
 ```
 
@@ -469,6 +469,8 @@ def since_heard(turn, device):
 ![[DEVICE-54]]
 
 ![[DEVICE-55]]
+
+![[NR-242]]
 
 ![[DEVICE-56]]
 
@@ -769,6 +771,8 @@ Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address
 ![[DEVICE-92]]
 
 ![[DEVICE-93]]
+
+![[MIDI-01]]
 
 ![[NR-155]]
 

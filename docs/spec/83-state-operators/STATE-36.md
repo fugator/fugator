@@ -27,10 +27,14 @@ Satz N44 zu P14 ([[ADR-0113]]): langsam los. Vorher wird x begrenzt ([[STATE-39]
 ## Modell
 
 ```python
+EASED = {}                # name of a curve -> function(Float) -> Float
+
+
 def eased(head, curve):
     """An operator of the library from a Float to a Float, a curve over 0 to 1 (STATE-39)."""
     sig = Signature(head, [FLOAT], {}, FLOAT, {})
     library_calls(head)
+    EASED[head] = lambda x: curve(clamped(x))
 
     @typer(head)
     def type_ease(node, t):
@@ -38,7 +42,7 @@ def eased(head, curve):
 
     @form(head)
     def eval_ease(node, env, run):
-        return curve(clamped(evaluate(node.items[1], env, run)))
+        return EASED[head](evaluate(node.items[1], env, run))
 
 
 def times(a, b):

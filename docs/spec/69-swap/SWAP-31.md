@@ -60,5 +60,5 @@ Null Plätze sind auch eine Kapazität, und eine unter null zählt wie null ([[C
 def cut(pool, n, more, ring):
     """A pool with this many places, a ring or none: those it had, as far as they go, and then places that hold this."""
     places = pool.places[:n] + (more,) * (n - len(pool.places))
-    return Pool(places, pool.fills, tuple(i for i in pool.filled if i < n), ring)
+    return replace(pool, places=places, filled=tuple(i for i in pool.filled if i < n), ring=ring)
 ```

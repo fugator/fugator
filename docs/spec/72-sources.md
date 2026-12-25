@@ -292,14 +292,15 @@ def givers(interface, typ, t):
         if typ in seen:
             continue
         seen.append(typ)
+        on_gpu = Con('GpuValue', (typ,))
         if (interface, show_type(typ)) in table:
             places.append(table[(interface, show_type(typ))].path)
             continue
-        if (interface, f'(GpuValue {show_type(typ)})') in table:
-            places.append(table[(interface, f'(GpuValue {show_type(typ)})')].path)
+        if (interface, show_type(on_gpu)) in table:
+            places.append(table[(interface, show_type(on_gpu))].path)
         if typ.name in derived:
             places.append(derived[typ.name].path)
-        elif asks_the_program(interface, typ, t) and may_give(interface, typ, t.facts):
+        elif asks_the_program(interface, typ, t) and (may_give(interface, typ, t.facts) or may_give(interface, on_gpu, t.facts)):
             places.append(None)
         if interface in HAS:
             todo += [part for of in PARTS for part in of(typ, t) or ()] + list(typ.args)
@@ -390,87 +391,9 @@ Was sie aufruft, rechnet das Modell mit:
 
 ![[SRC-25]]
 
+![[SRC-29]]
+
 ![[NR-134]]
-
-Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder ist eine Zahl ohne Punkt nur einmal ein `Float`, hängt an der Antwort, was das Programm gibt.
-
-```python
-def typed_together(facts):
-    """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
-    second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
-    or a number literal of another type, and the model stops."""
-    bare = {n.path for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
-    if not bare:
-        return
-    first = typing(facts)
-    second = typed_again(first, {'open-controls': bare})
-    kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
-               + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
-    if differs:
-        leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
-    given = second.facts.notes.get('control-types', {})
-    facts.notes['open-control-types'] = {path: show_type(given[path]) for path in bare if path in given and not open_vars(given[path])}
-
-
-AFTER.append(typed_together)
-
-
-@functools.lru_cache(maxsize=32)
-def open_controls(trees):
-    """For the run: the type the readers of a Control without a :default give it together (NR-134), by the place of the
-    declaration."""
-    return gather(trees).notes.get('open-control-types', {})
-
-
-TYPED.append(open_controls)
-```
-
-Den Typ, den ihm beim zweiten Mal seine Leser geben, gibt der Prüfer dem Lauf mit den Typen (`open_controls`); steht der Fader auf einem Wert eines anderen, hält `control_value` an. Liest niemand das Control, hat es keinen, und jeder Wert darf dort stehen:
-
-```fuga clean value=1,1
-(Control c)
-1
-;; @ 1 c :blau
-```
-
-Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
-
-```fuga clean value=[1|2],[1|2]
-(Control c)
-[(control c :init 1) 2]
-```
-
-```fuga clean value=true,true
-(Control c)
-(control c :init true)
-```
-
-```fuga clean open=NR-134
-(Control c)
-[(control c :init 1.0) 2]
-```
-
-Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein anderer Leser, hinge an der Antwort, ob der Befund bleibt, und das Modell nennt beides. Ebenso hängt an ihr, ob einem `match` ein Fall fehlt ([[MATCH-06]]):
-
-```fuga finding=E-TYP-01@2
-(Control c)
-(count (control c :init []))
-```
-
-```pycon
->>> facts = gather(read('(Control c)\n(let [a (control c :init []) b (control c :init [1])] 1)'))
->>> [code for code, line in typing(facts).found], [stop.split(':')[0] for stop in facts.undetermined]
-(['E-TYP-01'], ['NR-134'])
-```
-
-```fuga clean open=NR-134
-(defenum Tor (Auf) (Zu))
-(Control c)
-(match (control c :init (Auf))
-  ((Auf) 1))
-```
 
 ![[SRC-11]]
 
@@ -490,7 +413,7 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben, und das Modell hält an der Frage an ([[NR-134]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben ([[SRC-29]]).
 
 ```python
 def of_type(islands, place, value):
@@ -518,7 +441,7 @@ def control_value(islands, declared, k):
     if not isinstance(start, (NoValue, type(None))) and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
-        open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
+        not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, seine Leser geben ihm den Typ {types_of(islands.trees)[declared.path]}')
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
@@ -629,6 +552,8 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k g :gone`, `;; @ k g :back` | das Gerät `g` verschwindet oder kommt wieder ([[ADR-0124]]) |
 | `;; @ k q v` | in der Datei oder dem Ordner der Quelle `q` steht ab jetzt `v`; mit `@ 0` steht es beim Start darin und gilt in Tick 0 ([[87-files]], [[ADR-0133]]) |
 | `;; @ k q :gone`, `;; @ k q :unreadable` | sie ist weg, oder ihr neuer Inhalt lässt sich nicht lesen |
+| `;; @ k q :late n`, `;; @ k q :late n :shows m` | Bild `n` des Films `q` ist in Tick `k` noch nicht da; es steht keines oder Bild `m` ([[87-files]], [[ADR-0165]]) |
+| `;; @ k q :late "a.jpg"` | dieses Bild des Ordners `q` ist in Tick `k` noch nicht da |
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
@@ -721,6 +646,24 @@ def one_expression(n, text, wrong):
     return written[0]
 
 
+LATE = ':late'            # what the script says of a picture that is not there yet
+
+
+def late_picture(kind, text):
+    """(the picture that is not there, the one that stands instead or None for none), as such a line names them: a film
+    by their numbers, a folder one by its name; None where the line is written otherwise."""
+    try:
+        items = read(text)
+    except ReadError:
+        return None
+    words, given = [[text_of(item) for item in items[n::2]] for n in (0, 1)]
+    if kind == 'Images' and words == [LATE] and len(given) == 1 and is_string(items[1]):
+        return string_of(given[0]), None
+    if kind == 'Video' and words in ([LATE], [LATE, ':shows']) and len(given) == len(words) and all(map(str.isdecimal, given)):
+        return (*map(int, given), None)[:2]
+    return None
+
+
 CONTENT, UNREADABLE = ':content', ':unreadable'      # the output of a source from a file that no program names: what stands in it; what the script says of a content that no one can read
 
 
@@ -728,6 +671,11 @@ def content_line(k, n, word, tree, text, wrong):
     """A line for a source from a file (T1 in ADR-0133): what stands in it from then on, that it is gone, or that its new content cannot be read."""
     if text in (':gone', UNREADABLE):
         return ScriptLine(k, n, 'device', word, text, None, UNIT)
+    if text.startswith(LATE):
+        value = late_picture(tree.items[0].text, text)
+        if value is None:
+            raise wrong
+        return ScriptLine(k, n, 'device', word, LATE, None, value)
     written = one_expression(n, text, wrong)
     try:
         value = DEVICES[tree.items[0].text].content(written)
@@ -873,6 +821,10 @@ def new_content(islands, line):
     tree = islands.heads.devices[g]
     if not set_up(tree):
         raise ValueError(f'Zeile {line.line}: {g} nennt keine Datei')
+    if line.port == LATE:
+        if islands.late.setdefault((line.k, g, line.value[0]), line.value[1]) != line.value[1]:
+            raise ValueError(f'Zeile {line.line}: für dieses Bild steht in Tick {line.k} schon ein anderes')
+        return
     if there:
         of_port(islands.heads.outside[(g, CONTENT)], line.value, f'Zeile {line.line}: {g} enthält', islands.trees)
         if (g in islands.loaded or (g, CONTENT) in islands.letters) and says(tree, ':watch', 'false'):
