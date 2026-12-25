@@ -451,7 +451,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
-    /// however much the engine counts (GPU-37). The checker finds it in the text of a GPU body only (#600).
+    /// however much the engine counts (GPU-37).
     pub(super) fn too_large(&self) -> &'static str {
         let scoped = self.walk.scoped;
         let calls_itself = |body: &Body| match scoped.roles[body.code.start] {

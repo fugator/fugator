@@ -23,7 +23,7 @@
 pub(crate) const HEADLESS: &str = "call without a name";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
-/// `_` where an expression stands (box `holes` of `20-expressions`).
+/// `_` where an expression stands (HOLE-01). What does not need it, the model computes, and the engine does not yet.
 pub(crate) const HOLES: &str = "holes";
 /// `cond` (`36-cond`).
 pub(crate) const COND: &str = "cond";
