@@ -68,6 +68,59 @@ Ein `fn`, den ein Operator als Parameter bekommt, läuft, wo der Operator ihn ru
   (f true))
 ```
 
+Ein zweiter Name für den Operator, den `fn` oder die Methode ist dasselbe wie der erste ([[FN-05]]):
+
+```fuga clean value=2x1x1[0;0]
+(defop zeichne [(g (Fn [Bool] Int))] -> (Volume Int)
+  (generate (vox 2 1 1) (fn [p] (g true))))
+(let [ps (pool Int :capacity 2)
+      y  (let [] zeichne)
+      z  y]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+```fuga finding=E-TYP-09@4
+(defop nimm [(g (Fn [Bool] Int))] -> Int (g true))
+(let [ps (pool Int :capacity 2)
+      z  nimm]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(let [ps (pool Int :capacity 2)
+      f  (let [] (fn [g] (generate (vox 2 1 1) (fn [p] (g true)))))
+      z  f]
+  (z (fn [x] (if x (count ps) 0))))
+```
+
+```fuga clean value=2x1x1[0;0]
+(definterface Malt [t]
+  (mal [(x t) (g (Fn [Bool] Int))] -> (Volume Int)))
+(instance Malt Int
+  (mal [x g] (generate (vox 2 1 1) (fn [p] (g true)))))
+(let [ps (pool Int :capacity 2)
+      z  mal]
+  (z 1 (fn [x] (if x (count ps) 0))))
+```
+
+Ebenso, wenn der Operator eine Funktion zurückgibt; sie läuft, wo sein Ergebnis gerufen wird:
+
+```fuga clean value=2x1x1[0;0]
+(defop reicht [(g (Fn [Bool] Int))] -> (Fn [Bool] Int) g)
+(let [ps (pool Int :capacity 2)
+      z  reicht
+      h  (z (fn [x] (if x (count ps) 0)))]
+  (generate (vox 2 1 1) (fn [p] (h true))))
+```
+
+```fuga finding=E-LIFT-01@2 size=2x1
+(defop heller [(a (Texture Float))] -> (Fn [IVec2] Float)
+  (fn [k] (if (< 0.5 (texel a k)) 1.0 0.0)))
+(let [z heller
+      h (z (generate (rel 1.0) (fn [p] p.uv.x)))]
+  (h (ivec2 0 0)))
+```
+
 Ein Delegate läuft, wo sein Operator steht:
 
 ```fuga finding=E-TYP-09@2

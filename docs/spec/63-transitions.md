@@ -370,7 +370,7 @@ def goes_to(fn, facts, outer=()):
             elsewhere += lost
             more = [c for c, args in given]
         elif last and head == 'defop':
-            more = [call.path for call, callee in operator_calls(facts) if callee is up]
+            more = [call.path for call, named in facts.notes.get('calls', []) if meant_by(named, facts) is up]
         else:
             elsewhere.append(q)
             continue
