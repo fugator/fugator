@@ -689,6 +689,8 @@ Geht eine Rechnung in einen Vergleich, kann eine winzige Abweichung viel ausmach
 
 ![[GPU-35]]
 
+![[GPU-88]]
+
 ![[GPU-36]]
 
 ![[GPU-37]]

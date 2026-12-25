@@ -143,7 +143,13 @@ HEAD_PARTS.append(with_sources)
 
 ![[SRC-30]]
 
+![[SRC-31]]
+
 ![[NR-221]]
+
+![[SRC-32]]
+
+![[SRC-35]]
 
 ![[NR-222]]
 
@@ -261,9 +267,8 @@ def faulty(place, facts):
     t = with_merges(typing(facts))
     places = computing_for([place], facts, t)
     there = [n for place in places for n in inside(node_at(facts, place))]
-    holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
-    holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
+    lines = {n.line for n in there}
+    unread = [n for n in there if n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
     unread += [typ for interface, typ in asked_at(places, t) if None in givers(interface, typ, t)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 

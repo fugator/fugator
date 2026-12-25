@@ -91,6 +91,10 @@ class Pool:
     ring: bool            # :overflow :ring
     gpu: bool = False     # a pool on the GPU (chapter 66)
 
+    def __repr__(self):
+        """What counts for a change (INCR-41): of the fillings only how many each place had."""
+        return f'Pool({self.places}, {sorted(self.fills)}, {self.filled}, {self.ring}, {self.gpu})'
+
     def __str__(self):
         return ('gpu' if self.gpu else '') + '<' + '|'.join('_' if v is EMPTY else show_value(v) for v in self.places) + '>'
 ```
