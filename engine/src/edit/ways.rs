@@ -155,11 +155,11 @@ impl Walk<'_, '_, '_, '_> {
                 .around(node)
                 .is_some_and(|form| self.old.of.form(form) == Some("let"));
         if in_a_vector {
-            // The place of a binding is its name.
+            // The place of a binding is its name, or both where they take a pair apart.
             let ((pairs, _), (others, _)) = (children.as_chunks(), images.as_chunks());
             let stays = pairs.iter().filter(|&&[name, value]| {
                 let mut others = others.iter();
-                let other = others.find(|&&[other, _]| new.leaf(other) == tree.leaf(name));
+                let other = others.find(|&&[other, _]| self.new.text(other) == self.old.text(name));
                 other.is_some_and(|&[_, other]| same(value, other))
             });
             return Some(stays.map(|&[_, value]| value).collect());

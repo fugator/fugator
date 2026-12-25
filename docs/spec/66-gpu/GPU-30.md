@@ -70,6 +70,18 @@ Der Körper einer Methode läuft, wo ihr Aufruf steht, wie der eines `defop`; ru
 1
 ```
 
+Welche Instanz gilt, sagt der Aufruf auch über zwei Operatoren hinweg. Die mit der Bedingung läuft hier nur im GPU-Körper, wo ihr Wert je Bildpunkt da ist, und auf oberster Ebene die andere; das Modell hält bei einer anderen Frage an (Kasten `signatures`):
+
+```fuga clean open=signatures size=2x1
+(definterface Hell [t] (hell [(x t)] -> Float))
+(instance Hell (Texture Float) (hell [x] (if (< 0.5 (texel x (ivec2 0 0))) 1.0 0.0)))
+(instance Hell Int (hell [x] 1.0))
+(defop innen [(x t)] -> Float :where [(Hell t)] (hell x))
+(defop aussen [(x t)] -> Float :where [(Hell t)] (innen x))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (+ (aussen 1) (mean (generate (rel 1.0) (fn [p] (aussen a))) :else 0.0)))
+```
+
 Bei `match` ist es der Wert, über den es geht, ob ein Muster ihn nur an einen Namen bindet oder Fälle unterscheidet ([[58-match]]):
 
 ```fuga finding=E-LIFT-01@2 size=2x1

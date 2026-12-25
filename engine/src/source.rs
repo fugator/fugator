@@ -6,28 +6,32 @@
 //! program. The engine reads it behind the program, as one more expression that belongs to no
 //! island, checks both together and computes it before the run begins.
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
+use crate::carried;
 use crate::check::{Checked, NON_FINITE};
-use crate::column::Column;
+use crate::civil::Setting;
+use crate::device::{self, Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
-use crate::port::{Post, TYPE_AT_A_PORT, to_input};
+use crate::medium::{Look, Medium};
+use crate::part::FAULT;
+use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
+use crate::session::Version;
+use crate::time::LONG;
 use crate::{Input, Recording, Value, compute};
-
-/// The kinds of device the engine knows, each with the name of its output, which gives events
-/// (SRC-03).
-pub(crate) const DEVICES: [(&str, &str); 1] = [("Pen", "pen")];
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// With what stands in a file go two more messages: that the device delivered, and that this is there.
+pub(crate) const BESIDE_CONTENT: usize = 2;
+
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
-
-/// The question of the model from where a Control under `:slew` goes on after a swap.
-const AFTER_A_SWAP: &str = "NR-99";
 
 /// What a program declares outside of its islands.
 #[derive(Debug, Default)]
@@ -35,12 +39,10 @@ pub(crate) struct Sources {
     pub(crate) controls: Vec<Control>,
     /// Each trigger with its output; of two with one name the first.
     pub(crate) triggers: HashMap<String, usize>,
-    /// Each device with the name of its output and that output.
-    pub(crate) devices: HashMap<String, (&'static str, usize)>,
+    /// The devices in reading order; of two with one name the first is meant.
+    pub(crate) devices: Vec<Declaration>,
     /// The declarations that are written as one, in reading order, and their names.
     pub(crate) declared: Vec<(usize, String)>,
-    /// The lines of the declarations at which the model is not determined.
-    pub(crate) open: HashSet<u32>,
 }
 
 impl Sources {
@@ -51,13 +53,9 @@ impl Sources {
             .find(|control| control.output == output)
     }
 
-    pub(crate) fn is_device(&self, name: &str) -> bool {
-        self.devices.contains_key(name)
-    }
-
-    pub(crate) fn device(&self, name: &str, port: &str) -> Option<usize> {
-        let &(of, output) = self.devices.get(name)?;
-        (of == port).then_some(output)
+    /// The device of this name.
+    pub(crate) fn device(&self, name: &str) -> Option<&Declaration> {
+        self.devices.iter().find(|device| device.name == name)
     }
 }
 
@@ -73,7 +71,8 @@ pub(crate) struct Control {
     /// The bounds of `:range [lo hi]`.
     pub(crate) bounds: Option<[usize; 2]>,
     pub(crate) slew: Option<usize>,
-    /// It has no word that another package brings.
+    /// The model computes its numbers: it is determined in the declaration, and what stands there is free of
+    /// its surroundings.
     pub(crate) known: bool,
 }
 
@@ -94,10 +93,25 @@ enum Moves {
     Send(usize),
     /// This output fires.
     Fire(usize),
-    /// A device delivers the value: its type the engine does not know (SRC-04).
-    Device,
+    /// This one of [`Sources::devices`] delivers something, goes or comes back.
+    Device(usize, Says),
+    /// The wall clock is set (`74-time`).
+    Clock(Setting),
     /// The show sends to an input with `:from`.
     Elsewhere,
+}
+
+/// What a line says of a device.
+#[derive(Clone, Copy, Debug)]
+enum Says {
+    /// It delivers the value at this output.
+    Delivers(usize),
+    /// The value stands from now on in its file, which this output says.
+    Holds(usize),
+    /// No one can read its new content.
+    Unreadable,
+    Gone,
+    Back,
 }
 
 /// The lines of a script, in their order.
@@ -112,41 +126,66 @@ struct Line<'r> {
     k: u64,
     moves: Moves,
     /// What is written as its value; a trigger has none.
-    value: Option<&'r str>,
+    value: Option<Written<'r>>,
+    /// Or what it says of a picture, a film, a sound or a folder.
+    medium: Option<Result<Medium, &'static str>>,
+}
+
+/// The value of a line, as it is written.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Written<'r> {
+    pub(crate) text: &'r str,
+    /// The number of the module that reads it ([`Input::Script`]).
+    pub(crate) module: usize,
 }
 
 impl<'r> Script<'r> {
-    /// The script in a recording, as ADR-0091 says it is written; the reason to stop at a line that
-    /// is none.
+    /// The script in a recording, as ADR-0091 says it is written; or the first line that is none.
     pub(crate) fn of(
         tree: &Tree<'_>,
         scoped: &Scoped,
         recording: &'r Recording,
-    ) -> Result<Self, &'static str> {
+    ) -> Result<Self, Halt> {
         let mut lines: Vec<Line<'r>> = Vec::new();
         for input in recording.inputs() {
-            let Input::Script(line) = input else {
+            let Input::Script { line, module } = input else {
                 continue;
             };
-            let line = line_of(tree, scoped, line).ok_or(NO_LINE)?;
+            let halt = |reason| Halt {
+                reason,
+                line: Some(lines.len()),
+            };
+            let line = line_of(tree, scoped, line, *module).ok_or_else(|| halt(NO_LINE))?;
             if lines.last().is_some_and(|before| before.k > line.k) {
-                return Err(NO_LINE);
+                return Err(halt(NO_LINE));
             }
             lines.push(line);
         }
         Ok(Script { lines })
     }
 
-    /// What the lines let happen, in their order, with the value of what each writes.
+    /// What the lines let happen, in their order, with the value of what each writes; or the first of them
+    /// whose value is none. A value can rest on the time zone, which the last line before it says that sets the
+    /// clock, or this is how the clock stands before the first line.
     pub(crate) fn happens(
         &self,
-        mut value: impl FnMut(&str) -> Result<Value, &'static str>,
-    ) -> Result<Vec<Happens>, &'static str> {
-        let happens = self.lines.iter().map(|line| {
+        mut clock: Option<Setting>,
+        value: impl Fn(&Written<'_>, Option<Setting>) -> Result<Value, &'static str>,
+    ) -> Result<Vec<Happens>, Halt> {
+        let happens = self.lines.iter().enumerate().map(|(number, of)| {
+            if let Moves::Clock(setting) = of.moves {
+                clock = Some(setting);
+            }
+            let value = match &of.medium {
+                Some(medium) => medium.clone().map(|of| Value::Medium(Arc::new(of))),
+                None => of.value.map_or(Ok(Value::Unit), |of| value(&of, clock)),
+            };
+            let line = Some(number);
             Ok(Happens {
-                k: line.k,
-                moves: line.moves,
-                value: line.value.map_or(Ok(Value::Unit), &mut value)?,
+                line: number,
+                k: of.k,
+                moves: of.moves,
+                value: value.map_err(|reason| Halt { reason, line })?,
             })
         });
         happens.collect()
@@ -156,6 +195,8 @@ impl<'r> Script<'r> {
 /// What a line of a script lets happen.
 #[derive(Clone, Debug)]
 pub(crate) struct Happens {
+    /// The number of the line among those of the script, counted from 0.
+    line: usize,
     /// The tick of `show`.
     k: u64,
     moves: Moves,
@@ -163,8 +204,49 @@ pub(crate) struct Happens {
     value: Value,
 }
 
-/// One line `;; @ k word…`: what it says about the program.
-fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'r>> {
+impl Happens {
+    /// A device delivers this value at one of its outputs in this tick, as a line lets it that says so.
+    pub(crate) fn delivered(k: u64, device: usize, output: usize, value: Value) -> Happens {
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, Says::Delivers(output)),
+            value,
+        }
+    }
+
+    /// From this tick on this value stands in the file of a source, whose content this output says; without one
+    /// no one can read the file.
+    pub(crate) fn stands(k: u64, device: usize, content: usize, value: Option<Value>) -> Happens {
+        let says = match value {
+            Some(_) => Says::Holds(content),
+            None => Says::Unreadable,
+        };
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, says),
+            value: value.unwrap_or(Value::Unit),
+        }
+    }
+}
+
+/// Why a run stops, and the line of the script that stops it, by its number among them, counted from 0, if
+/// it is known to be one of them.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Halt {
+    pub(crate) reason: &'static str,
+    pub(crate) line: Option<usize>,
+}
+
+impl From<&'static str> for Halt {
+    fn from(reason: &'static str) -> Halt {
+        Halt { reason, line: None }
+    }
+}
+
+/// One line `;; @ k word…`: what it says about the program. The module of this number reads its value.
+fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -> Option<Line<'r>> {
     // `;;`, `@`, the tick, and the rest of the line.
     let (_, rest) = word_of(line);
     let (_, rest) = word_of(rest);
@@ -175,25 +257,45 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
     let rest = rest.trim_matches(is_space);
     let (word, rest) = rest.split_once(' ').unwrap_or((rest, ""));
     let rest = rest.trim_matches(is_space);
+    // A tick beyond every run is one that never comes.
+    let k = tick.parse().unwrap_or(u64::MAX);
+    // That it happened is all that such an event says.
+    let is_without_a_value = |entry: &Entry| entry.events && tree.text(entry.of) == "Unit";
     let tops = tree.tops().iter();
-    let (top, kind) = tops
+    let declared = tops
         .filter_map(|&top| declared_name(tree, top).map(|(head, name)| (top, head, name)))
         .filter(|&(_, head, _)| {
-            matches!(head, "defisland" | "Control" | "Trigger")
-                || DEVICES.iter().any(|&(kind, _)| kind == head)
+            matches!(head, "defisland" | "Control" | "Trigger") || Kind::of(head).is_some()
         })
-        .find_map(|(top, head, name)| (name == word).then_some((top, head)))?;
+        .find_map(|(top, head, name)| (name == word).then_some((top, head)));
+    let Some((top, kind)) = declared else {
+        if word != "wall-clock" {
+            return None;
+        }
+        let setting = Setting::written(rest, Clock::SHOW.time(k))?;
+        return Some(Line {
+            k,
+            moves: Moves::Clock(setting),
+            value: None,
+            medium: None,
+        });
+    };
     let outside = &scoped.outside;
     let sources = &outside.sources;
-    let (moves, value) = match kind {
+    let mut medium = None;
+    let (moves, value, rest) = match kind {
         "Trigger" => {
             let output = sources.triggers.get(word).copied();
             // One that is not written as a declaration stops the program anyway.
-            (output.map_or(Moves::Elsewhere, Moves::Fire), None)
+            (output.map_or(Moves::Elsewhere, Moves::Fire), None, rest)
         }
         "Control" => {
             let control = sources.controls.iter().position(|c| c.node == top);
-            (control.map_or(Moves::Elsewhere, Moves::Fader), Some(rest))
+            (
+                control.map_or(Moves::Elsewhere, Moves::Fader),
+                Some(rest),
+                rest,
+            )
         }
         "defisland" => {
             let (port, rest) = rest.split_once(' ').unwrap_or((rest, ""));
@@ -201,12 +303,55 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
             let entry = island.inputs.iter().find(|entry| entry.word == port)?;
             let output = outside.output("show", &to_input(word, port));
             let output = output.filter(|_| entry.from.is_none());
-            (output.map_or(Moves::Elsewhere, Moves::Send), Some(rest))
+            (
+                output.map_or(Moves::Elsewhere, Moves::Send),
+                Some(rest),
+                rest,
+            )
         }
         _ => {
+            let said = rest;
             let (port, rest) = rest.split_once(' ').unwrap_or((rest, ""));
-            DEVICES.iter().find(|&&of| of == (kind, port))?;
-            (Moves::Device, Some(rest))
+            let of = sources.devices.iter().position(|of| of.node == top)?;
+            let device = &sources.devices[of];
+            if let Some(content) = device.content {
+                let rest = said.trim_matches(is_space);
+                // One that names no file has none.
+                let says = match rest {
+                    _ if !device.is_set_up() => return None,
+                    ":gone" => Says::Gone,
+                    ":unreadable" => Says::Unreadable,
+                    _ => Says::Holds(content),
+                };
+                let holds = matches!(says, Says::Holds(_));
+                if holds && Look::File.is_given_by(kind) {
+                    (Moves::Device(of, says), Some(rest), rest)
+                } else {
+                    if holds {
+                        let tree = read::read(rest).ok()?;
+                        let &[top] = tree.tops() else {
+                            return None;
+                        };
+                        medium = Medium::written(device.kind.name, &tree, top).transpose();
+                        medium.as_ref()?;
+                    }
+                    (Moves::Device(of, says), None, "")
+                }
+            } else {
+                let says = match port {
+                    ":gone" => Says::Gone,
+                    // One that is not set up does not (DEVICE-58).
+                    ":back" if device.is_set_up() => Says::Back,
+                    _ => Says::Delivers(device.output(port)?),
+                };
+                let value = match says {
+                    Says::Delivers(_) if !device.entry(port).is_some_and(is_without_a_value) => {
+                        Some(rest)
+                    }
+                    _ => None,
+                };
+                (Moves::Device(of, says), value, rest)
+            }
         }
     };
     match value {
@@ -215,9 +360,13 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
         None if rest.is_empty() => {}
         _ => return None,
     }
-    // A tick beyond every run is one that never comes.
-    let k = tick.parse().unwrap_or(u64::MAX);
-    Some(Line { k, moves, value })
+    let value = value.map(|text| Written { text, module });
+    Some(Line {
+        k,
+        moves,
+        value,
+        medium,
+    })
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -230,41 +379,98 @@ fn word_of(text: &str) -> (&str, &str) {
 pub(crate) struct Show {
     begun: u64,
     faders: Vec<Fader>,
-    /// What the script lets it send in the ticks to come, in the order of its lines: the tick, the
-    /// output, the value.
-    sends: VecDeque<(u64, usize, Value)>,
+    devices: Vec<Delivering>,
+    /// What the script lets it send in the ticks to come, in the order of its lines, each with its tick.
+    sends: VecDeque<(u64, Sends)>,
+    /// How the last line that sets the wall clock sets it.
+    clock: Option<Setting>,
+    /// How much may still come in for its next tick.
+    room: Load,
+}
+
+/// What `show` does with a line of a script in its tick.
+enum Sends {
+    /// The value goes to this output.
+    To(usize, Value),
+    /// This device is there from the beginning, or not (DEVICE-52).
+    Begins(usize, bool),
+    /// This stands in the file of this source from the beginning; none where it is gone.
+    Loads(usize, Option<Value>),
+    /// The wall clock stands like this from now on.
+    Clock(Setting),
+}
+
+/// A device in a run, as what the script says of it needs it.
+#[derive(Clone)]
+struct Delivering {
+    is_there: bool,
+    /// It has delivered something, or a file of a source was there.
+    has_delivered: bool,
+    /// The file of the source is not read anew (FILE-66).
+    is_read_once: bool,
+    /// What it delivers last when it goes (DEVICE-43): each output with its start value, or why the engine does
+    /// not know that.
+    last: Result<Vec<(usize, Value)>, &'static str>,
 }
 
 /// A Control in a run.
 struct Fader {
     output: usize,
-    /// Its `:default`, where the fader stands until something moves it (SRC-16).
+    /// Its `:default`, where the fader stands until something moves it (SRC-16); none where that is a function.
     start: Option<Value>,
     bounds: Option<[Value; 2]>,
     /// The step of a `:slew` (SRC-14).
     step: Option<f32>,
     /// From which tick on it stands on which value: the last one before the next tick, and those to
     /// come.
-    moves: VecDeque<(u64, Value)>,
+    moves: VecDeque<Move>,
     /// What `show` computed of it last.
     shown: Option<Value>,
+    /// Before that, what `show` sent last of the Control of its name before a swap (SRC-24).
+    sent: Option<Value>,
+}
+
+/// A fader stands on this value from a tick on.
+#[derive(Clone)]
+struct Move {
+    k: u64,
+    value: Value,
+    /// The number of the line that says so, as in [`Happens`].
+    line: usize,
 }
 
 impl Show {
-    /// The island as a run begins at this time, with what a script lets happen.
+    /// The island as a run begins at this time. Nothing happens outside so far.
     pub(crate) fn begin(
         tree: &Tree<'_>,
         scoped: &Scoped,
         checked: &Checked,
-        script: Vec<Happens>,
         now: i128,
     ) -> Result<Show, &'static str> {
-        let mut post = Post::new(tree, scoped)?;
+        let mut post = Post::new(tree, scoped, now)?;
         let mut computed =
             |node: usize| compute::alone(tree, scoped, &checked.typed, node, &mut post);
+        let mut devices = Vec::new();
+        for of in &scoped.outside.sources.devices {
+            let last = of.outputs_that_fall().into_iter().map(|output| {
+                let start = scoped.outside.outputs[output].init;
+                Ok((output, computed(start.ok_or(FAULT)?)?))
+            });
+            devices.push(Delivering {
+                is_there: of.is_set_up() && !of.is_a_source(),
+                has_delivered: false,
+                is_read_once: of.says(tree, ":watch", "false"),
+                last: match of.lets_go(tree) || of.falls_without_types(tree) {
+                    true => Err(FAULT),
+                    false => last.collect(),
+                },
+            });
+        }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
-            let start = control.default.map(&mut computed).transpose()?;
+            let is_a_value = |node: &usize| !checked.typed.functions.contains(node);
+            let start = control.default.filter(is_a_value);
+            let start = start.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
                 None => None,
@@ -283,37 +489,152 @@ impl Show {
                 step,
                 moves: VecDeque::new(),
                 shown: None,
+                sent: None,
             });
         }
-        let mut show = Show {
+        Ok(Show {
             begun: Clock::SHOW.first_from(now),
             faders,
+            devices,
             sends: VecDeque::new(),
-        };
-        for of in script {
-            show.place(of, scoped)?;
-        }
-        Ok(show)
+            clock: None,
+            room: Load::default(),
+        })
     }
 
-    fn place(&mut self, of: Happens, scoped: &Scoped) -> Result<(), &'static str> {
-        let Happens { k, moves, value } = of;
+    /// Lets this happen, in this order.
+    pub(crate) fn follow(
+        &mut self,
+        script: Vec<Happens>,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), Halt> {
+        script.into_iter().try_for_each(|of| {
+            let line = Some(of.line);
+            let placed = self.place(of, scoped, checked);
+            placed.map_err(|reason| Halt { reason, line })
+        })
+    }
+
+    fn place(
+        &mut self,
+        of: Happens,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), &'static str> {
+        let Happens {
+            line,
+            k,
+            moves,
+            value,
+        } = of;
         match moves {
-            Moves::Fader(control) => self.faders[control].moves.push_back((k, value)),
-            Moves::Fire(output) => self.sends.push_back((k, output, value)),
+            Moves::Fader(control) => {
+                let moves = &mut self.faders[control].moves;
+                moves.push_back(Move { k, value, line });
+            }
+            Moves::Fire(output) => self.sends.push_back((k, Sends::To(output, value))),
             Moves::Send(output) => {
-                // PORT-17.
-                let element = scoped.outside.outputs[output].element;
-                let sent = Column::of(&value, &[true], &scoped.types);
-                if !element.holds(&sent.data, scoped) {
+                fits(output, &value, scoped, checked)?;
+                if !carried::is_carried(&value) {
                     return Err(SIGNATURES);
                 }
-                self.sends.push_back((k, output, value));
+                self.sends.push_back((k, Sends::To(output, value)));
             }
-            Moves::Device => return Err(SIGNATURES),
+            Moves::Device(of, says) => {
+                match says {
+                    Says::Delivers(output) => fits(output, &value, scoped, checked)?,
+                    Says::Holds(content) => {
+                        if !matches!(value, Value::Medium(_)) {
+                            fits(content, &value, scoped, checked)?;
+                        }
+                        // It is not read anew (FILE-66).
+                        let device = &self.devices[of];
+                        if device.is_read_once && device.has_delivered {
+                            return Err(NO_LINE);
+                        }
+                    }
+                    Says::Unreadable | Says::Gone | Says::Back => {}
+                }
+                self.hears(k, (of, says), value, scoped)?;
+            }
+            Moves::Clock(setting) => {
+                self.clock = Some(setting);
+                self.sends.push_back((k, Sends::Clock(setting)));
+            }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
         }
         Ok(())
+    }
+
+    /// What this device says in tick `k`: a value, and with it that it has delivered something; or it goes, and
+    /// what it delivers last comes before that, or it comes back. Before the first tick that only says whether it
+    /// is there when the run begins (DEVICE-52).
+    fn hears(
+        &mut self,
+        k: u64,
+        (of, says): (usize, Says),
+        value: Value,
+        scoped: &Scoped,
+    ) -> Result<(), &'static str> {
+        let (device, outside) = (&mut self.devices[of], &scoped.outside);
+        let declared = &outside.sources.devices[of];
+        let mut send = |sends: Sends| self.sends.push_back((k, sends));
+        if let Some(content) = declared.content {
+            // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
+            let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
+            let is_a_file = Look::File.is_given_by(declared.kind.name);
+            device.is_there = is_there;
+            if k == 0 {
+                send(Sends::Begins(of, is_there));
+                if is_there || is_gone {
+                    device.has_delivered = is_there;
+                    send(Sends::Loads(of, is_there.then_some(value)));
+                }
+                return Ok(());
+            }
+            // What a `File` gave last still holds (FILE-43).
+            if is_there || is_gone && !is_a_file {
+                let value = if is_there { value } else { Value::Unit };
+                send(Sends::To(content, value));
+            }
+            device.has_delivered |= is_there || is_gone;
+            send(Sends::To(declared.there, Value::Bool(is_there)));
+            if is_there {
+                send(Sends::To(declared.heard, Value::Bool(false)));
+            }
+            return Ok(());
+        }
+        let is_back = match says {
+            // What is not there delivers nothing.
+            Says::Delivers(_) if !device.is_there => return Err(NO_LINE),
+            Says::Delivers(output) => {
+                let is_an_event = Value::Bool(outside.outputs[output].events);
+                send(Sends::To(output, value));
+                send(Sends::To(declared.heard, is_an_event));
+                device.has_delivered = true;
+                return Ok(());
+            }
+            Says::Gone => false,
+            Says::Back => true,
+            Says::Holds(_) | Says::Unreadable => unreachable!("only a source has a content"),
+        };
+        if !is_back && device.is_there && device.has_delivered {
+            for (output, start) in device.last.clone()? {
+                send(Sends::To(output, start));
+            }
+        }
+        device.is_there = is_back;
+        send(match k {
+            0 => Sends::Begins(of, is_back),
+            _ => Sends::To(declared.there, Value::Bool(is_back)),
+        });
+        Ok(())
+    }
+
+    /// So much may come in for the next tick.
+    pub(crate) fn has_room(&mut self, room: Load) {
+        self.room = room;
     }
 
     /// Lets one thing more happen in the next tick, in a run that goes on. What would stop the run in
@@ -325,25 +646,80 @@ impl Show {
         scoped: &Scoped,
         checked: &Checked,
     ) -> Result<(), &'static str> {
-        let Moves::Fader(control) = of.moves else {
-            return self.place(of, scoped);
+        let control = match of.moves {
+            Moves::Fader(control) => control,
+            Moves::Clock(setting) if !setting.lasts() => return Err(LONG),
+            Moves::Device(_, Says::Gone | Says::Back | Says::Unreadable) | Moves::Clock(_) => {
+                return self.place(of, scoped, checked);
+            }
+            _ => {
+                // With what a device delivers goes a second message, that it did.
+                let more = match of.moves {
+                    Moves::Device(_, Says::Holds(_)) => BESIDE_CONTENT,
+                    _ => 1,
+                };
+                self.room
+                    .take_from(1 + more, carried::size(&of.value) + more)?;
+                return self.place(of, scoped, checked);
+            }
         };
-        let output = self.faders[control].output;
-        let mut reads = scoped.outside.reads.iter();
-        let sent = Column::of(&of.value, &[true], &scoped.types);
-        if reads.any(|read| read.output == Some(output))
-            && !checked.elements[output].0.holds(&sent.data, scoped)
-        {
-            return Err(TYPE_AT_A_PORT);
-        }
+        is_read_as(self.faders[control].output, &of.value, scoped, checked)?;
         let k = of.k;
-        self.place(of, scoped)?;
+        self.place(of, scoped, checked)?;
         let fader = &mut self.faders[control];
-        if let Err(reason) = fader.value(k) {
+        if let Err(halt) = fader.value(k) {
             fader.moves.pop_back();
-            return Err(reason);
+            return Err(halt.reason);
         }
         Ok(())
+    }
+
+    /// After a swap a fader that something has moved stands where it stood in the version before (SRC-16,
+    /// ZS-26): the Control of the same name. A device is there as it was, and where the host must open it again it
+    /// goes and comes back with the next tick (DEVICE-54).
+    pub(crate) fn take_over(
+        &mut self,
+        before: &Show,
+        [from, to]: [&Version<'_>; 2],
+    ) -> Result<(), &'static str> {
+        self.clock = before.clock;
+        let (new, checked) = (&to.scoped, &to.checked);
+        let old = &from.scoped.outside;
+        for (of, last) in device::stay([from.side(), to.side()])
+            .into_iter()
+            .enumerate()
+        {
+            let Some(last) = last else {
+                continue;
+            };
+            let device = &mut self.devices[of];
+            device.is_there = before.devices[last].is_there;
+            device.has_delivered = before.devices[last].has_delivered;
+            let declared = &new.outside.sources.devices[of];
+            if declared.is_opened_again(&to.tree, (&old.sources.devices[last], &from.tree)) {
+                self.hears(self.begun, (of, Says::Gone), Value::Unit, new)?;
+                if declared.is_set_up() {
+                    self.hears(self.begun, (of, Says::Back), Value::Unit, new)?;
+                }
+            }
+        }
+        let old = &old.sources.controls;
+        for (control, fader) in new.outside.sources.controls.iter().zip(&mut self.faders) {
+            let Some(stood) = old.iter().position(|of| of.name == control.name) else {
+                continue;
+            };
+            let moves = &before.faders[stood].moves;
+            for of in moves {
+                is_read_as(fader.output, &of.value, new, checked)?;
+            }
+            fader.moves.clone_from(moves);
+        }
+        Ok(())
+    }
+
+    /// How the wall clock stands behind all lines so far.
+    pub(crate) fn clock(&self) -> Option<Setting> {
+        self.clock
     }
 
     /// When its next tick begins.
@@ -353,30 +729,30 @@ impl Show {
 
     /// Its next tick: each Control whose value changes, then what the script lets it send
     /// (PORT-24, SRC-08, SRC-19).
-    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), &'static str> {
+    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), Halt> {
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
         for fader in &mut self.faders {
+            if fader.shown.is_none() && fader.sent.is_none() {
+                fader.sent = post.last(fader.output).cloned();
+            }
             let value = fader.value(k)?;
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
-                let sent = post.last(fader.output);
-                if fader.step.is_some()
-                    && fader.shown.is_none()
-                    && sent.is_some_and(|sent| !same(sent, value))
-                {
-                    return Err(AFTER_A_SWAP);
-                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
             fader.forget(k);
         }
-        while let Some((of, output, value)) = self.sends.pop_front_if(|send| send.0 <= k) {
-            if of == k {
-                post.send(output, at, at, &value)?;
+        while let Some((of, sends)) = self.sends.pop_front_if(|send| send.0 <= k) {
+            match sends {
+                Sends::Clock(setting) => post.clock = Some(setting),
+                _ if of < k => {}
+                Sends::To(output, value) => post.send(output, at, at, &value)?,
+                Sends::Begins(device, is_there) => post.begins_with(device, is_there),
+                Sends::Loads(device, content) => post.begins_with_content(device, content),
             }
         }
         Ok(())
@@ -386,20 +762,25 @@ impl Show {
 impl Fader {
     /// Drops the values it has left by tick `k`.
     fn forget(&mut self, k: u64) {
-        let begun = self.moves.partition_point(|of| of.0 <= k);
+        let begun = self.moves.partition_point(|of| of.k <= k);
         self.moves.drain(..begun.saturating_sub(1));
     }
 
     /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
-    fn value(&self, k: u64) -> Result<Option<Value>, &'static str> {
-        let moved = self.moves.partition_point(|of| of.0 <= k).checked_sub(1);
-        let stands = moved.map(|k| &self.moves[k].1).or(self.start.as_ref());
+    fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
+        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
+        let moved = moved.map(|k| &self.moves[k]);
+        let stands = moved.map(|of| &of.value).or(self.start.as_ref());
         let Some(stands) = stands else {
             return Ok(None);
         };
         let start = self.start.as_ref();
         if start.is_some_and(|s| std::mem::discriminant(s) != std::mem::discriminant(stands)) {
-            return Err(SIGNATURES);
+            // It is another one than the start value, so a line has moved it there.
+            return Err(Halt {
+                reason: SIGNATURES,
+                line: moved.map(|of| of.line),
+            });
         }
         let Some([lo, hi]) = &self.bounds else {
             return Ok(Some(stands.clone()));
@@ -410,16 +791,48 @@ impl Fader {
                 return Ok(Some(Value::Int(clamped(*f, *lo, *hi))));
             }
             (Value::Float(f), Value::Float(lo), Value::Float(hi)) => clamped(*f, *lo, *hi),
-            _ => return Err(SIGNATURES),
+            _ => return Err(SIGNATURES.into()),
         };
         let Some(step) = self.step else {
             return Ok(Some(Value::Float(value)));
         };
-        let before = self.shown.as_ref().or(start);
+        let before = self.shown.as_ref().or(self.sent.as_ref()).or(start);
         let Some(&Value::Float(before)) = before else {
-            return Err(SIGNATURES);
+            return Err(SIGNATURES.into());
         };
-        slewed(before, value, step).map(|v| Some(Value::Float(v)))
+        Ok(Some(Value::Float(slewed(before, value, step)?)))
+    }
+}
+
+/// A value has the type of the output it goes to (PORT-17).
+fn fits(
+    output: usize,
+    value: &Value,
+    scoped: &Scoped,
+    checked: &Checked,
+) -> Result<(), &'static str> {
+    let element = checked.elements[output].as_ref();
+    let is_of_its_type = element.is_some_and(|of| of.is_type_of(value, &scoped.types));
+    match is_of_its_type {
+        true => Ok(()),
+        false => Err(SIGNATURES),
+    }
+}
+
+/// The value of a Control has the type that whoever reads its output expects.
+fn is_read_as(
+    output: usize,
+    value: &Value,
+    scoped: &Scoped,
+    checked: &Checked,
+) -> Result<(), &'static str> {
+    let mut reads = scoped.outside.reads.iter();
+    let element = checked.elements[output].as_ref();
+    match reads.any(|read| read.output == Some(output))
+        && !element.is_some_and(|element| element.is_type_of(value, &scoped.types))
+    {
+        true => Err(TYPE_AT_A_PORT),
+        false => Ok(()),
     }
 }
 

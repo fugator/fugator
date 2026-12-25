@@ -34,6 +34,13 @@ Satz N41 zu W1 ([[ADR-0133]]). Der Typ von `(file x)` ist der hinter `:type`; `:
 (file hell)
 ```
 
+Hinter `:else` wird dieser Typ erwartet, wie an einem `Stored` ([[STORE-14]]); eine Zahl ohne Punkt ist dort ein `Float`, wo er einer ist ([[NUM-08]]):
+
+```fuga clean value=2.0
+(File hell :file "hell.json" :type Float :else 1 :watch true)
+(* (file hell) 2)
+```
+
 Auch eine `Map` kann es sein, und was das Drehbuch in die Datei schreibt, hat ihren Typ:
 
 ```fuga clean value=0,0,2
@@ -62,6 +69,13 @@ Mit einer Zeit dahinter kennt das Modell `file` nicht (Kasten `signatures` in [[
 (file hell (seconds 1.0))
 ```
 
+Ist der Typ noch ein Loch, sagt nichts, welchen das `:else` hat, und das ist kein Fehler ([[20-expressions]], Kasten `holes`):
+
+```fuga open=holes unfinished=1
+(File a :file "a.json" :type (List _) :else [] :watch true)
+(count (file a))
+```
+
 Ohne `:type` prüft der Prüfer das `:else` trotzdem:
 
 ```fuga finding=E-FORM-03@1,E-TYP-09@2,W-HINWEIS-25@1
@@ -76,7 +90,7 @@ Ohne `:type` prüft der Prüfer das `:else` trotzdem:
 def content_entry(name, facts):
     """The entry of what a File gives; None where its :type or its :else is missing or no file gives the type."""
     entry = heads_in(facts).outside.get((name, CONTENT))
-    return None if entry is None or in_a_file(entry.type, defined_in(facts)) is False else entry
+    return None if entry is None or in_a_file(entry.type, defined_in(facts)) is False and not with_hole(entry.type) else entry
 
 
 def type_file(node, t):
@@ -89,7 +103,7 @@ def types_of_files(t):
     for tree in declared(t.facts, 'File'):
         entry, otherwise = content_entry(given_name(tree), t.facts), option(read_parts(tree, 1)[1], ':else')
         if entry is not None:
-            init_type(entry, otherwise, f':else von {given_name(tree)}', t)
+            init_type(port_type(entry, t), otherwise, f':else von {given_name(tree)}', t)
         elif otherwise is not None:
             type_of(otherwise, t)
 

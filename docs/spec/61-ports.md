@@ -60,71 +60,70 @@ def scan_control(node, scope, owner, facts):
 
 @typer('port', 'control')
 def type_read(node, t):
-    """A reader of an output of an island of the program or of a device: what it reads and its :init have the type of
-    the port (PORT-17). Of main, show, a Control and a trigger it reads any type (box signatures in 20-expressions),
-    or events of any type (unseen_type), and its :init is typed like any expression."""
-    parts = read_parts(node, 2 if node.items[0].text == 'port' else 1)
-    entry = island_output(parts[0], t) if node.items[0].text == 'port' else None
-    init = option(parts[1], ':init')
-    if entry is None:
+    """A reader of an output of an island of the program or of a device, or of a Control with a :default: what it reads
+    and its :init have the type of the port (PORT-17, PORT-43, SRC-25). Of main, a trigger and a Control without a
+    :default it reads any type (box signatures in 20-expressions), or events of any type (unseen_type), and its :init is typed
+    like any expression."""
+    names, pairs = read_parts(node, 2 if node.items[0].text == 'port' else 1)
+    entry = island_output(names, t) if len(names) == 2 else None
+    island = names[0].text if len(names) == 2 else 'show'
+    events = len(names) == 2 and events_read(node, heads_of(t))
+    init = option(pairs, ':init')
+    port = None                                           # nothing names the type
+    if entry is not None:
+        port = port_type(entry, t)
+    elif island == 'show' and not events:
+        port = CONTROL_TYPES[0](names[-1].text, t)
+    if port is None:
         start = ANY if init is None else type_of(init, t)
-        island = parts[0][0].text if len(parts[0]) == 2 else 'show'
-        return unseen_type((island, parts[0][-1].text), start, len(parts[0]) == 2 and events_read(node, heads_of(t)), t)
+        return unseen_type((island, names[-1].text), start, events, t)
     if init is not None:
-        init_type(entry, init, f'das :init am Leser von {entry.name.text}', t)
-    return read_type(entry, parts[1], t)
+        init_type(port, init, f'das :init am Leser von {names[-1].text}', t)
+    return read_type(port, pairs)
 ```
 
-Welchen Typ hat, was ein Leser von einem Control liest? Das fragt [[NR-137]], und bis zur Antwort hat es für den Prüfer jeden Typ. Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm zweimal: einmal so, und einmal hat, was ein Leser liest, den Typ des `:default`, wie er für sich steht, und ohne `:default` den des `:init` am Leser. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hängt an der Antwort, was das Programm gibt.
-
-Ebenso liest der Prüfer ein Programm, das von `main` oder von einem Trigger liest, ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; wo dieser Typ etwas ändert, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
+Ein Programm, das mit `port` von `main` oder von einem Trigger liest, liest der Prüfer ein zweites Mal mit dem Typ, den die `send` von `main` liefern ([[PORT-34]]) und den ein Trigger hat ([[SRC-19]]). Er meldet damit noch nichts; kommt dabei ein Befund oder ein Halt dazu, fällt ein Befund weg oder hat eine Zahl ohne Punkt einen anderen Typ, hält das Modell am Kasten `signatures` an ([[20-expressions]]).
 
 ```python
-from dataclasses import replace
-
-
 def unseen_type(port, start, events, t):
-    """The type of what a reader reads of main, show or a trigger, port being (island, name): any type, or
-    events of any type; in a further typing (typed_readers) the type given there, or start where none is: for a Control
-    without :default that of the :init of the reader, for merge (73-library) that of its first argument."""
+    """The type of what a reader reads of main or a trigger, or of a device where the checker does not know it (UNTYPED),
+    port being (island, name): any type, or events of any type; in a further typing (typed_readers) the type given there, or start where none is: for merge
+    (73-library) that of its first argument."""
     t.facts.notes.setdefault('unseen-reads', set()).add(port)
     given = t.facts.notes.get('given-types', {})
     if port not in given:
         return SOME_EVENTS if events else ANY
-    return Con('Events', (given[port],)) if events else given[port] or start
+    seen = given[port] or start
+    return Con('Events', (seen,)) if events else seen
 
 
 def typed_readers(facts):
-    """Does what the checker says depend on the type of what a reader of a Control reads (NR-137), or of what main
-    sends, a trigger fires or merge gives? It types the program again with the type of each :default, which the
-    declaration alone fixes, and then with the others: a finding more or less, a stop more, or a number literal of
-    another type, and the model stops."""
-    if not any(kind in facts.notes for kind in ('port-reads', 'control-reads', 'inputs')):
-        return
-    notes = notes_copy(facts.notes)                       # as they are before the typing
+    """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
+    program again with these types: a finding more or less, a stop more, a number literal of another type or another
+    case a match lacks, and the model stops."""
     first, heads = typing(facts), island_heads(facts.top)
     reads = first.facts.notes.get('unseen-reads', set())
-    defaults = {n.items[1].text: option(read_parts(n, 1)[1], ':default') for n in facts.notes.get('controls', [])}
-    given = {(island, name): defaults[name] and final_type(defaults[name], first) for island, name in reads if island == 'show' and name in defaults}
     sent = first.facts.notes.get('main-port-types', {})
-    others = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
-              if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
-    others |= {port: None for port in reads if port[0] == 'merge'}
-    for box, types, what in (('NR-137', given, 'ein Leser eines Controls liest'),
-                             ('signatures', others, 'main sendet, ein Trigger auslöst oder merge gibt')):
-        found = differs_with(types, replace(facts, notes=notes_copy(notes), undetermined=[]), first) if types else []
-        if found:
-            leave_open(facts, box, f'an dem Typ dessen, was {what}, hängt: {min(found)}')
+    given = {(island, name): whole(sent[name], first) if island == 'main' else UNIT_TYPE for island, name in reads
+             if name in {'main': sent, 'show': heads.triggers}.get(island, ())}
+    given |= {port: None for port in reads if port[0] == 'merge'}
+    found = differs(first, typed_again(first, {'given-types': given})) if given else []
+    if found:
+        leave_open(facts, 'signatures', f'an dem Typ dessen, was main sendet, ein Trigger auslöst oder merge gibt, hängt: {min(found)}')
 
 
-def differs_with(types, again, first):
-    """What the checker says otherwise where readers of these ports read these types."""
-    again.notes['given-types'] = types
-    second = typing(again)
+def differs(first, second):
+    """What the checker says otherwise in the second typing."""
     kinds = {n.path: resolved(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-            + [stop for stop in again.undetermined if stop not in first.facts.undetermined])
+            + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+
+
+def cases_apart(first, second):
+    """The missing cases of a match that only one of the two typings names (HOLE-02)."""
+    lacks, before = [{(node.line, *rows) for node, rows in t.facts.notes.get('missing-cases', {}).values()} for t in (second, first)]
+    return [f'ein fehlender Fall in Zeile {line}' for line, *cases in lacks ^ before]
 
 
 AFTER.append(typed_readers)
@@ -142,15 +141,6 @@ Die `1` wäre hier ein `Float`, und ohne den Typ, den `main` sendet, sieht der P
 (+ (port main m :init 0.5) 1.0)
 ```
 
-Ebenso liest eine Island von `main`:
-
-```fuga clean open=signatures
-(send 0.5 -> m)
-(defisland a :tick 60 :in [(m Float :from main :init 0.5)] :out [(n Bool :init false)]
-  (send m -> n))
-(port a n)
-```
-
 Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `()`:
 
 ```fuga clean open=signatures
@@ -163,9 +153,16 @@ Mit `:read :all` hat jedes Event diesen Typ, und ein Event eines Triggers ist `(
 (for-each [e (port show los)] (+ e 1))
 ```
 
-Auch neben einer Island mit einem Eingang und einem Leser ihres Ausgangs liest der Prüfer das Control zweimal:
+Ein Eingang nennt den Typ selbst ([[PORT-42]]), und ein Control hat ihn ([[SRC-25]]); neben ihnen ist nichts offen:
 
-```fuga clean open=NR-137
+```fuga finding=E-TYP-09@3
+(send 0.5 -> m)
+(defisland a :tick 60 :in [(m Float :from main :init 0.5)] :out [(n Bool :init false)]
+  (send m -> n))
+(port a n)
+```
+
+```fuga clean value=2.5,1.5,1.5
 (Control tempo :default 0.5)
 (send 0.5 -> m)
 (defisland a :tick 60 :in [(m Float :from main :init 0.5)] :out [(n Bool :init false)]
@@ -173,11 +170,25 @@ Auch neben einer Island mit einem Eingang und einem Leser ihres Ausgangs liest d
 (+ (control tempo) (if (port a n) 1 2))
 ```
 
-Liest ein Leser einen Ausgang einer Island des Programms, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem `control`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
+Liest ein Leser einen Ausgang einer Island des Programms, den eines Geräts, dessen Typ der Prüfer kennt, oder ein Control mit `:default`, haben, was er liest, und sein `:init` den Typ des Ports ([[PORT-17]], [[SRC-25]]). Sonst liest der Prüfer der Typen das `:init` eines Lesers wie jeden Ausdruck, auch an einem Control ohne `:default`; ein Name, den dort nichts bindet, hält an `library`. Ein Control, das das Programm nicht deklariert, wäre `E-PORT-03` ([[PORT-18]]):
 
 ```fuga clean open=library
 (Control hue)
 (control hue :init (prev zz 0.0))
+```
+
+Von einem Gerät der Art `Pen` liest `port` Events, auch wenn der Prüfer nicht weiß, wovon ([[PORT-17]]), und Events sind kein `Bool`:
+
+```fuga finding=E-TYP-06@2
+(Pen stift)
+(not (port stift pen))
+```
+
+Von einem anderen Gerät kennt er den Typ, und die `2` ist hier ein `Float` ([[PORT-43]] sagt dasselbe vom `:init`):
+
+```fuga clean value=2.0,2.0
+(OscIn sensor :port 9000 :out [(abstand Float)])
+(* 2 (port sensor abstand :init 1))
 ```
 
 Ebenso am Eintrag einer Island:
@@ -388,7 +399,7 @@ def main_outputs(trees, types=None):
     the first send to it (PORT-34), as the typing gives it to the run; before the run the model does not need it."""
     islands, out = set(written_islands(trees)), {}
     declared = declared_names(trees)
-    for node in (n for tree in expressions(trees) for n in inside_written_out(tree)):
+    for node in (n for tree in expressions(trees) for n in inside(tree)):
         if is_call(node) and node.items[0].text == 'send' and len(node.items) == 4 and is_name(node.items[3]):
             target = node.items[3]
             if target.text not in islands | declared | {'show', 'system'}:
@@ -554,6 +565,8 @@ Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden
 
 ![[PORT-17]]
 
+![[PORT-43]]
+
 ![[NR-136]]
 
 ![[PORT-18]]
@@ -561,6 +574,8 @@ Auch wo der Name, über dem das `prev` steht, erst danach an die Events gebunden
 ![[PORT-19]]
 
 ![[PORT-20]]
+
+![[PORT-42]]
 
 ![[NR-135]]
 
@@ -732,10 +747,11 @@ def declaration_of(name, facts):
 
 
 def of_known_kind(name, facts):
-    """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
-    library)."""
+    """Does a declaration of a kind the model knows have this name, written as one or, for a Venue, with its Outputs? At
+    any other it stops already (box library)."""
     found = declaration_of(name, facts)
-    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and read_parts(found, 1) is not None
+    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', []))
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
 
 
 def named_targets(facts):
@@ -752,7 +768,7 @@ def sends_to_none(facts, where):
     """The sends to a declaration that takes no message and is no output either: where they stand, 'defisland' for the
     body of an island, 'defop' for that of an operator, None for an expression of main."""
     for node, target, how in named_targets(facts):
-        unit = facts.top[node.path[0]].items[0].text
+        unit = text_of(facts.top[node.path[0]].items[0])
         unit = unit if unit in ('defisland', 'defop') else None
         if how == 'send' and unit == where and of_known_kind(target, facts) and target not in heads_in(facts).sinks:
             yield node, target
@@ -833,7 +849,7 @@ def default_free(facts):
 
 ## Events im Körper eines `every-when`
 
-Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
+Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` und ein `match` haben Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, ein Name eines Musters hat keine, wenn der Wert, auf den das `match` blickt, keine hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
 
 Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
 
@@ -864,7 +880,6 @@ def either(found):
 
 def has_events(node, facts, heads, seen=()):
     """True if the value of this expression is events, False if it is not, None if the model does not see it."""
-    node = as_read(node, facts)
     if unchecked(node, facts):
         return False                                     # like a hole (FIND-03, FIND-12)
     head = node.items[0].text if is_call(node) else None
@@ -875,6 +890,8 @@ def has_events(node, facts, heads, seen=()):
         return False if b is None else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
+    if head == 'match':
+        return either([has_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
     if head in ('count', 'control', 'gather') or not is_call(node):
@@ -897,7 +914,8 @@ def bound_events(b, facts, heads, seen):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
     if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
-    return None
+    looked_at = [m.items[1] for m in facts.notes.get('matches', []) if any(x.path == b.place for x in m.items[2:])]
+    return False if any(has_events(x, facts, heads, seen) is False for x in looked_at) else None   # a name of a pattern
 
 
 @rule('EVERY-11')
@@ -917,12 +935,11 @@ def events_in_every_when(facts):
             leave_open(facts, 'signatures', f'ob der Körper des every-when in Zeile {w.line} Events liest')
 ```
 
-Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let`, am letzten Schritt einer Kette und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
+Über Events ist jeder solche Zustand ein Fehler ([[EACH-31]], [[EACH-32]]), auch mit `:key`. Ob eine Sammlung Events sind, sagt der Text, wo der Prüfer ihm folgen kann: an einem Leser, am Namen eines Eingangs oder eines `let`, an den Zweigen eines `if` oder `match`, am letzten Ausdruck eines `let` und an der Sammlung eines `for-each` ([[EACH-03]]). An allem anderen, auch an einem Feld, sagt es der Typ ([[54-types]]), und wo der Prüfer ihn nicht kennt, hält das Modell an (Kasten `signatures` in [[20-expressions]]). Eine Lücke bleibt: Den Typ von `merge` kennt der Prüfer nicht, und der Typ eines `for-each` darüber sagt `List`. Reicht erst ein Aufruf solche Events weiter, wie `(f)` mit `(fn [] (for-each [y (merge (port takt e) (port takt e))] 1))` hinter `f`, rechnet das Modell den Zustand, statt ihn zu melden. Mehrere Zustände in einer Zeile sind für jede der zwei Regeln ein Befund.
 
 ```python
 def shows_events(node, facts, seen=()):
     """Are the elements of this collection events: True, False, or None where neither the text nor its type shows it?"""
-    node = as_read(node, facts)
     heads, head = island_heads(facts.top), node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads)
@@ -940,6 +957,8 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
+    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+        return False                                     # a hole does not say it, and that is no fault (TYPE-07)
     return None if b is None else bound_events(b, facts, heads, seen)
 
 
@@ -991,7 +1010,7 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art
   s)
 ```
 
-Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
+Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if` oder ein `match`, dessen Zweige Events geben ([[EVERY-11]]), oder ein `let`, dessen Wert Events sind:
 
 ```fuga finding=E-TAKT-01@3
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -1060,14 +1079,13 @@ Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen
 
 ```python
 def sent_from_outside(sender, heads):
-    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
-    Control send through show (72-sources)."""
-    return sender not in heads and sender not in ('main', 'show')
+    """Is this sender a source outside the program: a device it declares, and no island of it (ISLAND-38)? An island whose
+    head has a fault and a name nothing declares are like holes (FIND-12)."""
+    return sender in heads.devices and sender not in heads
 
 
 def outside_events(node, facts, heads, seen=()):
     """True if the value of this expression is events from outside, False if not, None if the model does not see it."""
-    node = as_read(node, facts)
     head = node.items[0].text if is_call(node) else None
     if head == 'port':
         return events_read(node, heads) and sent_from_outside(read_parts(node, 2)[0][0].text, heads)
@@ -1163,7 +1181,7 @@ def outside_state(facts, heads):
 def hinted_place(node, facts):
     """Does this expression stand in a branch of an if or a match, or in an island on the display clock, main included?"""
     unit = facts.top[node.path[0]]
-    if branch_between(unit, node, facts):
+    if branch_between(unit, node, facts, stairs=True):
         return True
     if is_call(unit) and unit.items[0].text == 'defisland':
         return clock_written(island_head(unit).get(':tick')) == ('display',)
@@ -1218,6 +1236,7 @@ class Islands:
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
+    late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):
@@ -1249,9 +1268,9 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = read_entry(self, e, env, run)
+            env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
-            run.fresh[(place, e.name.text)] = env.values[e.name.text]
+            kept_in((place, e.name.text), env.values[e.name.text], run)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))

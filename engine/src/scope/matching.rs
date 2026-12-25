@@ -1,39 +1,75 @@
 //! `match` (`58-match`) and `xfade` (`63-transitions`): the forms, their patterns and the names they
-//! bind (MATCH-01, MATCH-02, MATCH-04, MATCH-09, MATCH-10, FADE-22, FADE-23).
-//!
-//! The reasons to stop here:
-//!
-//! - [`RECORD_FINDINGS`]: what a call is in a pattern whose head is no case of the program and of
-//!   the library, whether anything is found in a `match` or an `xfade` that is not written as one,
-//!   and what the checker reports on `(entered?)` in a branch beside another error (#456).
-//! - [`NAMES`]: how many findings a name has that stands more than twice in a pattern (#357).
-//! - [`NAME_OF_ENTRIES`]: what a name binds that is the whole pattern of a branch of an `xfade`.
+//! bind (MATCH-01, MATCH-02, MATCH-09, MATCH-10, FADE-22, FADE-23, FADE-49).
 
-use std::collections::HashMap;
+use std::collections::HashSet;
 
-use super::{Context, Frame, NAMES, RECORD_FINDINGS, Role, Step, Walk, finding};
-use crate::check::LINE_OF_A_FINDING;
+use super::definitions::Sort;
+use super::{Context, Frame, Hole, Role, Step, Walk};
+use crate::civil;
 use crate::leaf::{self, Kind};
-use crate::read::Item;
+use crate::library::Generic;
+use crate::module;
+use crate::part;
+use crate::read::Tree;
+use crate::stateful::Stateful;
 
-/// The reason to stop where `(entered?)` reads the bit of a branch of a `match`, which the model
-/// does not write (box `match-entry` of `46-entered`).
-pub(crate) const MATCH_ENTRY: &str = "match-entry";
+/// What stands in an `xfade` that is written as one.
+pub(super) struct Fading<'t> {
+    pub(super) value: usize,
+    pub(super) time: Option<usize>,
+    resets: bool,
+    pub(super) branches: &'t [usize],
+}
 
-/// The reason to stop at a name that is the whole pattern of a branch of an `xfade`: the question
-/// NR-91 asks what it binds where several entries meet that branch.
-const NAME_OF_ENTRIES: &str = "NR-91";
+/// The branches of a `match` that is written as `(match wert (muster ausdruck) …)` (MATCH-09).
+pub(super) fn branches_of_a_match<'t>(tree: &'t Tree<'_>, node: usize) -> Option<&'t [usize]> {
+    let branches = tree.children(node).get(2..)?;
+    are_branches(tree, branches).then_some(branches)
+}
+
+/// Whether these are branches, each a pattern and an expression, and at least one.
+fn are_branches(tree: &Tree<'_>, branches: &[usize]) -> bool {
+    let is_a_pair = |&k: &usize| tree.part_of(k).is_some_and(|pair| pair.len() == 2);
+    !branches.is_empty() && branches.iter().all(is_a_pair)
+}
+
+/// What stands in an `xfade` that is written as
+/// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
+pub(super) fn fading_of<'t>(tree: &'t Tree<'_>, node: usize) -> Option<Fading<'t>> {
+    let children = tree.children(node);
+    let mut branches = children.get(2..)?;
+    let (mut time, mut inactive) = (None, None);
+    while let Some((&first, others)) = branches.split_first() {
+        let option = match tree.leaf(first) {
+            Some(":time") => &mut time,
+            Some(":inactive") => &mut inactive,
+            _ => break,
+        };
+        let (&given, rest) = others.split_first()?;
+        if option.replace(given).is_some() {
+            return None;
+        }
+        branches = rest;
+    }
+    let resets = match inactive.map(|k| tree.leaf(k)) {
+        None | Some(Some(":freeze")) => false,
+        Some(Some(":reset")) => true,
+        Some(_) => return None,
+    };
+    are_branches(tree, branches).then_some(Fading {
+        value: children[1],
+        time,
+        resets,
+        branches,
+    })
+}
 
 impl<'t, 'a> Walk<'t, 'a> {
     /// `(match wert (muster ausdruck) …)` (MATCH-09).
     pub(super) fn match_form(&mut self, node: usize, children: &[usize], context: Context) {
-        let branches = children.get(2..).unwrap_or(&[]);
-        let pairs = |&k: &usize| self.call_of(k).is_some_and(|pair| pair.len() == 2);
-        if branches.is_empty() || !branches.iter().all(pairs) {
-            self.broken(node, "E-FORM-03");
-            self.hidden_in_a_match(children);
-            return;
-        }
+        let Some(branches) = branches_of_a_match(self.tree, node) else {
+            return self.broken(node, "E-FORM-03", &[], context);
+        };
         let value = children[1];
         self.out.roles[node] = Role::Match {
             value,
@@ -46,50 +82,81 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(value, context));
     }
 
-    /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
-    pub(super) fn fade_form(&mut self, node: usize, children: &[usize], context: Context) {
-        let mut branches = children.get(2..).unwrap_or(&[]);
-        let (mut time, mut inactive) = (None, None);
-        let mut whole = true;
-        while let Some((&first, others)) = branches.split_first() {
-            let option = match self.leaf(first) {
-                Some(":time") => &mut time,
-                Some(":inactive") => &mut inactive,
-                _ => break,
-            };
-            let &[given, ref rest @ ..] = others else {
-                break;
-            };
-            whole &= option.replace(given).is_none();
-            branches = rest;
-        }
-        let resets = match inactive.map(|k| self.leaf(k)) {
-            None | Some(Some(":freeze")) => false,
-            Some(Some(":reset")) => true,
-            Some(_) => {
-                whole = false;
-                false
-            }
+    /// `(is value F)` stands for a `match` over the value whose first branch has the pattern of the case `F`
+    /// (LIB-56), and `(became? value F)` for a `rising` over that `is` (STATE-09, STATE-10).
+    pub(super) fn is_form(&mut self, node: usize, children: &[usize], context: Context) {
+        let written = match *children {
+            [_, value, case] => self.name(case).map(|name| (value, name)),
+            _ => None,
         };
-        let pairs = |&k: &usize| self.call_of(k).is_some_and(|pair| pair.len() == 2);
-        if !whole || branches.is_empty() || !branches.iter().all(pairs) {
-            self.broken(node, "E-FORM-03");
-            self.hidden_in_a_match(children);
-            return;
+        let Some((value, name)) = written else {
+            // What stands first is the value, but for a name that may be the case.
+            let first = children.get(1).filter(|&&first| {
+                let name = self.name(first);
+                !name.is_some_and(|name| name.starts_with(char::is_uppercase))
+            });
+            let parts: Vec<usize> = first.copied().into_iter().collect();
+            return self.broken(node, "E-FORM-03", &parts, context);
+        };
+        let case = self.case_named(name);
+        if case.is_none() {
+            self.unknown_case(children[2], name);
         }
-        let value = children[1];
+        self.steps.push(Step::Leave(node));
+        let is = match self.tree.head(node) {
+            Some("became?") => {
+                let is = children[2];
+                self.out.roles[node] = Role::Stateful {
+                    of: Stateful::Became,
+                    args: vec![is],
+                    branch: context.branch,
+                    reader: context.reader,
+                };
+                self.site(node, context);
+                self.steps.push(Step::Leave(is));
+                is
+            }
+            _ => node,
+        };
+        self.out.roles[is] = Role::Is { value, case };
+        self.steps.push(Step::Enter(value, context));
+    }
+
+    /// Nobody knows the case that stands here: how many parts one of the library has, the engine does not know
+    /// (MATCH-04).
+    fn unknown_case(&mut self, node: usize, case: &str) {
+        match part::of_head(case) {
+            part::DEVICES => self.unstated_at(node, part::DEVICES),
+            _ => self.open_at(node, part::LIBRARY),
+        }
+    }
+
+    /// The enum that has a case of this name, and the number of the case.
+    fn case_named(&self, name: &str) -> Option<(usize, usize)> {
+        let of_an_option = || Some((self.out.option, Generic::of(name)?.case()?));
+        let of_a_weekday = || Some((self.out.weekday, civil::weekday(name)?));
+        let known = self.definitions.cases.get(name).copied();
+        known.or_else(of_an_option).or_else(of_a_weekday)
+    }
+
+    /// `(xfade gewichte :time t :inactive :freeze (muster ausdruck) …)` (FADE-22, FADE-23).
+    pub(super) fn fade_form(&mut self, node: usize, context: Context) {
+        let Some(fading) = fading_of(self.tree, node) else {
+            return self.broken(node, "E-FORM-03", &[], context);
+        };
+        let Fading {
+            value,
+            time,
+            resets,
+            branches,
+        } = fading;
         self.out.roles[node] = Role::Fade {
             value,
             time,
             resets,
             branches: branches.to_vec(),
         };
-        // In which line the finding on its state stands, no rule says, where it spans several.
-        let one_line = self.all_in_line(node, children);
-        for _ in 0..self.out.roles[node].cells() {
-            self.state_in_a_start(node, self.starts.len(), one_line);
-            self.state_in_a_fn(node, self.fns.len(), one_line);
-        }
+        self.site(node, context);
         self.steps.push(Step::Leave(node));
         for &branch in branches.iter().rev() {
             self.steps
@@ -100,181 +167,134 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// No rule says whether the checker reports anything in a form that is not written as one:
-    /// where it holds more than names, cases without a payload and, behind a pattern, values, the
-    /// engine stops.
-    fn hidden_in_a_match(&mut self, children: &[usize]) {
-        let is_name = |k: usize| self.name(k).is_some() || self.leaf(k) == Some("_");
-        let is_case = |k: usize| match self.call_of(k) {
-            Some(&[head]) => self
-                .leaf(head)
-                .and_then(|head| self.builders.get(head))
-                .is_some_and(|builder| {
-                    builder.is_ok_and(|builder| self.payload(builder) == Some(0))
-                }),
-            _ => false,
-        };
-        let plain = |k: usize| {
-            is_name(k)
-                || is_case(k)
-                || self.leaf(k).is_some_and(|text| {
-                    use Kind::{Bool, Keyword, Number, String};
-                    matches!(leaf::kind(text), Bool | Keyword | Number | String)
-                })
-        };
-        let plain_branch = |k: usize| match self.call_of(k) {
-            Some([pattern, parts @ ..]) => {
-                (is_name(*pattern) || is_case(*pattern)) && parts.iter().all(|&part| plain(part))
-            }
-            Some([]) => true,
-            None => plain(k),
-        };
-        let value = children.get(1).is_none_or(|&k| plain(k));
-        if !value || !children.iter().skip(2).all(|&k| plain_branch(k)) {
-            self.unstated(RECORD_FINDINGS);
-        }
-    }
-
-    /// A branch: its names have the parts of the value from the start, and hold in its expression.
-    /// That of an `xfade` is a context for `(entered?)` (FADE-27).
+    /// A branch: its names have the parts of the value from the start, and hold in its expression. It is a
+    /// context for `(entered?)` like the branch of an `if` (ENTER-16, FADE-27).
     pub(super) fn branch_of_a_match(
         &mut self,
         node: usize,
         value: usize,
         context: Context,
         fade: Option<usize>,
-    ) -> Result<(), &'static str> {
-        let &[pattern, expression] = self.call_of(node).expect("a pair") else {
+    ) {
+        let &[pattern, expression] = self.part_of(node).expect("a pair") else {
             unreachable!("a pair")
         };
         let frame = self.frames.len();
-        let names = self.pattern(node, pattern, value, frame)?;
+        let names = self.pattern(node, pattern, value, frame);
         self.out.roles[node] = Role::Branch {
             value,
             pattern,
             expression,
             fade,
         };
+        // FADE-49.
         if fade.is_some() && self.name(pattern).is_some() {
-            self.open(NAME_OF_ENTRIES);
+            self.found("E-MUSTER-04", self.line(pattern));
         }
         self.out.order.push(node);
         self.frames.push(Frame {
             ready: usize::MAX,
-            in_body: true,
             names,
         });
         self.steps.push(Step::Exit(frame));
-        self.steps.push(Step::Enter(
-            expression,
-            match fade {
-                Some(_) => context.in_a_branch(node),
-                None => context,
-            },
-        ));
-        Ok(())
+        let form = self.tree.parent(node).expect("a branch stands in its form");
+        let context = self.branch_of(form, node, context);
+        self.steps.push(Step::Enter(expression, context));
     }
 
-    /// Reads the pattern of a branch and binds its names (MATCH-02).
-    fn pattern(
-        &mut self,
-        branch: usize,
-        pattern: usize,
-        value: usize,
-        frame: usize,
-    ) -> Result<Vec<usize>, &'static str> {
+    /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
+    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
         let mut names = Vec::new();
-        // The line of each literal, and how often each name stands in the pattern.
-        let mut literals = Vec::new();
-        let mut bound: HashMap<&str, (usize, u32)> = HashMap::new();
+        let mut before = HashSet::new();
         let mut todo = vec![pattern];
         while let Some(node) = todo.pop() {
-            let kind = match &self.tree.nodes()[node].item {
-                Item::Leaf(text) => Some(leaf::kind(text)),
-                Item::Seq { .. } => None,
+            if let Some(name) = self.name(node) {
+                names.push(self.bind(branch, node, value, frame));
+                self.out.roles[node] = Role::Caught;
+                // The name of an own sign holds its types (SIGN-02).
+                let form = self.tree.parent(node);
+                let form = form.filter(|&form| self.tree.children(form).get(1) == Some(&node));
+                let sign = form.and_then(|form| self.definitions.signs.get(&form).cloned());
+                if !before.insert((name, sign)) {
+                    self.found("E-NAME-02", self.line(node));
+                }
+                continue;
+            }
+            if self.leaf(node).map(leaf::kind) == Some(Kind::Blank) {
+                continue;
+            }
+            if self.tree.is_a_chain(node) {
+                // The model writes it out here, but not where it asks what the branches cover (DEFOP-31).
+                self.unstated_at(node, part::FAULT);
+            }
+            let written = self.tree.call_of(node).and_then(|call| {
+                let (&head, parts) = call.split_first()?;
+                Some((self.leaf(head)?, parts))
+            });
+            let Some((case, parts)) = written else {
+                // MATCH-01: a pattern is a case, a name or `_`.
+                self.found("E-MUSTER-01", self.line(node));
+                continue;
             };
-            match kind {
-                Some(Kind::Blank) => continue,
-                Some(Kind::Name) => {
-                    let binding = self.bind(branch, node, value, frame);
-                    self.out.roles[node] = Role::Caught;
-                    names.push(binding);
-                    let text = self.leaf(node).expect("a name");
-                    let (first, count) = bound.entry(text).or_insert((binding, 0));
-                    *count += 1;
-                    if *count > 1 {
-                        let first = *first;
-                        self.out.bindings[first].twice = Some(binding);
-                        self.out.bindings[binding].twice = Some(first);
+            if Sort::of(case).is_some() || self.is_for_an_instance(node) {
+                self.definitions.in_patterns.insert(node);
+            }
+            self.out.roles[node] = match self.case_named(case) {
+                Some((of, case)) => Role::Pattern {
+                    of,
+                    case,
+                    parts: parts.to_vec(),
+                },
+                // What stands in a case that nobody knows is a pattern all the same.
+                None => {
+                    self.unknown_case(node, case);
+                    Role::Hole {
+                        args: parts.to_vec(),
+                        of: Hole::Anything,
                     }
                 }
-                // Whether such a leaf is a finding of its own as well, no rule says.
-                Some(Kind::NoNumber | Kind::Unsure) => return Err(RECORD_FINDINGS),
-                None if let Some(&[head, ref parts @ ..]) = self.call_of(node)
-                    && let Some(head) = self.leaf(head) =>
-                {
-                    let Some(&builder) = self.builders.get(head) else {
-                        if leaf::kind(head) != Kind::Name {
-                            return Err(RECORD_FINDINGS);
-                        }
-                        // A case that the program does not define, such as `Some`. What stands in
-                        // one that nobody knows is a pattern all the same.
-                        self.unknown_case(node, head)?;
-                        todo.extend(parts.iter().rev());
-                        continue;
-                    };
-                    let builder = builder?;
-                    // The name of a record is no case (MATCH-01); the model does not know which
-                    // cases the library has.
-                    let case = builder.case.ok_or(RECORD_FINDINGS)?;
-                    self.out.roles[node] = Role::Pattern {
-                        of: builder.of,
-                        case,
-                        parts: parts.to_vec(),
-                    };
-                    todo.extend(parts.iter().rev());
-                }
-                // MATCH-01: a pattern is a case, a name or `_`.
-                _ => literals.push(self.line(node)),
-            }
+            };
+            todo.extend(parts.iter().rev());
         }
-        for line in literals {
-            let found = finding("E-MUSTER-01", line);
-            // Each has its finding, also two in one line.
-            if self.out.findings.contains(&found) {
-                self.out.repeated.push(found);
-            } else {
-                self.out.findings.push(found);
-            }
-        }
-        // MATCH-10: one finding for the pattern.
-        if let Some(most) = bound.values().map(|&(_, count)| count).max()
-            && most > 1
-        {
-            let line = self.line(pattern);
-            let mut leaves = names.iter().map(|&k| self.out.bindings[k].name);
-            if leaves.any(|leaf| self.line(leaf) != line) {
-                self.unstated(LINE_OF_A_FINDING);
-            }
-            if most > 2 || bound.values().filter(|&&(_, count)| count > 1).count() > 1 {
-                self.unstated(NAMES);
-            }
-            self.out.findings.push(finding("E-NAME-02", line));
-        }
-        Ok(names)
+        names
     }
+}
 
-    /// Where `(entered?)` stands in a branch of a `match`, or an operator that reads it at its
-    /// call, the model stops.
-    pub(super) fn bits_of_matches(&mut self) {
-        let defops = &self.out.defops;
-        let reads = |role: &Role| match *role {
-            Role::Entered { .. } => true,
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => defops[defop].reads,
-            _ => false,
+/// The case that a pattern is for; none in a bracket, where stands an error (MATCH-01).
+fn case<'a>(tree: &Tree<'a>, head: usize) -> &'a str {
+    module::written(tree.leaf(head).unwrap_or_default())
+}
+
+/// What names a branch of a `match` or an `xfade`: its case; where its pattern is a name or nests another
+/// case, the whole pattern with `_` for each name in it (RAND-02, SWAP-21).
+pub(crate) fn name_of_a_pattern(tree: &Tree<'_>, pattern: usize) -> String {
+    let parts = tree.children(pattern);
+    if !parts.is_empty() && parts.iter().all(|&part| tree.leaf(part).is_some()) {
+        return case(tree, parts[0]).to_string();
+    }
+    let mut text = String::new();
+    // What is left of each bracket around, the innermost last.
+    let mut around = vec![std::slice::from_ref(&pattern)];
+    while let Some(rest) = around.last_mut() {
+        let Some((&next, more)) = rest.split_first() else {
+            around.pop();
+            if !around.is_empty() {
+                text.push(')');
+            }
+            continue;
         };
-        if self.out.in_a_match(reads) {
-            self.out.boxed = Some(MATCH_ENTRY);
+        *rest = more;
+        if around.len() > 1 {
+            text.push(' ');
+        }
+        match tree.children(next) {
+            [] => text.push('_'),
+            [first, parts @ ..] => {
+                text.push('(');
+                text += case(tree, *first);
+                around.push(parts);
+            }
         }
     }
+    text
 }

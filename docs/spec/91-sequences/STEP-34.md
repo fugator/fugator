@@ -128,7 +128,7 @@ Fehlt in der neuen Fassung der ganze Ablauf, ist auch seine Stelle verloren; kom
 
 ```python
 APART['sequence'] = 1
-OF_BRANCH.extend((STANDS, ENDED))
+OF_BRANCH.extend((STANDS, BEFORE, ENDED))
 KEPT.append(lambda facts: {(place, name) for s, steps in sequences(facts) for place, name, e in held_names(steps)})
 
 
@@ -143,19 +143,20 @@ def before_it(whole, step):
 
 
 def keys_of_steps(place, side):
-    """Each step of the sequence at this place, by its place: its name, its text and what stands before it, each of
-    the last two beside what kind of step it is (STEP-42)."""
+    """Each step of the sequence at this place, and what a form asks, by its place: its name, its text and what stands
+    before it, each of the last two beside what kind of step it is (STEP-42)."""
     whole, found = side.nodes[place], {}
     for what, node in steps_at(place, side):
-        if what != 'asked':
-            q = written_at(node, side.facts)
-            found[q] = (what == 'waits' and step_name(node) or None, (what, text_of(side.nodes[q])), (what, before_it(whole, side.nodes[q])))
+        q = node.path
+        found.setdefault(q, (what == 'waits' and step_name(node) or None, (what, text_of(side.nodes[q])), (what, before_it(whole, side.nodes[q]))))
     return found
 
 
 def partners(old, new, p):
     """The partner in B of each step of a sequence of A that has one, by their places."""
-    olds, news, pairs = keys_of_steps(old, p.a), keys_of_steps(new, p.b), {}
+    olds, news = keys_of_steps(old, p.a), keys_of_steps(new, p.b)
+    pairs = {q: r for q, (name, text, (what, before)) in olds.items() if what == 'unknown'
+             for r, others in news.items() if others[2][1] == before}      # a hole with what fills it (STEP-56)
     for k in range(3):                                    # the name, then the text, then the place
         for q, keys in olds.items():
             alike = [r for r, others in news.items() if others[k] == keys[k]]
@@ -166,8 +167,9 @@ def partners(old, new, p):
 
 
 def bodies(place, side):
-    """The places of the steps the sequence at this place can stand in: each is a body of its own."""
-    return [q for q, (name, (what, text), before) in keys_of_steps(place, side).items() if what in ('waits', 'lasts')]
+    """The places of the steps the sequence at this place can stand in or before, but for the forms it goes through: each
+    is a body of its own."""
+    return [q for q, (name, (what, text), before) in keys_of_steps(place, side).items() if what in ('waits', 'lasts', 'asked', 'unknown', None)]
 
 
 def in_sequence(place, p):
@@ -189,7 +191,7 @@ def in_sequence(place, p):
 
 def without_steps(node, steps, side):
     """The sequence with a leaf in place of each of these steps; the leaf keeps its text."""
-    if side.place(node) in steps:
+    if node.path in steps:
         return Atom(text_of(node), node.line, node.path)
     if isinstance(node, Seq):
         return Seq(node.open, tuple(without_steps(n, steps, side) for n in node.items), node.line, node.path)

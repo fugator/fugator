@@ -14,11 +14,13 @@ mod performing;
 mod request;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
+use crate::media::Media;
 use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
@@ -37,8 +39,10 @@ const CHARACTERS: usize = 4000;
 
 const ABOUT: &str = "The engine of Fugator, which computes programs in the language Fuga. Do not \
 guess what a program gives: run it and look at the picture. \"stops\" is no error of the program: \
-there the engine lacks a part of the language, or the time was over. A picture is a raster of Float with two axes, in greys. \
-What a finding means, the server of the specification says (model/mcp_server.py).";
+there the engine lacks a part of the language, or the time was over. \"where\" says at which word and \
+line, if it is one place; a word that the language does not have is most likely misspelled. A picture is \
+a raster of Float with two axes, in greys. What a finding means, the server of the specification says \
+(model/mcp_server.py).";
 
 /// What a server with a device says beside it.
 const ON_THE_GPU: &str = " This server computes rasters and pools on the GPU, and never on the CPU in \
@@ -53,29 +57,42 @@ struct Tool {
     takes: &'static [&'static str],
 }
 
-const TOOLS: [Tool; 5] = [
+const TOOLS: [Tool; 6] = [
     Tool {
         name: "run",
         reads_only: true,
         says: "Checks a program and, if it has no error, computes it as fast as it goes. What happens \
                outside, the lines ;; @ of the program say, such as ;; @ 12 speed 1.5 for tick 12 of \
                the island show, which has 120 in a second. Gives \"findings\", and \"ticks\" with the \
-               value and the effects of each tick, and pictures.",
+               value and the effects of each tick, and pictures. An entry with \"times\" stands for so many \
+               ticks one after the other whose entries read the same; where a value is cut short with …, \
+               as that of a large raster is, what is left out can differ.",
         takes: &["program", "file", "others", "size", "ticks", "pictures"],
     },
     Tool {
         name: "play",
         reads_only: false,
         says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
-               outside comes in with send. One program plays at a time.",
+               outside comes in with send. It reads its files, from the folder in which the program lies, \
+               and writes none. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
+    },
+    Tool {
+        name: "swap",
+        reads_only: false,
+        says: "Lets the program that plays go on as another version of itself, without a stop: what the \
+               new one has a place for, such as the value of a name with prev, goes on. Gives \
+               \"swapped\" with the number of its first tick, or \"kept\" with the reason why the old \
+               one plays on: an error, something that would get lost, or a part that the engine lacks.",
+        takes: &["program", "file", "others", "confirm"],
     },
     Tool {
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. Gives which it took, with the tick of show, and which it refused, \
-               with the reason.",
+               1.5, or a trigger. Gives which it took, with the tick \"at\" of show, 120 in a second, \
+               and \"after\", the number of the tick before it as look counts them, 60 in a second; and \
+               which it refused, with the reason.",
         takes: &["lines"],
     },
     Tool {
@@ -123,9 +140,19 @@ fn schema(name: &str) -> Json {
             "The numbers of the ticks whose picture to give, counted from 1, at most eight. Without \
              them the picture of the last tick.",
         ),
+        "confirm" => Json::object([
+            ("type", "boolean".into()),
+            ("default", Json::Bool(false)),
+            (
+                "description",
+                "Whether what the program holds may get lost where the new one has no place for it. \
+                 Whoever plays the program decides that."
+                    .into(),
+            ),
+        ]),
         "record" => text(
             "A new file *.fuga in that folder, for the program and what came in: run computes it \
-             again.",
+             again. In a folder that others names, a later call takes it for a module.",
         ),
         _ => list("string", "The lines, in their order."),
     }
@@ -143,6 +170,8 @@ pub struct Server {
     limit: Duration,
     /// Where the rasters and pools of the programs compute; without it on the CPU.
     device: Option<Opens>,
+    /// What reads their pictures, films and sounds.
+    media: Option<Arc<dyn Media>>,
     performing: Option<Performing>,
 }
 
@@ -153,6 +182,7 @@ impl Default for Server {
             folder: None,
             limit: LIMIT,
             device: None,
+            media: None,
             performing: None,
         }
     }
@@ -178,6 +208,11 @@ impl Server {
     /// The rasters and pools of its programs compute on this device, which each of them opens anew.
     pub fn on(self, device: Option<Opens>) -> Server {
         Server { device, ..self }
+    }
+
+    /// This reads the pictures, films and sounds of its programs, and plays their sound.
+    pub fn reading(self, media: Option<Arc<dyn Media>>) -> Server {
+        Server { media, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
@@ -220,6 +255,11 @@ impl Server {
                 let device = self.device.map(|opens| opens()).transpose()?;
                 let performing = Performing::begin(project, size(given)?, device, record);
                 Ok(self.performing.insert(performing).begun())
+            }
+            "swap" => {
+                let project = self.project(given)?;
+                let confirm = given.get("confirm") == Some(&Json::Bool(true));
+                self.playing()?.swapped(project, confirm)
             }
             "send" => {
                 let lines = given.get("lines").and_then(Json::items).unwrap_or_default();
@@ -266,12 +306,19 @@ impl Server {
         let mut device = self.device.map(|opens| opens()).transpose()?;
         let device = computes(&mut device);
         let mut answer = rehearse(&project, rehearsal, device, in_brief, Some(&mut keep))?;
+        for (number, tick) in (1..).zip(&mut answer.ticks) {
+            match &wanted {
+                Some(wanted) if wanted.contains(&number) => {}
+                Some(_) => tick.no_picture = None,
+                None => tick.hide_no_raster(),
+            }
+        }
         let mut pictures = Vec::new();
         for (number, picture) in &kept {
             answer.ticks[number - 1].picture = Some(named(&mut pictures, picture));
         }
         Ok(Given {
-            data: answer.json(),
+            data: answer.in_brief(),
             pictures,
         })
     }
@@ -297,12 +344,10 @@ impl Server {
             paths.collect::<Result<Vec<PathBuf>, String>>()
         };
         // A link in a folder can lead out of it.
-        let others = inside(files_of(&inside(others.collect())?)?)?;
-        gathered(
-            root,
-            &others,
-            self.folder.as_deref().unwrap_or(Path::new("")),
-        )
+        let record = self.performing.as_ref().and_then(Performing::record);
+        let others = inside(files_of(&inside(others.collect())?, record)?)?;
+        let project = gathered(root, &others, record, self.folder.as_deref())?;
+        Ok(project.confined().with_media(self.media.clone()))
     }
 
     /// The path of what lies in the folder under this name.
@@ -376,10 +421,19 @@ impl Tool {
                         && value.items().is_some_and(|of| of.len() <= PICTURES)
                 }
                 "others" | "lines" => is_list_of(|of| of.text().is_some()),
+                "confirm" => matches!(value, Json::Bool(_)),
                 _ => value.text().is_some(),
             };
             if !is_right {
-                return Err(format!("\"{name}\" is not {}", schema(name)));
+                let wanted = match name.as_str() {
+                    "ticks" => &format!("a number from 1 to {TICKS}, as one call computes no more"),
+                    "pictures" => &format!("a list of at most {PICTURES} numbers of ticks"),
+                    "others" => "a list of names",
+                    "lines" => "a list of lines",
+                    "confirm" => "true or false",
+                    _ => "a text",
+                };
+                return Err(format!("\"{name}\" is {wanted}"));
             }
         }
         match self.takes.contains(&"lines") && given.get("lines").is_none() {

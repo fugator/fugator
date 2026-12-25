@@ -9,8 +9,9 @@ use super::cells::Key;
 use super::instances::Context;
 use super::{Walk, over, put};
 use crate::column::{Column, Data};
+use crate::island::SECOND;
 use crate::op::Op;
-use crate::time::{self, LONG, Moment, OPEN_TIME, RATE, Timed};
+use crate::time::{self, LONG, Moment, RATE, Timed};
 
 impl Walk<'_, '_, '_> {
     /// The innermost `every-when` in whose body a node stands, with its instance: in its own code
@@ -55,15 +56,17 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Column, &'static str> {
         let data = match moment {
             Moment::Now => Data::ShowTime(vec![self.turn.clock.time(self.turn.k); active.len()]),
+            Moment::WallClock => self.wall_clock(self.tree.fields(id), &active)?,
             _ => of_a_length(moment, &self.length(instance, id), &active)?,
         };
         Ok(Column::new(data, active))
     }
 
-    /// The same where all lanes have one, in the body of this `every-when` in its lane there, if in
+    /// The same at this node where all lanes have one, in the body of this `every-when` in its lane there, if in
     /// one.
     pub(super) fn one_moment(
         &self,
+        node: usize,
         moment: Moment,
         slower: Option<(Key, usize)>,
     ) -> Result<Data, &'static str> {
@@ -73,6 +76,7 @@ impl Walk<'_, '_, '_> {
         };
         match moment {
             Moment::Now => Ok(Data::ShowTime(vec![self.turn.clock.time(self.turn.k)])),
+            Moment::WallClock => self.wall_clock(self.tree.fields(node), &[true]),
             _ => of_a_length(moment, &[length()], &[true]),
         }
     }
@@ -82,63 +86,61 @@ impl Walk<'_, '_, '_> {
         (instance, id): Key,
         timed: Timed,
         active: Vec<bool>,
-    ) -> Result<Column, &'static str> {
+    ) -> Column {
         let args = self.arguments(id).iter();
         let args: Vec<&Data> = args.map(|&k| &self.computed((instance, k)).data).collect();
-        let data = apply(timed, &args, &active)?;
-        Ok(Column::new(data, active))
+        Column::new(apply(timed, &args, &active), active)
     }
 }
 
 /// `tick-dt` or `tick-rate` where a tick has these lengths.
 fn of_a_length(moment: Moment, length: &[i128], active: &[bool]) -> Result<Data, &'static str> {
+    // A lane that does not compute has a value of no meaning.
+    let lanes = length.iter().zip(active);
+    let of = lanes.map(|(&length, &active)| if active { length } else { SECOND });
     Ok(match moment {
-        Moment::TickRate => Data::Float(each(active, |lane| time::rate(length[lane]).ok_or(RATE))?),
-        _ => Data::Duration(each(active, |lane| {
-            i64::try_from(length[lane]).map_err(|_| LONG)
-        })?),
+        Moment::TickRate => {
+            let rates = of.map(|length| time::rate(length).ok_or(RATE));
+            Data::Float(rates.collect::<Result<_, _>>()?)
+        }
+        _ => {
+            let lengths = of.map(|length| i64::try_from(length).map_err(|_| LONG));
+            Data::Duration(lengths.collect::<Result<_, _>>()?)
+        }
     })
 }
 
 /// What `seconds` or `cycle` gives for these arguments.
-pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Result<Data, &'static str> {
-    Ok(match (timed, args) {
+pub(super) fn apply(timed: Timed, args: &[&Data], active: &[bool]) -> Data {
+    match (timed, args) {
         (Timed::Seconds, [Data::Int(v)]) => {
-            Data::Duration(each(active, |lane| time::of_int(v[lane]).ok_or(OPEN_TIME))?)
+            Data::Duration(each(active, |lane| time::of_int(v[lane])))
         }
         (Timed::Seconds, [Data::Float(v)]) => {
-            Data::Duration(each(active, |lane| Ok(time::of_float(v[lane])))?)
+            Data::Duration(each(active, |lane| time::of_float(v[lane])))
         }
         (Timed::Seconds, [Data::ShowTime(v)]) => {
-            Data::Float(each(active, |lane| Ok(time::in_seconds(v[lane])))?)
+            Data::Float(each(active, |lane| time::in_seconds(v[lane])))
         }
         (Timed::Seconds, [Data::Duration(v)]) => {
-            Data::Float(each(active, |lane| Ok(time::in_seconds(v[lane].into())))?)
+            Data::Float(each(active, |lane| time::in_seconds(v[lane].into())))
         }
         (Timed::Cycle, [Data::ShowTime(t), Data::Duration(d)]) => {
-            Data::Float(each(active, |lane| {
-                time::share(t[lane], d[lane]).ok_or(OPEN_TIME)
-            })?)
+            Data::Float(each(active, |lane| time::share(t[lane], d[lane])))
+        }
+        // TIME-19.
+        (Timed::Cycle, [Data::Duration(t), Data::Duration(d)]) => {
+            Data::Float(each(active, |lane| time::share(t[lane].into(), d[lane])))
         }
         _ => unreachable!("the checker gives the arguments their types"),
-    })
+    }
 }
 
 /// One value for each lane; a lane that does not compute has one of no meaning.
-fn each<T: Clone + Default>(
-    active: &[bool],
-    value: impl Fn(usize) -> Result<T, &'static str>,
-) -> Result<Vec<T>, &'static str> {
+pub(super) fn each<T: Clone + Default>(active: &[bool], value: impl Fn(usize) -> T) -> Vec<T> {
     let lanes = active.iter().enumerate();
-    lanes
-        .map(|(lane, &active)| {
-            if active {
-                value(lane)
-            } else {
-                Ok(T::default())
-            }
-        })
-        .collect()
+    let of = |(lane, &active)| if active { value(lane) } else { T::default() };
+    lanes.map(of).collect()
 }
 
 /// An operator over times, lane by lane (TIME-05, TIME-06); none where an argument is no time. A
@@ -171,7 +173,8 @@ pub(super) fn over_times(op: Op, args: &[&Column]) -> Option<Data> {
         }
         for &(point, next) in rest {
             so_far = match op {
-                Op::Add => (so_far.0, so_far.1.wrapping_add(next)),
+                // With a point of time on either side the sum is one (TIME-15).
+                Op::Add => (so_far.0 || point, so_far.1.wrapping_add(next)),
                 _ => (so_far.0 && !point, so_far.1.wrapping_sub(next)),
             };
             if !so_far.0 {

@@ -8,6 +8,7 @@ fn main() -> ExitCode {
     let engine = Engine {
         name: "fugator",
         device: None,
+        media: None,
     };
     engine.called()
 }

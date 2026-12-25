@@ -34,6 +34,16 @@ Ebenso hinter `:from` ([[PORT-01]]):
 (defisland zaehl :tick 60 :out [(n Int :init 0)] (send 1 -> n))
 ```
 
+Ein leerer Eintrag im Kopf einer Island nennt nichts, was ein Modul sehen könnte:
+
+```fuga finding=E-FORM-03@2
+(module haupt)
+(defisland zaehl :tick 60 :out [()] (send 1 -> n))
+1
+;; ---
+(module takt)
+```
+
 `anzeige` sieht `zaehl` über sein `use`:
 
 ```fuga clean value=0,1,1,1
@@ -77,7 +87,7 @@ Bringt `use` den Namen nicht, sieht ihn das Modul nicht ([[MOD-08]], [[MOD-13]])
 ```fuga finding=E-NAME-07@3,E-NAME-07@3,E-NAME-07@6,E-NAME-07@7,E-NAME-07@8
 (module haupt)
 (use pult :only [eins])
-(defisland i :tick 60 :in [(hell Float :from show) (los Unit :from los)]
+(defisland i :tick 60 :in [(hell Float :from show) (los (Events Unit) :from los)]
   :out [(n Int :init 0)]
   (send 1 -> n))
 (let [a (stored start)]

@@ -3,7 +3,7 @@ type: rule
 id: RESET-02
 title: "Neubeginn"
 status: decided
-source: "kern 4.3 (E4); der Fall in nativem Code steht als Kasten im Kapitel"
+source: "kern 4.3 (E4)"
 ---
 # RESET-02 Neubeginn
 
@@ -80,7 +80,12 @@ Auch Zustand in den Instanzen eines `for-each` beginnt neu, denn jedes Element h
       (let [n (+ (prev n 0) p)] n))))
 ```
 
-Den letzten Fall nach "auch", native Operatoren, kann das Modell nicht zeigen; für ihn steht im Kapitel ein Kasten.
+Der letzte Fall nach "auch", native Operatoren, an `delay` ([[NATIVE-08]]): Im dritten Tick beginnt es neu, und älter als 3 ist dann kein Wert mehr. Was an einem `defnative` daraus folgt, sagt [[NATIVE-42]]; das Modell rechnet ihn nicht (Kasten `native-code` in [[89-native]]).
+
+```fuga clean value=1,1,3,3,4,5
+(let [t (+ (prev t 0) 1)]
+  (reset-when (= t 3) (delay t 0.015)))
+```
 
 ## Modell
 
@@ -95,6 +100,9 @@ def eval_reset_when(node, env, run):
         run = Run({cell: v for cell, v in run.cells.items() if not any(lies_in(cell[0], e.path) for e in body)},
                   run.fresh, run.anew, run.types, run.effects, run.island, run.slower, run.size, run.on_gpu)
     return evaluate_body(body, env, run)
+
+
+OWN_NEEDS.append('reset-when')
 ```
 
 Der Körper kann mehrere Ausdrücke haben ([[LET-05]]); neu beginnt der Zustand in allen. Hier sendet der erste Ausdruck den Zähler, der zweite gibt den Wert. Die Sitzung rechnet ohne den Prüfer, und im dritten Tick beginnt der Zähler wieder bei 1:

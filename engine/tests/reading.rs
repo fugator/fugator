@@ -38,6 +38,7 @@ fn rasters(text: &str) -> Vec<(Vec<u32>, Vec<String>)> {
             Texels::Int(of) => of.iter().map(|n| format!("{n:?}")).collect(),
             Texels::Float(of) => of.iter().map(|x| format!("{x:?}")).collect(),
             Texels::Bool(of) => of.iter().map(|b| format!("{b:?}")).collect(),
+            of => of.values().map(|value| format!("{value:?}")).collect(),
         }
     };
     let ticks = ticks.into_iter().map(|tick| match tick.value {
@@ -185,7 +186,8 @@ fn a_filter_has_the_edge_rules_of_a_texel() {
 #[test]
 fn a_filter_mixes_what_lies_around() {
     let read = |raster: &str, edge: &str, place: &str| {
-        let read = format!("(generate (vox 64 4 1) (fn [p] (sample {raster} {place} {edge})))");
+        let read = format!("(generate (vox 64 4 1) (fn [p] (sample r {place} {edge})))");
+        let read = format!("(let [r {raster}] {read})");
         let texels = rasters(&program(&read)).into_iter();
         let texels = texels.map(|(_, of)| of.iter().map(|x| x.parse().unwrap()).collect());
         texels.collect::<Vec<Vec<f32>>>()

@@ -249,6 +249,56 @@ fn a_vector_has_fields_to_look_back_at() {
     }
 }
 
+/// PREV-16: whatever stands behind the start value of a `prev` and is neither `:reset` with an expression nor
+/// `:resize` with a value is as wrong as any other thing there, and what is wrong in it is found all the same.
+#[test]
+fn nothing_else_stands_behind_a_start_value() {
+    let findings = |behind: &str| match answer(&format!("(let [n (prev n 0 {behind})]\n n)"), 3) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{behind}: {other:?}"),
+    };
+    let first = findings("1");
+    for behind in [
+        "true",
+        ":reset",
+        ":resize",
+        ":init 1",
+        "1 2",
+        ":reset true 1",
+        ":reset true :resize :keep",
+        "(nobody)",
+    ] {
+        assert_eq!(findings(behind), first, "{behind}");
+        let inside = findings(&format!("{behind} 1\n(+ 1 true)"));
+        assert!(first.iter().all(|of| inside.contains(of)), "{behind}");
+        assert!(inside.iter().any(|of| !first.contains(of)), "{behind}");
+    }
+}
+
+/// PREV-04: a `prev` over the same name in the start value of another one gets the hint where the inner one
+/// stands, whatever has the name: a binding or a definition.
+#[test]
+fn every_name_has_the_hint_on_a_second_prev() {
+    let hints = |before: &str, last: &str, after: &str| {
+        let text = format!("{before}\n(+ 1\n(prev Rot (prev Rot {last}))){after}");
+        let (Outcome::Error { findings } | Outcome::Values { findings, .. }) = answer(&text, 3)
+        else {
+            panic!("{text}");
+        };
+        let hints = findings.into_iter().filter(|of| of.code == "W-HINWEIS-02");
+        hints.map(|of| of.line).collect::<Vec<_>>()
+    };
+    let of_a_binding = hints("(let [Rot 1]", "1", ")");
+    assert!(!of_a_binding.is_empty());
+    for definition in [
+        "(defop Rot [] -> Int 1)",
+        "(defrecord Rot (a Int))",
+        "(defenum Farbe (Rot) (Gelb))",
+    ] {
+        assert_eq!(hints(definition, "1", ""), of_a_binding, "{definition}");
+    }
+}
+
 /// ADR-0053 sentence 5: no depth of `if` or `prev` makes the engine abort.
 #[test]
 fn no_depth_of_if_or_prev_aborts() {

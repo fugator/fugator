@@ -76,9 +76,19 @@ L L L L  (count [(g)])
 L L L L  [(g)]
 ```
 
+Hinter `:key` rechnet ein Ausdruck in einem Tick für jedes Element ([[INCR-09]]). Im ersten Tick läuft die Liste hier für das erste Element und steht für das zweite; im Bericht gilt das stärkere Zeichen:
+
+```pycon
+>>> report('(for-each [x [5 6] :key (+ x (count [1 2]))] x)')
+L S S S  (for-each [x [5 6] :key (+ x (count [1 2]))] x)
+L S S S  [5 6]
+L S S S  (count [1 2])
+L S S S  [1 2]
+```
+
 ## Modell
 
-Der Bericht gibt einem Ausdruck sein Zeichen, wenn er in einem Tick zum ersten Mal gebraucht wird. Er läuft, wenn er zum ersten Mal gebraucht wird ([[INCR-02]]), wenn sich ein Eingang seit der Auswertung geändert hat, nach der er zuletzt lief, oder wenn er nicht rein ist; sonst steht er, oder er darf laufen ([[INCR-08]], [[INCR-22]]).
+Der Bericht gibt einem Ausdruck in jedem Tick, in dem er gebraucht wird, ein Zeichen. Rechnet er in einem Tick mehrmals, wie hinter `:key` für jedes Element ([[EACH-12]]), gilt das stärkste: `L` vor `D` vor `S` (`occurrence` in [[71-incremental]]). Er läuft, wenn er zum ersten Mal gebraucht wird ([[INCR-02]]), wenn sich ein Eingang seit der Auswertung geändert hat, nach der er zuletzt lief, oder wenn er nicht rein ist; sonst steht er, oder er darf laufen ([[INCR-08]], [[INCR-22]]).
 
 ```python
 def letter(report, s, node, run, inputs):

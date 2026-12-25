@@ -21,23 +21,26 @@ use crate::block::{Kind, Stage};
 use crate::check::Checked;
 use crate::compute::{self, Cells};
 use crate::effect::Goal;
-use crate::island::Clock;
-use crate::kernel::Device;
+use crate::island::{Clock, MAX_DT};
+use crate::kernel::By;
+use crate::light::Lights;
+use crate::media::Played;
 use crate::module::Modules;
-use crate::part::FAULT;
-use crate::port::{Owner, Post, Turn};
+use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
-use crate::source::{Happens, Show};
-use crate::{Input, Recording, Tick};
+use crate::sound::Sounds;
+use crate::source::{Halt, Happens, Show};
+use crate::{Input, Recording, Tick, Value};
 
-pub(crate) use live::play;
+pub(crate) use live::{Judged, play};
 
 /// The box of the model where an island would begin after a restart at another time than the restart.
 const TIME_VALUES: &str = "time-values";
 
 /// A program that the checker has passed.
 pub(crate) struct Version<'b> {
+    pub(crate) text: &'b str,
     /// The modules of the program as one tree, before any `|>` in it is written out.
     pub(crate) written: Tree<'b>,
     pub(crate) modules: &'b Modules,
@@ -57,12 +60,14 @@ impl Version<'_> {
 }
 
 /// One island in a run, `main` among them; `show` is a [`Show`].
-struct Running<'v> {
+struct Running {
     owner: Owner,
-    name: &'v str,
+    name: String,
     clock: Clock,
     samples: bool,
     exact: bool,
+    /// The longest its `tick-dt` can be, if there is one (ISLAND-28).
+    longest: Option<i128>,
     /// What a tick computes: the inputs, then the expressions.
     roots: Vec<usize>,
     /// How many ticks have begun.
@@ -74,21 +79,53 @@ struct Running<'v> {
     cells: Cells,
 }
 
-impl Running<'_> {
+impl Running {
     fn begins(&self) -> i128 {
         self.clock.begins(self.begun)
     }
+
+    fn reads(&self) -> Reads {
+        Reads {
+            clock: self.clock,
+            samples: self.samples,
+            begun: self.begun,
+        }
+    }
 }
 
-/// A run: a version of the program, and what of it changes from tick to tick.
-struct Session<'v> {
-    version: &'v Version<'v>,
+/// What was sent to a device that takes messages: which of [`Outside::sinks`](crate::port::Outside) it is, when the tick
+/// began that sent it, and the message.
+type Told = (usize, i128, Value);
+
+/// What the ticks give beside what goes on within the run.
+#[derive(Default)]
+struct Given {
+    /// What `main` does in each of its ticks.
+    ticks: Vec<Tick>,
+    /// What goes out to devices; none where there is no one around.
+    out: Option<Out>,
+}
+
+/// What goes out to devices beside what `main` shows.
+#[derive(Default)]
+struct Out {
+    /// What was sent to them, in its order.
+    told: Vec<Told>,
+    /// What the outputs for sound get from each tick that can give something there, in its order.
+    heard: Vec<(String, Played)>,
+}
+
+/// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
+/// as another one can take its place.
+struct Session {
     /// Its number among the runs of the block (ID-03).
     number: u32,
     /// In the order of their names.
-    running: Vec<Running<'v>>,
+    running: Vec<Running>,
     show: Show,
     post: Post,
+    lights: Lights,
+    sounds: Sounds,
     /// The names of the islands that ended with a swap.
     gone: HashSet<String>,
 }
@@ -101,49 +138,60 @@ pub(crate) fn run(
     stages: &[Stage],
     recording: &Recording,
     script: Vec<Happens>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+    mut by: By<'_>,
     each: &mut dyn FnMut(Tick) -> ControlFlow<()>,
-) -> Result<(), &'static str> {
-    let mut session = Session::begin(&versions[0], 0, 0, script, !stages.is_empty())?;
+) -> Result<(), Halt> {
+    let mut version = &versions[0];
+    let mut session = Session::begin(version, 0, 0, !stages.is_empty())?;
+    let show = &mut session.show;
+    show.follow(script, &version.scoped, &version.checked)?;
     let mut stages = stages.iter().peekable();
-    let mut ticks = Vec::new();
+    let mut given = Given::default();
     let mut wanted = 0;
     for input in recording.inputs() {
         match input {
             Input::Tick => wanted += 1,
-            Input::Script(_) => continue,
+            Input::Script { .. } => continue,
         }
         if let Some(stage) = stages.next_if(|stage| stage.after < wanted) {
-            let version = &versions[stage.version];
-            session = match stage.kind {
-                Kind::Restart => session.restarted(version, stage.confirm)?,
-                Kind::Swap => session.swapped(version, stage.confirm)?,
+            let to = &versions[stage.version];
+            let changes = match stage.kind {
+                Kind::Swap => true,
+                // Then a swap leads to the version the host starts with, if it is another one
+                // (STORE-29).
+                Kind::Restart => {
+                    session = session.restarted(version)?;
+                    !version.is_the_same(to)
+                }
             };
+            if changes && let Some(after) = session.swapped([version, to], stage.confirm)? {
+                (session, version) = (after, to);
+            }
         }
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(now, &mut ticks, device.as_deref_mut())?;
+            session.compute(version, now, &mut given, by.again())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
-                session.forget();
+                session.forget(None);
             }
         }
-        if ticks.drain(..).try_for_each(&mut *each).is_break() {
+        let mut ticks = given.ticks.drain(..);
+        if ticks.try_for_each(&mut *each).is_break() {
             break;
         }
     }
     Ok(())
 }
 
-impl<'v> Session<'v> {
+impl Session {
     /// A run of this version from time `now` on: each island begins without state, with its first
     /// tick from then on. Another version may follow where the cells keep everything.
     fn begin(
-        version: &'v Version<'v>,
+        version: &Version<'_>,
         number: u32,
         now: i128,
-        script: Vec<Happens>,
         keeps: bool,
     ) -> Result<Self, &'static str> {
         let Version {
@@ -154,10 +202,11 @@ impl<'v> Session<'v> {
         } = version;
         let main = Running {
             owner: Owner::Main,
-            name: "main",
+            name: "main".to_string(),
             clock: Clock::DISPLAY,
             samples: false,
             exact: false,
+            longest: Some(MAX_DT),
             roots: scoped.main(tree),
             begun: Clock::DISPLAY.first_from(now),
             first: None,
@@ -169,10 +218,11 @@ impl<'v> Session<'v> {
             let inputs = island.inputs.iter().map(|entry| entry.name);
             running.push(Running {
                 owner: Owner::Island(index),
-                name: &island.name,
+                name: island.name.clone(),
                 clock: island.clock,
                 samples: island.samples,
                 exact: island.exact,
+                longest: island.longest(),
                 roots: inputs.chain(island.body.iter().copied()).collect(),
                 begun: island.clock.first_from(now),
                 first: None,
@@ -180,22 +230,32 @@ impl<'v> Session<'v> {
                 cells: Cells::new(keeps),
             });
         }
-        running.sort_by_key(|island| island.name);
+        running.sort_by(|a, b| a.name.cmp(&b.name));
         Ok(Session {
-            version,
             number,
             running,
-            show: Show::begin(tree, scoped, checked, script, now)?,
-            post: Post::new(tree, scoped)?,
+            show: Show::begin(tree, scoped, checked, now)?,
+            post: Post::new(tree, scoped, now)?,
+            lights: Lights::default(),
+            sounds: Sounds::default(),
             gone: HashSet::new(),
         })
     }
 
-    /// When the next tick of `main` begins: a restart and a swap take effect then.
-    fn now(&self) -> i128 {
+    fn main(&self) -> &Running {
         let mut islands = self.running.iter();
         let main = islands.find(|island| island.owner == Owner::Main);
-        main.expect("main runs").begins()
+        main.expect("main runs")
+    }
+
+    /// When the next tick of `main` begins: a restart and a swap take effect then.
+    fn now(&self) -> i128 {
+        self.main().begins()
+    }
+
+    /// How many ticks of `main` have begun.
+    fn ticks_of_main(&self) -> u64 {
+        self.main().begun
     }
 
     /// The next time at which a tick begins, if it lies before the end.
@@ -205,19 +265,21 @@ impl<'v> Session<'v> {
         (next < end).then_some(next)
     }
 
-    /// Computes the ticks that begin at this time, and gives what `main` does.
+    /// Computes the ticks that begin at this time.
     fn compute(
         &mut self,
+        version: &Version<'_>,
         now: i128,
-        ticks: &mut Vec<Tick>,
-        mut device: Option<&mut (dyn Device + 'static)>,
-    ) -> Result<(), &'static str> {
+        given: &mut Given,
+        mut by: By<'_>,
+    ) -> Result<(), Halt> {
         let Session {
-            version,
             number,
             running,
             show,
             post,
+            lights,
+            sounds,
             ..
         } = self;
         if show.begins() == now {
@@ -225,31 +287,37 @@ impl<'v> Session<'v> {
         }
         for island in running {
             while island.begins() == now {
-                let tick = turn(version, *number, island, post, device.as_deref_mut())?;
+                let out = given.out.as_mut().map(|out| (&mut *sounds, out));
+                let out = (&mut *post, &mut *lights, out);
+                let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
-                    ticks.push(tick);
+                    given.ticks.push(tick);
                 }
             }
         }
+        post.pictures.forget(now);
         Ok(())
     }
 
-    fn forget(&mut self) {
-        let islands = &self.running;
-        self.post.forget(|| {
-            let islands = islands.iter();
-            islands.map(|island| (island.clock, island.begun)).collect()
+    /// Drops the messages that no tick to come reads, also none of an island with this clock that a
+    /// swap may bring and that looks one tick back.
+    fn forget(&mut self, to_come: Option<Clock>) {
+        let to_come = to_come.map(|clock| Reads {
+            clock,
+            samples: false,
+            begun: clock.first_from(self.now()).saturating_sub(1),
         });
+        let islands = &self.running;
+        let there = || islands.iter().map(Running::reads).collect();
+        self.post.forget(there, to_come);
     }
 
     /// The host starts anew, before the next tick of `main`: `main` and every island that does not
     /// resume begin as at the first start, and one that does goes on; the `Stored` hold what the run
-    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28). Then a swap leads to the
-    /// version the host starts with, if it is another one (STORE-29).
-    fn restarted(self, to: &'v Version<'v>, confirm: bool) -> Result<Self, &'static str> {
-        let version = self.version;
+    /// left, and no message of it arrives (STORE-21 to STORE-24, STORE-28).
+    fn restarted(self, version: &Version<'_>) -> Result<Self, &'static str> {
         let now = self.now();
-        let mut session = Session::begin(version, self.number + 1, now, Vec::new(), true)?;
+        let mut session = Session::begin(version, self.number + 1, now, true)?;
         session.post.store = self.post.store.left()?;
         for (island, before) in session.running.iter_mut().zip(self.running) {
             let resumes = match island.owner {
@@ -259,11 +327,6 @@ impl<'v> Session<'v> {
                 _ => false,
             };
             if resumes {
-                // The model lets no `every-when` run after a restart that a swap has changed, though
-                // this one goes on as if it had not stopped.
-                if before.cells.waits() {
-                    return Err(FAULT);
-                }
                 *island = before;
                 island.resumed = true;
             } else if island.begins() != now {
@@ -274,10 +337,7 @@ impl<'v> Session<'v> {
         if session.show.begins() != now {
             return Err(TIME_VALUES);
         }
-        match version.is_the_same(to) {
-            true => Ok(session),
-            false => session.swapped(to, confirm),
-        }
+        Ok(session)
     }
 }
 
@@ -285,9 +345,9 @@ impl<'v> Session<'v> {
 fn turn(
     version: &Version<'_>,
     run: u32,
-    island: &mut Running<'_>,
-    post: &mut Post,
-    device: Option<&mut (dyn Device + 'static)>,
+    island: &mut Running,
+    (post, lights, mut out): (&mut Post, &mut Lights, Option<(&mut Sounds, &mut Out)>),
+    by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
         tree,
@@ -299,31 +359,45 @@ fn turn(
     island.begun += 1;
     let mut turn = Turn {
         owner: island.owner,
-        name: island.name,
+        name: &island.name,
         k,
         since: k - *island.first.get_or_insert(k),
         run,
         clock: island.clock,
         samples: island.samples,
-        exact: island.exact,
+        longest: island.longest,
         elements: &checked.elements,
         post,
-        device,
+        by,
     };
     let cells = &mut island.cells;
     let typed = &checked.typed;
     let (value, sent) = compute::tick(tree, scoped, typed, &island.roots, cells, &mut turn)?;
+    if let Some((sounds, out)) = &mut out {
+        out.heard.extend(sounds.hear((tree, scoped), &turn, &sent));
+    }
+    let outside = &scoped.outside;
     let mut effects = Vec::new();
     for (goal, effect) in sent {
         let (sent, leaves) = (island.clock.time(k), island.clock.begins(k));
         match goal {
             Goal::Main(output) | Goal::Own(output) => {
                 post.send(output, sent, leaves, &effect.value)?;
+                // PORT-45.
+                if let Some(sink) = outside.outputs[output].to {
+                    lights.give((sent, leaves), outside, sink, &effect.value);
+                }
             }
+            Goal::Shown(sink) => lights.give((sent, leaves), outside, sink, &effect.value),
             Goal::Stored(stored) => {
-                let stored = &scoped.outside.stored.all[stored];
+                let stored = &outside.stored.all[stored];
                 let store = &mut post.store;
-                store.save(stored, island.name, (sent, leaves), &effect.value)?;
+                store.save(stored, &island.name, (sent, leaves), &effect.value)?;
+            }
+            Goal::Told(sink) => {
+                if let Some((_, out)) = &mut out {
+                    out.told.push((sink, leaves, effect.value.clone()));
+                }
             }
             Goal::None => {}
         }

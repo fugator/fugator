@@ -56,6 +56,36 @@ fn ticking(body: &str) -> String {
     format!("(let [t (+ (prev t 0) 1)] {body})")
 }
 
+/// COLL-30: what gives an operation its function has the finding of the function where it has an effect.
+#[test]
+fn no_effect_stands_in_a_delegate() {
+    for operation in [
+        "(filter [1 2] ?)",
+        "(fold 0 [1 2] ?)",
+        "(iterate 0 2 ?)",
+        "(iterate-all 0 2 ?)",
+    ] {
+        let binder = match operation.starts_with("(filter") {
+            true => "x",
+            false => "a x",
+        };
+        let value = match operation.starts_with("(filter") {
+            true => "true",
+            false => "a",
+        };
+        let program = |delegate: String| operation.replace('?', &delegate);
+        let effect = "(when true (nothing))";
+        let beside = program(format!("(let [u {effect}] (fn [{binder}] {value}))"));
+        let inside = program(format!("(fn [{binder}] (let [u {effect}] {value}))"));
+        let given = answer(&beside);
+        assert!(
+            matches!(given, Outcome::Error { .. }),
+            "{beside}: {given:?}"
+        );
+        assert_eq!(given, answer(&inside), "{operation}");
+    }
+}
+
 /// COLL-46, COLL-50: `sum` is the `fold` with `+` from 0, and `count` the one that adds 1.
 #[test]
 fn an_aggregate_is_a_fold() {
@@ -198,6 +228,49 @@ fn a_filter_empties_places_and_moves_nothing() {
     }
 }
 
+/// COLL-21: events or a pool beside another collection of a `for-each` are an error, whichever of the two comes
+/// first.
+#[test]
+fn events_and_pools_stand_alone_in_a_for_each() {
+    const ISLAND: &str = "(defisland a :tick 60 :out [(e (Events Int))] (send 1 -> e))";
+    let found = |heads: [&str; 2]| {
+        let text = format!("{ISLAND}\n(for-each [x {} y {}] 1)", heads[0], heads[1]);
+        match answer(&text) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let first = found(["(port a e)", "[1 2]"]);
+    for alone in [
+        "(port a e)",
+        "(pool Int :capacity 2 :domain :cpu)",
+        "(pool Int :capacity 2)",
+    ] {
+        for beside in ["[1 2]", "(iterate-all 0 3 (fn [s i] i))"] {
+            assert_eq!(found([alone, beside]), first, "{alone} {beside}");
+            assert_eq!(found([beside, alone]), first, "{alone} {beside}");
+        }
+    }
+}
+
+/// TYPE-29: an empty list whose type nothing says has its finding also where it stands for the type of a
+/// pool, beside what else is wrong there.
+#[test]
+fn an_empty_list_has_its_finding_as_the_type_of_a_pool() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let of_a_list = found("(count [])");
+    for pool in [
+        "(pool [] :capacity 2 :domain :cpu)",
+        "(pool [] :capacity 2)",
+    ] {
+        let of_a_pool = found(&format!("(count {pool})"));
+        assert!(of_a_list.iter().all(|of| of_a_pool.contains(of)), "{pool}");
+    }
+}
+
 /// ADR-0053 sentence 5: many lanes that share lists, of which some take one and some another, give
 /// what those lanes give apart from one another.
 #[test]
@@ -245,8 +318,44 @@ fn a_tick_has_a_limit_of_elements() {
     ] {
         assert_eq!(stop(text), "more elements than the engine counts", "{text}");
     }
+    // So does a record that holds one twice, in every lane that names it.
+    let mut records = "(defrecord R0 (a Float) (b Float))\n".to_string();
+    let mut bound = "r0 (R0 :a 1.0 :b 1.0)".to_string();
+    for k in 1..12 {
+        let before = k - 1;
+        records += &format!("(defrecord R{k} (a R{before}) (b R{before}))\n");
+        bound += &format!(" r{k} (R{k} :a r{before} :b r{before})");
+    }
+    for body in ["r11", "(prev r11 r11)"] {
+        let text = format!("{records}(let [{bound}] (count (for-each [x (range 100000)] {body})))");
+        assert_eq!(
+            stop(&text),
+            "more elements than the engine counts",
+            "{body}"
+        );
+    }
     let text = "a".repeat(20_000);
     let text = format!("(for-each [x (range 1000000)] \"{text}\")");
+    assert_eq!(stop(&text), "more elements than the engine counts");
+}
+
+/// ADR-0053 sentence 5: each name of a value counts like a value of its own, although they share it until
+/// lanes come to them.
+#[test]
+fn names_of_a_large_value_count() {
+    let program = |names: usize| {
+        let fields = |of: &str| -> String { (0..64).map(|k| format!("{of}{k} ")).collect() };
+        let record = fields("(a").replace(' ', " Float) ");
+        let value = fields(":a").replace(' ', " x ");
+        let bound: String = (0..names).map(|k| format!("n{k} v ")).collect();
+        let read: String = (0..names).map(|k| format!("n{k}.a1 ")).collect();
+        format!(
+            "(defrecord R {record})\n(sum (for-each [y (range 2000)] \
+             (let [x (float y) v (R {value}) {bound}] (+ {read} x))))"
+        )
+    };
+    values(&program(9));
+    let text = program(300);
     assert_eq!(stop(&text), "more elements than the engine counts");
 }
 

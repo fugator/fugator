@@ -32,9 +32,6 @@ pub fn draw(program: &str, to: Option<&str>) -> Result<(), String> {
     }
     let graph = of_text(&text).map_err(|failure| match failure {
         Failure::Error { line } => format!("{program}: the text cannot be read at line {line}"),
-        Failure::Unplaced => {
-            format!("{program}: the text cannot be read: a bracket or a string does not close")
-        }
         Failure::Lines => format!("{program}: the text has more lines than the engine counts"),
     })?;
     let layout = Layout::of(&graph);

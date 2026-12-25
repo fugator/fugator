@@ -132,22 +132,12 @@ KERN_FORMS.extend([*STEP_WORDS, 'repeat', 'together'])    # they stand in no cha
 
 ## Durch den Ablauf gehen
 
-`ways` nennt zu einer Form, was der Ablauf an ihr rechnet und welche Wege von ihr weiterführen; `role` sagt, was ein Schritt für seinen Ablauf ist, und `steps_in` zählt die Schritte in der Folge des Textes auf. Ein Schritt, der als Kette aus `|>` dasteht, ist der Aufruf, für den sie steht ([[REWRITE-02]]). Dass ein Ablauf Zustand ist, sagt dem Prüfer der Eintrag in `CELLS`.
+`ways` nennt zu einer Form, was der Ablauf an ihr rechnet und welche Wege von ihr weiterführen; `role` sagt, was ein Schritt für seinen Ablauf ist, und `steps_in` zählt die Schritte in der Folge des Textes auf. Dass ein Ablauf Zustand ist, sagt dem Prüfer der Eintrag in `CELLS`.
 
 ```python
 def noted(node, key, facts):
     """Did the scanner note this node under the key?"""
     return any(n is node for n in facts.notes.get(key, []))
-
-
-def written_out(step, facts):
-    """A step that is a chain of |> as the call it stands for (REWRITE-02)."""
-    return next((whole for node, whole in facts.notes.get('pipes', []) if node is step), step)
-
-
-def written_at(node, facts):
-    """Where a step stands: of the call a chain of |> stands for, the place of the chain."""
-    return next((step.path for step, whole in facts.notes.get('pipes', []) if whole is node), node.path)
 
 
 def ways(node, facts):
@@ -171,10 +161,12 @@ def ways(node, facts):
 
 
 def torn(node, facts):
-    """The parts of an if, a when or a repeat that is not written as it must be: which of them is which, the repair says,
-    but a step among them stands right (STEP-03)."""
+    """The parts of an if, a when, a repeat or a cond that is not written as it must be: which of them is which, the
+    repair says, but a step among them stands right (STEP-03)."""
     broken = node.path in facts.notes.get('apart', {}) or miscounted_when(node, facts)
-    return node.items[1:] if broken and node.items[0].text in ('if', 'when', 'repeat') else ()
+    if broken and head_of(node) == 'cond':
+        return expressions_in_cond(node)
+    return node.items[1:] if broken and head_of(node) in ('if', 'when', 'repeat') else ()
 
 
 def miscounted_when(node, facts):
@@ -200,7 +192,7 @@ def role(step, facts):
     if noted(step, 'together', facts):
         return 'together'
     asked, on = ways(step, facts) or ((), ())
-    inside = {role(written_out(s, facts), facts) for way in on for s in way}
+    inside = {role(s, facts) for way in on for s in way}
     if noted(step, 'repeat', facts) or any(waiting_there(a, facts) for a in asked) or inside - {'unknown', None}:
         return head_of(step)
     if 'unknown' in inside or any(is_blank(a) for a in asked) or miscounted_when(step, facts) or like_hole(ending(step, facts)[1], facts):
@@ -211,18 +203,17 @@ def role(step, facts):
 def steps_in(steps, facts):
     """(role, node) of each of these steps and of those in them, in the order of the text; also ('asked', node) of what
     the sequence asks when it comes to a form it goes through, 'waits' where that is a waiting step."""
-    for step in steps:
-        node = written_out(step, facts)
+    for node in steps:
         what = role(node, facts)
         yield what, node
         asked, on = ((), (node.items[1:],)) if what == 'together' else ways(node, facts) or ((), ()) if what not in ('waits', 'lasts', None) else ((), ())
         for a in asked:
-            yield ('asked' if what == 'repeat' or not waiting_there(a, facts) else role(a, facts)), written_out(a, facts)
+            yield ('asked' if what == 'repeat' or not waiting_there(a, facts) else role(a, facts)), a
         for way in on:
             yield from steps_in(way, facts)
         for part in torn(node, facts):
-            if role(written_out(part, facts), facts) is None:
-                yield 'asked', written_out(part, facts)
+            if role(part, facts) is None:
+                yield 'asked', part
             else:
                 yield from steps_in((part,), facts)
 
@@ -237,6 +228,26 @@ def sequences(facts):
 CELLS.append(lambda facts: [(node, 'die Stelle eines Ablaufs') for node in facts.notes.get('sequences', [])])    # STEP-04
 ```
 
+Wo etwas scheitert, folgt der Prüfer dem fehlenden Wert auch durch einen Ablauf ([[88-failure]]): Fehlt einem Warteschritt oder etwas, das der Ablauf bei der Ankunft rechnet, ein Wert, bleibt seine Stelle ([[STEP-30]], [[STEP-57]]). Der Wert hinter `stay` ist der des Ablaufs ([[STEP-16]]); eine Handlung bleibt nur für sich aus ([[STEP-31]]).
+
+```python
+def way_in_sequence(node, k, facts):
+    if noted(node, 'waiting-steps', facts):
+        if head_of(node) == 'stay' and k == 1:
+            return [s.path for s, steps in sequences(facts) if any(step is node for what, step in steps)], [], []
+        return [node.path], [node.path], []
+    return ([], [], []) if any(noted(node, key, facts) for key in ('sequences', 'repeat', 'together')) else None
+
+
+def places_kept(facts):
+    return [Stays(step.path, f'der Zustand von sequence in Zeile {s.line}', 'cell')
+            for s, steps in sequences(facts) for what, step in steps if what in ('waits', 'asked')]
+
+
+WAYS.append(way_in_sequence)
+STAYS.append(places_kept)
+```
+
 ![[STEP-03]]
 
 ![[STEP-04]]
@@ -248,6 +259,7 @@ PLACE = '(sequence)'      # the cell of a sequence that has begun: RUNNING_ON, a
 RUNNING_ON = 'läuft'
 STANDS = '(stands)'       # the cell of a step a sequence stands in: the time since the step began
 LEFT = '(left)'           # the cell of a repeat with :times: how many rounds come after this one
+BEFORE = '(before)'       # the cell of a step, or of what a form asks, before which the sequence stands for lack of a value (STEP-30, STEP-31)
 ENDED = '(ended)'         # the cell of a step the sequence stands behind, and nothing comes yet: how long ago it ended (STEP-26, STEP-50)
 FROM = '(from)'           # what a step that lasts tells its sequence in the tick in which it begins: how long before the tick (STEP-28)
 
@@ -271,7 +283,7 @@ def roles(trees):
     if 'sequence' not in {n.items[0].text for tree in trees for n in nodes_in(tree) if is_call(n)}:
         return {}
     facts = facts_of(trees)
-    return {('role', written_at(node, facts)): (what, lasting(node, facts) if what == 'lasts' else None)
+    return {('role', node.path): (what, lasting(node, facts) if what == 'lasts' else None)
             for s, steps in sequences(facts) for what, node in steps}
 
 
@@ -286,7 +298,9 @@ def eval_sequence(node, env, run):
     if isinstance(end, Past):                             # it stands behind its last step, and does nothing more (STEP-19)
         run.fresh[(node.items[-1].path, ENDED)] = end.ago
         return UNIT
-    return end.value
+    if isinstance(end.value, NoValue) and run.types.get(written(node.path)) != 'Unit':
+        raise Missing(end.value)
+    return UNIT if isinstance(end.value, NoValue) else end.value
 
 
 def through(steps, ago, env, run):
@@ -310,6 +324,8 @@ def still_in(node, run):
 def go(step, ago, env, run):
     """One step, or what a form asks: the sequence comes to it, `ago` before the tick, or stands in it (`ago` None)."""
     what, sequence = run.types.get(('role', written(step.path)), (None, None))
+    if ago is None and (step.path, BEFORE) in run.cells:  # it comes to it again
+        ago = 0
     if ago is not None:
         run = begun(step.path, run)
     if ago is None and (step.path, ENDED) in run.cells:   # what comes behind it begins with this tick (STEP-50)
@@ -365,45 +381,44 @@ Ein Warteschritt hat zwei Typen: den des Werts, den er dem Ablauf gibt, solange 
 @typer('sequence')
 def type_sequence(node, t):
     """The type of the values its waiting steps give (STEP-17); without one it only acts, and is Unit."""
-    value, stays = t.var(node.line), []
+    stays = []
     for s in node.items[1:]:
-        type_step(s, value, stays, t)
+        type_step(s, stays, t)
     if not stays:                                         # what the checker does not know may be a step with a value
         return ANY if any(what == 'unknown' for what, s in steps_in(node.items[1:], t.facts)) else UNIT_TYPE
-    return no_function(value, node, t) if all(fits for s, fits in stays) else ANY    # where they do not fit, only that (TYPE-25)
+    return no_function(t.together(stays, STAYS_TEXT), node, t)
 
 
-def type_step(step, value, stays, t):
+STAYS_TEXT = 'die Warteschritte des Ablaufs'
+
+
+def type_step(node, stays, t):
     """One step, and those in it: each waiting step gives the sequence a value, and as an expression each step is Unit (STEP-40)."""
-    node = written_out(step, t.facts)
     what = role(node, t.facts)
     if what == 'waits':
-        got = type_waiting(node, value, stays, t)
+        got = type_waiting(node, stays, t)
         t.known(got, lambda: t.expect(UNIT_TYPE, got, node, f'{text_of(node)} ist ein Schritt, und niemand nimmt seine Antwort', 'E-TYP-08'))
     elif what == 'together':                             # what stands in it gives () (STEP-38)
+        inside = [(UNIT_TYPE, node)]
         for s in node.items[1:]:
-            type_step(s, UNIT_TYPE, [], t)
-        gives(UNIT_TYPE, node, value, stays, t)
+            type_step(s, inside, t)
+        t.together(inside, STAYS_TEXT)
+        stays.append((UNIT_TYPE, node))
     elif what == 'lasts':
-        got = type_of(step, t)
-        t.known(got, lambda: t.expect(UNIT_TYPE, got, step, f'{text_of(node)} ist ein Schritt', 'E-TYP-08'))    # STEP-29 asks for the type
-        gives(UNIT_TYPE, node, value, stays, t)
+        got = type_of(node, t)
+        t.known(got, lambda: t.expect(UNIT_TYPE, got, node, f'{text_of(node)} ist ein Schritt', 'E-TYP-08'))    # STEP-29 asks for the type
+        stays.append((UNIT_TYPE, node))
     elif what in ('unknown', None):
-        t.expect(UNIT_TYPE, type_of(step, t), step, f'{text_of(node)} ist ein Schritt', 'E-TYP-08')
+        t.expect(UNIT_TYPE, type_of(node, t), node, f'{text_of(node)} ist ein Schritt', 'E-TYP-08')
     else:
-        type_ways(node, what, value, stays, t)
+        type_ways(node, what, stays, t)
 
 
-def gives(typ, node, value, stays, t):
-    """While the sequence stands in this step, its value has this type."""
-    stays.append((node, t.expect(value, typ, node, 'die Warteschritte des Ablaufs')))
-
-
-def type_ways(node, what, value, stays, t):
+def type_ways(node, what, stays, t):
     """A form a sequence goes through: what it asks there has the type the form expects, and each way on has steps."""
     asked, on = ways(node, t.facts)
     for i, a in enumerate(asked):
-        got = type_waiting(a, value, stays, t) if noted(a, 'waiting-steps', t.facts) and what != 'repeat' else type_of(a, t)
+        got = type_waiting(a, stays, t) if noted(a, 'waiting-steps', t.facts) and what != 'repeat' else type_of(a, t)
         if what == 'let':
             b = t.binding(node.path, i)
             if b is not None:                            # _ binds nothing (LET-09)
@@ -414,7 +429,7 @@ def type_ways(node, what, value, stays, t):
             t.expect(*((INT, got, a, ':times') if what == 'repeat' else (BOOL, got, a, f'die Bedingung von {what}')))
     for way in on:
         for s in way:
-            type_step(s, value, stays, t)
+            type_step(s, stays, t)
 
 
 def type_patterns(node, got, t):
@@ -424,11 +439,11 @@ def type_patterns(node, got, t):
     t.known(got, lambda: covered(node, got, t))
 
 
-def type_waiting(node, value, stays, t):
+def type_waiting(node, stays, t):
     """A waiting step: its times are Float, what it waits for is a Bool or an Option; its type is that of its answer."""
     first, options = waiting_parts(node)
     head = node.items[0].text
-    gives(*((type_of(first, t), first) if head == 'stay' else (UNIT_TYPE, node)), value, stays, t)
+    stays.append((type_of(first, t), first) if head == 'stay' else (UNIT_TYPE, node))
     for e in [first] if head == 'wait' else [options[w] for w in (':for', ':timeout') if w in options]:
         t.expect(FLOAT, type_of(e, t), e, f'die Zeit von {head}')
     until = first if head == 'wait-for' else options.get(':until')
@@ -497,11 +512,17 @@ def type_group_elsewhere(node, t):
 
 ![[STEP-31]]
 
+![[STEP-57]]
+
+![[STEP-58]]
+
 ## Beim Swap
 
 Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]). Ein Schritt, in dem der Ablauf stehen kann, ist dafür ein Körper für sich wie der eines Operators: Der Swap paart erst die Schritte und sucht dann in jedem Paar nach dem Zustand darin. Alles andere eines Ablaufs, seine Namen und seine Runden, liegt in dem Rest, in dem an der Stelle jedes solchen Schritts nur sein Text steht.
 
 ![[STEP-34]]
+
+![[STEP-56]]
 
 ![[STEP-42]]
 
@@ -531,7 +552,7 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 
 ## Was das Modell nicht enthält
 
-Wo ein Ausdruck keinen Wert hat oder scheitert, hält das Modell noch an ([[STEP-30]], [[STEP-31]]); beides kommt mit dem Paket Löcher und Fehler. Nicht in diesem Paket sind das Springen auf einer Timeline, Cues und das Warten in Schlägen einer Uhr. Ein Ablauf hat keinen Namen in der Show; wer ihm einen geben will, schreibt ihn in einen Operator (R5 in [[ADR-0134]]).
+Nicht in diesem Paket sind das Springen auf einer Timeline, Cues und das Warten in Schlägen einer Uhr. Ein Ablauf hat keinen Namen in der Show; wer ihm einen geben will, schreibt ihn in einen Operator (R5 in [[ADR-0134]]).
 
 ## Kleine Programme
 

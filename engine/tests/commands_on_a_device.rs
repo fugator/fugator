@@ -44,6 +44,22 @@ fn rehearsed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Answer 
     rehearse(&project(text), rehearsal, device, in_short, None).unwrap()
 }
 
+/// ADR-0119 sentence 3: nothing draws on the device yet, and nothing that ought to be computed there moves to the
+/// CPU by itself (GPU-09), so such a program stops before a slot is computed.
+#[test]
+fn a_device_does_not_draw() {
+    for text in [
+        "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 0.0 0.0) :color (rgb 1.0 1.0 1.0))]))",
+        "(defrecord S (curve (Curve Vec2)) (width Float) (color Color))\n(draw-strokes (list S))",
+    ] {
+        assert_eq!(rehearsed(text, None).stops, None, "{text}");
+        let mut device = StepByStep::default();
+        let answer = rehearsed(text, Some(&mut device));
+        assert!(answer.stops.is_some() && answer.ticks.is_empty(), "{text}");
+        assert!(device.kernels.is_empty(), "{text}");
+    }
+}
+
 /// What is told of a performance, but for how late a tick was.
 fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Told> {
     let (_, lines) = channel();
@@ -51,6 +67,8 @@ fn performed(text: &str, device: Option<&mut (dyn Device + 'static)>) -> Vec<Tol
         size: SIZE,
         ticks: Some(3),
         lines: &lines,
+        writes: false,
+        changes: None,
     };
     let mut told = Vec::new();
     let mut hear = |mut of: Told| {
@@ -150,6 +168,85 @@ fn nothing_computes_in_the_place_of_a_device() {
     }
     let looked = called(&mut server, "look", Json::object([]));
     assert!(looked.to_string().contains("no program plays"), "{looked}");
+}
+
+/// Computes like the CPU this many times, and is gone then.
+struct Goes {
+    device: StepByStep,
+    after: usize,
+    asked: usize,
+}
+
+impl Goes {
+    fn after(after: usize) -> Goes {
+        Goes {
+            device: StepByStep::default(),
+            after,
+            asked: 0,
+        }
+    }
+}
+
+impl Device for Goes {
+    fn texels(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Given, Refusal> {
+        self.asked += 1;
+        match self.asked > self.after {
+            true => Err(Refusal::Lost("the driver broke down".to_string())),
+            false => self.device.texels(kernel, sides, outside),
+        }
+    }
+}
+
+/// ADR-0054 sentence 2, GPU-09: where the device goes amid a run, the ticks before that are given, the
+/// reason names it, and neither the CPU computes in its place nor is it asked again.
+#[test]
+fn a_device_that_goes_leaves_the_ticks_before() {
+    for text in PROGRAMS {
+        let all = rehearsed(text, None);
+        let mut device = StepByStep::default();
+        rehearsed(text, Some(&mut device));
+        for after in 0..device.kernels.len() {
+            let mut goes = Goes::after(after);
+            let answer = rehearsed(text, Some(&mut goes));
+            assert_eq!(answer.stops, Some("lost GPU".into()), "{text}");
+            let done = answer.ticks.len();
+            assert!(done < all.ticks.len(), "{text}");
+            assert_eq!(answer.ticks, all.ticks[..done], "{text}");
+            assert_eq!(goes.asked, after + 1, "{text}");
+            // One that plays says the same, and that at the end.
+            let mut told = performed(text, None);
+            told.truncate(told.len() - (all.ticks.len() - done));
+            told.push(Told::Stops("lost GPU".into()));
+            assert_eq!(performed(text, Some(&mut Goes::after(after))), told);
+        }
+        let mut goes = Goes::after(device.kernels.len() - 1);
+        assert!(!rehearsed(text, Some(&mut goes)).ticks.is_empty(), "{text}");
+    }
+}
+
+/// The same over MCP.
+#[test]
+fn a_server_says_that_its_device_is_gone() {
+    let mut on_it = Server::default().on(Some(|| Ok(Box::new(Goes::after(3)))));
+    let mut without = Server::default();
+    let program = || Json::object([("program", PROGRAMS[0].into()), ("size", "5x3".into())]);
+    let ticks = |of: &Json| -> Vec<Option<Json>> {
+        let of = of.get("structuredContent").and_then(|of| of.get("ticks"));
+        let ticks = of.and_then(Json::items).unwrap().iter();
+        ticks.map(|tick| tick.get("value").cloned()).collect()
+    };
+    let answer = called(&mut on_it, "run", program());
+    let stops = answer.get("structuredContent").unwrap().get("stops");
+    assert_eq!(stops, Some(&"lost GPU".into()), "{answer}");
+    let all = ticks(&called(&mut without, "run", program()));
+    let done = ticks(&answer);
+    assert!(!done.is_empty() && done.len() < all.len(), "{answer}");
+    assert_eq!(done, all[..done.len()]);
 }
 
 /// A client learns before its first call what computes, and by which name the server goes.

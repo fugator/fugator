@@ -84,7 +84,7 @@ Was in einem Schritt am falschen Ort steht, prüft `check` trotzdem, und eine Fo
 (repeat None)
 ```
 
-Fehlt dem `if`, dem `when` oder dem `repeat`, in dem er steht, ein Teil, meldet der Prüfer nur das; der Schritt steht dort richtig ([[FIND-09]]):
+Fehlt dem `if`, dem `when` oder dem `repeat`, in dem er steht, ein Teil, meldet der Prüfer nur das; der Schritt steht dort richtig ([[FIND-09]]), ebenso in einem `cond` ([[COND-05]]):
 
 ```fuga finding=E-FORM-02@2
 (let [n (+ (prev n -1) 1)]
@@ -118,6 +118,16 @@ Tiefer in der Bedingung steht er auch dort falsch, und ein `if`, das kein Schrit
 
 ```fuga finding=E-ABLAUF-01@1,E-FORM-02@1
 (+ 1 (if (wait 1.0) 2))
+```
+
+Eine Klammer, die nicht mit einem Namen beginnt, kennt das Modell auch als Schritt nicht (Kasten `values` in [[20-expressions]]):
+
+```fuga clean open=values
+(sequence ())
+```
+
+```fuga clean open=values
+(sequence ((wait 1.0)))
 ```
 
 ## Modell

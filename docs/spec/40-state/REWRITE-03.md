@@ -54,6 +54,16 @@ Ein `prev` mit `:reset` darin steht für sein `if` ([[PREV-15]]); hier wird `n` 
   (hold-when (< t 5) (let [n (+ (prev n 0 :reset (= t 3)) 1)] n) :init 0))
 ```
 
+Ebenso in einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=11,12,11,12,12,12
+(let [t (+ (prev t 0) 1)]
+  (hold-when (< t 5)
+    (|> (let [n (+ (prev n 0 :reset (= t 3)) 1)] n)
+        (+ 10))
+    :init 0))
+```
+
 Eine Zelle, die `k` anlegt, liegt in dem Zweig, und ein Bild geht wie eine Zahl; so hält `16-abend` das Bild des letzten Akts:
 
 ```fuga clean value=2x1[0.0;0.0],2x1[2.0;2.0],2x1[2.0;2.0] size=2x1
@@ -93,10 +103,23 @@ Der Kopf ist ein Name wie die der Bibliothek; eine Bindung verdeckt ihn ([[LET-1
   (hold-when 1 2))
 ```
 
+Ebenso ein eigener Operator dieses Namens, auch als Glied einer Kette ([[DEFOP-31]]):
+
+```fuga clean value=3
+(defop hold-when [(a Bool) (b Int) :init (init Int :default 0)] -> Int
+  (+ b init))
+(|> true (hold-when 1 :init 2))
+```
+
 ## Modell
 
 ```python
-HELD = ' von hold-when'    # what the name of its cell ends with
+HELD = [' von hold-when']  # what the names of the cells of rewritings end with; chapter 88 adds that of try
+
+
+def rewriting(node, opened, *items):
+    """A tree a rewriting writes at the place of this node; a string stands for a leaf."""
+    return Seq(opened, tuple(Atom(i, node.line, node.path) if isinstance(i, str) else i for i in items), node.line, node.path)
 
 
 def held(node, around=None):
@@ -106,11 +129,8 @@ def held(node, around=None):
     if len(node.items) != 5 or text_of(node.items[3]) != ':init':
         return None
     c, k, _, start = node.items[1:]
-    v = f'{around}{HELD}'
-
-    def form(opened, *items):
-        return Seq(opened, tuple(Atom(i, node.line, node.path) if isinstance(i, str) else i for i in items), node.line, node.path)
-    return form('(', 'let', form('[', v, form('(', 'if', c, k, form('(', 'prev', v, start))), v)
+    v = f'{around}{HELD[0]}'
+    return rewriting(node, '(', 'let', rewriting(node, '[', v, rewriting(node, '(', 'if', c, k, rewriting(node, '(', 'prev', v, start))), v)
 
 
 REWRITES['hold-when'] = held

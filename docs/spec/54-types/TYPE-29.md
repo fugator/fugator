@@ -52,6 +52,13 @@ Zwei Typen, die offen bleiben, sind zwei Fehler:
    (count (list)))
 ```
 
+Ob jemand den `defop` aufruft, in dem ein Typ offen bleibt, ändert daran nichts:
+
+```fuga finding=E-TYP-01@1
+(defop leer [(k Int)] -> Int (count []))
+(leer 1)
+```
+
 Ohne eine leere Liste ist es der Aufruf, dessen Ergebnis offen bleibt, und ohne einen solchen der Parameter:
 
 ```fuga finding=E-TYP-01@3

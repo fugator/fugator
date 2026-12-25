@@ -43,7 +43,7 @@ def library_types(head, node, t, least, most):
     if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
-    return None if any(seen(a, t) == ANY for a in args) else args
+    return None if t.unknown(args) else args
 
 
 def library_placed(head, node, t, least, most, wanted):
@@ -101,7 +101,7 @@ def library_calls(*heads):
 
 def any_of(args, t):
     """Has one of these arguments, now that it is known, any type? Then the checker checks no further."""
-    return any(seen(a, t) == ANY for a in args)
+    return t.unknown(args)
 
 
 def waiting_type(node, t, args, typed, takes=None, results=()):
@@ -221,7 +221,7 @@ def pair_type(head, a, b, node, t):
     is wrong whatever it becomes (waiting_type). A type of the program stands in the rows the program itself writes
     (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
-    if ANY in (A, B):
+    if t.unknown((a, b)):
         return ANY
     own = own_type(head, (a, b), node, t)
     if own is not None:
@@ -392,8 +392,11 @@ def one_number(head, node, env, run):
 
 
 def type_one(head, node, t, wants):
-    """A call with one argument: wants looks at the type of the argument and gives the type of the result."""
-    return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: one_type(head, args[0], node, t, wants)))
+    """A call with one argument: wants looks at the type of the argument and gives the type of the result. Only a name that
+    computes per component waits for that type: any other takes one type alone, and the call fixes it (TYPE-02)."""
+    def typed(args):
+        return one_type(head, args[0], node, t, wants)
+    return library_typed(head, node, t, 1, 1, lambda args: waiting_type(node, t, args, lambda: typed(args)) if head in PER_COMPONENT else typed(args))
 
 
 def one_type(head, arg, node, t, wants):
@@ -712,7 +715,8 @@ Records und Enums, die die Bibliothek gibt, schreibt ein Kapitel wie ein Program
 
 ```python
 def of_the_library(module, text):
-    """Records and enums of a module of the library, written as a program writes them (LIBRARY_DEFINITIONS in 56-records)."""
+    """Records and enums of a module of the library, or built in where module is None, written as a program writes them
+    (LIBRARY_DEFINITIONS in 56-records)."""
     names = []
     for tree in read(text):
         LIBRARY_DEFINITIONS.append(tree)
@@ -726,7 +730,7 @@ def of_the_library(module, text):
             TYPERS[name] = lambda node, t, build=build: build(node.items[0].text, node, t)
             BARE[name] = lambda node, t: bare_name(node.text, t.use_at[node.path], t, f'{node.text} steht ohne Klammern')
             names.append(name)
-    LIBRARY_MODULES[module].update(names)
+    (IN_NO_MODULE.extend if module is None else LIBRARY_MODULES[module].update)(names)
     LIBRARY_NAMES.extend(names)
 ```
 

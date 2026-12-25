@@ -2,7 +2,7 @@
 //! (AGENTS.md rule 30). What such a program gives is not stated here; the comparison with the
 //! model judges that.
 
-use fugator::{Outcome, Program, Recording, Size, Texels, Value, run};
+use fugator::{Outcome, Program, Recording, Size, Value, run};
 
 const TICKS: usize = 4;
 
@@ -44,15 +44,10 @@ fn values(text: &str, size: Size) -> Vec<Value> {
 
 /// The size of the raster of each tick, and the bits of its texels.
 fn rasters(text: &str, size: Size) -> Vec<(Vec<u32>, Vec<String>)> {
-    let texels = |texels| -> Vec<Value> {
-        match texels {
-            Texels::Int(of) => of.into_iter().map(Value::Int).collect(),
-            Texels::Float(of) => of.into_iter().map(Value::Float).collect(),
-            Texels::Bool(of) => of.into_iter().map(Value::Bool).collect(),
-        }
-    };
     let ticks = values(text, size).into_iter().map(|value| match value {
-        Value::Raster { size, texels: of } => (size, texels(of).iter().map(bits).collect()),
+        Value::Raster { size, texels: of } => {
+            (size, of.values().map(|value| bits(&value)).collect())
+        }
         other => panic!("no raster for {text}: {other:?}"),
     });
     ticks.collect()
@@ -134,6 +129,47 @@ fn only_rel_needs_a_size_of_reference() {
             errors(text, Size::Unknown),
             "{text}"
         );
+        let with = answer(text, Size::Of(4, 2));
+        assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
+    }
+}
+
+/// RASTER-16, RASTER-17, DRAW-22: an output gives `main` the size of its device, and where nobody says that one,
+/// a run stops at the `(rel k)` that needs it, or at the target.
+#[test]
+fn an_output_that_nobody_measures_stops_at_what_needs_its_size() {
+    let lamp = "(DmxOut d :universe 1 :in [(x Float :at 1)])\n";
+    let corners = "(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)";
+    let bodies = [
+        (
+            "rel",
+            "(output main\n (generate (rel 1.0) (fn [p] 1.0)))".to_string(),
+        ),
+        ("rel", format!("{lamp}(do (output d.x 1.0) (rel 1.0))")),
+        (
+            "rel",
+            format!("(defisland i :tick 40 (output d.x 1.0))\n(rel 1.0)\n{lamp}"),
+        ),
+        (
+            "draw",
+            format!(
+                "(output main\n (draw (mesh [{corners}]) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))"
+            ),
+        ),
+    ];
+    for (word, text) in &bodies {
+        let without = answer(text, Size::Unknown);
+        let Outcome::Stop {
+            findings,
+            at: Some(at),
+            ..
+        } = &without
+        else {
+            panic!("{text}: {without:?}");
+        };
+        assert!(findings.is_empty(), "{text}");
+        assert_eq!((at.word.as_deref(), at.line), (Some(*word), 2), "{text}");
+        assert!(!errors(text, Size::Without).is_empty(), "{text}");
         let with = answer(text, Size::Of(4, 2));
         assert!(matches!(with, Outcome::Values { .. }), "{text}: {with:?}");
     }
@@ -248,7 +284,7 @@ fn a_raster_is_as_wrong_behind_a_name() {
         "(do RASTER)",
         "(|> (rel 1.0) (generate (fn [p] true)))",
         "(let [s (let [t (rel 1.0)] t)] (generate s (fn [p] true)))",
-        "(if true RASTER (generate (vox 1 1 1) (fn [p] true)))",
+        "(if true RASTER (generate (rel 2.0) (fn [p] true)))",
     ];
     for place in places {
         let error = errors(&place.replace("RASTER", written), Size::Of(2, 1));
@@ -260,18 +296,14 @@ fn a_raster_is_as_wrong_behind_a_name() {
             }
         }
     }
-    // Also where the name lies on a circle, beside the finding of that.
-    for (place, on_a_circle) in [
-        (
-            "(if RASTER 1 2)",
-            "(generate (rel 1.0) (fn [p] (if r 1 2)))",
-        ),
-        ("(rel RASTER)", "(generate (rel r) (fn [p] true))"),
+    // On a circle nothing says that the name is a raster (TYPE-30): it has the finding of any other circle.
+    let circle = errors("(let [r (+ r 1)] r)", Size::Of(2, 1));
+    for on_a_circle in [
+        "(generate (rel 1.0) (fn [p] (if r 1 2)))",
+        "(generate (rel r) (fn [p] true))",
     ] {
-        let circle = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
-        for found in errors(&place.replace("RASTER", written), Size::Of(2, 1)) {
-            assert!(circle.contains(&found), "{on_a_circle}: {circle:?}");
-        }
+        let found = errors(&format!("(let [r {on_a_circle}] r)"), Size::Of(2, 1));
+        assert_eq!(found, circle, "{on_a_circle}");
     }
 }
 
@@ -328,12 +360,12 @@ fn an_element_gives_the_raster_of_its_body() {
     }
 }
 
-/// Rasters for the texels of another one are too many for any memory: the engine stops before.
+/// Rasters for the elements of a list are too many for any memory: the engine stops before.
 #[test]
 fn too_many_texels_in_a_tick_stop_the_program() {
     let one = |side: u32| {
-        let of = format!("(size-of (generate (vox {side} {side} 1) (fn [q] 1)))");
-        format!("(let [f (fn [s] 1)] (generate (vox 32 32 1) (fn [p] (f {of}))))")
+        let of = format!("(generate (vox {side} {side} 1) (fn [q] n))");
+        format!("(count (for-each [n (range 1024)] {of}))")
     };
     let few = answer(&one(2), Size::Without);
     assert!(matches!(few, Outcome::Values { .. }), "{few:?}");
@@ -487,6 +519,40 @@ fn a_layer_of_a_volume_is_a_texture() {
         assert_eq!(deep[0].1.len(), 5 * flat[0].1.len());
         for layer in deep[0].1.chunks(12) {
             assert_eq!(layer, flat[0].1, "{body}");
+        }
+    }
+}
+
+/// GPU-79: a delegate that has a name of its own first gives the same as one that stands in the call, also where the
+/// type of its place is known only at the call. The model does not see that where a function in it gives a function, nor
+/// an error that hangs on the type (#593), and there the engine stops.
+#[test]
+fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
+    for body in BODIES.iter().chain(&[
+        "(- p.uv.x p.uv.y)",
+        "(let [a p.uv] (+ a.x a.y))",
+        "(if (< p.uv.x p.uv.y) p.uv.x 0.0)",
+    ]) {
+        let delegate = format!("(fn [p] {body})");
+        for given in [
+            format!("(generate (rel 1.0) {delegate})"),
+            format!("(sum (generate (rel 1.0) {delegate}))"),
+            format!("(sample (generate (rel 1.0) {delegate}) (vec2 0.3 0.7))"),
+        ] {
+            let of = |text: &str| answer(&format!("{DEFOPS}{text}"), Size::Of(3, 2));
+            let named = given.replace(&delegate, &format!("(let [z {delegate}] z)"));
+            let around = format!("(let [z {delegate}] {})", given.replace(&delegate, "z"));
+            let there = of(&given);
+            let is_unseen =
+                body.contains("(fn [k] (fn [x]") || matches!(there, Outcome::Error { .. });
+            for text in [named, around] {
+                match of(&text) {
+                    Outcome::Stop { reason, .. } if is_unseen => {
+                        assert_eq!(reason, "fault of the model", "{text}");
+                    }
+                    outcome => assert_eq!(format!("{outcome:?}"), format!("{there:?}"), "{text}"),
+                }
+            }
         }
     }
 }

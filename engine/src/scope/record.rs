@@ -1,134 +1,79 @@
 //! Records and enums (`56-records`): their definitions, the calls that build a value of one, and
-//! `with` (REC-01 to REC-15, ENUM-01 to ENUM-05, TYPE-09 to TYPE-11, MOD-17, MOD-18, MOD-30,
-//! MOD-31).
+//! `with` (REC-01 to REC-17, ENUM-01 to ENUM-05, TYPE-09 to TYPE-11).
 //!
-//! The reasons to stop here:
-//!
-//! - [`RECORD_FINDINGS`]: what the checker reports on a record, an enum, a `match` or an interface,
-//!   or what it means, where no rule says so (#456).
-//! - [`NAMES`]: how many findings a name of a type or a case has that is wrong in two ways, or that
-//!   is defined more than twice (#357).
-//! - [`part::FAULT`]: what the first of two cases of one name holds, or the second of two records or
-//!   two enums, which the model does not look at (#471).
-//! - [`KEYWORD_AS_VALUE`]: a keyword where a field of another type or a part of a payload takes its
-//!   value. The model does not look at the type of the first (TYPE-05), and reports the second
-//!   whatever the type of the part is (#457).
+//! The reason to stop here is [`KEYWORD_AS_VALUE`]: a keyword where a field of another type or a part of a
+//! payload takes its value. The model does not look at the type of the first (TYPE-05), and reports the
+//! second whatever the type of the part is (#457).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-use super::defop::{Header, Reading};
-use super::interface::WrittenInterface;
+use super::defop::Reading;
+use super::interface::Common;
 use super::names::circles;
-use super::{CORE_FORMS, Context, Declared, LETTERS, NAMES, Role, Scoped, Walk, finding};
-use crate::check::{LARGE_TYPES, LINE_OF_A_FINDING};
-use crate::column::Names;
-use crate::leaf::{self, Initial, Kind};
+use super::{Context, Declared, Role, Scoped, Walk};
+use crate::check::LARGE_TYPES;
+use crate::civil::WEEKDAYS;
+use crate::column::{Names, Of};
+use crate::leaf::{self, Initial};
+use crate::library;
 use crate::module::{self, Modules};
-use crate::part;
-use crate::port::TYPE_AT_A_PORT;
-use crate::read::{Bracket, Item, Tree};
-
-/// The reason to stop where no rule says what the checker reports on a record, an enum, a `match`
-/// or an interface, or what it means.
-pub(crate) const RECORD_FINDINGS: &str = "findings on records, match and interfaces";
+use crate::part::FAULT;
+use crate::read::Tree;
 
 /// The reason to stop at a keyword where a field or a part of a payload takes its value.
 pub(crate) const KEYWORD_AS_VALUE: &str = "keyword as the value of a field";
-
-/// The reason to stop at a record with two fields of one name: the question NR-94 asks it.
-const FIELD_TWICE: &str = "NR-94";
-
-/// The reason to stop where the name of a record stands without its brackets: the question NR-90
-/// asks what it means.
-const BARE_RECORD: &str = "NR-90";
 
 /// How deep types may hold one another before the engine stops, so that no walk over a value is
 /// deep.
 const DEEPEST: usize = 64;
 
-/// The names of the built-in types and cases that no type and no case of a program has (MOD-31).
-const BUILT_IN: [&str; 15] = [
-    "Int", "Float", "Bool", "String", "Keyword", "Unit", "Id", "List", "Fn", "Events", "Option",
-    "Ok", "Err", "Some", "None",
+/// The heads of the types that hold values of other types, but for a list (TYPE-11).
+const HOLDERS: [&str; 10] = [
+    "Events", "Texture", "Volume", "GpuValue", "Option", "Curve", "Mesh", "Anim", "Pair", "Map",
 ];
 
-/// A record or an enum that the program defines. Its name holds in the whole program (REC-14).
+/// A record or an enum that the program defines, whose name holds in the whole program (REC-14); or `Option`,
+/// which is built in (LIB-44) and of which only the cases are the same for every type in it, or `Weekday`
+/// (TIME-26).
 #[derive(Debug)]
 pub(crate) struct Defined {
-    pub(crate) node: usize,
+    /// Its definition; none for one of the library.
+    pub(crate) node: Option<usize>,
     /// Its name, and those of its fields or its cases.
     pub(crate) names: Rc<Names>,
     pub(crate) parts: Parts,
-    /// The first `(derive Eq …)` for it (IFACE-14).
-    pub(crate) derived: Option<usize>,
-}
-
-/// Whether a type has `=`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Equality {
-    Has,
-    Lacks,
-    /// It holds a list, and what two lists are to each other only the library says.
-    OfTheLibrary,
-    /// It holds what is no type (TYPE-09).
-    Unknown,
+    /// Each type that stands behind a name that two fields of a record have, with the number of the field.
+    pub(crate) twice: Vec<(usize, Declared)>,
 }
 
 impl Scoped {
-    /// Whether the values of a type compare with `=` (IFACE-01).
-    pub(crate) fn has_equality(&self, of: &Declared) -> Equality {
-        match of {
-            Declared::Int
-            | Declared::Float
-            | Declared::Bool
-            | Declared::String
-            | Declared::Keyword
-            | Declared::ShowTime
-            | Declared::Duration
-            | Declared::Id => Equality::Has,
-            Declared::Named(of) => self.equalities[*of],
-            // IFACE-12, FN-27.
-            Declared::Unit | Declared::Function(_) => Equality::Lacks,
-            // What `=` does at a type variable, NR-95 asks.
-            Declared::Untyped | Declared::Variable(_) => Equality::Unknown,
-            Declared::List(_) => Equality::OfTheLibrary,
-        }
-    }
-
     /// Finds out which types have `=`, once every `derive` is read: an enum where every part of
     /// every payload does, also where it holds itself (IFACE-01, IFACE-08); a record after
     /// `(derive Eq …)`, which has the finding where a field lacks `=` (IFACE-14).
     pub(super) fn find_equalities(&mut self) {
-        self.equalities = vec![Equality::Has; self.types.len()];
-        // For each type the enums that hold it.
+        self.equalities = vec![true; self.types.len()];
+        // For each type the enums that hold it, also in a list.
         let mut holders = vec![Vec::new(); self.types.len()];
-        let mut found = Vec::new();
+        let mut todo = Vec::new();
         for (of, defined) in self.types.iter().enumerate() {
-            match &defined.parts {
-                Parts::Record(_) if defined.derived.is_none() => found.push((of, Equality::Lacks)),
-                Parts::Record(_) => {}
-                Parts::Enum(cases) => {
-                    for held in cases.iter().flatten() {
-                        match held {
-                            Declared::Named(held) => holders[*held].push(of),
-                            other => found.push((of, self.has_equality(other))),
-                        }
-                    }
+            if !defined.is_an_enum() {
+                if !self.has(Common::Eq, &Declared::Named(of)) {
+                    todo.push(of);
+                }
+                continue;
+            }
+            for held in defined.held().flat_map(Declared::innermost) {
+                match held {
+                    Declared::Named(held) => holders[*held].push(of),
+                    other if !self.has(Common::Eq, other) => todo.push(of),
+                    _ => {}
                 }
             }
         }
-        // One part that lacks it counts more than one that is unknown.
-        for equality in [Equality::Unknown, Equality::OfTheLibrary, Equality::Lacks] {
-            let mut todo: Vec<usize> = found
-                .iter()
-                .filter_map(|&(of, found)| (found == equality).then_some(of))
-                .collect();
-            while let Some(of) = todo.pop() {
-                if self.equalities[of] != equality {
-                    self.equalities[of] = equality;
-                    todo.extend(&holders[of]);
-                }
+        while let Some(of) = todo.pop() {
+            if std::mem::replace(&mut self.equalities[of], false) {
+                todo.extend(&holders[of]);
             }
         }
     }
@@ -143,7 +88,48 @@ pub(crate) enum Parts {
     Enum(Vec<Vec<Declared>>),
 }
 
+impl Declared {
+    /// What an `Option` holds in the end, of another type itself: an `Option` is an enum that holds it, and
+    /// has `=` and is a key where that is so of it (IFACE-01, EACH-24).
+    fn behind_options(&self) -> &Declared {
+        let mut at = self;
+        while let Declared::Option(of) = at {
+            at = of;
+        }
+        at
+    }
+}
+
 impl Defined {
+    pub(crate) fn is_an_enum(&self) -> bool {
+        matches!(self.parts, Parts::Enum(_))
+    }
+
+    /// Whether its name begins like that of a type variable (TYPE-08), which is `E-NAME-04`.
+    pub(crate) fn begins_small(&self) -> bool {
+        begins_small(&self.names.name)
+    }
+
+    /// Whether every part of every payload is a key (EACH-21); one that holds itself does not count against
+    /// itself. A record is none (EACH-22).
+    pub(crate) fn is_a_key(&self, types: &[Defined]) -> bool {
+        let (mut todo, mut met) = (vec![self], HashSet::new());
+        while let Some(of) = todo.pop() {
+            if !of.is_an_enum() {
+                return false;
+            }
+            for held in of.held() {
+                match held.behind_options() {
+                    Declared::Int | Declared::String | Declared::Id | Declared::Untyped => {}
+                    Declared::Named(of) if met.insert(*of) => todo.push(&types[*of]),
+                    Declared::Named(_) => {}
+                    _ => return false,
+                }
+            }
+        }
+        true
+    }
+
     /// The types that a value of it can hold.
     pub(crate) fn held(&self) -> impl Iterator<Item = &Declared> {
         let (fields, cases) = match &self.parts {
@@ -158,6 +144,14 @@ impl Defined {
         match self.parts {
             Parts::Record(_) => self.names.parts.iter().position(|part| part == name),
             Parts::Enum(_) => None,
+        }
+    }
+
+    /// How many parts the payload of a case has; a record has no cases.
+    pub(crate) fn parts_of(&self, case: usize) -> usize {
+        match &self.parts {
+            Parts::Enum(cases) => cases[case].len(),
+            Parts::Record(_) => 0,
         }
     }
 }
@@ -184,7 +178,7 @@ impl Tree<'_> {
         let options = self.keyword_pairs(items, &[":version"])?;
         let mut fields = Vec::new();
         for &item in &items[options..] {
-            let &[field, of, ref options @ ..] = self.call_of(item)? else {
+            let &[field, of, ref options @ ..] = self.part_of(item)? else {
                 return None;
             };
             self.name(field)?;
@@ -206,7 +200,7 @@ impl Tree<'_> {
         self.name(name)?;
         let mut cases = Vec::new();
         for &item in items {
-            let (&case, payload) = self.call_of(item)?.split_first()?;
+            let (&case, payload) = self.part_of(item)?.split_first()?;
             self.leaf(case)?;
             cases.push((case, payload.to_vec()));
         }
@@ -243,7 +237,9 @@ impl Scoped {
             if !seen.insert(of) {
                 continue;
             }
-            let node = self.types[of].node;
+            let Some(node) = self.types[of].node else {
+                continue;
+            };
             out.insert(self.types[of].names.name.clone());
             // A type variable is none of the names that a module defines.
             out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
@@ -259,286 +255,286 @@ impl Scoped {
     }
 }
 
-impl<'t, 'a> Walk<'t, 'a> {
-    /// The records and enums on the top level: their names hold everywhere, before the walk begins.
-    pub(super) fn define_types(&mut self) {
-        let tree = self.tree;
-        let mut written = Vec::new();
-        for &top in tree.tops() {
-            let Item::Seq {
-                bracket: Bracket::Round,
-                children,
-            } = &tree.nodes()[top].item
-            else {
-                continue;
-            };
-            let head = children.first().and_then(|&k| self.leaf(k));
-            let parts = match head {
-                Some("defrecord") => self.tree.record_parts(children),
-                Some("defenum") => self.tree.enum_parts(children),
-                _ => continue,
-            };
-            match parts {
-                Some(parts) => written.push((top, head == Some("defrecord"), parts)),
-                None => {
-                    self.out.unread.insert(top);
-                    self.unread.insert(top, Header::Wrong(self.line(top)));
-                    self.names_in_a_wrong_form(children);
-                }
-            }
-        }
-        let interfaces = self.written_interfaces();
-        self.name_types(&written, &interfaces);
-        let mut names = HashSet::new();
-        for (top, is_record, parts) in &written {
-            let first = names.insert((*is_record, self.leaf(parts.name)));
-            self.hold(*top, *is_record, parts, first);
-        }
-        for interface in interfaces {
-            self.define_interface(interface);
-        }
-        self.define_lerp();
-        self.types_in_types();
-    }
+/// A definition on the top level that is written as one, with the types that stand in it as the text gives
+/// them.
+pub(super) struct Definition<'a> {
+    top: usize,
+    is_record: bool,
+    name: &'a str,
+    written: Written,
+}
 
+impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn keyword(&self, node: usize) -> Option<&'a str> {
         self.tree.keyword(node)
     }
 
-    /// What stands in a round bracket that is not empty.
-    pub(super) fn call_of(&self, node: usize) -> Option<&'t [usize]> {
-        self.tree.call_of(node)
+    /// [`Tree::part_of`].
+    pub(super) fn part_of(&self, node: usize) -> Option<&'t [usize]> {
+        self.tree.part_of(node)
     }
 
-    /// Whether the names in a definition that is not written as one have findings, too, no rule
-    /// says.
-    pub(super) fn names_in_a_wrong_form(&mut self, children: &[usize]) {
-        let named = children.iter().skip(1).filter_map(|&item| {
-            let head = self.call_of(item).and_then(|call| call.first().copied());
-            head.or((item == children[1]).then_some(item))
-        });
-        let small = |node: usize| {
-            self.name(node)
-                .is_some_and(|text| leaf::initial(text) != Initial::Capital)
-        };
-        // The name of a field begins small.
-        let is_enum = self.leaf(children[0]) == Some("defenum");
-        let mut heads = named.filter(|&node| is_enum || Some(&node) == children.get(1));
-        if heads.any(small) {
-            self.unstated(RECORD_FINDINGS);
-        }
-    }
-
-    /// Gives each type, each case and each interface its name, with the findings on them (REC-13,
-    /// REC-14, MOD-17, MOD-18, MOD-31).
-    fn name_types(
-        &mut self,
-        written: &[(usize, bool, Written)],
-        interfaces: &[WrittenInterface<'a>],
-    ) {
-        // The leaf of each name and its definition.
-        let mut namings = Vec::new();
-        for (index, (top, is_record, parts)) in written.iter().enumerate() {
-            let text = self.leaf(parts.name).expect("a name");
-            namings.push((parts.name, *top));
-            let mut texts = HashSet::new();
-            let twice = *is_record && {
-                let mut fields = parts
-                    .parts
-                    .iter()
-                    .filter_map(|&(field, _)| self.leaf(field));
-                fields.any(|field| !texts.insert(field))
+    /// The records and enums on the top level: their names hold everywhere, before the walk begins. Of two
+    /// records or two enums of one name the first is read (REC-14).
+    pub(super) fn written_types(&mut self) -> Vec<Definition<'a>> {
+        let tree = self.tree;
+        let mut read: Vec<Definition<'a>> = Vec::new();
+        let mut names = HashSet::new();
+        for &top in tree.tops() {
+            let is_record = match tree.head(top) {
+                Some("defrecord") => true,
+                Some("defenum") => false,
+                _ => continue,
             };
-            if twice {
-                self.out.boxed = Some(FIELD_TWICE);
+            let children = tree.children(top);
+            // The model does not write out a `|>` that stands for a case (DEFOP-31).
+            if !is_record && children.iter().any(|&item| tree.is_a_chain(item)) {
+                self.unstated_at(top, FAULT);
             }
-            let of = if twice { Err(FIELD_TWICE) } else { Ok(index) };
-            self.types.entry(text).or_insert(of);
-            let builder = |case| of.map(|of| Builder { of, case });
-            if *is_record {
-                self.builders.entry(text).or_insert(builder(None));
+            let written = match is_record {
+                true => tree.record_parts(children),
+                false => tree.enum_parts(children),
+            };
+            let Some(written) = written else {
+                self.wrong.insert(top, vec![self.line(top)]);
+                continue;
+            };
+            self.out.roles[top] = Role::Definition;
+            if is_record {
+                self.fields_with_one_name(&written);
+            }
+            let name = self.leaf(written.name).expect("a name");
+            if !names.insert((is_record, name)) {
                 continue;
             }
-            for (number, &(case, _)) in parts.parts.iter().enumerate() {
-                let text = self.leaf(case).expect("a leaf");
-                self.builders.entry(text).or_insert(builder(Some(number)));
-                namings.push((case, *top));
-            }
+            self.definitions.types.entry(name).or_insert(read.len());
+            read.push(Definition {
+                top,
+                is_record,
+                name,
+                written,
+            });
         }
-        namings.extend(interfaces.iter().map(|of| (of.name, of.definition)));
-        // How often each name came before, and the leaf where it came first.
-        let mut earlier: HashMap<&str, (usize, usize)> = HashMap::new();
-        let mut small = HashSet::new();
-        for (name, top) in namings {
-            let text = self.leaf(name).expect("a leaf");
-            let mut found = Vec::new();
-            if leaf::kind(text) != Kind::Name || ["Op", "Seq"].contains(&text) {
-                // What a case is whose first leaf is no name, no rule says, nor whether `Op`
-                // and `Seq` are names of a built-in type.
-                self.unstated(RECORD_FINDINGS);
-            } else if leaf::initial(text) == Initial::Unsaid {
-                self.unstated(LETTERS);
-            } else if leaf::initial(text) != Initial::Capital {
-                // REC-13: each such name has its finding, also two in one line.
-                let line = self.line(name);
-                if small.insert(line) {
-                    found.push("E-NAME-04");
-                } else {
-                    self.out.repeated.push(finding("E-NAME-04", line));
-                }
-            }
-            if CORE_FORMS.contains(&text) {
-                found.push("E-NAME-04");
-            }
-            let (before, first) = earlier.entry(text).or_insert((0, name));
-            // Whichever of the two is a case or a type, one of the three rules speaks.
-            if *before > 0 {
-                found.push("E-NAME-02");
-                // An interface comes after the types here. Where it stands before one in the text,
-                // no rule says at which of the two the finding is.
-                if name < *first && self.line(name) != self.line(*first) {
-                    self.out.unstated.get_or_insert(RECORD_FINDINGS);
-                }
-            }
-            if *before > 1 {
-                self.unstated(NAMES);
-            }
-            *before += 1;
-            if BUILT_IN.contains(&module::written(text)) {
-                found.push("E-NAME-02");
-            }
-            if found.contains(&"E-NAME-02") {
-                // Which of the two a use means, no rule says.
-                self.builders.insert(text, Err(NAMES));
-                self.types.insert(text, Err(NAMES));
-            }
-            for code in found {
-                self.at_the_definition(code, name, top);
+        read
+    }
+
+    /// Reads the types that the records and enums hold (TYPE-09).
+    pub(super) fn define_types(&mut self, written: Vec<Definition<'a>>) {
+        // Those of the library stand behind them.
+        self.out.option = written.len();
+        self.out.weekday = written.len() + 1;
+        self.types_in_types(&written);
+        for of in written {
+            let number = self.out.types.len();
+            let mut twice = Vec::new();
+            let (names, parts) = match of.is_record {
+                true => self.fields(&of.written, &mut twice),
+                false => self.cases(number, &of.written),
+            };
+            self.out.types.push(Defined {
+                node: Some(of.top),
+                names: Rc::new(Names {
+                    name: of.name.to_string(),
+                    parts: names.into_iter().map(str::to_string).collect(),
+                    of: Of::Named,
+                }),
+                parts,
+                twice,
+            });
+        }
+        let of_an_option = vec![vec![Declared::Untyped], Vec::new()];
+        let of_a_weekday = vec![Vec::new(); WEEKDAYS.len()];
+        for (names, cases) in [
+            (library::names_of_an_option(), of_an_option),
+            (library::names_of_a_weekday(), of_a_weekday),
+        ] {
+            self.out.types.push(Defined {
+                node: None,
+                names: Rc::new(names),
+                parts: Parts::Enum(cases),
+                twice: Vec::new(),
+            });
+        }
+        self.depth_of_types();
+    }
+
+    /// REC-17: the later ones of the fields with one name, also in the second of two records with one name.
+    fn fields_with_one_name(&mut self, written: &Written) {
+        let mut names = HashSet::new();
+        for &(field, _) in &written.parts {
+            if !names.insert(self.leaf(field)) {
+                self.found("E-NAME-02", self.line(field));
             }
         }
     }
 
-    /// Reads the types that a record or an enum holds, and whether it is the first of its name.
-    fn hold(&mut self, top: usize, is_record: bool, written: &Written, first: bool) {
-        let mut cases = Vec::new();
-        for (_, types) in &written.parts {
-            let mut payload = Vec::new();
-            for &node in types {
-                let node = match is_record {
-                    true => node,
-                    false => self.payload_part(node),
-                };
-                let of = self.type_at(node, top);
-                // FN-27: a payload is no field of a declaration.
-                if !is_record && matches!(of.innermost(), Declared::Function(_)) {
-                    self.at_the_definition("E-FUNKTION-02", node, top);
+    /// The fields of a record: what a name means that two of them have, only the repair shows (REC-17,
+    /// TYPE-33).
+    fn fields(
+        &mut self,
+        written: &Written,
+        twice: &mut Vec<(usize, Declared)>,
+    ) -> (Vec<&'a str>, Parts) {
+        let mut names: Vec<&'a str> = Vec::new();
+        let mut types = Vec::new();
+        for (field, of) in &written.parts {
+            let name = self.leaf(*field).expect("a name");
+            let of = self.type_at(of[0]);
+            match names.iter().position(|&other| other == name) {
+                Some(first) => {
+                    let before = std::mem::replace(&mut types[first], Declared::Untyped);
+                    twice.extend([(first, before), (first, of)]);
                 }
-                payload.push(of);
-            }
-            cases.push(payload);
-        }
-        // A function, the type itself, a list or what is no type is a finding or can lead to one
-        // (FN-27, TYPE-09, TYPE-11, COLL-15). Of two records or two enums of one name (REC-14) the
-        // model looks at the first only, of two cases of one name at the later one.
-        let mut later = HashSet::new();
-        for (&(name, _), payload) in written.parts.iter().zip(&cases).rev() {
-            let plain =
-                |of: &Declared| matches!(of, Declared::Int | Declared::Float | Declared::Bool);
-            let is_seen = first && (is_record || later.insert(self.leaf(name)));
-            if !is_seen && !payload.iter().all(plain) {
-                self.unstated(part::FAULT);
+                None => {
+                    names.push(name);
+                    types.push(of);
+                }
             }
         }
-        self.out.roles[top] = Role::Definition;
-        let texts = written.parts.iter().map(|&(name, _)| self.leaf(name));
-        let parts = texts.flatten().map(str::to_string).collect();
-        let name = self.leaf(written.name).expect("a name").to_string();
-        self.out.types.push(Defined {
-            node: top,
-            names: Rc::new(Names {
-                name,
-                parts,
-                of_a_vector: false,
-            }),
-            parts: match is_record {
-                true => Parts::Record(cases.into_iter().flatten().collect()),
-                false => Parts::Enum(cases),
-            },
-            derived: None,
-        });
+        (names, Parts::Record(types))
+    }
+
+    /// The cases of an enum. What a case holds that another enum has, too, that one says; of two of one name
+    /// the later one counts.
+    fn cases(&mut self, number: usize, written: &Written) -> (Vec<&'a str>, Parts) {
+        let names = written.parts.iter().map(|&(case, _)| self.leaf(case));
+        let names: Vec<&'a str> = names.map(|name| name.expect("a leaf")).collect();
+        let mut payloads = vec![Vec::new(); names.len()];
+        for (case, (_, payload)) in written.parts.iter().enumerate() {
+            let name = names[case];
+            if names[case + 1..].contains(&name) {
+                continue;
+            }
+            if let Some(&(of, first)) = self.definitions.cases.get(name) {
+                if let Parts::Enum(cases) = &self.out.types[of].parts {
+                    payloads[case].clone_from(&cases[first]);
+                }
+                continue;
+            }
+            for &part in payload {
+                let part = self.payload_part(part);
+                let of = self.type_at(part);
+                // FN-27: a payload is no field of a declaration.
+                if of.holds_a_function() {
+                    self.of_a_type("E-FUNKTION-02", self.line(part));
+                }
+                payloads[case].push(of);
+            }
+            self.definitions.cases.insert(name, (number, case));
+        }
+        (names, Parts::Enum(payloads))
     }
 
     /// The type that stands at a node of a definition, with a finding where none does (TYPE-09).
-    pub(super) fn type_at(&mut self, node: usize, top: usize) -> Declared {
+    pub(super) fn type_at(&mut self, node: usize) -> Declared {
         let mut reading = Reading::default();
         let of = self.declared(node, 0, &mut reading);
-        for node in reading.wrong {
-            self.at_the_definition("E-TYP-03", node, top);
-        }
-        of.unwrap_or_else(|part| {
-            self.unread.insert(top, Header::Lacks(part));
-            Declared::Untyped
-        })
+        self.read_types(&reading);
+        of
     }
 
     /// The type of a part of a payload: `(id StrokeId)` names its field, a type alone does not
     /// (ENUM-01, ENUM-03).
-    fn payload_part(&mut self, node: usize) -> usize {
-        let Some(&[name, of]) = self.call_of(node) else {
-            return node;
-        };
-        let text = self.leaf(name).unwrap_or("");
-        if !text.starts_with(char::is_lowercase) {
-            return node;
+    pub(super) fn payload_part(&self, node: usize) -> usize {
+        match self.part_of(node) {
+            Some(&[name, of]) if self.leaf(name).is_some_and(begins_small) => of,
+            _ => node,
         }
-        // What a field path or a word such as `true` names there, no rule says.
-        if leaf::kind(text) != Kind::Name {
-            self.unstated(RECORD_FINDINGS);
-        }
-        of
     }
 
-    /// A finding at a node of a definition. No rule names its line where that is another one than
-    /// that of the definition.
-    pub(super) fn at_the_definition(&mut self, code: &str, node: usize, top: usize) {
-        let line = self.line(node);
-        if line != self.line(top) {
-            self.unstated(LINE_OF_A_FINDING);
-        }
-        self.out.findings.push(finding(code, line));
-    }
-
-    /// TYPE-11: a type that holds itself directly is `E-TYP-15` at its definition. Without one,
-    /// how deep the types hold one another.
-    fn types_in_types(&mut self) {
-        let types = &self.out.types;
-        let holds: Vec<Vec<usize>> = types
-            .iter()
-            .map(|of| {
-                let held = of.held().filter_map(|held| match held {
-                    Declared::Named(k) => Some(*k),
-                    _ => None,
-                });
-                held.collect()
-            })
-            .collect();
-        let circle = circles(&holds);
-        let mut found = Vec::new();
-        for (of, on_circle) in types.iter().zip(&circle) {
-            if on_circle.is_some() {
-                found.push(finding("E-TYP-15", self.line(of.node)));
+    /// The names of records and enums that a written type holds other than in a list.
+    fn held_by(&self, node: usize) -> Vec<&'a str> {
+        let (mut todo, mut held) = (vec![node], Vec::new());
+        while let Some(node) = todo.pop() {
+            match self.name(node) {
+                Some(name) if self.definitions.types.contains_key(name) => held.push(name),
+                None if self
+                    .tree
+                    .head(node)
+                    .is_some_and(|head| HOLDERS.contains(&head)) =>
+                {
+                    todo.extend(&self.tree.children(node)[1..]);
+                }
+                _ => {}
             }
         }
-        if !found.is_empty() {
-            self.out.findings.append(&mut found);
-            return;
+        held
+    }
+
+    /// TYPE-11: a type that holds itself, not only in a list, is `E-TYP-15` at its definition.
+    fn types_in_types(&mut self, written: &[Definition<'a>]) {
+        let circles = self.in_circles(written, |_, _| true);
+        // Of two cases with one name the model sees only the payload of the last.
+        let last = self.in_circles(written, |of, part| {
+            let name = |(name, _): &(usize, Vec<usize>)| self.leaf(*name);
+            let mut later = of.written.parts[part + 1..].iter();
+            of.is_record || later.all(|later| name(later) != name(&of.written.parts[part]))
+        });
+        let mut both = circles.iter().zip(&last);
+        if let Some(unlike) = both.position(|(circle, last)| circle != last) {
+            self.unstated_at(written[unlike].top, FAULT);
         }
+        for (of, _) in written.iter().zip(circles).filter(|&(_, circle)| circle) {
+            self.of_a_type("E-TYP-15", self.line(of.top));
+        }
+    }
+
+    /// Whether each of these types holds itself, not only in a list, by the parts that count.
+    fn in_circles(
+        &self,
+        written: &[Definition<'a>],
+        counts: impl Fn(&Definition<'a>, usize) -> bool,
+    ) -> Vec<bool> {
+        let mut holds: HashMap<&'a str, Vec<&'a str>> = HashMap::new();
+        for is_record in [true, false] {
+            for of in written.iter().filter(|of| of.is_record == is_record) {
+                let parts = of.written.parts.iter().enumerate();
+                let parts = parts.filter(|&(k, _)| counts(of, k));
+                let types = parts.flat_map(|(_, (_, types))| types);
+                let types = types.map(|&k| if is_record { k } else { self.payload_part(k) });
+                holds.insert(of.name, types.flat_map(|k| self.held_by(k)).collect());
+            }
+        }
+        let names: Vec<&str> = holds.keys().copied().collect();
+        let number: HashMap<&str, usize> = names
+            .iter()
+            .enumerate()
+            .map(|(k, &name)| (name, k))
+            .collect();
+        let edges: Vec<Vec<usize>> = names
+            .iter()
+            .map(|name| holds[name].iter().map(|held| number[held]).collect())
+            .collect();
+        let circles = circles(&edges);
+        let written = written.iter();
+        written
+            .map(|of| circles[number[of.name]].is_some())
+            .collect()
+    }
+
+    /// How deep the types hold one another, where none holds itself.
+    fn depth_of_types(&mut self) {
+        let types = self.out.types.iter();
+        let holds: Vec<Vec<usize>> = types
+            .map(|of| {
+                let (mut held, mut todo) = (Vec::new(), Vec::from_iter(of.held()));
+                while let Some(of) = todo.pop() {
+                    match of {
+                        Declared::Named(k) => held.push(*k),
+                        Declared::Option(_) | Declared::Pair(_) => todo.extend(of.args()),
+                        _ => {}
+                    }
+                }
+                held
+            })
+            .collect();
         // Each type once all it holds are known, the way down kept apart.
         let mut depth = vec![0; holds.len()];
+        let mut is_open = vec![false; holds.len()];
         for start in 0..holds.len() {
             let mut path = vec![(start, 0)];
             while let Some((of, next)) = path.pop() {
-                if depth[of] > 0 {
+                if depth[of] > 0 || next == 0 && std::mem::replace(&mut is_open[of], true) {
                     continue;
                 }
                 match holds[of].get(next) {
@@ -555,22 +551,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// A definition the walk meets: on the top level it is read already (REC-12).
-    pub(super) fn type_definition(&mut self, node: usize) -> Result<(), &'static str> {
-        if self.tree.tops().binary_search(&node).is_err() {
-            self.broken(node, "E-FORM-04");
-            return Ok(());
-        }
-        match self.unread.get(&node) {
-            None => Ok(()),
-            Some(&Header::Lacks(part)) => Err(part),
-            Some(_) => {
-                self.broken(node, "E-FORM-03");
-                Ok(())
-            }
-        }
-    }
-
     /// A call whose head is the name of a record or a case: it builds a value (REC-01, ENUM-05).
     pub(super) fn build(
         &mut self,
@@ -581,9 +561,17 @@ impl<'t, 'a> Walk<'t, 'a> {
     ) {
         if let Some(case) = case {
             let parts = args.to_vec();
+            let is_a_word = |of: &Declared| *of == Declared::Keyword;
+            let mut words = parts.iter().filter(|&&part| self.keyword(part).is_some());
+            if words.next().is_some()
+                && let Parts::Enum(cases) = &self.out.types[of].parts
+                && cases[case].len() == parts.len()
+                && cases[case].iter().any(is_a_word)
+            {
+                self.unstated_at(node, KEYWORD_AS_VALUE);
+            }
             self.out.roles[node] = Role::Case { of, case, parts };
-            self.children(node, args, context);
-            return;
+            return self.children(node, args, context);
         }
         let (values, paired) = self.values(args);
         let defined = &self.out.types[of];
@@ -593,30 +581,26 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|(word, value)| (field(word), value))
             .collect();
         let walked: Vec<usize> = values.iter().map(|&(_, value)| value).collect();
-        // Every field once, in any order (REC-01, REC-07).
+        // Every field at most once, in any order (REC-01, REC-07).
         let mut seen = HashSet::new();
-        let complete = paired
-            && values
-                .iter()
-                .all(|&(field, _)| field.is_some_and(|f| seen.insert(f)))
-            && seen.len() == defined.names.parts.len();
-        if complete {
+        let mut fields = values.iter().map(|&(field, _)| field);
+        let paired = paired && fields.all(|field| field.is_some_and(|f| seen.insert(f)));
+        if paired {
+            let Parts::Record(types) = &defined.parts else {
+                unreachable!("a record is built")
+            };
+            let is_unseen = |&(field, value): &(Option<usize>, usize)| {
+                let of = field.map(|field| &types[field]);
+                let fits = matches!(of, Some(Declared::Keyword | Declared::Untyped));
+                self.keyword(value).is_some() && !fits
+            };
+            if values.iter().any(is_unseen) {
+                self.unstated_at(node, KEYWORD_AS_VALUE);
+            }
             values.sort_unstable();
         }
-        self.out.roles[node] = Role::Record {
-            of,
-            values,
-            complete,
-        };
+        self.out.roles[node] = Role::Record { of, values, paired };
         self.children(node, &walked, context);
-    }
-
-    /// How many parts the payload of the case has that it builds; none for a record.
-    pub(super) fn payload(&self, builder: Builder) -> Option<usize> {
-        match &self.out.types[builder.of].parts {
-            Parts::Enum(cases) => Some(cases[builder.case?].len()),
-            Parts::Record(_) => None,
-        }
     }
 
     /// The values among these items, each with the keyword before it, and whether the items are
@@ -642,8 +626,8 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// `(with r :feld wert …)` (REC-09).
     pub(super) fn with_form(&mut self, node: usize, children: &[usize], context: Context) {
         let Some((&record, items)) = children[1..].split_first() else {
-            self.broken(node, "E-AUFRUF-01");
-            return;
+            self.out.roles[node] = Role::miscalled(&[]);
+            return self.out.order.push(node);
         };
         let (values, paired) = self.values(items);
         let mut walked = vec![record];
@@ -655,27 +639,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         self.children(node, &walked, context);
     }
+}
 
-    /// The name of a record or a case without its brackets (ENUM-02).
-    pub(super) fn bare_builder(
-        &mut self,
-        node: usize,
-        builder: Builder,
-        is_path: bool,
-    ) -> Result<(), &'static str> {
-        if builder.case.is_none() {
-            return Err(BARE_RECORD);
-        }
-        // What a field path on the name of a case means, no rule says.
-        if is_path {
-            return Err(RECORD_FINDINGS);
-        }
-        // The model does not type what stands under `:init` in the head of an island, and finds
-        // nothing there.
-        if self.out.is_in_a_head(node) {
-            return Err(TYPE_AT_A_PORT);
-        }
-        self.broken(node, "E-AUFRUF-02");
-        Ok(())
-    }
+/// Whether a word begins with a small letter.
+pub(super) fn begins_small(text: &str) -> bool {
+    text.starts_with(char::is_lowercase)
 }

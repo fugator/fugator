@@ -1,43 +1,324 @@
-//! A run that goes on in time: before each tick of the island `show` the host says what has come in.
+//! A run that goes on in time: before each tick of the island `show` the host says what has come in, and
+//! between two it can bring another version of the program.
 
 use std::ops::ControlFlow;
 
-use super::{Session, Version};
+use super::{Given, Out, Running, Session, Told, Version};
+use crate::device::{self, Declaration, Ports, Shows};
+use crate::dmx::Levels;
 use crate::island::Clock;
-use crate::kernel::Device;
-use crate::play::Host;
+use crate::kernel::By;
+use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::scope::Declared;
 use crate::source::Show;
+use crate::{Finding, Outcome, Stopped};
 
-/// Judges a line that has come in for this tick of `show` and lets the island take it.
-pub(crate) type Takes<'t> = &'t mut dyn FnMut(&mut Show, u64, &str) -> Result<(), &'static str>;
+/// Reads and checks a program, with the version it is to come after, and gives it with its findings; or
+/// says what the engine says to it.
+pub(crate) type Loads<'l, 'v> =
+    &'l mut dyn FnMut(String, Option<&Version<'v>>) -> Result<(Version<'v>, Vec<Finding>), Outcome>;
+
+/// Judges what has come in for this tick of `show` and lets the island take it.
+pub(crate) type Takes<'t> = &'t mut dyn FnMut(&Version<'_>, &mut Show, u64, &Incoming) -> Judged;
+
+/// What became of something that has come in.
+pub(crate) enum Judged {
+    /// It says these lines, and each was taken or not, for this reason.
+    Lines(Vec<(String, Result<(), &'static str>)>),
+    /// The same for what stands in the file of a source, and why it cannot be read, if it cannot.
+    File(
+        Vec<(String, Result<(), &'static str>)>,
+        Result<(), Unreadable>,
+    ),
+    /// A message that no entry of its device takes.
+    PassesBy,
+}
+
+/// The clock of the slowest island for which the run keeps what it could read if a version to come
+/// brought it, also with an `:offset` of one of its ticks. For any other one, and where there is no room
+/// for that, a swap looks whether something is missing.
+const SLOWEST: Clock = Clock::raster(1);
+
+/// A version that has passed the checker and waits for the next tick of `main` after its files have been read.
+struct Waiting<'v> {
+    version: Version<'v>,
+    findings: Vec<Finding>,
+    confirm: bool,
+    /// The sources that it reads anew, and what stands in their files, once that has been read.
+    sources: Vec<Peripheral>,
+    loaded: Option<Vec<Incoming>>,
+}
 
 /// Computes a program without an error until the host ends the run: with each tick of `show` every
-/// tick that begins before the next one.
-pub(crate) fn play(
-    version: &Version<'_>,
-    mut device: Option<&mut (dyn Device + 'static)>,
+/// tick that begins before the next one. A version that the host brings then takes the place of the one
+/// that plays before the next tick of `main`; what comes in with that tick is for the new one.
+pub(crate) fn play<'v>(
+    mut version: Version<'v>,
+    mut by: By<'_>,
     host: &mut dyn Host,
+    loads: Loads<'_, 'v>,
     takes: Takes<'_>,
-) -> Result<(), &'static str> {
-    let mut session = Session::begin(version, 0, 0, Vec::new(), false)?;
-    let mut ticks = Vec::new();
+) -> Result<(), Stopped> {
+    let session = Session::begin(&version, 0, 0, true);
+    let mut session = session.map_err(|reason| version.stopped(reason))?;
+    host.loads(&version.sources(None));
+    let mut loaded = host.loaded(true).unwrap_or_default();
+    host.opens(&version.peripherals());
+    let mut waiting: Option<Waiting<'v>> = None;
     let mut k = 0;
-    while let Some(lines) = host.comes_in(k) {
-        for line in &lines {
-            let judged = takes(&mut session.show, k, line);
-            host.judged(k, line, judged);
+    while let Some(come) = host.comes_in(k) {
+        let mut incoming = std::mem::take(&mut loaded);
+        incoming.extend(come);
+        let end = Clock::SHOW.begins(k + 1);
+        let mut take = |session: &mut Session, version: &Version<'_>, incoming: &[Incoming]| {
+            if !incoming.is_empty() {
+                let islands: Vec<_> = session.running.iter().map(Running::reads).collect();
+                let room = session.post.room(&version.scoped.outside, &islands);
+                session.show.has_room(room);
+            }
+            let show = &mut session.show;
+            let judged = incoming.iter().map(|of| takes(version, show, k, of));
+            judged.collect::<Vec<Judged>>()
+        };
+        let tell = |host: &mut dyn Host, incoming: &[Incoming], judged: Vec<Judged>| {
+            for (of, judged) in incoming.iter().zip(judged) {
+                match (judged, of) {
+                    (Judged::Lines(lines), of) => {
+                        for (line, judged) in lines {
+                            host.judged(k, of, &line, judged);
+                        }
+                    }
+                    (Judged::File(lines, read), of) => {
+                        for (line, judged) in lines {
+                            host.judged(k, of, &line, judged);
+                        }
+                        if let Incoming::File(source, contents) = of {
+                            host.reads(source, contents, read);
+                        }
+                    }
+                    (Judged::PassesBy, Incoming::Message(device, message)) => {
+                        host.passes_by(device, message);
+                    }
+                    (Judged::PassesBy, _) => {}
+                }
+            }
+        };
+        let mut given = None;
+        let is_with_main = k > 0 && session.now() == Clock::SHOW.begins(k);
+        let mut is_loaded = |new: &mut Waiting<'_>| {
+            new.loaded = new.loaded.take().or_else(|| host.loaded(false));
+            new.loaded.is_some()
+        };
+        if let Some(new) = waiting.take_if(|new| is_with_main && is_loaded(new)) {
+            // What still came of the file that a source of this name read before is none of its content, and that a
+            // device is gone says nothing of the one that is opened anew in its place.
+            let is_read_anew = |name: &str| new.sources.iter().any(|source| source.name == name);
+            let is_opened_anew = |name: &str| {
+                let [old, now] = [&version, &new.version].map(|version| {
+                    let mut all = version.peripherals().into_iter();
+                    all.find(|of| of.name == name)
+                });
+                let is_same = |old: &Peripheral, now: &Peripheral| {
+                    old.kind == now.kind && old.options == now.options
+                };
+                !old.zip(now).is_some_and(|(old, now)| is_same(&old, &now))
+            };
+            let is_of_the_one_before = |of: &Incoming| match of {
+                Incoming::File(name, _) | Incoming::Medium(name, _) => is_read_anew(name),
+                Incoming::Gone(name) | Incoming::Back(name) => {
+                    is_read_anew(name) || is_opened_anew(name)
+                }
+                _ => false,
+            };
+            let come = incoming
+                .iter()
+                .filter(|of| !is_of_the_one_before(of))
+                .cloned();
+            let loaded = new.loaded.into_iter().flatten();
+            let come: Vec<Incoming> = loaded.chain(come).collect();
+            let swapped = session.swapped([&version, &new.version], new.confirm);
+            // Whether the engine can compute it, only its ticks say, and until then the old one could
+            // go on.
+            let swapped = swapped.and_then(|swapped| {
+                let Some(mut after) = swapped else {
+                    return Ok(None);
+                };
+                let judged = take(&mut after, &new.version, &come);
+                let given = after.computed(&new.version, end, by.again())?;
+                Ok(Some((after, judged, given)))
+            });
+            match swapped {
+                Ok(Some((after, judged, computed))) => {
+                    let change = Change::Swapped {
+                        after: session.ticks_of_main(),
+                    };
+                    host.changed(change, &new.findings);
+                    host.opens(&new.version.peripherals());
+                    tell(host, &come, judged);
+                    (session, version, given) = (after, new.version, Some(computed));
+                }
+                Ok(None) => host.changed(Change::Loses, &new.findings),
+                Err(reason) => {
+                    let at = new.version.stopped(reason).at;
+                    let at = at.as_ref();
+                    host.changed(Change::Kept { reason, at }, &new.findings);
+                }
+            }
         }
-        k += 1;
-        let end = Clock::SHOW.begins(k);
-        while let Some(now) = session.next_before(end) {
-            session.compute(now, &mut ticks, device.as_deref_mut())?;
-            session.forget();
-        }
-        let mut ticks = ticks.drain(..);
+        let Given { ticks, out } = match given {
+            Some(given) => given,
+            None => {
+                let judged = take(&mut session, &version, &incoming);
+                tell(host, &incoming, judged);
+                let computed = session.computed(&version, end, by.again());
+                computed.map_err(|reason| version.stopped(reason))?
+            }
+        };
+        let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
             break;
         }
+        let devices = &version.scoped.outside.sources.devices;
+        let mut asked: Vec<_> = session.post.asked.drain().collect();
+        asked.sort_unstable();
+        host.uses(asked.iter().map(|&of| devices[of].name.as_str()).collect());
+        host.shines(&session.lights(&version, end - 1));
+        let Out { told, heard } = out.unwrap_or_default();
+        for (output, tick) in heard {
+            host.sounds(&output, tick);
+        }
+        host.sends(version.sent(told));
+        if waiting.is_none()
+            && let Some(new) = host.changes()
+        {
+            match loads(new.text, Some(&version)) {
+                Ok((next, findings)) => {
+                    let sources = next.sources(Some(&version));
+                    host.loads(&sources);
+                    waiting = Some(Waiting {
+                        version: next,
+                        findings,
+                        confirm: new.confirm,
+                        loaded: None,
+                        sources,
+                    });
+                }
+                Err(Outcome::Stop {
+                    reason,
+                    findings,
+                    at,
+                }) => {
+                    let (reason, at) = (&reason, at.as_ref());
+                    host.changed(Change::Kept { reason, at }, &findings);
+                }
+                Err(Outcome::Error { findings } | Outcome::Values { findings, .. }) => {
+                    host.changed(Change::Wrong, &findings);
+                }
+            }
+        }
+        k += 1;
     }
     Ok(())
+}
+
+impl Version<'_> {
+    /// The devices of the program, of two with one name the first.
+    fn peripherals(&self) -> Vec<Peripheral> {
+        self.devices().map(|(_, of)| self.peripheral(of)).collect()
+    }
+
+    fn peripheral(&self, of: &Declaration) -> Peripheral {
+        let takes = of.file.as_ref().filter(|_| of.kind.ports == Ports::Lines);
+        let fields = takes.and_then(|entry| match entry.declared {
+            Declared::Named(record) => Some(self.scoped.types[record].names.parts.clone()),
+            _ => None,
+        });
+        Peripheral {
+            name: of.name.clone(),
+            kind: of.kind.name,
+            options: of.opening(&self.tree),
+            is_set_up: of.is_set_up(),
+            fields: fields.unwrap_or_default(),
+        }
+    }
+
+    /// The sources from files, but for those that go on from the version before (DEVICE-53).
+    fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
+        let stay = before.map(|before| device::stay([before.side(), self.side()]));
+        let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
+        let sources = self
+            .devices()
+            .filter(|&(number, of)| of.is_a_source() && !goes_on(number));
+        sources.map(|(_, of)| self.peripheral(of)).collect()
+    }
+
+    /// The sources from files, each with the line of its declaration.
+    pub(crate) fn sources_and_lines(&self) -> Vec<(u32, Peripheral)> {
+        let sources = self.devices().filter(|(_, of)| of.is_a_source());
+        let line = |of: &Declaration| self.tree.nodes()[of.node].line;
+        sources
+            .map(|(_, of)| (line(of), self.peripheral(of)))
+            .collect()
+    }
+
+    /// What was sent to devices that take messages, each with the name of its device.
+    fn sent(&self, told: Vec<Told>) -> Vec<Sent> {
+        let outside = &self.scoped.outside;
+        let sent = told.into_iter().filter_map(|(sink, at, message)| {
+            let Shows::Messages(device) = outside.sinks[sink].shows else {
+                return None;
+            };
+            Some(Sent {
+                device: outside.sources.devices[device].name.clone(),
+                at: play::lasts(at),
+                message,
+            })
+        });
+        sent.collect()
+    }
+
+    /// The devices, each with its number, of two with one name the first.
+    fn devices(&self) -> impl Iterator<Item = (usize, &Declaration)> {
+        let sources = &self.scoped.outside.sources;
+        let is_first =
+            |of: &Declaration| sources.device(&of.name).is_some_and(|d| d.node == of.node);
+        let devices = sources.devices.iter().enumerate();
+        devices.filter(move |(_, of)| is_first(of))
+    }
+}
+
+impl Session {
+    /// Where the channels of each device with lamps stand at this time, by its name.
+    fn lights<'n>(&mut self, version: &'n Version<'_>, now: i128) -> Vec<(&'n str, Levels)> {
+        let outside = &version.scoped.outside;
+        let with_lamps = version
+            .devices()
+            .filter(|(_, of)| of.kind.ports == Ports::Lamps);
+        let levels = with_lamps.map(|(number, of)| {
+            let levels = self.lights.levels(now, &version.tree, outside, number);
+            (of.name.as_str(), levels)
+        });
+        levels.collect()
+    }
+
+    /// Computes every tick that begins before the end, and gives those of `main` and what they all send to
+    /// devices.
+    fn computed(
+        &mut self,
+        version: &Version<'_>,
+        end: i128,
+        mut by: By<'_>,
+    ) -> Result<Given, &'static str> {
+        let mut given = Given {
+            ticks: Vec::new(),
+            out: Some(Out::default()),
+        };
+        while let Some(now) = self.next_before(end) {
+            let computed = self.compute(version, now, &mut given, by.again());
+            computed.map_err(|halt| halt.reason)?;
+            self.forget(Some(SLOWEST));
+        }
+        Ok(given)
+    }
 }

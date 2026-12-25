@@ -42,6 +42,38 @@ fn shown(value: &Value) -> String {
     }
 }
 
+/// GPU-61: a value on the GPU is the same alone and where it lies in others: it says that it lies there.
+#[test]
+fn a_value_on_the_gpu_is_one_in_a_field_too() {
+    fn innermost(value: &Value) -> &Value {
+        match value {
+            Value::List(values)
+            | Value::Case {
+                payload: values, ..
+            } => innermost(&values[0]),
+            Value::Record { fields, .. } => innermost(&fields[0].1),
+            other => other,
+        }
+    }
+    let types = "(defrecord G (x (GpuValue Int))) (defenum H (K G))";
+    let value = "(sum (generate (vox 2 1 1) (fn [p] (+ p.px.x 1))))";
+    let of = |around: &str| {
+        let text = format!("{types} {}", around.replace('?', value));
+        let Outcome::Values { ticks, .. } = answer(&text) else {
+            panic!("{text}: {:?}", answer(&text));
+        };
+        let values = ticks
+            .into_iter()
+            .map(|tick| tick.value.expect("`main` has a value"));
+        values
+            .map(|value| innermost(&value).clone())
+            .collect::<Vec<_>>()
+    };
+    for around in ["[?]", "[(G :x ?)]", "[(K (G :x ?))]"] {
+        assert_eq!(of(around), of("?"), "{around}");
+    }
+}
+
 /// Expressions for the fields `a`, `b` and `c` of `P`, with and without state.
 const INTS: &[&str] = &["7", "(+ 1 2)", "(let [n (+ (prev n 0) 1)] n)"];
 const FLOATS: &[&str] = &["0.5", "2", "(let [x (+ (prev x 0.0) 0.25)] x)"];
@@ -170,6 +202,52 @@ fn options_of_a_definition_change_no_value() {
         "(defrecord P :version 1 (a Int) (b Float :else 0.5 :was [x y]))",
     ] {
         assert_eq!(values(&format!("{options}\n{main}")), plain, "{options}");
+    }
+}
+
+/// REC-04, REC-14: where a record and an enum have one name, a value of either has the fields of the record,
+/// so a path to one is no further error.
+#[test]
+fn a_name_with_two_meanings_brings_no_further_finding() {
+    let found = |text: &str| match answer(text) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let (record, of_an_enum) = ("(defrecord P (a Int))", "(defenum P (A))");
+    for [first, second] in [[record, of_an_enum], [of_an_enum, record]] {
+        for (value, last) in [
+            ("(P :a 1)", "p.a"),
+            ("(A)", "p.a"),
+            ("(A)", "(with p :a 2)"),
+        ] {
+            let with = |last: &str| found(&format!("{first}\n{second}\n(let [p {value}]\n{last})"));
+            assert_eq!(with(last), with("1"), "{first} {value} {last}");
+        }
+    }
+}
+
+/// FIND-10, REC-14: where a definition is not written as one, the checker reads nothing in it, so a name that
+/// a definition within it has takes no type away from what stands on the top level.
+#[test]
+fn a_definition_that_nobody_reads_takes_no_name() {
+    let found = |inner: &str, main: &str| {
+        let text = format!(
+            "(defenum Art (({inner})) (Blau))\n(defrecord Spur (width Float)) (defop f [(x Int)] -> Int x)\n{main}"
+        );
+        match answer(&text) {
+            Outcome::Error { findings } => findings,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    for main in [
+        "(append (list Int) (list Spur))",
+        "(defop g [(x Spur)] -> Int 0.5) (g 1)",
+        "(let [t (+ (prev t 0) 1)] (for-each [x [t 2]] (f (prev x 0))))",
+    ] {
+        let of_another = found("defrecord Andere (width Float)", main);
+        for inner in ["defrecord Spur (width Float)", "defop f [(x Int)] -> Int x"] {
+            assert_eq!(found(inner, main), of_another, "{inner} {main}");
+        }
     }
 }
 

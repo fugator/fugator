@@ -10,7 +10,7 @@ decisions:
 
 > Ein Eintrag unter `:out`, den ein Swap bringt oder dessen Typ er ändert, beginnt mit seinem `:init`.
 
-Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen Wert, auch wenn neben ihm einer dazukommt:
+Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen Wert, auch wenn neben ihm einer dazukommt. Heißt danach eine Island wie das Gerät, liest an ihr niemand, was das Gerät geliefert hat:
 
 ```pycon
 >>> def after_swap(before, after, lines, ticks=4):
@@ -29,6 +29,8 @@ Satz N55 zu E18 Regel 2 ([[ADR-0124]]). Ein Eintrag, der bleibt, behält seinen 
 ['5', '5']
 >>> after_swap(a.replace(')])', ') (y Int :init 1)])'), a, '\n;; @ 1 s x 0.5\n;; @ 1 s y 4', 2)
 ['0.5', '0.5']
+>>> after_swap(a, '(defisland s :tick 60 :out [(x Float :init -1.0)] 1)\n(port s x)', '\n;; @ 1 s x 0.5', 2)
+['-1.0', '-1.0']
 ```
 
 Auch einer, den ein Swap entfernt und der nächste wieder bringt, beginnt neu:

@@ -24,8 +24,19 @@ const VALUES: &[&str] = &[
     "(+ 0.5 (prev 1.5 0.0))",
     "(if (entered?) 1 2)",
     "(vec2 0.5 1.0)",
+    "(generate (vox 2 1 1) (fn [p] (< p.px.x 1)))",
+    "(readback (sum (generate (vox 2 1 1) (fn [p] p.uvw.x))) 0.0)",
+];
+
+/// Values that lie on the GPU and have no sides, by themselves and in others.
+const ON_THE_GPU: &[&str] = &[
     "(sum (generate (vox 2 1 1) (fn [p] p.uvw.x)))",
     "(texel (generate (vox 2 1 1) (fn [p] (< p.px.x 1))) (ivec3 0 0 0))",
+    "[(count (generate (vox 2 1 1) (fn [p] 1)))]",
+    "(pool Int :capacity 2)",
+    "(pair (sum (generate (vox 2 1 1) (fn [p] p.uvw.x))) 1)",
+    "{1 (texel (generate (vox 2 1 1) (fn [p] (< p.px.x 1))) (ivec3 0 0 0))}",
+    "[(pair 1 {2 (pool Int :capacity 2)})]",
 ];
 
 /// Conditions that hold in every, no or some ticks.
@@ -52,6 +63,22 @@ fn a_send_sends_what_its_value_gives() {
             assert_eq!(Some(&effect.value), alone.value.as_ref(), "{value}");
             assert_eq!(sent.value, nothing.value, "{value}");
         }
+    }
+}
+
+/// NR-204, ADR-0054: whether a value that lies on the GPU may be sent, is an open question, so the engine
+/// sends none, and stops only in the tick in which a `send` would.
+#[test]
+fn a_value_on_the_gpu_is_not_sent() {
+    for value in ON_THE_GPU {
+        let send = format!("(send {value} -> p)");
+        let outcome = run(&Program::new(&send), &Recording::ticks(TICKS));
+        assert!(
+            matches!(outcome, Outcome::Stop { .. }),
+            "{send}: {outcome:?}"
+        );
+        let resting = ticks(&format!("(when false {send})"));
+        assert_eq!(resting, ticks("(when false (send 1 -> p))"), "{send}");
     }
 }
 

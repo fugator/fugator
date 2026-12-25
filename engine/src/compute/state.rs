@@ -2,11 +2,19 @@
 //! comes to the cells at its end (TICK-02).
 
 use super::cells::Key;
+use super::civil::civil_on;
+use super::collections::{begun, has_room};
 use super::instances::Lanes;
+use super::kernel::fields_of;
 use super::{Task, Walk};
 use crate::column::{Column, Data};
-use crate::port::CARRIED;
-use crate::scope::Target;
+use crate::effect::SIGNATURES;
+use crate::scope::{Role, Target};
+
+/// Whether a place of the pool in this lane waits for what the start value has there.
+fn awaits(cell: &Column, lane: usize) -> bool {
+    matches!(&cell.data, Data::Pool(pools) if pools.awaits(lane))
+}
 
 impl Walk<'_, '_, '_> {
     /// The place of the cell that a `prev` on this name reads, at the leaf of the name, and the
@@ -34,28 +42,50 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Vec<Task> {
         let (instance, _) = at;
-        let (place, mut needs) = match target {
+        let ((place, lanes), mut needs) = match target {
             Target::Name(used) => (self.cell_of_name(instance, used), Vec::new()),
-            Target::Expression(k) | Target::Given(k) => {
+            Target::Expression(k) | Target::Unsaid(k) => {
                 ((at, None), Task::each(instance, [k], active))
             }
         };
-        // The start value only where no value is held (PREV-06).
+        // The start value only where no value is held (PREV-06), and where a pool has new places (SWAP-32).
         if let Some(start) = start {
-            let active = match self.cell(&place) {
-                Some(cell) => active
-                    .iter()
-                    .zip(&cell.active)
-                    .map(|(&a, &held)| a && !held)
-                    .collect(),
-                None => active.to_vec(),
+            let held = |lane: usize| {
+                let there = lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+                let cell = self.cells.values.get(&place);
+                cell.is_some_and(|cell| cell.active[there] && !awaits(cell, there))
             };
+            let active = active.iter().enumerate();
+            let active = active.map(|(lane, &on)| on && !held(lane)).collect();
             needs.push(Task {
                 at: (instance, start),
                 active,
             });
         }
         needs
+    }
+
+    /// What the cell of this name holds, or the fields behind it that stand there. What they give of a point of the
+    /// wall clock rests on the time zone, which matters only in these lanes.
+    pub(super) fn held_by_name(
+        &self,
+        instance: usize,
+        used: usize,
+        active: &[bool],
+    ) -> Result<Option<Column>, &'static str> {
+        let Some(mut held) = self.cell(&self.cell_of_name(instance, used)) else {
+            return Ok(None);
+        };
+        let path = self.tree.fields(self.scoped.uses[used].node);
+        held.data = match civil_on(&held.data, path) {
+            Some((time, names)) => {
+                let lanes = held.active.iter().zip(active);
+                let lanes: Vec<bool> = lanes.map(|(&there, &on)| there && on).collect();
+                self.parts_of_a_time(time.clone(), names, &lanes)?
+            }
+            None => held.data.behind(fields_of(path)).into_owned(),
+        };
+        Ok(Some(held))
     }
 
     pub(super) fn compute_prev(
@@ -66,25 +96,54 @@ impl Walk<'_, '_, '_> {
         active: &[bool],
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
-        let place = match target {
-            Target::Name(used) => self.cell_of_name(instance, used),
-            Target::Expression(k) | Target::Given(k) => {
+        let cell = match target {
+            Target::Name(used) => {
+                let (place, lanes) = self.cell_of_name(instance, used);
+                if let (Some(cell), Some(lanes)) = (self.cells.values.get(&place), lanes) {
+                    has_room(&cell.data, lanes.len())?;
+                }
+                self.held_by_name(instance, used, active)?
+            }
+            Target::Expression(k) | Target::Unsaid(k) => {
                 let written = self.computed((instance, k)).clone();
                 self.written.push((at, written));
-                (at, None)
+                self.cell(&(at, None))
             }
         };
         let start = start.expect("the checker passes no prev without a start value");
         let start = self.column((instance, start));
-        Ok(match self.cell(&place) {
-            Some(cell) if matches!(cell.data, Data::Events(_)) => return Err(CARRIED),
-            Some(mut cell) => {
-                if let Data::Raster(rasters) = &mut cell.data {
-                    rasters.iter_mut().for_each(|raster| raster.held = true);
-                }
-                Column::select(&cell.active, Some(&cell), start, active)
-            }
-            None => start.expect("computed before").clone(),
-        })
+        // `:resize` names what a new size of the island changes (RASTER-70), which no tick brings (RASTER-76).
+        let Some(mut cell) = cell else {
+            return Ok(start.expect("computed before").clone());
+        };
+        let new: Vec<bool> = (0..active.len())
+            .map(|lane| active[lane] && cell.active[lane] && awaits(&cell, lane))
+            .collect();
+        if new.contains(&true) {
+            let (Data::Pool(pools), Some(Data::Pool(first))) =
+                (&cell.data, start.map(|of| &of.data))
+            else {
+                unreachable!("the start value of a pool is a pool, and it is computed")
+            };
+            let begun = Data::Pool(begun(pools, first, &new));
+            cell.data = Data::select(&new, &begun, &cell.data);
+        }
+        Ok(Column::select(&cell.active, Some(&cell), start, active))
+    }
+
+    /// At the start of a tick no cell that a `prev` reads, whether it runs or not, may hold events of an
+    /// earlier one (PREV-13), which the types do not show everywhere.
+    pub(super) fn no_events_from_before(&self) -> Result<(), &'static str> {
+        let holds = |(&(_, node), cell): (&Key, &Column)| {
+            let is_read = || match self.scoped.roles[node] {
+                Role::Prev { .. } => true,
+                _ => self.scoped.is_read_back(node),
+            };
+            matches!(cell.data, Data::Events(_)) && cell.active.contains(&true) && is_read()
+        };
+        match self.cells.values.iter().any(holds) {
+            true => Err(SIGNATURES),
+            false => Ok(()),
+        }
     }
 }

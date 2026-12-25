@@ -2,37 +2,32 @@
 //! that is cut, and beyond those one for each chapter of `docs/spec/`.
 //!
 //! The engine meets parts in the order of reading (`scope/`): the first node of the tree whose part
-//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`MAPS`], [`NAMELESS_PATH`],
-//! [`HOLES`], [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
+//! it lacks names the reason. Over what nobody knows ([`HEADLESS`], [`NAMELESS_PATH`], [`HOLES`],
+//! [`UNKNOWN`]) it passes (`scope/unknown.rs`); that is a reason only for a program
 //! without an error, which has no value (ADR-0010). The parts it has are the leaves that are
 //! values, the calls of the eight operators, `let`, `do`, the names they bind, `if`, `prev`,
 //! `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, `fn`, `defop` and their calls,
 //! `|>`, lists, pools on the CPU, the operations over collections and `for-each`, `defrecord`,
 //! `defenum`, `with`, `match`, `lerp`, `xfade` and `retain`, `definterface`, `instance` and `derive`,
-//! `send`, `(nothing)`, `when`, `defisland`, `port`, Controls and triggers, `Stored` and `Save`, the
-//! names of time, ids, `hash` and `random`, and of rasters `rel`, `vox`, `size-of`, `generate`,
-//! `select`, `texel`, `sample`, `readback`, the aggregates over one, and the operators and `defop`s
-//! that get one, with the vectors that are places in one.
+//! `send`, `output`, `(nothing)`, `when`, `sequence` and its steps, `defisland`, `port`, Controls, triggers
+//! and the devices `Pen`, `OscIn`, `DmxOut` and `AudioOut` with `ok?`, `ready?` and `age`, the pictures, films,
+//! sounds and files that a program reads and writes, `Stored` and `Save`, the names
+//! of time, with days and times of day, ids, `hash` and `random`, `Some`, `None`, `or-else`, the functions over
+//! lists from `first` to `find-last`, pairs, maps and the functions from `get` to `group-by`, the operators with
+//! state, the functions of `78-math`, and of rasters `rel`, `vox`, `pixels`, `size-of`, `generate`, `select`,
+//! `texel`, `sample`, `fill`, `readback`, the aggregates over one, and the operators and `defop`s that get one,
+//! vectors, own signs, the functions over text, `format` among them, and of drawing `camera`, `curve`, `mesh`,
+//! `fit-curve`, `draw` and `draw-strokes`.
 
 /// A bracket without a name at its head, such as `()` or `(1 2)` (box `values` of
 /// `20-expressions`).
 pub(crate) const HEADLESS: &str = "call without a name";
-/// A map (box `values` of `20-expressions`).
-pub(crate) const MAPS: &str = "maps";
 /// A field path with no name before its first point, such as `.5` (LET-07; box `values`).
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (box `holes` of `20-expressions`).
 pub(crate) const HOLES: &str = "holes";
-/// `prev` with more than its expression and start value: a rewrite (box `rewrites` of
-/// `40-state`).
-pub(crate) const REWRITES: &str = "rewrites";
-/// What a program says to a swap (box `hints` of `69-swap`).
-pub(crate) const HINTS: &str = "hints";
-/// What the packages of the devices and the outputs bring (box `sources` of `61-ports`).
-pub(crate) const SOURCES: &str = "sources";
-/// What `n` of `(pulse-every n)` may be other than an `Int` of at least 1 in the text: the
-/// question NR-88 asks it (`44-every-when`).
-pub(crate) const PULSE_COUNT: &str = "NR-88";
+/// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
+pub(crate) const DEVICES: &str = "device";
 /// What the library brings and the engine lacks: a function of it, or what an operator does at
 /// values that are no numbers.
 pub(crate) const LIBRARY: &str = "library";
@@ -42,31 +37,35 @@ pub(crate) const UNKNOWN: &str = "unknown name";
 /// The reason to stop where the model gives something that a rule excludes.
 pub(crate) const FAULT: &str = "fault of the model";
 
-/// The part a name brings that no `let` binds, at the head of a call or as a value.
+/// The part that a declaration with this head needs and the engine lacks.
+pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
+    Some(match head {
+        "Serial" | "AudioIn" | "MidiIn" | "Gpio" | "Keyboard" | "Touch" | "Camera" | "OscOut"
+        | "MidiOut" => DEVICES,
+        _ => return None,
+    })
+}
+
+/// The part that a call with this head needs and the engine lacks; [`UNKNOWN`] for a name that names none.
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
-        // A core form, or a name of the library, without a call: no value the rules give.
-        "module" | "use" | "for-each" | "reset-when" | "every-when" | "every" | "pulse-every"
-        | "entered?" | "fn" | "defop" | "|>" | "list" | "range" | "bounded" | "pool" | "count"
-        | "append" | "filter" | "iterate" | "fold" | "iterate-until" | "iterate-all" | "any"
-        | "all" | "sum" | "mean" | "min-of" | "max-of" | "definterface" | "instance" | "derive"
-        | "with" | "match" | "send" | "emit" | "nothing" | "when" | "output" | "defisland"
-        | "port" | "control" | "fired?" | "generate" | "select" | "size-of" | "rel" | "vox"
-        | "texel" | "sample" | "readback" => LIBRARY,
-        // A declaration that does not stand on the top level, and as a value what names a `Stored` or
-        // says something to a swap.
-        "Control" | "Trigger" | "Pen" | "Stored" | "stored" | "Save" | "Keep" | "Moved" => LIBRARY,
-        "or" | "and" | ">" | ">=" | "<=" | "min" | "max" | "clamp" | "abs" | "fract" | "round"
-        | "ceil" | "floor" | "sqrt" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
-        | "mix" | "rgb" | "rgba" | "vec2" | "vec3" | "ivec2" | "ivec3" | "dot" | "length"
-        | "distance" | "normalize" | "Some" | "None" | "or-else" | "first" | "last"
-        | "remove-where" | "update-where" | "flatten" | "take" | "take-last" | "drop-last"
-        | "find" | "find-last" | "is" | "merge" => LIBRARY,
-        // Called where it is a value, or a function named as one; and what gives a vector.
-        "seconds" | "cycle" | "now" | "tick-dt" | "tick-rate" | "new-id" | "id-of" | "event-id"
-        | "hash" | "hash-float" | "random" | "random2" | "random3" => LIBRARY,
-        "camera" => "camera",
-        "curve" | "over" | "mesh" | "draw" | "draw-strokes" | "fit-curve" => "draw",
+        "anim" | "anim-at" | "fit-anim" => "anim",
+        "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
+        ">" | ">=" | "<=" | "not=" | "and" | "or" | "abs" | "min" | "max" | "clamp" | "fract"
+        | "round" | "ceil" | "floor" | "int" | "round-int" | "ceil-int" | "floor-int" | "float"
+        | "mix" | "sqrt" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "exp"
+        | "log" | "pow" | "step" | "smoothstep" | "fbm" | "noise2" | "noise3" | "pi" | "tau"
+        | "dot" | "cross" | "length" | "distance" | "normalize" | "angle-of" | "limit-length"
+        | "unit-circle" | "rgb" | "rgba" | "luma" | "fade" | "shift-hue" | "gradient-map"
+        | "paper-grain" | "project" | "pose" | "compose" | "invert" | "rotate" | "place"
+        | "turn" | "Pose" | "Quat" | "Hit" | "Some" | "None" | "or-else" | "is" | "first"
+        | "last" | "find" | "find-last" | "take" | "take-last" | "drop-last" | "remove-where"
+        | "update-where" | "flatten" | "merge" | "event-id" | "random2" | "random3" | "pair"
+        | "get" | "entries" | "keys" | "values" | "put" | "remove" | "from-entries"
+        | "group-by" | "sort-by" | "sort" | "reverse" | "drop" | "set-at" | "contains?"
+        | "distinct" | "points" | "length-of" | "is-none" | "at" | "at!" => LIBRARY,
+        // The model takes each on the top level for a declaration, which gives no value (TICK-01, TICK-05).
+        "WriteText" | "WriteImage" => FAULT,
         _ => UNKNOWN,
     }
 }

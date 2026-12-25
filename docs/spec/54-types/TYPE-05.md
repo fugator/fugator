@@ -11,7 +11,7 @@ implementation: "`call_with` und die Rechenzeichen im Prüfer der Typen ([[54-ty
 
 > Ein Typ wird unter anderem erwartet am Parameter eines `defop` und einer Methode, am Ergebnis eines `defop`, an einem Feld im Konstruktor, am Payload eines Falls und an der anderen Zahl einer Rechnung (Satz 7).
 
-Bestätigt als Z7 ([[ADR-0036]]). "Satz 7" ist der von [[ADR-0017]], als Regel [[NUM-07]]. Die Liste ist nicht abgeschlossen; wie weit ein erwarteter Typ wirkt, sagen [[TYPE-01]] und [[TYPE-02]]. An jeder dieser Stellen ist ein Zahlliteral ohne Punkt ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]).
+Bestätigt als Z7 ([[ADR-0036]]). "Satz 7" ist der von [[ADR-0017]], als Regel [[NUM-07]]. Die Liste ist nicht abgeschlossen; an einem Port sagt es [[PORT-43]], und wie weit ein erwarteter Typ wirkt, sagen [[TYPE-01]] und [[TYPE-02]]. An jeder dieser Stellen ist ein Zahlliteral ohne Punkt ein `Float`, wo ein `Float` erwartet wird ([[NUM-08]]).
 
 Am Parameter eines `defop`: Die `1` ist 1.0, das Ergebnis 2.0.
 
@@ -66,4 +66,20 @@ An der anderen Zahl einer Rechnung: In `(+ 1 0.5)` ist die `1` ein `Float`, und 
 
 ```fuga clean value=1.5
 (+ 1 0.5)
+```
+
+Ein Keyword hinter dem Namen eines Feldes ist ein Wert vom Typ `Keyword` ([[TYPE-19]]) und wird ebenso geprüft, im Konstruktor und in `with`:
+
+```fuga finding=E-TYP-09@2,E-TYP-09@3
+(defrecord P (k Int))
+(let [p (P :k :b)
+      q (with (P :k 1) :k :b)]
+  p)
+```
+
+```fuga clean value=:c
+(defrecord P (k Keyword))
+(let [p (P :k :b)
+      q (with p :k :c)]
+  q.k)
 ```

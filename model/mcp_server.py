@@ -48,7 +48,8 @@ TOOLS = [{'name': name, 'description': says, 'annotations': {'readOnlyHint': Tru
           'inputSchema': {'type': 'object', 'properties': takes, 'required': [next(iter(takes))], 'additionalProperties': False}}
          for name, says, takes in (
     ('check', 'What the checker says to a Fuga program: "findings" with code, line and text, where "error" tells an error from a '
-     'hint, and "not_determined", the questions it stops at. The tool rule explains a code or a question.', {'program': PROGRAM}),
+     'hint, "unfinished", its holes and missing cases, "can_fail", the operators in which something can fail, and '
+     '"not_determined", the questions it stops at. The tool rule explains a code or a question.', {'program': PROGRAM}),
     ('run', 'Checks a Fuga program and, if it has no error, computes it: beside what check gives, "ticks" with the value and the '
      'effects of each tick, as Fuga writes them.',
      {'program': PROGRAM, 'ticks': {'type': 'integer', 'minimum': 1, 'maximum': TICKS, 'default': 4}}),
@@ -64,10 +65,12 @@ TOOLS = [{'name': name, 'description': says, 'annotations': {'readOnlyHint': Tru
 
 def said(spec, program, ticks=None):
     """What `run` of spec.py prints, as data."""
-    out = {'findings': [], 'not_determined': []}
+    out = {'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': []}
     for kind, what in tool.answers(spec.ns, program, ticks):
         if kind == 'finding':
             out['findings'].append({'code': what.code, 'line': what.line, 'text': what.text, 'error': bool(spec.ns['is_error'](what))})
+        elif kind in ('unfinished', 'can fail'):
+            out[kind.replace(' ', '_')].append({'line': what[0], 'text': what[1]})
         elif kind == 'not determined':
             out['not_determined'].append(str(what))
         elif kind == 'values':
@@ -119,7 +122,7 @@ def compute(vault, limit):
     asked, out = json.loads(sys.stdin.read()), sys.stdout
     sys.stdout = sys.stderr                  # what the model prints belongs to no answer
     try:
-        reply = answer(vault, asked)
+        reply = tool.with_room(answer, vault, asked)
     except Exception as e:                   # noqa: BLE001 (whatever the model raises is an answer)
         reply = f'the model crashed, which is a fault of the model and not of the program: {type(e).__name__}: {e}', True
     out.write(json.dumps(reply))

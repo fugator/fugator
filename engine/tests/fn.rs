@@ -2,7 +2,7 @@
 //! rule 30). What such a program gives is not stated here; the comparison with the model judges
 //! that. Each relation asks for values on both sides, so it fails where both stop.
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Finding, Outcome, Program, Recording, Value, run};
 
 const TICKS: usize = 9;
 
@@ -133,6 +133,42 @@ fn a_function_lies_where_it_stands() {
     }
 }
 
+/// CYCLE-01: functions that call each other without a `prev` between them are a circle wherever a call of one
+/// stands, and the engine finds it instead of going round it, also where each calls the next more than once: the
+/// findings of the circle alone, each once.
+#[test]
+fn a_circle_of_functions_is_found_wherever_it_is_called() {
+    let found = |text: &str| match run(&Program::new(text), &Recording::ticks(2)) {
+        Outcome::Error { findings } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let alone = found("(let [u0 (fn [q] (u0 1))] 1)");
+    let of_many = |count: usize| {
+        let of = |k: usize| {
+            let next = (k + 1) % count;
+            format!("u{k} (fn [q] (+ (u{next} q) (u{next} 1)))")
+        };
+        (0..count).map(of).collect::<Vec<_>>().join(" ")
+    };
+    for functions in ["u0 (fn [q] (u0 1))", &of_many(2), &of_many(40)] {
+        for call in [
+            "(u0 1)",
+            "(for-each [r [1 2]] (u0 r))",
+            "(for-each [r [1 2] :key r] (u0 r))",
+            "(fold 0 [1 2] (fn [a b] (u0 a)))",
+            "(every 2 (u0 1))",
+            "(generate (vox 2 1 1) (fn [p] (u0 p.px.x)))",
+        ] {
+            let text = format!("(let [{functions}] {call})");
+            let findings = found(&text);
+            for circle in &alone {
+                let same = findings.iter().filter(|of| *of == circle);
+                assert_eq!(same.count(), 1, "{text}");
+            }
+        }
+    }
+}
+
 /// DEFOP-31: a chain is the calls written out, also with state in a stage.
 #[test]
 fn a_chain_is_its_calls_written_out() {
@@ -145,6 +181,105 @@ fn a_chain_is_its_calls_written_out() {
         "(defop f [(x Int) (y Int)] -> Int (- x y)) (|> (prev 5 0) (f 2) (f 1))",
         "(defop f [(x Int) (y Int)] -> Int (- x y)) (f (f (prev 5 0) 2) 1)",
     );
+}
+
+/// PURE-31: only the calls in a circle count for its depth, so an operator that calls itself for the only element
+/// of a `for-each` goes as deep as one that calls itself.
+#[test]
+fn a_for_each_in_a_circle_is_no_call() {
+    for depth in 0..25 {
+        let of = |call: &str| {
+            let text =
+                format!("(defop deep [(n Int)] -> Int (if (= n 0) 0 (+ 1 {call}))) (deep {depth})");
+            run(&Program::new(&text), &Recording::ticks(2))
+        };
+        let plain = of("(deep (- n 1))");
+        assert_eq!(
+            of("(sum (for-each [x [n]] (deep (- x 1))))"),
+            plain,
+            "{depth}"
+        );
+    }
+}
+
+/// The findings of a program without an error.
+fn hints(text: &str) -> Vec<Finding> {
+    match run(&Program::new(text), &Recording::ticks(TICKS)) {
+        Outcome::Values { findings, .. } => findings,
+        other => panic!("no values for {text}: {other:?}"),
+    }
+}
+
+/// What a function reads where it stands, as a body of the type `Int`.
+const READERS: &[&str] = &[
+    "(if (entered?) 1 2)",
+    "(if (< tick-dt (seconds 1)) 1 2)",
+    "(if (< tick-rate 50.0) 1 2)",
+    "(if (< (random 1) 0.5) 1 2)",
+    "(* 2 3)",
+];
+
+/// Places where the function `f` is called; the `defop`s take one and call it in the same context or in
+/// another one.
+const PLACES: &[&str] = &[
+    "(f)",
+    "(if true (f) 0)",
+    "(every 2 (f))",
+    "(reset-when false (f))",
+    "(once f)",
+    "(in-a-branch f)",
+    "(in-an-every f)",
+    "(passes-on f)",
+];
+
+const TAKERS: &str = "(defop once [(g (Fn [] Int))] -> Int (g)) \
+     (defop in-a-branch [(g (Fn [] Int))] -> Int (if true (g) 0)) \
+     (defop in-an-every [(g (Fn [] Int))] -> Int (every 2 (g))) \
+     (defop passes-on [(g (Fn [] Int))] -> Int (in-a-branch g))\n";
+
+/// FN-16, FN-17, FN-21, FN-24: whether a call has the hint, depends on what the function reads and on where it
+/// is called, and not on the way its name comes there: by a second name, one that a `let` gives beside the
+/// call, by a `defop` that gives it back, or as the bare name of a `defop` that reads the same.
+#[test]
+fn the_hint_of_a_function_does_not_depend_on_its_name() {
+    let mut with_a_hint = 0;
+    for reader in READERS {
+        // Where a `random` stands when a `defop` calls its function or its bare name has it, is an open question
+        // (boxes `small-instances` and `call-sites`).
+        let is_random = reader.contains("random");
+        for place in PLACES {
+            if is_random && place.ends_with(" f)") {
+                continue;
+            }
+            let text = |before: &str, value: &str, place: &str| {
+                format!("{TAKERS}{before}\n(let [{value}]\n {place})")
+            };
+            let plain = text("", &format!("f (fn [] {reader})"), place);
+            let first = hints(&plain);
+            with_a_hint += usize::from(!first.is_empty());
+            let mut others = vec![
+                text("", &format!("g (fn [] {reader}) f g"), place),
+                text(
+                    "",
+                    &format!("g (fn [] {reader})"),
+                    &format!("(let [f g] {place})"),
+                ),
+                text(
+                    "(defop same [(h (Fn [] Int))] -> (Fn [] Int) h)",
+                    &format!("g (fn [] {reader}) f (same g)"),
+                    place,
+                ),
+            ];
+            if !is_random {
+                let before = format!("(defop reads [] -> Int {reader})");
+                others.push(text(&before, "f reads", place));
+            }
+            for other in others {
+                assert_eq!(hints(&other), first, "{plain}\n{other}");
+            }
+        }
+    }
+    assert!(with_a_hint > 0);
 }
 
 /// DEFOP-23, DEFOP-24, DEFOP-33: named arguments go to their names in any order, and a missing one

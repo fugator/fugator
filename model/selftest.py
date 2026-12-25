@@ -462,6 +462,21 @@ def value_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*value='), rf'^({FENCE}fuga[^\n]*value=\S+)', r'\g<1>9')
 
 
+def value_expected_to_lack(root):
+    """An example whose first value= says that the program has none in that tick (ADR-0126), where it has one."""
+    sub(one(root, 'rule', rf'^{FENCE}fuga clean value=1\b'), rf'^({FENCE}fuga clean value=)1\b', r'\g<1>_')
+
+
+def hole_not_named(root):
+    """An example with a hole that names no unfinished= (ADR-0126)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga clean value=1\n(let [a 1 b (+ a _)] a)\n{FENCE}')
+
+
+def hole_named_too_often(root):
+    """An example that names a hole where the program has none (ADR-0126)."""
+    append(planted(root, 'SELFTEST-02'), f'\n{FENCE}fuga clean value=1 unfinished=1\n1\n{FENCE}')
+
+
 def effects_wrong(root):
     sub(one(root, 'rule', rf'^{FENCE}fuga[^\n]*effects='), rf'^({FENCE}fuga[^\n]*effects=)\S+', r'\g<1>9->p')
 
@@ -1005,7 +1020,7 @@ def islands_driver_crashes(root):
 
 def round_too_many(root):
     # a repeat with a number goes one round more than it says; the same steps without a sequence do not
-    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left = go\(.*\)\.answer) - 1$', r'\g<1>')
+    sub(one(root, 'rule', r'^def go_repeat\('), r'^(        left, ago = end\.answer) - 1, ', r'\g<1>, ')
 
 
 def islands_stop_planted(root):
@@ -1044,6 +1059,9 @@ DEFECTS = [
     ('a wrong value expected', value_wrong, ['FAIL'], False),
     ('an example whose second module has no (module …)', module_head_dropped, ['CRASH', 'kein (module …)'], False),
     ('a wrong effect expected', effects_wrong, ['FAIL'], False),
+    ('an example says that a program has no value where it has one', value_expected_to_lack, ['expected the values _', 'got 1'], False),
+    ('an example does not name the hole of its program', hole_not_named, ['expected unfinished=, got unfinished=1'], False),
+    ('an example names a hole where its program has none', hole_named_too_often, ['expected unfinished=1, got unfinished='], False),
     ('a finding expected in the wrong line', line_wrong, ['FAIL'], False),
     ('an unknown attribute on an example', unknown_attribute, ['unknown attribute'], False),
     ('an example with an error and a stop, and the checker does not stop', error_without_its_stop,
@@ -1904,6 +1922,89 @@ source: "model/selftest.py"
     sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-cache]]"')
     sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-05]]')
 
+
+def value_an_earlier_chapter_leaves(root):
+    """A chapter whose example leaves a value behind, and a note of a later one whose example reads it and so fails on
+    its own, with more to say than a pipe takes at a time; the number of that note, which loading reaches, nobody
+    reads. Its second example runs a loop, which a change makes endless; not on Windows, where no example has a limit of
+    its own and the change would run as long as all examples may (ADR-0149)."""
+    example, loop = (f'''{FENCE}pycon
+>>> up_to_three(2)
+3
+{FENCE}
+
+''', '''
+
+def up_to_three(n):
+    while n < 3:
+        n = n + 1
+    return n
+''') if hasattr(os, 'fork') else ('', '')
+    folder = root / 'docs' / 'spec'
+    (folder / '98-selftest-left').mkdir(exist_ok=True)
+    (folder / '98-selftest-left.md').write_text('''---
+type: chapter
+title: "Selbsttest mit einem Wert, der bleibt"
+status: draft
+---
+# Selbsttest mit einem Wert, der bleibt
+
+`model/selftest.py` legt dieses Kapitel nur für einen Aufruf von `mutation.py` an.
+
+![[SELFTEST-11]]
+''', encoding='utf-8')
+    (folder / '98-selftest-left' / 'SELFTEST-11.md').write_text(f'''---
+type: rule
+id: SELFTEST-11
+title: "Ein Beispiel, das einen Wert zurücklässt"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-11 Ein Beispiel, das einen Wert zurücklässt
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> leave(4)
+{FENCE}
+
+## Modell
+
+{FENCE}python
+LEFT = []
+
+
+def leave(x):
+    LEFT.append(x)
+{FENCE}
+''', encoding='utf-8')
+    (folder / '99-selftest' / 'SELFTEST-12.md').write_text(f'''---
+type: rule
+id: SELFTEST-12
+title: "Ein Beispiel, das ein früheres Kapitel braucht"
+status: interpretation
+source: "model/selftest.py"
+---
+# SELFTEST-12 Ein Beispiel, das ein früheres Kapitel braucht
+
+> Diese Auslegung kennt nur der Selbsttest.
+
+{FENCE}pycon
+>>> LEFT or 'x' * 70000
+[4]
+{FENCE}
+
+{example}## Modell
+
+{FENCE}python
+NOBODY_READS = 8
+{loop}{FENCE}
+''', encoding='utf-8')
+    chapter = planted(root, '99-selftest')
+    sub(chapter, r'^needs:$', 'needs:\n  - "[[98-selftest-left]]"')
+    sub(chapter, r'^!\[\[SELFTEST-02\]\]$', '![[SELFTEST-02]]\n\n![[SELFTEST-12]]')
+
+
 def kept_value(root):
     """A note whose model holds a value that no example can tell from another: raising its number by one survives. It
     is reached while loading, so the change runs every example of the copy, longer than the least limit the call gives
@@ -2256,13 +2357,22 @@ def run(api):
 
 
 def model_answers(root):
-    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, the number of a
-    tick as its value and as many effects as that number; and it prints, which is no message of a server."""
+    """The model of the copy says what no rule of Fuga says: a hint to every program and an error to `falsch`, which is also
+    unfinished and has an operator that can fail, the number of a tick as its value and as many effects as that number; and
+    it prints, which is no message of a server."""
     append(planted(root, 'SELFTEST-01'), f'''
 {FENCE}python
 def check_text(text):
     print('selftest')
     return [Finding('W-SELBST-01', 2, 'ein Hinweis')] + [Finding('E-SELBST-01', 3, 'ein Fehler')] * ('falsch' in text), []
+
+
+def unfinished_text(text):
+    return [(4, 'offen')] * ('falsch' in text)
+
+
+def can_fail_text(text):
+    return [(5, 'wacklig')] * ('falsch' in text)
 
 
 def run_text(text, ticks):
@@ -2344,6 +2454,10 @@ def shares(*numbers):
 
 
 SQUARES = '  ok       squares.py: 7 squares: 0:0 1:1 2:4 3:10 4:16 5:25 6:36'
+AN_ENDLESS_LOOP = ('Changes: {0} in 1 notes, noticed: {1}, survived: 1\nLoaded anew: {2} of {0}, 0 of these noticed by an example of '
+                   'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them\n'
+                   'Noticed by a limit: computing {3}, time 0, memory 0'      # on Windows the note has no loop
+                   ).format(*((5, 4, 2, 1) if hasattr(os, 'fork') else (1, 0, 1, 0)))
 OTHER_SHARES = ('--share needs shares of what is here: what the drivers read, a driver or spec.py is not the same as for these files, '
                 'or they are of other cases than one another')
 HINT = {'code': 'W-SELBST-01', 'line': 2, 'text': 'ein Hinweis', 'error': False}
@@ -2352,20 +2466,24 @@ CALLS = [
     ('run prints the findings, the values and the effects of each tick', ['run', '--ticks', '3', '1'],
      'finding  W-SELBST-01 line 2: ein Hinweis\nvalues   Wert 0, Wert 1, Wert 2\neffects  -, Wirkung 0, Wirkung 0;Wirkung 1',
      model_answers),
+    ('run prints what is unfinished and what can fail', ['run', 'falsch'],
+     'finding  E-SELBST-01 line 3: ein Fehler\nunfinished  line 4: offen\ncan fail  line 5: wacklig', model_answers),
     ('mcp_server.py gives as data what run prints',
      ['mcp_server.py', calls(1, 'run', program='1', ticks=3), calls(2, 'run', program='1'), calls(3, 'check', program='1'),
       calls(4, 'run', program='falsch'), calls(5, 'run', program='1', ticks=601), calls(6, 'check', program=' ')],
-     {1: gives({'findings': [HINT], 'not_determined': [], 'ticks': [
+     {1: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': [], 'ticks': [
          {'value': 'Wert 0', 'effects': []}, {'value': 'Wert 1', 'effects': ['Wirkung 0']},
          {'value': 'Wert 2', 'effects': ['Wirkung 0', 'Wirkung 1']}]}),
       2: {'result': {'structuredContent': {'ticks': [{'value': f'Wert {tick}'} for tick in range(4)]}}},
-      3: gives({'findings': [HINT], 'not_determined': []}), 4: gives({'findings': [HINT, FAULT], 'not_determined': []}),
+      3: gives({'findings': [HINT], 'unfinished': [], 'can_fail': [], 'not_determined': []}), 4: gives({
+          'findings': [HINT, FAULT], 'unfinished': [{'line': 4, 'text': 'offen'}], 'can_fail': [{'line': 5, 'text': 'wacklig'}],
+          'not_determined': []}),
       5: gives('ticks is a whole number from 1 to 600, start one from 0 on'),
       6: gives('check needs "program", a text that is not empty')}, model_answers),
     ('mcp_server.py names the question a program stops at, and gives a note, a part the model leaves out and the notes that name a word',
      ['mcp_server.py', calls(1, 'run', program='(selftest)'), calls(2, 'rule', name='NR-98'), calls(3, 'rule', name='NR-98', start=61),
       calls(4, 'rule', name='selftest'), calls(5, 'rule', name='KENNT NUR DER SELBSTTEST')],
-     {1: gives({'findings': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
+     {1: gives({'findings': [], 'unfinished': [], 'can_fail': [], 'not_determined': ['NR-98: nur im Selbsttest']}),
       2: {'result': {'structuredContent': {
           'name': 'NR-98', 'type': 'question', 'title': 'Eine Frage, die nur der Selbsttest stellt', 'status': 'open', 'next': None,
           'text': '# NR-98 Eine Frage, die nur der Selbsttest stellt\n\n> Was der Selbsttest fragt, beantwortet keine Entscheidung.'}}},
@@ -2462,13 +2580,17 @@ CALLS = [
     ('mutation --base makes every change where a file under model/ changed (ADR-0103)',
      ['mutation.py', '--only', 'SELFTEST-07', '--base', '{work}/unchanged-base-selftest'],
      'Changes made: all 1; a file under model/ is not the same as at the base', shared_code_other_tool),
-    ('mutation runs a change from a chapter only where the examples from there go the way they go after the ones before',
+    ('mutation runs a change in a process of its own after the examples of earlier chapters too (ADR-0149)',
      ['mutation.py', '--only', 'SELFTEST-04'], 'Changes: 8 in 1 notes, noticed: 6, survived: 2', cache_of_an_earlier_chapter),
     ('mutation counts no change as noticed by an example that on its own fails unchanged, does not end or needs what loading '
      'put into a cache, and loads the model anew only for what no example shows in the model loaded once (ADR-0140)',
      ['mutation.py', '--only', 'SELFTEST-10', '--least', '3'], 'Changes: 9 in 1 notes, noticed: 6, survived: 3\n'
-     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9; the others were noticed in the model loaded once, by an example that '
-     'reaches them', value_an_example_leaves),
+     f'Loaded anew: {7 if hasattr(os, "fork") else 9} of 9, {2 if hasattr(os, "fork") else 0} of these noticed by an example of '
+     'their chapter; all not loaded anew were noticed in the model loaded once, by an example that reaches them',
+     value_an_example_leaves),
+    ('mutation counts no change that loading reaches as noticed by an example of its chapter that fails unchanged without '
+     'the examples of an earlier chapter, and ends an endless loop by what one example may compute (ADR-0149)',
+     ['mutation.py', '--only', 'SELFTEST-12', '--least', '3'], AN_ENDLESS_LOOP, value_an_earlier_chapter_leaves),
     ('mutation tells a change only a later example notices, through what an earlier one left behind, from one nobody '
      'notices', ['mutation.py', '--only', 'SELFTEST-03'], 'Changes: 6 in 1 notes, noticed: 5, survived: 1', state_between_examples),
     ('a word that begins with a minus and is no switch, after switches with and without a value', ['seal', '-v', '--ticks', '2', '-x'],

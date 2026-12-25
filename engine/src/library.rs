@@ -1,26 +1,52 @@
-//! The names of the library (`docs/spec/73-library.md`) that compute with single numbers and
-//! `Bool`, and how many arguments each takes. Their types are in `check/library.rs`, what they
-//! give in `compute/library.rs`. Of the vectors the engine has what a place in a raster needs: `vec2`,
-//! `vec3`, `ivec2` and `ivec3` build them (LIB-31), and their components are fields (LIB-32). What
-//! the names give over them per component (LIB-33), and over a colour, a list or an `Option`, is still
-//! among the reasons to stop.
+//! The names of the library (`docs/spec/73-library.md`, `78-math.md`) that compute with numbers, `Bool`, vectors
+//! and colours, the curves of `83-state-operators` among them, and how many arguments each takes. Their types
+//! are in `check/operators.rs`, what they give in `compute/library.rs`, over all the components of a vector in
+//! `compute/components.rs`, and where one is made of several others in `compute/composed.rs`. Beside these it has
+//! the names over values of any type of [`Generic`]: an `Option` (LIB-44) with `or-else`, and the functions over
+//! lists (LIB-46 to LIB-55).
 
 use std::rc::Rc;
 
-use crate::column::Names;
+use crate::Value;
+use crate::civil::WEEKDAYS;
+use crate::column::{Names, Of};
 
-/// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30).
+/// The type of a vector: `Vec2`, `Vec3`, `IVec2` or `IVec3` (LIB-30); or `Color`, which computes like a
+/// vector of its four channels (LIB-43).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Vector {
     /// Whether its components are of `Int`, else of `Float`.
     pub(crate) of_int: bool,
-    /// How many it has: two or three.
+    /// How many it has: two or three, and only a colour four.
     pub(crate) count: usize,
 }
 
 impl Vector {
     /// The names of the directions, in their order.
     pub(crate) const DIRECTIONS: [&str; 3] = ["x", "y", "z"];
+
+    /// The channels of a colour, in their order (LIB-42).
+    const CHANNELS: [&str; 4] = ["r", "g", "b", "a"];
+
+    pub(crate) const COLOR: Vector = Vector {
+        of_int: false,
+        count: Self::CHANNELS.len(),
+    };
+
+    pub(crate) const VEC2: Vector = Vector {
+        of_int: false,
+        count: 2,
+    };
+
+    pub(crate) const VEC3: Vector = Vector {
+        of_int: false,
+        count: 3,
+    };
+
+    /// Whether it is no vector but a colour: only what computes per component takes both.
+    pub(crate) fn is_a_color(self) -> bool {
+        self == Self::COLOR
+    }
 
     /// What this name builds, where no binding of the program hides it.
     pub(crate) fn of(name: &str) -> Option<Vector> {
@@ -34,29 +60,52 @@ impl Vector {
         Some(Vector { of_int, count })
     }
 
+    /// The type of the vector with these components.
+    pub(crate) fn of_these(components: &[Value]) -> Vector {
+        Vector {
+            of_int: matches!(components[0], Value::Int(_)),
+            count: components.len(),
+        }
+    }
+
+    /// The type of this name (LIB-30).
+    pub(crate) fn named(name: &str) -> Option<Vector> {
+        let all = [(false, 2), (false, 3), (false, 4), (true, 2), (true, 3)].into_iter();
+        let mut all = all.map(|(of_int, count)| Vector { of_int, count });
+        all.find(|of| of.name() == name)
+    }
+
+    /// The name of the type.
+    pub(crate) fn name(self) -> &'static str {
+        match (self.of_int, self.count) {
+            (false, 2) => "Vec2",
+            (false, 4) => "Color",
+            (false, _) => "Vec3",
+            (true, 2) => "IVec2",
+            (true, _) => "IVec3",
+        }
+    }
+
     /// The names of its fields.
     pub(crate) fn fields(self) -> &'static [&'static str] {
-        &Self::DIRECTIONS[..self.count]
+        match self.is_a_color() {
+            true => &Self::CHANNELS,
+            false => &Self::DIRECTIONS[..self.count],
+        }
     }
 
     /// The names that its values are held with: they are records of their components (LIB-32).
     pub(crate) fn names(self) -> Rc<Names> {
-        let name = match (self.of_int, self.count) {
-            (false, 2) => "Vec2",
-            (false, _) => "Vec3",
-            (true, 2) => "IVec2",
-            (true, _) => "IVec3",
-        };
         Rc::new(Names {
-            name: name.to_string(),
+            name: self.name().to_string(),
             parts: self.fields().iter().map(ToString::to_string).collect(),
-            of_a_vector: true,
+            of: Of::Vector,
         })
     }
 }
 
 /// A name of the library, by the head of its call.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Head {
     /// `and`
     And,
@@ -98,11 +147,119 @@ pub enum Head {
     Float,
     /// `mix`
     Mix,
+    /// `lerp`
     Lerp,
+    /// `dot`
+    Dot,
+    /// `cross`
+    Cross,
+    /// `length`
+    Length,
+    /// `distance`
+    Distance,
+    /// `normalize`
+    Normalize,
+    /// `rgb`
+    Rgb,
+    /// `rgba`
+    Rgba,
+    /// `over`
+    Over,
+    /// `ease-in`
+    EaseIn,
+    /// `ease-out`
+    EaseOut,
+    /// `ease-in-out`
+    EaseInOut,
+    /// `sin`
+    Sin,
+    /// `cos`
+    Cos,
+    /// `tan`
+    Tan,
+    /// `asin`
+    Asin,
+    /// `acos`
+    Acos,
+    /// `atan`
+    Atan,
+    /// `atan2`
+    Atan2,
+    /// `exp`
+    Exp,
+    /// `log`
+    Log,
+    /// `pow`
+    Pow,
+    /// `unit-circle`
+    UnitCircle,
+    /// `angle-of`
+    AngleOf,
+    /// `rotate`
+    Rotate,
+    /// `limit-length`
+    LimitLength,
+    /// `not=`
+    NotEqual,
+    /// `smoothstep`
+    Smoothstep,
+    /// `step`
+    Step,
+    /// `noise2`, `noise3` or `fbm`, and which of its named arguments the call has. They follow the place in
+    /// this order.
+    Noise {
+        /// Which of the three.
+        of: Noise,
+        /// `:seed`
+        seed: bool,
+        /// `:octaves`
+        octaves: bool,
+    },
+    /// `fade`
+    Fade,
+    /// `shift-hue`
+    ShiftHue,
+    /// `luma`
+    Luma,
+    /// `gradient-map`
+    GradientMap,
+}
+
+/// The names of `78-math` that give a noise.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Noise {
+    /// `noise2`
+    Two,
+    /// `noise3`
+    Three,
+    /// `fbm`, the sum of several
+    Sum,
+}
+
+impl Noise {
+    /// Which of them this name is.
+    pub(crate) fn of(name: &str) -> Option<Noise> {
+        Some(match name {
+            "noise2" => Noise::Two,
+            "noise3" => Noise::Three,
+            "fbm" => Noise::Sum,
+            _ => return None,
+        })
+    }
+}
+
+/// `pi` and `tau`, the `Float` nearest to these numbers (MATH-07, MATH-08).
+pub(crate) fn constant(name: &str) -> Option<f32> {
+    match name {
+        "pi" => Some(std::f32::consts::PI),
+        "tau" => Some(std::f32::consts::TAU),
+        _ => None,
+    }
 }
 
 impl Head {
-    /// What this name calls, where no binding of the program hides it.
+    /// What this name calls, where no binding of the program hides it; for one with named arguments, which its
+    /// call must say, none ([`Noise`]).
     pub(crate) fn of(name: &str) -> Option<Head> {
         Some(match name {
             "and" => Head::And,
@@ -126,18 +283,58 @@ impl Head {
             "float" => Head::Float,
             "mix" => Head::Mix,
             "lerp" => Head::Lerp,
+            "dot" => Head::Dot,
+            "cross" => Head::Cross,
+            "length" => Head::Length,
+            "distance" => Head::Distance,
+            "normalize" => Head::Normalize,
+            "rgb" => Head::Rgb,
+            "rgba" => Head::Rgba,
+            "over" => Head::Over,
+            "ease-in" => Head::EaseIn,
+            "ease-out" => Head::EaseOut,
+            "ease-in-out" => Head::EaseInOut,
+            "sin" => Head::Sin,
+            "cos" => Head::Cos,
+            "tan" => Head::Tan,
+            "asin" => Head::Asin,
+            "acos" => Head::Acos,
+            "atan" => Head::Atan,
+            "atan2" => Head::Atan2,
+            "exp" => Head::Exp,
+            "log" => Head::Log,
+            "pow" => Head::Pow,
+            "unit-circle" => Head::UnitCircle,
+            "angle-of" => Head::AngleOf,
+            "rotate" => Head::Rotate,
+            "limit-length" => Head::LimitLength,
+            "not=" => Head::NotEqual,
+            "smoothstep" => Head::Smoothstep,
+            "step" => Head::Step,
+            "fade" => Head::Fade,
+            "shift-hue" => Head::ShiftHue,
+            "luma" => Head::Luma,
+            "gradient-map" => Head::GradientMap,
             _ => return None,
         })
     }
 
-    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), the others as
-    /// many as their rules write (LIB-11 to LIB-29). Another number is `E-AUFRUF-01`
-    /// (DEFOP-34).
+    /// Whether it takes this many arguments: `and` and `or` two or more (LIB-03), `gradient-map` a number and
+    /// two colours or more (MATH-47), the others as many as their rules write (LIB-11 to LIB-41, POSE-01, DRAW-05,
+    /// MATH-09 to MATH-46, STATE-36 to STATE-38). Another number is `E-AUFRUF-01` (DEFOP-34).
     pub(crate) fn takes(self, count: usize) -> bool {
         match self {
             Head::And | Head::Or => count >= 2,
             Head::Greater | Head::AtMost | Head::AtLeast | Head::Min | Head::Max => count == 2,
-            Head::Clamp | Head::Mix | Head::Lerp => count == 3,
+            Head::Dot | Head::Cross | Head::Distance | Head::Over => count == 2,
+            Head::Atan2 | Head::Pow | Head::Rotate | Head::LimitLength => count == 2,
+            Head::NotEqual | Head::Step | Head::Fade | Head::ShiftHue => count == 2,
+            Head::Clamp | Head::Mix | Head::Lerp | Head::Rgb | Head::Smoothstep => count == 3,
+            Head::GradientMap => count >= 3,
+            Head::Noise { seed, octaves, .. } => {
+                count == 1 + usize::from(seed) + usize::from(octaves)
+            }
+            Head::Rgba => count == 4,
             Head::Abs
             | Head::Sqrt
             | Head::Floor
@@ -148,7 +345,278 @@ impl Head {
             | Head::CeilInt
             | Head::RoundInt
             | Head::Int
-            | Head::Float => count == 1,
+            | Head::Float
+            | Head::EaseIn
+            | Head::EaseOut
+            | Head::EaseInOut
+            | Head::Length
+            | Head::Normalize
+            | Head::Sin
+            | Head::Cos
+            | Head::Tan
+            | Head::Asin
+            | Head::Acos
+            | Head::Atan
+            | Head::Exp
+            | Head::Log
+            | Head::UnitCircle
+            | Head::AngleOf
+            | Head::Luma => count == 1,
         }
+    }
+
+    /// Whether the CPU gives its exact result, rounded once (NUM-20). A device only comes near to that (AN-03).
+    pub(crate) fn is_rounded_once(self) -> bool {
+        matches!(
+            self,
+            Head::Sin
+                | Head::Cos
+                | Head::Tan
+                | Head::Asin
+                | Head::Acos
+                | Head::Atan
+                | Head::Atan2
+                | Head::Exp
+                | Head::Log
+                | Head::Pow
+        )
+    }
+
+    /// Whether what it gives is made of what other names and operators give (`compute/composed.rs`).
+    pub(crate) fn is_composed(self) -> bool {
+        matches!(
+            self,
+            Head::UnitCircle
+                | Head::AngleOf
+                | Head::Rotate
+                | Head::LimitLength
+                | Head::NotEqual
+                | Head::Smoothstep
+                | Head::Step
+                | Head::Noise { .. }
+                | Head::Fade
+                | Head::ShiftHue
+                | Head::Luma
+                | Head::GradientMap
+        )
+    }
+
+    /// Whether it computes over a vector component by component (LIB-33), and does not take it as one.
+    pub(crate) fn is_per_component(self) -> bool {
+        !self.is_composed()
+            && !matches!(
+                self,
+                Head::Dot
+                    | Head::Cross
+                    | Head::Length
+                    | Head::Distance
+                    | Head::Normalize
+                    | Head::Rgb
+                    | Head::Rgba
+                    | Head::Over
+            )
+    }
+}
+
+/// A name of the library that takes values of any type: its signature has a type variable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Generic {
+    /// `(Some x)` and `(None)`, the cases of `(Option T)` (LIB-44).
+    Some,
+    None,
+    /// `(or-else o x)` (LIB-45).
+    OrElse,
+    /// `(first xs)` and `(last xs)` (LIB-46).
+    First,
+    Last,
+    /// `(remove-where xs p)` (LIB-47).
+    RemoveWhere,
+    /// `(update-where xs p f)` (LIB-48).
+    UpdateWhere,
+    /// `(flatten xss)` (LIB-49).
+    Flatten,
+    /// `(take xs n)` and `(take-last xs n)` (LIB-50, LIB-51).
+    Take,
+    TakeLast,
+    /// `(drop-last xs)` (LIB-52, LIB-53).
+    DropLast,
+    /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
+    Find,
+    FindLast,
+    /// `(pair a b)` (DATA-02).
+    Pair,
+    /// `(get m k)` (DATA-12).
+    Get,
+    /// `(entries m)`, `(keys m)` and `(values m)` (DATA-13, DATA-17, DATA-18).
+    Entries,
+    Keys,
+    Values,
+    /// `(put m k v)` and `(remove m k)` (DATA-41, DATA-42).
+    Put,
+    Remove,
+    /// `(from-entries ps)` (DATA-43).
+    FromEntries,
+    /// `(group-by xs f)` (DATA-15).
+    GroupBy,
+    /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
+    Points,
+    LengthOf,
+}
+
+/// The number of the case `Some` of an `Option`, and that of `None`.
+pub(crate) const SOME: usize = 0;
+pub(crate) const NONE: usize = 1;
+
+impl Generic {
+    /// What this name calls, where nothing of the program hides it.
+    pub(crate) fn of(name: &str) -> Option<Generic> {
+        Some(match name {
+            "Some" => Generic::Some,
+            "None" => Generic::None,
+            "or-else" => Generic::OrElse,
+            "first" => Generic::First,
+            "last" => Generic::Last,
+            "remove-where" => Generic::RemoveWhere,
+            "update-where" => Generic::UpdateWhere,
+            "flatten" => Generic::Flatten,
+            "take" => Generic::Take,
+            "take-last" => Generic::TakeLast,
+            "drop-last" => Generic::DropLast,
+            "find" => Generic::Find,
+            "find-last" => Generic::FindLast,
+            "pair" => Generic::Pair,
+            "get" => Generic::Get,
+            "entries" => Generic::Entries,
+            "keys" => Generic::Keys,
+            "values" => Generic::Values,
+            "put" => Generic::Put,
+            "remove" => Generic::Remove,
+            "from-entries" => Generic::FromEntries,
+            "group-by" => Generic::GroupBy,
+            "points" => Generic::Points,
+            "length-of" => Generic::LengthOf,
+            _ => return None,
+        })
+    }
+
+    /// The number of the case that it builds.
+    pub(crate) fn case(self) -> Option<usize> {
+        match self {
+            Generic::Some => Some(SOME),
+            Generic::None => Some(NONE),
+            _ => None,
+        }
+    }
+
+    /// How many arguments it takes.
+    pub(crate) fn takes(self) -> usize {
+        match self {
+            Generic::None => 0,
+            Generic::Some
+            | Generic::First
+            | Generic::Last
+            | Generic::Flatten
+            | Generic::DropLast
+            | Generic::Entries
+            | Generic::Keys
+            | Generic::Values
+            | Generic::FromEntries
+            | Generic::Points
+            | Generic::LengthOf => 1,
+            Generic::OrElse
+            | Generic::RemoveWhere
+            | Generic::Take
+            | Generic::TakeLast
+            | Generic::Find
+            | Generic::FindLast
+            | Generic::Pair
+            | Generic::Get
+            | Generic::Remove
+            | Generic::GroupBy => 2,
+            Generic::UpdateWhere | Generic::Put => 3,
+        }
+    }
+
+    /// Whether it gives an `Option`: a case that it builds, or an element that may not be there.
+    pub(crate) fn gives_an_option(self) -> bool {
+        matches!(
+            self,
+            Generic::Some
+                | Generic::None
+                | Generic::First
+                | Generic::Last
+                | Generic::Find
+                | Generic::FindLast
+                | Generic::Get
+        )
+    }
+
+    /// Whether it is one over pairs or maps (`85-data`): these take no events in the place of a list, nor anywhere
+    /// else.
+    pub(crate) fn is_of_pairs(self) -> bool {
+        self == Generic::Pair || self == Generic::Get || self.is_made_anew()
+    }
+
+    /// Whether it makes a collection, as `entries` does and `take`, which gives a part of one, does not (GPU-29).
+    pub(crate) fn is_made_anew(self) -> bool {
+        matches!(
+            self,
+            Generic::Entries
+                | Generic::Keys
+                | Generic::Values
+                | Generic::Put
+                | Generic::Remove
+                | Generic::FromEntries
+                | Generic::GroupBy
+        )
+    }
+
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// element, `get` one entry.
+    pub(crate) fn goes_over_a_collection(self) -> bool {
+        self.is_made_anew()
+            || matches!(
+                self,
+                Generic::RemoveWhere
+                    | Generic::UpdateWhere
+                    | Generic::Flatten
+                    | Generic::Take
+                    | Generic::TakeLast
+                    | Generic::DropLast
+                    | Generic::Find
+                    | Generic::FindLast
+                    | Generic::Points
+                    | Generic::LengthOf
+            )
+    }
+
+    /// Whether it calls a function with each element of its list.
+    pub(crate) fn has_delegate(self) -> bool {
+        matches!(
+            self,
+            Generic::RemoveWhere
+                | Generic::UpdateWhere
+                | Generic::Find
+                | Generic::FindLast
+                | Generic::GroupBy
+        )
+    }
+}
+
+/// The names that the days of the week are held with (TIME-26).
+pub(crate) fn names_of_a_weekday() -> Names {
+    Names {
+        name: "Weekday".to_string(),
+        parts: WEEKDAYS.map(String::from).to_vec(),
+        of: Of::Named,
+    }
+}
+
+/// The names that the values of an `Option` are held with, the cases in the order of their numbers.
+pub(crate) fn names_of_an_option() -> Names {
+    Names {
+        name: "Option".to_string(),
+        parts: vec!["Some".to_string(), "None".to_string()],
+        of: Of::Named,
     }
 }

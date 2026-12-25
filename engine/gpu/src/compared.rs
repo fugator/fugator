@@ -1,15 +1,23 @@
 //! A GPU whose every raster is compared with the CPU, texel by texel and to the bit.
 
-use fugator::Texels;
-use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use std::any::Any;
+use std::rc::Rc;
 
-use crate::gpu::Gpu;
+use fugator::Texels;
+use fugator::kernel::{
+    Computed, Device, Given, Kept, Kernel, Kind, Near, Outside, Raster, Refusal, Slice, There,
+};
+
+use crate::gpu::{Gpu, slice};
+use crate::near::near;
 
 /// How many texels the CPU computes at once.
 const AT_ONCE: usize = 1 << 12;
 
 /// Computes every raster on the GPU and step by step on the CPU, and counts what they say. A run
-/// goes on with what the CPU gives, so that no raster is judged by one before it.
+/// goes on with what the CPU gives, so that no raster is judged by one before it. Of one that stays on the
+/// GPU the next kernels read there what lies there, as long as every bit of it is the same. The functions
+/// whose exact result only the CPU rounds (NUM-20) are compared with the same steps on the CPU ([`near`]).
 ///
 /// Set aside is a texel for which a subnormal number occurs, also between two steps: WGSL lets a GPU
 /// take it as zero, and what that means at a comparison is open (NR-100).
@@ -68,6 +76,153 @@ impl Compared {
             self.gpu.name()
         )
     }
+
+    /// What the CPU gives for this kernel beside what the GPU has given, and whether every bit is the same.
+    fn judged(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+        gpu: Result<Given, Refusal>,
+    ) -> Result<(Given, bool), Refusal> {
+        let rasters = each(outside.rasters, |both| slice(&both.cpu));
+        let here = Outside {
+            rasters: &rasters,
+            ..outside
+        };
+        match gpu {
+            Err(Refusal::TooLarge) => {
+                self.too_large += 1;
+                return gpu.map(|gpu| (gpu, false));
+            }
+            Err(Refusal::Lost(_)) => return gpu.map(|gpu| (gpu, false)),
+            Ok(_) | Err(Refusal::NotFinite(_)) => {}
+        }
+        self.rasters += 1;
+        let cpu = OnTheCpu::of(kernel, sides, here, None);
+        // What the GPU has to give: the same, but for the functions to which it only comes near.
+        let near = (kernel.calls_near()).then(|| OnTheCpu::of(kernel, sides, here, Some(near)));
+        let due = near.as_ref().unwrap_or(&cpu);
+        let given: Option<Vec<Vec<u32>>> =
+            (gpu.as_ref().ok()).map(|gpu| gpu.texels.iter().map(bits).collect());
+        let given = given.as_deref().unwrap_or(&[]);
+        let small = &due.subnormal;
+        let subnormal = small.iter().filter(|&&small| small).count();
+        // Whether a texel has other bits in one of the values that the kernel gives for it.
+        let mut differs = vec![false; small.len()];
+        for (due, gpu) in due.given.texels.iter().zip(given) {
+            let pairs = bits(due).into_iter().zip(gpu);
+            for (differs, (due, &gpu)) in differs.iter_mut().zip(pairs) {
+                *differs |= due != gpu;
+            }
+        }
+        let judged = differs.iter().zip(small);
+        let judged = judged.filter(|&(&differs, &small)| differs && !small);
+        let needed = match &gpu {
+            Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
+            Err(Refusal::TooLarge | Refusal::Lost(_)) => unreachable!("that is said already"),
+        };
+        if *needed != due.given.needed && subnormal == 0 {
+            self.other += 1;
+        }
+        match (due.finite, gpu.is_ok()) {
+            (true, true) => {
+                self.subnormal += subnormal;
+                self.texels += small.len() - subnormal;
+                self.other += judged.count();
+            }
+            (false, false) => self.not_finite += 1,
+            _ if subnormal == 0 => self.only_one += 1,
+            _ => self.subnormal += subnormal,
+        }
+        let same = || {
+            let mut both = cpu.given.texels.iter().zip(given);
+            both.all(|(cpu, gpu)| bits(cpu) == *gpu)
+        };
+        match cpu.finite {
+            true => {
+                let same = same();
+                Ok((cpu.given, same))
+            }
+            false => Err(Refusal::NotFinite(cpu.given.needed)),
+        }
+    }
+}
+
+/// What the CPU gives for all texels of a raster.
+struct OnTheCpu {
+    given: Given,
+    /// Whether every number that a texel needs is finite.
+    finite: bool,
+    /// For each texel whether a number that it needs is subnormal.
+    subnormal: Vec<bool>,
+}
+
+impl OnTheCpu {
+    fn of(kernel: &Kernel, sides: &[u32], outside: Outside<'_>, near: Option<Near>) -> OnTheCpu {
+        let all = sides.iter().map(|&side| side as usize).product();
+        let mut parts = (0..all).step_by(AT_ONCE).map(|first| {
+            let texels = first..all.min(first + AT_ONCE);
+            let traced = match near {
+                None => kernel.trace(sides, outside, texels),
+                Some(near) => kernel.trace_near(sides, outside, texels, near),
+            };
+            OnTheCpu {
+                given: traced.given,
+                finite: !traced.not_finite.contains(&true),
+                subnormal: traced.subnormal,
+            }
+        });
+        let mut whole = parts.next().expect("a raster has a texel");
+        for part in parts {
+            let all = whole.given.texels.iter_mut().zip(&part.given.texels);
+            all.for_each(|(whole, texels)| append(whole, texels));
+            let all = whole.given.needed.iter_mut().zip(part.given.needed);
+            all.for_each(|(whole, needed)| *whole |= needed);
+            whole.finite &= part.finite;
+            whole.subnormal.extend(part.subnormal);
+        }
+        whole
+    }
+}
+
+/// A raster that lies on the GPU and has the same bits on the CPU.
+#[derive(Debug)]
+struct Both {
+    gpu: Rc<dyn There>,
+    cpu: Texels,
+}
+
+impl There for Both {
+    fn kind(&self) -> Kind {
+        self.gpu.kind()
+    }
+
+    fn len(&self) -> usize {
+        self.gpu.len()
+    }
+
+    fn read(&self) -> Result<Texels, String> {
+        Ok(self.cpu.clone())
+    }
+
+    fn as_any(&self) -> &dyn Any {
+        self
+    }
+}
+
+/// These rasters, each as this says of one that lies in both places.
+fn each<'a>(rasters: &[Raster<'a>], of: impl Fn(&'a Both) -> Slice<'a>) -> Vec<Raster<'a>> {
+    let rasters = rasters.iter();
+    let rasters = rasters.map(|&raster| match raster.texels {
+        Slice::There(there) => {
+            let both = there.as_any().downcast_ref();
+            let texels = of(both.expect("only a comparison gives some"));
+            Raster { texels, ..raster }
+        }
+        _ => raster,
+    });
+    rasters.collect()
 }
 
 impl Device for Compared {
@@ -77,66 +232,55 @@ impl Device for Compared {
         sides: &[u32],
         outside: Outside<'_>,
     ) -> Result<Given, Refusal> {
-        let gpu = self.gpu.texels(kernel, sides, outside);
-        if gpu == Err(Refusal::TooLarge) {
-            self.too_large += 1;
-            return gpu;
-        }
-        self.rasters += 1;
-        let given: Option<Vec<Vec<u32>>> =
-            (gpu.as_ref().ok()).map(|gpu| gpu.texels.iter().map(bits).collect());
-        let all = sides.iter().map(|&side| side as usize).product();
-        let mut cpu: Option<Given> = None;
-        let (mut finite, mut subnormal, mut other) = (true, 0, 0);
-        for first in (0..all).step_by(AT_ONCE) {
-            let traced = kernel.trace(sides, outside, first..all.min(first + AT_ONCE));
-            finite &= !traced.not_finite.contains(&true);
-            let small = traced.subnormal;
-            subnormal += small.iter().filter(|&&small| small).count();
-            // Whether a texel has other bits in one of the values that the kernel gives for it.
-            let mut differs = vec![false; small.len()];
-            for (cpu, gpu) in traced.given.texels.iter().zip(given.iter().flatten()) {
-                let pairs = bits(cpu).into_iter().zip(&gpu[first..]);
-                for (differs, (cpu, &gpu)) in differs.iter_mut().zip(pairs) {
-                    *differs |= cpu != gpu;
-                }
-            }
-            let judged = differs.iter().zip(&small);
-            other += judged
-                .filter(|&(&differs, &small)| differs && !small)
-                .count();
-            match &mut cpu {
-                None => cpu = Some(traced.given),
-                Some(cpu) => {
-                    let all = cpu.texels.iter_mut().zip(&traced.given.texels);
-                    all.for_each(|(cpu, texels)| append(cpu, texels));
-                    let all = cpu.needed.iter_mut().zip(traced.given.needed);
-                    all.for_each(|(needed, here)| *needed |= here);
-                }
-            }
-        }
-        let cpu = cpu.expect("a raster has a texel");
-        let needed = match &gpu {
-            Ok(Given { needed, .. }) | Err(Refusal::NotFinite(needed)) => needed,
-            Err(Refusal::TooLarge) => unreachable!("that is said already"),
+        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let there = Outside {
+            rasters: &rasters,
+            ..outside
         };
-        if *needed != cpu.needed && subnormal == 0 {
-            self.other += 1;
-        }
-        match (finite, gpu.is_ok()) {
-            (true, true) => {
-                self.subnormal += subnormal;
-                self.texels += all - subnormal;
-                self.other += other;
-            }
-            (false, false) => self.not_finite += 1,
-            _ if subnormal == 0 => self.only_one += 1,
-            _ => self.subnormal += subnormal,
-        }
-        match finite {
-            true => Ok(cpu),
-            false => Err(Refusal::NotFinite(cpu.needed)),
-        }
+        let gpu = self.gpu.texels(kernel, sides, there);
+        let (given, _) = self.judged(kernel, sides, outside, gpu)?;
+        Ok(given)
+    }
+
+    fn keep(
+        &mut self,
+        kernel: &Kernel,
+        sides: &[u32],
+        outside: Outside<'_>,
+    ) -> Result<Kept, Refusal> {
+        let rasters = each(outside.rasters, |both| Slice::There(&both.gpu));
+        let there = Outside {
+            rasters: &rasters,
+            ..outside
+        };
+        let kept = self.gpu.keep(kernel, sides, there);
+        let gpu = kept.as_ref().map_err(Clone::clone).and_then(|kept| {
+            let texels = kept.texels.iter().map(|of| match of {
+                Computed::Here(texels) => Ok(texels.clone()),
+                Computed::There(there) => there.read().map_err(Refusal::Lost),
+            });
+            Ok(Given {
+                texels: texels.collect::<Result<_, _>>()?,
+                needed: kept.needed.clone(),
+            })
+        });
+        let (given, same) = self.judged(kernel, sides, outside, gpu)?;
+        let kept = match kept {
+            Ok(kept) if same => kept,
+            _ => return Ok(given.into()),
+        };
+        let both = kept.texels.iter().zip(given.texels);
+        let both = both.map(|(of, cpu)| match of {
+            Computed::Here(_) => Computed::Here(cpu),
+            Computed::There(gpu) => Computed::There(Rc::new(Both {
+                gpu: Rc::clone(gpu),
+                cpu,
+            })),
+        });
+        Ok(Kept {
+            texels: both.collect(),
+            needed: given.needed,
+        })
     }
 }
 
@@ -145,6 +289,9 @@ fn bits(texels: &Texels) -> Vec<u32> {
         Texels::Int(texels) => texels.iter().map(|x| x.cast_unsigned()).collect(),
         Texels::Float(texels) => texels.iter().map(|x| x.to_bits()).collect(),
         Texels::Bool(texels) => texels.iter().map(|&x| u32::from(x)).collect(),
+        Texels::Vector(_) | Texels::Others(_) => {
+            unreachable!("a kernel gives numbers and bits alone")
+        }
     }
 }
 

@@ -90,10 +90,19 @@ def not_given(node, scope, owner, facts):
 
 def may_give(interface, typ, facts):
     """Does an instance or a derive that is not written as it must be, or does not stand on the top level, name this
-    interface or this type, and no other (FIND-15)?"""
+    interface or this type, and no other (FIND-15)? Or does one name both, and one of the two is like a hole (FIND-12)?"""
+    def holed(node):
+        return any(a.text in facts.notes.get('like-holes', ()) for a in atoms(node))
+
+    def means(node, name):
+        """Does it say this name? One like a hole may also say the one of the language (MOD-31)."""
+        return text_of(node) == name or holed(node) and written_name(text_of(node)) == name
+    for iface, typ_node in [instance_parts(n)[:2] for n in facts.notes.get('instance-forms', [])] + [d for n in facts.notes.get('derives', []) for d in derive_parts(n)]:
+        if iface.text == interface and means(typ_node, show_type(typ)) and (holed(iface) or holed(typ_node)):
+            return True
     for node in facts.notes.get('not-given', []):
-        named = {text_of(i) for i in node.items[1:3] if not named_low(i)}
-        if named and named <= {interface, show_type(typ)}:
+        named = [i for i in node.items[1:3] if not named_low(i)]
+        if named and all(means(i, interface) or means(i, show_type(typ)) for i in named):
             return True
     return False
 
@@ -221,13 +230,19 @@ LOOKUPS.append(lookup_method)        # after let, defop and the names of types
 TYPE_NAMES.append(interface_names)
 
 
+LIKE_HOLES = []           # functions(facts) -> names of definitions that no definition may have: a use is like a hole (chapter 70)
+
+
 def named_twice(facts):
-    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33)."""
+    """A name that two definitions define: which one a use means shows only the repair, so it is like a hole (TYPE-33); so is
+    a case that only the second of two enums of one name has."""
     places = {}
     named = [(b.name, node) for node, b in facts.notes.get('defop-names', [])] + [(n.text, n) for n, *_ in type_names_of(facts)]
     for name, node in named + [(m.items[0].text, m) for m in methods_of(facts)]:
         places.setdefault(name, set()).add(node.path[0])
-    facts.notes.setdefault('like-holes', set()).update(name for name, found in places.items() if len(found) > 1)
+    second = {n.text for n, kind, *_ in type_names_of(facts) if kind == 'case'} - set(defined_in(facts).cases)
+    facts.notes.setdefault('like-holes', set()).update(second, (name for name, found in places.items() if len(found) > 1),
+                                                       *(names(facts) for names in LIKE_HOLES))
 
 
 AFTER.append(named_twice)
@@ -272,7 +287,7 @@ def declare_interfaces(t):
                             rigid, [(name.text, param.text)])
             b = t.binding(node.path, k)
             sigs[sig.name] = sig
-            t.schemes[b] = lambda use, sig=sig: substituted(fn_type(sig.positional, sig.result), instantiate(sig, use, t))
+            t.schemes[b] = lambda use, sig=sig: as_value(sig, use, t)
             t.callers[b] = lambda call, t, sig=sig: call_method(sig, call, t)
         found[name.text] = (param.text, sigs)
 
@@ -289,10 +304,10 @@ def call_method(sig, node, t):
         if not texels:
             return fit(False)
         only_beside_texels([got for p, got in given], at_variable, node, t)
-        if not own:
+        if not own and interface not in t.facts.notes.get('like-holes', ()):
             return fit(True)
         out = t.var(node.line, left=WAITS)
-        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own for got in at_variable)), out, node),
+        t.soon(lambda: t.becomes(fit(not any(show_type(got) in own or may_give(interface, got, t.facts) for got in at_variable)), out, node),
                lambda: all(shape(got) is not None and not open_vars(got) for got in at_variable))
         return out
     return call_with(sig, node, t, choose)
@@ -372,10 +387,14 @@ def declare_instances(t):
             leave_open(t.facts, 'library', f'das Interface {iface.text} in Zeile {iface.line}')
             continue
         typ = type_from(typ_node, t)
+        if typ.name == 'Fn':
+            t.report('E-FUNKTION-03', node.line, f'eine Funktion erfüllt kein Interface, auch {iface.text} nicht')    # FN-27
         if shape(typ) == 'GpuValue':
             leave_open(t.facts, 'NR-153', f'die Instanz ({iface.text} {show_type(typ)}) in Zeile {node.line}')
-        key = (iface.text, show_type(typ))
-        if key in table or iface.text in HAS and typ != ANY and has(iface.text, typ, node, t):
+        known = typ != ANY or is_name(typ_node) and typ_node.text[:1].isupper() and typ_node.text not in t.facts.notes.get('like-holes', ())
+        key = (iface.text, show_type(typ) if typ != ANY else text_of(typ_node))
+        t.facts.note('own-instances', (key, node))
+        if known and key in table or typ != ANY and iface.text in HAS and has(iface.text, typ, node, t):
             t.report('E-TYP-14', node.line, f'({" ".join(key)}) hat schon eine Instanz')
         else:
             table[key] = node
@@ -520,14 +539,15 @@ def where_holds(interface, typ, node, t):
     def check():
         whole = seen(typ, t)
         if is_variable(whole):
+            note_yes(interface, interface in HAS, whole, node, t)
             for d, b in t.facts.notes.get('defops', []):
-                if lies_in(node.path, d.path) and (interface, whole.name) not in t.signatures[d.path].where:
+                if lies_in(node.path, d.path) and not named_in_where(interface, whole, node, t):
                     wants_where(interface, whole, d, t)
         elif not has_instance(whole):
             lacking = f'es gibt keine Instanz ({interface} {show_type(whole)})'
             if interface == 'Lerp' and shape(whole):
                 where_holds(interface, whole.args[0], node, t)          # that of the texels is enough (FADE-52)
-            elif shape(whole) == 'GpuValue' and has_instance(whole.args[0]):
+            elif shape(whole) == 'GpuValue' and has_instance(seen(whole.args[0], t)):
                 t.sides.append((node, lacking, 'E-TYP-12'))              # in a GPU body it is the same type (GPU-79)
             elif has_instance(whole) is None:
                 leave_open(t.facts, 'library', f'{interface} an {show_type(whole)} in Zeile {node.line}')
@@ -536,17 +556,19 @@ def where_holds(interface, typ, node, t):
 
     def has_instance(whole):
         """None where only the library knows."""
-        if whole == ANY or may_give(interface, whole, t.facts):
+        both = (whole, Con('GpuValue', (whole,)))         # NR-153
+        if ANY in parts_of(whole) or any(may_give(interface, typ, t.facts) for typ in both):
             return True
-        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in (whole, Con('GpuValue', (whole,))))     # NR-153
+        written = any((interface, show_type(typ)) in t.facts.notes['instance-of'] for typ in both)
         return written or interface in HAS and has(interface, whole, node, t)
     t.soon(check, ready)
+    t.facts.note('asks', (node, interface, typ))          # whose instance the run takes there (instances_taken)
 
 
 def define_instances(t):
     """The body of each method of an instance, its parameters typed as the interface says for the type of the
     instance; a method missing, twice, unknown, with another number of parameters or with types is E-TYP-16 (IFACE-09)."""
-    for key, node in t.facts.notes['instance-of'].items():
+    for key, node in t.facts.notes.get('own-instances', []):
         param, sigs = interfaces_of(t)[key[0]]
         iface, typ_node, methods = instance_parts(node)
         names = [m.items[0].text for m, params, body in methods]
@@ -613,12 +635,22 @@ Ein Aufruf einer Methode nimmt die Instanz für den Typ, der an der Stelle des T
 
 Welchen Typ eine Stelle im Lauf hat, sagt erst das ganze Programm; jeder Tick legt es unter `PROGRAM` ab ([[53-purity]]).
 
+Zum Code, den eine Stelle im Lauf aufruft, gehört also von einer Methode nur die Instanz, die der Aufruf dort nimmt. `Code` ist er mit allem, was er aufruft, auch über andere, und vergleicht ihn Aufruf für Aufruf: Tauschen zwei Instanzen ihre Körper, ist es an jedem Aufruf ein anderer. Der Swap fragt danach, wenn er einen `every-when`-Körper vergleicht ([[EVERY-20]]). `lerp` und was in der Bibliothek mischt, wie `mix` und `xfade`, rufen die Instanzen von `Lerp` auf, die für ihre Werte gelten ([[IFACE-28]], [[FADE-52]]).
+
 ```python
 @functools.lru_cache(maxsize=32)
 def instances_in(trees):
-    """For the run: the types each use of a defop or a method fixed for its type variables, and the instances."""
+    """For the run: the types each use of a defop or a method fixed for its type variables, the instances, and what each
+    use asks of its types, but for that of a defop, whose body asks itself."""
     facts = typing(gather(trees)).facts
-    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {})
+    defops = {use.path for use, defop in operator_names(facts)}
+    asks = [ask for ask in facts.notes.get('asks', []) if named_there(ask[0]).path not in defops]
+    return facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {}), facts.notes.get('interface-sigs', {}), asks
+
+
+def named_there(node):
+    """The name at a use: the head of a call, or the name as a value."""
+    return node.items[0] if is_call(node) else node
 
 
 @functools.lru_cache(maxsize=32)
@@ -627,18 +659,23 @@ def lifted_calls(trees):
     return {node.path for node, items in typing(gather(trees)).lifts}
 
 
-def type_at(path, name, trees):
-    """The type a type variable has at the place of a use, in the run: each call on the way from main to the use
-    fixed the type variables of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
-    uses = instances_in(trees)[0]
-    parts, bindings = [[]], {}
+def types_at(path, trees):
+    """What the type variables stand for around a place in the run: each call on the way from main to the place fixed
+    those of what it calls (Z4), and the type variables of a defop stand for what its call gave."""
+    uses, parts, bindings = instances_in(trees)[0], [[]], {}
     for k in path:
         parts[-1:] = [parts[-1], []] if k == AT else [parts[-1] + [k]]
     for call in parts[:-1]:
-        bindings = {n: substituted(typ, bindings) for n, typ in uses.get(tuple(call), {}).items()}
-    place = tuple(parts[-1])
+        if tuple(call) in uses:                          # an element of a for-each is no use: there they stand for what they stood for
+            bindings = {n: substituted(typ, bindings) for n, typ in uses[tuple(call)].items()}
+    return bindings
+
+
+def type_at(path, name, trees):
+    """The type a type variable has at the place of a use, in the run."""
+    uses, place = instances_in(trees)[0], written(path)
     fresh = uses[place] if place in uses else uses[place[:-1]]       # a name as a value, or the head of a call
-    return substituted(fresh[name], bindings)
+    return substituted(fresh[name], types_at(path, trees))
 
 
 @dataclass
@@ -651,9 +688,11 @@ class Method:
     env: object
 
     def at(self, node):
-        uses, table, sigs = instances_in(self.trees)
+        table, sigs = instances_in(self.trees)[1:3]
         typ = type_at(node.path, sigs[self.interface][0], self.trees)
         typ = show_type(typ.args[0] if shape(typ) == 'GpuValue' else typ)
+        if ANY in parts_of(type_at(node.path, sigs[self.interface][0], self.trees)):    # which method it is, the hole leaves open (HOLE-03)
+            raise Missing(HOLE, node)
         assert (self.interface, typ) in table, f'{self.name} in Zeile {node.line}: keine Instanz für {typ}; der Prüfer meldet E-TYP-12'
         inst = table[(self.interface, typ)]
         return Bound(next(m for m, params, body in instance_parts(inst)[2] if m.items[0].text == self.name), self.env, self.trees)
@@ -668,13 +707,13 @@ class Bound:
 
     def __call__(self, args, run, call):
         if written(call.path) in lifted_calls(self.trees):
-            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}')
+            return OVER_TEXELS[0](args, lambda values: self.computed(values, run, call), f'der Aufruf in Zeile {call.line}', call, run)
         return self.computed(args, run, call)
 
     def computed(self, args, run, call):
-        inst = placed(self.method, call.path + (AT,) + self.method.path)
+        inst = instance(self.method, call)
         for before in CALLING:                           # a method that calls itself has a depth like a defop (PURE-30)
-            before(inst, self.env)
+            run = before(inst, self.env, run)
         names = [p.text for p in inst.items[1].items]
         return evaluate_body(inst.items[2:], parameters(inst, dict(zip(names, args)), self.env, run), run)
 
@@ -687,22 +726,108 @@ def define_methods(trees, env):
                 env.places[m.items[0].text] = tree.path
 
 
+def may_mean(use, method, facts):
+    """May the name at this use mean this method? Its type there says of which instance it is; where a type variable or a
+    hole stands for the type, it may be any. What the library mixes with has no binding, and computes with those of Lerp."""
+    if use.binding is None:
+        wanted = [typ for node, interface, typ in facts.notes.get('asks', []) if interface == 'Lerp' and node.path == use.path[:-1]]
+        if not wanted or any(resolved(part) == ANY or is_variable(resolved(part)) for typ in wanted for part in parts_of(typ)):
+            return True
+        return any(lies_in(method.path, inst.path) for typ in wanted for inst in instances_at('Lerp', typ, facts.notes['instance-of'], facts.notes['fields']))
+    name, uses, table = use.binding.name, facts.notes.get('instantiated', {}), facts.notes.get('instance-of', {})
+    fresh = uses.get(use.path) or uses.get(use.path[:-1]) or {}          # a name as a value, or the head of a call
+    shown = [show_type(resolved(typ)) for typ in fresh.values()]
+    met = [inst for (interface, typ), inst in table.items() if typ in shown and any(m.items[0].text == name for m, _, _ in instance_parts(inst)[2])]
+    return not met or any(lies_in(method.path, inst.path) for inst in met)
+
+
+TAKES.append(may_mean)
+
+
+def instances_at(interface, typ, table, fields, met=()):
+    """The instances the program writes that compute at a type: its own; without one, for a raster, a value on the GPU,
+    a pair or a record those of its parts, as Lerp mixes them (IFACE-28, FADE-52). table: the instances by interface and
+    type; fields: the types of the fields of each record."""
+    typ = resolved(typ)
+    if (interface, show_type(typ)) in table:
+        return [table[(interface, show_type(typ))]]
+    if isinstance(typ, Var) or typ in met:               # a record that holds itself has its finding (TYPE-11)
+        return []
+    parts = typ.args if shape(typ) or typ.name == 'Pair' else fields.get(typ.name, {}).values()
+    return [inst for part in parts for inst in instances_at(interface, part, table, fields, (*met, typ))]
+
+
+def instances_taken(path, trees):
+    """For the run: each use in the part of the program at this place that takes instances, with the place where a method of
+    them computes: the method it names, or that of Lerp where a form of the library such as mix asks for it."""
+    uses, table, sigs, asks = instances_in(trees)
+    return [(node, place_beside(path, node.path) + (AT,) + m.path) for node, interface, typ in asks if lies_in(node.path, written(path))
+            for inst in instances_at(interface, substituted(typ, types_at(path, trees)), table, fields_in(trees))
+            for m, params, body in instance_parts(inst)[2]
+            if m.items[0].text == named_there(node).text or named_there(node).text not in sigs[interface][1]]
+
+
+def place_beside(path, place):
+    """The place in the run of what stands at this written place in the body the path lies in: of the program, of a defop or
+    of a method."""
+    return path[:len(path) - len(written(path))] + place
+
+
+@dataclass(eq=False)
+class Code:
+    """The code that computes at some places of the run: the text(place) of what stands there, and what each call in it
+    leads to, also through that. calls(place) names them: the place where each is written, and the place it leads to."""
+    places: list
+    text: object
+    calls: object
+    trees: tuple
+
+    def called(self, place):
+        """What is called there, in the order in which it is written, beside where in the text the call stands."""
+        begin = len(written(place))
+        return [(use[begin:], led) for use, led in sorted(self.calls(place), key=lambda call: call[0])]
+
+    def __eq__(self, other):
+        """The same text everywhere, and call by call the same code: two operators that change their bodies are another
+        code. Each place is compared once for the types its instance can tell apart."""
+        todo, seen = [(list(enumerate(self.places)), list(enumerate(other.places)))], []
+        while todo:
+            mine, theirs = todo.pop()
+            if [call for call, p in mine] != [call for call, p in theirs]:
+                return False
+            for p, q in zip([p for call, p in mine], [q for call, q in theirs]):
+                here = [(written(at), told_apart(types_at(at, side.trees), side.trees)) for at, side in ((p, self), (q, other))]
+                if here not in seen:
+                    seen.append(here)
+                    if self.text(p) != other.text(q):
+                        return False
+                    todo.append((self.called(p), other.called(q)))
+        return True
+
+
+def told_apart(types, trees):
+    """What of these types an instance of the program can tell apart: only what computes at each. So a defop that calls
+    itself with ever larger types comes to an end."""
+    table, fields = instances_in(trees)[1], fields_in(trees)
+    return {n: {(i, inst.path) for i, of in table for inst in instances_at(i, typ, table, fields)} for n, typ in types.items()}
+
+
 DEFINED.append(define_methods)
 MEANINGS.append(lambda value, node, called, run: value.at(node) if isinstance(value, Method) else value)
 ```
 
-Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso und hält beim einundzwanzigsten Aufruf an ([[PURE-30]], [[PURE-31]]):
+Eine Methode, die sich selbst aufruft, liegt so tief wie ein `defop`, der es tut; das Modell zählt sie ebenso ([[PURE-30]], [[PURE-31]]):
 
-```fuga clean open=depth
+```fuga clean value=_
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 20)
+(tief 1000)
 ```
 
-```fuga clean value=19
+```fuga clean value=999
 (definterface Tief [t] (tief [(x t)] -> t))
 (instance Tief Int (tief [n] (if (< n 1) 0 (+ 1 (tief (- n 1))))))
-(tief 19)
+(tief 999)
 ```
 
 ![[IFACE-11]]

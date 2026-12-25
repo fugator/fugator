@@ -1,287 +1,378 @@
-//! Interfaces (`59-interfaces`) and the type variables of a signature (TYPE-08, TYPE-18): what each
-//! stands for at one use, and whether that type has the interfaces it needs (IFACE-03, IFACE-11,
-//! FN-27).
-//!
-//! The reason to stop here is [`RECORD_FINDINGS`]: which instance a use takes where the type
-//! parameter stands in no parameter and not in the result, or where an interface of the program is
-//! named like one of the library, and what a method of an instance says of a type variable of its
-//! own (#456). The first is an error of the definition by IFACE-19, which the model of
-//! `spec-commit` does not have yet.
+//! What the text asks of a type (`59-interfaces`, `54-types`): `=`, `<`, an instance of an interface, and
+//! that it can be a key.
 
-use std::collections::{HashMap, HashSet};
+use super::types::{ANY, FLOAT, ID, INT, Left, Name, STRING, Type};
+use super::waiting::Later;
+use super::{Checker, MISFIT, Met};
+use crate::part::{FAULT, LIBRARY};
+use crate::scope::{Common, Declared, Dimensions, Role};
 use std::rc::Rc;
 
-use super::later::Later;
-use super::types::{Number, ShapeKind, Type};
-use super::unknown::BESIDE_UNKNOWN;
-use super::{Checker, FromOutside, NUMBER_OF_FINDINGS, Node};
-use crate::Finding;
-use crate::port::TYPE_AT_A_PORT;
-use crate::scope::{Declared, RECORD_FINDINGS, Role};
-
-/// What the type variables of a signature stand for at one use of it.
-#[derive(Default)]
-pub(super) struct Fresh {
-    /// The first of the variables, which stand in a row.
-    first: usize,
-    pub(super) types: Vec<Type>,
-    /// What is known of the first argument that has the type of the variable, with what holds of
-    /// the others too.
-    from: Vec<Option<Node>>,
-}
-
-impl Fresh {
-    fn number(&self, variable: usize) -> Option<usize> {
-        let number = variable.checked_sub(self.first)?;
-        (number < self.types.len()).then_some(number)
-    }
-
-    /// The type that the variable stands for here; none in the definition itself, where it stands
-    /// for itself.
-    pub(super) fn of(&self, variable: usize) -> Option<(Type, Option<Node>)> {
-        let number = self.number(variable)?;
-        Some((self.types[number], self.from[number]))
-    }
-
-    /// An argument has the type of this parameter.
-    pub(super) fn take(&mut self, declared: &Declared, arg: Node) {
-        let Declared::Variable(variable) = declared.innermost() else {
-            return;
-        };
-        let number = self.number(*variable).expect("a variable of the signature");
-        let from = self.from[number].get_or_insert(arg);
-        from.anchor = from.anchor.or(arg.anchor);
-        from.pointed |= arg.pointed;
-        from.named |= arg.named;
-        from.applied |= arg.applied;
-        from.renewed |= arg.renewed;
-    }
-}
-
 impl Checker<'_, '_> {
-    /// Types of their own for the type variables of a signature, at one use of it (TYPE-18).
-    pub(super) fn fresh(&mut self, id: usize, defop: usize) -> Fresh {
-        let line = self.line(id);
-        let variables = self.scoped.defops[defop].variables.clone();
-        Fresh {
-            first: variables.start,
-            types: variables.clone().map(|_| self.types.var(line)).collect(),
-            from: vec![None; variables.len()],
+    /// `<` needs a type with `Ord`, never two functions (FN-27); of two vectors or two ids no table of the
+    /// library has it (LIB-35, ID-01), and any other type lacks it (IFACE-22).
+    pub(super) fn ordering(&mut self, of: Type, node: usize) {
+        let line = self.line(node);
+        if self.types.is_function(of) {
+            return self.report("E-FUNKTION-04", line);
         }
-    }
-
-    /// Asks at last what the type variables stand for at this use, and whether the arguments
-    /// `fit`.
-    pub(super) fn ask_at_last(&mut self, id: usize, defop: usize, fresh: Fresh, fit: bool) {
-        let types = fresh.types;
-        if !fit {
-            types.iter().for_each(|&t| self.types.spoil(t));
-        }
-        if !types.is_empty() {
-            self.later.push(Later::Stands {
-                id,
-                defop,
-                types,
-                fit,
-            });
-        }
-    }
-
-    /// What the type variables stand for at the use at `id`: no function (FN-27), and a type with
-    /// each interface they need (IFACE-03, IFACE-11).
-    pub(super) fn stands(&mut self, id: usize, defop: usize, types: &[Type], fit: bool) {
-        let scoped = self.scoped;
-        let of = &scoped.defops[defop];
-        let line = self.line(id);
-        let before = self.faults.len();
-        let mut fixed = Vec::new();
-        let mut asked = false;
-        let mut hidden = self.is_unseen(id);
-        for (variable, &t) in of.variables.clone().zip(types) {
-            let t = self.types.now(t);
-            let is_function = self.types.is_function(t);
-            if is_function && !self.lost_behind_a_name(t) {
-                self.fault("E-FUNKTION-03", line);
-            }
-            let needs = &scoped.variables[variable].needs;
-            asked |= of.result.holds(variable) && (is_function || !needs.is_empty());
-            let named = of.types.iter().chain([&of.result]);
-            if matches!(t, Type::Var(_)) && !named.into_iter().any(|of| of.holds(variable)) {
-                self.unstated(RECORD_FINDINGS);
-            }
-            hidden |= !needs.is_empty() && self.is_a_literal_beside_a_reader(id, t);
-            for &interface in needs {
-                self.needed(line, interface, t);
-            }
-            let of = self.as_declared(t).filter(|_| !hidden || needs.is_empty());
-            fixed.push(of.unwrap_or(Declared::Untyped));
-        }
-        // The model misses no instance for a type that it does not see.
-        if hidden && self.faults.len() > before {
-            self.unstated(TYPE_AT_A_PORT);
-        }
-        // What follows from a call whose arguments do not fit, no rule says.
-        if !fit && self.faults.len() > before {
-            self.unstated(NUMBER_OF_FINDINGS);
-        }
-        // Where the result has the type of the variable and something beside it another one, the
-        // variable may stand for either.
-        if asked {
-            let tops = self.tree.tops();
-            let top = tops[tops.partition_point(|&top| top <= id) - 1];
-            let lines = self.line(top)..=self.line(scoped.ends[top] - 1);
-            let another = |of: &Finding| {
-                let codes = [
-                    "E-TYP-05",
-                    "E-TYP-06",
-                    "E-TYP-07",
-                    "E-TYP-08",
-                    "E-TYP-09",
-                    "E-MUSTER-02",
-                ];
-                codes.contains(&&of.code[..]) && lines.contains(&of.line)
+        if !self.has(Common::Ord, of, node) {
+            let code = match self.types.name(of) {
+                Some(Name::Id | Name::Vector(_)) => MISFIT,
+                _ => "E-TYP-12",
             };
-            if self.faults.iter().any(another) {
-                self.unstated(NUMBER_OF_FINDINGS);
-            }
+            self.report(code, line);
         }
-        self.fixed.insert(id, fixed);
     }
 
-    /// Whether a type has an instance of an interface that a use needs: else `E-TYP-12` at the use,
-    /// or for a type variable of the definition around the use `E-TYP-13` at that definition,
-    /// once for all its uses.
-    fn needed(&mut self, line: u32, interface: usize, t: Type) {
-        let scoped = self.scoped;
-        let of = &scoped.interfaces[interface];
-        // Which type a number has whose uses need two, no rule says.
-        if !self.torn.is_empty() {
-            self.unstated(NUMBER_OF_FINDINGS);
+    /// `=` needs a type that has it (IFACE-01, IFACE-12, IFACE-15).
+    pub(super) fn equality(&mut self, of: Type, node: usize) {
+        let line = self.line(node);
+        if self.types.is_function(of) {
+            return self.report("E-FUNKTION-04", line);
         }
-        // The model does not know which instance it is (RASTER-32).
-        self.stranger(&[t]);
-        // Whether a start value that has a finding for its open type has one here too, no rule says.
-        if self.types.is_collection(t) && self.faults.iter().any(|f| f.code == "E-TYP-01") {
-            self.unstated(NUMBER_OF_FINDINGS);
+        if !self.has(Common::Eq, of, node) {
+            self.unfit(of, "E-TYP-12", line);
         }
-        match t {
-            Type::Var(_) => {}
-            // It fits here, too (TYPE-06).
-            Type::Unknown => {}
-            // Whether an instance is one for the part that is unknown, no rule says.
-            _ if self.holds_unknown(t) => self.unstated(BESIDE_UNKNOWN),
-            Type::Rigid(variable) => {
-                self.lacks(
-                    variable,
-                    (scoped.lerp != Some(interface)).then_some(interface),
-                );
-            }
-            Type::Made(_) if self.types.has_function(t) || self.as_declared(t).is_none() => {
-                let mut open = Vec::new();
-                self.types.open(t, &mut HashSet::new(), &mut open);
-                // A function has no instance, whatever stands in the program (FN-27); the model
-                // takes one that is written.
-                let functions = |of: &Declared| matches!(of, Declared::Function(_));
-                if of.instances.keys().any(functions) {
-                    self.unstated(RECORD_FINDINGS);
-                } else if open.is_empty() {
-                    self.fault("E-TYP-12", line);
-                } else if self.types.is_collection(t) {
-                    // A list whose elements have a finding: whether it is one more that no list has
-                    // an instance, no rule says.
-                    self.unstated(NUMBER_OF_FINDINGS);
+    }
+
+    /// Whether a type has this interface of the library, asked at this expression. A type variable has it where
+    /// the `:where` of its definition names it; where it does not, the finding is there (IFACE-15, IFACE-16),
+    /// and nothing more is wrong here.
+    pub(super) fn has(&mut self, interface: Common, of: Type, node: usize) -> bool {
+        let is_known = interface == Common::Eq && self.is_an_enum(of);
+        if !is_known && self.is_named_like_a_variable(of, node) {
+            return true;
+        }
+        let has_it = self.has_inside(interface, of);
+        if !has_it && !is_known && self.is_a_list_of_such(of) {
+            self.unstated.get_or_insert(FAULT);
+        }
+        if interface != Common::Lerp {
+            self.meets(interface, of, node, has_it);
+        }
+        has_it
+    }
+
+    /// Notes what has this interface where it is asked: the type, or else of a pair, whose parts are both asked
+    /// (DATA-07), the parts that have it.
+    fn meets(&mut self, interface: Common, of: Type, node: usize, has_it: bool) {
+        let mut todo = vec![(of, has_it)];
+        while let Some((of, has_it)) = todo.pop() {
+            if has_it {
+                self.interfaces_met.push(Met {
+                    interface,
+                    node,
+                    of,
+                    is_unsure: false,
+                });
+            } else if self.types.name(of) == Some(Name::Pair) {
+                for part in self.types.args(of).to_vec() {
+                    todo.push((part, self.has_inside(interface, part)));
                 }
-            }
-            _ => {
-                let t = self.as_declared(t);
-                if t.is_some_and(|t| of.instances.contains_key(&t)) {
-                    return;
-                }
-                if of.hides || of.instances.contains_key(&Declared::Untyped) {
-                    self.unstated(RECORD_FINDINGS);
-                }
-                self.fault("E-TYP-12", line);
             }
         }
     }
 
-    /// This type variable needs an interface of the program or, where that is none, `Lerp`: where
-    /// its definition does not name it, `E-TYP-13` there, once.
-    pub(super) fn lacks(&mut self, variable: usize, interface: Option<usize>) {
-        let own = &self.scoped.variables[variable];
-        let needed = interface.or(self.scoped.lerp);
-        if needed.is_some_and(|needed| own.needs.contains(&needed)) {
+    /// Whether it is a type that the program defines with a small letter first (`E-NAME-04`). To the model that is a
+    /// type variable (TYPE-08), which has each interface: no rule says whether more is wrong. In a `defop` it
+    /// finds that the `:where` lacks it, against IFACE-03.
+    fn is_named_like_a_variable(&mut self, of: Type, node: usize) -> bool {
+        let is_one = matches!(self.types.name(of), Some(Name::Defined(of))
+            if self.scoped.types[of].begins_small());
+        if is_one && self.scoped.defop_around(node).is_some() {
+            self.unstated.get_or_insert(FAULT);
+        }
+        is_one
+    }
+
+    /// Whether it is a list or an `Option`, also one of others, a pair or a map that holds values of such a type.
+    fn is_a_list_of_such(&self, of: Type) -> bool {
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::List | Name::Option | Name::Pair) => todo.extend(self.types.args(of)),
+                Some(Name::Map) => todo.push(self.types.args(of)[1]),
+                Some(Name::Defined(of)) if self.scoped.types[of].begins_small() => return true,
+                _ => {}
+            }
+        }
+        false
+    }
+
+    fn has_inside(&mut self, interface: Common, of: Type) -> bool {
+        // One that nothing has fixed is an `Int` or a `Float`.
+        let is_a_number = self.types.is_number(of) && interface != Common::Lerp;
+        self.types.visited += 1;
+        if is_a_number || self.types.is_any(of) || self.types.is_large() {
+            return true;
+        }
+        let name = self.types.name(of);
+        if let Some(Name::Rigid(variable)) = name {
+            let needs = &self.scoped.variables[variable].needs;
+            if !needs.contains(&self.scoped.common(interface)) {
+                self.lacks_an_interface(variable);
+            }
+            return true;
+        }
+        let written = self.types.written(of);
+        match (name, written) {
+            // DATA-38, and of an enum that holds one value (LIB-44); a pair has what both of its parts have
+            // (DATA-07).
+            (Some(name @ (Name::List | Name::Option | Name::Map | Name::Pair)), written)
+                if interface == Common::Eq || name == Name::Pair =>
+            {
+                let named =
+                    written.map_or(interface.name().to_string(), |of| self.scoped.written(&of));
+                let mut parts = match name {
+                    Name::Map => self.types.args(of)[1..].to_vec(),
+                    _ => self.types.args(of).to_vec(),
+                };
+                // One that nothing has fixed yet counts as having it ([`Checker::parts_of_a_mix`]).
+                if name == Name::Pair {
+                    parts.retain(|&part| !self.types.is_open(part));
+                }
+                self.scoped.is_maybe_given(interface.name(), &named)
+                    || self.each_has(interface, &parts)
+            }
+            // Whether two curves or two meshes compare, only the library says.
+            (Some(Name::Geometry(_)), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
+            (_, Some(of)) => {
+                let has_it = self.scoped.has(interface, &of);
+                // The same of an enum that holds one.
+                if has_it && interface == Common::Eq && self.scoped.holds_a_drawing(&of) {
+                    self.leave_open(LIBRARY);
+                }
+                has_it
+            }
+            _ if self
+                .scoped
+                .is_maybe_given(interface.name(), interface.name()) =>
+            {
+                true
+            }
+            (Some(Name::Pool), _) if interface == Common::Eq => {
+                self.leave_open(LIBRARY);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// What a part of a pair is that was not known when `hash`, `random` or an `Id` asked whether the pair has
+    /// `Hash` (DATA-07). The model asks only once and takes such a part for one that has it; it has a fault where
+    /// that is not so.
+    pub(super) fn parts_of_a_mix(&mut self, of: Type) {
+        let hash = self.scoped.common(Common::Hash);
+        let mut todo = vec![of];
+        while let Some(of) = todo.pop() {
+            self.types.visited += 1;
+            if self.types.is_large() {
+                return;
+            }
+            let has_it = match self.types.name(of) {
+                Some(Name::Pair) => {
+                    todo.extend(self.types.args(of));
+                    continue;
+                }
+                Some(Name::Rigid(variable)) => {
+                    self.scoped.variables[variable].needs.contains(&hash)
+                }
+                _ => self.has_inside(Common::Hash, of),
+            };
+            if !has_it {
+                self.unstated.get_or_insert(FAULT);
+            }
+        }
+    }
+
+    fn each_has(&mut self, interface: Common, parts: &[Type]) -> bool {
+        // Each is asked, as each may be a variable whose definition lacks the interface.
+        let has_it: Vec<bool> = (parts.iter().map(|&of| self.has_inside(interface, of))).collect();
+        has_it.into_iter().all(|has_it| has_it)
+    }
+
+    /// The definition lacks an interface in its `:where` (IFACE-03); one that is not written as such has
+    /// its finding already (IFACE-06).
+    fn lacks_an_interface(&mut self, variable: usize) {
+        let of = &self.scoped.variables[variable];
+        if of.bounded {
+            self.report("E-TYP-13", self.line(of.definition));
+        }
+    }
+
+    /// The type that a type variable stands for needs an instance of an interface (IFACE-03): a type of its
+    /// own has one, else `E-TYP-12`; a type variable of the definition around needs it in its `:where`. To mix
+    /// rasters the instance for their texels is enough (FADE-52), and in a GPU body a value there is one of
+    /// that type (GPU-79).
+    pub(super) fn needs(&mut self, interface: usize, of: Type, node: usize) {
+        if interface == self.scoped.common(Common::Lerp) {
+            // To mix rasters it asks a second time, for their texels.
+            self.mixed.entry(node).or_insert(of);
+        }
+        if self.is_named_like_a_variable(of, node) {
             return;
         }
-        // What a `:where` lacks that is written wrong, its own finding says (IFACE-06).
-        if own.bounded && self.missing.insert((variable, interface)) {
-            self.fault("E-TYP-13", self.line(own.definition));
+        let variable = match self.types.name(of) {
+            Some(Name::Rigid(variable)) => Some(variable),
+            _ => None,
+        };
+        let has_it = match variable {
+            Some(variable) => self.scoped.variables[variable].needs.contains(&interface),
+            None => self.has_an_instance(interface, of, node),
+        };
+        if has_it {
+            return;
+        }
+        // The bare name of a method needs it too (IFACE-10), but the model has no finding there.
+        if let Role::Bare { defop, .. } = self.scoped.roles[node]
+            && self.scoped.defops[defop].method.is_some()
+        {
+            self.unstated.get_or_insert(FAULT);
+            return;
+        }
+        if let Some(variable) = variable {
+            self.lacks_an_interface(variable);
+            return;
+        }
+        match self.types.texel_of(of) {
+            Some(of) if interface == self.scoped.common(Common::Lerp) => self.soon(Later::Needs {
+                interface,
+                of,
+                node,
+            }),
+            Some(texel)
+                if !self.types.has_sides(of) && self.has_an_instance(interface, texel, node) =>
+            {
+                self.sides.push((node, "E-TYP-12"));
+                if self.types.is_any(texel) {
+                    self.holes_there.insert(node);
+                }
+            }
+            _ => self.unfit(of, "E-TYP-12", self.line(node)),
         }
     }
 
-    /// The types of what kernels can get from outside ([`super::Typed::outside`]).
-    pub(super) fn types_outside(&mut self) -> HashMap<usize, FromOutside> {
-        if self.scoped.gpu_bodies.is_empty() {
-            return HashMap::new();
+    /// Whether a type has an interface: one of the program where there is an instance for it, also for a value of
+    /// it on the GPU, or may be one.
+    fn has_an_instance(&mut self, number: usize, whole: Type, node: usize) -> bool {
+        let (interface, of) = (&self.scoped.interfaces[number], whole);
+        if let Some(common) = interface.common {
+            let before = self.interfaces_met.len();
+            let has_it = self.has(common, of, node);
+            let name = common.name();
+            let written = self.types.written(of);
+            let written = written.map_or(name.to_string(), |of| self.scoped.written(&of));
+            let is_unsure = self.scoped.is_maybe_given(name, &written);
+            for met in &mut self.interfaces_met[before..] {
+                met.is_unsure = is_unsure;
+            }
+            // An `=` finds that an enum lacks it all the same.
+            return has_it || is_unsure;
         }
-        let named = self
-            .scoped
-            .bindings
-            .iter()
-            .map(|binding| binding.expression);
-        let cells = self.scoped.roles.iter().enumerate();
-        let cells = cells.filter(|(_, role)| matches!(role, Role::Prev { .. } | Role::Read(_)));
-        let all: Vec<usize> = named.chain(cells.map(|(id, _)| id)).collect();
-        let mut types = HashMap::new();
-        for id in all {
-            let of = self.known[id].given.any_type().map(|of| self.types.now(of));
-            let Some(of @ (Type::Defined(_) | Type::Made(_))) = of else {
-                continue;
-            };
-            let element = self.types.as_collection(of);
-            let element = element.map(|(_, element)| self.types.now(element));
-            let of = match element {
-                Some(Type::Vector { of, .. }) => Some(FromOutside::Vectors(of)),
-                // A kernel reads a pool as the list of what stands in it.
-                Some(element) => {
-                    let element = self.as_declared(element);
-                    element.map(|of| FromOutside::Of(Declared::List(Rc::new(of))))
-                }
-                None => self.as_declared(of).map(FromOutside::Of),
-            };
-            types.extend(of.map(|of| (id, of)));
+        let is_there = |of: &Declared| interface.instances.contains_key(of);
+        let of = match self.types.is_any(of) {
+            true => return true,
+            false => self.types.written(of),
+        };
+        let written = of.as_ref().map(|of| self.scoped.written(of));
+        let is_maybe_given = |written: Option<&str>| {
+            let interface = &interface.name;
+            self.scoped
+                .is_maybe_given(interface, written.unwrap_or(interface))
+        };
+        if self.both_hold_a_hole(number, whole) {
+            self.unstated.get_or_insert(FAULT);
         }
-        types
+        is_maybe_given(written.as_deref())
+            || of.is_some_and(|of| {
+                is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
+            })
     }
 
-    /// The type as a definition would write it; none for a function, which a type variable never
-    /// stands for, and where the type is not known. A number that nothing fixes is an `Int`
-    /// (NUM-08).
-    pub(super) fn as_declared(&mut self, t: Type) -> Option<Declared> {
-        Some(match t {
-            Type::Number(group) => match self.numbers.kind(group) {
-                Some(Number::Float) => Declared::Float,
-                _ => Declared::Int,
-            },
-            Type::Bool => Declared::Bool,
-            Type::String => Declared::String,
-            Type::Keyword => Declared::Keyword,
-            Type::Unit => Declared::Unit,
-            Type::ShowTime => Declared::ShowTime,
-            Type::Duration => Declared::Duration,
-            Type::Id => Declared::Id,
-            Type::Defined(of) => Declared::Named(of),
-            Type::Rigid(variable) => Declared::Variable(variable),
-            Type::Made(_) => match self.types.as_collection(t) {
-                Some((ShapeKind::List, element)) => {
-                    let element = self.types.now(element);
-                    Declared::List(Rc::new(self.as_declared(element)?))
-                }
-                _ => return None,
-            },
-            // The engine reads no signature that names events, sizes or places.
-            Type::Events(_) | Type::Size(_) | Type::Place(_) | Type::Vector { .. } => return None,
-            Type::Var(_) | Type::Unknown => return None,
-        })
+    /// Whether this is a texture of what nobody knows, and the interface has an instance for one. The model takes the
+    /// two for one type, though what is like a hole fits any type, also the texel of another instance (TYPE-06).
+    pub(super) fn both_hold_a_hole(&self, interface: usize, of: Type) -> bool {
+        let mut instances = self.scoped.interfaces[interface].instances.keys();
+        let texel = self.types.texel_of(of);
+        texel.is_some_and(|texel| self.types.now(texel) == ANY)
+            && instances
+                .any(|of| matches!(of, Declared::Raster(_, texel) if **texel == Declared::Untyped))
+    }
+
+    /// Whether a type is a key: `Int`, `String`, `Id`, and an enum whose payloads are keys (EACH-20,
+    /// EACH-21, EACH-24).
+    fn is_a_key(&self, of: Type) -> bool {
+        match self.types.name(of) {
+            Some(Name::Defined(of)) => self.scoped.types[of].is_a_key(&self.scoped.types),
+            _ => self.types.is_any(of) || [INT, STRING, ID].contains(&self.types.now(of)),
+        }
+    }
+
+    /// Any other type at `:key` is `E-TYP-02` (EACH-22). An `Option` is a key where what it holds is one
+    /// (EACH-24); of one in another the model does not wait until that is known, and says it is none.
+    pub(super) fn key(&mut self, of: Type, node: usize) {
+        let held = self.types.behind_options(of);
+        if self.types.is_open(held) {
+            self.unstated.get_or_insert(FAULT);
+        } else if !self.is_a_key(held) {
+            let (line, _) = self.blamed(node, MISFIT);
+            self.report("E-TYP-02", line);
+        } else {
+            return;
+        }
+        // Also after what only the model finds: a later round would not come here again.
+        self.give_up(&[of]);
+    }
+
+    /// `(mix a b w)`, `(lerp a b w)`: two values of one type that has `Lerp`, and a `Float` (LIB-29), or
+    /// one texel of each where the call `lifts`.
+    pub(super) fn mixed(&mut self, id: usize, lifts: bool) -> Type {
+        let whole = self.given(self.args(id));
+        let args = match lifts {
+            true => self.seen_as_texels(&whole),
+            false => whole.clone(),
+        };
+        let fresh = self.types.left(self.line(id), Left::Call);
+        let mut known = fresh;
+        for (&want, (got, arg)) in [fresh, fresh, FLOAT].iter().zip(args) {
+            if !self.expect(want, got, arg, MISFIT) && want != FLOAT {
+                known = ANY;
+            }
+        }
+        self.soon(Later::NoFunction {
+            of: known,
+            node: id,
+        });
+        self.soon(Later::Needs {
+            interface: self.scoped.common(Common::Lerp),
+            of: known,
+            node: id,
+        });
+        match lifts {
+            true => self.per_texel(known, &whole, id),
+            false => known,
+        }
+    }
+
+    /// The types that a value of this one holds, where it is a record or an enum.
+    pub(super) fn parts_of(&mut self, of: Type) -> Option<Vec<Type>> {
+        let Some(Name::Defined(of)) = self.types.name(of) else {
+            return None;
+        };
+        let scoped = self.scoped;
+        let held: Vec<Type> = scoped.types[of]
+            .held()
+            .map(|held| self.declared(held))
+            .collect();
+        Some(held)
+    }
+
+    /// Whether it is an enum of the program.
+    pub(super) fn is_an_enum(&self, of: Type) -> bool {
+        matches!(self.types.name(of), Some(Name::Defined(of)) if self.scoped.types[of].is_an_enum())
     }
 }

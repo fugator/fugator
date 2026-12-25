@@ -7,7 +7,7 @@ use crate::read::Tree;
 /// The units of show time in a second (ISLAND-01).
 pub(crate) const SECOND: i128 = 254_016_000_000;
 
-/// 100 ms, the longest `tick-dt` outside `:exact` (ISLAND-28).
+/// 100 ms, the longest `tick-dt` outside `:exact` where the head names no other (ISLAND-28).
 pub(crate) const MAX_DT: i128 = SECOND / 10;
 
 /// Where the ticks of an island lie in show time, and when they begin.
@@ -50,6 +50,11 @@ impl Clock {
         self.time(k - k % self.block)
     }
 
+    /// How many ticks of `show` begin from one block of ticks to the next, at least one.
+    pub(crate) fn ticks_of_show(&self) -> u64 {
+        Clock::SHOW.begun(self.time(self.block) - 1).max(1)
+    }
+
     /// The first tick whose time lies after `t`, for a `t` that is not before the show.
     fn after(&self, t: i128) -> u64 {
         let k = ((t + 1) * self.rate - 1) / (self.step * SECOND) + 1;
@@ -78,11 +83,11 @@ impl Clock {
     }
 
     /// `tick-dt` in tick `k`: the time since the tick before, in the first tick the time to the
-    /// second (ISLAND-27, ISLAND-29), outside `:exact` at most 100 ms (ISLAND-28).
-    pub(crate) fn tick_dt(&self, k: u64, exact: bool) -> i128 {
+    /// second (ISLAND-27, ISLAND-29), at most the longest, where there is one (ISLAND-28).
+    pub(crate) fn tick_dt(&self, k: u64, longest: Option<i128>) -> i128 {
         let k = k.max(1);
         let period = self.time(k) - self.time(k - 1);
-        if exact { period } else { period.min(MAX_DT) }
+        longest.map_or(period, |longest| period.min(longest))
     }
 }
 
@@ -95,18 +100,29 @@ pub(crate) struct Island {
     pub(crate) clock: Clock,
     /// It computes on the sample clock (ISLAND-22).
     pub(crate) samples: bool,
+    /// It computes a block of samples at once (ISLAND-10).
+    pub(crate) blocks: bool,
     /// `:replicate :exact` (ISLAND-13).
     pub(crate) exact: bool,
+    /// The longest `tick-dt` outside `:exact`: 100 ms, or what stands behind `:max-dt` (ISLAND-40).
+    pub(crate) longest: i128,
     /// The boxes of the model at the words of its head.
     pub(crate) boxes: Vec<&'static str>,
     /// What stands behind its `:resume`.
     pub(crate) resume: Option<usize>,
+    /// What stands behind its `:size`.
+    pub(crate) size: Option<usize>,
     pub(crate) inputs: Vec<Entry>,
     pub(crate) outputs: Vec<Entry>,
     pub(crate) body: Vec<usize>,
 }
 
 impl Island {
+    /// The longest `tick-dt` it can have, none where it is exact (ISLAND-28).
+    pub(crate) fn longest(&self) -> Option<i128> {
+        (!self.exact).then_some(self.longest)
+    }
+
     /// Whether it goes on after a restart as if it had not stopped: with `:resume true`, or where it
     /// is exact (STORE-22, STORE-24).
     pub(crate) fn resumes(&self, tree: &Tree<'_>) -> bool {
@@ -114,5 +130,25 @@ impl Island {
             || self
                 .resume
                 .is_some_and(|node| tree.leaf(node) == Some("true"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_island_begins_again_after_so_many_ticks_of_show() {
+        let of = |rate, step, block| Clock { rate, step, block }.ticks_of_show();
+        // A slow one, `main`, `show` itself, a faster one, and blocks of samples.
+        let all = [
+            of(1, 1, 1),
+            of(60, 1, 1),
+            of(120, 1, 1),
+            of(240, 1, 1),
+            of(48_000, 1, 800),
+            of(48_000, 1, 256),
+        ];
+        assert_eq!(all, [120, 2, 1, 1, 2, 1]);
     }
 }

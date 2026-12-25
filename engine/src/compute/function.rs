@@ -28,7 +28,6 @@ impl Walk<'_, '_, '_> {
         reader: Option<usize>,
         active: Vec<bool>,
     ) -> Column {
-        self.asked = true;
         let (branch, reader) = self.context(instance, branch, reader);
         let place = |context: Option<Context>| context.map(|(place, _)| place);
         let origin = Origin {
@@ -117,10 +116,49 @@ impl Walk<'_, '_, '_> {
             for column in &mut given {
                 column.active.clone_from(&lanes);
             }
-            self.give(callee, given.clone());
+            let mut given = given.clone();
+            given.extend(self.defaults_of(functions[first].origin.node, &lanes));
+            self.give(callee, given);
         }
         self.applied.insert(at, parts);
         Ok(())
+    }
+
+    /// Lets this place call what these instances compute, each for all of these lanes.
+    pub(super) fn compute_in(&mut self, at: Key, callees: Vec<usize>, lanes: &[bool]) {
+        let (instance, _) = at;
+        let parts = callees.into_iter().map(|callee| Applied {
+            of: Origin {
+                node: self.frames[&callee].base(),
+                instance,
+                branch: None,
+                reader: None,
+                slower: None,
+            },
+            callee,
+            lanes: lanes.to_vec(),
+        });
+        let parts = parts.collect();
+        self.applied.insert(at, parts);
+    }
+
+    /// What each of them gives.
+    pub(super) fn given_in(&self, at: Key) -> Vec<Data> {
+        let given = |part: &Applied| self.computed(self.result_of(part.callee)).data.clone();
+        self.applied[&at].iter().map(given).collect()
+    }
+
+    /// The defaults of the operator whose bare name stands here: a call of the function names none of
+    /// its keywords (FN-31).
+    fn defaults_of(&self, node: usize, active: &[bool]) -> Vec<Column> {
+        let Role::Bare { defop, .. } = self.scoped.roles[node] else {
+            return Vec::new();
+        };
+        let defaults = self.scoped.defops[defop].defaults.iter().flatten();
+        let values = defaults.map(|&default| self.default(default, active));
+        values
+            .map(|value| value.expect("it is a literal"))
+            .collect()
     }
 
     /// What the functions that this place calls have to compute for these lanes.

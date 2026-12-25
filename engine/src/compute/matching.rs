@@ -22,8 +22,19 @@ impl Walk<'_, '_, '_> {
             return false;
         }
         let value = self.computed((instance, value)).data.clone();
+        let now = self.branches_of(instance, &value, branches, active);
+        // Each branch is a context for `(entered?)`, whatever its pattern catches (ENTER-16); without state
+        // none reads it.
+        if !self.frames[&instance].is_stateless() {
+            for &branch in branches {
+                let taking = now.iter().find(|(of, _)| *of == branch);
+                let taking =
+                    taking.map_or_else(|| vec![false; active.len()], |(_, lanes)| lanes.clone());
+                self.enter_a_branch((instance, branch), &taking, active);
+            }
+        }
         let mut taken = self.taken.remove(&at).unwrap_or_default();
-        for (branch, lanes) in self.branches_of(instance, &value, branches, active) {
+        for (branch, lanes) in now {
             match taken.iter_mut().find(|(of, _)| *of == branch) {
                 Some((_, taking)) => add(taking, &lanes),
                 None => taken.push((branch, lanes)),
@@ -92,7 +103,7 @@ impl Walk<'_, '_, '_> {
         tasks
             .map(|(branch, taking)| Task {
                 at: (instance, self.expression_of(*branch)),
-                active: both(taking, active),
+                active: both(taking, active).into(),
             })
             .collect()
     }
@@ -118,6 +129,19 @@ impl Walk<'_, '_, '_> {
             self.write_the_names(instance, branch);
         }
         all.ok_or(HOLES)
+    }
+
+    /// In each lane whether the value is of this case (LIB-56).
+    pub(super) fn compute_is(
+        &self,
+        value: Key,
+        case: Option<(usize, usize)>,
+        active: Vec<bool>,
+    ) -> Column {
+        let (_, case) = case.expect("the engine stops at a case that nobody knows");
+        let (cases, _) = self.computed(value).data.payload(case);
+        let of = cases.iter().map(|&of| of == case).collect();
+        Column::new(Data::Bool(of), active)
     }
 
     /// The names in the pattern of a branch that runs write their cells.

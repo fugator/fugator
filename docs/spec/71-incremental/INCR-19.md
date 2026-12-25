@@ -49,12 +49,12 @@ L S - -  (range k)  (beim Schlüssel 2)
 - - L S  (range k)  (beim Schlüssel 5)
 ```
 
-Ebenso in einer Kette aus `|>`: Der `for-each`, den die Kette ausschreibt ([[DEFOP-31]]), hat seine Elemente wie jeder andere, und der Bericht zeigt ihn so, wie die Kette ihn ausschreibt:
+Ebenso in einer Kette aus `|>`: Der `for-each`, den die Kette ausschreibt ([[DEFOP-31]]), hat seine Elemente wie jeder andere, und der Bericht zeigt ihn so, wie die Kette ihn ausschreibt, und an der Stelle, die er dann hat ([[REWRITE-02]]):
 
 ```pycon
 >>> report('(|> [1 2] (for-each [k :key k] (count (range k))))')
-L S S S  [1 2]
 L S S S  (for-each [k [1 2] :key k] (count (range k)))
+L S S S  [1 2]
 L S S S  (count (range k))  (beim Schlüssel 1)
 L S S S  (count (range k))  (beim Schlüssel 2)
 L S S S  (range k)  (beim Schlüssel 1)
@@ -102,6 +102,16 @@ L S S S  (for-each [i [1 2]] (* i 2))
 L S S S  [1 2]
 L S - -  (count xs)  (im Aufruf (f))
 - - L S  (count xs)  (im Aufruf (g))
+```
+
+Auch was sie dabei liest, liest sie und nicht der Ausdruck, der sie als erster braucht; für ihn ist nur ihr Wert ein Eingang ([[INCR-09]]). Hier ändert sich die Zeit in jedem Tick, der Wert von `a` aber nicht, also bleibt die Liste stehen:
+
+```pycon
+>>> report('''(let [t (seconds now)
+...       a (if (> t 100.0) 1 2)]
+...   (sum [a a]))''')
+L S S S  (sum [a a])
+L S S S  [a a]
 ```
 
 ## Modell

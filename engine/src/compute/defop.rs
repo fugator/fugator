@@ -2,13 +2,12 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
-use std::rc::Rc;
-
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
 use crate::column::Data;
-use crate::scope::{Declared, RECORD_FINDINGS};
+use crate::part::FAULT;
+use crate::scope::Declared;
 
 impl<'t> Walk<'t, '_, '_> {
     /// The definition of the operator that a call or a bare name at this place takes, and what its
@@ -40,9 +39,14 @@ impl<'t> Walk<'t, '_, '_> {
         };
         // Without an instance the checker has a finding or knows no type.
         let instances = &self.scoped.interfaces[interface].instances;
-        let methods = types.of.first().and_then(|of| instances.get(of));
+        let methods = types.of.first().and_then(|of| {
+            // For a value on the GPU that of its texel (GPU-79).
+            instances
+                .get(of)
+                .or_else(|| instances.get(of.off_the_gpu()))
+        });
         let method = methods.and_then(|methods| methods[number]);
-        let method = method.ok_or(RECORD_FINDINGS)?;
+        let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }
 
@@ -51,8 +55,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
-            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
-            _ => return of.clone(),
+            _ => return of.with_args(|part| self.stands_for(instance, part)),
         };
         loop {
             let frame = &self.frames[&instance];
@@ -82,7 +85,8 @@ impl<'t> Walk<'t, '_, '_> {
         }
         let raster = |k: usize| matches!(self.computed((instance, k)).data, Data::Raster(_));
         let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
-        if written.any(|&k| raster(k)) {
+        // One whose parameters take rasters takes them whole (RASTER-31, RASTER-87).
+        if self.typed.lifted.contains(&id) && written.any(|&k| raster(k)) {
             return self.begin_lifted(at, defop, args, active);
         }
         let (branch, reader) = self.context(instance, branch, reader);
@@ -98,6 +102,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
+        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
+        {
+            self.calls_on_the_gpu(at);
+        }
         Ok(true)
     }
 

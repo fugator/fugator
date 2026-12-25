@@ -10,7 +10,6 @@
 use super::cells::Key;
 use super::{Task, Walk, add, both, over, put};
 use crate::column::{Column, Data};
-use crate::part::FAULT;
 
 /// The context of `(entered?)` on the top level, among the contexts: it lies in no body.
 pub(super) const OUTERMOST: Key = (usize::MAX, usize::MAX);
@@ -64,7 +63,7 @@ impl Walk<'_, '_, '_> {
             .map(|lane| active[lane] && (holds[lane] || !held[lane]))
             .collect();
         let mut runs = due.clone();
-        add(&mut runs, &self.cells.runs_after_a_swap(at, active)?);
+        self.cells.run_after_a_swap(at, &mut runs, active);
         if runs.contains(&true) {
             let (branch, _) = self.context(instance, branch, None);
             let context = branch.map(|(branch, lanes)| (branch, Some(lanes)));
@@ -119,8 +118,14 @@ impl Walk<'_, '_, '_> {
         value
     }
 
-    /// The beat of a `pulse-every` that counts to `n`.
-    pub(super) fn compute_pulse(&mut self, at: Key, n: u32, active: Vec<bool>) -> Column {
+    /// The beat of a `pulse-every` that counts to `every`.
+    pub(super) fn compute_pulse(
+        &mut self,
+        at: Key,
+        every: usize,
+        first: usize,
+        active: Vec<bool>,
+    ) -> Column {
         let counts = &mut self.cells.counts;
         let counts = counts.entry(at).or_insert_with(|| vec![0; active.len()]);
         let beats = counts
@@ -130,31 +135,26 @@ impl Walk<'_, '_, '_> {
                 if a {
                     *count += 1;
                 }
-                // The number of the activation less 1 is divisible by n (EVERY-14).
-                a && (*count - 1) % u64::from(n) == 0
+                // So many activations lie before this one (EVERY-14, EVERY-23).
+                a && (*count - 1) % every as u64 == first as u64
             })
             .collect();
         Column::new(Data::Bool(beats), active)
     }
 
     pub(super) fn compute_entered(
-        &mut self,
+        &self,
         instance: usize,
         branch: Option<usize>,
         reader: Option<usize>,
         active: Vec<bool>,
-    ) -> Result<Column, &'static str> {
+    ) -> Column {
         let entered = match self.context(instance, branch, reader) {
             (_, Some((reader, lanes))) => over(&self.since[&reader], &lanes),
             (Some((branch, lanes)), None) => over(&self.entering[&branch], &lanes),
-            // Only the key of a `for-each` that has had no element yet is asked so late, and to
-            // the model the first tick is then the one in which it is asked first.
-            (None, None) if self.cells.ran && !self.cells.asked => return Err(FAULT),
             // True in the first tick (ENTER-03).
             (None, None) => vec![!self.cells.ran; active.len()],
         };
-        self.asked = true;
-        self.cells.entered = true;
-        Ok(Column::new(Data::Bool(entered), active))
+        Column::new(Data::Bool(entered), active)
     }
 }

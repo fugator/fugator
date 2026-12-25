@@ -35,6 +35,21 @@ Kann ein Pool dort auf der CPU oder auf der GPU liegen, hält das Modell an (Kas
     (+ x y)))
 ```
 
+Ist einer der Pools der Parameter eines `fn`, steht der Fehler am Argument ([[TYPE-32]]); stehen schon zwei Pools im Körper, ist das Argument kein Fehler dieser Art, eine Liste aber einer nach [[COLL-21]]:
+
+```fuga finding=E-SAMMLUNG-04@2,E-SAMMLUNG-05@4
+(let [f (fn [ys]
+          (for-each [p (pool Int :capacity 1 :domain :cpu) q (pool Int :capacity 1 :domain :cpu) y ys] p))]
+  (f
+    [1]))
+```
+
+```fuga finding=E-SAMMLUNG-04@3
+(let [f (fn [qs] (for-each [p (pool Int :capacity 1 :domain :cpu) q qs] p))]
+  (f
+    (pool Int :capacity 1 :domain :cpu)))
+```
+
 ## Modell
 
 ```python
@@ -43,6 +58,7 @@ def two_pools(facts):
     for node in facts.notes.get('for-eachs', []):
         kinds = kinds_in(node, facts)
         with place(facts):
-            if len(kinds) > 1 and known(node, kinds, facts).count('pool') > 1:
-                yield Finding('E-SAMMLUNG-04', node.line, 'ein for-each über zwei Pools mit :domain :cpu')
+            line = len(kinds) > 1 and line_beside(node, known(node, kinds, facts), lambda beside: beside.count('pool') > 1, facts)
+            if line:
+                yield Finding('E-SAMMLUNG-04', line, 'ein for-each über zwei Pools mit :domain :cpu')
 ```

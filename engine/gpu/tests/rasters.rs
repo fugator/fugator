@@ -42,6 +42,109 @@ fn every_texel_is_the_same_on_the_gpu() {
     }
 }
 
+/// RASTER-50: a channel of a colour is rounded to binary16 on the GPU as on the CPU, whatever number it is of,
+/// and one beyond that stops the program.
+#[test]
+fn a_channel_is_rounded_the_same_on_the_gpu() {
+    let recording = Recording::ticks(rasters::TICKS_OF_ROUNDED);
+    let ends = [
+        "65519.99609375",
+        "65520.0",
+        "-65520.0",
+        "300000000000000000000000000000000000000.0",
+    ];
+    let ends = ends
+        .map(|x| format!("(generate (rel 1.0) (fn [p] (rgb p.uv.x (+ {x} (* 0.0 p.uv.x)) 0.0)))"));
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for text in ends.iter().map(String::as_str).chain([rasters::ROUNDED]) {
+            let program = rasters::program(text);
+            let given = [
+                run_on(&program, &recording, &mut compared),
+                run(&program, &recording),
+            ];
+            assert!(
+                format!("{:?}", given[0]) == format!("{:?}", given[1]),
+                "{text}"
+            );
+            assert!(
+                !compared.differs() || !is_exact(compared.gpu()),
+                "{text}: {}",
+                compared.counted()
+            );
+        }
+        assert_eq!(compared.not_finite, 3);
+    }
+}
+
+/// NUM-02, NUM-10: a zero in a branch keeps its sign, whatever stands in the other one. A compiler of a
+/// shader that sees both numbers can lose it.
+#[test]
+fn a_zero_in_a_branch_keeps_its_sign() {
+    let numbers = [
+        "0.0",
+        "-0.0",
+        "1.0",
+        "-1.0",
+        "(float 0)",
+        "(float 1)",
+        "(float -1)",
+        "(- p.uv.x p.uv.x)",
+        "(* p.uv.x -0.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for one in numbers {
+            for other in numbers {
+                let text = format!("(generate (rel 1.0) (fn [p] (if (< p.px.x 1) {one} {other})))");
+                let program = rasters::program(&text);
+                let recording = Recording::ticks(1);
+                run_on(&program, &recording, &mut compared);
+                assert!(
+                    !compared.differs() || !is_exact(compared.gpu()),
+                    "{text}: {}",
+                    compared.counted()
+                );
+            }
+        }
+        assert_eq!(compared.rasters, numbers.len() * numbers.len());
+    }
+}
+
+/// LIB-21, LIB-22: a number whose sign is turned or taken away is rounded to a whole one as on
+/// the CPU. The compiler of Windows gave up at `(round (- 1.0))` while a shader said it with `-`.
+#[test]
+fn a_number_without_its_sign_is_rounded() {
+    let numbers = [
+        "1.0",
+        "0.7",
+        "3.0",
+        "-0.3",
+        "-0.0",
+        "p.uv.x",
+        "(* p.uv.x -7.0)",
+    ];
+    for gpu in gpus() {
+        let mut compared = Compared::on(gpu);
+        for whole in ["floor", "ceil", "round"] {
+            for sign in ["-", "abs"] {
+                for number in numbers {
+                    let text = format!("(generate (rel 1.0) (fn [p] ({whole} ({sign} {number}))))");
+                    let program = rasters::program(&text);
+                    let recording = Recording::ticks(1);
+                    run_on(&program, &recording, &mut compared);
+                    assert!(
+                        !compared.differs() || !is_exact(compared.gpu()),
+                        "{text}: {}",
+                        compared.counted()
+                    );
+                }
+            }
+        }
+        assert_eq!(compared.rasters, 3 * 2 * numbers.len());
+    }
+}
+
 /// RASTER-10, RASTER-11: the place of a texel is the same in every row, layer and size, also where
 /// the texels take more than one row of workgroups.
 #[test]
@@ -143,7 +246,7 @@ fn what_the_gpu_cannot_compute_stops() {
         for (size, body) in [
             (
                 "(vox 2 1 1)",
-                "(sum (generate (vox (+ p.px.x 1) 1 1) (fn [q] 1)))",
+                "(count (iterate (range 2) 2 (fn [x i] (range 3))))",
             ),
             ("(vox 8388609 1 1)", "1"),
         ] {

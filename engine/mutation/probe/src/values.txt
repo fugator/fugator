@@ -1,0 +1,94 @@
+turned false: true
+joined false false: [false, false]
+asked false false: [0, 1]
+in_a_row false false false: [false, false, false, false]
+in_a_row false false true: [false, true, true, false]
+joined false true: [false, true]
+asked false true: [0, 1]
+in_a_row false true false: [false, true, false, false]
+in_a_row false true true: [false, true, true, true]
+turned true: false
+joined true false: [false, true]
+asked true false: [1, 0]
+in_a_row true false false: [false, true, false, true]
+in_a_row true false true: [false, true, true, true]
+joined true true: [true, true]
+asked true true: [1, 0]
+in_a_row true true false: [false, true, true, true]
+in_a_row true true true: [true, true, true, true]
+negated 9: -9
+computed 9 2: [11, 7, 18, 4, 1, 0, 11, 11, 36, 2]
+assigned 9 2: [11, 7, 18, 4, 1, 0, 11, 11, 36, 2]
+compared 9 2: [false, true, false, false, true, true]
+sums 9 2 1: [12, 6, 19, 11, 1, 11]
+differ 9 2 1: [false, true]
+sums 9 2 4: [15, 3, 22, 17, 4, 44]
+differ 9 2 4: [false, true]
+sums 9 2 11: [22, -4, 29, 31, 11, 121]
+differ 9 2 11: [false, true]
+sums 9 2 7: [18, 0, 25, 23, 7, 77]
+differ 9 2 7: [false, false]
+negated 2: -2
+computed 2 9: [11, -7, 18, 0, 2, 0, 11, 11, 1024, 0]
+assigned 2 9: [11, -7, 18, 0, 2, 0, 11, 11, 1024, 0]
+compared 2 9: [false, true, true, true, false, false]
+sums 2 9 1: [12, -8, 19, 11, 1, 11]
+differ 2 9 1: [false, true]
+sums 2 9 4: [15, -11, 22, 38, 4, 44]
+differ 2 9 4: [false, true]
+sums 2 9 11: [22, -18, 29, 101, 11, 121]
+differ 2 9 11: [true, true]
+sums 2 9 -7: [4, 0, 11, -61, -7, -77]
+differ 2 9 -7: [false, false]
+negated 5: -5
+computed 5 5: [10, 0, 25, 1, 0, 5, 5, 0, 160, 0]
+assigned 5 5: [10, 0, 25, 1, 0, 5, 5, 0, 160, 0]
+compared 5 5: [true, false, false, true, false, true]
+sums 5 5 1: [11, -1, 26, 10, 5, 10]
+differ 5 5 1: [false, true]
+sums 5 5 4: [14, -4, 29, 25, 5, 40]
+differ 5 5 4: [false, true]
+sums 5 5 10: [20, -10, 35, 55, 15, 100]
+differ 5 5 10: [false, true]
+sums 5 5 0: [10, 0, 25, 5, 5, 0]
+differ 5 5 0: [false, true]
+negated -7: 7
+computed -7 3: [-4, -10, -21, -2, -1, 1, -5, -6, -56, -1]
+assigned -7 3: [-4, -10, -21, -2, -1, 1, -5, -6, -56, -1]
+compared -7 3: [false, true, true, true, false, false]
+sums -7 3 1: [-3, -11, -20, -4, 1, -4]
+differ -7 3 1: [false, true]
+sums -7 3 4: [0, -14, -17, 5, 5, -16]
+differ -7 3 4: [false, true]
+sums -7 3 -4: [-8, -6, -25, -19, -3, 16]
+differ -7 3 -4: [true, true]
+sums -7 3 -10: [-14, 0, -31, -37, -9, 40]
+differ -7 3 -10: [false, false]
+negated 6: -6
+computed 6 1: [7, 5, 6, 6, 0, 0, 7, 7, 12, 3]
+assigned 6 1: [7, 5, 6, 6, 0, 0, 7, 7, 12, 3]
+compared 6 1: [false, true, false, false, true, true]
+sums 6 1 1: [8, 4, 7, 7, 1, 7]
+differ 6 1 1: [false, true]
+sums 6 1 4: [11, 1, 10, 10, 4, 28]
+differ 6 1 4: [false, true]
+sums 6 1 7: [14, -2, 13, 13, 7, 49]
+differ 6 1 7: [false, true]
+sums 6 1 5: [12, 0, 11, 11, 5, 35]
+differ 6 1 5: [false, false]
+below_the_last 0: true
+below_the_last 4294967293: true
+below_the_last 4294967294: false
+below_the_last 4294967295: false
+kind -1: 8
+kind 0: 5
+kind 1: 6
+kind 2: 6
+kind 3: 9
+kind 9: 9
+kind 10: 7
+kind 11: 7
+known false: 0
+known true: 3
+from_a_place: Pair { left: 7, right: 2 }
+from_a_call: Pair { left: 7, right: 7 }

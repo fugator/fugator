@@ -10,7 +10,7 @@ use std::sync::mpsc::channel;
 use std::time::{Duration, Instant};
 
 use fugator::command::{Performance, Told, in_short, perform};
-use fugator::play::{Host, VERSIONS, begins_at, play, recorded, script_line};
+use fugator::play::{Host, Incoming, VERSIONS, begins_at, play, recorded, script_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, run};
 
@@ -35,13 +35,14 @@ impl Host for Rehearsed<'_> {
         self.findings = Some(findings.to_vec());
     }
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
         assert!(self.findings.is_some());
         let now = self.lines.iter().filter(|(of, _)| *of == k);
-        (k < self.ends).then(|| now.map(|(_, line)| line.to_string()).collect())
+        let line = |line: &str| Incoming::Line(line.to_string());
+        (k < self.ends).then(|| now.map(|of| line(of.1)).collect())
     }
 
-    fn judged(&mut self, k: u64, line: &str, judged: Result<(), &'static str>) {
+    fn judged(&mut self, k: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         match judged {
             Ok(()) => self.taken += &(script_line(k, line).unwrap() + "\n"),
             Err(reason) => self.refused.push((k, line.to_string(), reason)),
@@ -89,7 +90,8 @@ const TEXTS: &[&str] = &[
     "(not 1)\n(not 2)",
     "(let [t (+ (prev t 0) 1)]\n  (reset-when (= t 6) (every 2 t)))",
     "(",
-    "(camera)",
+    "(Pen)",
+    "(defrecord V (pos Vec2) (color Color))\n(draw (mesh [(V :pos (vec2 -1.0 -1.0) :color (rgb 1.0 0.5 0.0)) (V :pos (vec2 1.0 -0.5) :color (rgb 0.0 0.5 1.0)) (V :pos (vec2 0.0 1.0) :color (rgba 0.0 1.0 0.0 0.5))]))",
     "(let [n (+ (prev n 0) 1)] (sqrt (- 2.0 (float n))))",
 ];
 
@@ -191,6 +193,30 @@ const LIVE: &[Played] = &[
             (4, "k 0.5\n;; @ 5 k 0.75"),
             (5, "k 0.75 ; behind it a comment"),
             (6, ""),
+        ],
+    ),
+    // The clock of the computer, in the forms of TIME-41.
+    (
+        "(let [n (+ (prev n 0) 1)] (if (< n 3) 0 wall-clock.time.second))",
+        &[
+            (3, "wall-clock 2026-12-24T18:29:59.98+01:00"),
+            (4, "wall-clock 2026-12-24 18:29:59.98 +01:00"),
+            (4, "wall-clock 18:30"),
+            (4, "wall-clock"),
+            (5, "wall-clock 2026-02-30T18:30:00Z"),
+            (6, "wall-clock now"),
+            (6, "wall-clock 9223372036854775807000"),
+            (7, "wall-clock 1797965241"),
+        ],
+    ),
+    // A line is read by the last module.
+    (
+        "(use teile)\n(defop halb [] -> Float 0.5)\n(Control k :default 0.0)\n(+ (control k) (halb))\n;; ---\n\
+         (module teile)\n(defop viertel [] -> Float 0.25)",
+        &[
+            (1, "k (viertel)"),
+            (2, "k (halb)"),
+            (3, "k (+ (viertel) 1.0)"),
         ],
     ),
 ];
@@ -378,6 +404,8 @@ fn performed(
         size: SIZE,
         ticks: Some(ticks),
         lines: &receive,
+        writes: false,
+        changes: None,
     };
     let mut told = Vec::new();
     let mut begun = None;
@@ -461,8 +489,11 @@ fn many_lines_are_all_taken() {
     let (told, _) = performed(text, 4, &lines, |_| Ok(()));
     let mut took = Vec::new();
     let mut before = 0;
+    let mut ticks = 0;
     for (of, _) in &told {
-        if let Told::Took { at, line } = of {
+        ticks += usize::from(matches!(of, Told::Tick { .. }));
+        if let Told::Took { at, after, line } = of {
+            assert_eq!(*after, ticks);
             assert!(before <= *at);
             before = *at;
             took.push(line.as_str());
@@ -516,6 +547,8 @@ fn a_performance_ends_with_a_problem() {
         size: SIZE,
         ticks: Some(3),
         lines: &lines,
+        writes: false,
+        changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
     let mut kept = 0;
@@ -554,7 +587,7 @@ fn a_performance_tells_why_there_is_nothing_to_perform() {
         panic!("{findings:?}");
     };
     assert!(finding.error && finding.file == "show");
-    let stop = told("(camera)");
+    let stop = told("(Pen)");
     assert!(matches!(
         stop.as_slice(),
         [Told::Findings(_), Told::Stops(_)]
@@ -642,15 +675,34 @@ fn the_command_tells_a_performance_as_data() {
     }
     assert_eq!(out.lines().count(), 8, "{out}");
     // What has an error or stops before its first tick leaves no recording.
-    for (program, told) in [("(", 1), ("(camera)", 2)] {
+    for (program, told) in [("(", 1), ("(Pen)", 2)] {
         std::fs::write(show, program).unwrap();
         let record = folder.join("recording.fuga");
         let args = ["play", show, "--json", "--record", record.to_str().unwrap()];
         let played = fugator(&args, "");
-        assert!(played.status.success(), "{played:?}");
+        assert_eq!(played.status.code(), Some(1), "{played:?}");
         assert_eq!(text(&played.stdout).lines().count(), told, "{played:?}");
         assert!(!record.exists());
     }
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// Why there is no picture is told once, and beside the ticks.
+#[test]
+fn the_command_says_why_there_is_no_picture() {
+    let folder = folder("pictures");
+    let show = folder.join("show.fuga");
+    std::fs::write(&show, "(generate (rel 1.0) (fn [p] 1))").unwrap();
+    let out = folder.join("out");
+    let paths = [&show, &out].map(|path| path.to_str().unwrap());
+    let args = ["play", paths[0], "--pictures", paths[1], "--size", "5x3"];
+    let played = fugator(&[&args[..], &["--ticks", "3"]].concat(), "");
+    assert!(played.status.success(), "{played:?}");
+    let said = text(&played.stderr);
+    let why = said.lines().filter(|line| line.starts_with("picture "));
+    assert_eq!(why.count(), 1, "{said}");
+    assert!(said.contains("picture  none from tick 1 on: "), "{said}");
+    assert_eq!(text(&played.stdout).lines().count(), 3);
     std::fs::remove_dir_all(folder).unwrap();
 }
 

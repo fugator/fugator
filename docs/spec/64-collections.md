@@ -243,7 +243,12 @@ def type_operation(node, t):
         t.expect(INT, texel_view(args[1], t), argument(node, 1), f'die Schrittzahl von {head}')
         t.expect(fn_type([args[0], INT], args[0]), args[2], argument(node, 2), f'der Delegate von {head}')
         expect_steps(options, node, t)
-        return list_type(args[0]) if head == 'iterate-all' else args[0]
+        if head == 'iterate':
+            return args[0]
+        stage = t.var(node.line)
+        unify(stage, args[0], t.trail)
+        no_function(args[0], argument(node, 0), t, 'E-FUNKTION-02', stage)            # a function is no element of a list (FN-27)
+        return list_type(stage)
     if head == 'iterate-until':
         t.expect(fn_type([args[0], INT], args[0]), args[1], argument(node, 1), 'der Schritt von iterate-until')
         t.expect(fn_type([args[0]], one_or_raster(node.line, BOOL, near=False)), args[2], argument(node, 2), 'die Bedingung von iterate-until')
@@ -282,7 +287,10 @@ def aggregate_type(result, collection, node, t):
     def check():
         whole = seen(collection, t)
         on_gpu = shape(whole) in ('Texture', 'Volume') or getattr(whole, 'name', '') == 'Pool' and pool_on_gpu(argument(node, 0), t)
-        t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
+        if whole == ANY:                                 # a hole may be on the GPU: its use may say so
+            t.at_end.append(lambda: t.give_up(out))
+        else:
+            t.becomes(Con('GpuValue', (result,)) if on_gpu else result, out, node)
     t.soon(check, lambda: shape(collection) is not None)
     return out
 
@@ -291,8 +299,8 @@ def items_type(args, node, t):
     """A list written out: its elements have one type (COLL-05), and a function is no element (FN-27)."""
     items = node.items[1:] if node.open == '(' else node.items
     e = t.var(node.line, left=None if items else 'empty')
-    for a, item in zip(args, items):
-        if t.expect(e, a, item, 'ein Element der Liste'):
+    for a, whole, item in zip(args, as_one(args), items):
+        if t.expect(e, whole, item, 'ein Element der Liste'):
             no_function(a, item, t, 'E-FUNKTION-02', e)
     return list_type(e)
 
@@ -308,13 +316,16 @@ def type_append(args, node, t):
     return same_collection(xs, node, t)
 
 
+IN_TEXT['pool'] = {1: 'ein Typ'}
+
+
 def type_pool(node, t):
     """pool: its type first, :capacity an Int, :init a function of the place (COLL-14); it carries values of a fixed size (COLL-15)."""
     got, e = take(node, t, (':capacity',)), ANY
     if len(node.items) > 1 and written_type_arg(node.items[1], t):
         e = type_from(node.items[1], t)
         fixed_size(e, node.items[1], pool_on_gpu(node, t), t)
-    elif got is not None:
+    elif got is not None and not is_blank(node.items[1]):
         t.report('E-TYP-03', node.items[1].line, 'am Kopf des Pools steht kein Typ')
     if got is None:
         return Con('Pool', (e,))                          # E-AUFRUF-01 (take), which says nothing against its type (TYPE-30)
@@ -488,14 +499,23 @@ def bound_expression(node, facts):
     for use in facts.uses:
         if use.path == node.path and use.binding is not None:
             if bound_by_let(use.binding, facts):
-                return as_read(let_parts(node_at(facts, use.binding.place))[1][use.binding.index], facts)
+                return let_parts(node_at(facts, use.binding.place))[1][use.binding.index]
     return None
+
+
+def computing(facts):
+    """The places of the forms and of the calls. A branch or a pattern of a match, a parameter and a type are none, whatever
+    name they begin with."""
+    if 'computing' not in facts.notes:
+        facts.notes['computing'] = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+    return facts.notes['computing']
 
 
 def built_in(node, facts):
     """The operation a call calls, where no binding hides its name; None for anything else, also for a form that is not
     written as it must be and where the checker does not look (unchecked)."""
-    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS):
+    if is_call(node) and not bound_here(node.items[0], facts) and not unchecked(node, facts, node.items[0].text in SCANNERS) \
+            and (node.path in computing(facts) or node.path in facts.notes.get('apart', {})):
         return node.items[0].text
     return None
 
@@ -513,7 +533,6 @@ def kinds_of(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return {None} if e is None else kinds_of(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return {None}
@@ -570,7 +589,6 @@ def fixed_length(node, facts, seen=()):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else fixed_length(e, facts, seen)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     if head is None:
         return None
@@ -604,6 +622,18 @@ def kinds_in(node, facts):
 def known(node, kinds, facts):
     """The kinds, where the text shows each; where it does not, the type of the collection, as far as it tells them apart."""
     return [kind_by_type(c, node, facts) if k is None else k for (name, c), k in zip(each_parts(node)[0], kinds)]
+
+
+def line_beside(node, are, wrong, facts):
+    """The line where the collections of this for-each may not stand beside each other, each being what are says, or None
+    where wrong says that they may: the line of the for-each, or where they may without a parameter whose type a call
+    brought, that of the argument (TYPE-32)."""
+    t, beside = typing(facts), []
+    for c, what in sorted(((c, what) for (name, c), what in zip(each_parts(node)[0], are)), key=lambda one: t.brought(one[0]) is not None):
+        beside.append(what)
+        if wrong(beside):
+            return node.line if t.brought(c) is None else t.origin(c).line
+    return None
 
 
 def kind_by_type(collection, node, facts):
@@ -748,20 +778,12 @@ Den Typ eines `prev` gibt sein Startwert ([[PREV-07]]); hier ist der innere `for
 
 ![[COLL-64]]
 
-`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]). Ein `:init` ist eine Stelle: Liegen in ihm `fn` ineinander, zählt für E-REIN-05 nur der äußerste, denn er umfasst die anderen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
+`:init` ist der Startwert jedes Platzes (kern 4.2 Nr. 2) und bekommt deshalb zu E-REIN-01 aus [[FN-02]], [[FN-12]] und [[FN-13]] auch E-REIN-05 ([[PURE-12]]), gefunden wie im `:init` eines Lesers ([[PORT-31]]). Ein `:init` ist eine Stelle: Was in ihm Zustand hat, bekommt E-REIN-05 einmal, wie viele `fn` auch darum liegen; jeder `fn` bekommt sein E-REIN-01 ([[ADR-0069]]). Liegt ein `:init` in einem anderen, bekommt jeder sein E-REIN-05, mit derselben Meldung, wie [[COLL-58]] es für zwei `:key` ineinander tut:
 
 ```python
-from dataclasses import replace
-
-
 @rule('PURE-12')
 def state_in_init(facts):
-    for i in facts.notes.get('inits', []):
-        inside = [(f, owner) for f, owner in facts.notes.get('fns', []) if lies_in(f.path, i.path)]
-        outer = [(f, owner) for f, owner in inside if not any(g is not f and lies_in(f.path, g.path) for g, _ in inside)]
-        only = replace(facts, notes={**facts.notes, 'fns': outer})
-        for f in [*state_in_fn(only), *reading_call_in_branch_of_fn(only), *stateful_call_in_fn(only)]:
-            yield Finding('E-REIN-05', f.line, ':init ist der Startwert jedes Platzes und hat keinen eigenen Zustand')
+    return state_in_init_of(':init, der Startwert jedes Platzes,', facts.notes.get('inits', []), facts)
 ```
 
 ## `append`
@@ -886,7 +908,7 @@ Der Prüfer folgt dazu jedem Wert von dort, wo er entsteht, dorthin, wo er ankom
 @dataclass(frozen=True)
 class Shape:
     """What the checker derives of a value (COLL-69): whether it is a Seq, its elements, and the functions it can be."""
-    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives
+    kinds: frozenset = frozenset([False])    # True: a Seq; False: none; both: a branch decides; empty: not known here; None: what a method gives; '?': what an operator the model does not have gives, or a hole
     inside: object = None                    # the Shape of its elements, where one of them can be a collection or a function
     functions: frozenset = frozenset()       # each the path of a fn or defop, with the number of the names around it (Following.fn)
     passed: frozenset = field(default=frozenset(), compare=False)    # for each Seq the first call that passes it on to
@@ -896,7 +918,7 @@ class Shape:
 PLAIN, UNSEEN = Shape(), Shape(frozenset())
 METHOD = Shape(functions=frozenset([(None, None)]))      # which instance it is, the checker does not follow
 LOST = Shape(frozenset([None]))              # what the checker does not follow
-UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway
+UNHEARD = Shape(frozenset(['?']))            # from an operator the model does not have; there it stops at the box library anyway; or from a hole
 LAST = ('do', 'reset-when', 'every-when')    # they give what their last expression gives
 IN_PARENTHESES = ('match', 'xfade')                # their branches stand in parentheses: (muster ausdruck)
 
@@ -959,8 +981,7 @@ class Following:
         self.calls = 0
         self.meant = {use.path: use.binding for use in facts.uses if use.binding is not None}
         self.defops = {node.path for node in facts.notes.get('defop-bodies', [])}
-        self.pipes = {node.path: whole for node, whole in facts.notes.get('pipes', [])}
-        self.heard = {node.path for node in facts.notes.get('forms', []) + [node for node, head in facts.notes.get('calls', [])]}
+        self.heard = computing(facts)
         before = None
         while before != (self.gives, self.endless):      # until what the functions give no longer changes
             before, self.at, self.open, self.gone = (dict(self.gives), set(self.endless)), {}, [], False
@@ -981,10 +1002,8 @@ class Following:
         return [self.follow(n, names, way) for n in nodes]
 
     def shape(self, node, names, way):
-        if node.path in self.pipes:
-            return self.follow(self.pipes[node.path], names, way)
         if not isinstance(node, Seq):
-            return self.name(node, names) if node.path in self.meant else PLAIN
+            return self.name(node, names) if node.path in self.meant else UNHEARD if is_blank(node) else PLAIN
         if not is_call(node):
             return Shape(inside=one_of(self.each(node.items, names, way)))
         head, args = node.items[0], node.items[1:]

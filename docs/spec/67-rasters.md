@@ -238,7 +238,6 @@ def size_source(node, facts):
     if is_name(node):
         e = bound_expression(node, facts)
         return None if e is None else size_source(e, facts)
-    node = as_read(node, facts)
     head = built_in(node, facts)
     args = node.items[1:] if is_call(node) else ()
     if head in ('rel', 'vox', 'pixels'):
@@ -380,7 +379,13 @@ def over_texels(args, compute, what):
     return raster(size, (compute([texel_of(a, k) for a in args]) for k in range(math.prod(size))))
 
 
-OVER_TEXELS[0] = over_texels
+def called_over_texels(args, compute, what, call, run):
+    """The same for a call: with a hole in what it computes per texel it has no value (GPU-20)."""
+    whole_kernel(call, run)
+    return over_texels(args, compute, what)
+
+
+OVER_TEXELS[0] = called_over_texels
 
 
 def texel_of(value, k):
@@ -590,7 +595,7 @@ FORMS['send'] = sent_from_the_gpu(FORMS['send'])
 
 ## Islands außer `main`
 
-Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nicht. Ebenso wenig kennt es die Bezugsgröße dort, wo der Host den `:default` eines `Control` auswertet ([[PORT-37]]).
+Das Modell kennt Islands ([[60-islands]]), aber eine Bezugsgröße nur für `main`, und ob eine `:exact`-Island GPU-Zustand, einen GPU-Pool oder `readback` hat, prüft es nur für den Zustand nativer Operatoren ([[GPU-65]]). Ebenso wenig kennt es die Bezugsgröße dort, wo der Host den `:default` eines `Control` auswertet ([[PORT-37]]).
 
 > [!missing] island-rasters
 > Raster und GPU in einer Island außer `main`: ihre Bezugsgröße aus `:size` am Kopf oder aus ihrem ersten Ausgang ([[RASTER-16]], [[ISLAND-12]]), `(rel k)` in ihr ([[RASTER-17]]) und was in einer `:exact`-Island nicht geht ([[GPU-32]], [[GPU-52]], [[GPU-64]], [[GPU-65]], [[GPU-66]]). Das Modell hält an einer Größe hinter `:size` am Kopf einer Island an (was dort sonst steht, melden [[RASTER-67]] und [[RASTER-68]]) und an jeder Island außer `main` und jedem `:default` eines `Control`, die in ihrem Kopf, in ihrem Körper oder über einen Aufruf ein `(rel k)`, einen Wert auf der GPU oder `readback` erreichen. Wo der Text einen Befund verlangt, etwa `E-GROESSE-02` an `(rel k)` in einer Island ohne `:size` und ohne Ausgang ([[RASTER-17]]), zeigt ihn das Modell deshalb nicht.
@@ -647,6 +652,66 @@ Und ein `draw-strokes` mit `:depth true` ([[DRAW-54]]):
 (control c)
 ```
 
+Erreicht wird auch die Instanz von `Lerp`, mit der dort `mix` mischt ([[IFACE-28]]):
+
+```fuga open=island-rasters size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (let [f (fill (rel 1.0) w)] a)))
+(defisland i :tick 60 :out [(n Float :init 0.0)]
+  (let [s (mix (Stufe :n 1.0) (Stufe :n 2.0) 0.5)] (send s.n -> n)))
+(port i n)
+```
+
+Legen die Aufrufe eines generischen `defop` verschiedene Instanzen fest, erreicht die Island jede davon, bei `mix` wie bei einer Methode:
+
+```fuga clean value=0.0,2.0
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (+ a.n b.n))))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(defisland i :tick 60 :out [(n Float :init 0.0)]
+  (let [s (halb (Stufe :n 1.0) (Stufe :n 2.0))] (send (halb s.n 1.0) -> n)))
+(port i n)
+```
+
+Was nur `main` aufruft, erreicht die Island nicht. Hier mischt sie zwei `Float`, und die Instanz mit dem Raster nimmt nur `main`:
+
+```fuga clean value=1.0,3.0 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (let [f (fill (rel 1.0) w)] a)))
+(defop halb [(a t) (b t)] -> t :where [(Lerp t)] (mix a b 0.5))
+(defisland i :tick 60 :out [(n Float :init 0.0)] (send (halb 1.0 3.0) -> n))
+(let [s (halb (Stufe :n 1.0) (Stufe :n 2.0))] (+ s.n (port i n)))
+```
+
+Im `:default` eines Control zählt die Instanz auch, wenn ihn niemand liest, und eine Methode nur für den Typ, den sie dort hat:
+
+```fuga clean open=island-rasters
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (let [f (fill (rel 1.0) w)] a)))
+(Control c :default (let [s (mix (Stufe :n 1.0) (Stufe :n 2.0) 0.5)] s.n))
+1
+```
+
+```fuga clean value=1 size=2x1
+(defrecord Stufe (n Float))
+(definterface Wahl [t] (nimm [(a t)] -> t))
+(instance Wahl Stufe (nimm [a] (let [f (fill (rel 1.0) a.n)] a)))
+(instance Wahl Float (nimm [a] a))
+(Control c :default (nimm 1.0))
+1
+```
+
+Lässt ein Loch offen, welche Instanz es ist ([[HOLE-03]]), erreicht die Island keine davon:
+
+```fuga clean value=0.0 size=2x1 unfinished=5
+(defrecord Stufe (n Float))
+(definterface Wahl [t] (nimm [(a t)] -> t))
+(instance Wahl Stufe (nimm [a] (let [f (fill (rel 1.0) a.n)] a)))
+(instance Wahl Float (nimm [a] a))
+(defisland i :tick 60 :out [(n Float :init 0.0)] (send (nimm _) -> n))
+(port i n)
+```
+
 In `main` rechnet dasselbe:
 
 ```fuga clean value=2x1[0.5;0.5] size=2x1
@@ -654,19 +719,25 @@ In `main` rechnet dasselbe:
 ```
 
 ```python
+def reached_from(places, facts):
+    """The places that compute when these do: they themselves and, through calls, the bodies of a defop, of a fn whose name a
+    let binds and of a method, of that for each type which the calls at these places give (leads in 66-gpu)."""
+    notes = typing(facts).facts.notes
+    while True:
+        def inside(path):
+            return any(lies_in(path, place) for place in places)
+        there = replace(facts, uses=[use for use in facts.uses if inside(use.path)],
+                        notes=notes | {'calls': [(call, head) for call, head in notes.get('calls', []) if inside(call.path)]})
+        more = [callee for place in places for callee, _ in called_from(place, there, leads) if callee not in places]
+        if not more:
+            return places
+        places = places + list(dict.fromkeys(more))
+
+
 def island_reach(facts):
-    """Each island other than main, with the places it reaches: its defisland and, through calls, the bodies of a
-    defop and of a fn whose name a let binds; the declaration of a Control, whose :default main does not compute, too."""
-    found = []
-    for node in facts.notes.get('islands', []) + facts.notes.get('controls', []):
-        places, todo = [node.path], [node.path]
-        while todo:
-            for callee, _ in called_from(todo.pop(), facts):
-                if callee not in places:
-                    places.append(callee)
-                    todo.append(callee)
-        found.append((node, places))
-    return found
+    """Each island other than main, with the places it reaches: its defisland and the declaration of a Control, whose
+    :default main does not compute, too."""
+    return [(node, reached_from([node.path], facts)) for node in facts.notes.get('islands', []) + facts.notes.get('controls', [])]
 
 
 def in_other_island(node, facts):
@@ -675,17 +746,9 @@ def in_other_island(node, facts):
 
 
 def main_reach(facts):
-    """The places main computes: each form at the top level that is neither a defop nor an island, and, through
-    calls, the bodies of a defop and of a fn whose name a let binds."""
+    """The places main computes: each form at the top level that is neither a defop nor an island, and what it reaches."""
     others = [node.path for node, _ in facts.notes.get('defops', [])] + [node.path for node in facts.notes.get('islands', [])]
-    places = [node.path for node in facts.top if node.path not in others]
-    todo = list(places)
-    while todo:
-        for callee, _ in called_from(todo.pop(), facts):
-            if callee not in places:
-                places.append(callee)
-                todo.append(callee)
-    return places
+    return reached_from([node.path for node in facts.top if node.path not in others], facts)
 
 
 def in_uncalled_defop(node, facts):
@@ -773,9 +836,9 @@ Ein Texel-Operator rechnet mit den Typen, die er über einzelnen Werten hat ([[R
 (< (generate (rel 1.0) (fn [p] 1.0)) "a")
 ```
 
-Auch ein Muster sieht den Typ des Texels:
+Auch ein Muster sieht den Typ des Texels, und ein `match` über einen `Float` braucht einen Zweig für jeden anderen Wert ([[MATCH-06]]):
 
-```fuga finding=E-MUSTER-02@3 open=holes size=2x1
+```fuga finding=E-MUSTER-02@3 unfinished=3 size=2x1
 (defenum Stufe (Hoch) (Tief))
 (let [r (generate (rel 1.0) (fn [p] 1.0))]
   (generate (rel 1.0) (fn [p] (match (texel r p.px) ((Hoch) 1.0) ((Tief) 2.0)))))

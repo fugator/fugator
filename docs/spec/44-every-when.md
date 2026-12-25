@@ -109,7 +109,7 @@ Events gibt es nur im Tick, in dem sie ankommen ([[PORT-05]]). Ein Körper, der 
 
 ![[EVERY-11]]
 
-Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Für `history` ist es `W-HINWEIS-22` ([[STATE-32]]); `delay` gehört noch zu keinem Kapitel (Kasten `library` in [[20-expressions]]).
+Zum Lesen über die Grenze gibt E14 noch einen Hinweis, wenn `history` oder `delay` im Körper auf einem äußeren Namen steht. Er heißt `W-HINWEIS-22`, für `history` nach [[STATE-32]] und für `delay` nach [[NATIVE-21]].
 
 ## Ein `reset-when` im Körper
 
@@ -163,7 +163,7 @@ def scan_every(node, scope, owner, facts):
     if every_when_parts(whole) is None:
         facts.malformed.append((node.line, 'every ist nicht als (every n körper) geschrieben'))
         return apart(node, node.items[1:], scope, owner, facts)
-    if not counted(node.items[1]):
+    if not counted(node.items[1]) and not unwritten(node):
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
         return apart(node, node.items[1:], scope, owner, facts)
     facts.note('everys', node)

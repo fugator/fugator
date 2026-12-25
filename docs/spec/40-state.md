@@ -23,10 +23,10 @@ Eine Ausnahme macht [[PREV-13]] in [[61-ports]]: Ein `prev` über Events ist `E-
 
 ![[REWRITE-02]]
 
-`(prev x start :reset c)` und `hold-when` schreibt der Leser aus, bevor ein Prüfer den Text sieht: An ihrer Stelle steht dann der Baum, für den sie stehen, und jede Regel sieht nur ihn. Er tut es, sobald die Namen der Module feststehen (`written_out` in [[70-modules]]), und lässt stehen, was eine Bindung verdeckt.
+`(prev x start :reset c)`, `hold-when` und `|>` schreibt der Leser aus, bevor ein Prüfer den Text sieht: An ihrer Stelle steht dann der Baum, für den sie stehen, und jede Regel sieht nur ihn. Er tut es, sobald die Namen der Module feststehen (`written_out` in [[70-modules]]), und lässt stehen, was eine Bindung verdeckt. Eine Kette schreibt er schon vorher aus, wenn er die Namen der Module liest (`modules_read`): Was ein Wort nennt, hängt an seiner Stelle im Aufruf, etwa `p/hell` in `(|> p/hell (control))`.
 
 ```python
-REWRITES = {}             # head -> function(node, a letter for each hold-when that stands around, and one more) giving the tree a rewriting stands for; None where it is written otherwise
+REWRITES = {}             # head -> function(node, a letter for each hold-when and each try with :hold that stands around, and one more) giving the tree a rewriting stands for; None where it is written otherwise
 ```
 
 ![[PREV-15]]
@@ -88,6 +88,18 @@ CELLS = []                # functions(facts) -> [(node, what)]: where a form of 
 def library_cells(facts):
     """Each place where a form of a later chapter has state: (node, what it is)."""
     return [entry for cells in CELLS for entry in cells(facts)]
+
+
+WAYS = []                 # functions(node, k, facts) -> where the lack of a value in part k of a form of a later chapter leads (way_on in chapter 88); None for any other form (chapter 91)
+STAYS = []                 # functions(facts) -> [Stays]: what stays as it was, or does not happen, where a value lacks (chapters 88, 91)
+
+
+@dataclass(frozen=True)
+class Stays:
+    path: tuple               # the expression that gives it its value, or the form it belongs to
+    name: str
+    kind: str                 # 'cell', 'effect' or 'events'
+    of_form: bool = False     # does it stay where any part of the form lacks, not only where its value does?
 ```
 
 ## Kleine Programme

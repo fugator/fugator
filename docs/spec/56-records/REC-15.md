@@ -32,15 +32,29 @@ In einem `let` ist es ein Ausdruck von `main`, und der Wert ist 0.5:
   d.x)
 ```
 
+Auch wenn die Bibliothek den Fall bringt, wie `Some` ([[LIB-44]]):
+
+```fuga clean open=library
+(Some 1)
+1
+```
+
+Was in einer solchen Deklaration steht, liest das Modell nicht, auch kein `prev` in ihr:
+
+```fuga clean open=library
+(defrecord Dot (id Int))
+(Dot :id (prev 1))
+```
+
 ## Modell
 
 ```python
 def declared(facts):
-    """At a declaration whose head is a record, of the program or of the library, or a case, the model stops (NK)."""
+    """At a declaration whose head is a record or a case, of the program or of the library, the model stops (NK)."""
     found = defined_in(facts)
     for tree in facts.top:
         head = tree.items[0].text if is_declaration(tree) else None
-        if head in found.records or head in found.cases or head in LIBRARY_RECORDS:
+        if head in found.records or head in found.cases or any(head in names for names in LIBRARY_VALUES):
             leave_open(facts, 'library', f'die Deklaration {head} in Zeile {tree.line}')
 
 

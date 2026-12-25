@@ -1,5 +1,6 @@
-//! Leaves that are values (NUM-10, READ-05, READ-10).
+//! Leaves that are values (NUM-10, READ-05, READ-10, READ-20).
 
+use crate::civil::{self, Civil};
 use crate::column::{Column, Data};
 use crate::leaf::{self, Kind};
 
@@ -14,28 +15,16 @@ pub(super) fn literal(text: &str, float: bool, active: Vec<bool>) -> Column {
             lanes
         ]),
         Kind::Bool => Data::Bool(vec![text == "true"; lanes]),
-        Kind::String => Data::String(vec![string_of(text).into(); lanes]),
+        Kind::String => Data::String(vec![leaf::string_of(text).into(); lanes]),
         Kind::Keyword => Data::Keyword(vec![text.into(); lanes]),
+        // TIME-27, TIME-28.
+        Kind::TimeOfDay => civil(Civil::TimeOfDay, civil::time_written(text), lanes),
+        Kind::Date => civil(Civil::Date, civil::day_written(text), lanes),
         _ => unreachable!("the checker passes only leaves that are values"),
     };
     Column::new(data, active)
 }
 
-/// The characters of a string as it is written: what stands between its quotes, each escape as
-/// its character (READ-05, READ-10).
-fn string_of(text: &str) -> String {
-    let mut out = String::new();
-    let mut chars = text[1..text.len() - 1].chars();
-    while let Some(c) = chars.next() {
-        out.push(match c {
-            '\\' => match chars.next().expect("the reader saw the escape") {
-                'n' => '\n',
-                'r' => '\r',
-                't' => '\t',
-                other => other,
-            },
-            c => c,
-        });
-    }
-    out
+fn civil(of: Civil, value: Option<i64>, lanes: usize) -> Data {
+    Data::Civil(of, vec![value.expect("the leaf is one"); lanes])
 }

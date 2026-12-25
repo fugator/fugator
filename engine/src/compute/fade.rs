@@ -7,10 +7,12 @@
 //! `(entered?)`, an `if` does (FADE-27).
 
 use super::cells::{Fading, Key};
+use super::lifted::Texel;
+use super::mixing::Portion;
 use super::operators::zip;
 use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
-use crate::column::{Column, Data};
+use crate::column::{Column, Data, Raster};
 use crate::part::FAULT;
 use crate::time;
 
@@ -101,9 +103,6 @@ impl Walk<'_, '_, '_> {
                 self.cells.begin_anew(instance, range, &entering);
             }
         }
-        // Each branch that runs has asked for its bit.
-        self.asked |= resets;
-        self.cells.entered |= resets;
         Ok(true)
     }
 
@@ -207,7 +206,7 @@ impl Walk<'_, '_, '_> {
         tasks
             .map(|share| Task {
                 at: (instance, self.expression_of(share.branch)),
-                active: both(&share.lanes, active),
+                active: both(&share.lanes, active).into(),
             })
             .collect()
     }
@@ -235,33 +234,101 @@ impl Walk<'_, '_, '_> {
                 }
             }
         }
-        let (mut mean, mut sum) = (vec![0.0; lanes], vec![0.0; lanes]);
-        let mut begun = vec![false; lanes];
-        for (branch, on) in &running {
-            let expression = self.computed((instance, self.expression_of(*branch)));
-            let Data::Float(values) = &expression.data else {
-                unreachable!("the checker lets only values with Lerp fade")
-            };
-            let share = self.shares[&at]
-                .iter()
-                .find(|share| share.branch == *branch);
-            let weight = &share.expect("it runs").weight;
-            for lane in (0..lanes).filter(|&lane| on[lane]) {
-                (mean[lane], sum[lane]) = match begun[lane] {
-                    false => (values[lane], weight[lane]),
-                    true => {
-                        let sum = sum[lane] + weight[lane];
-                        let share = weight[lane] / sum;
-                        let first = (1.0 - share) * mean[lane];
-                        (first + share * values[lane], sum)
-                    }
-                };
+        let portions = self.portions_of_the_branches(at, &active);
+        let portions = portions.expect("the branches that run are computed");
+        let mean = match self.all_mixed(at) {
+            Some(mean) => mean,
+            None if portions.iter().any(Portion::is_a_raster) => {
+                self.mean_of_rasters(at, &portions, &active)?
             }
-            add(&mut begun, on);
-        }
+            None => {
+                let parts: Vec<&Data> = portions.iter().map(|of| &of.value.data).collect();
+                mean(&portions, &parts, lanes)
+            }
+        };
         for (branch, _) in running {
             self.write_the_names(instance, branch);
         }
-        Ok(Column::new(Data::Float(mean), active))
+        Ok(Column::new(mean, active))
     }
+
+    /// What each branch that runs gives to the mean, in the order of the text; none while one of them is not
+    /// computed.
+    pub(super) fn portions_of_the_branches(
+        &self,
+        at: Key,
+        active: &[bool],
+    ) -> Option<Vec<Portion>> {
+        let (instance, _) = at;
+        let mut sum = vec![0.0; active.len()];
+        let mut portions = Vec::new();
+        for share in &self.shares[&at] {
+            let lanes = both(&share.lanes, active);
+            let expression = (instance, self.expression_of(share.branch));
+            if !lanes.contains(&true) {
+                continue;
+            }
+            if !self.has(expression, &lanes) {
+                return None;
+            }
+            for lane in (0..lanes.len()).filter(|&lane| lanes[lane]) {
+                sum[lane] += share.weight[lane];
+            }
+            let value = self.computed(expression).data.clone();
+            let share = zip(&share.weight, &sum, |weight, sum| weight / sum);
+            portions.push(Portion::new(value, lanes, share));
+        }
+        Some(portions)
+    }
+
+    /// The same over rasters: in each lane a raster of the mean of each texel (FADE-52).
+    fn mean_of_rasters(
+        &mut self,
+        at: Key,
+        portions: &[Portion],
+        active: &[bool],
+    ) -> Result<Data, &'static str> {
+        let mut rasters = vec![Raster::none(); active.len()];
+        for lane in (0..active.len()).filter(|&lane| active[lane]) {
+            let here = portions.iter().filter(|of| of.lanes()[lane]);
+            let (shares, values): (Vec<f32>, Vec<&Column>) =
+                here.map(|of| (of.of_the_lanes()[lane], &of.value)).unzip();
+            rasters[lane] = match (&values[..], values.first().map(|value| &value.data)) {
+                ([_], Some(Data::Raster(rasters))) => rasters[lane].clone(),
+                _ => {
+                    let mean = Texel::Mean(shares, self.way_of_the_texels(at));
+                    self.raster_over(&mean, &values, lane)?
+                }
+            };
+        }
+        Ok(Data::Raster(rasters))
+    }
+}
+
+/// The mean of these parts of what the branches give, for each `Float` in them by itself (LIB-40, IFACE-28).
+fn mean(portions: &[Portion], parts: &[&Data], lanes: usize) -> Data {
+    if let Data::Record(of) = parts[0] {
+        let fields = (0..of.fields().len()).map(|k| {
+            let parts: Vec<&Data> = parts.iter().map(|part| &part.fields()[k]).collect();
+            mean(portions, &parts, lanes)
+        });
+        return Data::record(of.names(), fields.collect(), lanes);
+    }
+    let mut mean = vec![0.0; lanes];
+    let mut begun = vec![false; lanes];
+    for (of, part) in portions.iter().zip(parts) {
+        let Data::Float(values) = part else {
+            unreachable!("the checker lets only values with Lerp fade")
+        };
+        let shares = of.of_the_lanes();
+        for lane in (0..lanes).filter(|&lane| of.lanes()[lane]) {
+            let (value, share) = (values[lane], shares[lane]);
+            mean[lane] = match begun[lane] {
+                false => value,
+                true => (1.0 - share) * mean[lane] + share * value,
+            };
+        }
+        add(&mut begun, of.lanes());
+    }
+    Data::Float(mean)
 }

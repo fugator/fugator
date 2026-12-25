@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0052]]"
   - "[[ADR-0080]]"
-implementation: "`state_over_the_events` in [[61-ports]]; nativen Zustand kennt das Modell nicht (Kasten `library` in [[20-expressions]])"
+implementation: "`state_over_the_events` in [[61-ports]]; nativer Zustand über `CELLS` in [[89-native]]"
 ---
 # EACH-32 Jeder andere Zustand über Events ist ebenso ein Fehler
 

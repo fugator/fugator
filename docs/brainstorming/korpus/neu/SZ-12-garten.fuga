@@ -2,7 +2,7 @@
 (use core input stage audio)
 
 (Venue Foyer (Output wand :display 1))                        ; 3840 x 2160
-(Tracker matte :api :floor)                                    ; (Events Vec2): wo jemand auftritt
+(OscIn matte :port 9000 :out [(tritte (Events Vec2) :at "/tritt")])  ; wo jemand auftritt
 (AudioIn mic :device :default :channels 1)
 (Control wuchs :default 8.0 :range [2.0 30.0])                 ; Sekunden je Generation
 (Trigger leeren)

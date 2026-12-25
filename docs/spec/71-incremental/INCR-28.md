@@ -204,6 +204,13 @@ Ob ein Aufruf eines Operators klein ist, kann an einem Operator der Bibliothek h
 
 Wo nur der Körper eines `every-when` etwas rechnet, gibt es keinen Hinweis ([[INCR-30]]). `tick-dt` und `tick-rate` geben keine Rate ([[INCR-35]]). Durch einen Port, ein `Stored`, `(entered?)` und einen Reset geht die Rate hindurch ([[INCR-36]] bis [[INCR-39]]). Wo das Modell die Rate je Ausprägung bräuchte, hält es am Kasten `rates` in [[71-incremental]] an.
 
+Ein Zweig eines `match` ist kein Aufruf, womit er auch beginnt. Hier bindet das Muster `count` den Wert ([[MATCH-02]]); die Hinweise stehen am `match`-Wert, an seinem `range` und an der Liste:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1,W-KOSTEN-02@2 ticks=1
+(match (count (range (floor-int (seconds now))))
+  (count [now]))
+```
+
 ## Modell
 
 ```python
@@ -259,8 +266,7 @@ def costly(facts):
 
 def rate_parts(node, facts):
     """What the rate of an expression comes from: what it reads that has a rate of its own, and the names, ports,
-    Stored, bits of contexts and state whose rate it gets (INCR-36 to INCR-39); a step of a |> reads the step before
-    it. The start value
+    Stored, bits of contexts and state whose rate it gets (INCR-36 to INCR-39). The start value
     of a prev gives none, since it runs in one tick only (PREV-06); neither does a control, a device, a trigger or
     the show (nf-abschluss.md Abschnitt 5, Punkt 11; F3a in ADR-0085), nor tick-dt, tick-rate and what computes with
     them (INCR-35)."""
@@ -283,8 +289,7 @@ def rate_parts(node, facts):
     if node.path != defop_around(node.path, facts):      # what the text of a defop reads by its contexts, each call of it reads
         names |= {(word, s) for word, sites in (('entered?', entry_sites), ('state', state_sites)) for s in sites(facts)
                   if lies_in(s, node.path) and not any(lies_in(s, p) for p in starts)}
-    before, given = parts_of(step_before(node, facts), facts)
-    return own | before, names | given
+    return own, names
 
 
 def entry_sites(facts):
@@ -339,12 +344,6 @@ def resetting(path, facts, joined):
     return out
 
 
-def step_before(node, facts):
-    """The step of a |> before this one, whose value it gets as its first argument; none anywhere else."""
-    holder, k = node_at(facts.top, node.path[:-1]) if len(node.path) > 1 else None, node.path[-1]
-    return [holder.items[k - 1]] if is_call(holder) and holder.items[0].text == '|>' and k > 1 else []
-
-
 def state_sites(facts):
     """The places where state arises: a cell, an every-when, a form with state, a call of a defop that has state
     (ADR-0042 Z1). The bit of a context has sites of its own."""
@@ -375,7 +374,7 @@ def rates_of(facts, joined):
             equations[('port', island, port)] = [(sent(island, port, facts, joined), None)]
         elif head == 'Save' and len(n.items) > 2:
             equations.setdefault(('stored', text_of(n.items[1])), []).append(([n.items[2]] + deciding(n.path, facts, joined), None))
-    equations |= {('entered?', s): [(deciding(s, facts, joined), None)] for s in entry_sites(facts)}
+    equations |= {('entered?', s): [(deciding(s, facts, joined, bit=True), None)] for s in entry_sites(facts)}
     equations |= {('state', s): [(resetting(s, facts, joined), None)] for s in state_sites(facts)}
     equations = {k: [(parts_of(nodes, facts), word) for nodes, word in groups] for k, groups in equations.items()}
     rates, changed = {}, True
@@ -405,12 +404,16 @@ def sent(island, port, facts, joined):
             for part in [n.items[1]] + deciding(n.path, facts, joined)]
 
 
-def deciding(path, facts, joined):
+def deciding(path, facts, joined, bit=False):
     """What decides whether the contexts around this place run or begin anew (ENTER-01): the condition, the value, the
     weights or the collection of each form that makes one; joined, in a defop also of those around each place that
-    names it."""
-    return [part for form, k in forms_through(path, facts, joined) if form.items[0].text in CONTEXTS + ('match',) and k >= 2
-            for part in [form.items[1]] + step_before(form, facts)]
+    names it. For the bit that an (entered?) in a condition of a cond reads, the conditions before it decide nothing: its
+    context is the one around the cond (COND-03)."""
+    out = []
+    for form, k in forms_through(path, facts, joined):
+        if form.items[0].text in CONTEXTS and k >= 2 and not (bit and not out and goes_on(form.items[k])):
+            out.append(form.items[1])
+    return out
 
 
 def name_parts(b, facts, joined):
@@ -424,7 +427,7 @@ def name_parts(b, facts, joined):
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
     if head == 'for-each':
-        pairs = each_parts(filled(form, facts))[0]
+        pairs = each_parts(form)[0]
         return [([c for i, (n, c) in enumerate(pairs) if b.index in (i, len(pairs))], None)]
     if is_call(around) and around.items[0].text in ('match', 'xfade'):
         return [([around.items[1]], None)]
@@ -458,7 +461,7 @@ def arguments_at(place, function, index, facts):
     holder = calling(place, facts)
     if holder is None:
         return ['instance'], None
-    arguments = list(filled(holder, facts).items[1:])
+    arguments = list(holder.items[1:])
     given = HANDED.get(built_in(holder, facts), ())
     if index < len(given):
         return [arguments[i] for i in given[index] if i < len(arguments)], None

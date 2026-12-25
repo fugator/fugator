@@ -29,11 +29,7 @@ fn on_the_cpu(value: Value) -> Value {
             places,
             on_the_gpu: false,
         },
-        Value::Raster { size, texels } if size.is_empty() => match texels {
-            fugator::Texels::Int(of) => Value::Int(of[0]),
-            fugator::Texels::Float(of) => Value::Float(of[0]),
-            fugator::Texels::Bool(of) => Value::Bool(of[0]),
-        },
+        Value::Raster { size, texels } if size.is_empty() => texels.value(0),
         other => other,
     }
 }
@@ -74,6 +70,49 @@ fn a_pool_holds_the_same_on_both_sides() {
     assert!(pooled > 0, "some programs give a pool");
 }
 
+/// GPU-79, LET-01: a `fn` that computes in a GPU body gives what its body gives where it is called, also where it reads
+/// its parameter more than once.
+#[test]
+fn a_function_in_a_gpu_body_gives_what_its_body_gives() {
+    let pools = [
+        (
+            "Float",
+            "0.25 0.75",
+            ["(+ x x)", "(- (* x 3.0) x)", "(if (< x 0.5) x 1.0)"],
+        ),
+        (
+            "Vec2",
+            "(vec2 1.0 2.0) (vec2 0.5 0.25)",
+            [
+                "(+ x.x x.y)",
+                "(- x.x (* x.y 2.0))",
+                "(let [y x] (* y.x y.y))",
+            ],
+        ),
+    ];
+    for (of, elements, bodies) in pools {
+        for body in bodies {
+            let around = |of_each: &str| {
+                let pool = format!("(append (pool {of} :capacity 4 :domain :gpu) [{elements}])");
+                let each = format!("(for-each [x {pool}] {of_each})");
+                [format!("(sum {each})"), each]
+            };
+            let written = around(body);
+            let named = around(&format!("(let [f (fn [x] {body})] (f x))"));
+            let within = around(&format!(
+                "(let [f (let [g (fn [x] {body})] (fn [x] (g x)))] (f x))"
+            ));
+            for (k, text) in named.iter().chain(&within).enumerate() {
+                assert_eq!(
+                    shown(&values(text)),
+                    shown(&values(&written[k % 2])),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
 /// GPU-51, GPU-55: `readback` brings the value of an aggregate back, each time one tick later.
 #[test]
 fn a_readback_of_an_aggregate_is_its_last_value() {
@@ -90,5 +129,34 @@ fn a_readback_of_an_aggregate_is_its_last_value() {
 fn twice_the_same() {
     for text in pools::programs("").chain(pools::in_a_raster()) {
         assert_eq!(shown(&values(&text)), shown(&values(&text)), "{text}");
+    }
+}
+
+/// PORT-04, ADR-0053 sentence 5: a trigger, a control and a pool of the CPU that nothing reads change nothing
+/// at what is counted, on whichever side it lies, nor at what a `readback` brings back.
+#[test]
+fn what_nothing_reads_changes_no_count() {
+    let pool = "(append (prev ps (pool Int :capacity 4 SIDE)) [1])";
+    let of = |last: &str, more: &str| {
+        let raster = "(generate (vox 2 1 1) (fn [p] 1))";
+        let pool = pool.replace("SIDE", ":domain :gpu");
+        format!("(let [ps {pool} xs [1 2 3] r {raster} {more}]\n  {last})")
+    };
+    let unread = "own (append (prev own (pool Int :capacity 3 :domain :cpu)) [7 8])";
+    for last in [
+        "(count xs)",
+        "(count r)",
+        "(count ps)",
+        "(readback (count ps) 0)",
+        "(readback (sum ps) 0 :delay 2)",
+        "(+ (readback (count r) 0) (count xs))",
+    ] {
+        let alone = shown(&values(&of(last, "")));
+        for before in ["", "(Trigger taste)\n", "(Control c :default 1)\n"] {
+            for more in ["", unread] {
+                let text = format!("{before}{}", of(last, more));
+                assert_eq!(shown(&values(&text)), alone, "{text}");
+            }
+        }
     }
 }

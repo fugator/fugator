@@ -250,7 +250,7 @@ def is_sign(name):
 Bevor eine Instanz rechnet, fragt der Operator die späteren Kapitel, ob das Modell anhalten muss ([[DEFOP-02]]); [[53-purity]] zählt dort die Tiefe der Rekursion.
 
 ```python
-CALLING = []              # functions(instance, env) asked before an instance of a defop computes (chapter 53)
+CALLING = []              # functions(instance, env, run) -> the run in which an instance computes (chapter 53)
 ```
 
 ![[DEFOP-02]]
@@ -334,15 +334,16 @@ Ob ein `prev` auf einen Namen, den der Körper nicht bindet, eine Zelle des Oper
 Zum Körper einer Form gehören für manche Regeln auch die Operatoren, die er aufruft, und die Funktionen, deren Namen er liest, mit den Namen, die sie binden: für die zwei Hinweise eines Cues ([[RESET-05]], [[EVERY-15]] in [[63-transitions]]) und für die Wege von Events über die Grenze eines `every-when` ([[61-ports]], [[60-islands]]). Das weiß der Prüfer erst in diesem Kapitel, wenn der Gang fertig ist (`AFTER` in [[20-expressions]]).
 
 ```python
-def reached(places, facts):
-    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those."""
+def reached(places, facts, but=()):
+    """These places and the bodies of the defop they call or name and of the fn whose names they read, also through those;
+    what stands at one of the places of but calls nothing."""
     named = [(node, owner) for node, owner in facts.notes.get('fns', []) if owner is not None]
     todo, seen = list(places), []
     while todo:
         p = todo.pop()
         if p not in seen:
             seen.append(p)
-            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p)]
+            todo += [defop.path for call, defop in calls_and_names(facts) if lies_in(call.path, p) and not any(lies_in(call.path, b) for b in but)]
             todo += [node.path for node, owner in named for u in facts.uses if u.binding is owner and lies_in(u.path, p)]
     return seen
 ```
@@ -385,8 +386,12 @@ class Bare:
     operator: object
     name: object
 
+    @property
+    def unread(self):
+        return self.operator.unread
+
     def __call__(self, args, run, call):
-        return self.operator(args, run, self.name)
+        return self.operator.__call__(args, run, self.name)    # not self.operator(…): a C call for Python (PURE-59)
 
 
 def bare(value, node, called, run):
@@ -444,7 +449,7 @@ def passed(call, defop):
 def parameter_given(path, facts):
     """The call that gets the expression at this path as an argument, and the parameter it goes to, where the call is one
     of a defop or of a fn a let binds; else None for both."""
-    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])    # a stage of a chain with what the chain puts in (DEFOP-31)
+    call, head, at = next(((call, head, k) for call, head in facts.notes.get('calls', [])
                            for k, e in enumerate(call.items[1:]) if e.path == path), (None, None, None))
     if call is None:
         return None, None
@@ -460,7 +465,7 @@ def parameter_given(path, facts):
 
 def body_end(param, facts):
     """The place whose value a call of the defop or the fn with this parameter gives."""
-    return read_at(param.place, facts).items[-1].path
+    return node_at(facts, param.place).items[-1].path
 
 
 def gives_back(path, facts):
@@ -485,7 +490,7 @@ def called_elsewhere(param, facts, between, away, seen=()):
     away: the way here went through another context."""
     if (id(param), away) in seen:
         return None
-    node = read_at(param.place, facts)
+    node = node_at(facts, param.place)
     own = node.items[1].text if node.items[0].text == 'defop' else f'der fn in Zeile {node.line}'
     calls = {id(head): call for call, head in facts.notes.get('calls', [])}
     for use in uses_of([param], facts):
@@ -493,6 +498,8 @@ def called_elsewhere(param, facts, between, away, seen=()):
             if let_binding(place, facts) is not None or place == body_end(param, facts):
                 continue
             to, its = parameter_given(place, facts)
+            if to is not None and its is None:           # a parameter _, or one of a defop whose body the checker does not read
+                continue
             call = calls.get(id(use), use) if its is None else to
             there = ' in einem anderen Kontext' if between(node, call, facts) else ''
             if its is not None:
@@ -513,6 +520,8 @@ def hints_at_passing(facts, reads, between):
     for call, defop in operator_calls(facts):
         for name, arg in passed(call, defop):
             param = parameter_given(arg.path, facts)[1]
+            if param is None:                             # the checker does not read the body of this defop (box options)
+                continue
             ways = [(at, what, called_elsewhere(param, facts, between, away_from(at, call, facts, between)))
                     for at, what, places in parts if arg.path in places]
             ways = [w for w in ways if w[2] is not None]
@@ -529,13 +538,15 @@ def hint_at_passing_call(facts):
 
 ## Die Pipe
 
-`|>` ist eine Umschreibung (kern 1.2, K2): Der Prüfer liest und der Lauf rechnet den Aufruf, für den sie steht.
+`|>` ist eine Umschreibung (kern 1.2, K2): Der Leser setzt den Aufruf, für den sie steht, an ihre Stelle, bevor ein Prüfer den Text sieht (`modules_read` in [[70-modules]]). Eine Pipe, die anders geschrieben ist, bleibt stehen, und der Prüfer meldet sie.
 
 ![[DEFOP-29]]
 
 ![[DEFOP-31]]
 
 ![[DEFOP-32]]
+
+![[DEFOP-41]]
 
 ## Die beantworteten Fragen
 
@@ -559,10 +570,24 @@ def hint_at_passing_call(facts):
 (f 1)
 ```
 
-> [!missing] instances
-> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]].
+Auch einen Hinweis, der vom Körper abhängt, gibt es dann nicht, hier `W-HINWEIS-03` ([[FN-24]]):
 
-`defop-`, `defnative` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, `defnative` ist die Gruppe NJ, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). An ihnen hält der Prüfer an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
+```fuga clean open=options
+(defop wende [(g (Fn [] Bool))] -> Bool :gpu (if true (g) false))
+(wende (fn [] (entered?)))
+```
+
+```fuga clean open=options
+(defop eins [(g (Fn [] Bool))] -> Int :gpu 1)
+(defop weiter [(h (Fn [] Bool))] -> Int
+  (if true (eins h) 0))
+(weiter (fn [] (entered?)))
+```
+
+> [!missing] instances
+> "Derselbe Operator mit Zustand in mehreren Zweigen sind mehrere Instanzen; `check` warnt (S5, W01)." (kern 4.5 Nr. 5; im Fehlerkorpus `W-ZUSTAND-01`) Mehrere Instanzen hat das Modell schon ([[DEFOP-03]]); die Warnung gibt es nicht. Es hält an, wo ein `defop`, der Zustand hat ([[DEFOP-19]]), an mehr als einer Stelle aufgerufen wird und eine davon in einem Zweig steht ([[DEFOP-04]]); ebenso bei den Operatoren mit Zustand aus [[83-state-operators]] und an `delay` ([[89-native]]).
+
+`defop-` und `defprocess` sind keine Formen des Modells: `defop-` gehört zur Sichtbarkeit in der offenen Gruppe NH, und für `defprocess` im Korpus steht heute ein `defop` mit einem Ablauf ([[91-sequences]]). Einen `defnative` liest der Prüfer als `defop` mit fremdem Körper ([[89-native]]). An den beiden anderen hält er an wie an jedem Kopf, den er nicht kennt (Kasten `library` in [[20-expressions]]), und den Namen, den sie definieren, kennt er nicht:
 
 ```fuga clean open=library
 (defop- weich [(x Int)] -> Int x)

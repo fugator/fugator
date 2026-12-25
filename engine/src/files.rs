@@ -2,9 +2,11 @@
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+use std::time::{Duration, SystemTime};
 
-use crate::command::Told;
-use crate::play::{recorded, script_line};
+use crate::command::{Changed, Told};
+use crate::play::{recorded, script_line, swap_line};
 use crate::project::{File, Project};
 
 /// Where the program itself comes from.
@@ -16,10 +18,16 @@ pub enum Root {
 }
 
 /// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of
-/// these folders. What an answer calls a file leaves out the folder `within`. The error says which file
-/// cannot be read, or why they make no program.
-pub fn gathered(root: Root, others: &[PathBuf], within: &Path) -> Result<Project, String> {
-    let paths = files_of(others)?;
+/// these folders but for its `record`. What an answer calls a file leaves out the folder `within`, and that is the
+/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no
+/// program.
+pub fn gathered(
+    root: Root,
+    others: &[PathBuf],
+    record: Option<&Path>,
+    within: Option<&Path>,
+) -> Result<Project, String> {
+    let paths = files_of(others, record)?;
     // Each file once, whichever way it was named.
     let mut seen = Vec::new();
     let mut is_new = |path: &Path| {
@@ -29,12 +37,13 @@ pub fn gathered(root: Root, others: &[PathBuf], within: &Path) -> Result<Project
         seen.push(real);
         new
     };
-    let program = match root {
+    let (program, folder) = match root {
         Root::Path(path) => {
             is_new(&path);
-            file(&path, within)?
+            let folder = path.parent().unwrap_or(Path::new(""));
+            (file(&path, within)?, Some(folder.to_path_buf()))
         }
-        Root::Text(file) => file,
+        Root::Text(file) => (file, within.map(Path::to_path_buf)),
     };
     let mut others = Vec::new();
     for path in paths {
@@ -42,20 +51,55 @@ pub fn gathered(root: Root, others: &[PathBuf], within: &Path) -> Result<Project
             others.push(file(&path, within)?);
         }
     }
-    Project::new(program, others)
+    let project = Project::new(program, others)?;
+    Ok(match folder {
+        Some(folder) => project.in_folder(&folder),
+        None => project,
+    })
 }
 
-/// These files, and in the place of each folder its files that hold Fuga.
-pub fn files_of(paths: &[PathBuf]) -> Result<Vec<PathBuf>, String> {
+/// These files, and in the place of each folder its files that hold Fuga; the recording of the program is
+/// none of its modules, and neither are those with a number behind its name, as [`Record::unused`] gives
+/// them.
+pub fn files_of(paths: &[PathBuf], record: Option<&Path>) -> Result<Vec<PathBuf>, String> {
+    // It is not there before the first tick.
+    let there = record.and_then(|path| path.canonicalize().ok());
+    let is_record = |path: &PathBuf| {
+        let Some(record) = record else {
+            return false;
+        };
+        let folder = |path: &Path| path.parent().map(Path::to_path_buf);
+        let folder = |path: &Path| folder(path).and_then(|of| of.join(".").canonicalize().ok());
+        (there.is_some() && path.canonicalize().ok() == there)
+            || (is_numbered(path, record) && folder(path) == folder(record))
+    };
     let mut files = Vec::new();
     for path in paths {
         if path.is_dir() {
-            files.extend(programs_in(path).map_err(|e| told(path, &e))?);
+            let programs = programs_in(path).map_err(|e| told(path, &e))?;
+            files.extend(programs.into_iter().filter(|path| !is_record(path)));
         } else {
             files.push(path.clone());
         }
     }
     Ok(files)
+}
+
+/// A name as the part in front of its ending, and the ending with its point.
+fn split(path: &Path) -> (String, String) {
+    let part = |of: Option<&std::ffi::OsStr>| of.map(|of| of.to_string_lossy().into_owned());
+    let ending = part(path.extension()).map(|of| format!(".{of}"));
+    let stem = part(path.file_stem());
+    (stem.unwrap_or_default(), ending.unwrap_or_default())
+}
+
+/// Whether the name of a file is that of this one with a number behind it, such as `evening-2.fuga`.
+fn is_numbered(path: &Path, of: &Path) -> bool {
+    let ((name, ending), (stem, its)) = (split(path), split(of));
+    let number = name
+        .strip_prefix(&stem)
+        .and_then(|rest| rest.strip_prefix('-'));
+    ending == its && number.is_some_and(|number| number.parse::<u64>().is_ok())
 }
 
 /// The files of a folder that hold Fuga, in the order of their names; a hidden one is none.
@@ -70,14 +114,149 @@ fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn file(path: &Path, within: &Path) -> Result<File, String> {
-    let name = path.strip_prefix(within).unwrap_or(path);
+fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
+    let name = within.and_then(|within| path.strip_prefix(within).ok());
+    let name = name.unwrap_or(path);
     let text = std::fs::read_to_string(path).map_err(|e| told(name, &e))?;
     Ok(File {
         name: name.display().to_string(),
         text,
     })
 }
+
+/// A program in files that can change while it plays. It is looked at again and again, as no file says by
+/// itself that it has changed.
+#[derive(Debug)]
+pub struct Watched {
+    program: PathBuf,
+    others: Vec<PathBuf>,
+    record: Option<PathBuf>,
+    /// How the files were at the last look.
+    looks: Vec<Look>,
+    /// How many looks to come still read them, although they look the same: a file can change twice
+    /// within what a clock tells apart.
+    settles: u32,
+    /// What was read last, or why it could not be.
+    last: Result<Project, String>,
+}
+
+/// How a file looks from outside: its path, its length and when it was written, as far as it is there.
+type Look = (PathBuf, Option<(u64, Option<SystemTime>)>);
+
+impl Watched {
+    /// How long it is best to wait between two looks. A file that is written stands still for so long when it
+    /// is there to its end; one that is written more slowly can be read before.
+    pub const PAUSE: Duration = Duration::from_millis(50);
+    /// How many looks behind a change read the files.
+    const SETTLES: u32 = 40;
+
+    /// The program as [`gathered`] reads it from these files and folders, and what looks at them from
+    /// then on; its `record` is none of them.
+    pub fn gathered(
+        program: &Path,
+        others: &[PathBuf],
+        record: Option<&Path>,
+    ) -> Result<(Project, Watched), String> {
+        let mut watched = Watched {
+            program: program.to_path_buf(),
+            others: others.to_vec(),
+            record: record.map(Path::to_path_buf),
+            looks: Vec::new(),
+            settles: Watched::SETTLES,
+            last: Err(String::new()),
+        };
+        // Before they are read, so that a change behind that is seen.
+        watched.looks = watched.looks();
+        let project = watched.read()?;
+        watched.last = Ok(project.clone());
+        Ok((project, watched))
+    }
+
+    fn read(&self) -> Result<Project, String> {
+        let root = Root::Path(self.program.clone());
+        gathered(root, &self.others, self.record.as_deref(), None)
+    }
+
+    fn looks(&self) -> Vec<Look> {
+        let look = |path: PathBuf| {
+            let of = std::fs::metadata(&path).ok();
+            (path, of.map(|of| (of.len(), of.modified().ok())))
+        };
+        // A folder that cannot be read has none.
+        let files = self.others.iter().flat_map(|path| {
+            let path = std::slice::from_ref(path);
+            files_of(path, self.record.as_deref()).unwrap_or_default()
+        });
+        let files = [self.program.clone()].into_iter().chain(files);
+        files.map(look).collect()
+    }
+
+    /// Whether everything it was named is a file or a folder. What is not, such as a pipe, can be read
+    /// only once.
+    pub fn can_change(&self) -> bool {
+        let mut paths = self.others.iter().chain([&self.program]);
+        paths.all(|path| path.is_file() || path.is_dir())
+    }
+
+    /// Looks at the files, and gives the program if it is another one than at the last time, or says why
+    /// there is none any more. As long as a file looks another way each time it gives nothing.
+    pub fn look(&mut self) -> Option<Result<Project, String>> {
+        if self.has_changed() {
+            return None;
+        }
+        self.settles = self.settles.checked_sub(1)?;
+        let read = self.read();
+        if read == self.last || self.has_changed() {
+            return None;
+        }
+        self.last.clone_from(&read);
+        // Whoever writes a file often empties it first.
+        let is_empty = |project: &Project| project.program().text.trim().is_empty();
+        Some(match read {
+            Ok(project) if is_empty(&project) => {
+                Err(format!("{}: {NOTHING_IN_IT}", self.program.display()))
+            }
+            read => read,
+        })
+    }
+
+    /// Sends the program again whenever one of its files has changed, as long as someone hears it; with
+    /// `confirm` what it has no place for may get lost. Where the performance is recorded, a program that no
+    /// recording can hold comes as the reason.
+    pub fn tells(mut self, changes: Sender<Changed>, confirm: bool) {
+        if !self.can_change() {
+            return;
+        }
+        std::thread::spawn(move || {
+            loop {
+                std::thread::sleep(Watched::PAUSE);
+                let Some(mut project) = self.look() else {
+                    continue;
+                };
+                if self.record.is_some() {
+                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
+                }
+                let changed = Changed::Version { project, confirm };
+                if changes.send(changed).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Whether the files look another way than at the last look.
+    fn has_changed(&mut self) -> bool {
+        let looks = self.looks();
+        let has_changed = looks != self.looks;
+        if has_changed {
+            (self.looks, self.settles) = (looks, Watched::SETTLES);
+        }
+        has_changed
+    }
+}
+
+/// Why a file that has become empty is no other version.
+pub const NOTHING_IN_IT: &str = "there is nothing in it";
 
 /// A problem with a file, as one line.
 pub fn told(path: &Path, problem: &io::Error) -> String {
@@ -97,9 +276,7 @@ pub struct Record {
 impl Record {
     /// A recording of this program into a file that is not there yet.
     pub fn of(project: &Project, to: &Path) -> Result<Record, String> {
-        let name = &project.program().name;
-        let program = recorded(project.text())
-            .ok_or_else(|| format!("{name}: a string of the program has a line ;; @ in it"))?;
+        let program = as_recorded(project)?;
         if to.exists() {
             return Err(format!("{}: there is a file already", to.display()));
         }
@@ -110,17 +287,46 @@ impl Record {
         })
     }
 
+    /// Where a recording goes that is meant for this file: there, or once a recording is there, to the next
+    /// file with a number behind its name.
+    pub fn unused(to: &Path) -> PathBuf {
+        let (stem, ending) = split(to);
+        let numbered = (2_u64..).map(|k| to.with_file_name(format!("{stem}-{k}{ending}")));
+        let mut files = [to.to_path_buf()].into_iter().chain(numbered);
+        let unused = files.find(|file| !file.exists());
+        unused.expect("there are more numbers than files")
+    }
+
+    /// Where it goes.
+    pub fn to(&self) -> &Path {
+        &self.to
+    }
+
     /// Writes down what is told, as far as it belongs in a recording: the program, in a file that was
-    /// not there before, and each line that was taken, at once, so that all of them are there however
-    /// the performance ends. A program that gives no tick leaves no file.
+    /// not there before, and each line that was taken and each version that came after the first, at
+    /// once, so that all of them are there however the performance ends. A program that gives no tick
+    /// leaves no file.
     pub fn hear(&mut self, of: &Told) -> Result<(), String> {
         self.write(of).map_err(|e| told(&self.to, &e))
     }
 
     fn write(&mut self, of: &Told) -> io::Result<()> {
-        if !matches!(of, Told::Took { .. } | Told::Tick { .. }) {
-            return Ok(());
-        }
+        let behind = match of {
+            Told::Took { at, line, .. } | Told::Heard { at, line, .. } => {
+                script_line(*at, line).unwrap_or_default() + "\n"
+            }
+            Told::Swapped {
+                from,
+                text,
+                confirm,
+                ..
+            } => {
+                let text = recorded(text).ok_or_else(|| io::Error::other(NOT_RECORDED))?;
+                format!("{}\n{text}", swap_line(*from as u64 - 1, *confirm))
+            }
+            Told::Tick { .. } => String::new(),
+            _ => return Ok(()),
+        };
         let file = match &mut self.file {
             Some(file) => file,
             none => {
@@ -129,10 +335,15 @@ impl Record {
                 none.insert(file)
             }
         };
-        if let Told::Took { at, line } = of {
-            let line = script_line(*at, line).unwrap_or_default() + "\n";
-            file.write_all(line.as_bytes())?;
-        }
-        Ok(())
+        file.write_all(behind.as_bytes())
     }
+}
+
+/// Why a program cannot stand in a recording.
+const NOT_RECORDED: &str = "a string of the program has a line ;; @ in it";
+
+/// The program as it stands in a recording, or why it cannot.
+pub fn as_recorded(project: &Project) -> Result<String, String> {
+    let name = &project.program().name;
+    recorded(project.text()).ok_or_else(|| format!("{name}: {NOT_RECORDED}"))
 }

@@ -6,23 +6,25 @@ CHECKOUT is a checkout of this repository at the commit engine/spec-commit names
 script loads the model of that checkout and asks it about every program of ADR-0054 sentence 1: every example in
 Fuga with attributes that `check` runs, every small program of model/drivers/small.py and every file of the corpus
 as model/drivers/korpus.py reads it, with the modules it reaches, as one block. Beside them it asks about programs
-that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each the
-smallest at which a damaged copy once showed a fault of the model or of the engine. SOURCE limits it to some of
-them: kept, examples, small, korpus, damaged. --seed and --rounds draw other and more damaged copies, for a hunt by
-hand, and --with leaves only the programs that hold WORD; the comparison is the one without them.
+that are broken: damaged copies of the examples and of the corpus (damage.py), and the programs of kept.jsonl, each kept
+because a fault of the model or of the engine showed at it, or would show nowhere else. At last it asks what a File
+reads from the contents in files.jsonl and from damaged copies of them, and what the host does with the voices of the
+programs in voices.py. SOURCE limits it to some of them: kept, examples, small, korpus, damaged, files, voices. --seed
+and --rounds draw other and more damaged copies and voices, for a hunt by hand, and --with leaves only the programs that
+hold WORD; the comparison is the one without them.
 
 It writes one JSON array per program, in a fixed order:
 
     [source, case, program or null, ticks, size, verdict]
 
-where program is null when it is the case itself, size is [width, height] where an example names one, [] for
-an example that names none and null for a program of a driver (the model tells these apart, RASTER-17); a damaged
-copy has the ticks and the size of its program, a kept program those of an example that names none. The verdict is
-one of
+where program is null when it is the case itself; for files the case is what stands in the file, each byte as the
+character with its number. size is [width, height] where an example names one, [] for an example that names none and
+null for a program of a driver and for files (the model tells these apart, RASTER-17); a damaged copy has the ticks
+and the size of its program, a kept program those of an example that names none. The verdict is one of
 
     ["values", findings, values]             the model gives values; where size is not null, there is a
     ["values", findings, values, effects]    fourth entry, the effects of each tick
-    ["error", findings]                      the checker reports an error
+    ["error", findings]                      the checker reports an error, or a content cannot be read (UNREADABLE)
     ["open", question, findings]             the model is not determined: it stops at a box or an open question
     ["crash", text]                          the model itself failed on the program; the text begins with the
                                              error and the function it came from, "KeyError in f: ..."
@@ -31,7 +33,8 @@ one of
 findings is a list of [code, line], values a list of what the model shows of the value of each tick, effects a
 list per tick of what it shows of each effect. Values and effects are shown as the model shows them (show_value,
 show_effect); a Float so shown reads back to the same 32 bits. The small programs and the corpus show no effects
-(ADR-0057, "Folgen"), so for them none are compared.
+(ADR-0057, "Folgen"), so for them none are compared. For voices the value of a tick is a text with one entry for each
+voice at the output: its name, what the host does with it, and at which place in it, in units of show time.
 
 A damaged copy can make a size so large that the model does not come to an end; no rule bounds sizes. A copy the
 model needs more than LIMIT seconds for, or more memory than there is, is left out, and the comparison counts it.
@@ -53,9 +56,12 @@ from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 import damage
+import voices
 
-SOURCES = ('kept', 'examples', 'small', 'korpus', 'damaged')
+SOURCES = ('kept', 'examples', 'small', 'korpus', 'damaged', 'files', 'voices')
 KEPT = Path(__file__).with_name('kept.jsonl')
+FILES = Path(__file__).with_name('files.jsonl')
+UNREADABLE = 'E-UNREADABLE'     # no code of a rule: it stands for the message that what is in a file cannot be read
 SHARE = 2000                    # programs per share of the work
 LIMIT = 10                      # seconds for a damaged copy
 
@@ -88,6 +94,7 @@ class Model:
         sys.path.insert(0, str(checkout / 'model'))
         import spec                                    # noqa: PLC0415 (spec.py of the checkout, not of this tree)
         self.spec = spec
+        self.reads = {}                                # what a program of the source files reads, and from where
         self.loaded = spec.Spec(str(checkout / 'docs')).load()
         if self.loaded.problems:
             raise SystemExit('the vault of the checkout has problems: ' + '; '.join(p for _, _, p in self.loaded.problems[:3]))
@@ -108,6 +115,10 @@ class Model:
             signal.signal(signal.SIGALRM, too_long)
             signal.alarm(LIMIT)
         try:
+            if source == 'files':
+                return self.judge_file(*text)
+            if source == 'voices':
+                return self.judge_voices(text, ticks)
             return self.judge_small(text) if source == 'small' else self.judge_block(text, ticks, size)
         except TooLong:
             return ['left out', f'more than {LIMIT} seconds']
@@ -166,8 +177,73 @@ class Model:
         except api.Unspecified as stop:
             return ['open', stop.question, found]
 
+    def judge_file(self, program, content):
+        """What a program gives whose value is what its File reads, while these bytes stand in the file, each a character
+        here; or in which line it cannot be read, as an error with a code of its own (FILE-45)."""
+        ns = self.ns
+        if program not in self.reads:
+            found = [[f.code, f.line] for f in self.api.check_text(program)[0]]
+            (tree, path, typ), = ns['file_types'](ns['gather'](ns['read'](program)))
+            self.reads[program] = found, path, self.text(typ)
+        found, path, typ = self.reads[program]
+        if any(code.startswith('E-') for code, _ in found):
+            return ['error', found]
+        text = ns['text_in_bytes'](content.encode('latin-1'))
+        try:
+            return ['values', found, [ns['show_value'](ns['value_in_file'](path, text, typ, program))]]
+        except ns['Unreadable'] as wrong:
+            return ['error', [[UNREADABLE, wrong.args[0]]]]
+
+    def judge_voices(self, text, ticks):
+        """What the host does with the voices of a program in each tick, as voices_played says it, and in which place of
+        its sound the tick finds each: that is what followed, which it asks for each of them, says beside it."""
+        ns, places = self.ns, []
+        found = [[f.code, f.line] for f in self.api.check_text(text)[0]]
+        if any(code.startswith('E-') for code, _ in found):
+            return ['error', found]
+        played = ns['voices_played']
+        names = played.__globals__                     # a chapter about swaps has another followed
+        followed = names['followed']
+
+        def heard(*asked):
+            done = followed(*asked)
+            places.append(done[-1][1])
+            return done
+
+        names['followed'] = heard
+        try:
+            played = played(text, voices.OUTPUT, ticks)
+        finally:
+            names['followed'] = followed
+        places = iter(places)
+        said = [', '.join(voice if voice.endswith(' endet') else f'{voice} {next(places)}' for voice in tick) for tick in played]
+        return ['values', found, [ns['show_value'](tick) for tick in said]]
+
+    def text(self, node):
+        """A type as it is written."""
+        items = getattr(node, 'items', None)
+        return node.text if items is None else f"({' '.join(map(self.text, items))})"
+
+    def files(self, seed, rounds):
+        """The cases of the source files: each content of files.jsonl, the same in Windows-1252, and damaged copies."""
+        for line in FILES.read_text(encoding='utf-8').strip().split('\n'):
+            definitions, path, typ, otherwise, content, _ = json.loads(line)
+            program = f'{definitions}\n(File x :file "{path}" :type {typ} :else {otherwise} :watch true)\n(file x)'
+            written = [content.encode('utf-8')]
+            if not content.isascii():
+                written.append(content.lstrip('\ufeff').encode('cp1252', 'replace'))
+            copies = damage.copies_of_a_file(content, seed, rounds)
+            written.extend(copy.encode('utf-8', 'surrogatepass') for copy in copies)
+            for data in dict.fromkeys(written):
+                yield 'files', data.decode('latin-1'), program, 1, None
+
     def cases(self, sources, seed=damage.SEED, rounds=damage.ROUNDS):
         """(source, case, program or None, ticks, size) for every program, in a fixed order; size as in a line."""
+        if 'files' in sources:
+            yield from self.files(seed, rounds)
+        if 'voices' in sources:
+            for program in voices.programs(seed, rounds):
+                yield 'voices', program, None, voices.TICKS, None
         whole = []                                     # the programs damaged copies are made of
         for case in self.whole_cases([*sources, 'examples', 'korpus'] if 'damaged' in sources else sources):
             if case[0] in sources:
@@ -216,7 +292,8 @@ def start(checkout):
 
 
 def judge_share(share):
-    return [model.judge(source, program or case, ticks, size) for source, case, program, ticks, size in share]
+    return [model.judge(source, (program, case) if source == 'files' else program or case, ticks, size)
+            for source, case, program, ticks, size in share]
 
 
 def main(argv):

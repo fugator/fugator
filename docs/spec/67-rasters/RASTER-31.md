@@ -100,6 +100,18 @@ Und wo er an einem Aufruf fragt, ob ein Wert auf der GPU den `defop` liftet:
 (f (generate (vox 2 1 1) (fn [p] 1.0)))
 ```
 
+Ob ein Typ, den nur die Bibliothek kennt, ein Texel-Typ ist, weiß der Prüfer nicht. Er sagt dann auch nicht, der Körper sei der eines Aufrufs auf der GPU, in dem `generate` ein Fehler wäre ([[FIND-03]], [[GPU-29]]):
+
+```fuga clean open=library
+(defop f [(x Foo)] -> Int (let [a (generate (vox 2 1 1) (fn [p] 1.0))] 1))
+(f (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
+```fuga finding=E-GPU-04@2
+(defop f [(x Float)] -> Int (let [a (generate (vox 2 1 1) (fn [p] 1.0))] 1))
+(f (generate (vox 2 1 1) (fn [p] 1.0)))
+```
+
 Vor [[ADR-0063]] stand hier dieses Beispiel mit `(Fn Float Float)` und hielt an `function-values`; der Typ einer Funktion ist `(Fn [A] B)` ([[FN-28]]):
 
 ```fuga finding=E-TYP-03@1 size=2x2
@@ -115,7 +127,12 @@ class Lifted(Operator):
     """A defop that takes rasters as well: it computes texel by texel."""
 
     def __call__(self, args, run, call):
-        there = in_gpu_body(run) if any(isinstance(a, Raster) for a in args) else run            # lifted, its body is a GPU body (GPU-05)
+        there = run
+        all_of([a for e, a in zip(call.items[1:] if is_call(call) else (), args)      # also one of a parameter _: its size is that of the call (RASTER-30)
+                if run.types.get(written(e.path), '').startswith(('(Texture ', '(Volume '))])
+        if any(isinstance(a, Raster) for a in args):     # lifted, its body is a GPU body (GPU-05)
+            whole_kernel(call, run)
+            there = in_gpu_body(run)
         return over_texels(args, lambda values: Operator.__call__(self, values, there, call), f'der Aufruf in Zeile {call.line}')
 
 

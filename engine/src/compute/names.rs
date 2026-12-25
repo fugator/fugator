@@ -4,12 +4,26 @@
 //! its name is first read, or with its `let` where a cell runs with it, once in the tick (LET-05).
 
 use super::cells::Key;
+use super::civil::civil_on;
+use super::collections::has_room;
+use super::kernel::fields_of;
 use super::raster::{field_of_a_place, vector_of_a_place};
 use super::{Task, Walk};
 use crate::column::{Column, Data};
 use crate::kernel::Field;
-use crate::leaf::{self, Kind};
-use crate::read::Item;
+use std::borrow::Cow;
+
+/// What the fields on this path give, one of the other, of the value of the name before them: also of the
+/// place of a texel (RASTER-10, RASTER-11). An empty path gives the value itself.
+pub(super) fn of_a_path<'d>(of: &'d Data, path: &str) -> Cow<'d, Data> {
+    match of {
+        Data::TexelPlace(places) if !path.is_empty() => Cow::Owned(match Field::of(path) {
+            (field, Some(direction)) => field_of_a_place(places, field, direction),
+            (field, None) => vector_of_a_place(places, field),
+        }),
+        _ => of.behind(fields_of(path)),
+    }
+}
 
 impl Walk<'_, '_, '_> {
     /// The expression that a use of a name reads.
@@ -23,31 +37,45 @@ impl Walk<'_, '_, '_> {
         (instance, id): Key,
         used: usize,
         active: Vec<bool>,
-    ) -> Column {
-        let Item::Leaf(text) = self.tree.nodes()[id].item else {
-            unreachable!("a name is a leaf")
-        };
-        if leaf::kind(text) != Kind::FieldPath {
-            return Column {
-                active,
-                ..self.read(instance, used)
-            };
-        }
+    ) -> Result<Column, &'static str> {
         let expression = self.expression(used);
         let (owner, lanes) = self.owner(instance, expression);
         let of = &self.computed((owner, expression)).data;
+        let path = self.tree.fields(id);
+        if path.is_empty() {
+            if lanes.is_some() {
+                has_room(of, active.len())?;
+            }
+            return Ok(Column {
+                active,
+                ..self.read(instance, used)
+            });
+        }
         let of_these = |data: &Data| match &lanes {
-            None => data.clone(),
-            Some(lanes) => data.pick(lanes),
+            None => Ok(data.clone()),
+            Some(lanes) => has_room(data, lanes.len()).map(|()| data.pick(lanes)),
         };
-        let data = match (of, text.split_once('.')) {
-            (Data::TexelPlace(places), Some((_, path))) => of_these(&match Field::of(path) {
-                (field, Some(direction)) => field_of_a_place(places, field, direction),
-                (field, None) => vector_of_a_place(places, field),
-            }),
-            _ => of_these(text.split('.').skip(1).fold(of, |of, name| of.field(name))),
+        let data = match civil_on(of, path) {
+            Some((time, names)) => self.parts_of_a_time(of_these(time)?, names, &active)?,
+            None => of_these(&of_a_path(of, path))?,
         };
-        Column::new(data, active)
+        Ok(Column::new(data, active))
+    }
+
+    /// What the fields on this path give of one of these values, and the lane in which it stands there.
+    pub(super) fn in_a_lane<'d>(
+        &self,
+        of: &'d Data,
+        lane: usize,
+        path: &str,
+    ) -> Result<(Cow<'d, Data>, usize), &'static str> {
+        Ok(match civil_on(of, path) {
+            Some((time, names)) => {
+                let part = self.parts_of_a_time(time.pick(&[lane]), names, &[true])?;
+                (Cow::Owned(part), 0)
+            }
+            None => (of_a_path(of, path), lane),
+        })
     }
 
     /// What the name has in each lane of this instance, also where it is bound in one around its
@@ -66,7 +94,7 @@ impl Walk<'_, '_, '_> {
     pub(super) fn has_name(&self, instance: usize, used: usize, active: &[bool]) -> bool {
         let read = Task {
             at: (instance, self.expression(used)),
-            active: active.to_vec(),
+            active: active.into(),
         };
         let there = self.of_the_owner(read);
         self.has(there.at, &there.active)
@@ -92,12 +120,17 @@ impl Walk<'_, '_, '_> {
         bound: &[usize],
         body: &[usize],
     ) -> Column {
+        self.write_bound(instance, bound);
+        self.value_of_body(instance, body).clone()
+    }
+
+    /// Writes down what the names of these bindings hold once the tick has ended.
+    pub(super) fn write_bound(&mut self, instance: usize, bound: &[usize]) {
         for &expression in bound {
             if let Some(name) = self.scoped.cell_of(expression) {
                 let written = self.computed((instance, expression)).clone();
                 self.written.push(((instance, name), written));
             }
         }
-        self.value_of_body(instance, body).clone()
     }
 }
