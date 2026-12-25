@@ -152,7 +152,7 @@ DERIVED = []              # functions(facts) -> (call, way to a cell, way to wha
 BRACKETS = {}             # opening bracket -> (scanner, evaluator) of a bracket without a head that is a value (chapter 64)
 CORE_FORMS = ('module', 'use', 'defop', 'defrecord', 'defenum', 'definterface', 'instance', 'defisland',
               'fn', 'let', 'if', 'match', 'for-each', 'prev', 'reset-when', 'every-when', 'catch',    # kern 1.1
-              'sequence')                                                                             # STEP-01
+              'sequence', 'states')                                                                   # STEP-01, STATES-01
 
 
 TYPINGS = []              # functions(facts) -> the findings of the types of the program (chapter 54)
@@ -221,12 +221,15 @@ def leaf_written(node):
     return next((found for found in values if found[1] is not None), None)
 
 
+LEAVES_READ = []          # the kinds of declarations whose chapter reads each such leaf that it knows itself (95-timeline)
+
+
 def leaf_no_number(node, facts):
     """A leaf that begins with a digit and is no number (READ-20, READ-21, READ-23): a time of day or a day is a value; in a
     declaration, what it reads there only the library knows; anywhere else it is E-BLATT-01."""
     if leaf_written(node) is not None:
         return
-    if is_declaration(facts.top[node.path[0]]):
+    if is_declaration(facts.top[node.path[0]]) and facts.top[node.path[0]].items[0].text not in LEAVES_READ:
         leave_open(facts, 'library', f'Blatt {node.text} in der Deklaration in Zeile {node.line}')
     else:
         facts.note('leaves-no-numbers', node)
