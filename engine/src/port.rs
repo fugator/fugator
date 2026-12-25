@@ -51,6 +51,12 @@ const SPARE: Load = Load {
     written: MOST_IN_LETTERS / 2,
 };
 
+/// How much may come from outside at once: half of that.
+const AT_ONCE: Load = Load {
+    letters: SPARE.letters / 2,
+    written: SPARE.written / 2,
+};
+
 /// The reason to stop where only the types of the outputs of `main` and of the Controls show an error, or
 /// where a value of another type comes to a reader: the model does not know these types (NR-137, #388).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
@@ -333,6 +339,12 @@ impl Load {
         }
     }
 
+    /// Whether something that holds so much can come from outside, together with so many messages about it.
+    pub(crate) fn can_come(size: usize, more: usize) -> bool {
+        let mut room = AT_ONCE;
+        room.take_from(1 + more, size + more).is_ok()
+    }
+
     fn with(self, other: Load) -> Load {
         Load {
             letters: self.letters + other.letters,
@@ -504,12 +516,8 @@ impl Post {
     pub(crate) fn room(&mut self, outside: &Outside, islands: &[Reads]) -> Load {
         let held = self.held();
         // Most runs hold little, and to look at each message of a full one takes time.
-        let half = Load {
-            letters: SPARE.letters / 2,
-            written: SPARE.written / 2,
-        };
-        if held.is_within(half) {
-            return half;
+        if held.is_within(AT_ONCE) {
+            return AT_ONCE;
         }
         self.drop_behind(islands);
         let outputs = outside.outputs.iter().zip(&self.letters);

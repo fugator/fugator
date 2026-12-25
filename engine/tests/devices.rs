@@ -901,6 +901,7 @@ fn performed(
         size: Size::Unknown,
         ticks: Some(ticks),
         lines: &lines,
+        writes: false,
         changes: Some(&changing),
     };
     let mut told = Vec::new();
@@ -922,6 +923,7 @@ fn a_line_ends_the_performance() {
         size: Size::Unknown,
         ticks: None,
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let mut ticks = 0;

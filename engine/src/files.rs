@@ -18,13 +18,14 @@ pub enum Root {
 }
 
 /// The program with the modules it reaches, which lie in these files, and in the files `*.fuga` of
-/// these folders but for its `record`. What an answer calls a file leaves out the folder `within`. The
-/// error says which file cannot be read, or why they make no program.
+/// these folders but for its `record`. What an answer calls a file leaves out the folder `within`, and that is the
+/// folder of a program that comes from no file. The error says which file cannot be read, or why they make no
+/// program.
 pub fn gathered(
     root: Root,
     others: &[PathBuf],
     record: Option<&Path>,
-    within: &Path,
+    within: Option<&Path>,
 ) -> Result<Project, String> {
     let paths = files_of(others, record)?;
     // Each file once, whichever way it was named.
@@ -36,12 +37,13 @@ pub fn gathered(
         seen.push(real);
         new
     };
-    let program = match root {
+    let (program, folder) = match root {
         Root::Path(path) => {
             is_new(&path);
-            file(&path, within)?
+            let folder = path.parent().unwrap_or(Path::new(""));
+            (file(&path, within)?, Some(folder.to_path_buf()))
         }
-        Root::Text(file) => file,
+        Root::Text(file) => (file, within.map(Path::to_path_buf)),
     };
     let mut others = Vec::new();
     for path in paths {
@@ -49,7 +51,11 @@ pub fn gathered(
             others.push(file(&path, within)?);
         }
     }
-    Project::new(program, others)
+    let project = Project::new(program, others)?;
+    Ok(match folder {
+        Some(folder) => project.in_folder(&folder),
+        None => project,
+    })
 }
 
 /// These files, and in the place of each folder its files that hold Fuga; the recording of the program is
@@ -108,8 +114,9 @@ fn programs_in(folder: &Path) -> io::Result<Vec<PathBuf>> {
     Ok(paths)
 }
 
-fn file(path: &Path, within: &Path) -> Result<File, String> {
-    let name = path.strip_prefix(within).unwrap_or(path);
+fn file(path: &Path, within: Option<&Path>) -> Result<File, String> {
+    let name = within.and_then(|within| path.strip_prefix(within).ok());
+    let name = name.unwrap_or(path);
     let text = std::fs::read_to_string(path).map_err(|e| told(name, &e))?;
     Ok(File {
         name: name.display().to_string(),
@@ -167,7 +174,7 @@ impl Watched {
 
     fn read(&self) -> Result<Project, String> {
         let root = Root::Path(self.program.clone());
-        gathered(root, &self.others, self.record.as_deref(), Path::new(""))
+        gathered(root, &self.others, self.record.as_deref(), None)
     }
 
     fn looks(&self) -> Vec<Look> {

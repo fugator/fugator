@@ -396,6 +396,13 @@ impl Modules {
         of.unwrap_or(self.of_a_value)
     }
 
+    /// The number in the block of the module in which this node stands.
+    pub(crate) fn in_the_block(&self, tree: &Tree<'_>, node: usize) -> usize {
+        let after = tree.tops().partition_point(|&top| top <= node);
+        let top = tree.tops()[after - 1];
+        self.modules[self.of(tree, top)].number
+    }
+
     /// The modules of these forms on the top level, in a tree that has no others ([`Tree::only`]).
     pub(crate) fn only(&self, tree: &Tree<'_>, kept: &HashSet<usize>) -> Modules {
         let tops = tree.tops().iter().filter(|top| kept.contains(top));

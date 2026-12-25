@@ -25,8 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
-- files themselves: what stands in one comes in with the recording alone; nobody reads or writes a text or a
-  table yet (`87-files`; #667), nor a picture, a film or a sound (#668);
+- pictures, films and sound in files (`87-files`; #668): what stands in one comes in with the recording alone;
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -559,6 +558,9 @@ src/play.rs           a program that runs on while values and new versions come 
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/files.rs          what the commands read from files, also when they change, and write into them
+src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
+src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
+src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
@@ -829,6 +831,54 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - What a `Pen` does the engine does not see; it comes in as lines.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
+
+#### Files it reads and writes
+
+The paths of a program count from the folder in which its file lies (FILE-74):
+
+```
+(defrecord Werk (name String) (hell Float))
+(File werke :file "werke.csv" :type (List Werk) :else (list Werk) :watch true)
+(CsvLog besuch :file "besuch.csv" :type Werk)
+(Folder raus :folder "raus/")
+```
+
+- A `File` is read before the first tick: a table, JSON or a text, as chapter `87-files` says, in UTF-8 or else in
+  Windows-1252. `play` is where one develops, so it reads a file again when it changes, but for one with
+  `:watch false` (FILE-66): once the file has rested for half a second, or each time while it changes for longer
+  than two (FILE-63, FILE-64).
+- What stands in a file becomes the line of a script that says the same, such as `werke [(Werk :name "A" :hell 0.5)]`.
+  So `--record` writes it down, and `run` gives the same evening again without the files (ZS-10).
+- What cannot be read changes nothing for the program but `ok?` (FILE-43, FILE-44), and the command says which file
+  it is, in which line and why. In the beginning the last content holds that could be read (FILE-47): for that the
+  engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program, of a file that never
+  rests every other second. Who deletes it loses only that.
+- A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
+  another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
+  three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
+- The source of a program that a swap brings along is read before the swap; what stands there comes in with its
+  first tick, so the second one is the first to see it (FILE-65).
+- A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
+  other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
+  write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
+  again once a second (FILE-86); the command says how many went before them. Lines that wait are written also where a
+  swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
+  zone, or in the one that the variable `TZ` names.
+- A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
+  command says which file it could not write and why. The program does not hear of that yet, as the engine lacks
+  the `Result` that `results` delivers (#326). A picture has greys alone (#327). What waits to be written can be as
+  large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
+- When the run ends, the engine waits up to three seconds until all is written, and says what is not. Ctrl-C ends it at
+  once: then the lines of the last quarter of a second and the files that still wait are lost, and a half-written one
+  can stay behind as `.name.number.part`. The line `;; end` on standard input ends it as a whole.
+- On Windows and macOS, too, a path is only right with its capital and small letters (FILE-75): what is called the same
+  but for them is not there, and nothing is written over it.
+- The run reads files between two ticks. A table of 10 000 rows takes about 20 ms, which makes a tick late; one of 1000
+  does not. Each version of the program that comes looks once at every file it names, and reads those again that have
+  changed or whose types have.
+- `run` writes none of these files, and what a source delivers there its lines `;; @` say, not the file. Both commands
+  give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
+  `run` says before the show that a table has a fault.
 
 #### Changing it while it plays
 

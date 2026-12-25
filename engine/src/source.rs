@@ -26,6 +26,10 @@ use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
 pub(crate) const NO_LINE: &str = "no line of a script";
+
+/// With what stands in a file go two more messages: that the device delivered, and that this is there.
+pub(crate) const BESIDE_CONTENT: usize = 2;
+
 /// The box of the model at what the show sends to an input that reads an output.
 const SHOW_ENGINE: &str = "show-engine";
 
@@ -208,6 +212,21 @@ impl Happens {
             k,
             moves: Moves::Device(device, Says::Delivers(output)),
             value,
+        }
+    }
+
+    /// From this tick on this value stands in the file of a source, whose content this output says; without one
+    /// no one can read the file.
+    pub(crate) fn stands(k: u64, device: usize, content: usize, value: Option<Value>) -> Happens {
+        let says = match value {
+            Some(_) => Says::Holds(content),
+            None => Says::Unreadable,
+        };
+        Happens {
+            line: 0,
+            k,
+            moves: Moves::Device(device, says),
+            value: value.unwrap_or(Value::Unit),
         }
     }
 }
@@ -634,10 +653,9 @@ impl Show {
                 return self.place(of, scoped, checked);
             }
             _ => {
-                // With what a device delivers goes a second message, that it did, and with what stands in a file a
-                // third one, that this is there.
+                // With what a device delivers goes a second message, that it did.
                 let more = match of.moves {
-                    Moves::Device(_, Says::Holds(_)) => 2,
+                    Moves::Device(_, Says::Holds(_)) => BESIDE_CONTENT,
                     _ => 1,
                 };
                 self.room

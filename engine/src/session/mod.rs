@@ -29,7 +29,7 @@ use crate::port::{Owner, Post, Reads, Turn};
 use crate::read::Tree;
 use crate::scope::Scoped;
 use crate::source::{Halt, Happens, Show};
-use crate::{Input, Recording, Tick};
+use crate::{Input, Recording, Tick, Value};
 
 pub(crate) use live::{Judged, play};
 
@@ -91,6 +91,19 @@ impl Running {
     }
 }
 
+/// What was sent to a device that takes messages: which of [`Outside::sinks`](crate::port::Outside) it is, when the tick
+/// began that sent it, and the message.
+type Told = (usize, i128, Value);
+
+/// What the ticks give beside what goes on within the run.
+#[derive(Default)]
+struct Given {
+    /// What `main` does in each of its ticks.
+    ticks: Vec<Tick>,
+    /// What was sent to devices, in its order; none where no one writes it down.
+    told: Option<Vec<Told>>,
+}
+
 /// What of a run changes from tick to tick. The version of the program that it computes stands beside it,
 /// as another one can take its place.
 struct Session {
@@ -121,7 +134,7 @@ pub(crate) fn run(
     let show = &mut session.show;
     show.follow(script, &version.scoped, &version.checked)?;
     let mut stages = stages.iter().peekable();
-    let mut ticks = Vec::new();
+    let mut given = Given::default();
     let mut wanted = 0;
     for input in recording.inputs() {
         match input {
@@ -146,13 +159,14 @@ pub(crate) fn run(
         // Every tick that begins before the next one of `main` does.
         let end = Clock::DISPLAY.begins(wanted as u64);
         while let Some(now) = session.next_before(end) {
-            session.compute(version, now, &mut ticks, by.again())?;
+            session.compute(version, now, &mut given, by.again())?;
             // A version to come may have an island that reads what no one here reads again.
             if stages.peek().is_none() {
                 session.forget(None);
             }
         }
-        if ticks.drain(..).try_for_each(&mut *each).is_break() {
+        let mut ticks = given.ticks.drain(..);
+        if ticks.try_for_each(&mut *each).is_break() {
             break;
         }
     }
@@ -238,12 +252,12 @@ impl Session {
         (next < end).then_some(next)
     }
 
-    /// Computes the ticks that begin at this time, and gives what `main` does.
+    /// Computes the ticks that begin at this time.
     fn compute(
         &mut self,
         version: &Version<'_>,
         now: i128,
-        ticks: &mut Vec<Tick>,
+        given: &mut Given,
         mut by: By<'_>,
     ) -> Result<(), Halt> {
         let Session {
@@ -259,10 +273,10 @@ impl Session {
         }
         for island in running {
             while island.begins() == now {
-                let out = (&mut *post, &mut *lights);
+                let out = (&mut *post, &mut *lights, &mut given.told);
                 let tick = turn(version, *number, island, out, by.again())?;
                 if island.owner == Owner::Main {
-                    ticks.push(tick);
+                    given.ticks.push(tick);
                 }
             }
         }
@@ -317,7 +331,7 @@ fn turn(
     version: &Version<'_>,
     run: u32,
     island: &mut Running,
-    (post, lights): (&mut Post, &mut Lights),
+    (post, lights, told): (&mut Post, &mut Lights, &mut Option<Vec<Told>>),
     by: By<'_>,
 ) -> Result<Tick, &'static str> {
     let Version {
@@ -362,8 +376,12 @@ fn turn(
                 let store = &mut post.store;
                 store.save(stored, &island.name, (sent, leaves), &effect.value)?;
             }
-            // Whoever plays the program writes it.
-            Goal::Told(_) | Goal::None => {}
+            Goal::Told(sink) => {
+                if let Some(told) = told {
+                    told.push((sink, leaves, effect.value.clone()));
+                }
+            }
+            Goal::None => {}
         }
         effects.push(effect);
     }
