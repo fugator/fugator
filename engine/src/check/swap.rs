@@ -53,6 +53,7 @@ impl Written {
                 false => "WriteText",
             }),
             Declared::Id => self.add("Id"),
+            Declared::Camera => self.add("Camera"),
             Declared::Vector(of) => self.add(of.name()),
             Declared::Named(of) => {
                 self.add(&scoped.types[*of].names.name);
@@ -63,7 +64,9 @@ impl Written {
                 self.variable = true;
             }
             Declared::List(_)
+            | Declared::Option(_)
             | Declared::Raster(..)
+            | Declared::Geometry(..)
             | Declared::Events(_)
             | Declared::Function(_)
             | Declared::Untyped => return None,
@@ -118,7 +121,16 @@ impl Checker<'_, '_> {
         let sent = outputs.filter_map(|output| output.first);
         let others = unnamed.map(|(node, _)| node).chain(faded).chain(sent);
         let others = others.map(|node| (node, self.typ(node)));
-        let types: Vec<(usize, Type)> = names.chain(others).collect();
+        let too = self.scoped.roles.iter().filter_map(Role::holds_too);
+        let too = too.map(|node| {
+            let of = self.typ(node);
+            // Of the function of an `added` the type of its keys: the one of its elements the list shows.
+            match self.types.is_function(of) {
+                true => (node, *self.types.args(of).last().expect("what it gives")),
+                false => (node, of),
+            }
+        });
+        let types: Vec<(usize, Type)> = names.chain(others).chain(too).collect();
         let (mut out, mut on_the_gpu) = (HashMap::new(), HashMap::new());
         for (node, of) in types {
             if self.holds_a_raster(of) {
@@ -144,7 +156,9 @@ impl Checker<'_, '_> {
             }
             Name::List => "List",
             Name::Pool => "Pool",
+            Name::Option => "Option",
             Name::Retained => "Retained",
+            Name::Geometry(of) => of.name(),
             Name::Raster(of) => {
                 out.raster = true;
                 of.name()

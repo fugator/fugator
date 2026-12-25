@@ -11,7 +11,7 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, Target, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -554,6 +554,19 @@ impl Checker<'_, '_> {
                 }
                 _ => None,
             };
+        }
+        // A name that a `prev` looks back at may be bound behind it.
+        for role in &scoped.roles {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = *role
+            {
+                let used = &scoped.uses[used];
+                if !self.is_a_path(used.node) {
+                    of[used.node] = of[scoped.bindings[used.binding].expression];
+                }
+            }
         }
         of
     }

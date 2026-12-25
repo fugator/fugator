@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0042]]"
   - "[[ADR-0080]]"
-implementation: "kein eigener Code: Reine Rekursion bekommt keinen Befund ([[PURE-27]]); das Modell rechnet sie bis zwanzig Aufrufe tief ([[PURE-30]])"
+implementation: "kein eigener Code: Reine Rekursion bekommt keinen Befund ([[PURE-27]]); das Modell rechnet sie bis zur Grenze der Tiefe ([[PURE-30]])"
 ---
 # PURE-26 Reine Rekursion ist erlaubt, auch wenn sie liest
 

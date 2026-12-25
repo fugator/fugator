@@ -1,12 +1,13 @@
 //! Rasters (`67-rasters`): the forms `rel`, `vox`, `pixels`, `size-of`, `generate`, `fill`, `select`, `texel`
-//! and `sample`, and the findings on them that need no types: a `(rel k)` without a size of reference
-//! (RASTER-17), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
+//! and `sample`, and the findings on them that need no types: a `(rel k)` or a target without a size of
+//! reference (RASTER-17, DRAW-22), and a size at the head of an island (RASTER-67, RASTER-68). State in a delegate (RASTER-14)
 //! finds [`super::purity`], what is wrong with their types the checker (`check/raster.rs`).
 
 use super::device::is_an_output;
-use super::{Given, Role, Walk};
+use super::{Given, Role, Says, Walk, rates};
 use crate::Size;
 use crate::leaf::{self, Kind};
+use crate::part;
 use crate::read::{Bracket, Item};
 use crate::reading::{Edge, Filter};
 
@@ -143,21 +144,36 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// RASTER-17, RASTER-64: without a size of reference each `(rel k)` that `main` measures has a finding, but
-    /// none that another island reaches, or that stands in an operator which `main` does not reach. An output
-    /// gives `main` the size of its device (RASTER-16), and where nobody says that one, a run stops at a
-    /// `(rel k)` ([`OUTPUT_SIZE`]).
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach. An output gives `main` the size of its device (RASTER-16), and where nobody says
+    /// that one, a run stops at the first of them ([`OUTPUT_SIZE`]).
     fn without_a_size(&mut self) {
-        let mut each = self.out.all(|role| matches!(role, Role::Rel(_)));
+        let (is_without, is_unsaid) = match self.out.size {
+            Size::Of(..) => (false, false),
+            Size::Without => (true, false),
+            Size::Unknown => {
+                let has_an_output = self.has_an_output();
+                (!has_an_output, has_an_output)
+            }
+        };
+        self.misread_as_a_drawing(is_without);
+        let mut each = self.out.all(|role| match role {
+            Role::Rel(_) => true,
+            Role::Draw(drawing) => {
+                let of = [Says::Size, Says::Into].map(|says| drawing.option(says));
+                of == [None, None]
+            }
+            _ => false,
+        });
         let Some(&first) = each.first() else {
             return;
         };
-        match self.out.size {
-            Size::Of(..) => return,
-            Size::Unknown if self.has_an_output() => {
-                return self.out.stops_at(first, OUTPUT_SIZE);
-            }
-            Size::Unknown | Size::Without => {}
+        if is_unsaid {
+            self.out.stops_at(first, OUTPUT_SIZE);
+        }
+        if !is_without {
+            return;
         }
         let tops = self.tree.tops().iter().copied();
         let is_defined =
@@ -167,6 +183,22 @@ impl<'t, 'a> Walk<'t, 'a> {
         let elsewhere = self.out.in_other_islands(self.tree);
         each.retain(|&id| !elsewhere[id] && (main[id] || self.lies_in(id).is_none()));
         self.found_at_each("E-GROESSE-02", &each);
+    }
+
+    /// A field, a case or a pattern called `draw` or `draw-strokes` draws nothing, and the model reports there what
+    /// it reports at a target: that it has no size, or what is wrong with its options.
+    fn misread_as_a_drawing(&mut self, is_without_a_size: bool) {
+        let is_word = |head: &str| matches!(head, "draw" | "draw-strokes");
+        let each = rates::misread(self.tree, &self.out, is_word);
+        let has_options = |&id: &usize| {
+            let parts = self.tree.children(id).iter();
+            parts.skip(1).any(|&part| self.keyword(part).is_some())
+        };
+        let with_options = each.iter().copied().find(has_options);
+        let first = each.first().copied().filter(|_| is_without_a_size);
+        if let Some(at) = first.or(with_options) {
+            self.unstated_at(at, part::FAULT);
+        }
     }
 
     /// The same finding at each of these forms, also where two begin in one line.

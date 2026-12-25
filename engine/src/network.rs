@@ -12,8 +12,8 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::command::{State, Told};
-use crate::compute::string_of;
 use crate::dmx::{Levels, Protocol, Sender, Universe};
+use crate::leaf::string_of;
 use crate::nodes::{ASKS, Nodes, Ports};
 use crate::osc::{self, Message};
 use crate::play::{Incoming, Peripheral};

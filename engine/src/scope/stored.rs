@@ -109,10 +109,10 @@ impl Walk<'_, '_> {
     /// from such a type is no finding.
     fn type_of_stored(&mut self, written: usize, node: usize) -> Declared {
         let tree = self.tree;
-        // The type in the lists around it.
+        // The type in the lists and the `Option` around it.
         let mut inner = written;
         while let Some(&[head, of]) = tree.call_of(inner)
-            && tree.leaf(head) == Some("List")
+            && matches!(tree.leaf(head), Some("List" | "Option"))
         {
             inner = of;
         }

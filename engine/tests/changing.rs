@@ -226,7 +226,7 @@ fn a_version_that_is_not_taken_changes_nothing() {
     let plain = played(text, &[], &lines, 10).0.ticks;
     let wrong = ["(", "(+ 1 true)", "(let [n (+ (prev n 0) 1)] (+ n true))"];
     let lacks = [
-        "(camera)",
+        "(Pen)",
         "(let [n (+ (prev n 0) 1)] (sqrt (- 0.0 (float n))))",
     ];
     let kept = |of: &Came| matches!(of, Came::Kept(_));

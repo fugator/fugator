@@ -48,8 +48,8 @@ Aus JSON darf ein Record alles tragen, was [[FILE-48]] nennt:
 
 ```pycon
 >>> found = defined(read('(defenum Modus (Ruhe)) (defrecord Gut (a String) (b (Option Date)) (c Modus) (d (Result Int))) (defrecord L (a (List Int))) (defrecord R (g Gut)) (defrecord M (m (Map String Int)))'))
->>> [from_a_table(read(typ)[0], found) for typ in ('(List Gut)', '(List (Result Gut))', '(List L)', '(List R)', '(List M)', '(List (Option Gut))', '(List Modus)', '(Map String Gut)', 'Gut')]
-[True, True, False, False, False, False, False, False, False]
+>>> [from_a_table(read(typ)[0], found) for typ in ('(List Gut)', '(List (Result Gut))', '(List (Result Gut Error))', '(List L)', '(List R)', '(List M)', '(List (Option Gut))', '(List Modus)', '(Map String Gut)', 'Gut')]
+[True, True, True, False, False, False, False, False, False, False]
 >>> [from_a_table(read(typ)[0], defined(read('(defrecord U (a Irgendwas))'))) for typ in ('(List U)', '(List Irgendwas)')]
 [None, None]
 ```
@@ -60,7 +60,7 @@ Aus JSON darf ein Record alles tragen, was [[FILE-48]] nennt:
 def from_a_table(typ, found):
     """Is this a list of records, or of Result of one, whose fields stand in cells? None where no one knows a name in it."""
     row = typ.items[1] if is_form(typ, 'List') and len(typ.items) == 2 else None
-    if is_form(row, 'Result') and len(row.items) == 2:
+    if is_form(row, 'Result') and len(row.items) > 1:
         row = row.items[1]
     if row is None or text_of(row) not in found.records:
         return None if row is not None and in_a_file(row, found) is None else False

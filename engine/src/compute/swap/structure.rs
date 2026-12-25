@@ -204,7 +204,22 @@ impl<'v> Origins<'v> {
                 return Depends::OnAll;
             }
             out.push(node);
+            // What an enum of the program is built of, the model does not follow.
+            if matches!(scoped.roles[node], Role::Case { .. }) {
+                return Depends::OnAll;
+            }
             if tree.leaf(node).is_none() {
+                match scoped.roles[node] {
+                    Role::Record { of, .. } => todo.extend(scoped.types[of].node),
+                    // The name of a case is bound where its enum stands, like a parameter whose calls do not
+                    // show; `Some` and `None` of the library stand nowhere.
+                    Role::Case { of, .. }
+                        if scoped.types[of].node.is_some_and(|of| !seen.contains(&of)) =>
+                    {
+                        return Depends::OnAll;
+                    }
+                    _ => {}
+                }
                 match self.built_in(node) {
                     Some("port" | "stored" | "ok?" | "ready?" | "age") => return Depends::OnAll,
                     _ => todo.extend(tree.children(node)),

@@ -9,7 +9,9 @@ use std::cmp::Ordering;
 use super::operators::zip;
 use crate::arithmetic;
 use crate::column::{Column, Data};
+use crate::exact;
 use crate::library::Head;
+use crate::noise::noise;
 
 /// What a call gives, lane by lane; a lane that does not compute keeps a value of no meaning.
 pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
@@ -49,14 +51,68 @@ pub(super) fn apply(head: Head, args: &[&Column]) -> Data {
             _ => unreachable!("the checker gives float an Int"),
         },
         Head::Mix | Head::Lerp => mixed(args),
-        Head::Dot
-        | Head::Cross
-        | Head::Length
-        | Head::Distance
-        | Head::Normalize
-        | Head::Rgb
-        | Head::Rgba => unreachable!("they go over all the components (`compute/components.rs`)"),
+        // STATE-36 to STATE-39, each step rounded.
+        Head::EaseIn => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            x * x
+        })),
+        Head::EaseOut => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            x * (2.0 - x)
+        })),
+        Head::EaseInOut => Data::Float(floats(args[0], |x| {
+            let x = within_one(x);
+            let rest = 1.0 - x;
+            match x < 0.5 {
+                true => 2.0 * (x * x),
+                false => 1.0 - 2.0 * (rest * rest),
+            }
+        })),
+        // MATH-09 to MATH-19: each rounded exactly (NUM-20).
+        Head::Sin => Data::Float(floats(args[0], exact::sin)),
+        Head::Cos => Data::Float(floats(args[0], exact::cos)),
+        Head::Tan => Data::Float(floats(args[0], exact::tan)),
+        Head::Asin => Data::Float(floats(args[0], exact::asin)),
+        Head::Acos => Data::Float(floats(args[0], exact::acos)),
+        Head::Atan => Data::Float(floats(args[0], exact::atan)),
+        Head::Exp => Data::Float(floats(args[0], exact::exp)),
+        Head::Log => Data::Float(floats(args[0], exact::log)),
+        Head::Atan2 => Data::Float(pairs(args, exact::atan2)),
+        Head::Pow => Data::Float(pairs(args, exact::pow)),
+        _ => unreachable!("`compute/components.rs` and `compute/composed.rs` compute the others"),
     }
+}
+
+fn pairs(args: &[&Column], operation: impl Fn(f32, f32) -> f32) -> Vec<f32> {
+    match (&args[0].data, &args[1].data) {
+        (Data::Float(a), Data::Float(b)) => zip(a, b, operation),
+        _ => unreachable!("the checker gives this name two Float"),
+    }
+}
+
+/// `noise2` or `noise3` over the components of the places and the seeds (MATH-30).
+pub(super) fn noises(at: &[&Column], seeds: &Column) -> Vec<f32> {
+    let Data::Int(seeds) = &seeds.data else {
+        unreachable!("the checker gives a seed the type Int")
+    };
+    let at = at.iter().map(|component| match &component.data {
+        Data::Float(of) => &of[..],
+        _ => unreachable!("the checker gives a noise a vector of Float"),
+    });
+    let lanes = seeds.iter().enumerate();
+    match at.collect::<Vec<_>>()[..] {
+        [x, y] => lanes.map(|(k, &seed)| noise([x[k], y[k]], seed)).collect(),
+        [x, y, z] => lanes
+            .map(|(k, &seed)| noise([x[k], y[k], z[k]], seed))
+            .collect(),
+        _ => unreachable!("a place has two components or three"),
+    }
+}
+
+/// `(clamp x 0.0 1.0)`, where a zero stays the one it is (LIB-16).
+fn within_one(x: f32) -> f32 {
+    let larger = if x < 0.0 { 0.0 } else { x };
+    if larger > 1.0 { 1.0 } else { larger }
 }
 
 fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
@@ -68,14 +124,15 @@ fn logic(args: &[&Column], operation: fn(bool, bool) -> bool) -> Data {
     Data::Bool(args[1..].iter().fold(of(args[0]), from_left))
 }
 
-/// Two times compare like two numbers (TIME-06).
+/// LIB-11 to LIB-13. Two times compare like two numbers (TIME-06).
 fn compared(args: &[&Column], floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
-    Data::Bool(match (&args[0].data, &args[1].data) {
-        (Data::Int(a), Data::Int(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
+    let [a, b] = [&args[0].data, &args[1].data];
+    Data::Bool(match (a, b) {
         (Data::Float(a), Data::Float(b)) => zip(a, b, floats),
-        (Data::ShowTime(a), Data::ShowTime(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
-        (Data::Duration(a), Data::Duration(b)) => zip(a, b, |a, b| others(a.cmp(&b))),
-        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
+        _ => {
+            let order = a.order(b, args[0].active.len());
+            order.into_iter().map(others).collect()
+        }
     })
 }
 
@@ -91,17 +148,14 @@ fn larger(a: &Data, b: &Data) -> Data {
 
 /// The second one where the order says so, else the first.
 fn chosen(a: &Data, b: &Data, floats: fn(f32, f32) -> bool, others: fn(Ordering) -> bool) -> Data {
-    fn of<T: Copy + Ord>(a: &[T], b: &[T], second: fn(Ordering) -> bool) -> Vec<T> {
-        zip(a, b, |a, b| if second(a.cmp(&b)) { b } else { a })
-    }
     match (a, b) {
-        (Data::Int(a), Data::Int(b)) => Data::Int(of(a, b, others)),
         (Data::Float(a), Data::Float(b)) => {
             Data::Float(zip(a, b, |a, b| if floats(a, b) { b } else { a }))
         }
-        (Data::ShowTime(a), Data::ShowTime(b)) => Data::ShowTime(of(a, b, others)),
-        (Data::Duration(a), Data::Duration(b)) => Data::Duration(of(a, b, others)),
-        _ => unreachable!("the checker passes an order only for two numbers or times of one type"),
+        _ => {
+            let second: Vec<bool> = a.order(b, a.len()).into_iter().map(others).collect();
+            Data::select(&second, b, a)
+        }
     }
 }
 

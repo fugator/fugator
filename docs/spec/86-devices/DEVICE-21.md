@@ -45,9 +45,7 @@ Satz N21 zu P4 ([[ADR-0124]]). Eine Island mit 120 Hz und `main` lesen `level`.
 ```python
 @rule('DEVICE-21')
 def audio_elsewhere(facts):
-    seen_ = []
     for name, line, mic in audio_reads(facts):
-        if sample_clocked(name, facts) is None and line not in seen_:
-            seen_.append(line)
+        if sample_clocked(name, facts) is None:
             yield Finding('E-TYP-09', line, f'audio liest nur eine Island im Sample- oder Block-Takt; hier liest man (port {given_name(mic)} level)')
 ```

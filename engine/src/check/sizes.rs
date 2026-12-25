@@ -4,7 +4,7 @@
 
 use std::collections::{BTreeSet, HashMap};
 
-use super::types::{Name, Type};
+use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
 use crate::reading::Filter;
@@ -13,13 +13,13 @@ use crate::scope::{Kinds, Parts, Role};
 /// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
 const IN_ISLANDS: &str = "island-rasters";
 
-/// What the text shows behind a `:resize`.
-#[derive(Clone, Copy, Default)]
-struct Resized {
+/// What the text shows as the value of an expression, in each of its branches.
+#[derive(Default)]
+pub(super) struct ShownBehind {
     /// In one branch nobody sees it.
     is_unseen: bool,
-    /// In one branch it is something else than `:nearest` and `:reset`.
-    is_another: bool,
+    /// What stands there in the others.
+    pub(super) literals: Vec<usize>,
 }
 
 /// The sizes that rasters come from, each as far as somebody has asked for it: none where the text does not
@@ -163,7 +163,10 @@ impl Checker<'_, '_> {
         resizes.sort_unstable();
         for (prev, how) in resizes {
             let shown = self.shown_behind(how);
-            if shown.is_another || shown.is_unseen {
+            let mut literals = shown.literals.iter();
+            let is_another =
+                literals.any(|&k| !matches!(self.tree.leaf(k), Some(":nearest" | ":reset")));
+            if is_another || shown.is_unseen {
                 self.found_there("E-GROESSE-03", self.line(how));
             }
             let Role::Prev {
@@ -173,20 +176,49 @@ impl Checker<'_, '_> {
                 continue;
             };
             let cell = self.typ(start);
-            if !shown.is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
+            if !is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
                 self.found_there("E-GROESSE-03", self.line(prev));
             }
         }
     }
 
-    /// Whether a raster lies in a value of this type: it itself, an element or a part of it.
+    /// Whether a raster lies in a value of this type.
     pub(super) fn holds_a_raster(&mut self, of: Type) -> bool {
+        self.holds_anywhere(of, |types, of| {
+            matches!(types.name(of), Some(Name::Raster(_)))
+        })
+    }
+
+    /// Whether this holds for a type or for one that lies in it, as what it is made of or as a part of a value.
+    pub(super) fn holds_anywhere(
+        &mut self,
+        of: Type,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
+        self.any_within(of, true, found)
+    }
+
+    /// Whether this holds for a type or for one of which a part of a value can be: not for what a function in it
+    /// takes or gives.
+    pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
+        self.any_within(of, false, found)
+    }
+
+    fn any_within(
+        &mut self,
+        of: Type,
+        into_functions: bool,
+        found: impl Fn(&Types, Type) -> bool,
+    ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
         while let Some(of) = todo.pop() {
+            if found(&self.types, of) {
+                return true;
+            }
             match self.types.name(of) {
-                Some(Name::Raster(_)) => return true,
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                Some(Name::Function) if !into_functions => {}
                 _ => todo.extend(self.types.args(of)),
             }
         }
@@ -195,9 +227,9 @@ impl Checker<'_, '_> {
 
     /// What the text shows as the value here: the literal, through a name that a `let` binds, in each branch and as
     /// the value of a `let`.
-    fn shown_behind(&self, how: usize) -> Resized {
+    pub(super) fn shown_behind(&self, how: usize) -> ShownBehind {
         let (mut todo, mut seen) = (vec![how], BTreeSet::new());
-        let mut shown = Resized::default();
+        let mut shown = ShownBehind::default();
         while let Some(id) = todo.pop() {
             if !seen.insert(id) {
                 continue;
@@ -209,7 +241,7 @@ impl Checker<'_, '_> {
                         None => shown.is_unseen = true,
                     },
                     Kind::FieldPath => shown.is_unseen = true,
-                    _ => shown.is_another |= !matches!(text, ":nearest" | ":reset"),
+                    _ => shown.literals.push(id),
                 }
                 continue;
             }
@@ -229,7 +261,7 @@ impl Checker<'_, '_> {
                     todo.extend(body.last())
                 }
                 Role::List(_) | Role::Empty(_) if self.tree.head(id).is_none() => {
-                    shown.is_another = true
+                    shown.literals.push(id);
                 }
                 _ => shown.is_unseen = true,
             }
@@ -284,7 +316,8 @@ impl Checker<'_, '_> {
         let of_a_size = scoped.inside(&sizes);
         let is_there = |id: usize| {
             matches!(scoped.form_at(self.tree, id), Some("rel" | "readback"))
-                || self.tree.head(id).is_some() && self.lies_on_the_gpu(id)
+                || self.tree.head(id).is_some()
+                    && (self.lies_on_the_gpu(id) || self.types.layers(self.typ(id)).is_some())
         };
         let mut nodes = 0..scoped.roles.len();
         if nodes.any(|id| elsewhere[id] && !of_a_size[id] && is_there(id)) {

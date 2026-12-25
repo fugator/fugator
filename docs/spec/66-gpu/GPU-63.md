@@ -65,12 +65,13 @@ Außerhalb eines GPU-Körpers fragt die Regel nicht, ob der Körper Zustand hat;
 def state_over_a_seq_on_the_gpu(facts):
     bodies = gpu_bodies(facts)
     for node in facts.notes.get('for-eachs', []):
-        reached = [line for place, line in bodies if lies_in(node.path, place)]
+        reached = [line for body, line in bodies if lies_in(node.path, body)]
         lines = set()
         for name, collection in each_parts(node)[0] if reached and has_state(node, facts) else []:
-            ways = seq_ways(collection, facts)
-            lines |= set(seq_lines(collection, node.line, facts)) if None in reached else set()
-            lines |= {entry(way, facts).line for way in ways if entry(way, facts) is not None}
+            with place(facts):
+                ways = seq_ways(collection, facts)
+                lines |= set(seq_lines(collection, node.line, facts)) if None in reached else set()
+                lines |= {entry(way, facts).line for way in ways if entry(way, facts) is not None}
         for line in sorted(lines - {None}):
             yield Finding('E-GPU-15', line, 'Zustand im Körper eines for-each über eine Seq geht nur auf der CPU')
 ```

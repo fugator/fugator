@@ -27,6 +27,13 @@ Nach einem Reset beginnt es von vorn ([[RESET-02]]):
   (reset-when (= t 8) (delay t 0.05)))
 ```
 
+Fehlt `x` in einem Tick, rechnet der Aufruf dort nicht ([[FAIL-03]]), und der Tick zählt nicht: Im vierten liegt der zweite einen Tick zurück.
+
+```fuga finding=W-HINWEIS-30@2 value=1,1,_,2,4,5
+(let [t (+ (prev t 0) 1)]
+  (delay (if (= t 3) (raise "x") t) 0.02))
+```
+
 In einem `for-each` hat jedes Element sein eigenes. Hier kommt im dritten Tick die 10 dazu und fängt für sich an:
 
 ```fuga clean value=[1],[1],[2|13],[3|13],[4|14]

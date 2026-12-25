@@ -17,14 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `82-text`, `83-state-operators`, `85-data`) `Option`
-  and what gives one, such as `first` and `find`, the names over lists, such as `take` and `flatten`,
-  those over texts, `sin`, `exp`, `pow` and their like, `step`, noise, `angle-of`, `rotate`, `shift-hue`
-  and the like, poses, the operators with state, such as `history` and `smooth`, and `not=` (#326);
-  lists and records under `=`, `<`, `hash` and `lerp` (#610); pairs and maps (#611); `hold-when`, and
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
+  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611); `hold-when`, and
   `prev` with `:reset` (#612);
-- drawing and the camera (`77-draw`, `76-camera`; #327);
-- sequences (`91-sequences`; #558);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
 - files themselves: what stands in one comes in with the recording alone; nobody reads or writes a text or a
@@ -36,13 +31,21 @@ Tick"); where `main` has no expression, a tick has no value (TICK-04). It comput
 the value of `main`, a cell or an effect needs it (INCR-01, INCR-27), once in the tick. It computes in
 columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, the body of a
 `for-each` has a lane for each element, and what computes a raster has one for each texel. The warnings
-at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27) it does not give yet, and the
-model does not show them either.
+at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, CAM-09, DRAW-11, DRAW-20) it does
+not give yet, and the model does not show them either.
 
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
 so what computes over them per component runs over a column for each (LIB-33, LIB-34, LIB-43, COLL-71), and
 a colour holds its channels multiplied with its opacity (RASTER-53). `lerp` and `mix`, which is the same
 (LIB-29), go step by step as FADE-18 writes it, over `Vec2`, `Vec3` and `Color` per component (LIB-40).
+
+**Mathematics.** `sin`, `cos`, `tan`, `asin`, `acos`, `atan`, `atan2`, `exp`, `log` and `pow` give their
+exact result, rounded once (NUM-20), so the same bits on every computer (`src/exact.rs`): binary64 finds it,
+and where that leaves two `Float` open, whole numbers say which one is nearer. What `78-math` says by other
+names, such as `rotate`, `smoothstep` or `shift-hue`, stands once in `src/compute/composed.rs`, for the
+columns and for the steps of a kernel. The noise is one step for both (`src/noise.rs`). A `prev` of `pi` or
+`tau` stops for `fault of the model` (#593): nothing binds them, so no rule says which form holds the cell,
+and the checker of the model says it otherwise than its run.
 
 **State.** An `if` computes its condition and each branch that a lane takes; in the other a cell keeps
 what it holds (IF-02, PREV-03), and so it is in a `match`. A cell is found by its place in the program:
@@ -54,6 +57,13 @@ in the first tick in which it is computed, where its condition holds, and in the
 `(every n k)` is that with `(pulse-every n)` as its condition (EVERY-14, REWRITE-02), and `:phase` moves the
 beat of a `pulse-every` (EVERY-23).
 
+**Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
+each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
+ends with the context around it like that of a `prev`. What `added` and `removed` keep is found by its key and
+its rank (STATE-14), as in a `retain`. Whether a value is the one before, they ask of its bits (STATE-06,
+STATE-27, STATE-28). `smooth` takes `exp` as `src/exact.rs` computes it, the `Float` nearest to the exact value
+(STATE-24, MATH-12).
+
 **Functions.** A call of a `defop` computes the body with cells of its own (DEFOP-02, DEFOP-03): a cell
 is found by the way of calls that leads to it and then by its place in the program; a `for-each` with
 state on that way adds the element. The engine keeps its own stack over the calls, so no program makes it
@@ -61,6 +71,20 @@ recurse with them. A function lies in the calls around the place where it stands
 A `|>` it writes out before it checks (DEFOP-31). A call with an own sign (`84-own-signs`) becomes a call
 of its `defop` once the types say which one it means (`src/sign.rs`); then the program is checked again.
 Which body a method takes, the types say as well (IFACE-11).
+
+**Comparing, ordering, hashing and mixing.** What `=`, `<`, a `hash` and `lerp` do with a value of several parts
+(DATA-37, IFACE-23 to IFACE-28), goes over the columns of these parts: `=` and `<` part by part to the first that
+differs, a `hash` from one part to the next, and `lerp` for each field of a record by itself. A list goes under
+`=` alone (DATA-38). Where an `instance` of the program says how two values mix, `lerp`, `mix`, `xfade` and
+`smooth` call its method for each of them (`src/compute/mixing.rs`), and an `xfade` with more than two branches
+that run waits for one before it goes on with the next (FADE-17). Over a raster the texels are its lanes, a part
+of them after another, where the blocks do not compute it.
+
+**Option.** `(Option T)` is an enum like those a program defines (LIB-44), for `match`, `=`, a key, a cell and
+a port, with `or-else` (LIB-45). What it holds has no type of the program, so the rules ask for that where
+they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
+`first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
+`is` is computed as the `match` that it stands for (LIB-56).
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -135,6 +159,21 @@ channel of the colour that a texel becomes, of the one that a `sample` in the bo
 that an aggregate over a pool on the GPU gives, for both are values on the GPU too (GPU-61). An aggregate
 over a pool on the CPU keeps its `Float`. So a raster of colours stays on a device like any other, and
 nobody goes over its texels afterwards.
+
+**Drawing.** `draw` and `draw-strokes` compute on the CPU what a picture shows (`77-draw`): the triangles
+of a mesh, once for each instance, and the tubes around curves, seen by a camera (`76-camera`), each texel
+with its sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step over `Float` is the one that the
+rules write, rounded for itself (`src/draw/steps.rs`). What is left out is only what cannot change a bit: the
+texels that a shape does not reach, found with bounds wide enough for every rounding, and the probes of a
+texel that lies wholly inside or outside a triangle. A target is painted in bands of rows, so that no more
+than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
+`:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
+each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
+which lists, records and cells hold like any other. What a drawing costs counts as steps of the engine, and
+what it holds on the way, such as the vertices of all instances and the points of all strokes, as elements,
+before it arises; so one that is too much stops at one of these two limits, with about a million points of
+strokes in one drawing. There is no window and no pen; what a program draws comes out as a value or as a
+picture in a file, below.
 
 **Rasters in blocks.** From 256 texels on the CPU computes a raster from its kernel ("On the GPU"): 256
 texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
@@ -211,17 +250,22 @@ Nothing falls back to the CPU in silence (GPU-09). With a device the engine stop
 without one it computes. Such a reason stands in `conformance/device.txt` once a compared program
 needs it:
 
-- for `GPU body without a kernel` (#564) at a time that a texel, a round or an element computes, as in
+- for `GPU body without a kernel` (#564) at `draw` and `draw-strokes`, which no kernel computes yet
+  (ADR-0119 sentence 3); at a time that a texel, a round or an element computes, as in
   `(seconds (seconds p.uv.x))`, reads from a list of times or gets from `tick-dt` in an `every-when` in the
   body, since a kernel computes with `Int` and `Float` only; at a raster that an element of a pool keeps from tick
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
-  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at two lists with
-  gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later list has gaps;
-  in the body of a `for-each` over a pool at a swap that asks more of a second `for-each` than whether it
-  had elements: where its body has an `if`, to which branches they came, and where the pool goes over to the
-  CPU, which ones they were; at a reader of a port or a Control of which nobody knows the type (NR-137),
-  also where no texel needs it; and at a reading with an `:edge` or a `:filter` that no text names, also
-  where no texel is read;
+  of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
+  `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
+  at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
+  list has gaps;
+  in the body of a `for-each` over a pool at a `changed?` over a time or a list from outside, and at a swap
+  that asks more of a second `for-each` than whether it had elements: where its body has an `if`, to which
+  branches they came, and where the pool goes over to the CPU, which ones they were; at a reader of a port or
+  a Control of which nobody knows the type (NR-137), also where no texel needs it; and at a reading with an
+  `:edge` or a `:filter` that no text names, also where no texel is read; and at a call of what calls itself,
+  which the checker finds in the text of a GPU body (GPU-37), but as the model not behind `lerp`, `mix` and
+  `xfade` (#600) nor in a method that is lifted over a raster;
 - for `larger kernels than the engine counts`, a limit of the engine, at more than 4096 steps or bodies
   of calls, at more than 32 loops in one another, where there can be more than 32 rasters or times
   that a loop chooses between, each round counted as if every texel came to it, at values from outside
@@ -241,7 +285,7 @@ needs it:
 - for any reason to stop, such as `non-finite` or `depth`, in what a name from outside or the `:init` of
   a port in the head of an island stands for that only a branch reads which no texel and no element
   takes, or the body of a loop over nothing: nobody knows that before the kernel has run. So also where the
-  call site of a `random` in such a branch has no name that is known, for `call-sites` or `fault of the model`.
+  call site of a `random` in such a branch has no name that is known, for `call-sites`.
 
 ## Where it stops
 
@@ -261,7 +305,8 @@ The program goes through these steps, and the first reason that comes up counts:
    that cannot be seen stops it for `unicode`: the model does not know there whether it is a digit
    (box `unicode` of `10-reading`), as it asks the tables of its Python, and Python 3.11 has those
    of Unicode 14.0. Every other leaf the engine tells apart by a table of its own, made from the
-   newest Unicode (READ-13, READ-15, READ-22).
+   newest Unicode (READ-13, READ-15, READ-22). While it computes, a text can stop it for the same
+   reason ("What nobody knows yet").
 5. The walk over the program (`src/scope/`) stops at the first node in the order of the text whose part
    the engine lacks.
 6. The checker gives the findings. Beside a form that is written wrong it goes on (FIND-02), and what
@@ -278,12 +323,15 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `draw`, `camera`, `sequence`, `anim`, `file`, `maps`, `rewrites` and `time of day` say
-themselves which one it is. The others are:
+`library`, `anim`, `file`, `maps`, `rewrites` and `time of day` say themselves which one it is. The
+others are:
 
-- `interfaces of the library` (#610): what `=`, `<`, `hash` and `lerp` do at a list, a text, a record or an enum,
-  beside `=` on the last two, which the engine computes; its checker knows which types have each of them
-  (IFACE-20 to IFACE-35);
+- `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
+  the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
+  outside. The body reads a single value of the GPU as its number (GPU-79), and only one that lies in a value from
+  outside is one of the GPU still (NR-121);
+- `pools that show the same` (#642): whether a `changed?` or a `debounce` takes two pools for one value where their
+  places show the same, but were filled in another way, or of which only one is a `:ring` (STATE-06);
 - `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
   text of a module that is not the root;
@@ -304,13 +352,28 @@ themselves which one it is. The others are:
 - `device beside modules` (#606): a device in a program of several modules;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
+- `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
+  at one with a counter in its value that asks for another case, at one that becomes a `match` with an
+  `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
+  over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
 - `fault of the model` (#593): the model says something else than a rule, and the issue says at which
   programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
   module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`.
+  port is called `module` or `use`. For an `Option` it is so
+  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
+  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
+  events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
+  the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about
+  drawing: `:depth true` at a target whose fields all have one probe for a texel, as the model gives no
+  depths there (DRAW-47, DRAW-49), an `id` of a type without equality, of which no rule says when two are the
+  same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
+  model takes for the same. So it is where a field, a case or a pattern is called `draw` or `draw-strokes`,
+  which the model takes for a target, and where a `changed?` or a `debounce` goes over a `draw` that gives a
+  record of rasters, as the model does not see them there (NR-121).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
@@ -339,9 +402,20 @@ chapters of `docs/spec/`, or the number of an open question:
 | `island-rasters`, `raster-signatures`, `output-size`, `NR-204` | `67-rasters` |
 | `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-207` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
+| `unicode` | `10-reading`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
-| `NR-125` | `83-state-operators` |
+| `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
+| `NR-121`, `NR-125` | `83-state-operators` |
+| `NR-123` | `85-data` |
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
+
+What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
+(TEXT-31), and with `trim` what `parse-int` and `parse-float` pass over beside a number. The model asks its
+Python and stops for `unicode` where two versions could differ, or where it does not have the rules: at a
+character that Unicode 14.0 does not know, for `upper` at eight letters that got a capital later, and for a
+cluster at Hangul in parts, at scripts such as those of India and at a joiner between two characters beyond
+ASCII that are not both pictures it knows. The engine has the newest Unicode, from the standard library of its
+Rust and from its own tables, and stops at the same places (ADR-0054 sentence 4).
 
 Two reasons have a name of their own here: `sizes that differ in a tick` where two rasters meet and only the
 tick says that their sizes differ (RASTER-24, box `failure` of `50-fn`), and `a program of several versions is
@@ -355,27 +429,28 @@ A short program can ask for more than any computer does, so there are limits (AD
 | Reason | Where |
 | --- | --- |
 | `more instances than the engine counts` | more than 4096 instances of calls in a tick, or 4 194 304 places in their columns |
-| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes |
+| `more elements than the engine counts` | the lists and pools of a tick get more than 16 777 216 elements together, or the value of `main` holds as many once it is written out, texts counted by their bytes; what `str`, `format`, `split` and the others that make a text read counts as well, an `Int` as 12 bytes and a `Float` as 49, and so do the texts that an `Id` or an event holds |
 | `larger values than the engine counts` | a value made of more than 65 536 plain ones, or with values in one another more than 512 deep; a tick that makes or compares values of more than 4 194 304 parts together |
 | `more steps than the engine counts` | more than 4 294 967 296 steps in a tick |
-| `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick |
+| `larger sizes than the engine counts` | a side beyond what 32 bits hold, a raster of more than 33 554 432 texels, or rasters of more than 134 217 728 in a tick, where one with more than the four numbers of a colour counts for as many as they fill |
 | `more messages than the engine keeps` | more than 1 048 576 messages on their way, or messages that hold more than 4 194 304 plain values together |
 | `more events than an Int counts`, `later events than the engine counts`, `longer times than the engine counts`, `faster clocks than the engine counts` | numbers of events, offsets, times and clocks beyond what the engine holds |
-| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; more steps through the types of a program than 16 777 216 |
+| `larger types than the engine counts` | types that hold one another more than 64 deep, one that the text writes in a signature, a field or a case more than 8 deep, or the type of a cell that a swap compares more than 16 deep or of more than 256 parts; one of more than 16 deep where a value is shown, sent or compared that holds one of the GPU; more steps through the types of a program than 16 777 216 |
 | `more findings than the engine counts` | more than 10 000 findings on state (PURE-09) or bodies that the GPU bodies reach (GPU-25) |
 | `more calls than the hints follow` | the hints of `reset-when` and `every-when` go through more than 67 108 864 nodes |
 | `a Seq that a function passes on` | following the values of a program to where a `Seq` arrives (COLL-69) takes too long |
 | `more ways to compare two versions than the engine tries`, `more ways to a pool than the engine follows` | a swap between two versions with too many ways to pair them |
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
-To look at an element is a step; an expression takes one for each of its lanes and 256 more, and where it
-reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes 1024
-and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not hours,
-whatever it computes; on a computer with a single thread it can be half a minute. Each step of a delegate
-counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184 steps of a
-kernel there, each for one texel and 16 more for a whole block, and what goes beyond them it computes without
-blocks, so a large raster with a long delegate can reach the limit. The rounds of a loop that is a kernel count
-there, each step of them at least 64 times, with the making of the kernel, and not among the elements.
+To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
+an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
+or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
+a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
+a single thread it can be half a minute. Each step of a delegate counts for each texel. What the CPU computes
+in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel and 16 more for
+a whole block, and what goes beyond them it computes without blocks, so a large raster with a long delegate
+can reach the limit. The rounds of a loop that is a kernel count there, each step of them at least 64 times,
+with the making of the kernel, and not among the elements.
 
 ## The files
 
@@ -391,8 +466,9 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5)
 src/leaf.rs           what a leaf is, by its text
-src/unicode/          which characters are digits, and in `normal/` a text in the form NFC (DEVICE-61): the
-                      tables, what makes them, and the licence of Unicode for them
+src/unicode/          which characters are digits, which ones the model knows, where a grapheme cluster
+                      ends, and in `normal/` a text in the form NFC (DEVICE-61): the tables, what makes
+                      them, and the licence of Unicode for them
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
@@ -404,18 +480,25 @@ src/calls.rs          the two hints of reset-when and every-when where a body re
 src/sign.rs           own signs: which `defop` a call of `+`, `-`, `*` or `/` means
 src/op.rs             the eight operators and how many arguments each takes
 src/collection.rs     the operations over collections and what each takes
-src/library.rs        the names of the library over numbers, Bool, vectors and colours, and how many
-                      arguments each takes
+src/library.rs        the names of the library over numbers, Bool, vectors and colours, and those over
+                      values of any type, such as an Option, and how many arguments each takes
+src/text.rs           the functions over text, the pattern of a format, and the text of a number
 src/check/            the checker of types, and all findings together
+src/exact.rs          sin, exp, pow and their like, rounded exactly
+src/noise.rs          the noise at a place
 src/half.rs           a number in binary16, and the colours of a raster in it
 src/column.rs         columns of values with their masks
 src/compute/          one tick: a column for each expression, the instances of the calls and their
                       cells; and in kernel.rs, held.rs, loops.rs, outside.rs, pooled.rs and same.rs
                       what computes on the GPU as a kernel
 src/kernel.rs         a kernel, and what a device has to do that computes one and may keep what comes of it
+src/draw/             drawing as computing with numbers: the camera, triangles, curves, tubes, the probes
+                      they cover, how values mix there, and fit-curve
 src/shelf.rs          values that come one after another and all stay, such as the versions of a program
 src/reading.rs        which texels a `texel` or a `sample` reads, and how they are mixed
 src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
+src/exact.rs          `exp`, rounded from as many digits as it takes, and in exact/ the whole numbers for that
+src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
@@ -461,12 +544,16 @@ which matches the head or the role of a node and calls into the file of its part
 | --- | --- | --- | --- |
 | leaves that are values | `mod.rs` | `mod.rs` | `literal.rs` |
 | the eight operators | `mod.rs` | `operators.rs` | `operators.rs` |
-| the names of the library over numbers, `Bool`, vectors and colours | `mod.rs` | `operators.rs` | `library.rs`, `components.rs` |
+| the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
+| `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
+| `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
+| the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
 | `if` | `branch.rs` | `state.rs` | `branch.rs` |
 | `prev` | `state.rs` | `state.rs` | `state.rs` |
 | `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)` | `renew.rs` | `state.rs` | `renew.rs` |
+| the operators with state of the library, such as `rising` and `history` | `stateful.rs` | `stateful.rs` | `stateful.rs` |
 | `fn` and the calls of its value | `function.rs` | `function.rs` | `function.rs` |
 | `defop`, its calls and those of a method | `defop.rs` | `function.rs` | `defop.rs` |
 | lists, pools and the operations over them | `collections.rs` | `collections.rs`, `following.rs` | `collections.rs` |
@@ -476,9 +563,11 @@ which matches the head or the role of a node and calls into the file of its part
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |
+| `camera`, `curve`, `mesh`, `fit-curve`, `draw`, `draw-strokes` | `draw.rs` | `draw.rs` | `draw.rs` and the files below |
 | `readback` | `state.rs` | `raster.rs` | `readback.rs` |
 | what computes on the GPU | `gpu.rs` | `places.rs`, `gpu.rs` | `kernel.rs` and the files below |
 | `send`, `emit`, `output`, `(nothing)`, `when` | `effect.rs` | `outside.rs` | `effect.rs` |
+| `sequence` and its steps | `sequence.rs` | `sequence.rs` | `sequence.rs` |
 | `defisland` and the words of its head | `island.rs` | `outside.rs` | |
 | `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
@@ -497,12 +586,16 @@ Beside them:
   INCR-21), and `scope/rates.rs` how often what an expression reads may change (INCR-13, INCR-28).
 - `check/types.rs` holds the types, `check/waiting.rs` the checks that wait for a type, `check/swap.rs` the
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
-- `compute/instances.rs` holds the instances of the calls, `compute/cells.rs` the state between two ticks, and
-  `compute/swap/` what another version takes over of it.
+- `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
+  the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
+  sequence goes on there.
+- `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
+  `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
   `compute/outside.rs`, the elements of a pool and their state in `compute/pooled.rs` and what all texels share
-  in `compute/same.rs`; `compute/held.rs` says what a node gives there, `compute/blocks/` computes a kernel on
-  the CPU, `compute/long.rs` long loops with it, and `compute/trace.rs` one step by step, to compare with.
+  in `compute/same.rs`, and what orders records and enums in `compute/ordered.rs`; `compute/held.rs` says what a
+  node gives there, `compute/blocks/` computes a kernel on the CPU, `compute/long.rs` long loops with it, and
+  `compute/trace.rs` one step by step, to compare with.
 
 Every tick comes through a recording of what came in (`Recording`), beside the clock what a script
 says happens at the Controls, triggers and open inputs, so that a run can be computed again from it
@@ -585,10 +678,11 @@ A version that cannot take the place of the one that plays changes nothing of th
 - The picture of a tick is what the output shows to which the program gives one with `output`, `main` or one
   of a `Venue`. It stays until another one is given (DEVICE-63), also over a swap; of several outputs it is
   that of the one which was given something first. A program that gives none shows the value of `main`.
-- A picture is a raster of `Float` with two axes, in greys; any other value is none. A picture output shows
+- A picture is a raster of `Float` or `Color` with two axes; any other value is none. A picture output shows
   a `Float` `v` like `(rgb v v v)` (DEVICE-68), and a file holds the colours that a picture output would
-  show, so that 0.5 stands in a PNG as 188 of 255 (package #419, N92). The files are not compressed, as the
-  engine has no crate for that (ADR-0059 sentence 2).
+  show, so that 0.5 stands in a PNG as 188 of 255 (package #419, N92). A `Float` gives a grey; a `Color` stands
+  there without its opacity, which lies beside it, so what is seen through stays so. The files are not compressed, as
+  the engine has no crate for that (ADR-0059 sentence 2).
 
 ### With the GPU
 

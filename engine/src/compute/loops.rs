@@ -14,7 +14,7 @@
 use std::rc::Rc;
 
 use super::held::{Among, Held, What};
-use super::kernel::{At, Builder, Callee, NO_KERNEL, Round, STEPS};
+use super::kernel::{At, Builder, Callee, NO_KERNEL, Round};
 use super::outside::Shape;
 use crate::collection::Operation;
 use crate::kernel::{Field, Kind, Scalar, Step};
@@ -586,7 +586,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
         let (around, made) = (self.round, self.made);
         let depth = self.rounds[around].depth + 1;
         if depth > DEEPEST {
-            return Err(STEPS);
+            return Err(self.too_large());
         }
         // It asks once more than it makes rounds.
         let times = self.rounds[around].times.saturating_mul(rounds + 1);
@@ -979,10 +979,10 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Step::Outside(k) => known(self.outside_of(*k)),
             Step::Texel(raster) => of_texels(*raster),
             Step::Read(read) => of_texels(read.raster),
-            Step::Side(..) | Step::Place(Field::Uv, _) | Step::HashFloat(_) | Step::Half(_) => {
-                float
-            }
+            Step::Side(..) | Step::Place(Field::Uv, _) => float,
+            Step::HashFloat(_) | Step::Noise(..) | Step::Half(_) => float,
             Step::Place(..) | Step::Hash(..) => int,
+            Step::Same(..) => bool,
             Step::With(of, _) => fact(*of),
             Step::If(_, a, b) => {
                 let [a, b] = [a, b].map(|&of| fact(of));

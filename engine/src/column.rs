@@ -16,16 +16,19 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::cmp::Ordering;
 use std::collections::{BTreeSet, HashMap};
+use std::hash;
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 
 use crate::collection::PoolKind;
 use crate::half::in_format;
-use crate::identity::Id;
+use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
-use crate::scope::{Declared, Defined, Parts};
+use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
 use crate::{Texels, Value, Voice, carried};
 
 /// What [`Data::any_within`] asks of values, of their lanes and of their type, as far as that is known.
@@ -122,8 +125,30 @@ impl Away {
 pub(crate) struct Names {
     pub(crate) name: String,
     pub(crate) parts: Vec<String>,
-    /// Whether it is a vector or a colour, a record of its components (LIB-32, LIB-42).
-    pub(crate) of_a_vector: bool,
+    pub(crate) of: Of,
+}
+
+/// What it is whose values are held as those of a record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Of {
+    /// A record, or an enum, by its name.
+    Named,
+    /// A vector or a colour, with its components as fields (LIB-32, LIB-42).
+    Vector,
+    /// A curve or a mesh, with the list of its vertices as the only field.
+    Geometry(Geometry),
+    /// What `draw` gives with more than one raster, each a field (DRAW-38).
+    Rasters,
+}
+
+impl Names {
+    pub(crate) fn of_a_camera() -> Rc<Names> {
+        Rc::new(Names {
+            name: String::from("Camera"),
+            parts: FIELDS_OF_A_CAMERA.map(String::from).to_vec(),
+            of: Of::Named,
+        })
+    }
 }
 
 /// The values of a record, for each field those of all lanes in a row.
@@ -215,6 +240,24 @@ impl Pools {
     /// Whether a place of the pool in this lane waits for what the start value has there.
     pub(crate) fn awaits(&self, lane: usize) -> bool {
         self.places(lane).iter().any(|place| place.awaits)
+    }
+
+    /// Of each place in the lane how often it was filled, and how many filled ones were filled before it; none in an
+    /// empty one.
+    fn order(&self, lane: usize) -> Vec<(u32, Option<usize>)> {
+        let places = self.places(lane);
+        let mut filled: Vec<u64> = places
+            .iter()
+            .filter(|place| place.filled)
+            .map(|place| place.since)
+            .collect();
+        filled.sort_unstable();
+        let rank = |place: &Place| {
+            let before = filled.partition_point(|&since| since < place.since);
+            place.filled.then_some(before)
+        };
+        let places = places.iter().map(|place| (place.generation, rank(place)));
+        places.collect()
     }
 
     /// Some lanes of some pools, one after the other.
@@ -465,7 +508,7 @@ impl Data {
             Some(&Declared::Named(number)) => Some(&types[number].parts),
             _ => None,
         };
-        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&Vec<Declared>>| {
+        let in_parts = |parts: &[Data], lanes: &[usize], of: Option<&[Declared]>| {
             let mut parts = parts.iter().enumerate();
             parts.any(|(k, part)| part.any_within(lanes, of.and_then(|of| of.get(k)), types, holds))
         };
@@ -474,14 +517,16 @@ impl Data {
             Data::Pool(v) => in_lists(&v.values),
             Data::Record(v) => {
                 let of = match parts {
-                    Some(Parts::Record(of)) => Some(of),
+                    Some(Parts::Record(of)) => Some(&of[..]),
                     _ => None,
                 };
                 in_parts(&v.fields, lanes, of)
             }
             Data::Case(v) => v.payloads.iter().any(|(case, payload)| {
-                let of = match parts {
-                    Some(Parts::Enum(cases)) => cases.get(*case),
+                let of = match (of, parts) {
+                    // Of its cases one has a payload.
+                    (Some(Declared::Option(of)), _) => Some(slice::from_ref(&**of)),
+                    (_, Some(Parts::Enum(cases))) => cases.get(*case).map(Vec::as_slice),
                     _ => None,
                 };
                 let with = lanes.iter().copied().filter(|&lane| v.case[lane] == *case);
@@ -701,14 +746,19 @@ impl Data {
         Data::of_cases(names, case, payloads)
     }
 
-    /// How many bytes the texts in its lanes have together.
+    /// How many steps it takes to compare its values beside one for each part of their type: the bytes of the
+    /// texts in all lanes, and what lies in their lists.
     pub(crate) fn text(&self) -> usize {
         match self {
             Data::String(v) | Data::Keyword(v) => v.iter().map(|text| text.len()).sum(),
-            Data::Record(v) => v.fields.iter().map(Data::text).sum(),
+            Data::Record(v) => (v.fields.iter().map(Data::text)).fold(0, usize::saturating_add),
             Data::Case(v) => {
                 let payloads = v.payloads.iter().flat_map(|(_, payload)| payload);
-                payloads.map(Data::text).sum()
+                payloads.map(Data::text).fold(0, usize::saturating_add)
+            }
+            Data::List(_) => {
+                let written = self.sizes().into_iter().fold(0, usize::saturating_add);
+                written.saturating_add(self.entries(true))
             }
             _ => 0,
         }
@@ -803,12 +853,7 @@ impl Data {
             Data::Away(_) => self.here().value(lane),
             Data::Raster(v) => Value::Raster {
                 size: v[lane].size.sides().to_vec(),
-                texels: match v[lane].texels().here() {
-                    Data::Int(v) => Texels::Int(v.clone()),
-                    Data::Float(v) => Texels::Float(v.clone()),
-                    Data::Bool(v) => Texels::Bool(v.clone()),
-                    of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
-                },
+                texels: v[lane].texels().as_texels(),
             },
             Data::Audio(v) => Value::Audio(v[lane].to_vec()),
             Data::ToWrite(v) => {
@@ -820,12 +865,24 @@ impl Data {
             }
             Data::Record(of) => {
                 let values: Vec<Value> = each(&of.fields);
-                if of.names.of_a_vector {
-                    return Value::Vector(values);
-                }
-                Value::Record {
-                    name: of.names.name.clone(),
-                    fields: of.names.parts.iter().cloned().zip(values).collect(),
+                let named =
+                    |values: Vec<Value>| of.names.parts.iter().cloned().zip(values).collect();
+                match of.names.of {
+                    Of::Vector => Value::Vector(values),
+                    Of::Geometry(geometry) => {
+                        let Some(Value::List(vertices)) = values.into_iter().next() else {
+                            unreachable!("its field is the list of its vertices")
+                        };
+                        match geometry {
+                            Geometry::Curve => Value::Curve(vertices),
+                            Geometry::Mesh => Value::Mesh(vertices),
+                        }
+                    }
+                    Of::Rasters => Value::Layers(named(values)),
+                    Of::Named => Value::Record {
+                        name: of.names.name.clone(),
+                        fields: named(values),
+                    },
                 }
             }
             Data::Case(of) => {
@@ -853,13 +910,28 @@ impl Data {
         }
     }
 
+    /// The texels of a raster that hold these, one for each lane, as a value has them.
+    fn as_texels(&self) -> Texels {
+        match self.here() {
+            Data::Int(v) => Texels::Int(v.clone()),
+            Data::Float(v) => Texels::Float(v.clone()),
+            Data::Bool(v) => Texels::Bool(v.clone()),
+            Data::Record(of) if of.names.of == Of::Vector => {
+                Texels::Vector(of.fields.iter().map(Data::as_texels).collect())
+            }
+            of => Texels::Others((0..of.len()).map(|k| of.value(k)).collect()),
+        }
+    }
+
     /// What a kernel gives, a number or a bit for each texel.
     pub(crate) fn of_a_kernel(texels: Texels) -> Data {
         match texels {
             Texels::Int(texels) => Data::Int(texels),
             Texels::Float(texels) => Data::Float(texels),
             Texels::Bool(texels) => Data::Bool(texels),
-            Texels::Others(_) => unreachable!("a kernel gives numbers and bits alone"),
+            Texels::Vector(_) | Texels::Others(_) => {
+                unreachable!("a kernel gives numbers and bits alone")
+            }
         }
     }
 
@@ -880,9 +952,14 @@ impl Data {
                 let records = types
                     .iter()
                     .filter(|of| matches!(of.parts, Parts::Record(_)));
-                let names = records.map(|of| &of.names).find(|of| of.name == *name);
+                // A type of the program may be called as the one of the library.
+                let is_of = |of: &&Rc<Names>| {
+                    of.name == *name && of.parts.iter().eq(fields.iter().map(|(name, _)| name))
+                };
+                let names = records.map(|of| &of.names).find(is_of);
                 let fields = fields.iter().map(|(_, of)| Data::of(of, lanes, types));
-                let names = names.expect("the program defines it");
+                let of_a_camera = Names::of_a_camera();
+                let names = names.unwrap_or(&of_a_camera);
                 Data::record(names, fields.collect(), lanes)
             }
             Value::Vector(components) => {
@@ -914,8 +991,16 @@ impl Data {
                 Data::ToWrite(vec![one; lanes])
             }
             Value::Medium(_) => unreachable!("a tick reads what it shows and how long it lasts"),
+            Value::Curve(vertices) | Value::Mesh(vertices) => {
+                let of = match value {
+                    Value::Curve(_) => Geometry::Curve,
+                    _ => Geometry::Mesh,
+                };
+                let list = Data::of(&Value::List(vertices.clone()), lanes, types);
+                Data::geometry(of, list, lanes)
+            }
             Value::Pool { .. } => unreachable!("a port or a `Stored` has no pool"),
-            Value::Size(_) | Value::Raster { .. } => {
+            Value::Size(_) | Value::Raster { .. } | Value::Layers(_) => {
                 unreachable!("the engine stops at a raster in a message or a `Stored`")
             }
         }
@@ -930,6 +1015,27 @@ impl Data {
             fields,
             lanes,
         }))
+    }
+
+    /// The curves or meshes in so many lanes with these lists of vertices.
+    pub(crate) fn geometry(of: Geometry, vertices: Data, lanes: usize) -> Data {
+        let names = Names {
+            name: of.name().to_string(),
+            parts: vec![String::from("vertices")],
+            of: Of::Geometry(of),
+        };
+        Data::record(&Rc::new(names), vec![vertices], lanes)
+    }
+
+    /// The lists of the vertices of curves or meshes.
+    pub(crate) fn vertices(&self) -> &Lists {
+        match self {
+            Data::Record(of) => match &of.fields[..] {
+                [Data::List(vertices)] => vertices,
+                _ => unreachable!("they have the list of their vertices"),
+            },
+            _ => unreachable!("the checker gives a curve or a mesh"),
+        }
     }
 
     /// The values of an enum, in every lane this case with these values as its payload.
@@ -1009,6 +1115,17 @@ impl Data {
         }
     }
 
+    /// What the field of this name holds, where these are values of a record of the program that has one.
+    pub(crate) fn field(&self, name: &str) -> Option<&Data> {
+        match self {
+            Data::Record(of) if of.names.of == Of::Named => {
+                let number = of.names.parts.iter().position(|part| part == name)?;
+                Some(&of.fields[number])
+            }
+            _ => None,
+        }
+    }
+
     /// The number of the field of this name.
     fn number(&self, name: &str) -> usize {
         match self {
@@ -1020,7 +1137,7 @@ impl Data {
     /// The names of a vector and its components, where these are vectors (LIB-32).
     pub(crate) fn vector(&self) -> Option<&Rc<Names>> {
         match self {
-            Data::Record(of) if of.names.of_a_vector => Some(&of.names),
+            Data::Record(of) if of.names.of == Of::Vector => Some(&of.names),
             _ => None,
         }
     }
@@ -1038,6 +1155,20 @@ impl Data {
         match self {
             Data::Case(of) => Some(&of.case),
             _ => None,
+        }
+    }
+
+    /// Mixes the value of a lane into a `hash` (RAND-05): of a record or a vector the values of its fields, one after
+    /// the other, and of an enum the number of its case and behind it the values of its payload (IFACE-26).
+    pub(crate) fn mix(&self, lane: usize, hash: &mut Hash) {
+        match self {
+            Data::Record(of) => of.fields.iter().for_each(|field| field.mix(lane, hash)),
+            Data::Case(of) => {
+                hash.word(of.case[lane] as u32);
+                let payload = of.payload(of.case[lane]).into_iter().flatten();
+                payload.for_each(|part| part.mix(lane, hash));
+            }
+            _ => hash.value(&self.value(lane)),
         }
     }
 
@@ -1079,10 +1210,48 @@ impl Data {
         Data::record(&of.names, fields, of.lanes)
     }
 
+    /// Whether [`Data::equal`] compares such values.
+    pub(crate) fn has_equality(&self) -> bool {
+        match self {
+            Data::Int(_)
+            | Data::Float(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Id(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_) => true,
+            Data::Record(of) => match of.names.of {
+                Of::Named | Of::Vector => of.fields.iter().all(Data::has_equality),
+                // No rule says when two curves or two meshes are equal, though two lists of vertices can be.
+                Of::Geometry(_) | Of::Rasters => false,
+            },
+            Data::Case(of) => {
+                let mut payloads = of.payloads.iter();
+                payloads.all(|(_, payload)| payload.iter().all(Data::has_equality))
+            }
+            // Where no list has an element, its kind of data says nothing.
+            Data::List(of) => {
+                of.spans.iter().all(|&(_, length)| length == 0) || of.of.has_equality()
+            }
+            Data::Function(_)
+            | Data::Unit(_)
+            | Data::Events(_)
+            | Data::Pool(_)
+            | Data::Size(_)
+            | Data::TexelPlace(_)
+            | Data::Away(_)
+            | Data::Raster(_)
+            | Data::Audio(_)
+            | Data::ToWrite(_) => false,
+        }
+    }
+
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
     /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
-    /// field by field (IFACE-14). The walk is as deep as types lie in one another. Every kind of
-    /// value has a line here, so that the compiler asks for a new one.
+    /// field by field (IFACE-14), two lists of one length element by element (DATA-37). The walk is as
+    /// deep as types lie in one another. Every kind of value has a line here, so that the compiler asks
+    /// for a new one.
     pub(crate) fn equal(&self, other: &Data, lanes: usize) -> Vec<bool> {
         fn each<T: PartialEq>(a: &[T], b: &[T]) -> Vec<bool> {
             a.iter().zip(b).map(|(a, b)| a == b).collect()
@@ -1121,11 +1290,18 @@ impl Data {
                 }
                 equal
             }
-            (
-                Data::Function(_) | Data::Unit(_) | Data::Events(_) | Data::List(_) | Data::Pool(_),
-                _,
-            ) => {
-                unreachable!("the checker compares no functions (FN-27), Unit, events or lists")
+            // DATA-37. The elements of an empty list have no type.
+            (Data::List(a), Data::List(b)) => {
+                let same = |lane: usize| {
+                    let ((x, i, length), (y, j, other)) = (a.piece(lane), b.piece(lane));
+                    let of = |of: &Data, begin: usize| of.part(begin..begin + length);
+                    length == other
+                        && (length == 0 || !of(x, i).equal(&of(y, j), length).contains(&false))
+                };
+                (0..lanes).map(same).collect()
+            }
+            (Data::Function(_) | Data::Unit(_) | Data::Events(_) | Data::Pool(_), _) => {
+                unreachable!("the checker compares no functions (FN-27), Unit, events or pools")
             }
             (Data::Size(_) | Data::TexelPlace(_) | Data::Raster(_), _) => {
                 unreachable!("the checker compares no sizes, places and rasters")
@@ -1144,10 +1320,237 @@ impl Data {
                 | Data::Id(_)
                 | Data::Record(_)
                 | Data::Case(_)
-                | Data::Away(_),
+                | Data::Away(_)
+                | Data::List(_),
                 _,
             ) => unreachable!("the checker gives both sides one type"),
         }
+    }
+
+    /// In each lane which of the two values stands before the other, and `Equal` where neither does: numbers,
+    /// texts and times by `<` (NUM-07, IFACE-21, TIME-06), two of a record by the first field that tells
+    /// them apart (IFACE-23), two of an enum by the numbers of their cases, and in one case by its payload
+    /// (IFACE-24).
+    pub(crate) fn order(&self, other: &Data, lanes: usize) -> Vec<Ordering> {
+        fn each<T: Ord>(a: &[T], b: &[T]) -> Vec<Ordering> {
+            a.iter().zip(b).map(|(a, b)| a.cmp(b)).collect()
+        }
+        fn first(lanes: usize, a: &[Data], b: &[Data]) -> Vec<Ordering> {
+            let mut order = vec![Ordering::Equal; lanes];
+            for (a, b) in a.iter().zip(b) {
+                for (so_far, one) in order.iter_mut().zip(a.order(b, lanes)) {
+                    *so_far = so_far.then(one);
+                }
+            }
+            order
+        }
+        match (self, other) {
+            (Data::Int(a), Data::Int(b)) => each(a, b),
+            // NUM-18: beside NaN neither is less.
+            (Data::Float(a), Data::Float(b)) => {
+                let pairs = a.iter().zip(b);
+                let order = pairs.map(|(a, b)| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+                order.collect()
+            }
+            // The bytes of UTF-8 stand in the order of the code points.
+            (Data::String(a), Data::String(b)) => each(a, b),
+            (Data::ShowTime(a), Data::ShowTime(b)) => each(a, b),
+            (Data::Duration(a), Data::Duration(b)) => each(a, b),
+            (Data::Record(a), Data::Record(b)) => first(lanes, &a.fields, &b.fields),
+            (Data::Case(a), Data::Case(b)) => {
+                let mut order = each(&a.case, &b.case);
+                for (case, x) in &a.payloads {
+                    let Some(y) = b.payload(*case) else {
+                        continue;
+                    };
+                    for (lane, within) in first(lanes, x, y).into_iter().enumerate() {
+                        if a.case[lane] == *case {
+                            order[lane] = order[lane].then(within);
+                        }
+                    }
+                }
+                order
+            }
+            _ => unreachable!("the checker orders only values of one type with Ord"),
+        }
+    }
+
+    /// In each lane whether this value stands before the other one.
+    pub(crate) fn less(&self, other: &Data, lanes: usize) -> Vec<bool> {
+        let order = self.order(other, lanes);
+        order.into_iter().map(Ordering::is_lt).collect()
+    }
+
+    /// For each lane the first one whose value is equal to its own ([`Data::equal`]).
+    pub(crate) fn first_equals(&self) -> Vec<usize> {
+        fn first<K: Eq + hash::Hash>(keys: impl Iterator<Item = K>) -> Vec<usize> {
+            let mut met = HashMap::new();
+            let lanes = keys.enumerate();
+            lanes
+                .map(|(lane, key)| *met.entry(key).or_insert(lane))
+                .collect()
+        }
+        match self {
+            Data::Int(of) => first(of.iter()),
+            // The two zeros are equal.
+            Data::Float(of) => first(of.iter().map(|x| (x + 0.0).to_bits())),
+            Data::Bool(of) => first(of.iter()),
+            Data::String(of) | Data::Keyword(of) => first(of.iter()),
+            Data::Id(of) => first(of.iter()),
+            Data::ShowTime(of) => first(of.iter()),
+            Data::Duration(of) => first(of.iter()),
+            Data::Record(of) => {
+                let fields = of.fields.iter().map(Data::first_equals);
+                fields.fold(vec![0; of.lanes], |all, field| {
+                    first(all.into_iter().zip(field))
+                })
+            }
+            Data::Case(of) => {
+                let parts = of
+                    .payloads
+                    .iter()
+                    .flat_map(|(case, payload)| payload.iter().map(move |part| (case, part)));
+                parts.fold(first(of.case.iter()), |all, (case, part)| {
+                    // What a payload has in the lanes of another case says nothing.
+                    let part = part.first_equals().into_iter().zip(&of.case);
+                    let part = part.map(|(part, there)| (there == case).then_some(part));
+                    first(all.into_iter().zip(part))
+                })
+            }
+            // Two lists are equal where their elements are, one after another (DATA-38).
+            Data::List(of) => {
+                let elements = match of.spans.iter().any(|&(_, length)| length > 0) {
+                    true => of.of.first_equals(),
+                    false => Vec::new(),
+                };
+                let spans = of.spans.iter();
+                first(spans.map(|&(begin, length)| match length {
+                    0 => &[],
+                    _ => &elements[begin..begin + length],
+                }))
+            }
+            Data::Function(_)
+            | Data::Unit(_)
+            | Data::Events(_)
+            | Data::Pool(_)
+            | Data::Size(_)
+            | Data::TexelPlace(_)
+            | Data::Away(_)
+            | Data::Raster(_)
+            | Data::Audio(_)
+            | Data::ToWrite(_) => unreachable!("they have no equality"),
+        }
+    }
+
+    /// For each entry whether the value in this lane is that of the other one, in the lane beside it, bit for bit
+    /// (INCR-10, STATE-06): the two zeros of a `Float` are two values. Two pools are the same where their places
+    /// show the same, and with `also_hidden` only where those were also filled as often and in the same order, and
+    /// both have one `:overflow`. Two rasters are where all their texels are, which whoever compares them brings
+    /// ([`Data::bring_in`]). Every kind of value has a line here.
+    pub(crate) fn same(&self, other: &Data, lanes: &[[usize; 2]], also_hidden: bool) -> Vec<bool> {
+        fn each<T: PartialEq>(a: &[T], b: &[T], lanes: &[[usize; 2]]) -> Vec<bool> {
+            lanes.iter().map(|&[k, l]| a[k] == b[l]).collect()
+        }
+        /// Where these parts of the values are the same, in the entries that are still on.
+        fn all(
+            same: &mut [bool],
+            (a, b): (&[Data], &[Data]),
+            lanes: &[[usize; 2]],
+            also_hidden: bool,
+        ) {
+            let on: Vec<usize> = (0..same.len()).filter(|&k| same[k]).collect();
+            let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
+            for (a, b) in a.iter().zip(b) {
+                for (&k, one) in on.iter().zip(a.same(b, &there, also_hidden)) {
+                    same[k] &= one;
+                }
+            }
+        }
+        fn in_lists(
+            same: &mut [bool],
+            (a, b): (&Lists, &Lists),
+            lanes: &[[usize; 2]],
+            also_hidden: bool,
+        ) {
+            let (mut elements, mut of) = (Vec::new(), Vec::new());
+            for (k, &[i, j]) in lanes.iter().enumerate() {
+                let ((first, length), (other, others)) = (a.spans[i], b.spans[j]);
+                same[k] &= length == others;
+                if same[k] {
+                    elements.extend((0..length).map(|n| [first + n, other + n]));
+                    of.extend(vec![k; length]);
+                }
+            }
+            // Where there is no element, its kind of data says nothing.
+            if !elements.is_empty() {
+                for (k, one) in of.into_iter().zip(a.of.same(&b.of, &elements, also_hidden)) {
+                    same[k] &= one;
+                }
+            }
+        }
+        let mut same = vec![true; lanes.len()];
+        match (self.here(), other.here()) {
+            (Data::Int(a), Data::Int(b)) => return each(a, b, lanes),
+            (Data::Float(a), Data::Float(b)) => {
+                let bits = |of: &[f32]| of.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+                return each(&bits(a), &bits(b), lanes);
+            }
+            (Data::Bool(a), Data::Bool(b)) => return each(a, b, lanes),
+            (Data::String(a), Data::String(b)) | (Data::Keyword(a), Data::Keyword(b)) => {
+                return each(a, b, lanes);
+            }
+            (Data::Unit(_), Data::Unit(_)) => {}
+            (Data::Id(a), Data::Id(b)) => return each(a, b, lanes),
+            (Data::ShowTime(a), Data::ShowTime(b)) => return each(a, b, lanes),
+            (Data::Duration(a), Data::Duration(b)) => return each(a, b, lanes),
+            (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
+            (Data::Record(a), Data::Record(b)) => {
+                all(&mut same, (&a.fields, &b.fields), lanes, also_hidden)
+            }
+            (Data::Case(a), Data::Case(b)) => {
+                same = each(&a.case, &b.case, lanes);
+                for (case, x) in &a.payloads {
+                    let on = (0..lanes.len()).filter(|&k| same[k] && a.case[lanes[k][0]] == *case);
+                    let on: Vec<usize> = on.collect();
+                    let Some(y) = b.payload(*case).filter(|_| !on.is_empty()) else {
+                        continue;
+                    };
+                    let there: Vec<[usize; 2]> = on.iter().map(|&k| lanes[k]).collect();
+                    let mut of_it = vec![true; on.len()];
+                    all(&mut of_it, (x, y), &there, also_hidden);
+                    for (k, one) in on.into_iter().zip(of_it) {
+                        same[k] = one;
+                    }
+                }
+            }
+            (Data::List(a), Data::List(b)) => in_lists(&mut same, (a, b), lanes, also_hidden),
+            (Data::Pool(a), Data::Pool(b)) => {
+                for (k, &[i, j]) in lanes.iter().enumerate() {
+                    let filled = |of: &Pools, lane| {
+                        let places = of.places(lane).iter().map(|place| place.filled);
+                        places.collect::<Vec<_>>()
+                    };
+                    same[k] = filled(a, i) == filled(b, j)
+                        && (!also_hidden || a.kinds[i] == b.kinds[j] && a.order(i) == b.order(j));
+                }
+                in_lists(&mut same, (&a.values, &b.values), lanes, also_hidden);
+            }
+            (Data::Raster(a), Data::Raster(b)) => {
+                for (same, &[i, j]) in same.iter_mut().zip(lanes) {
+                    let (a, b) = (&a[i], &b[j]);
+                    let texels: Vec<[usize; 2]> = (0..a.texels().len()).map(|k| [k, k]).collect();
+                    *same = a.size == b.size
+                        && !(a.texels().same(b.texels(), &texels, also_hidden)).contains(&false);
+                }
+            }
+            (Data::Function(_) | Data::Events(_) | Data::TexelPlace(_), _) => {
+                unreachable!(
+                    "no cell holds a function or events, and none here the place of a texel"
+                )
+            }
+            _ => unreachable!("the checker gives both one type"),
+        }
+        same
     }
 
     /// In each lane the value of `a` where the condition holds there and else that of `b`. A lane
@@ -1524,7 +1927,7 @@ impl Column {
                 values.iter().map(is_finite).collect()
             }
             // Its components are computed with it (LIB-39).
-            Data::Record(of) if of.names.of_a_vector => {
+            Data::Record(of) if of.names.of == Of::Vector => {
                 let mut finite = vec![true; active.len()];
                 for component in &of.fields {
                     if let Data::Float(values) = component {

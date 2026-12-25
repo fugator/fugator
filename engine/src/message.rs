@@ -3,8 +3,8 @@
 //! holds the line, so that a rehearsal of it gives the same (ZS-10).
 
 use crate::Value;
-use crate::compute::string_of;
 use crate::device::{Declaration, Ports};
+use crate::leaf::string_of;
 use crate::osc::{Argument, Message};
 use crate::port::Entry;
 use crate::read::Tree;

@@ -416,10 +416,15 @@ impl Fields {
 }
 
 impl Walk<'_, '_> {
+    /// Where the program defines the type of this name; none for one of the library.
+    fn node_of_the_type(&self, name: &str) -> Option<usize> {
+        let &of = self.definitions.types.get(name)?;
+        self.out.types[of].node
+    }
+
     /// The fields of the record of this name, of the program or of the library.
     fn fields_in_a_file(&self, name: &str) -> Option<Fields> {
-        if let Some(&of) = self.definitions.types.get(name) {
-            let node = self.out.types[of].node;
+        if let Some(node) = self.node_of_the_type(name) {
             if self.tree.head(node) != Some("defrecord") {
                 return None;
             }
@@ -436,8 +441,7 @@ impl Walk<'_, '_> {
 
     /// Whether a case of the enum of this name carries something; none where it is no enum.
     fn carries_something(&self, name: &str) -> Option<bool> {
-        if let Some(&of) = self.definitions.types.get(name) {
-            let node = self.out.types[of].node;
+        if let Some(node) = self.node_of_the_type(name) {
             if self.tree.head(node) != Some("defenum") {
                 return None;
             }
