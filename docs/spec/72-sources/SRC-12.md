@@ -339,6 +339,19 @@ Hält das Modell erst beim Rechnen an, ist das kein Befund ([[FIND-02]]):
 (Control c :default (f 999) :range [0 1])
 ```
 
+Was sonst im Programm steht, meldet der Prüfer trotzdem:
+
+```fuga finding=E-TYP-09@8 open=depth
+(defop f [(n Int)] -> Int
+  (if (< n 1) 0
+      (|> (f (- n 1))
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1)
+          (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1) (+ 1))))
+(Control c :default (f 999) :range [0 1])
+(+ 1 true)
+```
+
 Hat der `:default` keinen Wert, hier an der Grenze der Tiefe ([[PURE-29]]), liegt er auch nicht außerhalb:
 
 ```fuga clean

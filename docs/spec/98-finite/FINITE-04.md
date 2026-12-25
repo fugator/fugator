@@ -74,6 +74,14 @@ In einem `fn` wartet der Aufruf, bis der Typ bekannt ist ([[LIB-34]]):
 (is-nan 1.0 2.0)
 ```
 
+Auch dann geben `is-nan` und `finite?` ein `Bool` ([[TYPE-30]]), und das passt hier nicht zur `1.0`:
+
+```fuga finding=E-AUFRUF-01@1,E-TYP-09@1,E-AUFRUF-01@2,E-TYP-09@2
+(let [a (if true 1.0 (is-nan 1.0 2.0))
+      b (if true 1.0 (finite? 1.0 2.0))]
+  1)
+```
+
 Ein Argument mit einem Befund bekommt keinen zweiten:
 
 ```fuga finding=E-TYP-09@1
