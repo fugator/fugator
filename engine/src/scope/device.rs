@@ -215,12 +215,11 @@ impl<'a> Walk<'_, 'a> {
         let body = self.out.body();
         let outside = &mut self.out.outside;
         for of in &outside.sources.devices {
-            let channels = of.channels(self.tree);
             for brought in of.kind.brings() {
                 let output = of
                     .output(brought.name)
                     .expect("a device has what it brings");
-                outside.outputs[output].declared = brought.declared(channels, body);
+                outside.outputs[output].declared = of.type_brought(self.tree, brought.name, body);
             }
         }
     }

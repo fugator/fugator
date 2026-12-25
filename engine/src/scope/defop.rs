@@ -17,7 +17,7 @@ use super::{CORE_FORMS, Context, Frame, Geometry, Hole, KERN_FORMS, Role, Step, 
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Kind};
-use crate::library::Vector;
+use crate::library::{self, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -793,7 +793,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
+        let is_defined =
+            self.definitions.types.contains_key(head) || head == "Weekday" || head == library::BODY;
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;

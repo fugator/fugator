@@ -1004,6 +1004,34 @@ fn a_device_in_a_module_goes_on_in_another_version() {
     }
 }
 
+/// DEVICE-53, TRACK-02: whom a tracker sees stays over a swap, also where another version has more or fewer records and
+/// enums, and where the message is on its way just then. What a `Body` of the program is, changes nothing at it.
+#[test]
+fn a_tracker_goes_on_in_another_version() {
+    let of = |types: &str| format!("{types}(Tracker k)\n(port k bodies)");
+    let others = [
+        "(defrecord Ort (x Int))\n",
+        "(defenum Art (Laut) (Leise))\n",
+    ];
+    let own = "(defrecord Body (n Int))\n";
+    let changes = others.map(|types| [["", types], [types, ""]]);
+    let changes = (1..5).flat_map(|after| changes.concat().into_iter().map(move |of| (of, after)));
+    // Before it stands at the port, no line can write a person where the program has a `Body` of its own.
+    let changes = changes.chain((2..5).map(|after| (["", own], after)));
+    let come = typed(&[(1, "k :back"), (3, PERSONS)]);
+    let without = played(&of(""), 6, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for ([first, then], after) in changes {
+        let new = New {
+            text: of(then),
+            confirm: false,
+        };
+        let host = changing(&of(first), 6, come.clone(), vec![(after, new)]);
+        assert!(host.refused.is_empty(), "{:?}", host.refused);
+        assert!(same(&host.ticks, &without.ticks), "{first} {then} {after}");
+    }
+}
+
 /// DEVICE-53, PORT-05: events that every island has read hold up no other version, wherever it has the module of
 /// their type, or whatever that is called there.
 #[test]

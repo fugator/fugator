@@ -403,6 +403,19 @@ impl Declaration {
         entries.find(|entry| entry.word == name)
     }
 
+    /// The type of what the kind brings at the output of this name, where the record `Body` of the library has this
+    /// number.
+    pub(crate) fn type_brought(
+        &self,
+        tree: &Tree<'_>,
+        name: &str,
+        body: usize,
+    ) -> Option<Declared> {
+        let mut brought = self.kind.brings().iter();
+        let brought = brought.find(|output| output.name == name)?;
+        brought.declared(self.channels(tree), body)
+    }
+
     /// What it delivers last when it goes (DEVICE-43): the outputs that its kind brings and that then have their start
     /// value again.
     pub(crate) fn outputs_that_fall(&self) -> Vec<usize> {
