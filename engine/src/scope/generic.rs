@@ -1,5 +1,5 @@
 //! What the library gives for values of any type (`73-library`, `85-data`): the cases of `Option`, `or-else`, the
-//! functions over lists, and pairs and maps.
+//! functions over lists, those of a curve, and pairs and maps.
 
 use super::{Context, Given, Role, Walk};
 use crate::library::Generic;
