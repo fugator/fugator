@@ -1,19 +1,21 @@
 # engine/window
 
 The part of the engine that opens a window ([ADR-0153](../../docs/decisions/ADR-0153.md)), and the only one that
-depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)). It shows the picture of a
-program while it performs, and beside it the Controls and triggers with which one plays it. The graph comes next to
-them, painting after that; so far there is neither.
+depends on egui, egui-winit and winit ([ADR-0154](../../docs/decisions/ADR-0154.md)) and on egui_tiles
+([ADR-0163](../../docs/decisions/ADR-0163.md)). It shows the picture of a program while it performs, and beside it the
+Controls and triggers with which one plays it. The graph comes next to them, painting after that; so far there is
+neither.
 
 It is a workspace of its own with its own `Cargo.lock`, so the engine in the folder above and the part for the GPU
 build without it.
 
 ```
-Cargo.toml          egui, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
+Cargo.toml          egui, egui_tiles, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
 src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
 src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
+src/areas.rs        its areas, and where one has put them
 src/performer.rs    the program that performs, on a thread of its own
 src/paint.rs        the piece between egui and wgpu
 src/fonts.rs        the fonts, which are those of the computer
@@ -61,8 +63,16 @@ every other type one types an expression and Enter. A number can be typed, too, 
 button. Where the engine does not take a line, the fader goes back and the reason stands below. A Control shows where
 its fader stands, not what `show` sends on its way there under `:slew`.
 
-**F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back;
-Escape does the latter too.
+**The picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all that lie over
+each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside it, above or
+below, or in its middle or among its tabs, so that both lie over each other and a click brings each to the front. The
+line between two areas moves, too. No area can be closed. One that has nothing to show, as the Controls of a program
+without any, is not seen meanwhile and comes back where it was, in front if it was there. A window begins with the
+Controls beside the picture, 280 points wide; when the window becomes larger, each area grows with it. The areas stay
+where they are when another program is opened in the window, but after a restart it does not know them any more.
+
+**F11** makes the picture fill the screen on which the window is, without the pointer, and F11 brings everything back to
+where it was; Escape does the latter too.
 
 **When a file is saved**, the program goes on as the new one, with what it holds, as `play` does it. Where the new one
 has an error or something would get lost, the one before plays on, and below stands why; for a loss there is a button
@@ -96,4 +106,5 @@ window can only be pasted there.
 
 ## Not there yet
 
-The graph, a field for the text, painting with mouse or pen, a window of its own for a projector, and a cue list.
+The graph and a field for the text, which become areas like the others, painting with mouse or pen, a window of its own
+for a projector or for an area on a second screen, a layout that is still there after a restart, and a cue list.
