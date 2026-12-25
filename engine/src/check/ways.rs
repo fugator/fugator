@@ -115,6 +115,14 @@ impl Ways {
         self.all(scoped, node).concat()
     }
 
+    /// The same, and each that it may mean where a hole leaves open which instance it is.
+    pub(crate) fn may_lead(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
+        match self.uses.get(&node) {
+            Some(of) if of.is_open && of.ways.is_empty() => of.forms.clone(),
+            _ => self.leads(scoped, node),
+        }
+    }
+
     /// The operators to which it may lead by the type at its own place alone.
     fn leads_by_its_place(&self, scoped: &Scoped, node: usize) -> Vec<usize> {
         match Ways::of_an_operator(scoped, node) {

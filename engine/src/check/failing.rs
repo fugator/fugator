@@ -466,7 +466,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
     }
 
     /// The parts that a call of a definition runs: its body and the defaults of what the call does not give, or the
-    /// method; for a bare name all of it (FAIL-34).
+    /// method, each one that it may be; for a bare name all of it (FAIL-34).
     fn computed_at(&self, node: usize) -> Vec<usize> {
         let scoped = self.checker.scoped;
         if let Role::Call { defop, .. } = scoped.roles[node]
@@ -481,7 +481,7 @@ impl<'c, 't, 'a> Program<'c, 't, 'a> {
             });
             return of.body.iter().copied().chain(left_out).collect();
         }
-        self.checker.ways.leads(scoped, node)
+        self.checker.ways.may_lead(scoped, node)
     }
 
     /// The function that a call runs which gets the value of this expression: the `fn` or the operator, also behind names.
