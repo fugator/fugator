@@ -715,7 +715,7 @@ The paths of a program count from the folder in which its file lies (FILE-74):
   another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
 - The source of a program that a swap brings along is read before the swap; what stands there comes in with its
-  first tick, so the second one is the first to see it (FILE-65).
+  first tick, so the second one is the first to see it (FILE-65). The first one is to see it already (MEDIA-02, #746).
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
@@ -749,12 +749,14 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
   files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
   picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
-  there `run` gives another value than the evening did. No rule says whether that is an input of the tick (NR-237).
+  there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
+  recording is to hold it (#746).
 - There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
   through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
-  FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order;
-  no rule says that yet.
+  FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
+  (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
+  begin (#746).
 - A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
   of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
   of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
@@ -860,7 +862,8 @@ output, and call the same things by the same names.
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
-  read nor written. Without a folder there are no files.
+  read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
+  Without a folder there are no files.
 - `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
   then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
   texels, as 2048x2048 has, and a picture with more of them is not given.

@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
-use fugator::media::{Opened, Opening};
+use fugator::media::{Lies, Opened, Opening};
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 
 use crate::container::{Container, Track};
@@ -16,10 +16,10 @@ use crate::h264::{self, H264};
 use crate::hap::{self, Hap};
 use crate::plan::Plan;
 use crate::sound::Sound;
-use crate::{Pace, guarded, locked, threads};
+use crate::{Read, guarded, locked, threads};
 
-/// How much memory the pictures of a film take that are ready, in bytes, and how many there are at each place at least and
-/// at most.
+/// How much memory the pictures of a film take that are ready, in bytes, and how many there are behind the one at each
+/// place at least, also where that is more, and at most.
 const READY: usize = 1 << 28;
 const LEAST: usize = 3;
 const MOST: usize = 12;
@@ -86,7 +86,7 @@ pub(crate) struct Film {
 }
 
 struct Shared {
-    file: PathBuf,
+    lies: Arc<dyn Lies>,
     how: How,
     plan: Plan,
     /// By how many quarters its pictures are turned clockwise.
@@ -109,7 +109,8 @@ struct State {
     untold: Vec<(usize, String)>,
     /// How many heads there were.
     count: u64,
-    pace: Pace,
+    /// How many ticks of `show` have begun.
+    tick: u64,
     is_over: bool,
 }
 
@@ -127,12 +128,16 @@ impl State {
     /// How many pictures are to be ready behind each one that stands.
     fn ahead(&self, onto: Onto) -> isize {
         let texels: usize = onto.size.iter().map(|&side| side as usize).product();
-        let each = READY / self.heads.len().max(1);
-        (each / (8 * texels).max(1)).clamp(LEAST, MOST) as isize
+        let each = READY / self.heads.len().max(1) / (8 * texels).max(1);
+        // One stands there, and the one before it stays.
+        each.saturating_sub(2).clamp(LEAST, MOST) as isize
     }
 
     /// No one can unpack the picture at this place, which has this number.
     fn is_broken(&mut self, place: usize, number: usize, why: String) {
+        if self.broken.contains(&place) {
+            return;
+        }
         // Those behind a broken one fail with it, and it is told once.
         if !self.broken.contains(&place.wrapping_sub(1)) {
             self.untold.push((number, why));
@@ -143,7 +148,7 @@ impl State {
 
 /// A place in the film from which on the program goes on.
 struct Head {
-    /// Its number, by which its thread knows it, and how often it went elsewhere.
+    /// Its number, by which its thread knows it, and how often it went elsewhere or turned back.
     id: u64,
     jumps: u64,
     place: usize,
@@ -152,13 +157,18 @@ struct Head {
     /// Since when it is at this place.
     since: Instant,
     /// When the program asked here last; none before it asks for the first time.
-    asked: Option<Instant>,
+    asked: Option<Read>,
 }
 
 impl Head {
+    fn asked_at(&self) -> Option<Instant> {
+        self.asked.map(|asked| asked.at)
+    }
+
+    /// Whether the film rests here.
     fn stands(&self) -> bool {
         self.asked
-            .is_some_and(|asked| asked.duration_since(self.since) >= STANDS)
+            .is_some_and(|asked| asked.at.duration_since(self.since) >= STANDS)
     }
 }
 
@@ -172,6 +182,15 @@ struct Lacks {
     jumps: u64,
 }
 
+/// How the thread of a head keeps up with the program.
+#[derive(Default)]
+struct Work {
+    /// By how many pictures it is too slow: one that is ready only when the program is past it is never shown.
+    late: usize,
+    /// The place of the picture that it made ready last, and how often the head had gone elsewhere by then.
+    made: Option<(usize, u64)>,
+}
+
 struct Ready {
     place: usize,
     onto: Onto,
@@ -181,7 +200,7 @@ struct Ready {
 impl fmt::Debug for Shared {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let mut f = f.debug_struct("Shared");
-        f.field("file", &self.file).finish_non_exhaustive()
+        f.field("lies", &self.lies).finish_non_exhaustive()
     }
 }
 
@@ -200,12 +219,12 @@ pub(crate) struct Films {
 impl Films {
     /// Reads a `Video`.
     pub(crate) fn film(&self, of: &Opening<'_>) -> Result<Opened, String> {
-        let mut file = File::open(of.path).map_err(|problem| problem.to_string())?;
+        let mut file = opened(&**of.lies)?;
         let container = Container::of(&mut file)?;
         let track = container.pictures;
         let track = track.ok_or("it has no pictures, only sound")?;
         // A film whose sound is not read is shown all the same.
-        let sound = container.sound.map(|cut| Sound::of(of.path, cut));
+        let sound = container.sound.map(|cut| Sound::of(of.lies, cut));
         let (sound, silent) = match sound {
             Some(Ok(sound)) => (Some(sound), None),
             Some(Err(problem)) => (None, Some(format!("its sound is not read: {problem}"))),
@@ -260,7 +279,7 @@ impl Films {
         });
         let (rate, count) = (plan.rate, plan.count);
         let shared = Arc::new(Shared {
-            file: of.path.to_path_buf(),
+            lies: Arc::clone(of.lies),
             how,
             plan,
             quarters,
@@ -285,6 +304,10 @@ impl Films {
             unreadable: Vec::new(),
         })
     }
+}
+
+fn opened(lies: &dyn Lies) -> Result<File, String> {
+    lies.opens(None).map_err(|problem| problem.to_string())
 }
 
 /// What such pictures are called.
@@ -330,7 +353,7 @@ impl Shared {
     fn stands_at(&self) -> Option<f64> {
         let state = locked(&self.state);
         let heads = state.heads.iter().filter(|head| head.asked.is_some());
-        let head = heads.max_by_key(|head| head.asked)?;
+        let head = heads.max_by_key(|head| head.asked_at())?;
         let [pictures, seconds] = self.plan.rate.map(f64::from);
         Some(self.plan.number(head.place) as f64 * seconds / pictures)
     }
@@ -359,9 +382,8 @@ impl Shared {
 
     /// Makes pictures ready for a head until the program does not ask there any more.
     fn works(&self, id: u64, mut unpacks: Box<dyn Unpack>) {
-        // By how many pictures it is too slow: one that is ready only when the program is past it is never shown.
-        let mut late = 0;
-        while let Some(lacks) = self.waits(id, late) {
+        let mut work = Work::default();
+        while let Some(lacks) = self.waits(id, &work) {
             let onto = lacks.onto;
             for place in lacks.first..=lacks.last {
                 if locked(&self.state).is_there(place, onto) {
@@ -376,11 +398,15 @@ impl Shared {
                 let mut state = locked(&self.state);
                 let was_wanted = !matches!(placed, Ok(None));
                 match placed {
-                    Ok(Some(placed)) => state.ready.push(Ready {
-                        place,
-                        onto,
-                        placed,
-                    }),
+                    Ok(Some(placed)) => {
+                        let ready = Ready {
+                            place,
+                            onto,
+                            placed,
+                        };
+                        state.ready.push(ready);
+                        work.made = Some((place, lacks.jumps));
+                    }
                     Ok(None) => {}
                     Err(why) => state.is_broken(place, self.plan.number(place), why),
                 }
@@ -389,8 +415,8 @@ impl Shared {
                     return;
                 };
                 let by = self.between(head.place, place);
-                late = match head.is_backwards || by >= 0 || head.jumps != lacks.jumps {
-                    true => late.saturating_sub(1),
+                work.late = match head.is_backwards || by >= 0 || head.jumps != lacks.jumps {
+                    true => work.late.saturating_sub(1),
                     false => by.unsigned_abs().min(ahead as usize - 1) + 1,
                 };
                 self.forgets(&mut state);
@@ -426,15 +452,17 @@ impl Shared {
     }
 
     /// Waits until a picture is missing for a head; none when it is over.
-    fn waits(&self, id: u64, late: usize) -> Option<Lacks> {
+    fn waits(&self, id: u64, work: &Work) -> Option<Lacks> {
         let mut state = locked(&self.state);
         loop {
             if state.is_over {
                 return None;
             }
-            let idle = state.pace.keeps(IDLE);
             let head = state.heads.iter().find(|head| head.id == id)?;
-            if head.asked.is_some_and(|asked| asked.elapsed() > idle) {
+            if head
+                .asked
+                .is_some_and(|asked| asked.is_over(IDLE, state.tick))
+            {
                 state.heads.retain(|head| head.id != id);
                 self.forgets(&mut state);
                 return None;
@@ -467,10 +495,16 @@ impl Shared {
                     return Some(lacks(last + 1 - count, last));
                 }
             } else {
-                // The one that is asked for now would come too late, but where the film stands, or nothing else is left.
-                let is_late = is_missing(&0) && !head.stands();
-                let from = if is_late { late as isize } else { 0 };
-                if let Some(by) = (from..=ahead).chain(0..from).find(is_missing) {
+                // The one that is asked for now would come too late, but where the film stands. And whoever goes back
+                // before what is ready may have to unpack all of that again, and the program is past it by then.
+                let made = work.made.filter(|made| made.1 == head.jumps);
+                let made = made.map(|made| self.between(place, made.0));
+                let from = match made.filter(|by| (0..=ahead).contains(by)) {
+                    _ if head.stands() || !is_missing(&0) => 0,
+                    Some(by) => by + 1,
+                    None => work.late as isize,
+                };
+                if let Some(by) = (from..=ahead).find(is_missing) {
                     let place = self.beside(place, by)?;
                     return Some(lacks(place, place));
                 }
@@ -482,25 +516,28 @@ impl Shared {
 
     /// Goes on with the head that is nearest to this place. Where none is near, one goes there that the program does not
     /// need any more, or a new one, whose number it gives.
-    fn asks(&self, state: &mut State, place: usize, onto: Onto, now: Instant) -> Option<u64> {
-        state.pace.asks(now);
+    fn asks(&self, state: &mut State, place: usize, onto: Onto, every: u64) -> Option<u64> {
+        let (now, tick) = (Instant::now(), state.tick);
+        let asked = Some(Read {
+            at: now,
+            tick,
+            every,
+        });
         let far = |head: &Head| self.between(head.place, place).unsigned_abs();
         let near = state.heads.iter_mut().filter(|head| head.onto == onto);
         let near = near.filter(|head| far(head) <= 2 * MOST);
         if let Some(head) = near.min_by_key(|head| far(head)) {
             let by = self.between(head.place, place);
             if by != 0 {
+                // What it was about to unpack lies on the other side now.
+                head.jumps += u64::from(by < 0 && !head.is_backwards);
                 (head.is_backwards, head.since) = (by < 0, now);
             }
-            (head.place, head.asked) = (place, Some(now));
+            (head.place, head.asked) = (place, asked);
             return None;
         }
-        let held = state.pace.keeps(HELD);
         let is_full = state.heads.len() == HEADS;
-        let is_free = |head: &Head| {
-            let asked = head.asked.map(|asked| now.duration_since(asked));
-            is_full || asked.is_none_or(|asked| asked > held)
-        };
+        let is_free = |head: &Head| is_full || head.asked.is_none_or(|of| of.is_over(HELD, tick));
         let new = Head {
             id: state.count + 1,
             jumps: 0,
@@ -508,9 +545,9 @@ impl Shared {
             onto,
             is_backwards: false,
             since: now,
-            asked: Some(now),
+            asked,
         };
-        let oldest = state.heads.iter_mut().min_by_key(|head| head.asked);
+        let oldest = state.heads.iter_mut().min_by_key(|head| head.asked_at());
         if let Some(head) = oldest.filter(|head| is_free(head)) {
             *head = Head {
                 id: head.id,
@@ -527,14 +564,14 @@ impl Shared {
 
     /// What the thread of a new head does.
     fn begins(&self, id: u64) {
-        match File::open(&self.file) {
+        match opened(&*self.lies) {
             Ok(file) => self.works(id, self.how.begins(file, threads())),
             Err(problem) => {
                 let mut state = locked(&self.state);
                 let head = state.heads.iter().position(|head| head.id == id);
                 if let Some(head) = head {
                     let place = state.heads.remove(head).place;
-                    state.is_broken(place, self.plan.number(place), problem.to_string());
+                    state.is_broken(place, self.plan.number(place), problem);
                 }
             }
         }
@@ -542,11 +579,11 @@ impl Shared {
 }
 
 impl Inside for Film {
-    fn stands(&self, number: usize, onto: Onto) -> Option<usize> {
+    fn stands(&self, number: usize, onto: Onto, every: u64) -> Option<usize> {
         let shared = &self.shared;
         let place = shared.plan.place(number);
         let mut state = locked(&shared.state);
-        let new = shared.asks(&mut state, place, onto, Instant::now());
+        let new = shared.asks(&mut state, place, onto, every);
         if state.is_ready(place, onto) {
             state.shown = Some((place, onto));
         }
@@ -558,6 +595,10 @@ impl Inside for Film {
             std::thread::spawn(move || shared.begins(id));
         }
         shown.map(|shown| self.shared.plan.number(shown.0))
+    }
+
+    fn ticks(&self) {
+        locked(&self.shared.state).tick += 1;
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
@@ -684,7 +725,7 @@ mod tests {
         let made = Arc::clone(&alive);
         let shared = Shared {
             // Any file that is there.
-            file: PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml"),
+            lies: Arc::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")),
             how: How::Test(Box::new(move || Box::new(Slow::new(takes, &made)))),
             plan: Plan::of(&track, &order).unwrap(),
             quarters: 0,
@@ -704,7 +745,8 @@ mod tests {
     fn asked(film: &Film, ticks: usize, of: impl Fn(usize) -> usize) -> Vec<Option<usize>> {
         let ticks = (0..ticks).map(|tick| {
             std::thread::sleep(TICK);
-            film.stands(of(tick), ONTO)
+            film.ticks();
+            film.stands(of(tick), ONTO, 1)
         });
         ticks.collect()
     }
@@ -722,6 +764,29 @@ mod tests {
         let (film, _) = slow(Duration::from_millis(4));
         let stood = asked(&film, 150, |tick| 425 + (tick * 25 / 60).min(12));
         assert_eq!(stood.last(), Some(&Some(437)));
+    }
+
+    #[test]
+    fn a_film_stands_only_once_at_a_jump() {
+        for (takes, by) in [(4, 390), (8, 340), (14, 290)] {
+            let (film, _) = slow(Duration::from_millis(takes));
+            let place = |tick: usize| tick * 25 / 60 + if tick < 20 { 0 } else { by };
+            let stood = asked(&film, 200, place);
+            let is_right = |tick: &usize| stood[*tick] == Some(place(*tick));
+            let first = (20..200).find(is_right).expect("it never goes on");
+            let missed = (first..200).filter(|tick| !is_right(tick)).count();
+            // One tick may come just before its picture is ready.
+            assert!(missed <= 3, "{takes} ms: {missed} after {first}");
+        }
+    }
+
+    #[test]
+    fn a_film_that_goes_back_a_little_stands_there_soon() {
+        let (film, _) = slow(Duration::from_millis(1));
+        let place = |tick: usize| 260 + if tick < 60 { tick / 3 } else { tick / 3 - 10 };
+        let stood = asked(&film, 90, place);
+        let right: Vec<Option<usize>> = (75..90).map(|tick| Some(place(tick))).collect();
+        assert_eq!(stood[75..], right);
     }
 
     #[test]
@@ -745,7 +810,8 @@ mod tests {
         let (film, _) = slow(Duration::from_millis(2));
         let mut stood = Vec::new();
         for tick in 0..8 {
-            stood.push(film.stands(tick * 8, ONTO));
+            film.ticks();
+            stood.push(film.stands(tick * 8, ONTO, 1));
             // Longer than a place is held where no one asks.
             std::thread::sleep(HELD + TICK);
         }

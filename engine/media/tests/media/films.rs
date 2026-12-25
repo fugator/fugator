@@ -10,7 +10,7 @@ use fugator::media::{Media, Opened, Opening};
 use fugator::medium::{Fit, Inside, Onto};
 use fugator_media::Files;
 
-use super::{Folder, inside, number_of, opens, soon};
+use super::{Folder, inside, number_of, opens, soon, stands};
 
 const SIZE: [u32; 2] = [64, 48];
 const ONTO: Onto = Onto {
@@ -31,7 +31,7 @@ fn film(name: &str) -> Opened {
 
 /// Which picture of the film stands there, as its grey says it.
 fn seen(of: &dyn Inside, number: usize, onto: Onto) -> Option<usize> {
-    let stands = of.stands(number, onto)?;
+    let stands = stands(of, number, onto)?;
     let placed = of.placed(stands, onto).expect("it stands");
     let [width, height] = onto.size;
     let [_, green, _, opacity] = placed.texel(width - 2, height - 2);
@@ -70,10 +70,10 @@ fn until_a_picture_is_unpacked_the_last_one_stands() {
     let inside = inside(&film("steady.mp4"));
     comes(&*inside, 3, 3);
     for number in [40, 5, 23, 49, 0] {
-        let before = inside.stands(number, ONTO).unwrap();
+        let before = stands(&*inside, number, ONTO).unwrap();
         let mut all = vec![before];
         soon(|| {
-            let stands = inside.stands(number, ONTO).unwrap();
+            let stands = stands(&*inside, number, ONTO).unwrap();
             all.push(stands);
             (stands == number).then_some(())
         });
@@ -115,6 +115,7 @@ fn a_film_that_begins_again_has_its_first_picture_ready() {
     let film = Files::default().opens(&Opening {
         kind: "Video",
         path: &path,
+        lies: &(Arc::new(path.clone()) as _),
         files: &[],
         size: Some(SIZE),
         fit: Fit::Contain,
@@ -175,7 +176,7 @@ fn a_film_whose_pictures_last_differently_long_keeps_its_times() {
         let number = time * 240 / 25 + 5;
         comes(&*inside, number, picture);
         // It is one picture as long as it stands.
-        let first = inside.stands(number, ONTO).unwrap();
+        let first = stands(&*inside, number, ONTO).unwrap();
         assert!(first <= picture * 240 / 25 + 1, "{first} for {picture}");
     }
 }
@@ -183,7 +184,7 @@ fn a_film_whose_pictures_last_differently_long_keeps_its_times() {
 #[test]
 fn the_opacity_of_a_film_counts() {
     let inside = inside(&film("opacity.mov"));
-    inside.stands(0, ONTO);
+    stands(&*inside, 0, ONTO);
     let placed = inside.placed(0, ONTO).unwrap();
     assert_eq!(placed.texel(1, 1)[3], 1.0);
     let [red, _, _, opacity] = placed.texel(1, 46);

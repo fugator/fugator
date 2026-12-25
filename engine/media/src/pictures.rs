@@ -4,15 +4,16 @@
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError, Weak};
 use std::time::{Duration, Instant, SystemTime};
 
-use fugator::media::{Opened, Opening};
+use fugator::media::{Lies, Opened, Opening};
 use fugator::medium::{Fit, Inside, Medium, Onto, Picture, Placed};
 
 use crate::still::{self, unpacked};
-use crate::{Pace, guarded, locked, threads};
+use crate::{Read, guarded, locked, threads};
 
 /// How many texels a raster has at most that is as large as the picture (`:size :original`): half a gigabyte of them.
 const MOST: u64 = 1 << 25;
@@ -29,6 +30,18 @@ fn laid(bytes: &[u8], size: Option<[u32; 2]>, fit: Fit, threads: usize) -> Resul
     let size = size.unwrap_or(still.size());
     let onto = Onto { size, fit };
     Ok((onto, Arc::new(Placed::of(&still, onto, threads))))
+}
+
+fn opened(lies: &dyn Lies, name: Option<&str>) -> Result<fs::File, String> {
+    lies.opens(name).map_err(|problem| problem.to_string())
+}
+
+/// The bytes of a file.
+fn read(lies: &dyn Lies, name: Option<&str>) -> Result<Vec<u8>, String> {
+    let mut bytes = Vec::new();
+    let read = opened(lies, name)?.read_to_end(&mut bytes);
+    read.map_err(|problem| problem.to_string())?;
+    Ok(bytes)
 }
 
 /// A picture on a raster.
@@ -59,8 +72,8 @@ impl fmt::Debug for Single {
 
 /// Reads an `Image`.
 pub(crate) fn image(of: &Opening<'_>) -> Result<Opened, String> {
-    let file = fs::read(of.path).map_err(|problem| problem.to_string())?;
-    let size = still::size(of.path)?;
+    let file = read(&**of.lies, None)?;
+    let size = still::size(opened(&**of.lies, None)?)?;
     is_not_too_large(size, of.size.is_some())?;
     let laid = Mutex::new(vec![laid(&file, of.size, of.fit, threads())?]);
     Ok(Opened {
@@ -70,7 +83,7 @@ pub(crate) fn image(of: &Opening<'_>) -> Result<Opened, String> {
 }
 
 impl Inside for Single {
-    fn stands(&self, number: usize, _onto: Onto) -> Option<usize> {
+    fn stands(&self, number: usize, _onto: Onto, _every: u64) -> Option<usize> {
         Some(number)
     }
 
@@ -104,6 +117,7 @@ struct Folder {
 
 struct Shared {
     folder: PathBuf,
+    lies: Arc<dyn Lies>,
     /// Its files in the order of their places. The number of a picture is its place here.
     files: Vec<File>,
     /// Whether each picture lies on a raster as large as itself.
@@ -131,8 +145,20 @@ struct State {
     /// one was told of.
     broken: Vec<(usize, String)>,
     untold: Vec<(usize, String)>,
-    pace: Pace,
+    /// How many ticks of `show` have begun, and in which of them the program read here last.
+    tick: u64,
+    last: u64,
     is_over: bool,
+}
+
+impl State {
+    /// Drops the pictures that the program does not read any more, but those of the tick in which it read here last: it may
+    /// go on there.
+    fn forgets(&mut self) {
+        let (tick, last) = (self.tick, self.last);
+        let is_over = |read: Read| read.tick != last && read.is_over(KEPT, tick);
+        self.pictures.retain(|kept| !kept.read.is_some_and(is_over));
+    }
 }
 
 /// A picture that is unpacked, or is to be.
@@ -140,7 +166,7 @@ struct Kept {
     number: usize,
     onto: Onto,
     /// When the program read it last, or the one beside it; none before it reads the first one.
-    read: Option<Instant>,
+    read: Option<Read>,
     /// Whether it read this one, and not only the one beside it.
     is_first: bool,
     is: Is,
@@ -177,6 +203,7 @@ impl Folders {
         let files = files(of, before.as_deref());
         let shared = Shared {
             folder: of.path.to_path_buf(),
+            lies: Arc::clone(of.lies),
             is_original: of.size.is_none(),
             state: Mutex::new(State {
                 pictures: before.map_or_else(Vec::new, |before| before.go_on_in(&files)),
@@ -244,7 +271,8 @@ fn files(of: &Opening<'_>, before: Option<&Shared>) -> Vec<File> {
         if let Some(file) = known.get(name).filter(|file| file.looks == looks) {
             return file.clone();
         }
-        let size = still::size(&path).and_then(|size| {
+        let size = opened(&**of.lies, Some(name)).and_then(still::size);
+        let size = size.and_then(|size| {
             is_not_too_large(size, of.size.is_some())?;
             Ok(size)
         });
@@ -319,7 +347,8 @@ impl Shared {
     }
 
     /// Asks for a picture and for those beside it, and says whether it is there.
-    fn asks(&self, number: usize, onto: Onto, read: Option<Instant>) -> bool {
+    /// `every`: after how many ticks of `show` the program may read it again; none before it reads here.
+    fn asks(&self, number: usize, onto: Onto, every: Option<u64>) -> bool {
         let readable: Vec<usize> = self.readable().collect();
         let Ok(place) = readable.binary_search(&number) else {
             return false;
@@ -327,12 +356,16 @@ impl Shared {
         let count = readable.len();
         let beside = [(place + 1) % count, (place + count - 1) % count].map(|k| readable[k]);
         let mut state = locked(&self.state);
-        if let Some(now) = read {
-            state.pace.asks(now);
-            let keeps = state.pace.keeps(KEPT);
-            let is_kept =
-                |kept: &mut Kept| now.duration_since(*kept.read.get_or_insert(now)) <= keeps;
-            state.pictures.retain_mut(is_kept);
+        let read = every.map(|every| Read {
+            at: Instant::now(),
+            tick: state.tick,
+            every,
+        });
+        if read.is_some() {
+            state.last = state.tick;
+            for kept in &mut state.pictures {
+                kept.read = kept.read.or(read);
+            }
         }
         let mut is_there = false;
         for (k, number) in [number].into_iter().chain(beside).enumerate() {
@@ -357,6 +390,7 @@ impl Shared {
                 }),
             }
         }
+        state.forgets();
         if state
             .pictures
             .iter()
@@ -377,7 +411,9 @@ impl Shared {
             }
             let asked = state.pictures.iter_mut();
             let asked = asked.filter(|kept| matches!(kept.is, Is::Asked));
-            if let Some(kept) = asked.max_by_key(|kept| (kept.is_first, kept.read)) {
+            if let Some(kept) =
+                asked.max_by_key(|kept| (kept.is_first, kept.read.map(|read| read.at)))
+            {
                 kept.is = Is::InWork;
                 break (
                     kept.number,
@@ -396,7 +432,7 @@ impl Shared {
         drop(state);
         let file = &self.files[number];
         let path = self.folder.join(&file.name);
-        let read = fs::read(&path).map_err(|problem| problem.to_string());
+        let read = read(&*self.lies, Some(&file.name));
         let lays = |bytes: Vec<u8>| laid(&bytes, Some(onto.size), onto.fit, threads);
         let unpacked = guarded(|| lays(read?));
         let mut state = locked(&self.state);
@@ -422,10 +458,16 @@ impl Shared {
 }
 
 impl Inside for Folder {
-    fn stands(&self, number: usize, onto: Onto) -> Option<usize> {
+    fn stands(&self, number: usize, onto: Onto, every: u64) -> Option<usize> {
         self.shared.size_of(number)?;
-        let is_there = self.shared.asks(number, onto, Some(Instant::now()));
+        let is_there = self.shared.asks(number, onto, Some(every));
         is_there.then_some(number)
+    }
+
+    fn ticks(&self) {
+        let mut state = locked(&self.shared.state);
+        state.tick += 1;
+        state.forgets();
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {

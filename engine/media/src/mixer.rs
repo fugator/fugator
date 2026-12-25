@@ -25,6 +25,8 @@ const AHEAD: f64 = 0.5;
 /// For how long, in seconds, the ticks may come later than [`NEAR`] without catching up, and the sound goes on without
 /// them (FILE-11). After that it goes back to where the program is.
 const STAYS: f64 = 0.25;
+/// How many times as long they may take at most to catch up: slower, the sound would be apart from the pictures for long.
+const TURNS: f64 = 16.0;
 
 /// A sound as a voice plays it.
 #[derive(Clone, Debug)]
@@ -258,7 +260,7 @@ impl Clock {
         }
         let [since, was] = *self.late.get_or_insert([tick.came, late]);
         if tick.came - since > STAYS {
-            if late > was - NEAR {
+            if late > was - (was / TURNS).min(NEAR) {
                 self.begun = Some(begun);
             }
             self.late = None;
@@ -494,7 +496,7 @@ mod tests {
         let name = format!("fugator-mixer-{}-{count}.wav", std::process::id());
         let path = std::env::temp_dir().join(name);
         fs::write(&path, file).unwrap();
-        let sound = Sound::of(&path, Cut::default());
+        let sound = Sound::of(&(Arc::new(path.clone()) as _), Cut::default());
         let _ = fs::remove_file(&path);
         let kernel = Arc::new(Kernel::of(rate, RATE));
         Source::of(sound.unwrap(), kernel, samples.len() as f64, loops)
@@ -704,6 +706,23 @@ mod tests {
             run.tick(k, if k < 30 { 0.0 } else { late }, plays(&source, k));
         }
         assert_eq!(silence(&run.left()), 0);
+    }
+
+    #[test]
+    fn a_sound_goes_on_where_ticks_catch_up_slowly() {
+        let samples: Vec<f32> = (1..=300_000).map(|k| k as f32 / 300_000.0).collect();
+        let source = source(RATE, false, &samples);
+        let mut run = Run::new();
+        for k in 0..300 {
+            // The tick 30 takes 0.3 seconds, and those behind it regain a tenth of a second in each.
+            let late = (0.3 - 0.1 * TICK * (f64::from(k) - 30.0)).max(0.0);
+            run.tick(k, if k < 30 { 0.0 } else { late }, plays(&source, k));
+        }
+        let left = run.left();
+        let first = left.iter().position(|of| *of != 0.0).unwrap();
+        // Nothing is heard twice, nothing is left out, and nothing fades.
+        let other = (first..left.len()).find(|&k| left[k] != samples[k - first]);
+        assert_eq!(other, None);
     }
 
     #[test]

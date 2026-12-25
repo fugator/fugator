@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use fugator::media::{Media, Opened, Opening};
-use fugator::medium::{Fit, Inside};
+use fugator::medium::{Fit, Inside, Onto};
 use fugator_media::Files;
 
 /// A folder of its own, which goes with the test.
@@ -45,6 +45,7 @@ fn opens(
     of.opens(&Opening {
         kind,
         path,
+        lies: &(Arc::new(path.to_path_buf()) as _),
         files,
         size,
         fit: Fit::Contain,
@@ -54,6 +55,12 @@ fn opens(
 
 fn inside(of: &Opened) -> Arc<dyn Inside> {
     Arc::clone(of.medium.inside().unwrap())
+}
+
+/// Asks for a picture as a tick of the program does.
+fn stands(of: &dyn Inside, number: usize, onto: Onto) -> Option<usize> {
+    of.ticks();
+    of.stands(number, onto, 1)
 }
 
 /// The number of 8 bits that this much light has in a file of sRGB.

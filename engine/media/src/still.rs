@@ -3,7 +3,6 @@
 
 use std::fs::File;
 use std::io::{BufRead, BufReader, Cursor, Read, Seek, SeekFrom};
-use std::path::Path;
 
 use fugator::medium::Picture;
 use image::metadata::Orientation;
@@ -36,8 +35,7 @@ pub(crate) struct Still {
 }
 
 /// How large the picture in a file is when it is upright. Of the file only its beginning is read, where that is enough.
-pub(crate) fn size(path: &Path) -> Result<[u32; 2], String> {
-    let mut file = File::open(path).map_err(|problem| problem.to_string())?;
+pub(crate) fn size(mut file: File) -> Result<[u32; 2], String> {
     let mut head = Vec::new();
     let read = file.by_ref().take(HEAD).read_to_end(&mut head);
     read.map_err(|problem| problem.to_string())?;

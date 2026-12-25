@@ -3,7 +3,9 @@
 //! file is as one that no one can read.
 
 use std::fmt::Debug;
-use std::path::Path;
+use std::fs::File;
+use std::io;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use crate::medium::{Fit, Medium};
@@ -29,8 +31,9 @@ pub trait Media: Debug + Send + Sync {
 pub struct Opening<'o> {
     /// `Image`, `Images`, `Video` or `Sound`.
     pub kind: &'static str,
-    /// The file, or the folder of an `Images`.
+    /// The file, or the folder of an `Images`: what it is known by. It is opened through `lies`.
     pub path: &'o Path,
+    pub lies: &'o Arc<dyn Lies>,
     /// The files that lie in the folder itself, under the names that they have on the disk and in the order of their
     /// places (FILE-31, FILE-33).
     pub files: &'o [String],
@@ -40,6 +43,23 @@ pub struct Opening<'o> {
     pub fit: Fit,
     /// Whether it begins again at its end (FILE-05).
     pub loops: bool,
+}
+
+/// Where a source lies. Whoever reads from it, also later, opens it here each time.
+pub trait Lies: Debug + Send + Sync {
+    /// Opens the file, or the one of this name in the folder. Where a program may read only what lies in its own folder,
+    /// that is asked each time, as a link that leads out of it may come there while the program plays.
+    fn opens(&self, name: Option<&str>) -> io::Result<File>;
+}
+
+/// A place that every program may read.
+impl Lies for PathBuf {
+    fn opens(&self, name: Option<&str>) -> io::Result<File> {
+        match name {
+            Some(name) => File::open(self.join(name)),
+            None => File::open(self),
+        }
+    }
 }
 
 /// What was read.

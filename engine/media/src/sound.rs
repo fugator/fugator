@@ -5,11 +5,10 @@ use std::collections::{HashMap, VecDeque};
 use std::fmt;
 use std::fs::File;
 use std::io::{ErrorKind, Read};
-use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
-use fugator::media::{Opened, Opening, SECOND};
+use fugator::media::{Lies, Opened, Opening, SECOND};
 use fugator::medium::{Inside, Medium};
 use symphonia::core::codecs::audio::{AudioDecoder, AudioDecoderOptions, well_known};
 use symphonia::core::errors::Error;
@@ -44,7 +43,7 @@ pub(crate) type Block = Box<[[f32; 2]]>;
 
 /// A sound that is open.
 pub(crate) struct Sound {
-    file: PathBuf,
+    file: Arc<dyn Lies>,
     pub(crate) shape: Shape,
     state: Mutex<State>,
     wakes: Condvar,
@@ -86,14 +85,13 @@ impl fmt::Debug for Sound {
 
 /// Reads a `Sound`.
 pub(crate) fn sound(of: &Opening<'_>) -> Result<Opened, String> {
-    let cut = match is_boxes(of.path)? {
-        true => {
-            let mut file = File::open(of.path).map_err(|problem| problem.to_string())?;
-            Container::of(&mut file)?.sound.ok_or("it has no sound")?
-        }
+    let cut = match is_boxes(&**of.lies)? {
+        true => Container::of(&mut opened(&**of.lies)?)?
+            .sound
+            .ok_or("it has no sound")?,
         false => Cut::default(),
     };
-    let sound = Sound::of(of.path, cut)?;
+    let sound = Sound::of(of.lies, cut)?;
     let Shape { rate, count, .. } = sound.shape;
     let lasts = i128::from(count) * SECOND / i128::from(rate);
     let lasts = i64::try_from(lasts).map_err(|_| "it is too long")?;
@@ -103,9 +101,13 @@ pub(crate) fn sound(of: &Opening<'_>) -> Result<Opened, String> {
     })
 }
 
+fn opened(lies: &dyn Lies) -> Result<File, String> {
+    lies.opens(None).map_err(|problem| problem.to_string())
+}
+
 /// Whether a file is made of boxes, as an MP4 is.
-fn is_boxes(path: &Path) -> Result<bool, String> {
-    let mut file = File::open(path).map_err(|problem| problem.to_string())?;
+fn is_boxes(lies: &dyn Lies) -> Result<bool, String> {
+    let mut file = opened(lies)?;
     let mut head = [0; 8];
     if file.read_exact(&mut head).is_err() {
         return Err("it is no sound".to_string());
@@ -127,11 +129,11 @@ impl Inside for Heard {
 
 impl Sound {
     /// Reads the sound of a file, of which this part is heard. Its begin is unpacked then.
-    pub(crate) fn of(path: &Path, cut: Cut) -> Result<Arc<Sound>, String> {
+    pub(crate) fn of(lies: &Arc<dyn Lies>, cut: Cut) -> Result<Arc<Sound>, String> {
         guarded(|| {
-            let mut unpacks = Unpacks::of(path)?;
+            let mut unpacks = Unpacks::of(&**lies)?;
             let rate = f64::from(unpacks.rate);
-            let whole = unpacks.count(path)?;
+            let whole = unpacks.count(&**lies)?;
             let from = ((cut.from - cut.waits) * rate).round() as i64;
             let to = cut.lasts.map(|lasts| (cut.waits + lasts) * rate);
             let to = to.map_or(i64::MAX, |to| to.round() as i64);
@@ -150,7 +152,7 @@ impl Sound {
             }
             state.heads.push(unpacks);
             Ok(Arc::new(Sound {
-                file: path.to_path_buf(),
+                file: Arc::clone(lies),
                 shape,
                 state: Mutex::new(state),
                 wakes: Condvar::new(),
@@ -246,7 +248,7 @@ impl Sound {
         let here = heads.iter().position(|head| head.goes_on_at(from));
         let mut head = match here {
             Some(here) => heads.remove(here),
-            None if heads.len() < HEADS => Unpacks::of(&self.file)?,
+            None if heads.len() < HEADS => Unpacks::of(&*self.file)?,
             None => heads.remove(HEADS - 1),
         };
         // One that fails is not used again.
@@ -297,8 +299,8 @@ struct Unpacks {
 }
 
 impl Unpacks {
-    fn of(path: &Path) -> Result<Unpacks, String> {
-        let file = File::open(path).map_err(|problem| problem.to_string())?;
+    fn of(lies: &dyn Lies) -> Result<Unpacks, String> {
+        let file = opened(lies)?;
         let stream = MediaSourceStream::new(Box::new(file), Default::default());
         let (format, options) = (FormatOptions::default(), MetadataOptions::default());
         let probe = symphonia::default::get_probe();
@@ -344,7 +346,7 @@ impl Unpacks {
     }
 
     /// How many samples the file has.
-    fn count(&mut self, path: &Path) -> Result<i64, String> {
+    fn count(&mut self, lies: &dyn Lies) -> Result<i64, String> {
         let tracks = self.format.tracks();
         let track = tracks.iter().find(|track| track.id == self.track);
         let track = track.ok_or("it has no sound")?;
@@ -355,7 +357,7 @@ impl Unpacks {
             params.codec,
             well_known::CODEC_ID_MP3 | well_known::CODEC_ID_AAC
         ) && track.delay.is_none()
-            && !is_boxes(path)?;
+            && !is_boxes(lies)?;
         if let Some(count) = track.duration.filter(|_| !guesses) {
             let count = self.sample_at(i64::try_from(count.get()).unwrap_or(i64::MAX));
             // One that was written into a pipe does not know its length.
@@ -363,7 +365,7 @@ impl Unpacks {
             let bits = bits.map(|(bits, channels)| u64::from(bits) * channels.count() as u64);
             let longest = match bits.filter(|&bits| bits > 0 && track.num_frames.is_some()) {
                 Some(bits) if is_plain(params.codec) => {
-                    let bytes = std::fs::metadata(path).map_or(u64::MAX / 8, |of| of.len());
+                    let bytes = opened(lies)?.metadata().map_or(u64::MAX / 8, |of| of.len());
                     i64::try_from(bytes * 8 / bits).unwrap_or(i64::MAX)
                 }
                 _ => i64::MAX,
@@ -535,6 +537,8 @@ mod tests {
     use std::f64::consts::TAU;
     use std::time::Instant;
 
+    use std::path::{Path, PathBuf};
+
     use fugator::medium::Fit;
 
     use super::*;
@@ -548,6 +552,7 @@ mod tests {
         let opened = sound(&Opening {
             kind: "Sound",
             path,
+            lies: &(Arc::new(path.to_path_buf()) as _),
             files: &[],
             size: None,
             fit: Fit::Contain,

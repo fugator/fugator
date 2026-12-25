@@ -228,6 +228,7 @@ impl<'t> Walk<'t, '_, '_> {
             .and_then(|node| self.tree.leaf(node));
         let fit = fit.and_then(Fit::of).unwrap_or_default();
         let is_as_the_file = declared.says(self.tree, ":size", ":original");
+        let every = self.turn.clock.ticks_of_show();
         let mut rasters = vec![Raster::none(); lanes];
         for (lane, which) in which.into_iter().enumerate().filter(|of| active[of.0]) {
             let size = match (which, content) {
@@ -238,7 +239,7 @@ impl<'t> Walk<'t, '_, '_> {
             let onto = |size| Onto { size, fit };
             // One that is not unpacked yet is as one that is not there (FILE-06, FILE-24).
             let shown = match (which, content) {
-                (Which::Of(number), Some(content)) => content.picture(number, onto(size?)),
+                (Which::Of(number), Some(content)) => content.picture(number, onto(size?), every),
                 _ => None,
             };
             let is_missing = shown.is_none() && !matches!(which, Which::NoneYet);

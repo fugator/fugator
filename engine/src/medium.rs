@@ -371,10 +371,15 @@ fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)
 pub trait Inside: Any + Debug + Send + Sync {
     /// The number of the picture that stands where this one is asked for: this one, as soon as it is unpacked, and until
     /// then the one of a film that was shown last (FILE-06); none before the first. Whoever asks for a picture is about
-    /// to show it, so what follows it can be made ready for this raster.
-    fn stands(&self, _number: usize, _onto: Onto) -> Option<usize> {
+    /// to show it, so what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one
+    /// tick of the island that asks to its next, at least one.
+    fn stands(&self, _number: usize, _onto: Onto, _every: u64) -> Option<usize> {
         None
     }
+
+    /// A tick of `show` begins, whether the program reads something here in it or not. So it can be told how long no one
+    /// has read here: by the clock alone, a slow program would look like one that reads no more.
+    fn ticks(&self) {}
 
     /// The picture that stands so on this raster; none where it is not there any more.
     fn placed(&self, _number: usize, _onto: Onto) -> Option<Arc<Placed>> {
@@ -773,11 +778,11 @@ impl Medium {
     }
 
     /// The picture of this number, or a grey of this number where nobody has read the file; none before the first one
-    /// is unpacked.
-    pub(crate) fn picture(&self, number: usize, onto: Onto) -> Option<Shown> {
+    /// is unpacked. `every`: see [`Inside::stands`].
+    pub(crate) fn picture(&self, number: usize, onto: Onto, every: u64) -> Option<Shown> {
         match &self.inside {
             Some(inside) => {
-                let number = inside.stands(number, onto)?;
+                let number = inside.stands(number, onto, every)?;
                 Some(Shown::Picture(number, Arc::clone(inside)))
             }
             None => Some(Shown::Grey(number, self.size)),

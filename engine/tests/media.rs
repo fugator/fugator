@@ -4,6 +4,7 @@
 //! file. A picture here is the grey that such a line stands for.
 
 use std::fs;
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Sender, channel};
@@ -14,7 +15,7 @@ use fugator::Size;
 use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, in_short, perform, rehearse,
 };
-use fugator::media::{Does, Media, Opened, Opening, Output, Played, Speaker};
+use fugator::media::{Does, Lies, Media, Opened, Opening, Output, Played, Speaker};
 use fugator::medium::{Inside, Medium, Onto, Picture, Placed};
 use fugator::play::script_line;
 use fugator::project::{File, Project};
@@ -24,6 +25,8 @@ use fugator::project::{File, Project};
 #[derive(Debug, Default)]
 struct Lines {
     opened: AtomicUsize,
+    /// Where those lie that were opened.
+    lies: Mutex<Vec<Arc<dyn Lies>>>,
     /// While this is set, nothing comes to an end.
     holds: AtomicBool,
     /// No output for sound can be opened, and how often that was tried.
@@ -53,7 +56,7 @@ impl Picture for Grey {
 }
 
 impl Inside for Greys {
-    fn stands(&self, number: usize, _: Onto) -> Option<usize> {
+    fn stands(&self, number: usize, _: Onto, _: u64) -> Option<usize> {
         Some(number)
     }
 
@@ -102,12 +105,18 @@ impl Media for Lines {
 
     fn opens(&self, of: &Opening<'_>) -> Result<Opened, String> {
         self.opened.fetch_add(1, Ordering::Relaxed);
+        self.lies.lock().unwrap().push(Arc::clone(of.lies));
         while self.holds.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(1));
         }
-        let read = |path: PathBuf| fs::read_to_string(path).map_err(|e| e.to_string());
+        let read = |name: Option<&str>| {
+            let mut line = String::new();
+            let file = of.lies.opens(name).map_err(|e| e.to_string());
+            let read = file?.read_to_string(&mut line);
+            read.map(|_| line).map_err(|e| e.to_string())
+        };
         if of.kind != "Images" {
-            let line = read(of.path.to_path_buf())?;
+            let line = read(None)?;
             assert!(!line.contains("panic"), "a fault in what reads it");
             let medium = Lines::medium(of.kind, &line)?;
             return Ok(Opened {
@@ -117,7 +126,7 @@ impl Media for Lines {
         }
         let (mut sizes, mut unreadable) = (Vec::new(), Vec::new());
         for file in of.files {
-            let medium = read(of.path.join(file)).and_then(|line| Lines::medium("Image", &line));
+            let medium = read(Some(file)).and_then(|line| Lines::medium("Image", &line));
             sizes.push(medium.as_ref().map_or([0, 0], Medium::size));
             unreadable.extend(medium.err().map(|reason| (file.clone(), reason)));
         }
@@ -549,6 +558,29 @@ fn a_link_that_comes_later_leads_nowhere() {
     let is_outside = |line: &&&String| line.contains("111") || line.contains("40");
     assert_eq!(heard.iter().find(is_outside), None);
     is_as_recorded(text, &told);
+    // Whoever read it before does not open it again either.
+    let lies = Arc::clone(&folder.media.lies.lock().unwrap()[0]);
+    assert!(lies.opens(None).is_err());
+}
+
+/// A file of a folder is opened only as long as it lies in the folder of the program.
+#[cfg(unix)]
+#[test]
+fn a_link_that_comes_to_a_folder_later_leads_nowhere() {
+    let mut folder = Folder::new("confined-folder");
+    folder.is_confined = true;
+    let outside = Folder::new("outside-folder");
+    folder.write("f/a.png", "Image 4 2");
+    folder.write("f/b.png", "Image 4 2");
+    outside.write("a.png", "Image 40 20");
+    let text = "(Images x :folder \"f/\")\n(count x)";
+    folder.performed(text, 1);
+    let lies = Arc::clone(&folder.media.lies.lock().unwrap()[0]);
+    assert!(lies.opens(Some("a.png")).is_ok());
+    fs::remove_file(folder.path.join("f/a.png")).unwrap();
+    std::os::unix::fs::symlink(outside.path.join("a.png"), folder.path.join("f/a.png")).unwrap();
+    assert!(lies.opens(Some("a.png")).is_err());
+    assert!(lies.opens(Some("b.png")).is_ok());
 }
 
 /// FILE-40: before a new version takes over, its files are loaded, and until then the one before plays on.

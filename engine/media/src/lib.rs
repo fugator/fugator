@@ -75,28 +75,19 @@ fn locked<T>(of: &Mutex<T>) -> MutexGuard<'_, T> {
     of.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// How often the program asks for the pictures of a film or a folder. What it read is kept for some ticks at least, also
-/// where they are slow.
-#[derive(Debug, Default)]
-struct Pace {
-    asked: Option<Instant>,
-    slow: Duration,
+/// When the program read something: by the clock, in which tick of `show`, and after how many of them the island that read
+/// it has its next tick.
+#[derive(Clone, Copy, Debug)]
+struct Read {
+    at: Instant,
+    tick: u64,
+    every: u64,
 }
 
-impl Pace {
-    /// A tick that is longer than this is a break.
-    const LONGEST: Duration = Duration::from_secs(10);
-
-    fn asks(&mut self, now: Instant) {
-        let since = self.asked.map(|asked| now.duration_since(asked));
-        // One tick may ask often, so a long time between two of them counts for some while.
-        self.slow = self.slow.mul_f64(0.99);
-        self.slow = self.slow.max(since.unwrap_or_default().min(Pace::LONGEST));
-        self.asked = Some(now);
-    }
-
-    /// How long something is kept that is to be kept so long, but for four ticks at least.
-    fn keeps(&self, least: Duration) -> Duration {
-        least.max(4 * self.slow)
+impl Read {
+    /// Whether the program does not need it any more: longer ago than this, and by four ticks of the island at least, as
+    /// they may be slow.
+    fn is_over(&self, least: Duration, tick: u64) -> bool {
+        self.at.elapsed() > least && tick - self.tick > 4 * self.every
     }
 }

@@ -1,14 +1,18 @@
 //! Single pictures and folders of pictures: what is there, when it is, and what is told of files that no one can read.
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use fugator::media::Opened;
+use fugator::media::{Lies, Media, Opened, Opening};
 use fugator::medium::{Fit, Inside, Onto};
 use fugator_media::Files;
 use image::{ExtendedColorType, ImageFormat};
 
-use super::{Folder, inside, number_of, opens, soon};
+use super::{Folder, inside, number_of, opens, soon, stands};
 
 impl Folder {
     /// Writes a picture of one grey.
@@ -34,7 +38,7 @@ const SMALL: Onto = Onto {
 
 /// The grey of the picture that stands there, as the number of its file.
 fn grey(of: &dyn Inside, number: usize, onto: Onto) -> Option<u8> {
-    let stands = of.stands(number, onto)?;
+    let stands = stands(of, number, onto)?;
     let texel = of
         .placed(stands, onto)?
         .texel(onto.size[0] / 2, onto.size[1] / 2);
@@ -131,7 +135,7 @@ fn a_file_that_no_one_can_read_does_not_count() {
     // The numbers stay those of the files.
     assert_eq!(grey(&*inside, 1, SMALL), Some(40));
     assert_eq!(grey(&*inside, 3, SMALL), Some(80));
-    assert_eq!(inside.stands(2, SMALL), None);
+    assert_eq!(stands(&*inside, 2, SMALL), None);
     // When a file comes, it is known already.
     folder.grey("e.png", 100, [8, 8]);
     let names = ["a.png", "b.png", "c.jpg", "d.png", "e.png"];
@@ -156,7 +160,7 @@ fn a_file_far_from_the_shown_one_is_told_when_it_is_read() {
     assert!(inside.unreadable().is_empty());
     let told = soon(|| {
         // It is beside this one.
-        inside.stands(2, SMALL);
+        stands(&*inside, 2, SMALL);
         Some(inside.unreadable()).filter(|all| !all.is_empty())
     });
     assert_eq!(told, [(3, "the file breaks off".to_string())]);
@@ -225,9 +229,75 @@ fn slow_ticks_find_the_pictures_of_a_folder_ready() {
 }
 
 #[test]
+fn pictures_that_the_program_does_not_read_any_more_go() {
+    let folder = Folder::new();
+    let names: Vec<String> = (0..12).map(|k| format!("{k:02}.png")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    for name in &names {
+        folder.grey(name, 50, [8, 8]);
+    }
+    let opened = folder.opens(&Files::default(), &names, Some([4, 4]));
+    let inside = inside(&opened);
+    // A break before, and one behind it: neither is taken for slow ticks.
+    stands(&*inside, 0, SMALL);
+    std::thread::sleep(Duration::from_secs(1));
+    (1..=8).for_each(|number| assert_eq!(soon(|| grey(&*inside, number, SMALL)), 50));
+    let begin = Instant::now();
+    while begin.elapsed() < Duration::from_secs(1) {
+        inside.ticks();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let is_there = |number: &usize| inside.placed(*number, SMALL).is_some();
+    // The one that the program read last stays with those beside it, as the program may go on there.
+    let there: Vec<usize> = (0..12).filter(is_there).collect();
+    assert_eq!(there, [7, 8, 9]);
+    assert_eq!(grey(&*inside, 8, SMALL), Some(50));
+}
+
+/// A folder that is out of reach from some time on.
+#[derive(Debug)]
+struct Closes(PathBuf, AtomicBool);
+
+impl Lies for Closes {
+    fn opens(&self, name: Option<&str>) -> io::Result<File> {
+        match self.1.load(Ordering::Relaxed) {
+            true => Err(io::ErrorKind::NotFound.into()),
+            false => self.0.opens(name),
+        }
+    }
+}
+
+#[test]
+fn a_file_is_opened_only_as_long_as_it_is_in_reach() {
+    let folder = Folder::new();
+    let files: Vec<String> = (0..9).map(|k| format!("{k}.png")).collect();
+    for name in &files {
+        folder.grey(name, 50, [8, 8]);
+    }
+    let closes = Arc::new(Closes(folder.0.clone(), AtomicBool::new(false)));
+    let lies: Arc<dyn Lies> = Arc::clone(&closes) as _;
+    let opened = Files::default().opens(&Opening {
+        kind: "Images",
+        path: &folder.0,
+        lies: &lies,
+        files: &files,
+        size: Some([4, 4]),
+        fit: Fit::Contain,
+        loops: false,
+    });
+    let inside = inside(&opened.unwrap());
+    closes.1.store(true, Ordering::Relaxed);
+    let told = soon(|| {
+        assert_eq!(grey(&*inside, 4, SMALL), None);
+        Some(inside.unreadable()).filter(|all| !all.is_empty())
+    });
+    assert!((3..=5).contains(&told[0].0), "{told:?}");
+}
+
+#[test]
 fn an_empty_folder_is_a_folder() {
     let folder = Folder::new();
     let opened = folder.opens(&Files::default(), &[], Some([4, 4]));
     assert_eq!(opened.medium.count(), 0);
-    assert_eq!(inside(&opened).stands(0, SMALL), None);
+    assert_eq!(stands(&*inside(&opened), 0, SMALL), None);
 }

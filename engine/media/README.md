@@ -61,7 +61,7 @@ the one before it stands or it is silent there, and `play` says that once.
   lies between 0 and 1.
 - **Colours of a film.** H.264 says itself which primaries and which matrix it has; where it does not, films from
   720 rows on count as BT.709 and smaller ones as BT.601. The numbers of a film in BT.709 or BT.601 get the curve
-  of sRGB, as programs that play films show them. HAP has numbers of sRGB, and its opacity is not multiplied in.
+  of sRGB, as programs that play films show them (MEDIA-03). HAP has numbers of sRGB, and its opacity is not multiplied in.
 - **Shape.** Texels count as square, whatever a film says of their shape, and one with interlaced rows shows both
   together.
 - **How long.** A film begins at the time 0 of its list of edits and lasts as long as its pictures; its sound ends
@@ -71,13 +71,15 @@ the one before it stands or it is silent there, and `play` says that once.
 - **Again.** When the file of a film is replaced, the new one goes on where the old one stands. A folder of
   pictures that changes keeps the pictures that are the same.
 - **At the next start.** Of a picture, a film or a sound no copy is kept, as it is of a `File`: one that cannot be
-  read when the program begins is not there. FILE-47 does not say clearly whether it means these too.
+  read when the program begins is not there (MEDIA-04).
 
 An `Image` keeps its file and what it is on up to four rasters. Of a folder the pictures stay that the program shows
-and those beside them; half a second after no one reads them any more they go. For a film 3 to 12 pictures are ready
-ahead of each place at which the program shows it, 256 MB of them in all where that is enough for three at each, and
-go when no one has read it for a second. Where the ticks are slow, all this stays for four ticks at least. A sound
-keeps up to 12 MB of its samples, about half a minute.
+and those beside them; half a second after no one reads them any more they go, but for those that the program read
+last. For a film 3 to 12 pictures are ready ahead of each place at which the program shows it, beside the one that
+stands there and the one before it: all these take up to 256 MB, or more where that is not enough for three ahead at
+each place, such as 330 MB for four places in a film of 1920 x 1080 texels. They go when no one has read the film for a
+second, but for the one that was shown last. All this stays for four ticks at least of the island that read it, as
+these may be slow. A sound keeps up to 12 MB of its samples, about half a minute.
 
 How long a jump in a film takes, during which the last picture stands (FILE-06), depends on how it is packed:
 
@@ -100,8 +102,9 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   12 milliseconds more, and what the device itself needs. A tick that comes later still finds the voice where it
   should be (FILE-11). Where a voice really is, is compared with the time that the program names, and beyond 40
   milliseconds it goes there (FILE-08, FILE-09); so far, one that begins late lacks nothing of its first stroke.
-- Ticks that come late and catch up again are not heard. Where they stay behind for a quarter of a second, as in a
-  program that is too slow, all sound goes back to where the program is, with a fade, and so again each time.
+- Ticks that come late and catch up again are not heard, if they do so within some four seconds or regain 40
+  milliseconds in each quarter of a second. Where they stay behind or are slower than that, as in a program that is
+  too slow, all sound goes back to where the program is, with a fade, and so again each time.
 - A voice fades in and out over 5 milliseconds, which is less than a block of 256 samples (FILE-09, FILE-12,
   DEVICE-64). At the very begin of a sound nothing fades in.
 - A device that has the rate of the file gets its samples as they are. Otherwise a sine of up to 15 000 Hz stays

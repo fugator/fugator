@@ -1,6 +1,8 @@
 //! The pictures, films and sounds of a program that plays, and its folders of pictures: read by whoever can
 //! ([`Media`]), and read anew when they change.
 
+use std::fs::File;
+use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
@@ -10,7 +12,7 @@ use super::watch::{Look, Place, Reads, Seen, Watch};
 use super::{Loaded, is_now, path_of};
 use crate::Size;
 use crate::command::{State, Told};
-use crate::media::{Media, Opened, Opening};
+use crate::media::{Lies, Media, Opened, Opening};
 use crate::medium::{Fit, Medium, in_order, is_a_picture};
 use crate::play::{Incoming, Peripheral};
 
@@ -29,6 +31,19 @@ pub(super) fn is_for_later(of: &Peripheral) -> bool {
 /// Whether a source of this kind is read by [`Media`].
 pub(super) fn is_one(kind: &str) -> bool {
     matches!(kind, "Image" | "Images" | "Video" | "Sound")
+}
+
+impl Lies for Place {
+    fn opens(&self, name: Option<&str>) -> io::Result<File> {
+        let place = match name {
+            Some(name) => &self.beside(format!("{}/{name}", self.path)),
+            None => self,
+        };
+        match place.is_in_reach() {
+            true => File::open(place.whole()),
+            false => Err(io::Error::new(ErrorKind::NotFound, "it is not there")),
+        }
+    }
 }
 
 /// Reads a source as the program declares it.
@@ -87,9 +102,11 @@ impl Reads for Reader {
         self.place.is_no_other().ok()?;
         let files = self.files()?;
         let path = self.place.whole();
+        let lies: Arc<dyn Lies> = Arc::new(self.place.clone());
         let opening = Opening {
             kind: self.kind,
             path: &path,
+            lies: &lies,
             files: &files,
             size: self.size,
             fit: self.fit,
@@ -302,10 +319,13 @@ impl Shown {
             };
             self.tells(state, told);
         }
-        // What only turns out when a picture is unpacked.
         let Some(medium) = &self.medium else { return };
-        let unreadable = medium.inside().map(|inside| inside.unreadable());
-        let unreadable = unreadable.filter(|all| !all.is_empty()).unwrap_or_default();
+        let Some(inside) = medium.inside() else {
+            return;
+        };
+        inside.ticks();
+        // What only turns out when a picture is unpacked.
+        let unreadable = inside.unreadable();
         if unreadable.is_empty() {
             return;
         }
