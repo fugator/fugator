@@ -249,10 +249,6 @@ fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
             target: Target::Name(used),
             ..
         } => inside.contains(&scoped.bindings[scoped.uses[*used].binding].form()),
-        Role::Prev {
-            target: Target::Unsaid(_),
-            ..
-        } => false,
         role => has_a_cell(role),
     })
 }
