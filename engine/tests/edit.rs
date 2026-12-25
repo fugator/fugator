@@ -717,7 +717,7 @@ fn the_name_of_a_step_stays() {
     holds(steps, table);
 }
 
-/// A program with a chain and with effects.
+/// A program with two `cond`.
 const SCENES: &str = "\
 (let [n (mod 7 3) b 0.25]
   (cond ((= n 2) (send (Gruss) -> pult))
@@ -726,6 +726,7 @@ const SCENES: &str = "\
         :else    (+ 0.1 b)))
 ";
 
+/// A program with a chain and with effects.
 const WALL: &str = "\
 (let [bild (|> (noise 3) (blur 2.0) (sharpen 0.5))
       an (< (time) 4.0)]
