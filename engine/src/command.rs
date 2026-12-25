@@ -322,8 +322,8 @@ pub enum Told {
     Refused { line: String, reason: String },
     /// How it is with a device from now on.
     Device { name: String, state: State },
-    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
-    /// line.
+    /// What a device delivered in this tick of `show`, that it went or came back, or that a picture was not there yet
+    /// when a tick read it, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
@@ -558,6 +558,7 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn loads(&mut self, sources: &[Peripheral]) {
+        self.disk.begun = self.begun;
         self.disk.loads(sources);
     }
 
@@ -571,6 +572,7 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn uses(&mut self, sources: Vec<&str>) {
+        self.disk.begun = self.begun;
         self.disk.uses(&sources);
     }
 
@@ -610,6 +612,11 @@ impl Host for Stage<'_, '_, '_> {
                 reason: reason.to_string(),
             },
         });
+    }
+
+    fn lacks(&mut self, k: u64, line: &str) {
+        let (at, after, line) = (k, self.ticks, line.to_string());
+        let _ = self.tell(Told::Heard { at, after, line });
     }
 
     fn passes_by(&mut self, device: &str, message: &Message) {

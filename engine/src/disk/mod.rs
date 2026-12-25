@@ -44,6 +44,8 @@ pub(crate) struct Disk {
     /// What reads pictures, films and sounds, if there is something, and how large the picture of the program is.
     media: Option<Arc<dyn Media>>,
     size: Size,
+    /// When the show began, as soon as it has.
+    pub(crate) begun: Option<Instant>,
     /// Of each source whose file was looked at how it looked, the types as which it was read, and whether it can be.
     known: HashMap<String, ((Look, String), bool)>,
     /// Whether the program plays already, whose ticks nothing may hold up.
@@ -195,6 +197,7 @@ impl Disk {
             writes,
             media: project.media().cloned(),
             size,
+            begun: None,
             known: HashMap::new(),
             is_playing: false,
             opened: Vec::new(),
@@ -291,7 +294,7 @@ impl Disk {
         let place = self.place(of)?;
         let media = self.media.as_ref();
         let media = media.ok_or("this program reads no pictures, films and sounds")?;
-        Ok(Reader::of(of, place, media, self.size))
+        Ok(Reader::of(of, place, media, (self.size, self.begun)))
     }
 
     /// Where a file of the program lies in which it writes.

@@ -15,6 +15,7 @@ use crate::Value;
 use crate::column::{Data, Extent, Raster};
 use crate::half::{from_bits, nearest};
 use crate::island::SECOND;
+use crate::late::Named;
 use crate::leaf::{self, Kind as Leaf, string_of};
 use crate::library::Vector;
 use crate::message::written;
@@ -23,7 +24,7 @@ use crate::read::Tree;
 use crate::unicode::normal;
 
 /// The reason to stop at a file that is longer or larger than the engine counts.
-const LARGE: &str = "a larger film or picture than the engine counts";
+pub(crate) const LARGE: &str = "a larger film or picture than the engine counts";
 
 /// What a program reads of a source from a file (FILE-76).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -369,11 +370,18 @@ fn parts(count: u32, begin: f64, length: f64, side: u32) -> Vec<Vec<(usize, f32)
 /// What stands in a file, for one that plays a program: its pictures, or its sound, which only what plays it knows.
 pub trait Inside: Any + Debug + Send + Sync {
     /// The number of the picture that stands where this one is asked for: this one, as soon as it is unpacked, and until
-    /// then the one of a film that was shown last (FILE-06); none before the first. Whoever asks for a picture is about
-    /// to show it, so what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one
-    /// tick of the island that asks to its next, at least one.
+    /// then the one of a film that was shown last before this tick of `show` (FILE-06, MEDIA-06); none before the first.
+    /// What it gives stays there until the next tick of `show` begins. Whoever asks for a picture is about to show it, so
+    /// what follows it can be made ready for this raster. `every`: how many ticks of `show` begin from one tick of the
+    /// island that asks to its next, at least one.
     fn stands(&self, _number: usize, _onto: Onto, _every: u64) -> Option<usize> {
         None
+    }
+
+    /// The first number of the picture of this number: a film whose pictures stand for different times has more numbers
+    /// than pictures.
+    fn first_number(&self, number: usize) -> usize {
+        number
     }
 
     /// A tick of `show` begins, whether the program reads something here in it or not. So it can be told how long no one
@@ -776,15 +784,33 @@ impl Medium {
         self.pictures.len()
     }
 
-    /// The picture of this number, or a grey of this number where nobody has read the file; none before the first one
-    /// is unpacked. `every`: see [`Inside::stands`].
-    pub(crate) fn picture(&self, number: usize, onto: Onto, every: u64) -> Option<Shown> {
+    /// The number of the picture that stands where this one is asked for, as whoever has read the file says it
+    /// ([`Inside::stands`]); where nobody has, each is there.
+    pub(crate) fn stands(&self, number: usize, onto: Onto, every: u64) -> Option<usize> {
         match &self.inside {
-            Some(inside) => {
-                let number = inside.stands(number, onto, every)?;
-                Some(Shown::Picture(number, Arc::clone(inside)))
+            Some(inside) => inside.stands(number, onto, every),
+            None => Some(number),
+        }
+    }
+
+    /// The picture of this number, or a grey of this number where nobody has read the file.
+    pub(crate) fn picture(&self, number: usize) -> Shown {
+        match &self.inside {
+            Some(inside) => Shown::Picture(inside.first_number(number), Arc::clone(inside)),
+            None => Shown::Grey(number, self.size),
+        }
+    }
+
+    /// By what a line of a script names the picture of this number that is not there in time; none where that cannot
+    /// be, as for an `Image`.
+    pub(crate) fn names(&self, number: usize) -> Option<Named> {
+        match self.kind {
+            "Video" => Some(Named::Number(number)),
+            "Images" => {
+                let picture = self.pictures.iter().find(|of| of.1 == number)?;
+                Some(Named::Name(picture.0.clone()))
             }
-            None => Some(Shown::Grey(number, self.size)),
+            _ => None,
         }
     }
 

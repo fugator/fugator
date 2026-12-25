@@ -120,6 +120,7 @@ fn a_film_that_begins_again_has_its_first_picture_ready() {
         size: Some(SIZE),
         fit: Fit::Contain,
         loops: true,
+        now: None,
     });
     let inside = inside(&film.unwrap());
     comes(&*inside, 48, 48);
@@ -130,6 +131,30 @@ fn a_film_that_begins_again_has_its_first_picture_ready() {
     std::thread::sleep(Duration::from_millis(200));
     for number in 0..3 {
         assert_eq!(seen(&*inside, number, ONTO), Some(number));
+    }
+}
+
+/// MEDIA-02: a film that comes into a show that has begun long ago stands in its first tick where the show is, and so one
+/// begins there that is read from its begin.
+#[test]
+fn a_film_that_comes_later_is_there_at_once() {
+    let path = file("steady.mp4");
+    for (now, loops, number) in [(1000, false, 25), (3000, true, 25), (90_000, false, 49)] {
+        let film = Files::default().opens(&Opening {
+            kind: "Video",
+            path: &path,
+            lies: &(Arc::new(path.clone()) as _),
+            files: &[],
+            size: Some(SIZE),
+            fit: Fit::Contain,
+            loops,
+            now: Some(Duration::from_millis(now)),
+        });
+        let inside = inside(&film.unwrap());
+        // Reading it takes some time too, and the show goes on meanwhile.
+        let stands = seen(&*inside, number, ONTO).unwrap();
+        assert!((number..number + 5).contains(&stands), "{stands}");
+        assert_eq!(seen(&*inside, 0, ONTO), Some(0));
     }
 }
 
@@ -176,7 +201,7 @@ fn a_film_whose_pictures_last_differently_long_keeps_its_times() {
         let number = time * 240 / 25 + 5;
         comes(&*inside, number, picture);
         // It is one picture as long as it stands.
-        let first = stands(&*inside, number, ONTO).unwrap();
+        let first = inside.first_number(number);
         assert!(first <= picture * 240 / 25 + 1, "{first} for {picture}");
     }
 }

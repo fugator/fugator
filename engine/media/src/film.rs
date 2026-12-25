@@ -101,8 +101,10 @@ struct Shared {
 struct State {
     heads: Vec<Head>,
     ready: Vec<Ready>,
-    /// The place that was shown last.
+    /// The place that was shown last before this tick of `show`, and those that are shown in it: one that is not ready
+    /// yet gives way to the former, also where another island is further on already (MEDIA-06).
     shown: Option<(usize, Onto)>,
+    shows: Vec<(usize, Onto)>,
     /// Places whose pictures no one can unpack.
     broken: Vec<usize>,
     /// Numbers of those that no one was told of.
@@ -219,6 +221,7 @@ pub(crate) struct Films {
 impl Films {
     /// Reads a `Video`.
     pub(crate) fn film(&self, of: &Opening<'_>) -> Result<Opened, String> {
+        let begun = Instant::now();
         let mut file = opened(&**of.lies)?;
         let container = Container::of(&mut file)?;
         let track = container.pictures;
@@ -258,15 +261,24 @@ impl Films {
             ready: vec![ready(0, &*first)],
             ..State::default()
         };
-        let mut place = 0;
+        // Where the program shows it as soon as it is open: the first picture, but for one that took the place of another
+        // file, and one that goes by the clock of a show that has begun long ago.
         let before = locked(&self.open).get(of.path).and_then(Weak::upgrade);
-        if let Some(seconds) = before.and_then(|before| before.stands_at()) {
-            let there = plan.place(plan.number_at(seconds));
-            if let Ok(picture) = unpack(there) {
+        let before = before.and_then(|before| before.stands_at());
+        let now = || Some((of.now? + begun.elapsed()).as_secs_f64());
+        let mut place = 0;
+        for near in [0, LEAST] {
+            let Some(seconds) = before.or_else(now) else {
+                break;
+            };
+            let there = plan.place(plan.number_in(seconds, of.loops));
+            // The way there may have taken so long that the show is far ahead again.
+            if there > place + near {
+                let Ok(picture) = unpack(there) else { break };
                 place = there;
                 state.ready.push(ready(place, &*picture));
-                state.shown = Some((place, onto));
             }
+            state.shown = Some((place, onto));
         }
         state.heads.push(Head {
             id: 0,
@@ -369,7 +381,7 @@ impl Shared {
         }
     }
 
-    /// Whether a picture is needed soon, or was just shown.
+    /// Whether a picture is needed soon, or was just shown: what a tick was told that it stands is there until the next.
     fn is_needed(&self, state: &State, place: usize, onto: Onto) -> bool {
         let ahead = state.ahead(onto);
         let is_near = |head: &Head| {
@@ -377,7 +389,12 @@ impl Shared {
             let by = if head.is_backwards { -by } else { by };
             head.onto == onto && (-1..=ahead).contains(&by)
         };
-        state.shown == Some((place, onto)) || state.heads.iter().any(is_near)
+        let mut shown = state.shown.iter().chain(&state.shows);
+        // Whoever begins a film finds its first picture, wherever the show is.
+        let is_the_first = || place == 0 && state.heads.iter().all(|head| head.asked.is_none());
+        shown.any(|shown| *shown == (place, onto))
+            || state.heads.iter().any(is_near)
+            || is_the_first()
     }
 
     /// Makes pictures ready for a head until the program does not ask there any more.
@@ -584,8 +601,10 @@ impl Inside for Film {
         let place = shared.plan.place(number);
         let mut state = locked(&shared.state);
         let new = shared.asks(&mut state, place, onto, every);
-        if state.is_ready(place, onto) {
-            state.shown = Some((place, onto));
+        let is_ready = state.is_ready(place, onto);
+        if is_ready {
+            state.shows.retain(|shown| *shown != (place, onto));
+            state.shows.push((place, onto));
         }
         let shown = state.shown.filter(|shown| shown.1 == onto);
         drop(state);
@@ -594,11 +613,24 @@ impl Inside for Film {
             let shared = Arc::clone(shared);
             std::thread::spawn(move || shared.begins(id));
         }
-        shown.map(|shown| self.shared.plan.number(shown.0))
+        match is_ready {
+            true => Some(number),
+            false => shown.map(|shown| self.shared.plan.number(shown.0)),
+        }
+    }
+
+    fn first_number(&self, number: usize) -> usize {
+        let plan = &self.shared.plan;
+        plan.number(plan.place(number))
     }
 
     fn ticks(&self) {
-        locked(&self.shared.state).tick += 1;
+        let mut state = locked(&self.shared.state);
+        state.tick += 1;
+        if let Some(last) = state.shows.pop() {
+            state.shown = Some(last);
+            state.shows.clear();
+        }
     }
 
     fn placed(&self, number: usize, onto: Onto) -> Option<Arc<Placed>> {
@@ -749,6 +781,25 @@ mod tests {
             film.stands(of(tick), ONTO, 1)
         });
         ticks.collect()
+    }
+
+    /// FILE-06, MEDIA-06: what is not ready yet gives way to what was shown last before this tick of `show`, not to what
+    /// is shown in it elsewhere.
+    #[test]
+    fn until_a_picture_is_ready_the_one_before_this_tick_stands() {
+        let (film, _) = slow(Duration::from_millis(1));
+        assert_eq!(film.stands(5, ONTO, 1), None);
+        assert_eq!(asked(&film, 30, |_| 5).last(), Some(&Some(5)));
+        film.ticks();
+        assert_eq!(film.stands(6, ONTO, 1), Some(6));
+        assert_eq!(film.stands(400, ONTO, 1), Some(5));
+        assert!(film.placed(5, ONTO).is_some());
+        film.ticks();
+        assert_eq!(film.stands(400, ONTO, 1), Some(6));
+        // A tick in which no one reads the film changes nothing.
+        film.ticks();
+        film.ticks();
+        assert_eq!(film.stands(400, ONTO, 1), Some(6));
     }
 
     #[test]

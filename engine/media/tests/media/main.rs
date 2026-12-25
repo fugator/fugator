@@ -50,6 +50,7 @@ fn opens(
         size,
         fit: Fit::Contain,
         loops: false,
+        now: None,
     })
 }
 

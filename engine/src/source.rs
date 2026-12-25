@@ -14,6 +14,7 @@ use crate::check::{Checked, NON_FINITE};
 use crate::device::{self, Declaration, Kind};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
+use crate::late::Late;
 use crate::medium::{Look, Medium};
 use crate::part::{self, FAULT};
 use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
@@ -83,7 +84,7 @@ impl Control {
 }
 
 /// What a line of a script does.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Moves {
     /// The fader of this one of [`Sources::controls`] stands on the value from this tick on.
     Fader(usize),
@@ -98,7 +99,7 @@ enum Moves {
 }
 
 /// What a line says of a device.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Says {
     /// It delivers the value at this output.
     Delivers(usize),
@@ -106,6 +107,8 @@ enum Says {
     Holds(usize),
     /// No one can read its new content.
     Unreadable,
+    /// This picture is not there yet in this tick (MEDIA-05).
+    Lacks(Late),
     Gone,
     Back,
 }
@@ -170,7 +173,7 @@ impl<'r> Script<'r> {
             Ok(Happens {
                 line: number,
                 k: of.k,
-                moves: of.moves,
+                moves: of.moves.clone(),
                 value: value.map_err(|reason| Halt { reason, line })?,
             })
         });
@@ -293,6 +296,15 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str) -> Option<Line<'
                     _ if !device.is_set_up() => return None,
                     ":gone" => Says::Gone,
                     ":unreadable" => Says::Unreadable,
+                    _ if port == ":late" => {
+                        match Late::written(device.kind.name, &read::read(rest).ok()?)? {
+                            Ok(late) => Says::Lacks(late),
+                            Err(reason) => {
+                                medium = Some(Err(reason));
+                                Says::Unreadable
+                            }
+                        }
+                    }
                     _ => Says::Holds(content),
                 };
                 let holds = matches!(says, Says::Holds(_));
@@ -372,11 +384,16 @@ enum Sends {
     Begins(usize, bool),
     /// This stands in the file of this source from the beginning; none where it is gone.
     Loads(usize, Option<Value>),
+    /// This picture of this source is not there yet.
+    Lacks(usize, Late),
 }
 
 /// A device in a run, as what the script says of it needs it.
 #[derive(Clone)]
 struct Delivering {
+    /// The first tick of `show` of the program, or of the version that a swap brought it with: what stands in the file
+    /// of a source then is there from the beginning (MEDIA-02).
+    from: u64,
     is_there: bool,
     /// It has delivered something, or a file of a source was there.
     has_delivered: bool,
@@ -431,6 +448,7 @@ impl Show {
                 Ok((output, computed(start.ok_or(FAULT)?)?))
             });
             devices.push(Delivering {
+                from: Clock::SHOW.first_from(now),
                 is_there: of.is_set_up() && !of.is_a_source(),
                 has_delivered: false,
                 is_read_once: of.says(tree, ":watch", "false"),
@@ -515,15 +533,28 @@ impl Show {
                 self.sends.push_back((k, Sends::To(output, value)));
             }
             Moves::Device(of, says) => {
-                match says {
-                    Says::Delivers(output) => fits(output, &value, scoped, checked)?,
+                match &says {
+                    Says::Delivers(output) => fits(*output, &value, scoped, checked)?,
                     Says::Holds(content) => {
                         if !matches!(value, Value::Medium(_)) {
-                            fits(content, &value, scoped, checked)?;
+                            fits(*content, &value, scoped, checked)?;
                         }
                         // It is not read anew (FILE-66).
                         let device = &self.devices[of];
                         if device.is_read_once && device.has_delivered {
+                            return Err(NO_LINE);
+                        }
+                    }
+                    // Another line of this tick must not say something else of it.
+                    Says::Lacks(late) => {
+                        let mut here = self.sends.iter().rev().take_while(|sent| sent.0 == k);
+                        let is_another = |sent: &(u64, Sends)| match &sent.1 {
+                            Sends::Lacks(source, said) => {
+                                *source == of && said.picture == late.picture && said != late
+                            }
+                            _ => false,
+                        };
+                        if here.any(is_another) {
                             return Err(NO_LINE);
                         }
                     }
@@ -538,7 +569,7 @@ impl Show {
 
     /// What this device says in tick `k`: a value, and with it that it has delivered something; or it goes, and
     /// what it delivers last comes before that, or it comes back. Before the first tick that only says whether it
-    /// is there when the run begins (DEVICE-52).
+    /// is there when the run begins (DEVICE-52), and of a source that a swap brings before the first one behind it.
     fn hears(
         &mut self,
         k: u64,
@@ -549,12 +580,16 @@ impl Show {
         let (device, outside) = (&mut self.devices[of], &scoped.outside);
         let declared = &outside.sources.devices[of];
         let mut send = |sends: Sends| self.sends.push_back((k, sends));
+        if let Says::Lacks(late) = says {
+            send(Sends::Lacks(of, late));
+            return Ok(());
+        }
         if let Some(content) = declared.content {
             // Whatever it says, whether the source is there arrives too (FILE-65, FILE-69).
             let (is_there, is_gone) = (matches!(says, Says::Holds(_)), matches!(says, Says::Gone));
             let is_a_file = Look::File.is_given_by(declared.kind.name);
             device.is_there = is_there;
-            if k == 0 {
+            if k <= device.from {
                 send(Sends::Begins(of, is_there));
                 if is_there || is_gone {
                     device.has_delivered = is_there;
@@ -586,7 +621,9 @@ impl Show {
             }
             Says::Gone => false,
             Says::Back => true,
-            Says::Holds(_) | Says::Unreadable => unreachable!("only a source has a content"),
+            Says::Holds(_) | Says::Unreadable | Says::Lacks(_) => {
+                unreachable!("only a source has a content")
+            }
         };
         if !is_back && device.is_there && device.has_delivered {
             for (output, start) in device.last.clone()? {
@@ -617,7 +654,7 @@ impl Show {
     ) -> Result<(), &'static str> {
         let control = match of.moves {
             Moves::Fader(control) => control,
-            Moves::Device(_, Says::Gone | Says::Back | Says::Unreadable) => {
+            Moves::Device(_, Says::Gone | Says::Back | Says::Unreadable | Says::Lacks(_)) => {
                 return self.place(of, scoped, checked);
             }
             _ => {
@@ -660,6 +697,7 @@ impl Show {
                 continue;
             };
             let device = &mut self.devices[of];
+            device.from = before.devices[last].from;
             device.is_there = before.devices[last].is_there;
             device.has_delivered = before.devices[last].has_delivered;
             let declared = &new.outside.sources.devices[of];
@@ -695,6 +733,7 @@ impl Show {
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
+        post.stands.begins();
         for fader in &mut self.faders {
             if fader.shown.is_none() && fader.sent.is_none() {
                 fader.sent = post.last(fader.output).cloned();
@@ -714,6 +753,7 @@ impl Show {
                 Sends::To(output, value) => post.send(output, at, at, &value)?,
                 Sends::Begins(device, is_there) => post.begins_with(device, is_there),
                 Sends::Loads(device, content) => post.begins_with_content(device, content),
+                Sends::Lacks(device, late) => post.stands.lacks(device, late),
             }
         }
         Ok(())

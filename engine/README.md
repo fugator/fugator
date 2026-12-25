@@ -524,6 +524,7 @@ src/files.rs          what the commands read from files, also when they change, 
 src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
 src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/late.rs           which pictures were not there yet when a tick read them, and what stood instead
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
 src/speakers.rs       the outputs for sound of a program that plays
@@ -808,8 +809,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 - A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
   another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
   three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
-- The source of a program that a swap brings along is read before the swap; what stands there comes in with its
-  first tick, so the second one is the first to see it (FILE-65). The first one is to see it already (MEDIA-02, #746).
+- The source of a program that a swap brings along is read before the swap, and the first tick sees what stands there,
+  as at the begin of a program (MEDIA-02).
 - A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
   other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
   write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
@@ -841,16 +842,17 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
   such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
-  files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
-  picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
-  there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
-  recording is to hold it (#746).
+  files how large and how long they are and which picture belongs to each time. It does not know the texels.
+- Where a picture was not unpacked yet when a tick read it, so that the one before it stood or none (FILE-06, FILE-24),
+  the recording holds that as well, as an input of the tick: `film :late 26 :shows 25`, or `fotos :late "a.jpg"` of a
+  folder (MEDIA-05). What stands is found out once in a tick of `show`, for all that read it there (MEDIA-06).
+- A film that comes into a show that has begun long ago, with a swap or because the program reads it only then, is
+  opened where the clock of `main` is, so that its first tick shows it (MEDIA-02).
 - There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
   through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
 - A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
-  (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
-  begin (#746).
+  (MEDIA-01). Where the name now stands for another file, the voice ends and a new one begins.
 - A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
   of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
   of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
@@ -919,8 +921,8 @@ With `--json` each thing that is told is one line of data, in the order it happe
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device, as `took` is one that was typed, and `missed` a message that
-nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
+`heard` is a line that came from a device, or one that says that a picture was not there in time, as `took` is one that
+was typed, and `missed` a message that nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.
 Without `--json` the ticks are the lines that `run` prints, and what was refused, missed, swapped, kept or

@@ -6,7 +6,7 @@ use std::io::{self, ErrorKind};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::watch::{Look, Place, Reads, Seen, Watch};
 use super::{Loaded, is_now, path_of};
@@ -55,12 +55,19 @@ pub(super) struct Reader {
     size: Option<[u32; 2]>,
     fit: Fit,
     loops: bool,
+    /// When the show began by whose time a film goes; none where it has not yet, and where the program says the time.
+    begun: Option<Instant>,
     /// Whether it could be read the last time.
     was_read: bool,
 }
 
 impl Reader {
-    pub(super) fn of(of: &Peripheral, place: Place, media: &Arc<dyn Media>, size: Size) -> Reader {
+    pub(super) fn of(
+        of: &Peripheral,
+        place: Place,
+        media: &Arc<dyn Media>,
+        (size, begun): (Size, Option<Instant>),
+    ) -> Reader {
         let word = |name: &str| of.options.get(name).map(String::as_str);
         Reader {
             media: Arc::clone(media),
@@ -74,6 +81,7 @@ impl Reader {
             },
             fit: word(":fit").and_then(Fit::of).unwrap_or_default(),
             loops: word(":loop") == Some("true"),
+            begun: begun.filter(|_| of.kind == "Video" && of.goes_by_the_clock),
             was_read: true,
         }
     }
@@ -111,6 +119,7 @@ impl Reads for Reader {
             size: self.size,
             fit: self.fit,
             loops: self.loops,
+            now: self.begun.map(|begun| begun.elapsed()),
         };
         // What decodes a file comes from outside, and a broken file may find a fault in it.
         let read = catch_unwind(AssertUnwindSafe(|| self.media.opens(&opening)));

@@ -63,13 +63,15 @@ kind of damage. The engine reads the same bytes in a program that plays, and mus
 same line. What the message says beside the line is not compared. A copy with a power of four digits or more is left
 out, as the model writes such a number out.
 
-## What the host does with a voice
+## What the host does with voices, late pictures and a new version
 
 That a voice waits, goes on or jumps in a tick, and where in its sound (FILE-08 to FILE-12, FILE-96), no value of a
 program shows. So the source `voices` compares it by itself: `voices.py` draws sixty programs with several voices whose
-times go on, stand still and jump, and which come and go. `model.py` asks `voices_played` for each tick, and the engine
-plays the same program while the lines of its script come in. What is heard of it, no one compares: how a voice fades,
-the model does not compute (FILE-09).
+times go on, stand still and jump, and which come and go. Most of them another version replaces while they play, also
+one that has other files under the same names (MEDIA-01, MEDIA-02), and lines of the script say that pictures of a film
+and of a folder were not there in time (MEDIA-05). `model.py` asks `voices_played` for each tick, and beside the voices
+for the value of `main`; the engine plays the same program while the lines of its script come in. What is heard of it, no
+one compares: how a voice fades, the model does not compute (FILE-09).
 
 To hunt with other copies, and more of them:
 

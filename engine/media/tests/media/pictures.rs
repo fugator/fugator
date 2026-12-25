@@ -284,6 +284,7 @@ fn a_file_is_opened_only_as_long_as_it_is_in_reach() {
         size: Some([4, 4]),
         fit: Fit::Contain,
         loops: false,
+        now: None,
     });
     let inside = inside(&opened.unwrap());
     closes.1.store(true, Ordering::Relaxed);

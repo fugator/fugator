@@ -499,6 +499,7 @@ mod tests {
                 .collect(),
             is_set_up: true,
             fields: Vec::new(),
+            goes_by_the_clock: false,
         }
     }
 
@@ -516,6 +517,7 @@ mod tests {
                 .into(),
             is_set_up: true,
             fields: Vec::new(),
+            goes_by_the_clock: false,
         };
         let mut network = Network::default();
         network.opens(&[device("a")]);

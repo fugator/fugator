@@ -557,6 +557,7 @@ mod tests {
             size: None,
             fit: Fit::Contain,
             loops: false,
+            now: None,
         })?;
         let inside: Arc<dyn Any + Send + Sync> = Arc::clone(opened.medium.inside().unwrap()) as _;
         Ok(Arc::clone(&inside.downcast::<Heard>().unwrap().0))

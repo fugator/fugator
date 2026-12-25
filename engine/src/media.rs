@@ -7,6 +7,7 @@ use std::fs::File;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
 use crate::medium::{Fit, Medium};
 
@@ -43,6 +44,9 @@ pub struct Opening<'o> {
     pub fit: Fit,
     /// Whether it begins again at its end (FILE-05).
     pub loops: bool,
+    /// How long the show goes on by now, where the program reads the film without a time and so sees the picture of that
+    /// time (FILE-02); none before the show begins.
+    pub now: Option<Duration>,
 }
 
 /// Where a source lies. Whoever reads from it, also later, opens it here each time.
