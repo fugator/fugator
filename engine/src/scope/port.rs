@@ -9,12 +9,16 @@ use super::events::Paths;
 use super::source::is_source;
 use super::{Context, Role, Step, Walk};
 use crate::calls::LARGE;
+use crate::device::Ports;
 use crate::effect::{BUILT_IN, SIGNATURES, TARGETS};
 use crate::island::Island;
 use crate::leaf::{self, Kind};
 use crate::part::{self, FAULT};
 use crate::port::{Entry, How, Options, Output, Outside, Owner, Read, to_input};
 use crate::read::Tree;
+
+/// The type of what a pen delivers, which the checker does not know (SRC-03).
+const PEN_EVENT: &str = "PenEvent";
 
 impl<'a> Walk<'_, 'a> {
     /// What stands outside of `main`, before the walk begins: a reader may stand before what it reads. An
@@ -38,8 +42,7 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.written = named.map(str::to_string).collect();
         for &top in tree.tops() {
             let children = tree.children(top);
-            let head = tree.head(top).filter(|_| !tree.is_a_chain(top));
-            if let Some(head) = head.filter(|head| is_a_declaration(head)) {
+            if let Some(head) = tree.head(top).filter(|head| is_a_declaration(head)) {
                 self.declare(top, head);
             }
             match tree.head(top) {
@@ -157,8 +160,8 @@ impl<'a> Walk<'_, 'a> {
         faults
     }
 
-    /// The types that the entries name (PORT-17). The checker reads that of an input only where it knows what
-    /// the input reads: what the show sends to it, or an output of an island or of a device that names its types.
+    /// The types that the entries name (PORT-17), those of the inputs too: an input has the type that its entry names
+    /// (PORT-42), and gives it to what the show sends to it (SRC-08).
     pub(super) fn types_of_ports(&mut self) {
         let mut islands = std::mem::take(&mut self.out.outside.islands);
         for (index, island) in islands.iter_mut().enumerate() {
@@ -177,27 +180,18 @@ impl<'a> Walk<'_, 'a> {
         }
         for island in &mut islands {
             for entry in &mut island.inputs {
-                let outside = &self.out.outside;
-                let output = match entry.from.map(|from| self.leaf(from)) {
-                    None => outside.output("show", &to_input(&island.name, &entry.word)),
-                    Some(source) => source.and_then(|source| outside.output(source, &entry.word)),
-                };
-                let is_known = output.is_some_and(|output| {
-                    let of = &outside.outputs[output];
-                    let is_typed = match of.owner {
-                        Owner::Island(_) => true,
-                        Owner::Device(k) => outside.sources.devices[k].names_its_outputs(),
-                        Owner::Main | Owner::Show => false,
-                    };
-                    entry.from.is_none() || is_typed
-                });
-                if !is_known {
+                if self.is_as_the_pen_says(entry) {
+                    entry.is_of_a_pen = true;
                     continue;
                 }
                 entry.declared = self.type_of_a_port(entry);
-                if let Some(output) = output.filter(|_| entry.from.is_none()) {
-                    let output = &mut self.out.outside.outputs[output];
-                    output
+                if entry.from.is_some() {
+                    continue;
+                }
+                let outside = &mut self.out.outside;
+                let output = outside.output("show", &to_input(&island.name, &entry.word));
+                if let Some(output) = output {
+                    outside.outputs[output]
                         .declared
                         .get_or_insert_with(|| entry.declared.clone());
                 }
@@ -206,11 +200,55 @@ impl<'a> Walk<'_, 'a> {
         self.out.outside.islands = islands;
     }
 
+    /// Whether an input reads events of a pen and names them as the pen does, or a port that the device does not have:
+    /// the checker does not know the type of these events (SRC-03).
+    fn is_as_the_pen_says(&self, entry: &Entry) -> bool {
+        let is_named = |of: usize| self.leaf(of) == Some(PEN_EVENT);
+        let outside = &self.out.outside;
+        let source = entry.from.and_then(|from| self.leaf(from));
+        let Some(source) = source.filter(|_| is_named(entry.of)) else {
+            return false;
+        };
+        let Some(device) = outside.sources.device(source) else {
+            return false;
+        };
+        let text = |of: usize, events: bool| match events {
+            true => events_of(&self.tree.text(of)),
+            false => self.tree.text(of),
+        };
+        let delivers = |name: &str| match device.kind.ports {
+            Ports::Brings(outputs) => {
+                let mut outputs = outputs.iter().filter(|of| of.name == name);
+                match outputs.any(|of| of.is_of_a_pen()) {
+                    true => events_of(PEN_EVENT),
+                    false => String::new(),
+                }
+            }
+            _ => device
+                .entry(name)
+                .map_or(String::new(), |of| text(of.of, of.events)),
+        };
+        let has_none = outside.output(source, &entry.word).is_none();
+        let gives_these = has_none || delivers(&entry.word) == text(entry.of, entry.events);
+        let is_a_type_of_the_program = self.definitions.types.contains_key(PEN_EVENT);
+        !is_a_type_of_the_program && gives_these
+    }
+
     pub(super) fn type_of_a_port(&mut self, entry: &Entry) -> Declared {
         let mut reading = Reading::default();
         let declared = self.type_in(entry, &mut reading);
         self.read_types(&reading);
         declared
+    }
+
+    /// The type of an entry of a device that nobody reads and that has one the device can deliver: the checker looks at
+    /// it, and nothing computes with it. None where it is one that the engine lacks.
+    pub(super) fn type_of_an_idle_port(&mut self, entry: &Entry) -> Option<Declared> {
+        let mut reading = Reading::default();
+        let declared = self.type_in(entry, &mut reading);
+        let is_lacking = reading.drops_what_the_engine_lacks();
+        self.read_types(&reading);
+        (!is_lacking).then_some(declared)
     }
 
     /// The type of a port that nobody reads: the checker does not look at it. None where it is none that the
@@ -264,6 +302,7 @@ impl<'a> Walk<'_, 'a> {
             declared: Declared::Untyped,
             events,
             is_unread: events && one.is_none(),
+            is_of_a_pen: false,
             from: first(":from"),
             init: options.init,
             on: first(":on").is_some(),
@@ -284,7 +323,7 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    fn number(&self, node: usize) -> Option<&'a str> {
+    pub(super) fn number(&self, node: usize) -> Option<&'a str> {
         self.leaf(node).filter(|t| leaf::kind(t) == Kind::Number)
     }
 
@@ -303,7 +342,7 @@ impl<'a> Walk<'_, 'a> {
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
         self.of_a_source(node, (children[1], children[2]), false);
-        self.reader(node, node, (source, port), &options, false);
+        self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
     }
@@ -330,7 +369,7 @@ impl<'a> Walk<'_, 'a> {
         if entry.on {
             self.open_at(entry.node, SIGNATURES);
         }
-        self.reader(entry.name, entry.node, read, &entry.options, true);
+        self.reader(entry.name, entry.node, read, &entry.options, Some(&entry));
         let read = self
             .out
             .outside
@@ -368,16 +407,17 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Notes a reader and what the checker finds on it, in the line of the node `at`.
+    /// Notes a reader and what the checker finds on it, in the line of the node `at`. It may be this input of an
+    /// island.
     fn reader(
         &mut self,
         node: usize,
         at: usize,
         (source, port): (&str, &str),
         options: &Options,
-        is_input: bool,
+        input: Option<&Entry>,
     ) {
-        let line = self.line(at);
+        let (line, is_input) = (self.line(at), input.is_some());
         let output = self.out.outside.output(source, port);
         if source == "show" {
             self.beside_a_show(node, port);
@@ -386,10 +426,15 @@ impl<'a> Walk<'_, 'a> {
         let mut events = reads_all;
         if let Some(output) = output {
             let of = &self.out.outside.outputs[output];
-            events |= of.events;
-            let has_no_start = options.init.is_none() && of.init.is_none();
+            // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
+            // has the same names (E-NAME-02).
+            let own = input.filter(|entry| entry.from.is_none());
+            let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
+            events |= of.0;
+            let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
+            let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
-            let is_too_much = of.events && !is_input && (options.read || options.init.is_some());
+            let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();
             if !events && has_no_start {
                 self.found("E-PORT-02", line);
@@ -401,6 +446,14 @@ impl<'a> Walk<'_, 'a> {
             if reads_all && is_a_control {
                 self.open_at(node, SIGNATURES);
             }
+        }
+        // What a `Folder` says of each file, whether it was written, is a `Result` (FILE-89).
+        let devices = &self.out.outside.sources.devices;
+        let is_a_result = devices.iter().any(|of| {
+            matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
+        });
+        if is_a_result && output.is_some() {
+            self.open_at(node, part::LIBRARY);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {
@@ -522,6 +575,11 @@ impl<'a> Walk<'_, 'a> {
             .filter(|&(node, output, offset)| !self.offset_fits(output, offset, !reached[node]));
         wrong.map(|(node, ..)| ("E-FORM-03", node)).collect()
     }
+}
+
+/// How the type of events of these is written.
+fn events_of(of: &str) -> String {
+    format!("(Events {of})")
 }
 
 pub(super) fn reader_options(tree: &Tree<'_>, pairs: &[(&str, usize)], known: &[&str]) -> Options {

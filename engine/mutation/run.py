@@ -109,6 +109,8 @@ def probe(out, jobs):
     for n, fault in together.faults.items():
         name = fault['name']
         expected = {alone[name][1], together.summary(n)}
+        if expected == {'Unviable', 'without a switch'}:
+            continue                  # a lint: the run builds such a fault alone, and there it is refused
         if expected != {'Unviable'} and expected != {PROBE[fault['file']]}:
             wrong.append(f'{name}: alone {alone[name][1]}, with a switch {together.summary(n)}')
             continue

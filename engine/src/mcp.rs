@@ -14,11 +14,13 @@ mod performing;
 mod request;
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::Duration;
 
 use crate::command::{Opens, Rehearsal, computes, in_short, rehearse};
 use crate::files::{Record, Root, files_of, gathered};
 use crate::json::Json;
+use crate::media::Media;
 use crate::picture::Picture;
 use crate::project::{File, Project};
 use crate::{Size, Value};
@@ -71,7 +73,8 @@ const TOOLS: [Tool; 6] = [
         name: "play",
         reads_only: false,
         says: "Lets a program run on in time, 60 ticks in a second, until stop ends it. What happens \
-               outside comes in with send. One program plays at a time.",
+               outside comes in with send. It reads its files, from the folder in which the program lies, \
+               and writes none. One program plays at a time.",
         takes: &["program", "file", "others", "size", "record"],
     },
     Tool {
@@ -87,8 +90,10 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. Gives which it took, with the tick \"at\" of show, 120 in a second, \
-               and \"after\", the number of the tick before it as look counts them, 60 in a second; and \
+               1.5, or a trigger. In a program of several modules a value calls what one of them \
+               defines by its name, as in speed (technik/half); the Control itself stands without \
+               one. Gives which it took, with the tick \"at\" of show, 120 in a second, and \
+               \"after\", the number of the tick before it as look counts them, 60 in a second; and \
                which it refused, with the reason.",
         takes: &["lines"],
     },
@@ -167,6 +172,8 @@ pub struct Server {
     limit: Duration,
     /// Where the rasters and pools of the programs compute; without it on the CPU.
     device: Option<Opens>,
+    /// What reads their pictures, films and sounds.
+    media: Option<Arc<dyn Media>>,
     performing: Option<Performing>,
 }
 
@@ -177,6 +184,7 @@ impl Default for Server {
             folder: None,
             limit: LIMIT,
             device: None,
+            media: None,
             performing: None,
         }
     }
@@ -202,6 +210,11 @@ impl Server {
     /// The rasters and pools of its programs compute on this device, which each of them opens anew.
     pub fn on(self, device: Option<Opens>) -> Server {
         Server { device, ..self }
+    }
+
+    /// This reads the pictures, films and sounds of its programs, and plays their sound.
+    pub fn reading(self, media: Option<Arc<dyn Media>>) -> Server {
+        Server { media, ..self }
     }
 
     /// The answer to one line of the client, if it gets one: a notification does not.
@@ -237,7 +250,7 @@ impl Server {
                 if self.performing.as_ref().is_some_and(Performing::goes_on) {
                     return Err("a program plays already: stop it first".to_string());
                 }
-                let project = self.project(given)?;
+                let project = self.project(given)?.performing();
                 let record = given.get("record").and_then(Json::text);
                 let record = record.map(|name| self.new_file(name)).transpose()?;
                 let record = record.map(|to| Record::of(&project, &to)).transpose()?;
@@ -246,7 +259,7 @@ impl Server {
                 Ok(self.performing.insert(performing).begun())
             }
             "swap" => {
-                let project = self.project(given)?;
+                let project = self.project(given)?.performing();
                 let confirm = given.get("confirm") == Some(&Json::Bool(true));
                 self.playing()?.swapped(project, confirm)
             }
@@ -335,12 +348,8 @@ impl Server {
         // A link in a folder can lead out of it.
         let record = self.performing.as_ref().and_then(Performing::record);
         let others = inside(files_of(&inside(others.collect())?, record)?)?;
-        gathered(
-            root,
-            &others,
-            record,
-            self.folder.as_deref().unwrap_or(Path::new("")),
-        )
+        let project = gathered(root, &others, record, self.folder.as_deref())?;
+        Ok(project.confined().with_media(self.media.clone()))
     }
 
     /// The path of what lies in the folder under this name.

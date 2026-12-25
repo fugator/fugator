@@ -605,7 +605,7 @@ impl<'t, 'a> Draft<'t, 'a> {
                 self.meanings.slot(around) == Slot::Part
                     || matches!(
                         form,
-                        Some("if" | "when" | "catch" | "try" | "prev" | "readback")
+                        Some("if" | "when" | "cond" | "catch" | "try" | "prev" | "readback")
                     )
             })
     }
@@ -1152,7 +1152,9 @@ pub(super) fn does_something(of: &Meanings<'_, '_>, mut node: usize) -> bool {
                 "send" | "emit" | "output" | "Save" | "nothing" | "when" | "sequence" | "repeat"
                 | "wait",
             ) => return true,
-            Some("let" | "do" | "if" | "every-when" | "every" | "reset-when" | "for-each") => {
+            Some(
+                "let" | "do" | "if" | "cond" | "every-when" | "every" | "reset-when" | "for-each",
+            ) => {
                 let children = tree.children(node);
                 node = children[children.len() - 1];
             }

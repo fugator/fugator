@@ -1,7 +1,8 @@
 # engine/gpu
 
-The part of the engine that computes on the GPU, and the only one that depends on wgpu
-([ADR-0117](../../docs/decisions/ADR-0117.md)). It grows beside the part for the CPU and computes
+The part of the engine that computes on the GPU, and beside the one for the window
+([../window](../window/README.md)) the only one that depends on wgpu
+([ADR-0117](../../docs/decisions/ADR-0117.md), [ADR-0154](../../docs/decisions/ADR-0154.md)). It grows beside the part for the CPU and computes
 only what that part already computes ([ADR-0119](../../docs/decisions/ADR-0119.md)). It opens no
 window and draws nothing.
 
@@ -24,6 +25,7 @@ src/watch.rs        where the shader looks whether a number that a texel needs i
 src/gpu.rs          the devices wgpu finds, and one kernel run on one of them
 src/card.rs         what lies on a device: buffers that are used again, and rasters that stay there
 src/lanes.rs        values of one type, one for each lane
+src/opened.rs       the GPU as the device of a command, which tells what becomes of it
 src/main.rs         the command fugator-gpu
 src/compared.rs     a device that lets the GPU and the CPU compute every raster and compares them
 src/bin/compare.rs  the programs of the comparison with the model, their rasters compared

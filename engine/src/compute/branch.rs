@@ -8,7 +8,7 @@ use crate::column::{Column, Data};
 
 impl Walk<'_, '_, '_> {
     /// Once the condition is computed, the bits of the branches are set, and which lanes enter
-    /// one (ENTER-01, ENTER-04).
+    /// one (ENTER-01, ENTER-04). A later case of a `cond` is no branch, but an `if` with some of its own.
     pub(super) fn begin_if(
         &mut self,
         (instance, _): Key,
@@ -23,8 +23,17 @@ impl Walk<'_, '_, '_> {
         if self.frames[&instance].is_stateless() {
             return true;
         }
-        for (branch, taking) in branches.into_iter().zip(taken) {
-            self.enter_a_branch((instance, branch), &taking, active);
+        let [then, otherwise] = branches;
+        let [taking, others] = taken;
+        self.enter_a_branch((instance, then), &taking, active);
+        if !self.tree.goes_on(otherwise) {
+            self.enter_a_branch((instance, otherwise), &others, active);
+        } else if taking.contains(&true) {
+            // The later cases of a `cond` lie beside this one (COND-03): in the lanes that take it none of them runs.
+            let none = vec![false; active.len()];
+            for later in self.scoped.cases(self.tree, otherwise).values {
+                self.enter_a_branch((instance, later), &none, &taking);
+            }
         }
         true
     }

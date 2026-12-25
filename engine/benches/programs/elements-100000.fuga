@@ -1,0 +1,3 @@
+;; A `for-each` with state over 100000 elements.
+(sum (for-each [x (range 100000)]
+  (let [n (mod (+ (prev n 0) x) 1000)] n)))

@@ -11,8 +11,28 @@ impl Checker<'_, '_> {
     pub(super) fn generic(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         match of {
             Generic::Some | Generic::None => self.case_of_an_option(id, of, args),
+            // Its first argument says over what it goes.
+            Generic::OrElse => {
+                let out = self.types.left(self.line(id), Left::Waits);
+                self.soon(Later::OrElse {
+                    of: self.typ(args[0]),
+                    node: id,
+                    out,
+                });
+                out
+            }
             _ => self.with_its_signature(id, of, args),
         }
+    }
+
+    pub(super) fn or_else(&mut self, node: usize, out: Type) {
+        let args = self.args(node);
+        let given = self.given(args);
+        let of = match self.types.is_any(given[0].0) && self.unknown(&given) {
+            true => ANY,
+            false => self.with_its_signature(node, Generic::OrElse, args),
+        };
+        self.becomes(of, out, node);
     }
 
     pub(super) fn option(&mut self, of: Type) -> Type {
@@ -24,8 +44,7 @@ impl Checker<'_, '_> {
     fn case_of_an_option(&mut self, id: usize, of: Generic, args: &[usize]) -> Type {
         let line = self.line(id);
         let given: Vec<Type> = args.iter().map(|&arg| self.typ(arg)).collect();
-        let has_a_word = args.iter().any(|&arg| self.tree.keyword(arg).is_some());
-        let fits = args.len() == of.takes() && !has_a_word;
+        let fits = args.len() == of.takes();
         if !fits {
             self.report("E-AUFRUF-02", line);
             self.give_up(&given);
@@ -51,11 +70,13 @@ impl Checker<'_, '_> {
         let wants = self.wanted_by(of, [a, b]);
         let in_each: Vec<_> = wants.iter().map(|&want| self.types.open(want)).collect();
         let mut known = [a, b];
-        for ((want, inside), &arg) in wants.into_iter().zip(in_each).zip(args) {
+        let given = self.given(args);
+        for k in self.holes_last(&given) {
+            let (want, (got, arg)) = (wants[k], given[k]);
             // An argument that does not fit says nothing of the variables in its type.
-            if !self.expect(want, self.typ(arg), arg, MISFIT) {
+            if !self.expect(want, got, arg, MISFIT) {
                 for (known, variable) in known.iter_mut().zip([a, b]) {
-                    if inside.iter().any(|&v| Type::Var(v) == variable) {
+                    if in_each[k].iter().any(|&v| Type::Var(v) == variable) {
                         *known = ANY;
                     }
                 }
@@ -84,7 +105,7 @@ impl Checker<'_, '_> {
             self.give_up(&[self.typ(rule)]);
         }
         let gives_what_it_gives = matches!(of, Generic::OrElse | Generic::At(_));
-        if !gives_what_it_gives && self.is_any_of(args) {
+        if !gives_what_it_gives && self.unknown(&given) {
             return ANY;
         }
         // What becomes the key of a map is one (DATA-15, DATA-43).
@@ -99,15 +120,10 @@ impl Checker<'_, '_> {
 
     /// What a call gives that has another number of arguments.
     pub(super) fn of_a_wrong_generic(&mut self, of: Generic, args: &[usize]) -> Type {
-        match of == Generic::OrElse || self.is_any_of(args) {
+        match of == Generic::OrElse || self.has_a_hole(&self.given(args)) {
             true => ANY,
             false => self.given_by(of, [ANY; 2]),
         }
-    }
-
-    fn is_any_of(&self, args: &[usize]) -> bool {
-        let is_any = |&arg: &usize| self.types.is_any(self.typ(arg));
-        args.iter().any(is_any)
     }
 
     /// What these names take, where their type variables stand for `a` and `b`: in a map `a` is the key and `b` the

@@ -136,6 +136,7 @@ impl<'a> Checker<'_, 'a> {
                 parts.find(|&(name, _)| *name == field).map(|(_, &of)| of)
             }
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
             Some(Name::Layers(_)) => {

@@ -3,7 +3,6 @@
 
 use std::collections::HashMap;
 
-use super::effect::top_of;
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
 use crate::library::{Head, constant};
@@ -34,7 +33,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.resizes.insert(node, how);
                 (target, Some(start))
             }
-            _ if self.tree.is_a_rewrite(node) => return self.rewrite(node, children, context),
+            _ if self.tree.is_a_rewrite(node) => {
+                return self.rewrite(node, &children[1..], context);
+            }
             // PREV-16: it is like a hole, but what stands in it is read.
             [_, target, start, ..] => {
                 self.found("E-FORM-03", self.line(node));
@@ -78,51 +79,16 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// `(hold-when c k :init start)` (REWRITE-03); written otherwise its parts are read for themselves (REWRITE-04).
     pub(super) fn hold_form(&mut self, node: usize, children: &[usize], context: Context) {
         match self.tree.is_a_rewrite(node) {
-            true => self.rewrite(node, children, context),
+            true => self.rewrite(node, &children[1..], context),
             false => self.broken(node, "E-FORM-03", &children[1..], context),
         }
     }
 
     /// Notes a form that stands for another tree, which takes its place before the walk begins anew. What stands in
-    /// it can hold another one.
-    fn rewrite(&mut self, node: usize, children: &[usize], context: Context) {
+    /// it, these parts, can hold another one.
+    pub(super) fn rewrite(&mut self, node: usize, parts: &[usize], context: Context) {
         self.out.rewrites.insert(node);
-        self.children(node, &children[1..], context);
-    }
-
-    /// Notes those that stand where no expression does: each stands for its tree wherever the checker looks and no
-    /// binding has the name of its head.
-    pub(super) fn rewrites_beside_expressions(&mut self) {
-        let nodes = 0..self.tree.size();
-        let beside: Vec<usize> = nodes
-            .filter(|&node| self.tree.is_a_rewrite(node) && !self.out.rewrites.contains(&node))
-            .collect();
-        if beside.is_empty() {
-            return;
-        }
-        let hidden = self.hidden(false);
-        let is_read = |node: usize| {
-            !hidden[node] && !self.has_an_option_nobody_knows(top_of(self.tree, node))
-        };
-        let (in_patterns, others): (Vec<usize>, Vec<usize>) = beside
-            .iter()
-            .copied()
-            .filter(|&node| is_read(node))
-            .partition(|&node| self.is_in_a_pattern(node));
-        // An expression has a role: such a one means what a binding or a definition has.
-        let others = others.into_iter();
-        let others = others.filter(|&node| matches!(self.out.roles[node], Role::Other));
-        let others: Vec<usize> = others.collect();
-        let is_a_hold = |&&node: &&usize| self.tree.head(node) == Some("hold-when");
-        let is_a_case = |node: usize| {
-            (self.tree.parent(node)).is_some_and(|of| self.tree.head(of) == Some("defenum"))
-        };
-        let is_a_call = |node: usize| !matches!(self.out.roles[node], Role::Other | Role::Apply(_));
-        self.out.is_a_rewrite_called = others.iter().filter(is_a_hold).any(|&node| is_a_case(node))
-            && beside.iter().filter(is_a_hold).any(|&node| is_a_call(node));
-        self.out
-            .rewrites
-            .extend(in_patterns.into_iter().chain(others));
+        self.children(node, parts, context);
     }
 
     pub(super) fn is_in_a_pattern(&self, node: usize) -> bool {
@@ -208,7 +174,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let is_one = match self.out.roles[node] {
                 Role::Operator(Op::Not) => {
-                    let &[compared, ..] = args else { continue };
+                    let &[compared] = args else { continue };
                     let parts = self.tree.children(compared);
                     // A program that defines `=` has an error (E-NAME-04).
                     self.tree.head(compared) == Some("=")
@@ -228,12 +194,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if !is_one {
                 continue;
             }
-            // DEFOP-31: a chain is the call that it writes, which the model does not see here.
-            let mut inside = node + 1..self.out.ends[node];
-            match inside.any(|k| self.tree.is_a_chain(k)) {
-                true => self.unstated_at(node, part::FAULT),
-                false => self.found("W-HINWEIS-21", self.line(node)),
-            }
+            self.found("W-HINWEIS-21", self.line(node));
         }
     }
 
@@ -376,7 +337,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(scale) = scale {
             self.out.scales.insert(node, scale);
         }
-        delay.map_or(1, |value| self.counted(value).unwrap_or(0))
+        delay.map_or(1, |value| self.counted_or_to_come(value).unwrap_or(0))
     }
 
     /// An `Int` of at least 1 in the text: what a `pulse-every` and the `:delay` of a `readback` count to
@@ -385,7 +346,23 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.whole(node).filter(|&n| n > 0)
     }
 
-    /// The same, where 0 is one too.
+    /// The same where such a number may still come: a hole there leaves the call unfinished and is no error (HOLE-05).
+    pub(super) fn counted_or_to_come(&mut self, node: usize) -> Option<usize> {
+        self.is_to_come(node)
+            .then_some(1)
+            .or_else(|| self.counted(node))
+    }
+
+    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    pub(super) fn is_to_come(&mut self, node: usize) -> bool {
+        let is_a_hole = self.is_a_hole(node);
+        if is_a_hole {
+            self.open_at(node, part::HOLES);
+        }
+        is_a_hole
+    }
+
+    /// What [`Walk::counted`] gives, where 0 is one too.
     pub(super) fn whole(&self, node: usize) -> Option<usize> {
         let text = self.leaf(node)?;
         let is_whole = leaf::kind(text) == Kind::Number && !text.contains(['.', '-']);

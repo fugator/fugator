@@ -1,0 +1,3 @@
+;; A raster of 640 by 360 texels that reads a cell, and the sum over it.
+(let [t (fract (+ (prev t 0.0) 0.01))]
+  (sum (generate (pixels 640 360) (fn [p] (* p.uv.x (+ p.uv.y t))))))

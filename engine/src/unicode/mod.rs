@@ -46,6 +46,12 @@ pub(crate) fn has_a_new_capital(c: char) -> bool {
     )
 }
 
+/// Whether the character belongs to the one before it and is no letter of its own. Two marks of a voiced sound are
+/// one, those of the narrow Katakana.
+pub(crate) fn is_a_mark(c: char) -> bool {
+    holds(&EXTEND, c) && !matches!(c, '\u{FF9E}' | '\u{FF9F}')
+}
+
 /// Where each run of a table begins, counted from U+0000 on.
 const fn starts<const N: usize>(mut runs: [u32; N]) -> [u32; N] {
     let mut k = 1;

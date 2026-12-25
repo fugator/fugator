@@ -219,7 +219,7 @@ fn a_default_left_out_is_the_same_as_written() {
 }
 
 /// DEFOP-31: a chain says what the call it writes out says, also where the hints on the two cues
-/// look at what a condition reads. The engine may stop at the chain and not at the call.
+/// look at what a condition reads.
 #[test]
 fn a_chain_is_the_call_it_writes_out() {
     let defop = "(defop f [(t Int) (k Int)] -> Int (+ t (prev k 0)))\n";
@@ -236,21 +236,145 @@ fn a_chain_is_the_call_it_writes_out() {
         "(reset-when (pulse-every 2) IT)",
         "(every-when (pulse-every 2) IT)",
     ];
-    let mut same = 0;
     for (chain, call) in chains {
         for around in around {
             let of = |it: &str| {
                 let program = format!("{defop}{}", around.replace("IT", it));
                 run(&Program::new(&program), &Recording::ticks(TICKS))
             };
-            let (chain, call) = (of(chain), of(call));
-            if !matches!(chain, Outcome::Stop { .. }) {
-                assert_eq!(chain, call, "{around}");
-                same += 1;
-            }
+            assert_eq!(of(chain), of(call), "{around}");
         }
     }
-    assert!(same > 0);
+}
+
+/// LET-11, DEFOP-08: where the program calls something else `|>` or like the head of a rewrite, that is what the
+/// name means there, in a chain as in the call it writes out, and nowhere else (LET-08, DEFOP-13, MATCH-02).
+#[test]
+fn a_chain_sees_what_hides_a_rewrite() {
+    let programs = [
+        // What binds the name of a stage: a `let`, a parameter, a pattern, an element and a definition.
+        (
+            "(let [when (fn [a b] (- a b))] IT)",
+            "(|> 5 (when 2))",
+            "(when 5 2)",
+        ),
+        (
+            "(let [f (fn [when] IT)] (f (fn [a b] (- a b))))",
+            "(|> 5 (when 2))",
+            "(when 5 2)",
+        ),
+        ("(match 3 (when IT))", "(|> 5 (- when))", "(- 5 when)"),
+        (
+            "(sum (for-each [when [1 2]] IT))",
+            "(|> 5 (- when))",
+            "(- 5 when)",
+        ),
+        (
+            "(defop when [(a Int) (b Int)] -> Int (- a b))\nIT",
+            "(|> 5 (when 2))",
+            "(when 5 2)",
+        ),
+        (
+            "(definterface I [t] (when [(a t) (b t)] -> t))\n(instance I Int (when [a b] (- a b)))\nIT",
+            "(|> 5 (when 2))",
+            "(when 5 2)",
+        ),
+        ("(defenum E (when Int))\nIT", "(|> 5 (when))", "(when 5)"),
+        // Beside its body a binding hides nothing.
+        ("(+ (match 1 (|> 4)) IT)", "(|> 5 (- 2))", "(- 5 2)"),
+        ("(+ (let [|> 1] |>) IT)", "(|> 5 (- 2))", "(- 5 2)"),
+        (
+            "(let [f (fn [|>] |>)] (+ (f 1) IT))",
+            "(|> 5 (- 2))",
+            "(- 5 2)",
+        ),
+        // A stage that is a form stays an error, whatever is bound elsewhere.
+        (
+            "(+ (let [when 1] when) IT)",
+            "(|> true (when 2))",
+            "(|> true (frame 2))",
+        ),
+        // A `|>` that is bound is a call, and its arguments are no stages.
+        (
+            "(let [|> (fn [a b] (- a b)) f |>] IT)",
+            "(|> 5 (+ 1 1))",
+            "(f 5 (+ 1 1))",
+        ),
+    ];
+    for (around, chain, call) in programs {
+        let of = |it: &str| {
+            run(
+                &Program::new(&around.replace("IT", it)),
+                &Recording::ticks(TICKS),
+            )
+        };
+        let (chain, call) = (of(chain), of(call));
+        assert_eq!(chain, call, "{around}");
+        assert!(
+            !matches!(chain, Outcome::Stop { .. }),
+            "{around}: {chain:?}"
+        );
+    }
+}
+
+/// DEFOP-31, PORT-18, PORT-26: a chain on the top level is the call that it writes, also where that one declares
+/// something: so the name has the same meaning, and the same is found.
+#[test]
+fn a_chain_declares_what_its_call_declares() {
+    let programs = [
+        (
+            "(|> k (Control :default 1.0))",
+            "(Control k :default 1.0)",
+            "(control k)",
+        ),
+        ("(|> k (Trigger))", "(Trigger k)", "(count (port k k))"),
+        ("(|> p (Pen))", "(Pen p)", "(port p x)"),
+        (
+            "(|> s (OscIn :port 9000 :out [(x Float)]))",
+            "(OscIn s :port 9000 :out [(x Float)])",
+            "(port s x)",
+        ),
+    ];
+    for (chain, call, reads) in programs {
+        let of = |declared: &str| {
+            let program = format!("{declared}\n{reads}");
+            run(&Program::new(&program), &Recording::ticks(TICKS))
+        };
+        let found = of(chain);
+        assert!(!matches!(found, Outcome::Stop { .. }), "{chain}: {found:?}");
+        assert_eq!(found, of(call), "{chain}");
+    }
+}
+
+/// DEFOP-41: what is wrong with the value of a chain is found in the line of its last step, as at a call that begins
+/// there.
+#[test]
+fn a_finding_stands_at_the_last_step_of_a_chain() {
+    let chain = "(|>\n 1\n (str))";
+    let call = "\n\n (str 1)";
+    let around = [
+        "(sin\n IT)",
+        "(if\n IT 1 2)",
+        "(let [x 1.0]\n (sin (do x\n IT)))",
+        "(let [f (fn [a] (sin a))]\n (f\n IT))",
+        "(defop f [] -> Float\n IT)\n(f)",
+        "(defop f [(x Float :default\n IT)] -> Float x)\n(f)",
+        "(defrecord P (x Float))\n(do (P :x\n IT))",
+        "(clamp 1.0\n IT\n 2.0)",
+        "(let [x (prev x 1.0\n)] x)\n(cos\n IT)",
+    ];
+    for around in around {
+        let of = |it: &str| {
+            let program = around.replace("IT", it);
+            run(&Program::new(&program), &Recording::ticks(TICKS))
+        };
+        let found = of(chain);
+        assert!(
+            matches!(found, Outcome::Error { .. }),
+            "{around}: {found:?}"
+        );
+        assert_eq!(found, of(call), "{around}");
+    }
 }
 
 /// FN-16: the bare name of a `defop` is a function value, so a call through another name is the

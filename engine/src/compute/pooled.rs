@@ -571,9 +571,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
             Role::Fade { time: Some(_), .. } => true,
             Role::Prev { target, .. } => !matches!(target, Target::Name(_)),
             Role::Body { bound, .. } => bound.iter().any(|&k| scoped.cell_of(k).is_some()),
-            Role::If {
-                then, otherwise, ..
-            } => is_read(&[*then, *otherwise]),
+            // The first `if` of a `cond` keeps the bits of all cases, for they lie side by side (COND-03).
+            Role::If { .. } if self.walk.tree.goes_on(node) => false,
+            Role::If { .. } => is_read(&scoped.cases(self.walk.tree, node).values),
             Role::Match { branches, .. } | Role::Fade { branches, .. } => {
                 let catches = |&branch: &usize| {
                     let mut inside = branch..scoped.ends[branch];
@@ -1101,14 +1101,17 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 notes.add(mark, at, None, vec![due], Wrote::Every(context, slower));
                 return Ok(());
             }
-            Role::If {
-                condition,
-                then,
-                otherwise,
-            } => {
-                let holds = self.number(&self.given((body, *condition)))?;
-                let not = self.push(Step::Call(Op::Not, vec![holds]))?;
-                vec![(*then, Some(holds)), (*otherwise, Some(not))]
+            Role::If { .. } => {
+                let cases = scoped.cases(self.walk.tree, node);
+                let (mut branches, mut others) = (Vec::new(), None);
+                for (&condition, &value) in cases.conditions.iter().zip(&cases.values) {
+                    let holds = self.number(&self.given((body, condition)))?;
+                    let not = self.push(Step::Call(Op::Not, vec![holds]))?;
+                    branches.push((value, Some(self.both(others, holds)?)));
+                    others = Some(self.both(others, not)?);
+                }
+                branches.push((cases.last(), others));
+                branches
             }
             role @ (Role::Match { .. } | Role::Fade { .. }) => {
                 if let Role::Fade { time: Some(_), .. } = role {
