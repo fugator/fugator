@@ -7,7 +7,6 @@ use std::rc::Rc;
 
 use super::Walk;
 use super::cells::Key;
-use super::elements::FAILURE;
 use super::lifted::one_of;
 use super::vertex::numbers;
 use crate::Size;
@@ -18,6 +17,7 @@ use crate::draw::{
 };
 use crate::half::half;
 use crate::library::Vector;
+use crate::part::FAILURE;
 use crate::scope::{Drawing, OUTPUT_SIZE, Says};
 
 /// The field of the depths (DRAW-48), and that of a colour where the target has more fields than one.
