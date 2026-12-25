@@ -78,12 +78,18 @@ Der Satz spricht von einer Zahl, die jemand hinschreibt. Was an einem Control so
 ;; @ 1 farbe [1 0]
 ```
 
-An einem Control ohne `:default` nennt nichts einen Typ; dort ist auch das offen ([[NR-134]]):
+An einem Control ohne `:default` geben ihm seine Leser den Typ ([[SRC-29]]), und dann gilt dasselbe:
 
-```fuga clean open=NR-134
+```fuga clean value=120.0,90.0
 (Control bpm)
 (control bpm :init 120.0)
 ;; @ 1 bpm 90
+```
+
+```fuga clean value=3,5
+(Control stufe)
+(control stufe :init 3)
+;; @ 1 stufe 5
 ```
 
 ## Modell
@@ -91,7 +97,7 @@ An einem Control ohne `:default` nennt nichts einen Typ; dort ist auch das offen
 ```python
 def float_at(islands, name, written):
     """Is this a literal without a point, for the fader of a Control of type Float?"""
-    defaults = [option(read_parts(n, 1)[1], ':default') for n in islands.controls if n.items[1].text == name]
+    typed = [option(read_parts(n, 1)[1], ':default') or n for n in islands.controls if n.items[1].text == name]
     return (is_number(written) and '.' not in written.text
-            and any(default is not None and types_of(islands.trees)[default.path] == 'Float' for default in defaults))
+            and any(types_of(islands.trees).get(n.path) == 'Float' for n in typed))
 ```

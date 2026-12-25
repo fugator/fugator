@@ -40,7 +40,7 @@ Eine Deklaration erkennt der Prüfer an ihrem Kopf, wie kern 1.4 sie beschreibt:
 def is_declaration(tree):
     """An expression on the top level whose head is a name with a capital letter first (kern 1.4), also behind the prefix
     of a module (MOD-21)."""
-    return is_call(tree) and is_name(tree.items[0]) and tree.items[0].text.rpartition('/')[2][:1].isupper()
+    return is_call(tree) and is_name(tree.items[0]) and capital(tree.items[0].text.rpartition('/')[2])
 ```
 
 Neben einer Deklaration ist `main` nur der Ausdruck; ohne ihn ist `main` leer, und ein Tick rechnet nichts ([[TICK-04]]):

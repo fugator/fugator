@@ -62,7 +62,7 @@ def enum_parts(node):
 def payload_part(node):
     """The type of a part: (id StrokeId) names its field, which only the text reads; a type alone, such as PenEvent or
     (List Int), does not (ENUM-01). None where the field has no name, as in (x.y Int)."""
-    if is_call(node) and len(node.items) == 2 and node.items[0].text[:1].islower():
+    if is_call(node) and len(node.items) == 2 and small(node.items[0].text):
         return node.items[1] if is_name(node.items[0]) else None
     return node
 
@@ -175,7 +175,7 @@ def type_names_of(facts):
         out.append((node.items[1], 'type', None, node.line))
         if node.items[0].text == 'defenum' and node.path not in facts.notes.get('apart', {}):
             out += [(c.items[0], 'case', node.items[1].text, c.line) for c in node.items[2:]]
-    return out + [entry for more in TYPE_NAMES for entry in more(facts)]
+    return sorted(out + [entry for more in TYPE_NAMES for entry in more(facts)], key=lambda entry: entry[0].path)
 ```
 
 ![[REC-12]]
@@ -347,6 +347,7 @@ def enum_equality(whole, node, t):
 
 
 NAMED.append(lambda name, t: name in defined_in(t.facts).records or name in defined_in(t.facts).enums)
+OWN_TYPES.append(lambda t: [*defined_in(t.facts).records, *defined_in(t.facts).enums])
 DECLARE.append(declare_types)
 DECLARE.append(contains_itself)
 FIELD_TYPES.append(field_type)
@@ -450,13 +451,13 @@ def type_with(node, t):
 
     def check():
         whole = t.one_texel(got, args[0], 'with')
-        if whole == ANY:
+        if whole in (ANY, NEW):
             for a, word, typ in values:
                 unify(ANY, typ, t.trail)                  # what meets a type only the library knows is fixed by nothing else
             return got
         fields = fields_in(whole, t)
         if fields is None:
-            t.unfit(whole, 'E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
+            t.report('E-TYP-09', t.origin(args[0]).line, f'with braucht einen Record, nicht {show_type(whole)}')
             t.give_up(whole)                              # TYPE-20
             return ANY                                    # no record, and so no type (TYPE-30)
         if pairs_of(args[1:], [':' + f for f in fields]) is None:

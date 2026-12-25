@@ -143,7 +143,8 @@ def labels_of(path, facts):
         head = built_in(node, facts)
         if head == 'let' and k == 1 and let_parts(node) is not None and path[i + 1] % 2:     # a place in the bindings lies deeper
             name = node.items[1].items[path[i + 1] - 1]
-            out += () if is_blank(name) else (written_name(name.text),)
+            pair = name.text[:1] == '['                   # two pairs taken apart alike have one name (DATA-45), the mark of one_names is none
+            out += () if is_blank(name) else (name.text.rstrip('#') if pair else written_name(name.text),)
         elif head == 'if' and k in (2, 3) or head == 'when' and k == 2:
             out += ('then' if k == 2 else 'else',)
         elif head == 'match' and k >= 2 and match_parts(node) is not None:
@@ -187,8 +188,6 @@ def call_site(node, env):
         written = tuple(parts.pop())
         if written not in sites:
             not_modelled('call-sites', f'die Aufrufstelle in Zeile {node.line}')
-        if '/[' in sites[written]:
-            open_question('NR-120', f'die Aufrufstelle in Zeile {node.line} liegt in einem Ausdruck, den ein Vektor zerlegt')
         text = sites[written] + text
         while parts and parts[-1] and isinstance(parts[-1][-1], tuple):
             keys = (parts.pop()[-1],) + keys            # an element: its for-each lies in the same part as its body
