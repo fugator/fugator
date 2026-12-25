@@ -19,8 +19,8 @@ const DEFINED: &str = "(defrecord Dot (x Float) (n Int) (up Bool))
 const OUTSIDE: &str =
     "t (+ (prev t 0) 1) h (* 0.25 (float t)) three [0.5 h 2.0] some (range (mod t 3))";
 
-/// The pools: of numbers that stay, that come and go, that a full ring replaces, and of records.
-/// `SIDE` is what says where a pool lies.
+/// The pools: of numbers that stay, that come and go, that a full ring replaces, of records and of colours.
+/// `SIDE` is what says where a pool lies; one of colours always lies on the CPU.
 const POOLS: &str = "xs (pool Float :capacity 5 :init (fn [i] (- 1.5 (float i))) SIDE)
   ns (pool Int :capacity 4 :init (fn [i] (* i i)) SIDE)
   born (append (filter (for-each [x (prev born (pool Float :capacity 4 SIDE))] (* 0.5 x))
@@ -28,7 +28,10 @@ const POOLS: &str = "xs (pool Float :capacity 5 :init (fn [i] (- 1.5 (float i)))
                (for-each [i some] (+ h (float i))))
   ring (append (prev ring (pool Int :capacity 3 :overflow :ring SIDE)) (for-each [i some] (+ i t)))
   dots (append (for-each [d (prev dots (pool Dot :capacity 4 SIDE))] (risen d))
-               (for-each [i some] (Dot :x h :n i :up (= i 1))))";
+               (for-each [i some] (Dot :x h :n i :up (= i 1))))
+  lights (append (filter (for-each [c (prev lights (pool Color :capacity 4 SIDE))] (* 0.7 c)) (fn [c] (< 0.2 c.g)))
+                 (for-each [i some] (rgb h 0.7 (* 0.1 (float i)))))
+  lamps (pool Color :capacity 3 :domain :cpu :init (fn [i] (rgb (float i) 0.1 0.7)))";
 
 /// Bodies of a `for-each` over `xs` or `born`, whose element is `x` and whose index is `i`.
 const OF_FLOATS: &[&str] = &[
@@ -43,6 +46,8 @@ const OF_FLOATS: &[&str] = &[
     "(fold x (range 3) (fn [a k] (+ (* 0.5 a) (float k))))",
     "(iterate x 4 (fn [a k] (if (< a 1.0) (+ a 0.75) (* a 0.5))))",
     "(+ x (sum (bounded three 3)))",
+    "(+ (sin (* x 9.0)) (* (exp (- h)) (prev x 0.0)))",
+    "(let [v (+ (* 0.5 (prev v 1.0)) (noise2 (vec2 x h) :seed i))] (pow (abs v) (atan2 x h)))",
     "(fold x (bounded three 3) (fn [a y] (if (< a y) y (- a y))))",
     "(reset-when (= (mod t 3) i) (let [v (+ (prev v 0.0) x)] v))",
     "(< x h)",
@@ -69,6 +74,11 @@ const OF_FLOATS: &[&str] = &[
     "(= (Go 1.0) (if (< t 3) (Rest) (Go (summed 0.5))))",
     "(match (if (< t 3) (Bare) (With (if (< (ticks 99) 2) (Calm) (Up (summed x)))))
        ((With (Up y)) y) ((With m) 1.0) ((Bare) 0.0))",
+    // An `Option` in a cell, and the second argument of `or-else`, which counts in every tick.
+    "(let [o (if (< x h) (if (= (mod t 3) i) (None) (Some x)) (prev o (Some 0.5)))] (or-else o (float (ticks 9))))",
+    "(let [o (if (< (mod t 4) i) (None) (Some (if (< x h) (Go x) (Rest))))]
+       (match (prev o (Some (Go 0.5)))
+         ((Some (Go y)) (if (= o (Some (Go y))) y (- y))) ((Some (Rest)) 3.0) ((None) h)))",
     "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
     "(sum (if (< (mod t 3) i) (range 2) (range (ticks 9) :max 4)))",
     "(xfade (if (< x h) (Calm) (Up x))
@@ -77,6 +87,47 @@ const OF_FLOATS: &[&str] = &[
        ((Calm) (float (ticks 9))) ((Up y) (summed y)) ((Turn k d) d.x))",
     "(match (if (< x h) (Calm) (Up x))
        ((Calm) (every 2 (if (entered?) 0.25 h))) ((Up y) (if (entered?) h y)) ((Turn k d) d.x))",
+    "(rising (< x h))",
+    "(became? (if (< x h) (Calm) (Up x)) Up)",
+    "(if (became? (if (= (mod t 3) i) (Turn i (Dot :x x :n t :up true)) (Up x)) Turn) (ticks 9) i)",
+    "(reset-when (= (mod t 4) 3) (became? (if (< x h) (With (Calm)) (Bare)) With))",
+    "(if (< (mod t 4) 3) (if (falling (< h (+ x 1.0))) (ticks 9) 0) 7)",
+    "(changed? (Dot :x (if (< x h) x h) :n i :up (= (mod t 3) i)))",
+    "(if (changed? (if (< x h) (Up x) (Turn i (Dot :x x :n t :up true)))) t i)",
+    "(reset-when (= (mod t 3) i) (if (first?) x h))",
+    "(smooth (* x h) 0.05)",
+    "(let [d (smooth (vec2 (* -0.0 x) (if (< t 3) x h)) (seconds (+ tick-dt tick-dt)))] (+ d.x d.y))",
+    "(if (< x h) (smooth x (- h 0.5)) 0.5)",
+    "(smooth (* x (float t)) (- h 0.5))",
+    "(every-when (= (mod t 3) i) (smooth (* x (float t)) 0.05))",
+    "(every-when (< x (float (mod t 3))) (every-when (= (mod (+ t i) 2) 0) (smooth (+ x (float t)) h)))",
+    "(let [d (smooth (vec2 (* -0.0 x) (float t)) (if (< x h) (* 0.1 h) 0.0))] (+ d.x d.y))",
+    // What an operator over a whole vector gives still says that the state behind the vector was computed.
+    "(let [d (- (smooth (vec2 x (float t)) 0.1))] (+ d.x d.y))",
+    "(let [d (* (let [q (+ (prev q (vec2 0.0)) (vec2 x 1.0))] q) 0.5)] (+ d.x d.y))",
+    "(let [d (min (every-when (= (mod t 3) i) (vec3 x h (float t))) (vec3 h))] (+ d.x d.z))",
+    "(ease-in (- 1.5 x))",
+    "(+ (ease-out x) (ease-in-out (* 0.5 x)))",
+    // A time that a loop replaces.
+    "(if (= (iterate (seconds 1.0) 2 (fn [y i] (seconds 2.0))) (seconds 2.0)) x h)",
+    // The weights of an `xfade` with a `:time`: of each element its own, also in an `every-when`, whose
+    // runs are the ticks there, and gone after a `reset-when`.
+    "(xfade (if (< x h) (Calm) (Up x)) :time 0.06
+       ((Calm) (float (ticks 9))) ((Up y) (if (entered?) 1.0 (+ y (prev y 0.0)))) ((Turn k d) d.x))",
+    "(xfade (if (= (mod (+ t i) 3) 0) (Calm) (if (< x h) (Up x) (Turn i (Dot :x h :n t :up true))))
+       :time (* 0.05 x) :inactive :reset
+       ((Turn k d) (if (entered?) d.x (float k))) ((Calm) (summed 0.5)) ((Up y) y))",
+    "(xfade (if (= (mod (+ t i) 3) 0) (Calm) (if (< x h) (Up x) (Turn i (Dot :x h :n t :up true))))
+       :time 0.05 ((Up y) y) (_ h))",
+    "(xfade (if (< x h) (Bare) (With (if (< (mod t 5) i) (Calm) (Up x)))) :time 0.1
+       ((With (Up y)) y) ((With (Calm)) h) (_ 2.0))",
+    "(let [v (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1
+              ((Rest) (vec2 x h)) ((Go y) (vec2 y 1.0)))]
+       (- v.x v.y))",
+    "(if (< (mod t 4) 2) (xfade (if (< x h) (Rest) (Go h)) :time 0.1 ((Rest) 1.0) ((Go y) y)) x)",
+    "(reset-when (= (mod t 4) i) (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y)))",
+    "(every-when (= (mod (+ t i) 2) 0)
+       (xfade (if (< (mod t 5) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y)))",
 ];
 
 /// Bodies of a `for-each` over `dots`, whose element is `d`.
@@ -118,6 +169,7 @@ const WHOLE: &[&str] = &[
     "(if (< (mod t 4) 2) (for-each [x born] (+ x (prev x 0.0))) born)",
     "(reset-when (= (mod t 3) 2) (for-each [x born] (summed x)))",
     "(every-when (= (mod t 2) 0) (for-each [n ring] (+ n (ticks 5))))",
+    "lights",
 ];
 
 /// What reads a pool for each texel of a raster.
@@ -128,6 +180,25 @@ const IN_A_RASTER: &[&str] = &[
     "(+ (count born) p.px.x)",
     "(count (filter dots (fn [d] (if d.up true (< p.uvw.x 0.5)))))",
     "(min-of (for-each [x (if (< p.px.x 1) xs born) :index i] (+ x (float i))) :else 0.5)",
+    // What an aggregate over a pool of colours on the GPU gives has the digits of a colour there (RASTER-50),
+    // over one on the CPU it has all.
+    "(* 0.3 (sum lights))",
+    "(* 0.3 (sum lamps))",
+    "(let [q (mean lights :else (rgb 0.1 0.2 0.3))] (* q.g q.b))",
+    "(let [q (mean lamps :else (rgb 0.1 0.2 0.3))] (* q.g q.b))",
+    "(let [q (sum (for-each [x xs] (rgb x 0.1 0.7)))] (* q.g q.b))",
+    "(let [q (sum (filter lights (fn [c] (< c.b 0.05))))] q.g)",
+    "(let [q (sum (if (< p.px.x 1) lights (for-each [c lights] (* 0.3 c))))] q.g)",
+    // Beyond that where no texel needs it, and over a pool on the CPU.
+    "(if (< p.px.x 9) h (let [q (sum (for-each [c lights] (+ 65000.0 c)))] q.r))",
+    "(let [q (sum (for-each [c lamps] (+ 65000.0 c)))] (/ q.r 7.0))",
+];
+
+/// What goes over a pool of colours. Its sum on the GPU has other digits than on the CPU (RASTER-50).
+const OF_COLOURS: &[&str] = &[
+    "(for-each [c lights] (* 0.3 (+ c (sum lights))))",
+    "(for-each [c lights] (shift-hue (gradient-map c.g c (rgb h 0.2 0.1)) h))",
+    "(for-each [x xs] (let [q (mean lights :else (rgb 0.1 0.2 0.3)) s (sum lamps)] (* x q.g s.b)))",
 ];
 
 /// Bodies of a `for-each` over floats that go up from 0.0, each before and after a swap that changes
@@ -180,6 +251,19 @@ const SWAPPED: &[[&str; 2]] = &[
         "(let [n (+ (prev n 0) i)] (one (for-each [k (range 2)] (+ n k))))",
         "(let [n (+ (prev n 7) i)] n)",
     ],
+    // The weights go on, also where no one reads what they give, or are gone with their `:time`.
+    [
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))",
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.2 ((Go y) (* 2.0 y)) ((Rest) 1.0))",
+    ],
+    [
+        "(let [m (xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))] h)",
+        "(let [m (xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))] m)",
+    ],
+    [
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) :time 0.1 ((Rest) h) ((Go y) y))",
+        "(xfade (if (< (mod t 3) i) (Rest) (Go x)) ((Rest) h) ((Go y) y))",
+    ],
 ];
 
 /// Programs in whose third tick such a changed body takes over, and two ticks later the one before it
@@ -220,6 +304,7 @@ const PORTS: &str =
     (send (/ 1.0 (float u)) -> o)))
 (Control c :default 0.5)
 (Trigger go)
+(defenum Step (Rest) (Go Float))
 (defop heard [(x Float)] -> Float (+ (* x (port i o)) (control c)))
 (defop float-of [(x Float)] -> Float x)
 (defop int-of [(n Int)] -> Int n)
@@ -248,6 +333,14 @@ const HEARD: &[&str] = &[
     "(prev (int-of (port i late)) i)",
     "(fold x (range 3) (fn [a k] (float-of (+ a (* (control c) (float k))))))",
     "(int-of (port i late :init (if (< 1 2) (port i late) 5)))",
+    // The ticks of an `every-when`, where a `reset-when` takes away what has passed, and with it the weights and what
+    // a `smooth` holds.
+    "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (every-when (= (mod t 3) 0)
+       (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
+    "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (every-when (= (mod t 3) 0)
+       (xfade (if (< (mod t 4) i) (Rest) (Go x)) :time 0.2 ((Rest) (float-of (port i o))) ((Go y) y)))))",
+    "(reset-when (= (mod t 5) i) (every-when (= (mod (+ t i) 2) 0) (smooth (+ x (float t)) 0.05)))",
+    "(every-when (= (mod (+ t i) 2) 0) (reset-when (= (mod t 5) i) (smooth (+ x (float t)) (* 0.05 (float i)))))",
 ];
 
 /// Every program whose elements read that. Each has a script.
@@ -261,10 +354,12 @@ pub fn heard(side: &str) -> impl Iterator<Item = String> {
     })
 }
 
-/// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1.
+/// Every program that reads a pool on the GPU for each texel of a raster of 3 by 1, and those of
+/// [`OF_COLOURS`].
 pub fn in_a_raster() -> impl Iterator<Item = String> {
     let all = IN_A_RASTER.iter();
     let all = all.map(|body| format!("(generate (vox 3 1 1) (fn [p] {body}))"));
+    let all = all.chain(OF_COLOURS.iter().map(|text| text.to_string()));
     with_the_pools(":domain :gpu", all)
 }
 

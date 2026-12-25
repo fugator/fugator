@@ -45,7 +45,7 @@ pub enum News {
 }
 
 /// The last tick that is ready.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Latest {
     /// Its number, counted from 1.
     pub number: usize,

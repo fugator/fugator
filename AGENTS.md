@@ -129,7 +129,8 @@ PyPy. The tools write nothing to disk.
   that opens a window, in `engine/window/`: the same without `compare` (`engine/window/README.md`).
 - `python engine/mutation/run.py ANSWERS`, with the answers of the model as above: would a test or a
   program notice if the engine were wrong in one place? A run each night on `main` keeps an issue of
-  what nothing notices; no pull request waits for it (ADR-0137, `engine/mutation/README.md`).
+  what nothing notices; no pull request waits for it (ADR-0137, ADR-0151,
+  `engine/mutation/README.md`).
 
 15. Start a session with `check --no-drivers` and `queue` (ADR-0096).
 16. A change is done when `check` prints `Result: ok`, if model code changed,

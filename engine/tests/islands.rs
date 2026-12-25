@@ -43,6 +43,31 @@ fn the_clock_of_a_screen_is_sixty() {
     }
 }
 
+/// ISLAND-27, ISLAND-40: `:max-dt` bounds what `tick-dt` says, and one that no tick reaches is as good as any other; what
+/// reads neither `tick-dt` nor `tick-rate`, gives the same with any.
+#[test]
+fn a_longest_step_bounds_the_time_of_a_tick_alone() {
+    let clocks = [("5", 0.2), ("60", 1.0 / 60.0), ("240", 1.0 / 240.0)];
+    for (clock, period) in clocks {
+        for longest in ["0.0625", "1", "50"] {
+            let with = format!("{clock} :max-dt {longest}");
+            for body in BODIES {
+                assert_eq!(
+                    ticks(&format!("{} {READS}", island(&with, body))),
+                    ticks(&format!("{} {READS}", island(clock, body))),
+                    "{body} {with}"
+                );
+            }
+            let body = "(let [r (int tick-rate)] (send r -> n))";
+            let free = format!("{clock} :max-dt 50");
+            let [bound, free] =
+                [&with, &free].map(|clock| ticks(&format!("{} {READS}", island(clock, body))));
+            let is_longer = period > longest.parse::<f64>().expect("a number");
+            assert_eq!(bound != free, is_longer, "{with}");
+        }
+    }
+}
+
 /// ISLAND-21: a block of n samples at f is the clock f/n.
 #[test]
 fn a_clock_can_be_written_as_blocks() {

@@ -81,7 +81,7 @@ Ein `:default` muss keine Zahl sein. Hier ist er ein Fall eines Enums, und ein `
   ((Zu) 2))
 ```
 
-```fuga clean open=holes
+```fuga clean value=1,1,1 unfinished=3
 (defenum Tor (Auf) (Zu))
 (Control c :default (Auf))
 (match (control c)
@@ -149,7 +149,7 @@ def declared_type(node, t):
     there is none (NR-134)."""
     types = t.facts.notes.setdefault('control-types', {})
     if node.path not in types:
-        types[node.path] = ANY                            # while it is read: a :default that reads its own Control is E-FREI-01
+        types[node.path], before = ANY, len(t.facts.notes.get('waits', []))    # while it is read: a :default that reads its own Control is E-FREI-01
         default, bounds = (option(read_parts(node, 1)[1], word) for word in OPTIONS[:2])
         typ = type_of(default, t) if default is not None else t.var(node.line) if node.path in t.facts.notes.get('open-controls', ()) else ANY
         for b in bounds_of(bounds):
@@ -159,7 +159,7 @@ def declared_type(node, t):
             leave_open(t.facts, 'signatures', f'das Control in Zeile {node.line} hat einen Funktionstyp')
             typ = ANY
         elif default is not None:
-            fixed_alone(typ, node.path, f'der :default {text_of(default)}', t)
+            fixed_alone(typ, node.path, f'der :default {text_of(default)}', t, before)
         types[node.path] = typ
     return types[node.path]
 ```

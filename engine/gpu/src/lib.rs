@@ -7,16 +7,20 @@
 //! loops, the lists and the rasters in them: [`fugator::run_on`] with a [`Gpu`] runs a program and
 //! leaves them to the GPU.
 
+mod card;
 mod compared;
 mod gpu;
 mod kernel;
 mod lanes;
+mod near;
 mod opened;
 mod watch;
 mod wgsl;
 
+pub use card::Travelled;
 pub use compared::Compared;
 pub use gpu::{Error, Gpu, wait};
 pub use kernel::{Kernel, Step};
 pub use lanes::{Kind, Lanes};
+pub use near::near;
 pub use opened::open;

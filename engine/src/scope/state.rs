@@ -1,11 +1,13 @@
 //! `prev` (`40-state`) and `readback` (`66-gpu`): what they look back at and their start value (PREV-01,
-//! PREV-02, PREV-05, GPU-49 to GPU-57).
+//! PREV-02, PREV-05, GPU-49 to GPU-57); and the edges written by hand with one (STATE-17, STATE-18).
 
 use std::collections::HashMap;
 
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
+use crate::library::{Head, constant};
 use crate::module;
+use crate::op::Op;
 use crate::part;
 use crate::read::Item;
 
@@ -21,18 +23,25 @@ enum Named<'a> {
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
-    /// `(prev e start)` (PREV-01). With more than these, it is a rewrite (`40-state`).
+    /// `(prev e start)` (PREV-01), also with a `:resize` (RASTER-70) or a `:reset` (PREV-15) behind it.
     pub(super) fn state_form(&mut self, node: usize, children: &[usize], context: Context) {
         let (target, start) = match *children {
+            [] | [_] => return self.broken(node, "E-FORM-03", &[], context),
             [_, target] => (target, None),
             [_, target, start] => (target, Some(start)),
-            // RASTER-70.
             [_, target, start, word, how] if self.leaf(word) == Some(":resize") => {
                 self.out.resizes.insert(node, how);
                 (target, Some(start))
             }
-            [_] => return self.broken(node, "E-FORM-03", &[], context),
-            _ => return self.nobody_knows(node, part::REWRITES),
+            [_, _, _, word, _] if self.leaf(word) == Some(":reset") => {
+                return self.is_lacking(node, part::REWRITES);
+            }
+            // PREV-16: it is like a hole, but what stands in it is read.
+            [_, target, start, ..] => {
+                self.found("E-FORM-03", self.line(node));
+                self.out.miswritten.insert(node);
+                (target, Some(start))
+            }
         };
         if start.is_none() {
             // It is like a hole, but what it looks back at is read (FIND-12).
@@ -56,6 +65,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Leave(node));
         self.start_value(start, context);
         self.enter_target(looked, context);
+        if self.out.miswritten.contains(&node) {
+            let behind = children[3..].iter().rev();
+            self.steps
+                .extend(behind.map(|&part| Step::Enter(part, context)));
+        }
         let how = self.out.resizes.get(&node).copied();
         if let Some(how) = how.filter(|&how| self.keyword(how).is_none()) {
             self.steps.push(Step::Enter(how, context));
@@ -124,6 +138,81 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// W-HINWEIS-21 at each `and` over an edge that is written by hand (STATE-17), and at each `(not (= a b))` over
+    /// a change (STATE-18).
+    pub(super) fn edges_by_hand(&mut self) {
+        for node in 0..self.out.roles.len() {
+            let args = match self.out.roles[node] {
+                Role::Operator(Op::Library(Head::And) | Op::Not) => &self.tree.children(node)[1..],
+                _ => continue,
+            };
+            let is_one = match self.out.roles[node] {
+                Role::Operator(Op::Not) => {
+                    let &[compared, ..] = args else { continue };
+                    let parts = self.tree.children(compared);
+                    // A program that defines `=` has an error (E-NAME-04).
+                    self.tree.head(compared) == Some("=")
+                        && matches!(*parts, [_, one, other] if self.is_an_edge(one, other))
+                }
+                _ => {
+                    let negations = args
+                        .iter()
+                        .filter(|&&arg| matches!(self.out.roles[arg], Role::Operator(Op::Not)));
+                    let mut negated = negations.filter_map(|&arg| match *self.tree.children(arg) {
+                        [_, of] => Some(of),
+                        _ => None,
+                    });
+                    negated.any(|of| args.iter().any(|&arg| self.is_an_edge(arg, of)))
+                }
+            };
+            if !is_one {
+                continue;
+            }
+            // DEFOP-31: a chain is the call that it writes, which the model does not see here.
+            let mut inside = node + 1..self.out.ends[node];
+            match inside.any(|k| self.tree.is_a_chain(k)) {
+                true => self.unstated_at(node, part::FAULT),
+                false => self.found("W-HINWEIS-21", self.line(node)),
+            }
+        }
+    }
+
+    /// Whether one of the two becomes the other where names `x` become `(prev x s)`.
+    fn is_an_edge(&self, one: usize, other: usize) -> bool {
+        self.looks_back(one, other) || self.looks_back(other, one)
+    }
+
+    /// Whether the second is the first but for names `x` for which it has `(prev x s)`, at least one, each with an
+    /// `s` that is not `x`.
+    fn looks_back(&self, one: usize, other: usize) -> bool {
+        let (mut now, mut then) = (one, other);
+        let mut is_back = false;
+        while now < self.out.ends[one] {
+            if let Some(name) = self.leaf(now)
+                && leaf::kind(name) == Kind::Name
+                && self.leaf(then) != Some(name)
+            {
+                let &[_, target, start] = self.tree.children(then) else {
+                    return false;
+                };
+                let is_of_it = self.tree.head(then) == Some("prev")
+                    && self.leaf(target) == Some(name)
+                    && self.leaf(start) != Some(name);
+                if !is_of_it {
+                    return false;
+                }
+                is_back = true;
+                then = self.out.ends[then];
+            } else if self.is_alike_there(now, then) {
+                then += 1;
+            } else {
+                return false;
+            }
+            now += 1;
+        }
+        is_back
+    }
+
     /// The name that a `prev` looks back at, where the program binds or defines it.
     fn named(&self, target: Target) -> Option<Named<'a>> {
         match target {
@@ -139,23 +228,25 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether two expressions are the same but for blanks, line breaks and comments.
     fn is_written_alike(&self, one: usize, other: usize) -> bool {
-        let nodes = |of: usize| &self.tree.nodes()[of..self.out.ends[of]];
+        let nodes = |of: usize| of..self.out.ends[of];
         let (one, other) = (nodes(one), nodes(other));
-        one.len() == other.len()
-            && one
-                .iter()
-                .zip(other)
-                .all(|(a, b)| match (&a.item, &b.item) {
-                    (Item::Leaf(a), Item::Leaf(b)) => a == b,
-                    (
-                        Item::Seq { bracket, children },
-                        Item::Seq {
-                            bracket: as_there,
-                            children: of_that,
-                        },
-                    ) => bracket == as_there && children.len() == of_that.len(),
-                    _ => false,
-                })
+        one.len() == other.len() && one.zip(other).all(|(a, b)| self.is_alike_there(a, b))
+    }
+
+    /// Whether two nodes are the same leaf, or the same bracket around as many parts.
+    fn is_alike_there(&self, one: usize, other: usize) -> bool {
+        let nodes = self.tree.nodes();
+        match (&nodes[one].item, &nodes[other].item) {
+            (Item::Leaf(a), Item::Leaf(b)) => a == b,
+            (
+                Item::Seq { bracket, children },
+                Item::Seq {
+                    bracket: as_there,
+                    children: of_that,
+                },
+            ) => bracket == as_there && children.len() == of_that.len(),
+            _ => false,
+        }
     }
 
     fn enter_target(&mut self, looked: Target, context: Context) {
@@ -180,7 +271,13 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let Some(used) = self.resolve(target, name, context, true) else {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
-                self.open(TIME_VALUES);
+                // Nothing binds `pi` or `tau`, so no rule says which form holds the cell (PREV-06). In a
+                // `for-each` the checker of the model takes it for no state of an element, and its run does.
+                let reason = match constant(name) {
+                    Some(_) => part::FAULT,
+                    None => TIME_VALUES,
+                };
+                self.open_at(target, reason);
             }
             return Target::Unsaid(target);
         };
@@ -208,12 +305,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 _ => false,
             };
             if !fits {
-                self.open(RASTER_SIGNATURES);
+                self.open_at(node, RASTER_SIGNATURES);
                 return 1;
             }
         }
         if latest && delay.is_some() {
-            self.open(RASTER_SIGNATURES);
+            self.open_at(node, RASTER_SIGNATURES);
             return 1;
         }
         if let Some(scale) = scale {
@@ -225,9 +322,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// An `Int` of at least 1 in the text: what a `pulse-every` and the `:delay` of a `readback` count to
     /// (EVERY-21, GPU-56). More than a program can have ticks is as much as that.
     pub(super) fn counted(&self, node: usize) -> Option<usize> {
+        self.whole(node).filter(|&n| n > 0)
+    }
+
+    /// The same, where 0 is one too.
+    pub(super) fn whole(&self, node: usize) -> Option<usize> {
         let text = self.leaf(node)?;
         let is_whole = leaf::kind(text) == Kind::Number && !text.contains(['.', '-']);
-        let is_none = text.bytes().all(|digit| digit == b'0');
-        (is_whole && !is_none).then(|| text.parse().unwrap_or(usize::MAX))
+        is_whole.then(|| text.parse().unwrap_or(usize::MAX))
     }
 }

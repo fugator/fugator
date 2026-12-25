@@ -97,10 +97,13 @@ def phased(node):
     return len(node.items) == 4 and is_keyword(node.items[2]) and node.items[2].text == ':phase'
 
 
+IN_TEXT |= {'every': {1: 'Int'}, 'pulse-every': {1: 'Int', ':phase': 'Int'}}
+
+
 @scanner('pulse-every')
 def scan_pulse_every(node, scope, owner, facts):
-    wrong_count = (len(node.items) == 2 or phased(node)) and not counted(node.items[1])
-    wrong_phase = phased(node) and not counted(node.items[3], 0)
+    wrong_count = (len(node.items) == 2 or phased(node)) and not (counted(node.items[1]) or is_blank(node.items[1]))
+    wrong_phase = phased(node) and not (counted(node.items[3], 0) or is_blank(node.items[3]))
     if wrong_count:
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
     if wrong_phase:
