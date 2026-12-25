@@ -1431,11 +1431,16 @@ fn messages_go_out_over_the_network() {
     assert!(all[0].iter().zip(&all[1]).all(|(a, b)| a == b));
     let numbers = all[0].iter().map(|of| of.arguments[0].clone());
     assert!(numbers.eq((1..=all[0].len() as i64).map(Argument::Whole)));
-    // What is no message of OSC does not go out, which is told once, and holds up no other.
-    let both = of(&format!("(do (send (osc \"a\") -> q) {one} q))"));
+    // What is no message of OSC does not go out, which is told once and not at any length, and holds up no other.
+    let long = "x".repeat(1000);
+    let both = of(&format!("(do (send (osc \"a\" \"{long}\") -> q) {one} q))"));
     let told = performed(&both, 10, Vec::new(), |_| {});
-    let missed = told.iter().filter(|of| matches!(of, Told::Missed { .. }));
-    assert_eq!(missed.count(), 1, "{told:?}");
+    let missed = told.iter().filter_map(|of| match of {
+        Told::Missed { message, .. } => Some(message.len()),
+        _ => None,
+    });
+    let missed: Vec<usize> = missed.collect();
+    assert!(matches!(missed[..], [length] if length < 300), "{told:?}");
     assert!(arrived(&receiver).len() >= 10);
 }
 

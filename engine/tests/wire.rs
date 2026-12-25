@@ -107,7 +107,8 @@ fn a_message_with_unknown_arguments_is_still_one() {
     }
 }
 
-/// It is read as what was written, however long its texts are.
+/// DEVICE-90: what goes out has the bytes that others write for it, and is read as what was written, however long its
+/// texts are.
 #[test]
 fn a_message_is_written_as_others_write_it() {
     let all = message("/cue/3/go", &arguments_that_go_out());

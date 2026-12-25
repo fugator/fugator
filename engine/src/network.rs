@@ -12,7 +12,7 @@ use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
 use crate::Value;
-use crate::command::{State, Told};
+use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::leaf::string_of;
 use crate::nodes::{ASKS, Nodes, Ports};
@@ -27,6 +27,14 @@ const PACKETS: usize = 1000;
 const BYTES: usize = 1 << 17;
 /// The longest packet that UDP carries.
 const LONGEST: usize = 65_535;
+/// What a system answers to a packet that is longer than it sends, which can be less than UDP carries: `EMSGSIZE`.
+const TOO_LONG: i32 = if cfg!(windows) {
+    10_040
+} else if cfg!(target_vendor = "apple") {
+    40
+} else {
+    90
+};
 /// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
 
@@ -302,6 +310,7 @@ impl Network {
                 Ok(Err(problem)) if problem.kind() == ErrorKind::WouldBlock => {
                     "the network takes no more now"
                 }
+                Ok(Err(problem)) if problem.raw_os_error() == Some(TOO_LONG) => osc::TOO_LONG,
                 Ok(Err(problem)) => {
                     told.push(is_now(&of.device, State::Gone(problem.to_string())));
                     open.closes(now);
@@ -312,7 +321,7 @@ impl Network {
             if self.misses(&of.device, &message.address) {
                 told.push(Told::Missed {
                     device: of.device.clone(),
-                    message: message.to_string(),
+                    message: in_part(message.to_string()),
                     reason: reason.to_string(),
                 });
             }
@@ -576,6 +585,14 @@ mod tests {
             is_set_up: true,
             fields: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_system_says_that_a_packet_is_too_long() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let to = socket.local_addr().unwrap();
+        let problem = socket.send_to(&vec![0; LONGEST + 1], to).unwrap_err();
+        assert_eq!(problem.raw_os_error(), Some(TOO_LONG), "{problem}");
     }
 
     /// DEVICE-52, DEVICE-54: the program hears of a device that goes in the tick in which a swap changes it, and

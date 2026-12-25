@@ -464,7 +464,7 @@ struct Stage<'s, 'k, 'h> {
 }
 
 /// A message as it is told where the program takes nothing of it.
-fn in_part(mut message: String) -> String {
+pub(crate) fn in_part(mut message: String) -> String {
     if message.len() > MESSAGE {
         message.truncate(message.floor_char_boundary(MESSAGE));
         message.push('…');

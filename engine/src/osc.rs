@@ -64,7 +64,7 @@ impl Message {
                 },
                 Argument::Single(x) if x.is_finite() => ('f', x.to_be_bytes().to_vec()),
                 Argument::Double(x) if x.is_finite() => ('d', x.to_be_bytes().to_vec()),
-                // DEVICE-99.
+                // DEVICE-99. A program stops where it computes one.
                 Argument::Single(_) | Argument::Double(_) => {
                     return Err("a number in it is not finite");
                 }
@@ -79,10 +79,13 @@ impl Message {
         let packet = [written(&self.address)?, written(&tags)?, arguments].concat();
         match packet.len() <= LONGEST {
             true => Ok(packet),
-            false => Err("it is longer than a packet"),
+            false => Err(TOO_LONG),
         }
     }
 }
+
+/// Why a message does not go out that no packet carries.
+pub(crate) const TOO_LONG: &str = "it is longer than a packet";
 
 /// How many bytes one packet of UDP carries over IPv4.
 const LONGEST: usize = 65_507;
