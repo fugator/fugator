@@ -2,18 +2,35 @@
 //! `44-every-when`): a condition is a `Bool`, the branches of a form get their type together, and the
 //! start value alone gives a cell its type (PREV-07, PREV-08).
 
+use std::rc::Rc;
+
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
-use crate::scope::{Role, Target};
+use crate::scope::{Cases, Role, Target};
 
 impl Checker<'_, '_> {
     /// An `if` with its condition and its two branches (IF-04, TYPE-04).
     pub(super) fn choice(&mut self, id: usize, [condition, then, otherwise]: [usize; 3]) -> Type {
         self.condition(condition);
-        let of = self.typ(then);
-        // Only that, and not also that the `if` does not fit its place (TYPE-25).
-        match self.expect(of, self.typ(otherwise), otherwise, MISFIT) {
+        let given = [then, otherwise].map(|branch| (self.typ(branch), branch));
+        let of = self.together(&given);
+        self.no_function(of, id)
+    }
+
+    /// A `cond` with several cases: each condition is that of an `if`, and the values get their type together, like the
+    /// branches of a `match` (COND-06). The `if` of a later case has no type of its own.
+    pub(super) fn choice_of_cases(&mut self, id: usize, cases: &Cases) -> Type {
+        for &condition in &cases.conditions {
+            self.condition(condition);
+        }
+        let of = self.types.var(self.line(id));
+        let mut fit = true;
+        for &value in &cases.values {
+            fit &= self.expect(of, self.typ(value), value, MISFIT);
+        }
+        // Where they do not fit, only that is a finding (TYPE-25).
+        match fit {
             true => self.no_function(of, id),
             false => ANY,
         }
@@ -42,12 +59,12 @@ impl Checker<'_, '_> {
         }
     }
 
-    /// The names that were bound since get to meet their uses: those in the start value of a `prev`.
-    fn meet_since(&mut self, names: usize) {
+    /// The names that were bound since get to meet their uses, once: those in the start value of a `prev`.
+    pub(super) fn meet_since(&mut self, names: usize) {
         for k in names..self.names.len() {
             let binding = self.names[k];
-            if self.met[binding].is_none() {
-                self.met[binding] = Some(self.meet(binding));
+            if !std::mem::replace(&mut self.met[binding], true) {
+                self.meet(binding);
             }
         }
         self.run_waiting();
@@ -80,8 +97,29 @@ impl Checker<'_, '_> {
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
+    /// What stands at this place alone gives a type, that of a cell or of a Control (PREV-07, SRC-25): nothing outside
+    /// fixes what is open in it, but for what an expression in a hole there says (TYPE-35), and a number without a point
+    /// is an `Int` (PREV-08). The literals from this one on stand there.
+    pub(super) fn fixed_alone(&mut self, of: Type, place: usize, literals: usize) {
+        let free = self.left_to_holes(place);
+        let mut literals = self.literals_since(literals);
+        literals.retain(|&(_, of)| self.types.root(of).is_none_or(|v| !free.contains(&v)));
+        self.are_ints(&literals);
+        if self.types.has_open(of) && !self.types.has_function(of) {
+            let left = self.types.left_open();
+            for v in self.types.open(of) {
+                // Whether it is a raster, the end of the round says.
+                if self.types.open_texel(Type::Var(v)).is_none() && !free.contains(&v) {
+                    self.left_in(Type::Var(v), &left, true);
+                    self.types.unify(Type::Var(v), ANY);
+                }
+            }
+        }
+    }
+
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
-    /// the cell now, else an earlier round has found it.
+    /// the cell now, else an earlier round has found it. Where a hole stands in it, what the `prev` writes says more of
+    /// it, and so does each use of the cell (TYPE-35).
     pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
         let Role::Prev { start, .. } = self.scoped.roles[id] else {
             unreachable!("a prev")
@@ -90,31 +128,35 @@ impl Checker<'_, '_> {
         let own = self.typ(start);
         self.meet_since(names);
         if !self.names_from_outside(start) {
-            let literals = self.literals_since(literals);
-            self.are_ints(&literals);
-            if self.types.has_open(own) && !self.types.has_function(own) {
-                let left = self.types.left_open();
-                for v in self.types.open(own) {
-                    // Whether it is a raster, the end of the round says.
-                    if self.types.open_texel(Type::Var(v)).is_none() {
-                        self.left_in(Type::Var(v), &left, true);
-                        self.types.unify(Type::Var(v), ANY);
-                    }
-                }
-            }
+            self.fixed_alone(own, start, literals);
         }
-        let cell = if self.is_whole(own) {
+        let open = self.types.open(own);
+        let is_beside_a_hole = !open.is_empty() && {
+            let free = self.left_to_holes(start);
+            open.iter().any(|v| free.contains(v))
+        };
+        let cell = if is_beside_a_hole || self.is_whole(own) {
             self.types.now(own)
         } else {
+            let line = self.line(id);
             match self.starts.get(&id) {
-                Some(&of) => of,
-                None => self.types.var(self.line(id)),
+                Some(&of) => self.types.reopened(of, line),
+                None => self.types.var(line),
             }
         };
         if self.types.has_function(cell) {
             let (line, _) = self.blamed(start, MISFIT);
             self.report("E-FUNKTION-02", line);
             self.give_up(&[own, cell]);
+        }
+        if is_beside_a_hole {
+            self.begun_with_a_hole.insert(id);
+            self.soon(Later::Held {
+                got: cell,
+                node: start,
+                element: None,
+                among: Rc::default(),
+            });
         }
         self.begun.insert(id, cell);
     }
@@ -127,19 +169,20 @@ impl Checker<'_, '_> {
 
     pub(super) fn leave_prev(&mut self, id: usize, target: Target, start: Option<usize>) -> Type {
         if self.scoped.miswritten.contains(&id) {
-            return self.apart(self.args(id));
+            return self.apart(id, self.args(id));
         }
         let target = match target {
             Target::Name(used) => self.scoped.uses[used].node,
             Target::Expression(node) | Target::Unsaid(node) => node,
         };
         let Some(start) = start else {
-            return self.apart(&[target]);
+            return self.apart(id, &[target]);
         };
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
-        if !self.is_whole(own) {
+        let is_beside_a_hole = self.begun_with_a_hole.remove(&id);
+        if !(is_beside_a_hole || self.is_whole(own)) {
             self.cells.push(Cell {
                 prev: id,
                 target,
@@ -149,7 +192,7 @@ impl Checker<'_, '_> {
                 written,
             });
         }
-        if self.types.is_open(cell) {
+        if self.types.is_open(cell) && !(is_beside_a_hole || self.types.is_number(cell)) {
             // A type that no round has found yet expects nothing.
             return cell;
         }
@@ -174,9 +217,10 @@ impl Checker<'_, '_> {
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the
-    /// types are known.
+    /// types are known. What a trigger fires no `prev` stands over: a `fired?` asks only whether it did.
     fn reads_events(&self) -> bool {
-        let reads = &self.scoped.outside.reads;
-        reads.iter().any(|read| read.seen)
+        let is_asked = |node: usize| matches!(self.scoped.roles[node], Role::Fired(_));
+        let mut reads = self.scoped.outside.reads.iter();
+        reads.any(|read| read.seen && !is_asked(read.node))
     }
 }

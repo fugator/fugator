@@ -7,6 +7,7 @@
 use super::{Context, Frame, NON_FINITE, Role, Step, Walk};
 use crate::island::{Clock, Island, MAX_DT, SECOND};
 use crate::leaf::{self, Kind};
+use crate::part::ISLAND_RASTERS;
 use crate::time;
 
 /// The box of the model at what several machines make of an island.
@@ -30,7 +31,7 @@ const WORDS: [(&str, Option<&str>); 15] = [
     (":max-catchup", Some("overrun")),
     (":nan-guard", Some("non-finite")),
     (":phase", Some("phase")),
-    (":size", Some("island-rasters")),
+    (":size", Some(ISLAND_RASTERS)),
     (":runs-on", Some(CLUSTER)),
     (":placement", Some(CLUSTER)),
     (":reanchor", Some(CLUSTER)),

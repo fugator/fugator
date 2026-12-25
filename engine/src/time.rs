@@ -1,5 +1,6 @@
 //! Time (`74-time`): what the scope, the checker and the tick share of `now`, `tick-dt`,
-//! `tick-rate`, `seconds` and `cycle`, and how times are computed.
+//! `tick-rate`, `wall-clock`, `seconds` and `cycle`, and how times of the show are computed; `civil`
+//! computes those of the wall clock.
 //!
 //! A time is a whole number of units of show time (TIME-01): a `ShowTime` of 128 bits, a `Duration`
 //! of 64 (TIME-02). What `seconds` and `cycle` give is rounded once from the exact fraction
@@ -7,6 +8,7 @@
 
 use std::cmp::Ordering;
 
+use crate::civil::Civil;
 use crate::island::SECOND;
 use crate::scope::Declared;
 
@@ -17,12 +19,14 @@ pub(crate) const RATE: &str = "tick-rate beyond binary32";
 /// The reason to stop where more time has gone by than a `Duration` holds.
 pub(crate) const LONG: &str = "longer times than the engine counts";
 
-/// A name that the language gives a value (TIME-03, TIME-04, ISLAND-30).
+/// A name that the language gives a value (TIME-03, TIME-04, TIME-22, ISLAND-30).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Moment {
     Now,
     TickDt,
     TickRate,
+    /// What the clock of the computer shows (TIME-22).
+    WallClock,
 }
 
 impl Moment {
@@ -31,6 +35,7 @@ impl Moment {
             "now" => Moment::Now,
             "tick-dt" => Moment::TickDt,
             "tick-rate" => Moment::TickRate,
+            "wall-clock" => Moment::WallClock,
             _ => return None,
         })
     }
@@ -41,6 +46,7 @@ impl Moment {
             Moment::Now => Declared::ShowTime,
             Moment::TickDt => Declared::Duration,
             Moment::TickRate => Declared::Float,
+            Moment::WallClock => Declared::Civil(Civil::WallTime),
         }
     }
 }
@@ -73,7 +79,7 @@ impl Timed {
 }
 
 /// `num / den` as the nearest `Float`, at a tie the one with an even last digit (TIME-10). The
-/// numbers are those of times: `num` of at most 127 bits, `den` of at most 63.
+/// numbers are those of times: `num` of at most 127 bits, `den` of at most 64.
 fn nearest(num: u128, den: u128) -> f32 {
     if num == 0 {
         return 0.0;
@@ -155,7 +161,7 @@ pub(crate) fn of_int(seconds: i32) -> i64 {
 }
 
 /// So many units as a `Duration`, outside its range the nearer bound.
-fn bounded(units: i128) -> i64 {
+pub(crate) fn bounded(units: i128) -> i64 {
     let units = units.clamp(i128::from(i64::MIN), i128::from(i64::MAX));
     i64::try_from(units).expect("it lies in the range")
 }
@@ -195,6 +201,12 @@ pub(crate) fn share(time: i128, period: i64) -> f32 {
         period.unsigned_abs(),
     );
     share.min(1f32.next_down())
+}
+
+/// The share of the way from one time to a later one at which a time between them lies (ANIM-09).
+pub(crate) fn share_between(from: i64, to: i64, time: i64) -> f32 {
+    let since = |of: i64| (i128::from(of) - i128::from(from)).unsigned_abs();
+    nearest(since(time), since(to))
 }
 
 /// How many ticks of this length a second has (ISLAND-30), none where that is no number of binary32.

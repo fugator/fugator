@@ -18,7 +18,7 @@ use super::held::{Held, What, number_of};
 use super::kernel::{Builder, NO_KERNEL, STEPS};
 use super::{Walk, loops};
 use crate::check::FromOutside;
-use crate::column::{Data, Extent, Lists, Names, Raster};
+use crate::column::{Data, Extent, FIELDS_OF_A_PAIR, Lists, Names, Raster};
 use crate::identity::Id;
 use crate::kernel::{Read, Scalar, Step};
 use crate::leaf::{self, Kind};
@@ -370,7 +370,8 @@ impl<'t> Builder<'_, 't, '_, '_> {
         self.row(of)
     }
 
-    /// One more raster from outside whose texels a kernel reads part by part, and its number.
+    /// One more raster from outside whose texels a kernel reads part by part, and its number. The same one has another
+    /// number wherever it is read again, so that the kernel stays the same when two of them become one.
     pub(super) fn image(&mut self, raster: Raster) -> Result<usize, &'static str> {
         let shape = Rc::new(self.shape_of_a_raster(&raster)?);
         self.images.push(Image { raster, shape });
@@ -508,25 +509,32 @@ impl<'t> Builder<'_, 't, '_, '_> {
         }
     }
 
-    /// The types of the fields of a record of this type.
+    /// The types of the fields of a record or a pair of this type.
     fn types_of_fields(&self, of: Type<'t>) -> &'t [Declared] {
-        if let Type::Of(&Declared::Named(of)) = of
-            && let Parts::Record(fields) = &self.walk.scoped.types[of].parts
-        {
-            return fields;
+        match of {
+            Type::Of(&Declared::Named(of)) => match &self.walk.scoped.types[of].parts {
+                Parts::Record(fields) => fields,
+                Parts::Enum(_) => &[],
+            },
+            Type::Of(Declared::Pair(parts)) => &parts[..],
+            _ => &[],
         }
-        &[]
     }
 
     /// The type that this field path leads to from a value of this type.
     pub(super) fn type_at(&self, mut of: Type<'t>, path: &str) -> Type<'t> {
         for name in path.split('.').filter(|name| !name.is_empty()) {
-            let Type::Of(&Declared::Named(number)) = of else {
-                return Type::Unknown;
+            let field = match of {
+                Type::Of(&Declared::Named(number)) => {
+                    let mut names = self.walk.scoped.types[number].names.parts.iter();
+                    names.position(|part| part == name)
+                }
+                Type::Of(Declared::Pair(_)) => {
+                    FIELDS_OF_A_PAIR.iter().position(|part| *part == name)
+                }
+                _ => return Type::Unknown,
             };
-            let mut names = self.walk.scoped.types[number].names.parts.iter();
             let fields = self.types_of_fields(of);
-            let field = names.position(|part| part == name);
             of = field.map_or(Type::Unknown, |k| Type::one_of(fields, k));
         }
         of
@@ -605,7 +613,9 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 };
                 Data::ToWrite(vec![Rc::new((String::new(), content))])
             }
-            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
+            Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
+            Declared::Civil(of) => Data::Civil(*of, vec![0]),
+            Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
                 match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {
@@ -620,6 +630,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
                 }),
                 None => return Ok(None),
             },
+            Declared::Pair(parts) => match self.all_of_anything(&parts[..], depth + 1)? {
+                Some(parts) => Data::record(&Names::of_a_pair(), parts, 1),
+                None => return Ok(None),
+            },
+            Declared::Map(_) => Data::map(Data::List(Lists::of_lengths([0], Data::joined(&[]))), 1),
             Declared::Option(held) => {
                 let names = &self.walk.scoped.types[self.walk.scoped.option].names;
                 match self.anything(held, depth + 1)? {

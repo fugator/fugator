@@ -19,10 +19,13 @@ use crate::source::Control;
 /// The words of a declaration `Control` (SRC-10, SRC-14, SRC-18, PORT-29).
 const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 
-/// The names of the islands that every program has, and the question that says whether a declaration may have
-/// one.
+/// The names of the islands that every program has. No declaration has one (PORT-52).
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
-const BUILT_IN_NAMES: &str = "NR-156";
+
+/// Whether a declaration has the name of an island that every program has.
+fn has_the_name_of_an_island(name: &str) -> bool {
+    BUILT_IN.contains(&name)
+}
 
 /// Whether a declaration with this head is one of the engine that brings something into the program or takes
 /// something out of it.
@@ -34,13 +37,14 @@ impl<'a> Walk<'_, 'a> {
     /// Notes a declaration on the top level before the walk begins: its name and its outputs. The
     /// Controls and triggers are outputs of `show` (PORT-26, SRC-19).
     pub(super) fn source(&mut self, node: usize, head: &str, children: &[usize]) {
-        // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it here.
-        if self.definitions.meanings.contains_key(head) {
-            return self.unstated_at(node, part::FAULT);
-        }
         let Some(name) = children.get(1).and_then(|&k| self.name(k)) else {
             return;
         };
+        // What the program defines hides what is built in (DEFOP-08, MOD-30); the model does not see it wherever this
+        // name is read.
+        if self.has_the_name(head) {
+            return self.unstated_at(node, part::FAULT);
+        }
         let index = self.out.outside.outputs.len();
         match head {
             "Control" => {
@@ -171,6 +175,7 @@ impl<'a> Walk<'_, 'a> {
         if options.unknown {
             self.open_at(node, part::LIBRARY);
         }
+        self.no_word(options.no_word);
         match options.how {
             How::Latest => {}
             // PORT-41.
@@ -195,6 +200,7 @@ impl<'a> Walk<'_, 'a> {
         // PORT-30.
         if has_no_default && options.init.is_none() {
             self.found("E-PORT-02", line);
+            self.out.outside.sources.without_start.extend(output);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {
@@ -260,26 +266,38 @@ impl<'a> Walk<'_, 'a> {
         self.out.order.push(node);
     }
 
+    /// PORT-52: no declaration has the name of an island that every program has, but an `Output` may be called `main`.
+    fn named_like_an_island(&mut self) {
+        let tree = self.tree;
+        let declared = tree.tops().iter().copied();
+        let declared = declared.filter(|&top| unknown::declares(tree, top));
+        for top in declared {
+            let name = |of: usize| tree.children(of).get(1).and_then(|&name| tree.leaf(name));
+            let named = match tree.head(top) {
+                Some("Venue") => tree.children(top).get(2..).unwrap_or(&[]),
+                _ => &[],
+            };
+            for of in named.iter().copied().chain([top]) {
+                let is_an_output = of != top && tree.head(of) == Some("Output");
+                let is_one = of == top || unknown::declares(tree, of);
+                let is_built_in = |name: &str| {
+                    has_the_name_of_an_island(name) && !(name == "main" && is_an_output)
+                };
+                if is_one && name(of).is_some_and(is_built_in) {
+                    self.found("E-NAME-05", self.line(of));
+                }
+            }
+        }
+    }
+
     /// What only the whole program shows: two of one name (ISLAND-16, MOD-15, MOD-16), and which expressions of
     /// a Control are not free of their surroundings (PORT-37 to PORT-39), nor which values of a
     /// script (ADR-0091).
     pub(super) fn sources(&mut self) {
         let mut found = self.named_twice();
-        let (tree, mut declared) = (self.tree, self.tree.tops().iter().copied());
-        let has_the_name_of_an_island = |top: usize| {
-            let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
-            unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
-        };
-        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
-            self.open_at(top, BUILT_IN_NAMES);
-        }
+        self.named_like_an_island();
+        self.out.binds_values = self.is_a_value_bound();
         let sources = &self.out.outside.sources;
-        if !self.tree.values().is_empty() {
-            let needing = self.needing_their_place();
-            let mut values = self.tree.values().iter();
-            self.out.binds_values =
-                values.any(|&value| self.is_bound_to_its_place(value, &needing));
-        }
         if !sources.controls.is_empty() {
             let (reading, needing) = (self.reading_or_acting(), self.needing_their_place());
             let mut unknown = Vec::new();
@@ -328,7 +346,8 @@ impl<'a> Walk<'_, 'a> {
         for (node, name, what) in islands.chain(stored).chain(sources) {
             by_name.entry(name).or_default().push((node, what));
         }
-        let module = |node: usize| self.modules.of(self.tree, node);
+        // An `Output` stands in its `Venue`.
+        let module = |node: usize| self.module(node);
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
             for what in [Named::Island, Named::Stored] {

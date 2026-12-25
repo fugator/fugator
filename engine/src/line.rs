@@ -3,6 +3,7 @@
 //! `run`: what the engine says to one program, computed for some ticks, and its pictures.
 //! `play`: the same program running on in time, while values come in.
 //! `mcp`: both for whoever speaks MCP, such as a language model.
+//! `graph`: the graph of a program, drawn from its text.
 
 use std::io::{self, BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -15,7 +16,8 @@ use crate::command::{
     Answer, At, CONFIRM, Changed, Keep, LOSS, Opens, Performance, Placed, Reason, Rehearsal, Shown,
     State, Told, as_text, computes, in_short, perform, rehearse,
 };
-use crate::files::{Record, Root, Watched, as_recorded, gathered, told};
+use crate::files::{Record, Root, Watched, gathered, told};
+use crate::graph::draw;
 use crate::kernel::Device;
 use crate::mcp::{Apart, Server};
 use crate::media::Media;
@@ -29,17 +31,21 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
        fugator play PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictures FOLDER] [--json]
                     [--record FILE] [--confirm]
        fugator mcp [FOLDER]
+       fugator graph PROGRAM [GRAPH]
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
                      line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn and DmxOut of the program on the network, and reads and
-                     writes its files (File, CsvLog, Folder), which lie beside it; when the program
-                     or a module is saved, it goes on as the new one, with what it holds;
-                     the line ;; end ends it
+                     the devices OscIn, OscOut and DmxOut of the program on the network, and
+                     reads and writes its files (File, CsvLog, Folder), which lie beside it; when
+                     the program or a module is saved, it goes on as the new one, with what it
+                     holds; the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
-  PROGRAM            a file, or - for standard input, which only run can read
+  graph              draws the nodes and wires of a program beside its text, without computing it
+  PROGRAM            a file, or - for standard input, which only run and graph can read
+  GRAPH              the file for the graph: a page as .html, a picture as .svg or data as .json;
+                     without it the page goes to standard output
   FILE, FOLDER       where the modules lie that the program uses; of a folder its files *.fuga
   --ticks N          how many ticks to compute; without it run computes four, and play goes on
   --size WxH         how large the picture of the program is, as in 640x360
@@ -74,6 +80,8 @@ impl Engine {
         let args: Vec<String> = std::env::args().skip(1).collect();
         let result = match args.as_slice() {
             [mcp, folder @ ..] if mcp == "mcp" => self.serve(folder).map(|()| true),
+            [graph, program] if graph == "graph" => draw(program, None).map(|()| true),
+            [graph, program, to] if graph == "graph" => draw(program, Some(to)).map(|()| true),
             _ => Call::of(&args)
                 .map_err(|problem| problem.unwrap_or_else(|| self.usage()))
                 .and_then(|call| call.answered(self)),
@@ -377,32 +385,9 @@ impl Call {
             writes: true,
             changes: Some(&changes),
         };
-        self.look_at(watched, send);
+        watched.tells(send, self.confirm);
         perform(project, &performance, device, show, keep, &mut hear)?;
         Ok(is_whole)
-    }
-
-    /// Sends the program again whenever one of its files has changed.
-    fn look_at(&self, mut files: Watched, changes: Sender<Changed>) {
-        let (confirm, is_recorded) = (self.confirm, self.record.is_some());
-        if !files.can_change() {
-            return;
-        }
-        std::thread::spawn(move || {
-            loop {
-                std::thread::sleep(Watched::PAUSE);
-                let Some(mut project) = files.look() else {
-                    continue;
-                };
-                if is_recorded {
-                    project = project.and_then(|of| as_recorded(&of).map(|_| of));
-                }
-                let changed = Changed::Version { project, confirm };
-                if changes.send(changed).is_err() {
-                    return;
-                }
-            }
-        });
     }
 
     /// The program with the files that hold its modules.

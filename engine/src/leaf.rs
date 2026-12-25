@@ -1,7 +1,7 @@
 //! What a leaf is, by its text alone (READ-03, READ-05 to READ-09, READ-12 to READ-15, READ-18,
 //! READ-22, TIME-27, TIME-28).
 
-use crate::unicode;
+use crate::{civil, unicode};
 
 /// The kinds of leaves. Every leaf is of exactly one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,9 +81,9 @@ pub fn kind(text: &str) -> Kind {
         };
         if of_digits(whole) && fraction.is_none_or(of_digits) {
             Kind::Number
-        } else if is_a_time_of_day(text) {
+        } else if civil::time_written(text).is_some() {
             Kind::TimeOfDay
-        } else if is_a_day(text) {
+        } else if civil::day_written(text).is_some() {
             Kind::Date
         } else {
             Kind::NoNumber
@@ -99,38 +99,9 @@ pub fn kind(text: &str) -> Kind {
     }
 }
 
-/// What stands between these marks as numbers, each of so many digits; none where anything else does.
-fn numbers<const N: usize>(text: &str, mark: char, digits: [usize; N]) -> Option<[u32; N]> {
-    let mut parts = text.split(mark);
-    let mut numbers = [0; N];
-    for (number, digits) in numbers.iter_mut().zip(digits) {
-        let part = parts.next()?;
-        if part.len() != digits || !of_digits(part) {
-            return None;
-        }
-        *number = part.parse().ok()?;
-    }
-    parts.next().is_none().then_some(numbers)
-}
-
-fn is_a_time_of_day(text: &str) -> bool {
-    let clock = numbers(text, ':', [2, 2]).map(|[hour, minute]| [hour, minute, 0]);
-    let clock = clock.or_else(|| numbers(text, ':', [2, 2, 2]));
-    clock.is_some_and(|[hour, minute, second]| hour < 24 && minute < 60 && second < 60)
-}
-
-fn is_a_day(text: &str) -> bool {
-    let Some([year, month, day]) = numbers(text, '-', [4, 2, 2]) else {
-        return false;
-    };
-    let is_leap = year % 4 == 0 && year % 100 != 0 || year % 400 == 0;
-    let days = match month {
-        2 => 28 + u32::from(is_leap),
-        4 | 6 | 9 | 11 => 30,
-        1..=12 => 31,
-        _ => 0,
-    };
-    (1..=days).contains(&day)
+/// Whether a number is one that no `Float` holds. One without a point is a `Float` only by its type (NUM-10).
+pub(crate) fn is_beyond_a_float(text: &str) -> bool {
+    text.contains('.') && !text.parse::<f32>().is_ok_and(f32::is_finite)
 }
 
 /// Whether a leaf is a value by itself, whatever stands around it: a number, a truth value, a string
@@ -152,57 +123,51 @@ fn of_digits(text: &str) -> bool {
     !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit())
 }
 
-/// What a name begins with, where a rule asks for a capital or a small letter (TICK-05, DEFOP-12).
+/// What a name begins with, where a rule asks for a capital or a small letter (TICK-05, DEFOP-12, READ-26).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Initial {
     Capital,
     Small,
     /// Neither of the two, such as `+` or a letter of a script without capitals.
     Neither,
-    /// No rule says whether this character is a capital or a small letter.
-    Unsaid,
 }
 
-/// What a name begins with. A letter is a capital or a small one where it has a partner of the
-/// other kind whose partner it is in turn, as `ü` has `Ü`. No rule says what counts beyond that
-/// (#454): a letter without a partner, such as `ß` or `ª`, one whose partner has another, such as
-/// `µ` or `ς`, a capital and a small letter in one, such as `ǅ`, a sign or a number that looks like
-/// a letter, such as `ⓐ` or `ⅻ`, and `ʕ`, which Unicode led as a small letter until its version 16.
+/// What a name begins with (READ-26): a small letter is what Unicode leads as one (Ll), a capital what it leads as
+/// one (Lu).
 pub(crate) fn initial(name: &str) -> Initial {
-    let Some(c) = name.chars().next() else {
-        return Initial::Neither;
-    };
-    let (capital, small) = (only(c.to_uppercase()), only(c.to_lowercase()));
-    if (capital, small) == (Some(c), Some(c)) {
-        return if c.is_lowercase() || c.is_uppercase() || c == 'ʕ' {
-            Initial::Unsaid
-        } else {
-            Initial::Neither
-        };
-    }
-    if c.is_numeric() || ('Ⓐ'..='ⓩ').contains(&c) {
-        Initial::Unsaid
-    } else if c.is_lowercase() && capital.and_then(|c| only(c.to_lowercase())) == Some(c) {
-        Initial::Small
-    } else if c.is_uppercase() && small.and_then(|c| only(c.to_uppercase())) == Some(c) {
-        Initial::Capital
-    } else {
-        Initial::Unsaid
+    match name.chars().next() {
+        Some(c) if c.is_numeric() || is_like_a_letter(c) => Initial::Neither,
+        Some(c) if c.is_lowercase() => Initial::Small,
+        Some(c) if c.is_uppercase() => Initial::Capital,
+        _ => Initial::Neither,
     }
 }
 
-/// The one character of a row, or none where there are more.
-fn only(mut characters: impl Iterator<Item = char>) -> Option<char> {
-    let first = characters.next();
-    first.filter(|_| characters.next().is_none())
+pub(crate) fn begins_small(name: &str) -> bool {
+    initial(name) == Initial::Small
+}
+
+pub(crate) fn begins_with_a_capital(name: &str) -> bool {
+    initial(name) == Initial::Capital
+}
+
+/// What Unicode calls small or a capital although it leads it as neither (`Other_Lowercase` and `Other_Uppercase` of
+/// its `PropList.txt`, beside what counts as a number): raised and lowered letters, circled ones, and `ʕ`, which it led
+/// as a small letter until its version 16.
+fn is_like_a_letter(c: char) -> bool {
+    matches!(c,
+        'ª' | 'º' | 'ʕ' | 'ʰ'..='ˤ' | '\u{345}' | 'ͺ' | 'ჼ' | 'ᴬ'..='ᵪ' | 'ᵸ' | 'ᶛ'..='ᶿ' | 'ⁱ'..='ₜ' | 'Ⓐ'..='ⓩ'
+        | 'ⱼ'..='ⱽ' | 'ꚜ'..='ꚝ' | 'ꝰ' | '\u{a7f1}'..='ꟴ' | 'ꟸ'..='ꟹ' | 'ꭜ'..='ꭟ' | 'ꭩ' | '𐞀'..='𐞺' | '𞀰'..='𞁭'
+        | '🄰'..='🅉' | '🅐'..='🅩' | '🅰'..='🆉'
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// DEFOP-12, TICK-05: `initial` agrees with ASCII, and beyond it says of a letter what it says
-    /// the other way round of its partner.
+    /// READ-26: `initial` agrees with ASCII, and beyond it a letter whose partner has it in turn for its own is one of
+    /// the other kind.
     #[test]
     fn a_small_letter_has_a_capital() {
         for c in '\0'..=char::MAX {
@@ -210,14 +175,42 @@ mod tests {
             if c.is_ascii() {
                 assert_eq!(of == Initial::Capital, c.is_ascii_uppercase(), "{c:?}");
                 assert_eq!(of == Initial::Small, c.is_ascii_lowercase(), "{c:?}");
-                assert_ne!(of, Initial::Unsaid, "{c:?}");
             }
-            let (partner, its) = match of {
-                Initial::Small => (c.to_uppercase().to_string(), Initial::Capital),
-                Initial::Capital => (c.to_lowercase().to_string(), Initial::Small),
-                _ => continue,
+            let (partner, back, its) = match of {
+                Initial::Small => {
+                    let partner = c.to_uppercase().to_string();
+                    let back = partner.to_lowercase();
+                    (partner, back, Initial::Capital)
+                }
+                Initial::Capital => {
+                    let partner = c.to_lowercase().to_string();
+                    let back = partner.to_uppercase();
+                    (partner, back, Initial::Small)
+                }
+                Initial::Neither => continue,
             };
-            assert_eq!(initial(&partner), its, "{c:?}");
+            if partner != c.to_string() && back == c.to_string() {
+                assert_eq!(initial(&partner), its, "{c:?}");
+            }
         }
+    }
+
+    /// READ-26: what only looks like a letter, or belongs to a script without the two kinds, is neither.
+    #[test]
+    fn what_only_looks_like_a_letter_is_neither() {
+        for c in "ªºʰʕⓐⒶⅻⅫ🄰日+_1".chars() {
+            assert_eq!(initial(&c.to_string()), Initial::Neither, "{c:?}");
+        }
+        for (small, capital) in ["üÜ", "αΑ", "жЖ"]
+            .iter()
+            .map(|both| both.split_at(both.len() / 2))
+        {
+            assert!(
+                begins_small(small) && begins_with_a_capital(capital),
+                "{small}"
+            );
+        }
+        assert!(["ß", "ĸ"].iter().all(|of| begins_small(of)));
+        assert!(!begins_small("") && !begins_with_a_capital(""));
     }
 }

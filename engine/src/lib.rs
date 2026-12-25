@@ -10,10 +10,10 @@
 //! `if`, `prev`, `reset-when`, `every-when`, `every`, `pulse-every`, `(entered?)`, in part `defop`,
 //! `fn` and calls, also recursive ones, and `|>`, lists, pools on the CPU and `for-each`, `lerp`,
 //! `xfade` and `retain`, `sequence`, and islands with their ports, effects, Controls and triggers, `Stored`,
-//! times, ids and `random`, in one or several modules: it checks them and computes `main` for each
-//! tick, beside it every island, also through the restarts and swaps of a block of versions. A
-//! program that cannot be read gets `E-READ-01` where its line is sure, and every other stops at the
-//! first part of it that the engine cannot compute yet (`README.md` says in which order).
+//! times, the days and times of day of the calendar, ids and `random`, in one or several modules: it checks
+//! them and computes `main` for each tick, beside it every island, also through the restarts and swaps of a
+//! block of versions. A program that cannot be read gets `E-READ-01` where its line is sure, and every other
+//! stops at the first part of it that the engine cannot compute yet (`README.md` says in which order).
 
 // Programs that the tests of the library share with those in `tests/` name it so.
 #[cfg(test)]
@@ -24,6 +24,7 @@ mod block;
 mod calls;
 mod carried;
 mod check;
+mod civil;
 mod collection;
 mod column;
 pub mod command;
@@ -37,6 +38,7 @@ pub mod edit;
 mod effect;
 mod exact;
 pub mod files;
+pub mod graph;
 mod half;
 mod hints;
 mod identity;
@@ -54,6 +56,7 @@ pub mod media;
 pub mod medium;
 mod message;
 mod module;
+pub mod movable;
 mod network;
 mod nodes;
 mod noise;
@@ -81,22 +84,24 @@ mod time;
 mod unicode;
 mod zone;
 
+pub use civil::Civil;
 pub use identity::Id;
 pub use library::Head;
 pub use op::Op;
 
+use std::collections::HashSet;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
 use std::sync::Arc;
 
 use block::Versions;
+use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
 use medium::Medium;
-use port::Post;
-use read::{Item, Tree};
-use scope::Scoped;
+use port::{Position, Post};
+use read::{Item, Tree, apart};
 use session::Version;
 use source::{Halt, Script};
 
@@ -109,6 +114,10 @@ const UNICODE: &str = "unicode";
 
 /// The reason to stop at a text with more lines than a line of a finding counts.
 const LINES: &str = "more lines than the engine counts";
+
+/// The reason to stop at a program whose rewrites stand for too much text, as start values that stand in each other
+/// do behind `:reset` (PREV-15).
+const LARGE_REWRITES: &str = "rewrites that write too much";
 
 /// A program as the tools give it: its text, and what the run says about the size of its picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +168,14 @@ pub enum Input {
     /// A line `;; @ k …` of a script (ADR-0091): what happens outside in tick `k` of the island
     /// `show`. It names its tick itself, so where in a recording it stands says nothing; the
     /// lines of one stand in the order of their ticks.
-    Script(String),
+    Script {
+        /// The line as it is written.
+        line: String,
+        /// The module in whose text it stands, by its number in the block, counted from 0: that one reads
+        /// the names in its value (`72-sources`). A line that comes in while a program plays stands behind the
+        /// text, where the recording of the run holds it, and so in the last module.
+        module: usize,
+    },
 }
 
 /// Everything that came in during a run, in its order. Every tick the engine computes comes through
@@ -180,8 +196,11 @@ impl Recording {
     /// A recording of the script that a block writes in its comments, and of this many ticks.
     /// Without it the engine reads such a line as Fuga does: as a comment.
     pub fn of_block(text: &str, count: usize) -> Self {
-        let lines = block::script(text);
-        let lines = lines.map(|(_, line)| Input::Script(line.to_string()));
+        let cuts = block::separators(text);
+        let lines = block::script(text).map(|(number, line)| Input::Script {
+            line: line.to_string(),
+            module: block::module(&cuts, number),
+        });
         let mut inputs: Vec<Input> = lines.collect();
         inputs.resize(inputs.len() + count, Input::Tick);
         Recording { inputs }
@@ -230,6 +249,10 @@ pub enum Value {
     Keyword(String),
     /// The elements of a list in their order (COLL-05).
     List(Vec<Value>),
+    /// The two parts of a pair (DATA-02).
+    Pair(Box<[Value; 2]>),
+    /// The entries of a map in their order, each a key with its value (DATA-14).
+    Map(Vec<(Value, Value)>),
     /// A pool.
     Pool {
         /// Its places, each with its value or empty (COLL-14).
@@ -260,10 +283,12 @@ pub enum Value {
     ShowTime(i128),
     /// A span of show time, in the same units (TIME-02).
     Duration(i64),
+    /// A point of the wall clock, a day or a time of day, as this type counts it (TIME-21).
+    Civil(Civil, i64),
     /// What tells one thing from another (ID-01).
     Id(Id),
     /// The events that a tick reads from a port, in their order (PORT-05).
-    Events(Vec<Value>),
+    Events(Events),
     /// A size: how many texels it has in each direction (RASTER-04).
     Size(Vec<u32>),
     /// A raster (RASTER-01).
@@ -280,6 +305,8 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// An animation: its keys in their order (ANIM-05).
+    Anim(Vec<Value>),
     /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
     Audio(Vec<Voice>),
     /// A message to a `Folder` (FILE-88).
@@ -288,6 +315,13 @@ pub enum Value {
         name: String,
         /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
         content: Box<Value>,
+    },
+    /// A message for the network (DEVICE-91): its address and its arguments, each a number, a `Bool` or a string.
+    OscMessage {
+        /// The address, such as `/cue/3/go`.
+        address: String,
+        /// What stands behind it.
+        arguments: Vec<Value>,
     },
     /// What stands in the file of a source. No expression of a program gives it.
     Medium(Arc<Medium>),
@@ -317,6 +351,22 @@ pub enum Step {
     /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
     /// goes with its element where that moves in its list.
     Element(Value, usize),
+}
+
+/// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages
+/// these come from.
+#[derive(Clone, Debug, Default)]
+pub struct Events {
+    /// The value of each.
+    pub values: Vec<Value>,
+    /// Where each stands among the messages that a tick reads, by which `merge` orders them (EACH-33).
+    pub(crate) at: Vec<Position>,
+}
+
+impl PartialEq for Events {
+    fn eq(&self, other: &Self) -> bool {
+        self.values == other.values
+    }
 }
 
 /// The texels of a raster, all of one type (RASTER-09).
@@ -525,12 +575,8 @@ fn run_by(
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
                 let version = &versions[0];
-                let script = script.happens(|value| {
-                    // The module in whose text the line stands reads its names (MOD-01).
-                    if !leaf::is_value(value) && block::has_a_script_behind(text) {
-                        return Err(part::SCRIPTS);
-                    }
-                    value_beside(version, size, value)
+                let script = script.happens(version, None, |value, clock| {
+                    value_beside(version, size, value, clock)
                 });
                 script
                     .and_then(|script| session::run(versions, &[], recording, script, by, each))
@@ -539,7 +585,7 @@ fn run_by(
         }
         Ok(Some(Versions { texts, stages })) => {
             let mut inputs = recording.inputs().iter();
-            match inputs.any(|input| matches!(input, Input::Script(_))) {
+            match inputs.any(|input| matches!(input, Input::Script { .. })) {
                 // A script stands in no such block (ADR-0091).
                 true => {
                     let halt = Halt {
@@ -589,9 +635,16 @@ fn of_versions(
             Err(finding) => findings.push(finding),
         }
     }
+    let pairs: Vec<apart::Names> = trees
+        .iter()
+        .map(|(_, tree)| apart::Names::of(tree))
+        .collect();
+    let trees = trees.into_iter().zip(&pairs);
+    let trees = trees.map(|((k, tree), pairs)| (k, tree.with_pairs_apart(pairs)));
+    let trees: Vec<_> = trees.collect();
     let programs = trees
         .iter()
-        .map(|(k, tree)| module::read(texts[*k], tree, 0));
+        .map(|(k, tree)| module::read(texts[*k], tree, None));
     let programs = programs.collect::<Result<Vec<_>, _>>().map_err(nothing)?;
     let mut script = Script::default();
     let mut versions = Vec::new();
@@ -647,7 +700,7 @@ fn in_a_script(text: &str, recording: &Recording, halt: Halt) -> Stopped {
         return halt.reason.into();
     };
     let of_recording = recording.inputs().iter().filter_map(|input| match input {
-        Input::Script(line) => Some(line.as_str()),
+        Input::Script { line, .. } => Some(line.as_str()),
         Input::Tick => None,
     });
     let line = block::script(text).nth(k);
@@ -667,10 +720,11 @@ fn at_a_line(text: &str, line: u32, reason: &'static str) -> Stopped {
     }
 }
 
-/// The tree of a text, or the finding of one that cannot be read; or the reason to stop.
+/// The tree of a text with the calls in the place of its chains, or the finding of one that cannot be read; or the
+/// reason to stop.
 fn read_as_far(text: &str) -> Result<Result<read::Tree<'_>, Finding>, &'static str> {
     match read::read(text) {
-        Ok(tree) => Ok(Ok(tree)),
+        Ok(tree) => module::without_chains(text, tree, None).map(Ok),
         Err(read::Failure::Error { line }) => Ok(Err(unreadable(line))),
         Err(read::Failure::Lines) => Err(LINES),
     }
@@ -686,14 +740,25 @@ fn version<'b>(
     names: Option<&mut Vec<Rc<Names>>>,
 ) -> Result<Version<'b>, Stopped> {
     let written = program.tree(read);
-    let tree = program.tree(read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
-    let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+    let checked = |tree| -> Result<_, &'static str> {
+        let (tree, mut scoped) = resolved(tree, &program.modules, size)?;
+        scoped.versions = names.is_some();
+        let (scoped, checked) = check::check(&tree, &program.modules, scoped);
+        Ok((tree, scoped, checked))
+    };
+    let (tree, mut scoped, mut found) = checked(program.tree(read))?;
+    if let (Some(node), None) = (found.misread, found.unstated) {
+        // It matters only where the model finds something else.
+        let (.., misread) = checked(program.tree(read).misread())?;
+        if misread.unstated.is_some() || misread.findings != found.findings {
+            scoped.stops_at(node, part::FAULT);
+            found.unstated = Some(part::FAULT);
+        }
+    }
+    let checked = found;
     if let Some(names) = names {
-        scoped.versions = true;
         scoped.name_as(names);
     }
-    let checked = check::check(&tree, &program.modules, &scoped);
     match checked.unstated {
         Some(reason) => Err(at_its_place(&tree, &scoped, &checked, reason)),
         None => Ok(Version {
@@ -761,12 +826,13 @@ fn at_its_place(
     Stopped { reason, at }
 }
 
-/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. The types say
-/// which calls of `+`, `-`, `*` and `/` are ones of an own sign (SIGN-05), and the type that such a call
-/// gives can tell what the next one means: the tree that comes back names them all.
+/// Resolves a program, or names the reason to stop: a part of it that the engine lacks. Which names a program
+/// binds says where the head of a rewrite is one, and the types say which calls of `+`, `-`, `*` and `/` are ones of
+/// an own sign (SIGN-05), of which the type that such a call gives can tell what the next one means: the tree that
+/// comes back has every rewrite written out (REWRITE-02) and names all these calls.
 fn resolved<'a>(
     mut tree: read::Tree<'a>,
-    modules: &module::Modules,
+    modules: &'a module::Modules,
     size: Size,
 ) -> Result<(read::Tree<'a>, scope::Scoped), &'static str> {
     let mut leaves = (0..tree.size()).filter_map(|node| tree.leaf(node));
@@ -775,6 +841,11 @@ fn resolved<'a>(
     }
     loop {
         let scoped = scope::resolve(&tree, modules, size);
+        if !scoped.rewrites.is_empty() {
+            let written = tree.rewritten(&scoped.rewrites, &modules.names_of_cells);
+            tree = written.ok_or(LARGE_REWRITES)?;
+            continue;
+        }
         if scoped.defops.iter().all(|defop| defop.sign.is_none()) {
             return Ok((tree, scoped));
         }
@@ -786,22 +857,35 @@ fn resolved<'a>(
     }
 }
 
-/// The value of an expression that a script writes. It is checked and computed with the definitions of
-/// the program, which has this text and no error, as one more expression behind it.
-fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value, &'static str> {
+/// The value of an expression that a script writes, while the wall clock stands like this. It is checked and
+/// computed with the definitions of the program, which has this text and no error, as one more expression behind
+/// it, whose names its module reads (MOD-01).
+fn value_beside(
+    version: &Version<'_>,
+    size: Size,
+    value: &source::Written<'_>,
+    clock: Option<&Setting>,
+) -> Result<Value, &'static str> {
+    let source::Written {
+        text: value,
+        module,
+    } = *value;
     // To read a large program again can take longer than a tick.
-    let (text, forms) = match is_the_same_anywhere(value, &version.scoped) {
-        true => ("", 0),
-        false => (version.text, version.tree.tops().len()),
+    let hides = (module == block::last_module(version.text)).then_some(&version.modules.hides);
+    let (text, forms, module) = match is_the_same_anywhere(value, hides) {
+        true => ("", 0, 0),
+        false => (version.text, version.tree.tops().len(), module),
     };
     let behind = format!("{text}\n{value}\n");
     let read = read::read(&behind).map_err(|_| source::NO_LINE)?;
-    let program = module::read(&behind, &read, 1)?;
+    let read = module::without_chains(&behind, read, Some(module))?;
+    let pairs = apart::Names::of(&read);
+    let read = read.with_pairs_apart(&pairs);
+    let program = module::read(&behind, &read, Some(module))?;
     let tree = program.tree(&read);
-    let tree = tree.pipes_written_out(&scope::KERN_FORMS, &scope::CORE_FORMS);
     let tree = tree.with_values_behind(forms);
     let (tree, scoped) = resolved(tree, &program.modules, size)?;
-    let checked = check::check(&tree, &program.modules, &scoped);
+    let (scoped, checked) = check::check(&tree, &program.modules, scoped);
     let node = tree.values()[0];
     // What has a finding, reads, acts or has state is no value of a script.
     let first = tree.nodes()[node].line;
@@ -815,14 +899,18 @@ fn value_beside(version: &Version<'_>, size: Size, value: &str) -> Result<Value,
         return Err(source::NO_LINE);
     }
     let mut post = Post::new(&tree, &scoped, 0)?;
+    post.clock = clock.cloned();
     compute::alone(&tree, &scoped, &checked.typed, node, &mut post)
 }
 
 /// Whether no word of a value means something of the program, so that it is the same beside every other: each is a
-/// literal or a name with which a message is written, unless the program hides it.
-fn is_the_same_anywhere(value: &str, scoped: &Scoped) -> bool {
-    let of_the_library =
-        |word: &str| word == "-" || message::WORDS.contains(&word) && !scoped.hides.contains(&word);
+/// literal or a name with which a message is written, unless the program `hides` it where the value is read, so far
+/// as that is known.
+fn is_the_same_anywhere(value: &str, hides: Option<&HashSet<String>>) -> bool {
+    let of_the_library = |word: &str| {
+        let is_hidden = || hides.is_none_or(|hides| hides.contains(word));
+        matches!(word, "+" | "-") || message::WORDS.contains(&word) && !is_hidden()
+    };
     let is_one = |tree: Tree<'_>| {
         let mut leaves = tree.nodes().iter().filter_map(|node| match node.item {
             Item::Leaf(word) => Some(word),

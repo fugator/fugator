@@ -1,5 +1,5 @@
-//! The devices of a program that plays which the engine opens itself: messages of OSC that come in, and light
-//! that goes out as sACN or Art-Net, both over UDP and IPv4. What the others deliver only lines say.
+//! The devices of a program that plays which the engine opens itself: messages of OSC that come in or go out, and
+//! light that goes out as sACN or Art-Net, all over UDP and IPv4. What the others deliver only lines say.
 //!
 //! A device that cannot be opened is gone for the program (DEVICE-52) until a later attempt succeeds, and the
 //! program goes on without it (DEVICE-60). Over a swap one stays open whose declaration opens the same
@@ -11,12 +11,13 @@ use std::io::{self, ErrorKind};
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::time::{Duration, Instant};
 
-use crate::command::{State, Told};
+use crate::Value;
+use crate::command::{State, Told, in_part};
 use crate::dmx::{Levels, Protocol, Sender, Universe};
 use crate::leaf::string_of;
 use crate::nodes::{ASKS, Nodes, Ports};
-use crate::osc::{self, Message};
-use crate::play::{Incoming, Peripheral};
+use crate::osc::{self, Argument, Message};
+use crate::play::{Incoming, Peripheral, Sent};
 
 /// How long the engine waits before it tries again to open a device.
 const AGAIN: Duration = Duration::from_secs(1);
@@ -26,8 +27,19 @@ const PACKETS: usize = 1000;
 const BYTES: usize = 1 << 17;
 /// The longest packet that UDP carries.
 const LONGEST: usize = 65_535;
-/// Of how many addresses that no entry takes the engine says so.
+/// What a system answers to a packet that is longer than it sends, which can be less than UDP carries: `EMSGSIZE`.
+const TOO_LONG: i32 = if cfg!(windows) {
+    10_040
+} else if cfg!(target_vendor = "apple") {
+    40
+} else {
+    90
+};
+/// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
+
+/// The kinds that the engine does not open (#802). A `Pen` is none of them: its lines come from whoever has one.
+const ONLY_LINES: [&str; 4] = ["Serial", "Gpio", "Keyboard", "AudioIn"];
 
 /// The devices of a program that plays.
 pub(crate) struct Network {
@@ -36,7 +48,8 @@ pub(crate) struct Network {
     /// Who takes light as Art-Net, as long as a device of the program goes to whoever does.
     nodes: Option<Nodes>,
     ports: Ports,
-    /// The device and the address of the messages that no entry took; without one, a packet that was no message.
+    /// The device and the address of the messages that no entry took or that did not go out; without one, a packet
+    /// that was no message.
     missed: HashSet<(String, Option<String>)>,
     /// The devices that went away with the tick of `show` that begins.
     gone: Vec<String>,
@@ -58,6 +71,8 @@ struct Open {
 enum Plan {
     /// Messages of OSC come in on this port.
     Osc(u16),
+    /// Messages of OSC go out to there.
+    Messages(SocketAddrV4),
     /// Light goes out to there. The packets are counted on when the device is opened again.
     Light(Box<Universe>, To),
 }
@@ -275,11 +290,69 @@ impl Network {
         told
     }
 
-    /// Whether it is to be told that no entry of the device takes a message with this address: once for each.
+    /// Sends the messages of OSC, each in a packet of its own (DEVICE-90); says of a device that it cannot be sent
+    /// to, and of a message that it does not go out. What is for a device that is not there is lost (DEVICE-75).
+    pub(crate) fn sends(&mut self, sent: &[Sent]) -> Vec<Told> {
+        let now = self.begun.elapsed();
+        let mut told = Vec::new();
+        for of in sent {
+            let mut devices = self.devices.iter_mut();
+            let Some(open) = devices.find(|open| open.of.name == of.device) else {
+                continue;
+            };
+            let (Some(socket), Ok(Plan::Messages(to)), Some(message)) =
+                (&open.link, &open.plan, message_of(&of.message))
+            else {
+                continue;
+            };
+            let reason = match message.packet().map(|packet| socket.send_to(&packet, to)) {
+                Ok(Ok(_)) => continue,
+                Ok(Err(problem)) if problem.kind() == ErrorKind::WouldBlock => {
+                    "the network takes no more now"
+                }
+                Ok(Err(problem)) if problem.raw_os_error() == Some(TOO_LONG) => osc::TOO_LONG,
+                Ok(Err(problem)) => {
+                    told.push(is_now(&of.device, State::Gone(problem.to_string())));
+                    open.closes(now);
+                    continue;
+                }
+                Err(reason) => reason,
+            };
+            if self.misses(&of.device, &message.address) {
+                told.push(Told::Missed {
+                    device: of.device.clone(),
+                    message: in_part(message.to_string()),
+                    reason: reason.to_string(),
+                });
+            }
+        }
+        told
+    }
+
+    /// Whether it is to be told that no entry of the device takes a message with this address, or that one with it
+    /// does not go out: once for each.
     pub(crate) fn misses(&mut self, device: &str, address: &str) -> bool {
         let of = (device.to_string(), Some(address.to_string()));
         self.missed.len() < MISSED && self.missed.insert(of)
     }
+}
+
+/// An `OscMessage` as it goes out: its arguments are numbers, texts and truth values (DEVICE-91).
+fn message_of(value: &Value) -> Option<Message> {
+    let Value::OscMessage { address, arguments } = value else {
+        return None;
+    };
+    let arguments = arguments.iter().map(|of| match of {
+        Value::Int(n) => Argument::Whole((*n).into()),
+        Value::Float(x) => Argument::Single(*x),
+        Value::String(text) => Argument::Text(text.clone()),
+        Value::Bool(is_true) => Argument::Truth(*is_true),
+        _ => Argument::Other,
+    });
+    Some(Message {
+        address: address.clone(),
+        arguments: arguments.collect(),
+    })
 }
 
 fn is_now(device: &str, state: State) -> Told {
@@ -362,7 +435,16 @@ impl Plan {
         };
         match device.kind {
             "OscIn" => Some(number(":port", 1, u16::MAX).map(Plan::Osc)),
+            "OscOut" => Some(number(":port", 1, u16::MAX).and_then(|port| {
+                let to = address(option(":address").unwrap_or_default())?;
+                Ok(Plan::Messages(SocketAddrV4::new(to, port)))
+            })),
             "DmxOut" => Some(Plan::light(option, number)),
+            kind if ONLY_LINES.contains(&kind) => Some(Err(format!(
+                "the engine does not open a {kind} itself: the line `{} :back` says that it is there, and then \
+                 lines say what it delivers",
+                device.name
+            ))),
             _ => None,
         }
     }
@@ -382,12 +464,7 @@ impl Plan {
         let universe = number(":universe", *universes.start(), *universes.end())?;
         let to = match option(":address") {
             None => protocol.everyone(universe),
-            Some(written) => {
-                let is_a_text = written.starts_with('"');
-                let address = is_a_text.then(|| string_of(written).parse().ok()).flatten();
-                let problem = || format!(r#"{written} is no address such as "10.0.0.7""#);
-                Some(address.ok_or_else(problem)?)
-            }
+            Some(written) => Some(address(written)?),
         };
         let (id, name) = (drawn(), "fugator".to_string());
         let universe = Universe::new(protocol, universe, Sender { id, name });
@@ -418,7 +495,7 @@ impl Plan {
                 };
                 nodes.socket()
             }
-            Plan::Light(_, To::This(to)) => {
+            Plan::Messages(to) | Plan::Light(_, To::This(to)) => {
                 // Whether there is a way to it shows a socket that is bound to it. The one that sends is not, as it
                 // is not to fail where nobody listens yet.
                 let bound = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
@@ -435,6 +512,7 @@ impl Plan {
     fn says(&self) -> String {
         match self {
             Plan::Osc(port) => format!("OSC on port {port}"),
+            Plan::Messages(to) => format!("OSC to {to}"),
             Plan::Light(universe, To::This(to)) => format!("{universe} to {}", to.ip()),
             Plan::Light(universe, To::Answering(to, problems)) => match to.as_deref() {
                 None => format!("{universe} to the devices that answer"),
@@ -449,6 +527,13 @@ impl Plan {
             },
         }
     }
+}
+
+/// The address behind `:address`: four numbers, and no name that a server would have to be asked for.
+fn address(written: &str) -> Result<Ipv4Addr, String> {
+    let is_a_text = written.starts_with('"');
+    let address = is_a_text.then(|| string_of(written).parse().ok()).flatten();
+    address.ok_or_else(|| format!(r#"{written} is no address such as "10.0.0.7""#))
 }
 
 /// The messages in the packets that are there, in their order, and how many packets are not written as the
@@ -503,6 +588,14 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_system_says_that_a_packet_is_too_long() {
+        let socket = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let to = socket.local_addr().unwrap();
+        let problem = socket.send_to(&vec![0; LONGEST + 1], to).unwrap_err();
+        assert_eq!(problem.raw_os_error(), Some(TOO_LONG), "{problem}");
+    }
+
     /// DEVICE-52, DEVICE-54: the program hears of a device that goes in the tick in which a swap changes it, and
     /// that the new one comes back.
     #[test]
@@ -534,7 +627,7 @@ mod tests {
     fn light_says_how_it_goes_out_and_to_whom() {
         let plan = |more: &[(&str, &str)]| match Plan::of(&light(more)).unwrap() {
             Ok(Plan::Light(universe, to)) => Ok((universe.to_string(), to)),
-            Ok(Plan::Osc(_)) => panic!("light is no OSC"),
+            Ok(Plan::Osc(_) | Plan::Messages(_)) => panic!("light is no OSC"),
             Err(why) => Err(why),
         };
         let art_net = (":protocol", ":art-net");
@@ -549,7 +642,7 @@ mod tests {
             assert!(matches!(to, To::This(to) if to.ip().to_string() == "10.0.0.7"));
         }
         let open = plan(&[(":protocol", ":dali"), address]);
-        assert!(open.is_err(), "NR-220 asks what this is");
+        assert!(open.is_err(), "LIGHT-07 knows two words");
     }
 
     /// LIGHT-06: Art-Net without an address goes to a device once it has answered that it takes the universe.

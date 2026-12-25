@@ -28,27 +28,25 @@ use super::lifted::Texel;
 use super::literal::literal;
 use super::loops::{Fact, Making, OverNothing};
 use super::mixing::Way;
-use super::names::of_a_path;
 use super::outside::{Image, Shape, Type};
 use super::pooled::{Elements, State};
 use super::port::{Reader, shows_events};
 use super::{Task, Walk, collections, operators, time};
 use crate::check::NON_FINITE;
 use crate::collection::Operation;
-use crate::column::{Column, Data, Function, Raster};
+use crate::column::{Column, Data, Function, Names, Raster};
 use crate::kernel::{self, Kernel, Note, Read, Scalar, Step};
-use crate::leaf::{self, Kind};
-use crate::library::{Generic, Head, SOME};
+use crate::library::{Generic, Head, NONE, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
 use crate::scope::{Declared, Dimensions, Role, Target};
 
-/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
-/// round or an element computes; a raster or a time that an element keeps; a list or a function as the
-/// value so far of a loop; a function that puts lists together or looks for an element; two lists with
-/// gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading with an edge
-/// rule or a filter that no text names. The README says all of them.
+/// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a round or an
+/// element computes; a raster or a time that an element keeps; another picture of a source in each texel, round or
+/// element; a list or a function as the value so far of a loop; a function that puts lists together or looks for an
+/// element; two lists with gaps beside each other; what a swap asks of a second `for-each` in the body; and a reading
+/// with an edge rule or a filter that no text names. The README says all of them.
 pub(super) const NO_KERNEL: &str = "GPU body without a kernel";
 
 /// Stops at what is lifted over a raster: what it gives arises in the GPU body.
@@ -453,13 +451,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
-    /// however much the engine counts (GPU-37). The checker finds it in the text of a GPU body only (#600).
+    /// however much the engine counts (GPU-37).
     pub(super) fn too_large(&self) -> &'static str {
-        let scoped = self.walk.scoped;
-        let calls_itself = |body: &Body| match scoped.roles[body.code.start] {
-            Role::Defop(defop) => scoped.defops[defop].is_counted,
-            _ => false,
-        };
+        let calls_itself = |body: &Body| self.walk.is_recursive(body.code.start);
         match self.bodies.iter().any(calls_itself) {
             true => NO_KERNEL,
             false => STEPS,
@@ -1014,7 +1008,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             }
             Role::Call { args, .. } => handed_on(args),
             Role::Case { parts, .. } | Role::Generic { args: parts, .. } => handed_on(parts),
-            Role::Vector { parts, .. } => here(parts),
+            Role::Vector { parts, .. } | Role::Merge(parts) => here(parts),
             Role::Record { values, .. } => handed_on(&values_of(values)),
             Role::With { record, values, .. } => {
                 [here(&[*record]), handed_on(&values_of(values))].concat()
@@ -1059,6 +1053,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             Role::Timed(_) | Role::Make(_) => here(self.walk.arguments(node)),
             // Also in a tick that does not read its start value: the kernel should be the same.
             Role::Read(read) => here(self.walk.scoped.outside.reads[*read].init.as_slice()),
+            Role::Look { .. } => here(&self.walk.look(node).nodes().collect::<Vec<_>>()),
             Role::Stateful { args, .. } => here(args),
             Role::EveryWhen {
                 condition,
@@ -1121,7 +1116,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let Some(cell) = self.cell(instance, name, lane) else {
             return Ok(None);
         };
-        let data = cell.data.behind(fields_of(path));
+        let (data, lane) = self.walk.in_a_lane(&cell.data, lane, path)?;
         // It is there for every round that reads it later.
         let round = std::mem::take(&mut self.round);
         let held = self.held_outside(&data, lane, of)?;
@@ -1186,19 +1181,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 }
             }
             Role::Operator(op) => self.operator_at(at, *op, walk.arguments(node))?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.operator_at(at, op, args)?
-            }
+            Role::Named { op, args, .. } => self.operator_at(at, *op, args)?,
             Role::Constant(x) => self.value(Step::Literal(Scalar::Float(*x)))?,
-            Role::Name(used) => {
-                let text = self.leaf(node);
-                let path = match leaf::kind(text) {
-                    Kind::FieldPath => text.split_once('.').map_or("", |(_, path)| path),
-                    _ => "",
-                };
-                self.read(body, *used, path)?
-            }
+            Role::Name(used) => self.read(body, *used, walk.tree.fields(node))?,
             Role::Body { bound, body: last } => {
                 let last = *last.last().expect("a body has an expression");
                 let eager = self.steps_of(body, &self.eager(bound));
@@ -1294,9 +1279,23 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
                 let given = match (of, &args[..]) {
                     (Generic::OrElse, [option, otherwise]) => self.or_else(option, otherwise)?,
+                    (Generic::Pair, _) => self.record(Names::of_a_pair(), args)?,
+                    (Generic::IsNone, [option]) => self.is_of(option, NONE)?,
+                    (Generic::At(edge), [list, place]) => {
+                        match self.element_of(list, place, *edge)? {
+                            Some((held, is_there)) => self.option_of(held, is_there)?,
+                            None => What::Unknown.into(),
+                        }
+                    }
+                    (Generic::Contains, [list, wanted]) => {
+                        match self.contains(at, [list, wanted])? {
+                            Some(held) => held,
+                            None => return Ok(None),
+                        }
+                    }
                     _ => match of.case() {
                         Some(case) => self.case_of(walk.scoped.option, case, args)?,
-                        // The functions over lists.
+                        // The functions over lists and maps.
                         None => return Err(NO_KERNEL),
                     },
                 };
@@ -1366,7 +1365,12 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.made(at, *maker, &args)?
             }
             Role::Read(read) => self.read_a_port(at, *read)?,
+            Role::Look { .. } => self.looked_at(at)?,
             Role::Fired(read) => self.fired(at, *read)?,
+            Role::Merge(args) => {
+                let args: Vec<Held> = args.iter().map(|&arg| self.given((body, arg))).collect();
+                self.merge(&args)?
+            }
             Role::SizeOf(raster) => {
                 let raster = self.given((body, *raster));
                 let size = match &raster.what {
@@ -1476,7 +1480,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
                         // True in the first tick (ENTER-03).
-                        [None, None] => !walk.cells.ran,
+                        [None, None] => !walk.cells.ran(),
                     };
                     self.outside(Scalar::Bool(entered))?
                 }
@@ -1555,6 +1559,14 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let number = self.push(Step::Literal(number_of(case)))?;
         let names = &self.walk.scoped.types[of].names;
         self.case(names, number, vec![(case, payload)])
+    }
+
+    /// A `Some` with this value where the condition holds, else a `None`.
+    fn option_of(&mut self, held: Held, is_there: usize) -> Result<Held, &'static str> {
+        let [some, none] = [SOME, NONE].map(|case| self.push(Step::Literal(number_of(case))));
+        let case = self.push(Step::If(is_there, some?, none?))?;
+        let names = &self.walk.scoped.types[self.walk.scoped.option].names;
+        self.case(names, case, vec![(SOME, vec![held]), (NONE, Vec::new())])
     }
 
     /// What is in a `Some`, else the other value (LIB-45). Both are computed.
@@ -1756,12 +1768,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     pub(super) fn stands_for(&self, mut body: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
-            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(body, of))),
-            Declared::Option(of) => return Declared::Option(Rc::new(self.stands_for(body, of))),
-            Declared::Raster(raster, of) => {
-                return Declared::Raster(*raster, Rc::new(self.stands_for(body, of)));
-            }
-            _ => return of.clone(),
+            _ => return of.with_args(|part| self.stands_for(body, part)),
         };
         loop {
             if let Some(of) = self.bodies[body].types.get(*variable) {
@@ -1858,7 +1865,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let field = of_a_path(&column.data, path);
+                let (field, lane) = self.walk.in_a_lane(&column.data, lane, path)?;
                 let of = self.type_at(self.type_of(expression), path);
                 self.held_outside(&field, lane, of)?
             }

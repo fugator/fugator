@@ -5,7 +5,8 @@
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
-//!   of those that go over all the components of a vector (`73-library`, `79-poses`);
+//!   of those that go over all the components of a vector (`73-library`);
+//! - [`composed`]: those that are made of others (`78-math`), and [`spatial`] of them those over poses (`79-poses`);
 //! - [`generic`]: `Some`, `None` and `or-else` (`73-library`);
 //! - [`lists`]: the functions over lists that the library gives (`73-library`);
 //! - [`text`]: the functions over text and `format` (`82-text`);
@@ -54,9 +55,11 @@
 //! need it later, such as a name read in both branches of an `if`, it goes through the three steps
 //! again for those alone, and its column takes them over.
 
+mod animation;
 mod blocks;
 mod branch;
 mod cells;
+mod civil;
 mod collections;
 mod components;
 mod composed;
@@ -64,6 +67,7 @@ mod defop;
 mod draw;
 mod each;
 mod effect;
+mod elements;
 mod fade;
 mod fading;
 mod function;
@@ -79,6 +83,7 @@ mod lists;
 mod literal;
 mod long;
 mod loops;
+mod maps;
 mod matching;
 mod medium;
 mod mixing;
@@ -96,6 +101,7 @@ mod renew;
 mod retain;
 mod same;
 mod sequence;
+mod spatial;
 mod state;
 mod stateful;
 mod stored;
@@ -116,7 +122,7 @@ use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
-use crate::library::Head;
+use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
 use crate::read::{Item, Tree};
@@ -137,7 +143,7 @@ use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
+pub(crate) use swap::{Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -206,6 +212,8 @@ struct Walk<'t, 'a, 'r> {
     taken: BTreeMap<Key, Vec<(usize, Vec<bool>)>>,
     /// For an `xfade`, each branch that runs, in the order of the text.
     shares: BTreeMap<Key, Vec<Share>>,
+    /// For the `if` of a later case of a `cond`, the lanes that took a case before it and have not been told to it yet.
+    served: BTreeMap<Key, Vec<bool>>,
     /// For a branch, the lanes that enter it in this tick (ENTER-01).
     entering: BTreeMap<Key, Vec<bool>>,
     /// For an `every-when` that runs, the lanes whose context was entered since its last run
@@ -247,7 +255,7 @@ struct Walk<'t, 'a, 'r> {
     /// with how many texels it had.
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
-    texels: usize,
+    texels: Cell<usize>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
@@ -297,6 +305,7 @@ pub(crate) fn tick(
         runs: BTreeMap::new(),
         taken: BTreeMap::new(),
         shares: BTreeMap::new(),
+        served: BTreeMap::new(),
         entering: BTreeMap::new(),
         since: BTreeMap::new(),
         lengths: BTreeMap::new(),
@@ -316,7 +325,7 @@ pub(crate) fn tick(
         in_blocks: blocks::MOST_STEPS,
         to_look_at: Cell::new(usize::MAX),
         without_a_kernel: BTreeMap::new(),
-        texels: 0,
+        texels: Cell::new(0),
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
         makers: RefCell::default(),
@@ -466,7 +475,7 @@ impl<'t> Walk<'t, '_, '_> {
     fn weigh(&mut self, (instance, id): Key, column: &Column) -> Result<(), &'static str> {
         let makes_one = match &self.scoped.roles[id] {
             Role::Record { .. } | Role::Case { .. } | Role::With { .. } => true,
-            Role::Generic { of, .. } => of.gives_an_option(),
+            Role::Generic { of, .. } => of.gives_an_option() || *of == Generic::Pair,
             _ => false,
         };
         if makes_one {
@@ -613,10 +622,12 @@ impl<'t> Walk<'t, '_, '_> {
         match &self.scoped.roles[id] {
             Role::Operator(_)
             | Role::Timed(_)
+            | Role::Dated(_)
             | Role::Make(_)
             | Role::Text(_)
             | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Named { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::FormatTime { args, .. } => Task::each(instance, [args[0]], active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -640,7 +651,9 @@ impl<'t> Walk<'t, '_, '_> {
             } => self.needs_of_every_when(at, *condition, body, active),
             Role::Apply(used) => self.needs_of_apply(at, *used, active),
             Role::Call { args, .. } => self.needs_of_call(at, args, active),
-            Role::List(items) => Task::each(instance, items.iter().copied(), active),
+            Role::List(items) | Role::Map(items) => {
+                Task::each(instance, items.iter().copied(), active)
+            }
             Role::Operation { args, options, .. } => {
                 let options = options.iter().map(|&(_, value)| value);
                 self.needs_of_operation(at, args.iter().copied().chain(options), active)
@@ -668,7 +681,10 @@ impl<'t> Walk<'t, '_, '_> {
                 Task::each(instance, fields.iter().map(|&(_, value)| value), active)
             }
             Role::Geometry { list, .. } => Task::each(instance, [*list], active),
-            Role::FitCurve { list, tolerance } => Task::each(instance, [*list, *tolerance], active),
+            Role::Fit {
+                list, tolerance, ..
+            } => Task::each(instance, [*list, *tolerance], active),
+            Role::AnimAt { anim, time } => Task::each(instance, [*anim, *time], active),
             Role::Select(args) => Task::each(instance, *args, active),
             Role::Grain {
                 picture,
@@ -679,7 +695,9 @@ impl<'t> Walk<'t, '_, '_> {
                 Task::each(instance, args, active)
             }
             Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
-            Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::Vector { parts, .. } | Role::Merge(parts) => {
+                Task::each(instance, parts.iter().copied(), active)
+            }
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -695,7 +713,9 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
-            Role::ToWrite { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::ToWrite { args, .. } | Role::Osc(args) => {
+                Task::each(instance, args.iter().copied(), active)
+            }
             _ => Vec::new(),
         }
     }
@@ -732,10 +752,7 @@ impl<'t> Walk<'t, '_, '_> {
                 literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, self.arguments(id), *op, active)?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.compute_operator(at, args, op, active)?
-            }
+            Role::Named { op, args, .. } => self.compute_operator(at, args, *op, active)?,
             Role::Constant(x) => Column::new(Data::Float(vec![*x; active.len()]), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
@@ -792,6 +809,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Call { .. } => self.compute_called(at, active),
             Role::Apply(_) => self.applied(at, &active),
             Role::List(items) => self.compute_list(instance, items, active)?,
+            Role::Map(items) => self.compute_map(instance, items, active)?,
             Role::Empty(_) => empty_lists(active),
             Role::Operation { of, args, options } => {
                 let column = self.compute_operation(at, *of, args, options, active)?;
@@ -816,8 +834,13 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Draw(_) => self.compute_draw(at, active),
             Role::Camera(fields) => self.compute_camera(instance, fields, active),
             Role::Geometry { of, list } => self.compute_geometry(*of, (instance, *list), active),
-            Role::FitCurve { list, tolerance } => {
-                self.compute_fit((instance, *list), (instance, *tolerance), active)?
+            Role::Fit {
+                of,
+                list,
+                tolerance,
+            } => self.compute_fit(*of, (instance, *list), (instance, *tolerance), active)?,
+            Role::AnimAt { anim, time } => {
+                self.compute_key_at((instance, *anim), (instance, *time), active)?
             }
             Role::Record { of, values, .. } => self.compute_record(instance, *of, values, active),
             Role::Case { of, case, parts } => {
@@ -832,6 +855,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Content { of, .. } => self.compute_content(at, *of, active),
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Fired(_) => self.compute_fired(at, active),
+            Role::Merge(args) => self.compute_merge(instance, args, active)?,
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Status { of, status } => {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
@@ -839,7 +863,17 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
             Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
+            Role::Osc(args) => self.compute_osc(instance, args, active)?,
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
+            Role::Dated(dated) => self.compute_dated(at, *dated, active)?,
+            Role::FormatTime {
+                args,
+                pattern,
+                lang,
+            } => {
+                let pattern = pattern.as_ref().expect("the checker asks for one");
+                self.compute_format_time((instance, args[0]), pattern, lang.flatten(), active)?
+            }
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
             Role::Format(parts) => {
@@ -889,7 +923,7 @@ impl<'t> Walk<'t, '_, '_> {
             Column::keep(&mut cell, column);
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
-        self.cells.ran = true;
+        self.cells.ticks += 1;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

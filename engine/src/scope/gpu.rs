@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use super::{Given, Kinds, Role, Scoped, Walk};
 use crate::collection::Operation;
 use crate::leaf::{self, Kind};
-use crate::module;
 use crate::read::Tree;
 
 /// A body that computes on the GPU, or one that such a body reaches.
@@ -57,8 +56,12 @@ pub(crate) fn makes_a_collection(role: &Role) -> bool {
             ..
         } => matches!(of, Operation::Append | Operation::IterateAll),
         _ if let Some(of) = role.stateful() => of.is_over_a_collection(),
-        Role::Miscalled { gives, .. } => matches!(gives, Given::Pool { .. } | Given::Picture),
+        Role::Miscalled { gives, .. } => match gives {
+            Given::Generic(of) => of.makes_a_collection(),
+            _ => matches!(gives, Given::Pool { .. } | Given::Picture),
+        },
         Role::Text(of) => of.gives_a_list(),
+        Role::Generic { of, .. } => of.makes_a_collection(),
         Role::List(_) | Role::Empty(_) | Role::Pool { .. } | Role::Grain { .. } => true,
         _ => false,
     }
@@ -107,7 +110,7 @@ impl Scoped {
         let mut found = Vec::new();
         let mut reaches = |defop: usize, line| {
             let of = &self.defops[defop];
-            // Which method it is, only the types say.
+            // Which method it is, only the types say (`check/ways.rs`).
             if of.method.is_none() {
                 found.push(GpuBody {
                     node: of.node,
@@ -137,7 +140,7 @@ impl Scoped {
     }
 
     /// These places, and the bodies that something in them calls, also through others.
-    pub(super) fn reached(&self, tree: &Tree<'_>, places: Vec<usize>) -> Vec<usize> {
+    pub(crate) fn reached(&self, tree: &Tree<'_>, places: Vec<usize>) -> Vec<usize> {
         let mut found = places;
         let mut seen: HashSet<usize> = found.iter().copied().collect();
         let mut next = 0;
@@ -148,12 +151,6 @@ impl Scoped {
             found.extend(callees.filter(|&callee| seen.insert(callee)));
         }
         found
-    }
-
-    /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
-    pub(crate) fn in_other_islands(&self, tree: &Tree<'_>) -> Vec<bool> {
-        let islands = self.all(|role| matches!(role, Role::Island | Role::Source(Some(_))));
-        self.inside(&self.reached(tree, islands))
     }
 
     /// The head of a call that the checker reads as a form of the language, where it is written as one.
@@ -167,36 +164,22 @@ impl Scoped {
                 | Role::Call { .. }
                 | Role::Record { .. }
                 | Role::Case { .. }
+                | Role::Definition
                 | Role::Defop(_)
+                | Role::Branch { .. }
+                | Role::Pattern { .. }
         );
         tree.head(node).filter(|_| !is_none)
     }
 
-    /// Whether a word of Fuga stands at the head of a branch, or of a bracket in its pattern, or of a parameter,
-    /// or in a type of a `defop`.
-    /// The model takes these brackets for calls, and finds in a GPU body what such a call must not do there
-    /// (GPU-29, GPU-36), although nothing calls it.
-    pub(crate) fn has_a_bracket_like_a_form(&self, tree: &Tree<'_>) -> bool {
-        let is_form = |node: usize| {
-            let head = tree.head(node);
-            head.is_some_and(|word| word.starts_with(char::is_lowercase) && module::is_given(word))
-        };
-        let holds_one = |node: usize| (node..self.ends[node]).any(is_form);
-        let mut roles = self.roles.iter().enumerate();
-        roles.any(|(id, role)| match role {
-            Role::Branch { pattern, .. } => is_form(id) || holds_one(*pattern),
-            // The type stands behind the name.
-            Role::Param => tree.parent(id).is_some_and(|written| {
-                let of = tree.call_of(written).and_then(|parts| parts.get(1));
-                is_form(written) || of.is_some_and(|&of| holds_one(of))
-            }),
-            Role::Defop(_) => tree.children(id).get(4).is_some_and(|&of| holds_one(of)),
-            _ => false,
-        })
+    /// Whether the library mixes values here, by an instance of `Lerp` for those of the program (IFACE-28, FADE-52).
+    pub(crate) fn mixes(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let head = self.form_at(tree, node);
+        matches!(head, Some("mix" | "lerp" | "smooth" | "xfade"))
     }
 
     /// Whether something is done here as often as a value says, or until one holds, and the text gives
-    /// neither that number nor a `:max` as a number. That it is an `Int`, the types say (GPU-69).
+    /// neither that number nor a `:max` as a number, nor a hole where one of them will stand. That it is an `Int`, the types say (GPU-69).
     pub(crate) fn is_an_endless_loop(&self, tree: &Tree<'_>, id: usize) -> bool {
         let Role::Operation { of, args, options } = &self.roles[id] else {
             return false;
@@ -208,7 +191,7 @@ impl Scoped {
         let mut bounds = steps.into_iter().chain(most(tree, options));
         !bounds.any(|k| {
             tree.leaf(k)
-                .is_some_and(|text| leaf::kind(text) == Kind::Number)
+                .is_some_and(|text| matches!(leaf::kind(text), Kind::Number | Kind::Blank))
         })
     }
 }

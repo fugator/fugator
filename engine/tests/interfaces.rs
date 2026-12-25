@@ -94,10 +94,15 @@ fn other_instances_change_nothing() {
     }
 }
 
-/// FN-24 speaks of a `defop` that calls a function in another context than it stands in, no rule of
-/// a method: the hint is one for a `defop` alone, and the values are the same.
+/// FN-24, IFACE-42: a `defop` and a method that call a function in another context than it stands in give the same
+/// hint and the same values.
 #[test]
-fn what_a_rule_says_of_a_defop_it_does_not_say_of_a_method() {
+fn a_method_that_calls_a_function_gives_the_hint_of_a_defop() {
+    let findings = |text: &str| match answer(text) {
+        Outcome::Values { findings, .. } => findings,
+        other => panic!("{text}: {other:?}"),
+    };
+    let mut hints = 0;
     let interface = "(definterface Z [t] (z [(x t) (g (Fn [] Bool))] -> Int))";
     for body in [
         "(if (g) x 0)",
@@ -122,11 +127,11 @@ fn what_a_rule_says_of_a_defop_it_does_not_say_of_a_method() {
             let method = format!("{others}\n{interface} (instance Z Int (z [x g] {body}))\n{call}");
             assert!(values(&defop).is_some(), "{defop}");
             assert_eq!(values(&method), values(&defop), "{method}");
-            let is_without_a_hint =
-                matches!(answer(&method), Outcome::Values { findings, .. } if findings.is_empty());
-            assert!(is_without_a_hint, "{method}");
+            assert_eq!(findings(&method), findings(&defop), "{method}");
+            hints += findings(&defop).len();
         }
     }
+    assert!(hints > 0);
     // IFACE-18.
     let twice = answer(&format!("{interface} (instance Z Int (z [x x] 1))\n1"));
     assert!(matches!(twice, Outcome::Error { .. }), "{twice:?}");
@@ -302,7 +307,6 @@ fn a_method_twice_is_one_for_an_instance() {
             "(z [x] x)",
             "(z [x] x) (g [x] 1)",
             "(g [x] 1) (z [x] x)",
-            "(z [x] true)",
             "(z [x] x) (z [x] x)",
             "(z [x] x) (g [x] 1) (z [x] x)",
             "(g [x] 1)",
@@ -312,5 +316,56 @@ fn a_method_twice_is_one_for_an_instance() {
             second.retain(|of| of.line > 1);
             assert_eq!(found(&once, defined), second, "{twice} {defined}");
         }
+    }
+    // What such a method is to give nobody knows (FIND-12); what is wrong in itself is a finding all the same.
+    let twice = |defined: &str| found(&format!("{z} {z}"), defined).len();
+    let (fits, does_not, wrong) = ("(z [x] x)", "(z [x] true)", "(z [x] (+ 1 true))");
+    assert!(found(z, does_not).len() > found(z, fits).len());
+    assert_eq!(twice(does_not), twice(fits));
+    assert!(twice(wrong) > twice(fits));
+}
+
+/// IFACE-11: an instance that no call takes changes nothing, also where a method has a further type variable. Where
+/// that variable stands for the type of another instance, the model takes that instance, too (#784), and the engine
+/// gives no value.
+#[test]
+fn a_further_variable_chooses_no_instance() {
+    let of = |other: &str, second: &str| {
+        format!(
+            "(definterface Hell [x] (hell [(t x) (u y)] -> Float))\n{other}\n\
+             (instance Hell Int (hell [x y] (* 2.0 (float x))))\n\
+             (generate (vox 2 1 1) (fn [p] (hell p.px.x {second})))"
+        )
+    };
+    let other = "(instance Hell Float (hell [x y] (if (= \"a\" \"b\") 1.0 x)))";
+    for second in ["1", "true"] {
+        alike(&of("", second), &of(other, second));
+    }
+    assert!(values(&of("", "1.0")).is_some());
+    let outcome = answer(&of(other, "1.0"));
+    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+}
+
+/// IFACE-11: an operator that calls itself with a value of another type takes the method for that one there. Where the
+/// engine stops instead, it gives nothing wrong.
+#[test]
+fn each_depth_of_a_recursion_takes_its_method() {
+    const DEFINITIONS: &str = "(definterface N [t] (m [(a t)] -> Int))
+        (instance N Float (m [a] 1))
+        (instance N Bool (m [a] 2))
+        (defop g [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (g true (- n 1))))
+        (defop h [(x t) (n Int)] -> Int :where [(N t)] (if (< n 1) (m x) (h x (- n 1))))";
+    for (deep, direct) in [
+        ("(g 1.5 1)", "(m true)"),
+        ("(g 1.5 3)", "(m true)"),
+        ("(g true 2)", "(m true)"),
+        ("(h 1.5 2)", "(m 1.5)"),
+        ("(h true 2)", "(m true)"),
+    ] {
+        let of = |main: &str| values(&format!("{DEFINITIONS}\n{main}"));
+        let there = of(deep);
+        assert!(there.is_none() || there == of(direct), "{deep}: {there:?}");
+        // Where one type stands at every depth, nothing stops it.
+        assert_eq!(there.is_none(), deep.starts_with("(g 1.5"), "{deep}");
     }
 }

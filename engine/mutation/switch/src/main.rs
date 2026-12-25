@@ -21,6 +21,7 @@ use std::fmt::Write;
 use std::fs;
 
 use code::{Fault, Kind};
+use syn::spanned::Spanned;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -64,12 +65,32 @@ fn main() {
     }
     write(places, &list);
     let lib = format!("{to}/src/lib.rs");
-    let end = format!("\n#[doc(hidden)]\npub mod __fault;\nextern crate self as {root};\n");
-    write(&lib, &(read(&lib) + &end));
+    let mut text = without_own_name(read(&lib), root).unwrap_or_else(|e| panic!("{lib}: {e}"));
+    write!(
+        text,
+        "\n#[doc(hidden)]\npub mod __fault;\nextern crate self as {root};\n"
+    )
+    .unwrap();
+    write(&lib, &text);
     write(&format!("{to}/src/__fault.rs"), include_str!("fault.rs"));
     for number in left {
         println!("alone {number}");
     }
+}
+
+/// A crate may name itself already, perhaps only for its tests, and a second time is an error. Blanks stand there
+/// instead, so that every other place stays where it is.
+fn without_own_name(mut text: String, root: &str) -> syn::Result<String> {
+    for item in syn::parse_file(&text)?.items {
+        if let syn::Item::ExternCrate(item) = item
+            && item.ident == "self"
+            && item.rename.as_ref().is_some_and(|(_, name)| name == root)
+        {
+            let place = item.span().byte_range();
+            text.replace_range(place.clone(), &" ".repeat(place.len()));
+        }
+    }
+    Ok(text)
 }
 
 /// The file of a line of FAULTS, and the fault.

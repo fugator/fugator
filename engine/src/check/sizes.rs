@@ -7,17 +7,17 @@ use std::collections::{BTreeSet, HashMap};
 use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
+use crate::part::ISLAND_RASTERS;
 use crate::reading::Filter;
-use crate::scope::{Kinds, Parts, Role};
-
-/// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
-const IN_ISLANDS: &str = "island-rasters";
+use crate::scope::{Geometry, Kinds, Parts, Role};
 
 /// What the text shows as the value of an expression, in each of its branches.
 #[derive(Default)]
 pub(super) struct ShownBehind {
     /// In one branch nobody sees it.
-    is_unseen: bool,
+    pub(super) is_unseen: bool,
+    /// In one branch stands a hole.
+    pub(super) has_a_hole: bool,
     /// What stands there in the others.
     pub(super) literals: Vec<usize>,
 }
@@ -30,6 +30,7 @@ impl Checker<'_, '_> {
     /// What is wrong with the rasters of the program.
     pub(super) fn over_rasters(&mut self) {
         self.resizes();
+        self.without_a_size();
         if !super::raster::computes_on_the_gpu(self.scoped) {
             return;
         }
@@ -37,6 +38,31 @@ impl Checker<'_, '_> {
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
+    }
+
+    /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
+    /// finding, and each target that takes it, but none that another island reaches, or that stands in an operator
+    /// which `main` does not reach.
+    fn without_a_size(&mut self) {
+        let scoped = self.scoped;
+        if scoped.unmeasured.is_empty() {
+            return;
+        }
+        let is_defined = |&top: &usize| matches!(scoped.roles[top], Role::Defop(_) | Role::Island);
+        let tops = self.tree.tops().iter().copied();
+        let main = self.reached(tops.filter(|top| !is_defined(top)).collect());
+        let elsewhere = self.in_other_islands();
+        for &id in &scoped.unmeasured {
+            if !elsewhere[id] && (main[id] || scoped.defop_around(id).is_none()) {
+                self.found_there("E-GROESSE-02", self.line(id));
+            }
+        }
+    }
+
+    /// For each node whether an island other than `main` reaches it, or the declaration of a Control.
+    fn in_other_islands(&self) -> Vec<bool> {
+        let is_one = |role: &Role| matches!(role, Role::Island | Role::Source(Some(_)));
+        self.reached(self.scoped.all(is_one))
     }
 
     /// RASTER-22, RASTER-26, RASTER-79: rasters that are lifted together and whose sizes the text shows to
@@ -70,7 +96,7 @@ impl Checker<'_, '_> {
     }
 
     /// The textures and volumes that something is lifted over here.
-    fn lifted_there(&self, id: usize) -> Vec<usize> {
+    pub(super) fn lifted_there(&self, id: usize) -> Vec<usize> {
         let mut over = match &self.scoped.roles[id] {
             // An `xfade` mixes its branches.
             Role::Fade { branches, .. } => {
@@ -176,7 +202,13 @@ impl Checker<'_, '_> {
                 continue;
             };
             let cell = self.typ(start);
-            if !is_another && !self.types.is_any(cell) && !self.holds_a_raster(cell) {
+            if is_another || self.types.is_any(cell) {
+                continue;
+            }
+            // A function holds none.
+            if !self.carries(cell, |types, of| {
+                matches!(types.name(of), Some(Name::Raster(_)))
+            }) {
                 self.found_there("E-GROESSE-03", self.line(prev));
             }
         }
@@ -195,19 +227,39 @@ impl Checker<'_, '_> {
         of: Type,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
-        self.any_within(of, true, found)
+        self.any_within(of, |_| true, found)
     }
 
     /// Whether this holds for a type or for one of which a part of a value can be: not for what a function in it
     /// takes or gives.
     pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
-        self.any_within(of, false, found)
+        self.any_within(of, |name| name != Name::Function, found)
     }
 
-    fn any_within(
+    /// Whether a value of this type holds a collection, a curve or a mesh, and whether it holds an animation, also in
+    /// a field, in a payload or behind a `Some`; what these hold says nothing (GPU-28, ANIM-24), nor what a raster in
+    /// it is made of.
+    pub(super) fn unfixed_in(&mut self, of: Type) -> [bool; 2] {
+        let (mut held, mut todo, mut met) = ([false; 2], vec![of], BTreeSet::new());
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::Geometry(Geometry::Anim)) => held[1] = true,
+                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_)) => {
+                    held[0] = true;
+                }
+                Some(Name::Function | Name::Raster(_)) => {}
+                Some(Name::Defined(number)) if !met.insert(number) => {}
+                Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                _ => todo.extend(self.types.args(of)),
+            }
+        }
+        held
+    }
+
+    pub(super) fn any_within(
         &mut self,
         of: Type,
-        into_functions: bool,
+        goes_on: impl Fn(Name) -> bool,
         found: impl Fn(&Types, Type) -> bool,
     ) -> bool {
         let (mut todo, mut met) = (vec![of], BTreeSet::new());
@@ -218,7 +270,7 @@ impl Checker<'_, '_> {
             match self.types.name(of) {
                 Some(Name::Defined(number)) if !met.insert(number) => {}
                 Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
-                Some(Name::Function) if !into_functions => {}
+                Some(name) if !goes_on(name) => {}
                 _ => todo.extend(self.types.args(of)),
             }
         }
@@ -240,8 +292,12 @@ impl Checker<'_, '_> {
                         Some(of) => todo.push(of),
                         None => shown.is_unseen = true,
                     },
-                    Kind::FieldPath => shown.is_unseen = true,
-                    _ => shown.literals.push(id),
+                    Kind::Number | Kind::Bool | Kind::String | Kind::Keyword => {
+                        shown.literals.push(id);
+                    }
+                    // What will stand there, nobody knows yet (HOLE-05).
+                    Kind::Blank => shown.has_a_hole = true,
+                    _ => shown.is_unseen = true,
                 }
                 continue;
             }
@@ -260,9 +316,8 @@ impl Checker<'_, '_> {
                 Role::Body { body, .. } if self.tree.head(id) == Some("let") => {
                     todo.extend(body.last())
                 }
-                Role::List(_) | Role::Empty(_) if self.tree.head(id).is_none() => {
-                    shown.literals.push(id);
-                }
+                // In a `[…]` or a `{…}` nobody sees a size.
+                _ if matches!(self.tree.bracket(id), Some("[" | "{")) => shown.literals.push(id),
                 _ => shown.is_unseen = true,
             }
         }
@@ -310,7 +365,7 @@ impl Checker<'_, '_> {
         if !scoped.roles.iter().any(is_one) {
             return;
         }
-        let elsewhere = scoped.in_other_islands(self.tree);
+        let elsewhere = self.in_other_islands();
         let islands = scoped.outside.islands.iter();
         let sizes: Vec<usize> = islands.filter_map(|island| island.size).collect();
         let of_a_size = scoped.inside(&sizes);
@@ -321,7 +376,7 @@ impl Checker<'_, '_> {
         };
         let mut nodes = 0..scoped.roles.len();
         if nodes.any(|id| elsewhere[id] && !of_a_size[id] && is_there(id)) {
-            self.leave_open(IN_ISLANDS);
+            self.leave_open(ISLAND_RASTERS);
         }
     }
 }

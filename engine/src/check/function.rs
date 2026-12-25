@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use super::types::{ANY, Left, Type};
+use super::types::{ANY, Left, Name, Shape, Type, Types};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
 use crate::scope::{Declared, Role};
@@ -15,7 +15,7 @@ impl Checker<'_, '_> {
     /// The parameters of a `fn` have the types that its body and its use give them (FN-05).
     pub(super) fn parameters(&mut self, params: &[usize]) {
         for &param in params {
-            let of = self.types.left(self.line(param), Left::Parameter);
+            let of = self.of_a_binder(param, Left::Parameter);
             self.of[param] = Some(of);
             self.bind(param, of);
         }
@@ -46,6 +46,10 @@ impl Checker<'_, '_> {
             return; // nobody knows what the parameters are: each use of them is on its own
         }
         for ((&param, &want), &default) in of.params.iter().zip(&types).zip(&of.defaults).rev() {
+            let want = match of.holes.contains(&param) {
+                true => self.hole(param),
+                false => want,
+            };
             self.bind(param, want);
             if let Some(default) = default {
                 self.steps.push(Step::Expect(want, default));
@@ -57,7 +61,7 @@ impl Checker<'_, '_> {
     pub(super) fn end(&mut self, defop: usize) {
         let of = &self.scoped.defops[defop];
         let given = self.body(&of.body);
-        if of.fits_anything {
+        if of.fits_anything || of.gives_anything {
             return;
         }
         let result = self.declared(&of.result);
@@ -134,8 +138,9 @@ impl Checker<'_, '_> {
         values: Vec<Type>,
     ) -> Type {
         self.only_beside_texels(&args, values.clone());
-        let mut instances = self.scoped.interfaces[interface].instances.keys();
-        if !instances.any(|of| matches!(of, Declared::Raster(..))) {
+        let of = &self.scoped.interfaces[interface];
+        let mut instances = of.instances.keys();
+        if !of.is_like_a_hole && !instances.any(|of| matches!(of, Declared::Raster(..))) {
             return self.method_as(id, true);
         }
         let out = self.types.left(self.line(id), Left::Waits);
@@ -155,10 +160,24 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
-        let instances = &self.scoped.interfaces[interface].instances;
-        let has_one = |&of: &Type| {
-            self.types.texel_of(of).is_some()
-                && (self.types.written(of)).is_some_and(|of| instances.contains_key(&of))
+        let values: Vec<(Type, bool)> = (values.iter())
+            .map(|&value| (value, self.types.has_any(value)))
+            .collect();
+        let of = &self.scoped.interfaces[interface];
+        let mut rasters = of.instances.keys().filter_map(|of| match of {
+            Declared::Raster(of, _) => Some(Name::Raster(*of)),
+            _ => None,
+        });
+        let has_one = |&(value, is_open): &(Type, bool)| match self.types.written(value) {
+            Some(value) => {
+                matches!(value, Declared::Raster(..)) && of.instances.contains_key(&value)
+                    || (self.scoped).is_maybe_given(&of.name, &self.scoped.written(&value))
+            }
+            // What stands for a hole in it may be the one of an instance (TYPE-07).
+            None => {
+                is_open && rasters.any(|of| self.types.name(value) == Some(of))
+                    || self.scoped.is_maybe_given(&of.name, &of.name)
+            }
         };
         let lifts = !values.iter().any(has_one);
         let of = self.method_as(node, lifts);
@@ -178,14 +197,16 @@ impl Checker<'_, '_> {
         let of = &self.scoped.defops[defop];
         let fresh = self.instantiate(id, defop);
         let (mut known, mut given) = (fresh.clone(), Vec::new());
+        let mut wanted = Vec::new();
         for (&arg, declared) in args.iter().zip(&of.types) {
-            if self.scoped.is_default(arg) {
-                continue;
+            if !self.scoped.is_default(arg) {
+                given.push((self.typ(arg), arg));
+                wanted.push(declared);
             }
+        }
+        for (&(mut got, arg), declared) in given.iter().zip(wanted) {
             let signed = self.declared(declared);
             let want = self.types.substituted(signed, &fresh);
-            let mut got = self.typ(arg);
-            given.push((got, arg));
             if lifts {
                 got = self.types.texel_view(got);
             }
@@ -195,6 +216,17 @@ impl Checker<'_, '_> {
             }
         }
         self.answer_for(id, defop, &known);
+        let is_a_value = |&(of, _): &(Type, usize)| self.types.shape(of) == Shape::One;
+        let all_are_values = given.iter().all(is_a_value);
+        let mut signature = of.types.iter().chain([&of.result]);
+        let mut is_untyped = |of: &Declared| {
+            let of = self.declared(of);
+            self.carries(of, Types::is_any)
+        };
+        if lifts && !all_are_values && signature.any(&mut is_untyped) {
+            // Whether a type that only the library knows is one of texels, the checker does not know (FIND-03).
+            return ANY;
+        }
         let result = self.declared(&of.result);
         let result = self.types.substituted(result, &known);
         match lifts {
@@ -207,6 +239,8 @@ impl Checker<'_, '_> {
     /// is what the signature says, but any where a type variable stands.
     pub(super) fn call_that_misses(&mut self, id: usize, defop: usize, args: &[usize]) -> Type {
         self.miscalled(id, args);
+        // What its type variables stand for stays open.
+        self.instantiate(id, defop);
         let of = &self.scoped.defops[defop];
         let result = self.declared(&of.result);
         let unknown = of.variables.clone().map(|variable| (variable, ANY));

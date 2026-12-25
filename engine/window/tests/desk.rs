@@ -1,0 +1,899 @@
+//! The desk without a window: someone's mouse and keys go in, lines come out, and what the engine says about them
+//! comes back. What a program gives is not stated here (AGENTS.md rule 30).
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
+use fugator::picture::Picture;
+use fugator::project::{File, Project};
+use fugator::{Size, Texels, Value};
+use fugator_window::areas::Areas;
+use fugator_window::desk::{ALONE, Asked, Desk};
+use fugator_window::kept::Kept;
+use fugator_window::paint::PICTURE;
+use fugator_window::performer::{Latest, News};
+
+const PROGRAM: &str = "\
+(Trigger flash)
+(Control speed :default 1.0 :range [0 4])
+(Control many :default 3 :range [1 9])
+(Control on :default false)
+(Control free :default 0.5)
+(if (fired? flash) 0.0 (if (control on) (control speed) (+ (control free) (float (control many)))))";
+
+/// The program of one file.
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
+
+/// A desk with a pointer and keys, and the texts and pictures it shows with the places where they stand, but for the
+/// words of its graph.
+struct Table {
+    context: egui::Context,
+    desk: Desk,
+    areas: Areas,
+    texts: Vec<(String, Rect)>,
+    pictures: Vec<Rect>,
+}
+
+impl Table {
+    fn new(program: &str) -> Table {
+        let context = egui::Context::default();
+        context.set_fonts(fugator_window::of_this_computer().unwrap());
+        let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
+        desk.hears(News::Begins(project(program)));
+        let texels = Texels::Float(vec![0.5; 32]);
+        let size = vec![8, 4];
+        let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
+        desk.takes(&Latest {
+            number: 1,
+            shown: Shown {
+                value: None,
+                effects: Vec::new(),
+                picture: None,
+                no_picture: None,
+            },
+            picture: Some(picture),
+            late: 0,
+        });
+        let mut table = Table {
+            context,
+            desk,
+            areas: Areas::default(),
+            texts: Vec::new(),
+            pictures: Vec::new(),
+        };
+        table.settles();
+        table
+    }
+
+    fn frame(&mut self, events: Vec<Event>) -> Vec<Asked> {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))),
+            events,
+            ..RawInput::default()
+        };
+        let mut asked = Vec::new();
+        let output = self.context.run_ui(input, |ui| {
+            asked.extend(self.desk.show(&mut self.areas, ui))
+        });
+        self.texts.clear();
+        self.pictures.clear();
+        let graph = self.desk.sheet().place();
+        for of in &output.shapes {
+            if Some(of.clip_rect) == graph {
+                continue;
+            }
+            texts(&of.shape, &mut self.texts);
+            pictures(&of.shape, &mut self.pictures);
+        }
+        output.drop_without_applying_deltas();
+        asked
+    }
+
+    /// The place of a text that stands there once.
+    fn place(&self, text: &str) -> Rect {
+        let mut places = self.texts.iter().filter(|(of, _)| of == text);
+        let place = places
+            .next()
+            .unwrap_or_else(|| panic!("no {text} in {:?}", self.texts));
+        assert!(places.next().is_none(), "{text} stands there twice");
+        place.1
+    }
+
+    /// The place of the picture, which is there once.
+    fn picture(&self) -> Rect {
+        assert_eq!(self.pictures.len(), 1);
+        self.pictures[0]
+    }
+
+    fn shows(&self, text: &str) -> bool {
+        self.texts.iter().any(|(of, _)| of.contains(text))
+    }
+
+    /// Presses at one place and lets go at another.
+    fn drags(&mut self, from: Pos2, to: Pos2) -> Vec<Asked> {
+        let mut asked = self.frame(vec![Event::PointerMoved(from)]);
+        asked.extend(self.frame(vec![button(from, true)]));
+        asked.extend(self.frame(vec![Event::PointerMoved(to)]));
+        asked.extend(self.frame(vec![button(to, false)]));
+        asked
+    }
+
+    /// Takes an area by its tab and lets go of it there. That asks the program for nothing.
+    fn drags_an_area(&mut self, title: &str, to: Pos2) {
+        let from = self.place(title).center();
+        assert_eq!(self.drags(from, to), []);
+        self.settles();
+    }
+
+    fn clicks(&mut self, at: Pos2) -> Vec<Asked> {
+        self.drags(at, at)
+    }
+
+    fn types(&mut self, key: Key) -> Vec<Asked> {
+        self.frame(vec![pressed(key, true), pressed(key, false)])
+    }
+
+    /// Opens the number beside a slider or below a name, and types another one digit by digit.
+    fn types_a_number(&mut self, at: Pos2, text: &str) -> Vec<Asked> {
+        let mut asked = self.clicks(at);
+        for letter in text.chars() {
+            asked.extend(self.frame(vec![Event::Text(letter.to_string())]));
+        }
+        asked.extend(self.types(Key::Enter));
+        asked.extend(self.frame(Vec::new()));
+        asked
+    }
+
+    /// The place of the widget below the name of a Control, where its handle can be.
+    fn below(&self, name: &str) -> Pos2 {
+        self.place(name).left_bottom() + Vec2::new(8.0, 13.0)
+    }
+
+    fn is_told(&mut self, told: Told) {
+        self.desk.hears(News::Told(told));
+        self.settles();
+    }
+
+    /// Draws until everything has its place; the first frames only find out how much each thing takes.
+    fn settles(&mut self) {
+        // Its graph is laid out on a thread of its own.
+        let begin = Instant::now();
+        while !self.desk.sheet().is_ready() {
+            assert!(begin.elapsed() < Duration::from_secs(20), "no graph");
+            std::thread::sleep(Duration::from_millis(1));
+            self.frame(Vec::new());
+        }
+        for _ in 0..20 {
+            let before = std::mem::take(&mut self.texts);
+            self.frame(Vec::new());
+            if self.texts == before {
+                return;
+            }
+        }
+        panic!("it does not come to rest: {:?}", self.texts);
+    }
+}
+
+fn button(pos: Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn pressed(key: Key, pressed: bool) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        // egui finds out by itself whether a key is held.
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+fn texts(shape: &egui::Shape, into: &mut Vec<(String, Rect)>) {
+    match shape {
+        egui::Shape::Text(text) => {
+            let place = text.galley.rect.translate(text.pos.to_vec2());
+            into.push((text.galley.text().to_string(), place));
+        }
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| texts(of, into)),
+        _ => {}
+    }
+}
+
+fn pictures(shape: &egui::Shape, into: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Mesh(mesh) if mesh.texture_id == PICTURE => into.push(mesh.calc_bounds()),
+        egui::Shape::Vec(shapes) => shapes.iter().for_each(|of| pictures(of, into)),
+        _ => {}
+    }
+}
+
+fn lines(asked: &[Asked]) -> Vec<String> {
+    let line = |of: &Asked| match of {
+        Asked::Line(line) => line.clone(),
+        Asked::Confirm | Asked::Again | Asked::Programs => panic!("no line in {asked:?}"),
+    };
+    asked.iter().map(line).collect()
+}
+
+/// The words of the last line that was asked for.
+fn words(asked: &[Asked]) -> (String, String) {
+    let lines = lines(asked);
+    let line = lines.last().expect("no line");
+    let (name, value) = line.split_once(' ').unwrap_or((line, ""));
+    (name.to_string(), value.to_string())
+}
+
+fn took(line: &str) -> Told {
+    Told::Took {
+        at: 1,
+        after: 1,
+        line: line.to_string(),
+    }
+}
+
+/// Every kind of Control writes a line that a script knows (ADR-0091), with a value of its type and in its range
+/// (SRC-10, SRC-11).
+#[test]
+fn whoever_moves_a_control_writes_a_line() {
+    let mut table = Table::new(PROGRAM);
+    let from = table.below("speed");
+    let (name, value) = words(&table.drags(from, from + Vec2::new(100.0, 0.0)));
+    let value: f32 = value.parse().unwrap();
+    assert!(name == "speed" && value > 0.0 && value < 4.0, "{value}");
+    let to = from + Vec2::new(2000.0, 0.0);
+    let line = words(&table.drags(from, to));
+    assert_eq!(line, ("speed".to_string(), "4.0".to_string()));
+    let from = table.below("many");
+    let line = words(&table.drags(from, from + Vec2::new(2000.0, 0.0)));
+    assert_eq!(line, ("many".to_string(), "9".to_string()));
+    let line = words(&table.clicks(table.below("on")));
+    assert_eq!(line, ("on".to_string(), "true".to_string()));
+    let from = table.below("free");
+    let (name, value) = words(&table.drags(from, from + Vec2::new(60.0, 0.0)));
+    assert!(name == "free" && value.contains('.') && value.parse::<f32>().unwrap() > 0.5);
+    let line = words(&table.clicks(table.place("flash").center()));
+    assert_eq!(line, ("flash".to_string(), String::new()));
+}
+
+/// Nothing comes in where nobody moves anything.
+#[test]
+fn a_desk_alone_asks_for_nothing() {
+    let mut table = Table::new(PROGRAM);
+    let middle = Pos2::new(100.0, 100.0);
+    assert_eq!(table.clicks(middle), []);
+    assert_eq!(table.types(Key::Enter), []);
+}
+
+/// For any other Control one types an expression, here for one whose type nothing at it says (SRC-09); only Enter sends
+/// it.
+#[test]
+fn any_other_type_is_typed() {
+    let mut table = Table::new("(Control later)\n(control later :init 0.0)");
+    let place = table.below("later");
+    assert_eq!(table.clicks(place), []);
+    let typed = Event::Text("(* 0.5 3.0)".to_string());
+    assert_eq!(table.frame(vec![typed]), []);
+    let line = Asked::Line("later (* 0.5 3.0)".to_string());
+    assert_eq!(table.types(Key::Enter), [line]);
+}
+
+/// What the engine does not take moves nothing: the fader goes back to where it stood.
+#[test]
+fn a_refused_line_moves_nothing() {
+    let mut table = Table::new(PROGRAM);
+    let from = table.below("many");
+    // One drag moves it several times, and the engine judges each line.
+    for line in lines(&table.drags(from, from + Vec2::new(2000.0, 0.0))) {
+        table.is_told(took(&line));
+    }
+    assert!(table.shows("9"));
+    let refused = table.drags(from + Vec2::new(50.0, 0.0), from - Vec2::new(2000.0, 0.0));
+    let refused = lines(&refused);
+    assert_eq!(refused.last().map(String::as_str), Some("many 1"));
+    assert!(!table.shows("9"));
+    for line in refused {
+        table.is_told(Told::Refused {
+            line,
+            reason: "no reason".to_string(),
+        });
+    }
+    assert!(table.shows("9") && table.shows("no reason"));
+}
+
+/// A fader stands where the engine has it, however its range changes: what it cannot show it does not forget (SRC-16).
+#[test]
+fn a_smaller_range_moves_nothing() {
+    let mut table = Table::new(PROGRAM);
+    table.is_told(took("speed 4.0"));
+    table.is_told(swapped(&PROGRAM.replace("[0 4]", "[0 2]")));
+    assert!(table.shows("2.00") && !table.shows("4.00"));
+    assert_eq!(table.frame(Vec::new()), []);
+    table.is_told(swapped(PROGRAM));
+    assert!(table.shows("4.00"));
+}
+
+/// A line that was sent before a swap and is judged behind it moves the fader of the new program, also where it is the
+/// first.
+#[test]
+fn a_line_on_its_way_outlives_a_swap() {
+    let mut table = Table::new(PROGRAM);
+    let from = table.below("speed");
+    let sent = lines(&table.drags(from, from + Vec2::new(2000.0, 0.0)));
+    table.is_told(Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        project: project(PROGRAM),
+        confirm: false,
+    });
+    assert!(table.shows("4.00"));
+    for line in &sent {
+        table.is_told(took(line));
+    }
+    assert!(table.shows("4.00"));
+    // The same where the program has begun anew before the desk heard of it.
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.is_told(took("speed 4.0"));
+    assert!(table.shows("4.00"));
+}
+
+/// A number that is typed counts once it is whole, and one that is no value of its type not at all.
+#[test]
+fn a_number_is_typed_as_a_whole() {
+    let mut table = Table::new(PROGRAM);
+    let at = table.place("1.000").center();
+    assert_eq!(lines(&table.types_a_number(at, "0.25")), ["speed 0.25"]);
+    let at = table.place("3").center();
+    assert_eq!(lines(&table.types_a_number(at, "12")), ["many 9"]);
+    for no_number in ["inf", "nan", "1e39"] {
+        let at = table.place("0.500").center();
+        assert_eq!(table.types_a_number(at, no_number), [], "{no_number}");
+    }
+}
+
+/// What is half typed is still there after a swap.
+#[test]
+fn a_swap_leaves_what_is_half_typed() {
+    let program = "(Control later)\n(control later :init 0.0)";
+    let mut table = Table::new(program);
+    table.clicks(table.below("later"));
+    table.frame(vec![Event::Text("(* 0.5".to_string())]);
+    table.is_told(Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        project: project(&format!("{program}\n")),
+        confirm: false,
+    });
+    assert!(table.shows("(* 0.5"));
+}
+
+/// After a swap a fader that was moved stands where it stood, and any other on its new `:default` (SRC-16, ZS-26).
+#[test]
+fn a_swap_keeps_what_was_moved() {
+    let mut table = Table::new(PROGRAM);
+    let from = table.below("many");
+    let asked = table.drags(from, from + Vec2::new(2000.0, 0.0));
+    for line in lines(&asked) {
+        table.is_told(took(&line));
+    }
+    let text = PROGRAM.replace(":default 3", ":default 4");
+    table.is_told(Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        project: project(&text.replace("free :default 0.5", "free :default 0.25")),
+        confirm: false,
+    });
+    assert!(table.shows("9") && table.shows("0.25"));
+    // Where it begins anew, nothing has moved it.
+    table.desk.hears(News::Begins(project(&text)));
+    table.frame(Vec::new());
+    assert!(!table.shows("9") && table.shows("4"));
+}
+
+/// Where something would get lost, the new version waits for a word, and the desk can give it, whatever comes in
+/// meanwhile.
+#[test]
+fn a_loss_waits_for_a_word() {
+    let mut table = Table::new(PROGRAM);
+    table.is_told(Told::Kept {
+        reason: LOSS.into(),
+        findings: Vec::new(),
+    });
+    table.is_told(took("speed 1.0"));
+    table.is_told(Told::Refused {
+        line: "speed 5.0".to_string(),
+        reason: "no reason".to_string(),
+    });
+    let button = table.place("take the new one all the same").center();
+    assert_eq!(table.clicks(button), [Asked::Confirm]);
+}
+
+/// That the program that was saved last does not perform stands there until one does.
+#[test]
+fn a_version_that_waits_is_not_forgotten() {
+    let mut table = Table::new(PROGRAM);
+    table.is_told(Told::Kept {
+        reason: "no reason".into(),
+        findings: Vec::new(),
+    });
+    table.is_told(took("speed 1.0"));
+    assert!(table.shows("no reason"));
+    table.is_told(Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        project: project(PROGRAM),
+        confirm: false,
+    });
+    assert!(!table.shows("no reason"));
+}
+
+/// A reason names the word and the place that give it, where there is one.
+#[test]
+fn a_reason_names_its_place() {
+    let mut table = Table::new(PROGRAM);
+    let at = At {
+        word: Some("hel".to_string()),
+        file: "a.fuga".to_string(),
+        line: 2,
+    };
+    table.is_told(Told::Stops(Reason {
+        says: "no reason".to_string(),
+        at: Some(at),
+    }));
+    assert!(table.shows("no reason: hel, a.fuga line 2"));
+}
+
+/// How it is with a device stands there as long as the program has it and performs.
+#[test]
+fn a_device_that_is_gone_is_told() {
+    let mut table = Table::new(PROGRAM);
+    let is = |state| Told::Device {
+        name: "pult".to_string(),
+        state,
+    };
+    table.is_told(is(State::Gone("no cable".to_string())));
+    assert!(table.shows("pult is gone: no cable"));
+    table.is_told(is(State::Open("port 9000".to_string())));
+    assert!(table.shows("pult: port 9000") && !table.shows("no cable"));
+    table.is_told(is(State::Closed));
+    assert!(!table.shows("pult"));
+    table.is_told(is(State::Gone("no cable".to_string())));
+    table.is_told(Told::Missed {
+        device: "licht".to_string(),
+        message: "/x 1".to_string(),
+        reason: "no reason".to_string(),
+    });
+    assert!(table.shows("licht /x 1: no reason"));
+    table.desk.hears(News::Ended(None));
+    table.frame(Vec::new());
+    assert!(!table.shows("pult"));
+}
+
+/// However much there is to say, the picture, the Controls and what one can do keep their place.
+#[test]
+fn many_findings_leave_room() {
+    let mut table = Table::new(PROGRAM);
+    let finding = |line| Placed {
+        code: "E-NAME-01".to_string(),
+        error: true,
+        file: "a.fuga".to_string(),
+        line,
+    };
+    table.is_told(Told::Kept {
+        reason: LOSS.into(),
+        findings: (1..100).map(finding).collect(),
+    });
+    let button = table.place("take the new one all the same");
+    assert!(button.min.y > 300.0, "{button:?}");
+    assert_eq!(table.clicks(button.center()), [Asked::Confirm]);
+    assert_eq!(table.clicks(table.place("flash").center()).len(), 1);
+}
+
+/// Where nothing performs, nobody would hear a line.
+#[test]
+fn nothing_is_asked_for_where_nothing_performs() {
+    let mut table = Table::new(PROGRAM);
+    table.is_told(Told::Stops("no reason".into()));
+    table.desk.hears(News::Ended(None));
+    table.frame(Vec::new());
+    assert!(table.shows("no reason"));
+    assert_eq!(table.clicks(table.place("flash").center()), []);
+    let button = table.place("begin anew now").center();
+    assert_eq!(table.clicks(button), [Asked::Again]);
+}
+
+fn swapped(text: &str) -> Told {
+    Told::Swapped {
+        from: 7,
+        findings: Vec::new(),
+        project: project(text),
+        confirm: false,
+    }
+}
+
+/// A window begins with the graph beside the picture and the Controls below that (ADR-0155 sentence 1), and one drags each
+/// by its tab to another place (ADR-0163 sentence 1). There it stays, whatever performs, and also where only the picture was seen meanwhile
+/// (ADR-0155 sentence 2).
+#[test]
+fn an_area_stays_where_one_drags_it() {
+    let mut table = Table::new(PROGRAM);
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    let (graph, sheet) = (table.place("graph"), table.desk.sheet().place().unwrap());
+    assert!(graph.max.x < picture.min.x && graph.min.y == picture.min.y);
+    assert!(controls.min.x == picture.min.x && controls.min.y > picture.max.y + 100.0);
+    let begins = table.picture();
+    assert!(begins.min.y > picture.max.y && begins.max.y < controls.min.y);
+    assert!(sheet.max.x < begins.min.x);
+    // To the lower edge of the graph.
+    table.drags_an_area("controls", Pos2::new(300.0, 640.0));
+    let put = table.place("controls");
+    assert!(put.min.x == graph.min.x && put.min.y > graph.max.y + 100.0);
+    let below = table.picture();
+    assert!(below.center().y > begins.center().y && below.min.x == begins.min.x);
+    assert!(table.desk.sheet().place().unwrap().max.y < put.min.y);
+    let from = table.below("speed");
+    assert!(from.y > put.max.y);
+    let line = words(&table.drags(from, from + Vec2::new(2000.0, 0.0)));
+    assert_eq!(line, ("speed".to_string(), "4.0".to_string()));
+    let stays = |table: &Table| {
+        table.place("controls") == put && table.shows("speed") && table.picture() == below
+    };
+    table.types(ALONE);
+    table.settles();
+    let alone = table.picture();
+    assert!(alone.width() > below.width() && alone.width() > begins.width());
+    table.types(ALONE);
+    table.settles();
+    assert!(stays(&table));
+    table.is_told(swapped(&format!("{PROGRAM}\n")));
+    assert!(stays(&table));
+    // Without a Control there is nothing in it, and the graph has all the room.
+    let sheet = |table: &Table| table.desk.sheet().place().unwrap();
+    let before = sheet(&table);
+    table.is_told(swapped("1.0"));
+    assert!(!table.shows("controls") && table.picture() == below);
+    assert!(sheet(&table).height() > before.height() + 100.0);
+    table.is_told(swapped(PROGRAM));
+    assert!(stays(&table));
+    // The same where one opens another program in the window.
+    table.desk = Desk::new("b.fuga".to_string(), Size::Unknown);
+    table.settles();
+    table.desk.hears(News::Begins(project(PROGRAM)));
+    table.settles();
+    assert!(table.place("controls") == put && table.shows("speed"));
+}
+
+/// What a window keeps of its areas brings them back in the next one, whatever they were (#674).
+#[test]
+fn the_areas_come_back_as_they_were_kept() {
+    let mut table = Table::new(PROGRAM);
+    let again = |table: &Table| {
+        let kept = table.areas.text().expect("nothing to keep");
+        let mut next = Table::new("1.0");
+        next.areas = Areas::read(&kept).unwrap_or_else(|| panic!("{kept} is not read"));
+        // The Controls come only after the first frames.
+        next.settles();
+        next.is_told(swapped(PROGRAM));
+        assert_eq!(next.areas.text(), Some(kept));
+        let places = |of: &Table| {
+            (
+                of.place("picture"),
+                of.place("controls"),
+                of.pictures.clone(),
+                of.desk.sheet().place(),
+            )
+        };
+        assert_eq!(places(&next), places(table));
+        assert_eq!(next.shows("speed"), table.shows("speed"));
+    };
+    assert_eq!(table.areas.text(), None);
+    table.drags_an_area("controls", Pos2::new(500.0, 600.0));
+    again(&table);
+    let line = Pos2::new(700.0, table.place("controls").min.y - 6.0);
+    table.drags(line, line + Vec2::new(0.0, 100.0));
+    table.settles();
+    again(&table);
+    let picture = table.place("picture").center();
+    table.drags_an_area("controls", picture);
+    again(&table);
+    for tab in ["picture", "controls"] {
+        table.clicks(table.place(tab).center());
+        table.settles();
+        again(&table);
+    }
+    // Also what lies in front and has nothing to show just now.
+    let kept = table.areas.text();
+    table.is_told(swapped("1.0"));
+    assert_eq!(table.areas.text(), kept);
+}
+
+/// A window that knew no graph has kept where its two areas were. They lie as they did, and the graph beside them.
+#[test]
+fn the_graph_comes_beside_what_was_kept() {
+    for (kept, is_above) in [
+        ("(above 0.6 (tabs 1 controls) 0.4 (tabs 1 picture))", true),
+        ("(tabs 2 picture controls)", false),
+    ] {
+        let mut table = Table::new(PROGRAM);
+        table.areas = Areas::read(kept).unwrap();
+        table.settles();
+        let (picture, controls) = (table.place("picture"), table.place("controls"));
+        let graph = table.desk.sheet().place().unwrap();
+        assert!(graph.max.x < picture.min.x && graph.max.x < controls.min.x);
+        assert_eq!(controls.max.y < picture.min.y, is_above);
+        assert_eq!(controls.min.y == picture.min.y, !is_above);
+        assert!(table.shows("speed"));
+        assert!(table.areas.text().unwrap().contains("graph"));
+    }
+}
+
+/// The graph is that of the version that performs, not of one that was only saved.
+#[test]
+fn the_graph_is_that_of_what_performs() {
+    let mut table = Table::new("(sin 0.5)");
+    let nodes = |table: &Table| {
+        ["sin", "cos", "tan"].map(|title| table.desk.sheet().place_of(title).is_some())
+    };
+    assert_eq!(nodes(&table), [true, false, false]);
+    table.is_told(Told::Kept {
+        reason: "no reason".into(),
+        findings: Vec::new(),
+    });
+    assert_eq!(nodes(&table), [true, false, false]);
+    table.is_told(swapped("(cos 0.5)"));
+    assert_eq!(nodes(&table), [false, true, false]);
+    table.desk.hears(News::Ended(None));
+    table.settles();
+    assert_eq!(nodes(&table), [false, true, false]);
+    table.desk.hears(News::Begins(project("(tan 0.5)")));
+    table.settles();
+    assert_eq!(nodes(&table), [false, false, true]);
+}
+
+/// What one does at the graph asks the program for nothing, and it is an area like any other.
+#[test]
+fn the_graph_is_an_area() {
+    let mut table = Table::new(PROGRAM);
+    let node = table.desk.sheet().place_of("fired?").unwrap();
+    assert_eq!(table.clicks(node.center()), []);
+    table.frame(Vec::new());
+    assert!(table.shows("line 6:  (fired? flash)"), "{:?}", table.texts);
+    let from = table.desk.sheet().place().unwrap().left_bottom() + Vec2::new(5.0, -5.0);
+    assert_eq!(table.drags(from, from + Vec2::new(30.0, -20.0)), []);
+    let moved = table.desk.sheet().place_of("fired?").unwrap();
+    assert!((moved.min - node.min - Vec2::new(30.0, -20.0)).length() < 0.1);
+    // Behind the picture it is not seen, and the tab brings it back as it was.
+    table.drags_an_area("graph", table.place("picture").center());
+    table.clicks(table.place("picture").center());
+    table.settles();
+    assert!(table.desk.sheet().place().is_none() && table.pictures.len() == 1);
+    table.clicks(table.place("graph").center());
+    table.settles();
+    assert!(table.desk.sheet().place().is_some() && table.pictures.is_empty());
+}
+
+/// It is kept as soon as one lets go of an area and not before, and once.
+#[test]
+fn an_area_is_kept_when_one_lets_go() {
+    let mut table = Table::new(PROGRAM);
+    let folder = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("let-go");
+    let _ = std::fs::remove_dir_all(&folder);
+    let file = folder.join("areas.txt");
+    let mut kept = Kept::of(Some(file.clone()));
+    let mut frame = |table: &mut Table, events: Vec<Event>| {
+        table.frame(events);
+        kept.keep(&table.areas, &table.context);
+    };
+    let line = Pos2::new(table.place("picture").min.x - 8.0, 400.0);
+    let left = |of: f32| line - Vec2::new(of, 0.0);
+    frame(&mut table, vec![Event::PointerMoved(line)]);
+    frame(&mut table, vec![button(line, true)]);
+    frame(&mut table, vec![Event::PointerMoved(left(100.0))]);
+    for of in [200.0, 300.0] {
+        frame(&mut table, vec![Event::PointerMoved(left(of))]);
+        assert!(table.areas.text().is_some() && !file.exists());
+    }
+    frame(&mut table, vec![button(left(300.0), false)]);
+    // What stands there can be read at once, also where an area has just left its place.
+    let is_read = |table: &Table| {
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(Areas::read(&text).is_some(), "{text}");
+        assert_eq!(Some(text), table.areas.text());
+    };
+    is_read(&table);
+    let (from, to) = (
+        table.place("controls").center(),
+        table.place("picture").center(),
+    );
+    frame(&mut table, vec![Event::PointerMoved(from)]);
+    frame(&mut table, vec![button(from, true)]);
+    frame(&mut table, vec![Event::PointerMoved(to)]);
+    frame(&mut table, Vec::new());
+    frame(&mut table, vec![button(to, false)]);
+    is_read(&table);
+    let dropped = table.areas.text();
+    table.settles();
+    assert_eq!(table.areas.text(), dropped);
+    let dropped = dropped.unwrap();
+    assert!(dropped.contains(" controls picture)"), "{dropped}");
+    // And nothing is written where nothing is new.
+    std::fs::remove_file(&file).unwrap();
+    for _ in 0..3 {
+        frame(&mut table, Vec::new());
+    }
+    assert!(!file.exists());
+}
+
+/// There is a way back to how the areas lay at first, but only where one was moved.
+#[test]
+fn the_areas_go_back_to_how_they_were() {
+    let mut table = Table::new(PROGRAM);
+    let (first, button) = (table.texts.clone(), "areas as at first");
+    assert!(!table.shows(button));
+    table.drags_an_area("picture", table.place("controls").center());
+    let at = table.place(button).center();
+    assert_eq!(table.clicks(at), []);
+    // Away from the button, which is gone.
+    table.frame(vec![Event::PointerGone]);
+    table.settles();
+    assert_eq!(table.areas.text(), None);
+    assert_eq!(table.texts, first);
+}
+
+/// A text that is damaged gives areas that can be shown, each of them once, or none.
+#[test]
+fn a_damaged_text_stops_no_window() {
+    let text = "(beside 0.2 (tabs 1 controls) 0.8 (above 0.5 (tabs 1 picture)))";
+    assert!(Areas::read(text).is_some());
+    let words = [
+        "(", ")", "tabs", "beside", "above", "picture", "controls", "0", "2", "1e9", "3e38",
+        "1e-37", "inf", "NaN", "-1", "graph", "text", "",
+    ];
+    let parts: Vec<&str> = text.split_inclusive([' ', '(', ')']).collect();
+    let mut read = 0;
+    let mut table = Table::new(PROGRAM);
+    for k in 0..parts.len() {
+        for word in words {
+            let mut parts = parts.clone();
+            parts[k] = word;
+            for damaged in [parts.join(" "), parts[..=k].join(" "), parts[k..].join(" ")] {
+                if let Some(areas) = Areas::read(&damaged) {
+                    read += 1;
+                    table.areas = areas;
+                    table.settles();
+                    assert!(table.shows("controls"), "{damaged}");
+                    table.place("picture");
+                }
+            }
+        }
+    }
+    assert!(read > 5, "only {read} were read");
+    for parts in ["1e36 1e36", "3e38 3e38", "1e37 1", "1e-37 3e38", "inf inf"] {
+        let (one, other) = parts.split_once(' ').unwrap();
+        for dir in ["beside", "above"] {
+            let within = format!("({dir} {other} (tabs 1 picture) {one} (tabs 1 controls))");
+            for text in [within.clone(), format!("(beside {one} {within})")] {
+                table.areas = Areas::read(&text).unwrap();
+                table.settles();
+                assert!(table.shows("areas as at first"), "{text}");
+            }
+        }
+    }
+    let twice = "(tabs 1 picture controls picture)";
+    let too_much = "(tabs 1 picture controls) picture";
+    let deep = "(tabs 1 ".repeat(100_000);
+    for no_areas in ["", "(", "picture", twice, too_much, &deep] {
+        assert!(Areas::read(no_areas).is_none());
+    }
+}
+
+/// The picture is an area like any other.
+#[test]
+fn the_picture_is_dragged_too() {
+    let mut table = Table::new(PROGRAM);
+    // To the right edge of the Controls.
+    let to = Pos2::new(1270.0, table.place("controls").max.y + 130.0);
+    table.drags_an_area("picture", to);
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(picture.min.x > controls.max.x && picture.min.y == controls.min.y);
+    assert!(table.picture().min.x > table.place("speed").max.x);
+}
+
+/// Two areas can lie over each other, and the tab of each brings it to the front (ADR-0163 sentence 1). The one in front
+/// is there again also where it had nothing to show meanwhile.
+#[test]
+fn a_tab_brings_an_area_to_the_front() {
+    let mut table = Table::new(PROGRAM);
+    table.drags_an_area("controls", table.place("picture").center());
+    let (picture, controls) = (table.place("picture"), table.place("controls"));
+    assert!(controls.min.x != picture.min.x && controls.min.y == picture.min.y);
+    for (tab, sees_controls) in [(picture, false), (controls, true), (picture, false)] {
+        table.clicks(tab.center());
+        table.settles();
+        let in_front = |table: &Table| {
+            (table.shows("speed"), table.pictures.len())
+                == (sees_controls, usize::from(!sees_controls))
+        };
+        assert!(in_front(&table), "{sees_controls}");
+        table.is_told(swapped("1.0"));
+        assert!(!table.shows("speed") && table.pictures.len() == 1);
+        table.is_told(swapped(PROGRAM));
+        assert!(in_front(&table), "{sees_controls}");
+    }
+    // And one takes it out again, to the right edge.
+    table.drags_an_area("controls", Pos2::new(1200.0, 400.0));
+    let controls = table.place("controls");
+    assert!(table.shows("speed") && table.picture().max.x < controls.min.x);
+}
+
+/// One can take the bar beside the tabs as well, with all that lies there; what one drags then is called as its tabs are.
+#[test]
+fn a_bar_is_dragged_with_its_tabs() {
+    let mut table = Table::new(PROGRAM);
+    let tab = table.place("picture");
+    let beside = tab.right_center() + Vec2::new(300.0, 0.0);
+    let to = Pos2::new(1270.0, 400.0);
+    table.frame(vec![Event::PointerMoved(beside)]);
+    table.frame(vec![button(beside, true)]);
+    table.frame(vec![Event::PointerMoved(to)]);
+    // It takes a frame to find out how large its name is.
+    for _ in 0..3 {
+        table.frame(Vec::new());
+    }
+    let titles = table.texts.iter().filter(|(of, _)| of == "picture");
+    assert!(titles.count() == 2 && !table.shows("Tabs"));
+    table.frame(vec![button(to, false)]);
+    table.settles();
+    assert!(table.place("picture").min.x > table.place("controls").max.x);
+}
+
+/// The line between two areas gives the one what it takes from the other (ADR-0163 sentence 1).
+#[test]
+fn a_line_changes_the_size_of_the_areas() {
+    let mut table = Table::new(PROGRAM);
+    let before = table.place("picture").min.x;
+    let line = Pos2::new(before - 8.0, 400.0);
+    table.drags(line, line - Vec2::new(300.0, 0.0));
+    table.settles();
+    let after = table.place("picture").min.x;
+    assert!((before - after - 300.0).abs() < 10.0, "{before} {after}");
+    assert!(table.desk.sheet().place().unwrap().max.x < after);
+}
+
+/// One key leaves only the picture, and the same key brings everything back as it was (ADR-0155 sentence 2).
+#[test]
+fn one_key_leaves_only_the_picture() {
+    let mut table = Table::new(PROGRAM);
+    let before = table.texts.clone();
+    assert!(!table.desk.is_alone());
+    table.types(ALONE);
+    table.frame(Vec::new());
+    assert!(table.desk.is_alone() && !table.shows("speed") && !table.shows("a.fuga"));
+    table.types(ALONE);
+    table.frame(Vec::new());
+    assert!(!table.desk.is_alone());
+    assert_eq!(table.texts, before);
+    table.types(ALONE);
+    table.types(Key::Escape);
+    assert!(!table.desk.is_alone());
+    table.types(Key::Escape);
+    assert!(!table.desk.is_alone());
+    // Whoever holds it has pressed it once.
+    for _ in 0..5 {
+        table.frame(vec![pressed(ALONE, true)]);
+        assert!(table.desk.is_alone());
+    }
+}

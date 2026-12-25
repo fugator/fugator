@@ -8,16 +8,8 @@
 //! A fault can end this whole process, as with too much memory. Then NOW still holds the faults that were on, one line
 //! for each thread, and a hunt begun anew goes on at the line of `from`, the last one of its kind in SAID.
 
-#[path = "../../../conformance/src/compare.rs"]
-mod compare;
-#[path = "../../../conformance/src/device.rs"]
-mod device;
-#[path = "../../../conformance/src/json.rs"]
-mod json;
-#[path = "../../../conformance/src/lists.rs"]
-mod lists;
-#[path = "../../../conformance/src/tally.rs"]
-mod tally;
+// The modules of the comparison (build.rs).
+include!(concat!(env!("OUT_DIR"), "/modules.rs"));
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufRead, BufReader, Write};
@@ -34,6 +26,8 @@ use tally::Tally;
 
 /// The lines that a thread takes at once.
 const BATCH: usize = 32;
+/// After so many batches SAID gets a line `from`. A hunt that has to begin anew runs the programs since then again.
+const NOTE: usize = 16;
 /// How long one program may take with a fault that never asks whether it is on.
 const HANG: Duration = Duration::from_secs(20);
 /// The steps a program may take with a fault: so many times those without it, and so many more. Enough for a fault
@@ -179,7 +173,7 @@ impl Hunt {
             line: first,
             fault: None,
         });
-        if first % (BATCH * 256) == 0 {
+        if first % (BATCH * NOTE) == 0 {
             self.say(&format!("from {}", self.from()));
         }
         batch

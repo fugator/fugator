@@ -1,7 +1,7 @@
 //! The values and the effects as text, as the vault shows them (`spec.py`): the comparison with the
 //! model holds this text against the model's.
 
-use crate::{Effect, Value, Voice, time};
+use crate::{Effect, Texels, Value, Voice, civil, time};
 
 /// How a value is written.
 #[derive(Clone, Copy)]
@@ -30,68 +30,26 @@ pub fn readable_value(value: &Value, most: usize) -> String {
     shown(value, Way { most, float })
 }
 
+/// It calls itself for what stands in a value, as deep as a value goes. What needs more room than a few texts
+/// stands in a function of its own, so that a deep value does not end the stack.
 fn shown(value: &Value, way: Way) -> String {
     let shown_value = |value: &Value| shown(value, way);
     match value {
         Value::Int(n) => n.to_string(),
         Value::Float(x) => (way.float)(*x),
         Value::Bool(b) => b.to_string(),
-        Value::String(text) => {
-            let mut out = String::from("\"");
-            for c in text.chars() {
-                match c {
-                    '"' => out.push_str("\\\""),
-                    '\\' => out.push_str("\\\\"),
-                    '\n' => out.push_str("\\n"),
-                    '\r' => out.push_str("\\r"),
-                    '\t' => out.push_str("\\t"),
-                    c => out.push(c),
-                }
-            }
-            out.push('"');
-            out
-        }
+        Value::String(text) => quoted(text),
         Value::Keyword(text) => text.clone(),
-        Value::Size(sides) => {
-            let sides: Vec<String> = sides.iter().map(u32::to_string).collect();
-            sides.join("x")
+        Value::Size(size) => sides(size),
+        Value::Raster { size, texels } => raster(size, texels, way),
+        Value::List(items) => format!("[{}]", all(items, "|", way)),
+        Value::Pair(parts) => format!("(pair {})", all(&parts[..], " ", way)),
+        Value::Map(entries) => {
+            let entries = entries.iter();
+            let entries = entries.map(|(k, v)| format!("{} {}", shown_value(k), shown_value(v)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(" "))
         }
-        Value::Raster { size, .. }
-            if size.iter().map(|&side| side as usize).product::<usize>() > way.most =>
-        {
-            format!("{}[…]", shown_value(&Value::Size(size.clone())))
-        }
-        Value::Raster { size, texels } => {
-            let texels: Vec<String> = texels.values().map(|texel| shown_value(&texel)).collect();
-            // A value on the GPU is a raster of no dimension.
-            if size.is_empty() {
-                return format!("gpu[{}]", texels.concat());
-            }
-            // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
-            let rows: Vec<String> = texels
-                .chunks(size[0] as usize)
-                .map(|row| row.join(";"))
-                .collect();
-            let layers: Vec<String> = rows
-                .chunks(size[1] as usize)
-                .map(|layer| layer.join("|"))
-                .collect();
-            let size = shown_value(&Value::Size(size.clone()));
-            format!("{size}[{}]", layers.join("||"))
-        }
-        Value::List(items) => {
-            let items: Vec<String> = items.iter().map(shown_value).collect();
-            format!("[{}]", items.join("|"))
-        }
-        Value::Pool { places, on_the_gpu } => {
-            let empty = || "_".to_string();
-            let places = places.iter();
-            let places: Vec<String> = places
-                .map(|place| place.as_ref().map_or_else(empty, shown_value))
-                .collect();
-            let of = if *on_the_gpu { "gpu" } else { "" };
-            format!("{of}<{}>", places.join("|"))
-        }
+        Value::Pool { places, on_the_gpu } => pool(places, *on_the_gpu, way),
         Value::Record { name, fields } => {
             let fields = fields.iter();
             let fields = fields.map(|(field, value)| format!(" :{field} {}", shown_value(value)));
@@ -102,18 +60,15 @@ fn shown(value: &Value, way: Way) -> String {
             let fields = fields.map(|(field, value)| format!(":{field} {}", shown_value(value)));
             format!("({})", fields.collect::<Vec<_>>().join(" "))
         }
-        Value::Curve(vertices) | Value::Mesh(vertices) => {
+        Value::Curve(vertices) | Value::Mesh(vertices) | Value::Anim(vertices) => {
             let of = match value {
                 Value::Curve(_) => "curve",
-                _ => "mesh",
+                Value::Mesh(_) => "mesh",
+                _ => "anim",
             };
-            let vertices: Vec<String> = vertices.iter().map(shown_value).collect();
-            format!("{of}[{}]", vertices.join("|"))
+            format!("{of}[{}]", all(vertices, "|", way))
         }
-        Value::Vector(components) => {
-            let components: Vec<String> = components.iter().map(shown_value).collect();
-            format!("({})", components.join(" "))
-        }
+        Value::Vector(components) => format!("({})", all(components, " ", way)),
         Value::Case { name, payload } => {
             let payload = payload
                 .iter()
@@ -123,35 +78,95 @@ fn shown(value: &Value, way: Way) -> String {
         Value::Unit => "()".to_string(),
         Value::ShowTime(units) => format!("(ShowTime {units})"),
         Value::Duration(units) => format!("(Duration {units})"),
-        Value::Audio(voices) => {
-            let voice = |of: &Voice| {
-                let factor = match of.factor == 1.0 {
-                    true => String::new(),
-                    false => format!("{}*", (way.float)(of.factor)),
-                };
-                let begin = (way.float)(time::in_seconds(of.time));
-                format!("{factor}{}@{begin}", of.name)
-            };
-            let voices: Vec<String> = voices.iter().map(voice).collect();
-            format!("Ton[{}]", voices.join("|"))
-        }
+        Value::Audio(voices) => sound(voices, way),
         Value::ToWrite { name, content } => {
             let kind = match **content {
                 Value::Raster { .. } => "WriteImage",
                 _ => "WriteText",
             };
-            let name = shown_value(&Value::String(name.clone()));
-            format!("{kind}[{name}|{}]", shown_value(content))
+            format!("{kind}[{}|{}]", quoted(name), shown_value(content))
         }
+        Value::OscMessage { address, arguments } => match arguments.is_empty() {
+            true => address.clone(),
+            false => format!("{address}[{}]", all(arguments, "|", way)),
+        },
         Value::Medium(of) => format!("({} …)", of.kind()),
+        Value::Civil(of, count) => civil::shown(*of, *count),
         // It shows nothing of what it comes from.
         Value::Id(_) => "Id".to_string(),
         // Events as the model shows them: its values between bars.
-        Value::Events(values) => {
-            let values: Vec<String> = values.iter().map(shown_value).collect();
-            format!("[{}]", values.join("|"))
+        Value::Events(events) => format!("[{}]", all(&events.values, "|", way)),
+    }
+}
+
+/// The values one behind the other, with `between` between them.
+fn all(values: &[Value], between: &str, way: Way) -> String {
+    let values: Vec<String> = values.iter().map(|value| shown(value, way)).collect();
+    values.join(between)
+}
+
+fn quoted(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            c => out.push(c),
         }
     }
+    out.push('"');
+    out
+}
+
+fn sides(size: &[u32]) -> String {
+    let sides: Vec<String> = size.iter().map(u32::to_string).collect();
+    sides.join("x")
+}
+
+fn raster(size: &[u32], texels: &Texels, way: Way) -> String {
+    if size.iter().map(|&side| side as usize).product::<usize>() > way.most {
+        return format!("{}[…]", sides(size));
+    }
+    let texels: Vec<String> = texels.values().map(|texel| shown(&texel, way)).collect();
+    // A value on the GPU is a raster of no dimension.
+    if size.is_empty() {
+        return format!("gpu[{}]", texels.concat());
+    }
+    // The rows of each layer, `;` between texels, `|` between rows, `||` between layers.
+    let rows: Vec<String> = texels
+        .chunks(size[0] as usize)
+        .map(|row| row.join(";"))
+        .collect();
+    let layers: Vec<String> = rows
+        .chunks(size[1] as usize)
+        .map(|layer| layer.join("|"))
+        .collect();
+    format!("{}[{}]", sides(size), layers.join("||"))
+}
+
+fn pool(places: &[Option<Value>], on_the_gpu: bool, way: Way) -> String {
+    let places = places.iter().map(|place| match place {
+        Some(value) => shown(value, way),
+        None => "_".to_string(),
+    });
+    let of = if on_the_gpu { "gpu" } else { "" };
+    format!("{of}<{}>", places.collect::<Vec<_>>().join("|"))
+}
+
+fn sound(voices: &[Voice], way: Way) -> String {
+    let voice = |of: &Voice| {
+        let factor = match of.factor == 1.0 {
+            true => String::new(),
+            false => format!("{}*", (way.float)(of.factor)),
+        };
+        let begin = (way.float)(time::in_seconds(of.time));
+        format!("{factor}{}@{begin}", of.name)
+    };
+    let voices: Vec<String> = voices.iter().map(voice).collect();
+    format!("Ton[{}]", voices.join("|"))
 }
 
 /// What the model shows of an effect, for the effects the engine computes.

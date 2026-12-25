@@ -87,7 +87,7 @@ struct Read {
 impl Read {
     /// Whether the program does not need it any more: longer ago than this, and by four ticks of the island at least, as
     /// they may be slow.
-    fn is_over(&self, least: Duration, tick: u64) -> bool {
-        self.at.elapsed() > least && tick - self.tick > 4 * self.every
+    fn is_over(&self, least: Duration, now: Instant, tick: u64) -> bool {
+        now.duration_since(self.at) > least && tick - self.tick > 4 * self.every
     }
 }

@@ -2,16 +2,15 @@
 //! COLL-60, DEFOP-34, PURE-12.
 
 use super::defop::Reading;
-use super::{Context, Declared, Given, Role, Scoped, Walk};
+use super::{Context, Declared, Given, Role, Scoped, Step, Walk};
 use crate::collection::{Operation, PoolKind};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::{Bracket, Item, Tree};
 
 /// The heads of the types that are written with others in brackets.
-const TYPE_HEADS: [&str; 14] = [
-    "List", "Fn", "Events", "Op", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
-    "Mesh", "Anim", "Pair", "Map",
+const TYPE_HEADS: [&str; 15] = [
+    "List", "Fn", "Events", "Pool", "Seq", "Texture", "Volume", "GpuValue", "Option", "Curve",
+    "Mesh", "Anim", "Pair", "Map", "Result",
 ];
 
 /// The words that name an option of a pool (COLL-14).
@@ -27,7 +26,6 @@ pub(crate) struct Kinds(u8);
 impl Kinds {
     pub(crate) const LIST: Kinds = Kinds(1);
     pub(crate) const SEQ: Kinds = Kinds(2);
-    pub(crate) const LIST_OR_SEQ: Kinds = Kinds(3);
     /// A pool on the CPU.
     pub(crate) const POOL: Kinds = Kinds(4);
     /// A pool on the GPU (GPU-03).
@@ -36,6 +34,8 @@ impl Kinds {
     pub(crate) const UNKNOWN: Kinds = Kinds(16);
     /// It is like a hole (FIND-12), and so none that counts beside another.
     pub(crate) const NONE: Kinds = Kinds(0);
+    /// How many there are.
+    const COUNT: usize = 5;
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
@@ -70,11 +70,45 @@ pub(crate) fn kinds(
     has_a_value: impl Fn(usize) -> bool,
 ) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
+    let mut place = vec![0; scoped.roles.len()];
+    for (k, &id) in scoped.order.iter().enumerate() {
+        place[id] = k;
+    }
+    // The names whose expression comes later: a `prev` or a `readback` looks back at it, or it is a circle.
+    let uses = scoped.uses.iter().filter(|used| is_plain(tree, used.node));
+    let read = uses.map(|used| (used.node, scoped.bindings[used.binding].expression));
+    let late: Vec<(usize, usize)> = read.filter(|&(name, of)| place[name] < place[of]).collect();
+    // Each time but the last one of them gets a kind that it had not.
+    for _ in 0..=late.len().saturating_mul(Kinds::COUNT) {
+        find_kinds(tree, scoped, &has_a_value, &mut of);
+        let mut is_settled = true;
+        for &(name, expression) in &late {
+            is_settled &= of[name] == of[expression];
+            of[name] = of[expression];
+        }
+        if is_settled {
+            break;
+        }
+    }
+    of
+}
+
+fn is_plain(tree: &Tree<'_>, name: usize) -> bool {
+    tree.leaf(name).is_some_and(|text| !text.contains('.'))
+}
+
+/// Goes over all expressions once; a name has the kinds that were last found for its expression.
+fn find_kinds(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    has_a_value: impl Fn(usize) -> bool,
+    of: &mut [Kinds],
+) {
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
-            Role::Apart(_) if tree.leaf(id).is_none() => Kinds::NONE,
-            Role::Prev { start: None, .. } => Kinds::NONE,
+            // Any kind may come there.
+            _ if scoped.is_known_by_nobody(tree, id) => Kinds::NONE,
             Role::List(_) | Role::Empty(_) => Kinds::LIST,
             Role::Pool { kind, .. } if kind.on_the_gpu => Kinds::GPU_POOL,
             Role::Pool { .. } => Kinds::POOL,
@@ -85,6 +119,8 @@ pub(crate) fn kinds(
             } => match (head, tree.children(id).get(1)) {
                 (Operation::Range | Operation::Bounded, _) => Kinds::SEQ,
                 (Operation::IterateAll, _) => Kinds::LIST,
+                // To a `Seq` nothing is appended (COLL-65).
+                (Operation::Append, Some(&k)) if of[k] == Kinds::NONE => Kinds::LIST,
                 (Operation::Filter | Operation::Append, Some(&k)) => of[k],
                 _ => Kinds::UNKNOWN,
             },
@@ -96,7 +132,7 @@ pub(crate) fn kinds(
                 true => Kinds::GPU_POOL,
                 false => Kinds::POOL,
             },
-            Role::Name(used) if tree.leaf(id).is_some_and(|text| !text.contains('.')) => {
+            Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
             // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
@@ -116,13 +152,6 @@ pub(crate) fn kinds(
             _ => Kinds::UNKNOWN,
         };
     }
-    // A name that a `prev` or a `readback` looks back at: its expression may come later.
-    for used in scoped.uses.iter().filter(|used| used.in_prev) {
-        if tree.leaf(used.node).is_some_and(|text| !text.contains('.')) {
-            of[used.node] = of[scoped.bindings[used.binding].expression];
-        }
-    }
-    of
 }
 
 impl Tree<'_> {
@@ -157,6 +186,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.children(node, items, context);
     }
 
+    /// `{k v …}` (DATA-09). Where a key has no value, nobody knows to what an expression belongs (DATA-10).
+    pub(super) fn map(&mut self, node: usize, items: &[usize], context: Context) {
+        if !items.len().is_multiple_of(2) {
+            return self.broken(node, "E-FORM-03", items, context);
+        }
+        self.out.roles[node] = Role::Map(items.to_vec());
+        self.children(node, items, context);
+    }
+
     /// A call of `list`, `pool` or an operation over collections.
     pub(super) fn operation(
         &mut self,
@@ -180,6 +218,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(of) = Operation::of(head) else {
             return self.pool(node, given, parts, context);
         };
+        // The first of a `retain` is its list, whatever stands there, as with any operator that has parameters.
+        let parts = match *given {
+            [list, ref rest @ ..] if of == Operation::Retain && self.keyword(list).is_some() => {
+                let rest = self.tree.options_apart(rest);
+                let rest = rest.filter(|(others, _)| others.is_empty());
+                rest.map(|(_, options)| (vec![list], options))
+            }
+            _ => parts,
+        };
         let Some((args, options)) = parts else {
             let counts = of == Operation::Retain;
             return self.called_wrong(node, given, Given::Of(of), counts, context);
@@ -189,14 +236,34 @@ impl<'t, 'a> Walk<'t, 'a> {
             .copied()
             .chain(options.iter().map(|o| o.1))
             .collect();
-        let is_an_init = |&&(word, _): &&(usize, usize)| self.leaf(word) == Some(":init");
+        let is_an_init = |&&(word, _): &&(usize, usize)| {
+            of != Operation::Retain && self.leaf(word) == Some(":init")
+        };
         let init = options.iter().find(is_an_init).map(|&(_, value)| value);
-        self.inits.extend(init);
         self.out.roles[node] = Role::Operation { of, args, options };
         if of == Operation::Retain {
             self.site(node, context);
         }
-        self.children(node, &walked, context);
+        self.children_with(node, &walked, init, context);
+    }
+
+    /// Reads these parts of a form, of which one may be the start value of the places of a pool: no state of its own
+    /// arises there (PURE-12).
+    fn children_with(
+        &mut self,
+        node: usize,
+        parts: &[usize],
+        init: Option<usize>,
+        context: Context,
+    ) {
+        self.inits.extend(init);
+        self.steps.push(Step::Leave(node));
+        for &part in parts.iter().rev() {
+            let is_an_init = init == Some(part);
+            self.steps.extend(is_an_init.then_some(Step::InitDone));
+            self.steps.push(Step::Enter(part, context));
+            self.steps.extend(is_an_init.then_some(Step::Init(part)));
+        }
     }
 
     /// A call of a built-in form that takes other arguments (DEFOP-34): the checker looks at each alone, but
@@ -227,7 +294,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn is_a_type(&self, node: usize) -> bool {
         match &self.tree.nodes()[node].item {
             Item::Leaf(text) => {
-                text.starts_with(char::is_uppercase)
+                leaf::begins_with_a_capital(text)
                     && leaf::kind(text) == Kind::Name
                     && self.sight.get(text).is_none_or(Vec::is_empty)
                     && self.is_no_value(text)
@@ -237,7 +304,11 @@ impl<'t, 'a> Walk<'t, 'a> {
                 children,
             } => {
                 let head = children.first().and_then(|&k| self.leaf(k));
-                head.is_some_and(|head| TYPE_HEADS.contains(&head))
+                head.is_some_and(|head| {
+                    TYPE_HEADS.contains(&head)
+                        && self.sight.get(head).is_none_or(Vec::is_empty)
+                        && !self.definitions.meanings.contains_key(head)
+                })
             }
             Item::Seq { .. } => false,
         }
@@ -278,7 +349,15 @@ impl<'t, 'a> Walk<'t, 'a> {
             args.len() == 1 && options.iter().all(is_known)
         });
         let words = [option(":domain"), option(":overflow")];
-        self.inits.extend(init);
+        let is_a_domain = matches!(domain, None | Some(Some(":cpu" | ":gpu")));
+        let is_an_overflow = matches!(overflow, None | Some(Some(":ring")));
+        let no_words = [
+            words[0].filter(|_| !is_a_domain),
+            words[1].filter(|_| !is_an_overflow),
+        ];
+        for no_word in no_words {
+            self.no_word(no_word);
+        }
         let Some(capacity) = capacity.filter(|_| fits) else {
             let gives = Given::Pool {
                 of: of.unwrap_or(Declared::Untyped),
@@ -294,7 +373,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 gives,
                 counts: false,
             };
-            return self.children(node, &rest, context);
+            return self.children_with(node, &rest, init, context);
         };
         // What stands there and is neither the type nor a word the checker looks at alone.
         let words = words.into_iter().flatten();
@@ -303,12 +382,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             .into_iter()
             .chain(words.filter(|&k| self.keyword(k).is_none()))
             .collect();
-        // Which other words there are, the library says.
-        let is_known = matches!(domain, None | Some(Some(":cpu" | ":gpu")))
-            && matches!(overflow, None | Some(Some(":ring")));
-        if !is_known {
-            self.open_at(node, part::LIBRARY);
-        }
         let mut walked: Vec<usize> = [capacity]
             .into_iter()
             .chain(init)
@@ -325,7 +398,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 on_the_gpu,
             },
         };
-        self.children(node, &walked, context);
+        self.children_with(node, &walked, init, context);
     }
 }
 

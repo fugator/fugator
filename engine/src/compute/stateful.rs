@@ -10,7 +10,7 @@ use std::rc::Rc;
 use super::cells::{Entry, Key, Retained};
 use super::collections::Loop;
 use super::each::keys_of;
-use super::lifted::{Texel, like_lanes, same_lanes, smoothed};
+use super::lifted::{Texel, like_lanes, smoothed};
 use super::mixing::{Mixer, Way};
 use super::retain::there;
 use super::{Walk, both};
@@ -18,13 +18,10 @@ use crate::check::{LARGE_TYPES, NON_FINITE};
 use crate::column::{Column, Data, Lists, Names, Of, Piece, Raster};
 use crate::effect::SIGNATURES;
 use crate::exact;
-use crate::part::FAULT;
 use crate::scope::{Declared, RASTER_SIGNATURES};
 use crate::stateful::Stateful;
 use crate::time::{self, LONG};
 
-/// Whether `changed?` and `debounce` go over a value that holds one on the GPU, is an open question.
-const HOLDS_ONE_ON_THE_GPU: &str = "NR-121";
 /// In a body on the GPU the text does not show whether that value comes from outside as one on the GPU, or whether the
 /// body has read it as its number (GPU-79, #694).
 const HELD: &str = "what a compared value holds";
@@ -155,18 +152,12 @@ impl Walk<'_, '_, '_> {
             Data::Pool(pools) => lanes.iter().any(|&lane| pools.kinds[lane].on_the_gpu),
             _ => matches!(of, Some(Declared::Raster(..))),
         };
-        // The model does not see the rasters in what a `draw` gives.
-        let is_of_a_draw = |data: &Data, _: &[usize], _: Option<&_>| match data {
-            Data::Record(of) => of.names().of == Of::Rasters,
-            _ => false,
-        };
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         match data {
             Data::Events(_) => Err(SIGNATURES),
             _ if of == Stateful::History => Ok(()),
             Data::Raster(_) => Err(RASTER_SIGNATURES),
-            _ if data.any_within(&lanes, None, types, &is_of_a_draw) => Err(FAULT),
-            _ if data.any_within(&lanes, None, types, &is_there) => Err(HOLDS_ONE_ON_THE_GPU),
+            _ if data.any_within(&lanes, None, types, &is_there) => Err(RASTER_SIGNATURES),
             // A single value on the GPU is known by its type alone.
             _ => match self.typed.compared.get(&id) {
                 _ if lanes.is_empty() => Ok(()),
@@ -182,7 +173,7 @@ impl Walk<'_, '_, '_> {
                     }
                     of if !data.any_within(&lanes, Some(&of), types, &is_there) => Ok(()),
                     _ if on_the_gpu => Err(HELD),
-                    _ => Err(HOLDS_ONE_ON_THE_GPU),
+                    _ => Err(RASTER_SIGNATURES),
                 },
             },
         }
@@ -198,12 +189,11 @@ impl Walk<'_, '_, '_> {
         let Some(before) = before.filter(|_| lanes.contains(&true)) else {
             return Ok(vec![false; lanes.len()]);
         };
-        self.more_steps(now.text().saturating_add(now.entries(true)))?;
-        let same = same_lanes(before, now, lanes);
+        let same = self.compare(|left| like_lanes(before, now, lanes, true, left))?;
         let is_a_pool = |data: &Data, _: &[usize], _: Option<&_>| matches!(data, Data::Pool(_));
         let others: Vec<usize> = (0..lanes.len()).filter(|&k| lanes[k] && !same[k]).collect();
         if now.any_within(&others, None, &self.scoped.types, &is_a_pool)
-            && like_lanes(before, now, lanes, false) != same
+            && self.compare(|left| like_lanes(before, now, lanes, false, left))? != same
         {
             return Err(POOLS_THAT_SHOW_THE_SAME);
         }

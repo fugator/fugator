@@ -51,7 +51,7 @@ Im Kopf einer Definition oder einer Island steht weder ein Ausdruck noch das Fel
 (port a m)
 ```
 
-Welche Instanz einer Methode gilt, sagt der Typ ihres Arguments ([[IFACE-11]]). Lässt ein Loch ihn offen, gilt noch keine, und der Aufruf hat keinen Wert. Dass eine fehlt, meldet der Prüfer nicht ([[TYPE-07]]):
+Welche Instanz einer Methode gilt, sagt der Typ ihres Arguments ([[IFACE-11]]). Lässt ein Loch ihn offen, gilt noch keine, und der Aufruf hat keinen Wert. Dass eine fehlt, meldet der Prüfer nicht ([[TYPE-35]]):
 
 ```fuga clean value=_ unfinished=3
 (definterface Mass [t] (groesse [(a t)] -> Int))

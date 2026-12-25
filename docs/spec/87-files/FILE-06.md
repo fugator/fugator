@@ -19,7 +19,7 @@ Satz N6 zu F1, Karte 1 ([[ADR-0133]]). Das Programm kann an jede Stelle springen
 [None, 25, 26]
 ```
 
-Vor dem ersten Bild, das der Host je entpackt hat, gilt [[FILE-24]]. Wie lange ein Sprung dauert, sagt das Handbuch des Hosts.
+Vor dem ersten Bild, das der Host je entpackt hat, gilt [[FILE-24]]. Welches Bild wegen dieser Regel stand, ist ein Eingang des Ticks ([[MEDIA-05]]). Wie lange ein Sprung dauert, sagt das Handbuch des Hosts.
 
 ## Modell
 

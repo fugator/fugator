@@ -1,0 +1,88 @@
+# The folder with which Fugator starts on Windows at a double click: built, tried, and kept for whoever wants it.
+#
+# On a pull request that changes the folder, the window, the part for films, what the commands say or this file, after
+# each push to main that changes the engine, and by hand: on Windows, engine/package/pack.py builds the three programs
+# and packs them with programs to open and the licences. Then engine/package/trial.py takes the zip as someone would
+# who has only that: it unpacks it, opens the window as at a double click, uses mouse, keys and a changed file, and
+# closes it. That shows neither how smoothly it runs, since the GPU here is made of software, nor what Windows says on
+# another computer to a program that carries no signature.
+#
+# The folder lies at the run on GitHub, under "Artifacts": for 90 days from main, for 14 from a pull request. It is no
+# release. Whoever loads it needs an account there.
+#
+# As in engine.yml, a pull request is checked as its head merged with main as main is when the job starts.
+name: engine-package
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'engine/package/**'
+      - 'engine/window/**'
+      - 'engine/media/**'
+      - 'engine/src/command.rs'     # what trial.py reads from the commands
+      - 'engine/src/line.rs'
+      - '.github/workflows/engine-package.yml'
+  push:
+    branches: [main]
+    paths: ['engine/**', '.github/workflows/engine-package.yml']
+  workflow_dispatch:
+
+concurrency:
+  group: engine-package-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  folder:
+    if: ${{ !github.event.pull_request.draft }}
+    name: the folder for Windows
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}    # empty but for a pull request: the commit it runs for
+          fetch-depth: 0
+      - name: Merge the current main
+        if: github.event_name == 'pull_request'
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
+          # Without a commit, so that the folder names the head of the pull request, with a + for what came in.
+          git -c user.name=engine -c user.email=engine@localhost merge --no-commit --no-ff "origin/$BASE" ||
+            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
+      - name: Install the Rust of engine/rust-toolchain.toml
+        working-directory: engine
+        run: |
+          rustup toolchain install
+          rustc -vV
+      - name: Build and pack the folder
+        run: python engine/package/pack.py "$RUNNER_TEMP/out"
+      - name: Try it
+        run: |
+          python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" --pictures "$RUNNER_TEMP/pictures"
+      - name: What the screen showed
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          retention-days: 14
+      - name: Would the trial notice a defect
+        run: python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" --defects
+      - name: Keep the folder
+        uses: actions/upload-artifact@v7
+        with:
+          path: ${{ runner.temp }}/out/Fugator-windows-x64.zip
+          archive: false
+          retention-days: ${{ github.event_name == 'pull_request' && 14 || 90 }}

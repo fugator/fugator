@@ -15,7 +15,7 @@ use fugator::command::{
     Changed, END, Performance, Rehearsal, State, Told, as_text, in_short, perform, rehearse,
 };
 use fugator::dmx::Levels;
-use fugator::osc::{Argument, Message};
+use fugator::osc::{Argument, Message, messages};
 use fugator::play::{Change, Host, Incoming, New, Peripheral, play, script_line, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Size, Tick, Value, run};
@@ -40,6 +40,8 @@ struct Rehearsed {
     /// For each tick of `show` where the lamps stand.
     lights: Vec<Vec<(String, Levels)>>,
     coming: Option<New>,
+    /// The engine may keep the old version of the program where it cannot go over to the new one.
+    may_keep: bool,
 }
 
 impl Host for Rehearsed {
@@ -86,10 +88,13 @@ impl Host for Rehearsed {
 
     fn changed(&mut self, change: Change<'_>, _: &[Finding]) {
         let New { text, confirm } = self.coming.take().expect("a version is on its way");
-        let Change::Swapped { after } = change else {
-            panic!("{change:?}");
-        };
-        self.taken += &format!("{}\n{text}\n", swap_line(after, confirm));
+        match change {
+            Change::Swapped { after } => {
+                self.taken += &format!("{}\n{text}\n", swap_line(after, confirm));
+            }
+            Change::Kept { .. } if self.may_keep => {}
+            _ => panic!("{change:?}"),
+        }
     }
 }
 
@@ -354,6 +359,141 @@ fn a_text_comes_in_one_form() {
     assert!(same(&of("Ha\u{308}nsel").ticks, &of("H\u{e4}nsel").ticks));
 }
 
+/// A program with an entry of each type of a day or a time (DEVICE-08).
+const TIMES: &str = r#"(defrecord Termin (tag Date) (von TimeOfDay) (seit WallTime) (pausen (List TimeOfDay)))
+(OscIn s :port 9000 :out [
+  (tag Date :init 2026-01-01) (um TimeOfDay :init 18:00) (tage (List Date) :init [2026-01-01])
+  (punkte (List WallTime) :init (list WallTime)) (wann (Events WallTime)) (termin (Events Termin))
+  (heute (Events Weekday))])
+(send (port s tag) -> tag) (send (port s um) -> um) (send (port s tage) -> tage)
+(send (port s punkte) -> punkte) (send (port s termin) -> termin) (send (port s heute) -> heute)
+(port s wann)"#;
+
+/// The computer is an hour ahead of UTC.
+const CLOCK: &str = "wall-clock 2026-12-24T18:29:50+01:00";
+
+/// TIME-40, TIME-41, DEVICE-96: days and times come in as text, a point of the wall clock also as a number, and the
+/// recording says the same of them.
+#[test]
+fn days_and_times_come_in() {
+    use Argument::{Double, Other, Single, Truth, Whole};
+    let point = 1_797_965_241;
+    let points = [
+        Whole(point),
+        Whole(point * 1000),
+        Double(point as f64),
+        text("1797965241"),
+        text("2026-12-22T18:47:21Z"),
+        text("22.12.2026 19:47:21"),
+        text("2026-12-23 00:17:21+05:30"),
+    ];
+    // Each group says one and the same.
+    let groups = [
+        ("/wann", points.to_vec()),
+        ("/punkte", points.to_vec()),
+        (
+            "/tag",
+            vec![text("2026-02-01"), text("1.2.2026"), text("01.02.2026")],
+        ),
+        ("/tage", vec![text("2026-02-01"), text("1.2.2026")]),
+        (
+            "/um",
+            vec![text("08:30"), text("8:30:00"), text("08:30:00")],
+        ),
+    ];
+    let silent = played(TIMES, 4, Vec::new());
+    let clock = (0, Incoming::Line(CLOCK.into()));
+    let with = |address: &str, arguments: &[Argument]| {
+        let host = played(
+            TIMES,
+            4,
+            vec![clock.clone(), (1, message(address, arguments))],
+        );
+        assert!(
+            same(&host.ticks, &rehearsed(TIMES, &host)),
+            "{address} {arguments:?}"
+        );
+        host
+    };
+    for (address, arguments) in &groups {
+        let first = with(address, &arguments[..1]);
+        assert!(!same(&first.ticks, &silent.ticks), "{address}");
+        for argument in &arguments[1..] {
+            let other = with(address, std::slice::from_ref(argument));
+            assert!(same(&first.ticks, &other.ticks), "{address} {argument:?}");
+        }
+        let nothing = [
+            Single(1.0),
+            Truth(true),
+            Other,
+            Double(f64::NAN),
+            Double(1e300),
+        ];
+        let texts = ["", "gestern", "2026-02-30", "24:00", "2026-02-30 08:30"].map(text);
+        for argument in nothing.into_iter().chain(texts) {
+            let host = with(address, std::slice::from_ref(&argument));
+            assert_eq!(host.missed, [*address], "{argument:?}");
+            assert!(same(&host.ticks, &silent.ticks), "{address} {argument:?}");
+        }
+    }
+    // To a microsecond, at both ends of what a leaf can write, and none at all.
+    for argument in [
+        Double(point as f64 + 0.123_456),
+        text("2026-12-22T18:47:21.000001Z"),
+        text("2026-12-22T18:47:21.999999Z"),
+        text("1965-03-02 04:05:06.5"),
+        text("0001-01-01 01:00"),
+        text("9999-12-31 23:59:59.999999"),
+    ] {
+        assert!(with("/wann", &[argument]).refused.is_empty());
+    }
+    let termin = [
+        text("1.2.2026"),
+        text("8:30"),
+        Whole(point),
+        text("9:00"),
+        text("9:30"),
+    ];
+    for (address, arguments) in [
+        ("/tage", &termin[..0]),
+        ("/punkte", &[]),
+        ("/termin", &termin),
+        ("/termin", &termin[..3]),
+        ("/heute/Friday", &[]),
+    ] {
+        let host = with(address, arguments);
+        assert_eq!(host.taken.lines().count(), 2, "{address}");
+        // A list without points is what that entry begins with.
+        let is_the_start = address == "/punkte";
+        assert_eq!(same(&host.ticks, &silent.ticks), is_the_start, "{address}");
+    }
+}
+
+/// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
+/// said it, the program goes on without the message.
+#[test]
+fn a_point_needs_the_zone_of_the_computer() {
+    let silent = played(TIMES, 4, Vec::new());
+    let point = |of: &str| (1, message("/wann", &[text(of)]));
+    for of in ["2026-12-22T18:47:21Z", "2026-12-22 18:47", "1797965241"] {
+        let host = played(TIMES, 4, vec![point(of)]);
+        assert_eq!((host.refused.len(), host.missed.len()), (1, 0), "{of}");
+        assert!(same(&host.ticks, &silent.ticks));
+    }
+    let clock = Incoming::Line(CLOCK.into());
+    let far = [(0, clock.clone()), point("9223372036854775807000")];
+    assert_eq!(played(TIMES, 4, far.to_vec()).refused.len(), 1);
+    // Only the fraction of a second is written with `seconds`.
+    let own = format!("(defop seconds [(x Float)] -> Float x)\n{TIMES}");
+    let come = [point("1797965241.5"), point("1797965241")];
+    let host = played(&own, 4, [vec![(0, clock)], come.to_vec()].concat());
+    assert_eq!((host.refused.len(), host.taken.lines().count()), (1, 2));
+    // DEVICE-12: what has an argument too many is for no entry, whether the zone is known or not.
+    let two = message("/wann", &[text("2026-12-22 18:47"), text("x")]);
+    let host = played(TIMES, 4, vec![(1, two)]);
+    assert_eq!((host.refused.len(), host.missed.len()), (0, 1));
+}
+
 /// A line writes some values with names of the library: where the program means something else by one of them, the
 /// value is not taken, and any other is.
 #[test]
@@ -371,20 +511,208 @@ fn a_name_that_the_program_defines_writes_no_value() {
     assert!(same(&host.ticks, &rehearsed(own, &host)));
 }
 
+/// A record or a case of the program can have the name of one of the library, which it hides (MOD-30): a line writes
+/// the program's by this name, and the library's not at all.
+#[test]
+fn a_type_with_a_name_of_the_library_comes_in() {
+    let own = "(defenum Tag (Friday) (Andere (x Float)))\n(defrecord Hit (x Int))\n\
+               (OscIn s :port 9000 :out [(tag (Events Tag)) (heute (Events Weekday)) (ort (Events Hit)) \
+                 (orte (List Hit) :init [(Hit :x 1)])])\n\
+               (send (count (port s tag)) -> a) (send (count (port s heute)) -> b) (send (port s ort) -> c)\n\
+               (port s orte)";
+    let none = [
+        message("/orte", &[]),
+        message("/tag/Friday", &[]),
+        message("/tag/Andere", &floats(&[0.5])),
+    ];
+    for (come, refused) in none.map(|of| (of, 0)).into_iter().chain([
+        (message("/heute/Monday", &[]), 0),
+        (message("/heute/Friday", &[]), 1),
+        (message("/ort", &[Argument::Whole(3)]), 0),
+    ]) {
+        let host = played(own, 3, vec![(1, come.clone())]);
+        assert_eq!(host.refused.len(), refused, "{come:?}");
+        assert!(same(&host.ticks, &rehearsed(own, &host)), "{come:?}");
+    }
+}
+
+/// The recording stands behind the last module of the text, which reads it (MOD-01, `72-sources`): a value with a
+/// type of the program comes in where that module sees the type.
+#[test]
+fn the_last_module_reads_what_comes_in() {
+    let of = |behind: &str| {
+        format!(
+            "(module haupt)\n(defrecord Ort (x Int))\n(defop rgb [(r Float) (g Float) (b Float)] -> Color \
+               (rgba b g r 1.0))\n\
+             (OscIn s :port 9000 :out [(ort (Events Ort)) (orte (List Ort) :init [(Ort :x 1)]) (n Int :init 0) \
+               (farbe (Events Color)) (v (Events Vec2))])\n\
+             (send (port s ort) -> a) (send (port s farbe) -> b) (send (port s v) -> c) (send (port s n) -> d)\n\
+             (port s orte){behind}"
+        )
+    };
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/orte", &[]),
+        message("/orte", &[Argument::Whole(4)]),
+        message("/n", &[Argument::Whole(5)]),
+        message("/v", &floats(&[0.5, 0.25])),
+        message("/farbe", &floats(&[0.5, 0.25, 0.125, 1.0])),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (behind, taken) in [
+        ("", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt)", 5),
+        ("\n;; ---\n(module entwurf)\n(use haupt :as h)", 5),
+        ("\n;; ---\n(module entwurf)", 2),
+        ("\n;; ---\n(module entwurf)\n(defrecord Ort (y Int))", 2),
+        (
+            "\n;; ---\n(module entwurf)\n(defop vec2 [(x Float)] -> Float x)",
+            1,
+        ),
+        // What a module sees that no other uses is not known beside a `use` of one that is not there.
+        ("\n;; ---\n(module entwurf)\n(use haupt fehlt)", 2),
+    ] {
+        let text = of(behind);
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{behind}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{behind}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{behind}");
+    }
+}
+
+/// A device, its entries and their types can stand in a module of their own (MOD-13 to MOD-15): what comes in
+/// from it gives the same in the recording, where the last module sees the types, also behind a prefix (MOD-21).
+#[test]
+fn a_device_in_a_module_takes_what_comes_in() {
+    let first = |uses: &str| {
+        format!(
+            "(module haupt)\n(use technik)\n{uses}(defop s [] -> Float 0.5)\n\
+             (send (port s ort) -> a) (send (port s wahl) -> b) (send (port s orte) -> c)\n\
+             [(if (ok? s) (s) 0.0) (port s pegel)]"
+        )
+    };
+    let devices = "\n;; ---\n(module technik)\n(defrecord Ort (x Int))\n(defenum Wahl (An) (Zu (ort Ort)))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (wahl (Events Wahl)) (orte (Events (List Ort))) \
+                     (pegel Float :init 0.0)])";
+    let come = [
+        message("/ort", &[Argument::Whole(3)]),
+        message("/wahl/An", &[]),
+        message("/wahl/Zu", &[Argument::Whole(4)]),
+        message("/orte", &[]),
+        message("/pegel", &floats(&[0.25])),
+        Incoming::Gone("s".to_string()),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (uses, last, taken) in [
+        ("", "", 6),
+        ("(use bild)\n", "\n;; ---\n(module bild)\n(use technik)", 6),
+        (
+            "(use bild)\n",
+            "\n;; ---\n(module bild)\n(use technik :as t)\n(defrecord Ort (y Int))",
+            6,
+        ),
+        (
+            "(use bild :as b)\n",
+            "\n;; ---\n(module bild)\n(use technik :only [An Zu Wahl])",
+            3,
+        ),
+        ("(use bild)\n", "\n;; ---\n(module bild)", 2),
+    ] {
+        let text = [&first(uses), devices, last].concat();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), taken, "{last}");
+        assert_eq!(host.refused.len(), come.len() - taken, "{last}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{last}");
+    }
+}
+
+/// What the command and MCP let play has a module behind the others that sees each of them behind its name (MOD-21):
+/// so a value comes in whichever module is the last one, also where two of them have a type of that name and where
+/// one calls something `vec2`, and it gives the same in the recording (ZS-10).
+#[test]
+fn no_module_has_to_see_what_comes_in() {
+    let devices = "(defrecord Ort (x Int) (wo Vec2))\n\
+                   (OscIn s :port 9000 :out [(ort (Events Ort)) (orte (Events (List Ort)))])";
+    let come = [
+        message("/ort", &floats(&[3.0, 0.5, 0.25])),
+        message(
+            "/ort",
+            &[&[Argument::Whole(3)][..], &floats(&[0.5, 0.25])].concat(),
+        ),
+        message("/orte", &[]),
+    ];
+    let come = come.map(|of| (1, of)).to_vec();
+    for (technik, bild, behind) in [
+        ("technik", "bild", ""),
+        (
+            "technik",
+            "bild",
+            "\n(defrecord Ort (y Int))\n(defop vec2 [(x Float)] -> Float x)",
+        ),
+        ("outside", "bild", ""),
+        ("geraete.osc", "geraete-osc", ""),
+    ] {
+        let block = format!(
+            "(module haupt)\n(use {technik})\n(use {bild})\n(send (port s ort) -> a)\n(send (port s orte) -> b)\n\
+             ;; ---\n(module {technik})\n{devices}\n;; ---\n(module {bild}){behind}"
+        );
+        assert_eq!(played(&block, 3, come.clone()).refused.len(), 2, "{block}");
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 3, come.clone());
+        // An `Int` is no `Float` (DEVICE-13).
+        assert_eq!(host.taken.lines().count(), 2, "{text}");
+        assert!(host.refused.is_empty(), "{text}");
+        assert!(same(&host.ticks, &rehearsed(&text, &host)), "{text}");
+    }
+}
+
+/// A line has no name for a type that its module keeps to itself (MOD-26), nor for one of a root without a name, which
+/// no `use` can name (MOD-46). What comes in with it is lost until #804, and the host hears of it.
+#[test]
+fn what_no_line_can_name_does_not_come_in() {
+    let devices =
+        "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort)) (n (Events Int))])";
+    let whole = |n| [Argument::Whole(n)];
+    let come = vec![
+        (1, message("/ort", &whole(3))),
+        (1, message("/n", &whole(4))),
+    ];
+    for (block, comes_in) in [
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b)\n{devices}"),
+            2,
+        ),
+        (
+            format!("(module a)\n(use b)\n1\n;; ---\n(module b :private [Ort])\n{devices}"),
+            1,
+        ),
+        (
+            format!("(module a)\n(use b)\n{devices}\n1\n;; ---\n(module b)"),
+            2,
+        ),
+        (format!("(use b)\n{devices}\n1\n;; ---\n(module b)"), 1),
+    ] {
+        let text = project(&block).performing().text().to_string();
+        let host = played(&text, 3, come.clone());
+        assert_eq!(host.taken.lines().count(), comes_in, "{text}");
+        assert_eq!(host.refused.len(), 2 - comes_in, "{text}");
+    }
+}
+
 /// DEVICE-43, DEVICE-52: a device that goes and comes back does so in the recording, too, and what comes from it
 /// while it is gone the program does not hear.
 #[test]
 fn a_device_that_goes_is_gone_in_the_recording() {
-    let of = "(OscIn s :port 9000 :timeout 0.03 :out [(level Float :init 0.25) (a (Events Float))])\n\
-              (send (port s level) -> level) (send (count (port s a)) -> a) (send (ok? s) -> da)\n\
+    let of = "(OscIn s :port 9000 :timeout 0.03 :out [(pegel Float :init 0.25) (a (Events Float))])\n\
+              (send (port s pegel) -> pegel) (send (count (port s a)) -> a) (send (ok? s) -> da)\n\
               (send (seconds (age s)) -> alter)";
     let (gone, back) = (|| Incoming::Gone("s".into()), || Incoming::Back("s".into()));
-    let level = |x: f32| message("/level", &floats(&[x]));
+    let pegel = |x: f32| message("/pegel", &floats(&[x]));
     let incoming = vec![
         (0, gone()),
-        (1, level(0.5)),
+        (1, pegel(0.5)),
         (3, back()),
-        (4, level(0.75)),
+        (4, pegel(0.75)),
         (4, message("/a", &floats(&[1.0]))),
         (7, gone()),
         (9, back()),
@@ -393,8 +721,111 @@ fn a_device_that_goes_is_gone_in_the_recording() {
     assert_eq!(host.refused.len(), 1);
     assert!(same(&host.ticks, &rehearsed(of, &host)));
     let values = |k: usize| format!("{:?}", host.ticks[k].effects);
-    // It has let go of the level, and is there.
+    // It is there.
     assert_ne!(values(2), values(1));
+}
+
+/// GONE-01: an output that the program names itself keeps its last value when its device goes, whatever it is called.
+#[test]
+fn an_output_that_the_program_names_keeps_its_value() {
+    let gone = (3, Incoming::Gone("s".into()));
+    for declared in ["Float :init 0.0", "(Events Float)"] {
+        let ticks = |name: &str| {
+            let of = format!("(OscIn s :port 9000 :out [({name} {declared})])\n(port s {name})");
+            let number = (1, message(&format!("/{name}"), &floats(&[0.5])));
+            let host = played(&of, 5, vec![number, gone.clone()]);
+            assert_eq!(host.refused, [], "{of}");
+            assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
+            host.ticks
+        };
+        for name in ["level", "held", "audio", "notes"] {
+            assert!(same(&ticks(name), &ticks("zahl")), "{name} {declared}");
+        }
+    }
+}
+
+const BUTTONS: &str = "(Gpio g :pin 17) (Keyboard t) (AudioIn m)\n\
+    (Serial a :device \"COM3\" :out [(wert Int :init 1) (zeile (Events String))])\n\
+    (send (port t held) -> tasten) (send (if (port g held) 1 0) -> knopf) (send (port m level) -> pegel)\n\
+    (for-each [k (port t released)] (send k -> los)) (send (count (port g released)) -> auf)\n\
+    (send (port a wert) -> zahl) (for-each [z (port a zeile)] (send z -> text))";
+
+/// Lines as they are typed, each for its tick of `show`.
+fn typed(lines: &[(u64, &str)]) -> Vec<(u64, Incoming)> {
+    let lines = lines.iter();
+    let lines = lines.map(|(k, line)| (*k, Incoming::Line(line.to_string())));
+    lines.collect()
+}
+
+/// DEVICE-42, DEVICE-43: a device that goes lets go of what it holds, as if it had said so itself, also where another
+/// version has come in the meantime; at another output holds what it gave last (DEVICE-40).
+#[test]
+fn a_device_that_goes_lets_go_of_what_it_holds() {
+    let held = [
+        (1, "t held [\"a\" \"b\"]"),
+        (1, "g held true"),
+        (2, "m level 0.5"),
+        (2, "a wert 7"),
+        (3, "a zeile \"ab\""),
+    ];
+    let goes = [
+        (8, "t :gone"),
+        (8, "g :gone"),
+        (8, "m :gone"),
+        (8, "a :gone"),
+    ];
+    let says_so = [
+        (8, "t released \"a\""),
+        (8, "t released \"b\""),
+        (8, "t held (list String)"),
+        (8, "g released"),
+        (8, "g held false"),
+        (8, "m level 0.0"),
+    ];
+    let one = played(BUTTONS, 7, typed(&[&held[..], &goes].concat()));
+    let other = played(BUTTONS, 7, typed(&[&held[..], &says_so].concat()));
+    assert_eq!([&one.refused, &other.refused], [&[][..], &[]]);
+    assert!(same(&one.ticks, &other.ticks));
+    let effects = |k: usize| format!("{:?}", one.ticks[k].effects);
+    assert_ne!(effects(4), effects(5));
+    let version = New {
+        text: format!("{BUTTONS}\n(send 1 -> mehr)"),
+        confirm: false,
+    };
+    let after = changing(
+        BUTTONS,
+        7,
+        typed(&[&held[..], &goes].concat()),
+        vec![(3, version)],
+    );
+    for (one, after) in one.ticks.iter().zip(&after.ticks) {
+        assert!(after.effects.starts_with(&one.effects), "{one:?} {after:?}");
+    }
+}
+
+/// ZS-10: what buttons, keys and microphones do is in the recording. One that is gone does nothing, nor does one
+/// without the port that it says.
+#[test]
+fn what_is_pressed_is_in_the_recording() {
+    let lines = [
+        (0, "g pressed"),
+        (1, "g :gone"),
+        (2, "g held true"),
+        (3, "g :back"),
+        (3, "g held true"),
+        (4, "t released \"ü\""),
+        (4, "t text 1"),
+        (5, "t losgelassen \"a\""),
+        (6, "m audio 0.0"),
+        (6, "m level 1.0"),
+        (7, "a zeile \"x\\ny\""),
+        (7, "a zeile \"z\""),
+    ];
+    let host = played(BUTTONS, 6, typed(&lines));
+    assert!(same(&host.ticks, &rehearsed(BUTTONS, &host)));
+    let refused = host.refused.iter().map(|(line, _)| line.as_str());
+    let expected = ["g held true", "t text 1", "t losgelassen \"a\""];
+    assert!(refused.eq(expected), "{:?}", host.refused);
 }
 
 /// Who sends more than the program can keep for a slow island loses messages, and the program goes on. So does one
@@ -500,6 +931,88 @@ fn a_device_goes_on_in_another_version() {
     };
     assert_eq!(before, same);
     assert_ne!(same, other);
+}
+
+/// DEVICE-53: what a device has given at an entry of a type of its module is not lost where another version changes
+/// something else, also where that module has another place or another name in it.
+#[test]
+fn a_device_in_a_module_goes_on_in_another_version() {
+    let devices = "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort Ort :init (Ort :x 1))])";
+    let of = |modules: [&str; 2], [one, other]: [&str; 2]| {
+        let [first, second] = modules;
+        format!(
+            "(module haupt)\n(use {first} {second})\n(let [o (port s ort)] o.x)\n\
+             ;; ---\n(module {first})\n{one}\n;; ---\n(module {second})\n{other}"
+        )
+    };
+    let sees = "(use technik)";
+    let first = of(["technik", "bild"], [devices, sees]);
+    let come = vec![(1, message("/ort", &[Argument::Whole(3)]))];
+    let without = played(&first, 7, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for (text, is_sure) in [
+        (
+            of(
+                ["technik", "bild"],
+                [devices, "(use technik)\n(defop b [] -> Int 1)"],
+            ),
+            true,
+        ),
+        (of(["technik", "buehne"], [devices, sees]), true),
+        (of(["bild", "technik"], [sees, devices]), false),
+        (of(["geraete", "bild"], [devices, "(use geraete)"]), false),
+        (of(["bild", "technik"], [devices, "(use bild)"]), false),
+    ] {
+        let new = New {
+            text: text.clone(),
+            confirm: false,
+        };
+        let mut host = Rehearsed {
+            incoming: come.clone(),
+            ends: 14,
+            versions: vec![(3, new)],
+            may_keep: !is_sure,
+            ..Rehearsed::default()
+        };
+        let played = play(&program(&first), None, &mut host);
+        assert!(matches!(played, Outcome::Values { .. }), "{text}");
+        assert!(same(&host.ticks, &without.ticks), "{text}");
+    }
+}
+
+/// DEVICE-53, PORT-05: events that every island has read hold up no other version, wherever it has the module of
+/// their type, or whatever that is called there.
+#[test]
+fn events_that_all_have_read_do_not_hold_up_a_version() {
+    let devices = "(defrecord Ort (x Int))\n(OscIn s :port 9000 :out [(ort (Events Ort))])";
+    let of = |[first, second]: [&str; 2], [one, other]: [&str; 2]| {
+        format!(
+            "(module haupt)\n(use {first} {second})\n(let [n (+ (prev n 0) (count (port s ort)))] n)\n\
+             ;; ---\n(module {first})\n{one}\n;; ---\n(module {second})\n{other}"
+        )
+    };
+    let first = of(["technik", "bild"], [devices, "(use technik)"]);
+    let come = vec![(1, message("/ort", &[Argument::Whole(3)]))];
+    let without = played(&first, 7, come.clone());
+    assert_ne!(without.ticks.first(), without.ticks.last());
+    for text in [
+        of(["bild", "technik"], ["(use technik)", devices]),
+        of(["geraete", "bild"], [devices, "(use geraete)"]),
+    ] {
+        let new = New {
+            text: text.clone(),
+            confirm: false,
+        };
+        let mut host = Rehearsed {
+            incoming: come.clone(),
+            ends: 14,
+            versions: vec![(3, new)],
+            ..Rehearsed::default()
+        };
+        let played = play(&program(&first), None, &mut host);
+        assert!(matches!(played, Outcome::Values { .. }), "{text}");
+        assert!(same(&host.ticks, &without.ticks), "{text}");
+    }
 }
 
 /// DEVICE-63, DEVICE-87, DEVICE-88: a lamp stands at the last number that was given to it, before that at 0.
@@ -743,6 +1256,23 @@ fn free_port() -> u16 {
     socket.local_addr().unwrap().port()
 }
 
+/// The port of a protocol for light at this machine. Every test that sends light there takes it first, and waits
+/// while another has it, also one in another process: it would hear the light of both.
+fn port_for_light(port: u16) -> UdpSocket {
+    let begun = Instant::now();
+    loop {
+        match UdpSocket::bind(("127.0.0.1", port)) {
+            Err(problem)
+                if problem.kind() == std::io::ErrorKind::AddrInUse
+                    && begun.elapsed() < Duration::from_secs(60) =>
+            {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            bound => return bound.unwrap(),
+        }
+    }
+}
+
 fn states(told: &[Told]) -> Vec<&State> {
     let states = told.iter().filter_map(|of| match of {
         Told::Device { state, .. } => Some(state),
@@ -812,7 +1342,12 @@ fn a_program_goes_on_without_its_devices() {
         "(DmxOut s :universe 0 :in [])\n1",
         "(DmxOut s :universe 1 :address \"nirgends\" :in [])\n1",
         "(DmxOut s :universe 1 :address 7 :in [])\n1",
-        "(DmxOut s :universe 1 :protocol :dali :in [])\n1",
+        "(OscOut s :address \"nirgends\" :port 9000)\n1",
+        "(OscOut s :address \"127.0.0.1\" :port 0)\n1",
+        "(Serial s :device \"COM3\" :out [])\n1",
+        "(Gpio s :pin 17)\n1",
+        "(Keyboard s)\n1",
+        "(AudioIn s)\n1",
     ] {
         let told = performed(of, 3, Vec::new(), |_| {});
         assert!(
@@ -829,6 +1364,7 @@ fn a_program_goes_on_without_its_devices() {
 /// stays, also where the new version names the protocol that held before without a word.
 #[test]
 fn a_swap_opens_and_closes_devices() {
+    let _light = port_for_light(5568);
     let [a, b, c] = [free_port(), free_port(), free_port()];
     let device = |name: &str, port: u16| format!("(OscIn {name} :port {port} :out [])\n");
     let light = |more: &str| {
@@ -864,7 +1400,7 @@ fn light_goes_out_over_the_network() {
     // The port of each, the place before the channels, where both have a 0, and how many packets say the end.
     for (protocol, port, before, ends) in [("", 5568, 125, 3), (":protocol :art-net", 6454, 17, 0)]
     {
-        let receiver = UdpSocket::bind(("127.0.0.1", port)).unwrap();
+        let receiver = port_for_light(port);
         receiver
             .set_read_timeout(Some(Duration::from_millis(100)))
             .unwrap();
@@ -889,4 +1425,67 @@ fn light_goes_out_over_the_network() {
         assert_eq!(ended, ends, "{protocol}");
         assert!(packets.len() as u32 <= begun.elapsed().as_millis() as u32 * 44 / 1000 + 4);
     }
+}
+
+/// The messages that have come in until now, in their order.
+fn arrived(receiver: &UdpSocket) -> Vec<Message> {
+    let mut packet = [0; 1000];
+    let packets = std::iter::from_fn(|| {
+        receiver
+            .recv(&mut packet)
+            .ok()
+            .map(|n| packet[..n].to_vec())
+    });
+    packets
+        .flat_map(|packet| messages(&packet).unwrap())
+        .collect()
+}
+
+/// DEVICE-90, PORT-45: what an island sends to an `OscOut` goes out, and as well what it gives its output with a `:to`,
+/// all in its order.
+#[test]
+fn messages_go_out_over_the_network() {
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let port = receiver.local_addr().unwrap().port();
+    let wait = Duration::from_millis(100);
+    receiver.set_read_timeout(Some(wait)).unwrap();
+    let of = |sends: &str| {
+        format!(
+            "(OscOut q :address \"127.0.0.1\" :port {port})\n\
+             (defisland a :tick 60 :out [(o (Events OscMessage) :to q)]\n\
+               (let [n (+ (prev n 0) 1)] {sends}))"
+        )
+    };
+    let one = "(send (osc \"/a\" n true \"ä\" (vec2 0.5 1.0)) ->";
+    let mut all = Vec::new();
+    for to in ["q", "o"] {
+        let told = performed(&of(&format!("{one} {to})")), 10, Vec::new(), |_| {});
+        assert!(matches!(states(&told)[..], [State::Open(_)]), "{told:?}");
+        all.push(arrived(&receiver));
+    }
+    assert!(all[0].len() >= 10 && all[0].len().abs_diff(all[1].len()) <= 1);
+    assert!(all[0].iter().zip(&all[1]).all(|(a, b)| a == b));
+    let numbers = all[0].iter().map(|of| of.arguments[0].clone());
+    assert!(numbers.eq((1..=all[0].len() as i64).map(Argument::Whole)));
+    // What is no message of OSC does not go out, which is told once and not at any length, and holds up no other.
+    let long = "x".repeat(1000);
+    let both = of(&format!("(do (send (osc \"a\" \"{long}\") -> q) {one} q))"));
+    let told = performed(&both, 10, Vec::new(), |_| {});
+    let missed = told.iter().filter_map(|of| match of {
+        Told::Missed { message, .. } => Some(message.len()),
+        _ => None,
+    });
+    let missed: Vec<usize> = missed.collect();
+    assert!(matches!(missed[..], [length] if length < 300), "{told:?}");
+    assert!(arrived(&receiver).len() >= 10);
+}
+
+/// DEVICE-75: a message to a device that is not there is lost, and the program goes on.
+#[test]
+fn a_message_to_a_device_that_is_not_there_is_lost() {
+    let of = "(OscOut q :address \"10.0.0\" :port 9000)\n(send (osc \"/a\") -> q)";
+    let told = performed(of, 10, Vec::new(), |_| {});
+    assert!(matches!(states(&told)[..], [State::Gone(_)]), "{told:?}");
+    let ticks = told.iter().filter(|of| matches!(of, Told::Tick { .. }));
+    assert_eq!(ticks.count(), 10);
 }

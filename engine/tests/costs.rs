@@ -83,16 +83,39 @@ fn a_call_costs_what_its_operator_costs() {
 /// many arguments.
 #[test]
 fn a_wrong_call_costs_what_a_loop_costs() {
-    for call in [
-        "(generate VALUE)",
-        "(generate VALUE (fn [p] (sum [1.0])) 2)",
-        "(append VALUE)",
-        "(sum VALUE 2 3)",
-    ] {
+    for call in ["(generate VALUE)", "(append VALUE)", "(take VALUE)"] {
         let with = |value: &str| hints(&program(&call.replace("VALUE", value)));
         let right = |value: &str| hints(&program(&format!("(range (int {value}))")));
         assert_eq!(with("(seconds now)"), right("(seconds now)"), "{call}");
         assert_eq!(with("0.5"), right("0.5"), "{call}");
+    }
+    // What a `generate` computes for each texel costs nothing here, also where one argument is too many.
+    for delegate in ["1.0", "(sum [1.0])", "(sum (range 3))"] {
+        for value in ["(seconds now)", "0.5"] {
+            let generate = format!("(generate {value} (fn [p] {delegate})");
+            let [wrong, right] = [" 2)", ")"].map(|end| hints(&program(&(generate.clone() + end))));
+            assert_eq!(wrong, right, "{generate}");
+        }
+    }
+}
+
+/// INCR-17, INCR-28: `points` and `length-of` go over the vertices of a curve as others over the elements of a list.
+#[test]
+fn a_curve_costs_what_a_list_costs() {
+    let last = |value: &str, call: &str| {
+        let text = format!("(let [xs [(vec2 {value} 0.0)] c (curve xs)]\n{call})");
+        let hints = hints(&program(&text));
+        hints.into_iter().filter(|&line| line == 3).count()
+    };
+    for (of_a_curve, of_a_list) in [
+        ("(length-of c)", "(count xs)"),
+        ("(count (points c))", "(count (take xs 3))"),
+        ("(length-of c 1)", "(count xs 1)"),
+    ] {
+        for value in ["(seconds now)", "0.5"] {
+            let (one, other) = (last(value, of_a_curve), last(value, of_a_list));
+            assert_eq!(one, other, "{of_a_curve} with {value}");
+        }
     }
 }
 
@@ -133,5 +156,40 @@ fn a_chain_costs_what_its_calls_cost() {
         ),
     ] {
         assert_eq!(hints(&program(chain)), hints(&program(calls)), "{chain}");
+    }
+}
+
+/// INCR-17, INCR-21: a form that draws runs its slots, so it costs the same whichever of them reads the time, and
+/// what it costs where the elements themselves hang on it.
+#[test]
+fn a_drawing_runs_its_slots() {
+    let points = "(curve [(vec2 X 0.0) (vec2 1.0 0.0) (vec2 1.0 1.0) (vec2 2.0 1.0)])";
+    let slots = [
+        ("curve", points),
+        ("width", "X"),
+        ("color", "(rgb X 0.5 0.0)"),
+        ("pose", "(pose :scale X)"),
+    ];
+    let drawn = |ticking: &str| {
+        let slots = slots.map(|(name, body)| {
+            let x = if name == ticking {
+                "(seconds now)"
+            } else {
+                "0.5"
+            };
+            format!("\n:{name} (fn [e] {})", body.replace('X', x))
+        });
+        let element = if ticking.is_empty() {
+            "(seconds now)"
+        } else {
+            "0.5"
+        };
+        hints(&format!("(draw-strokes\n[{element}]{})", slots.concat()))
+    };
+    let of_the_form = |ticking: &str| drawn(ticking).into_iter().filter(|&line| line == 1).count();
+    let steady = of_the_form("none");
+    for (name, _) in slots {
+        assert_eq!(of_the_form(name), of_the_form(""), "{name}");
+        assert_ne!(of_the_form(name), steady, "{name}");
     }
 }

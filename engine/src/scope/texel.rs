@@ -76,19 +76,8 @@ impl Scoped {
     /// Whether this holds values of the type. A type that holds itself has its finding already (TYPE-11),
     /// and a type variable stands for any type.
     pub(crate) fn is_held(&self, by: Holder, of: &Declared) -> bool {
-        self.is_held_in(by, (of, false), true)
-    }
-
-    /// The same as the model says it of a type that lies in an `Option` or in none: it does not look into an
-    /// `Option` that lies in another one.
-    pub(crate) fn is_held_for_the_model(&self, by: Holder, of: &Declared, is_inside: bool) -> bool {
-        self.is_held_in(by, (of, is_inside), false)
-    }
-
-    /// The type stands with whether it lies in an `Option`.
-    fn is_held_in(&self, by: Holder, of: (&Declared, bool), into_nested: bool) -> bool {
         let (mut todo, mut met) = (vec![of], HashSet::new());
-        while let Some((of, is_inside)) = todo.pop() {
+        while let Some(of) = todo.pop() {
             match of {
                 Declared::Int
                 | Declared::Float
@@ -96,18 +85,18 @@ impl Scoped {
                 | Declared::Vector(_)
                 | Declared::Untyped => {}
                 Declared::Id if by != Holder::Raster => {}
-                Declared::Unit | Declared::Duration | Declared::ShowTime if by == Holder::Pool => {}
-                Declared::Option(_) if is_inside && !into_nested => {}
-                Declared::Option(of) if by == Holder::Pool => todo.push((of, true)),
+                Declared::Unit | Declared::Duration | Declared::ShowTime | Declared::StrokeId
+                    if by == Holder::Pool => {}
+                Declared::Option(of) if by == Holder::Pool => todo.push(of),
                 Declared::Named(of) => {
-                    if !met.insert((*of, is_inside)) {
+                    if !met.insert(*of) {
                         continue;
                     }
                     let of = &self.types[*of];
                     if of.is_an_enum() && by != Holder::Pool && of.held().next().is_some() {
                         return false;
                     }
-                    todo.extend(of.held().map(|held| (held, is_inside)));
+                    todo.extend(of.held());
                 }
                 _ => return false,
             }
@@ -145,18 +134,16 @@ impl Declared {
         match self {
             Declared::Variable(of) if is_behind => found.push(*of),
             Declared::Raster(_, of) => of.variables_of_texels(true, found),
-            Declared::List(of)
-            | Declared::Option(of)
-            | Declared::Events(of)
-            | Declared::Geometry(_, of) => {
-                of.variables_of_texels(is_behind, found);
-            }
             Declared::Function(parts) => {
                 for part in parts.0.iter().chain([&parts.1]) {
                     part.variables_of_texels(is_behind, found);
                 }
             }
-            _ => {}
+            _ => {
+                for part in self.args() {
+                    part.variables_of_texels(is_behind, found);
+                }
+            }
         }
     }
 }

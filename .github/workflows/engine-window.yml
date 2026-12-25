@@ -1,0 +1,98 @@
+# The checks of the part of the engine that opens a window (ADR-0153, ADR-0154).
+#
+# On a pull request that changes that part, the parts of the engine it builds on, or this file: on Linux and on Windows,
+# each with the GPU made of software that Mesa and Windows bring, engine/window/ must build without a warning, and its
+# tests must pass. They draw the window into a texture and move a mouse over it. On Linux a real window opens too, on a
+# screen that Xvfb makes up, and has to stay open for a while. That shows neither how smoothly it runs nor how it feels.
+#
+# Beside that, every crate some system builds for it must carry a licence of engine/deny.toml (ADR-0083).
+#
+# As in engine.yml, the pull request is checked as its head merged with main as main is when the job starts.
+name: engine-window
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths:
+      - 'engine/window/**'
+      - 'engine/gpu/**'
+      - 'engine/media/**'
+      - 'engine/src/**'
+      - 'engine/Cargo.*'
+      - 'engine/deny.toml'
+      - 'engine/rust-toolchain.toml'
+      - '.github/workflows/engine-window.yml'
+
+concurrency:
+  group: engine-window-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: engine/window
+
+jobs:
+  window:
+    if: ${{ !github.event.pull_request.draft }}
+    name: engine in a window (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: Merge the current main
+        working-directory: .
+        env:
+          BASE: ${{ github.base_ref }}
+        run: |
+          echo "Pull request head $(git rev-parse --short HEAD), $BASE now $(git rev-parse --short "origin/$BASE")"
+          git -c user.name=engine -c user.email=engine@localhost merge --no-edit "origin/$BASE" ||
+            { echo "::error::This branch conflicts with $BASE. Merge $BASE into it."; exit 1; }
+      - name: A GPU and a screen made of software, and ALSA to build with
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq mesa-vulkan-drivers xvfb libxkbcommon-x11-0 fonts-dejavu-core libasound2-dev
+      - name: Install the Rust of engine/rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc -vV
+      - name: The licences of the crates
+        if: runner.os == 'Linux'
+        env:
+          VERSION: 0.22.3
+          SUM: f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c
+        run: |
+          name="cargo-deny-$VERSION-x86_64-unknown-linux-musl"
+          curl -sSfL -o "$RUNNER_TEMP/deny.tar.gz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/$VERSION/$name.tar.gz"
+          echo "$SUM  $RUNNER_TEMP/deny.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/deny.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/$name/cargo-deny" --locked check licenses
+      - name: cargo fmt
+        run: cargo fmt --check
+      - name: cargo clippy
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: The tests
+        run: cargo test --release --locked
+      - name: A window on a screen made of software
+        if: runner.os == 'Linux'
+        # It performs until it is closed, so it has to be there still when the time is over; 124 is what timeout says then.
+        # A recording is there once there was a tick.
+        run: |
+          cargo build --release --locked
+          status=0
+          xvfb-run -a timeout 20 ../target/window/release/fugator-window tests/rings.fuga --size 64x36 \
+            --record "$RUNNER_TEMP/rings.fuga" || status=$?
+          echo "It ended with $status."
+          test "$status" = 124
+          test -s "$RUNNER_TEMP/rings.fuga"

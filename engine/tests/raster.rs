@@ -523,6 +523,32 @@ fn a_layer_of_a_volume_is_a_texture() {
     }
 }
 
+/// GPU-79: a delegate that has a name of its own first gives the same as one that stands in the call, also where the
+/// type of its place is known only at the call.
+#[test]
+fn a_delegate_from_a_let_gives_the_same_as_one_in_the_call() {
+    for body in BODIES.iter().chain(&[
+        "(- p.uv.x p.uv.y)",
+        "(let [a p.uv] (+ a.x a.y))",
+        "(if (< p.uv.x p.uv.y) p.uv.x 0.0)",
+    ]) {
+        let delegate = format!("(fn [p] {body})");
+        for given in [
+            format!("(generate (rel 1.0) {delegate})"),
+            format!("(sum (generate (rel 1.0) {delegate}))"),
+            format!("(sample (generate (rel 1.0) {delegate}) (vec2 0.3 0.7))"),
+        ] {
+            let of = |text: &str| answer(&format!("{DEFOPS}{text}"), Size::Of(3, 2));
+            let named = given.replace(&delegate, &format!("(let [z {delegate}] z)"));
+            let around = format!("(let [z {delegate}] {})", given.replace(&delegate, "z"));
+            let there = of(&given);
+            for text in [named, around] {
+                assert_eq!(of(&text), there, "{text}");
+            }
+        }
+    }
+}
+
 /// GPU-13, INCR-01: what stands outside the delegate has one value in the tick, in every texel the
 /// one it has there.
 #[test]
@@ -565,5 +591,28 @@ fn a_raster_has_the_size_it_is_generated_with() {
             given.iter().product::<u32>(),
             "{text}"
         );
+    }
+}
+
+/// RASTER-16, FAIL-38: rasters of one size give the same, whether the text shows that or only the tick, as long as
+/// nothing keeps a value that two different sizes would take away.
+#[test]
+fn a_size_that_only_the_tick_shows_changes_nothing() {
+    let of = |side: &str, body: &str| {
+        format!(
+            "(let [t (+ (prev t 0) 1)\n\
+             \x20     r (fill (pixels 2 1) 1.0)\n\
+             \x20     s (fill (pixels {side} 1) (float t))]\n  {body})"
+        )
+    };
+    for body in [
+        "(+ r s)",
+        "(mean (+ r s) :else 0.0)",
+        "(for-each [x [1.0 2.0]] (+ x (mean (* r s) :else 0.0)))",
+        "(let [f (fn [x] (+ x (mean (+ r s) :else 0.0)))] (f 1.0))",
+    ] {
+        let known = values(&of("2", body), Size::Unknown);
+        let shown = values(&of("(if (< t 9) 2 1)", body), Size::Unknown);
+        assert_eq!(shown, known, "{body}");
     }
 }

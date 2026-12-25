@@ -22,6 +22,9 @@ fn ticks(text: &str) -> Vec<Tick> {
 /// island and of an operator of another module. In one of them a source comes in, too.
 const WITH_STATE: &[&str] = &[
     "(let [n (+ (prev n 0) 1)] n)",
+    "(let [t (+ (prev t 0) 1) n (+ (prev n 0 :reset (= (mod t 4) 0)) t)] n)",
+    "(let [t (+ (prev t 0) 1) a (hold-when (= (mod t 3) 1) t :init 0)]\n\
+     \x20 (+ a (* 100 (hold-when (= (mod t 5) 2) (hold-when (= (mod t 2) 0) t :init 7) :init 9))))",
     "(let [a (+ (prev a 0) 1) b (+ (prev b 5) a)] (* a b))",
     "(defop zaehler [(s Int)] -> Int (let [n (+ (prev n 0) s)] n))\n\
      (let [a (zaehler 1) b (zaehler 10)] (+ a b))",
@@ -460,6 +463,90 @@ fn a_changed_body_runs_with_the_swap() {
     }
 }
 
+/// EVERY-20, EVERY-25: a function that the body of an `every-when` hands to what calls it is code of that body like one
+/// that it calls itself, whatever way it takes; one that nobody calls is none. The model loses some of the first and counts
+/// some of the others (#837): there the engine stops.
+#[test]
+fn a_function_that_is_handed_on_is_code_of_the_body() {
+    let version = |body: &str, sign: &str| {
+        format!(
+            "(defop own [(a Int) (x Int)] -> Int ({sign} a x))
+             (defop on [(f (Fn [Int Int] Int))] -> Int (f 1 2))
+             (defop named [:f (f (Fn [Int Int] Int))] -> Int (on f))
+             (defop never [(f (Fn [Int Int] Int))] -> Int 7)
+             (defop back [(f (Fn [Int Int] Int))] -> (Fn [Int Int] Int) f)
+             (defop which [] -> (Fn [Int Int] Int) own)
+             (let [t (+ (prev t 0) 1) here (fn [f] (f 1 2)) kept (Some own) twice (back (back own)) again never
+                   closed (fn [h] (fn [a x] (h a x)))]
+               (every-when (= t 1) {body}))"
+        )
+    };
+    let over = |body: &str, k: usize| {
+        let [old, new] = ["+", "-"].map(|sign| version(body, sign));
+        format!("{old}\n;; === swap {k}\n{new}")
+    };
+    let is_open = |text: &str| matches!(answer(text), Outcome::Stop { .. });
+    for k in [2, 5] {
+        let called = numbers(&over("(own 1 2)", k));
+        assert_ne!(called[k], called[k - 1]);
+        for body in [
+            "(on own)",
+            "(named :f own)",
+            "(here own)",
+            "(fold 1 [2] own)",
+            "(let [f own] (f 1 2))",
+            "(let [f (which)] (f 1 2))",
+            "(on (back own))",
+            "(on (fn [a x] (own a x)))",
+        ] {
+            assert_eq!(numbers(&over(body, k)), called, "{body}");
+        }
+        for body in [
+            "(on twice)",
+            "(twice 1 2)",
+            "(on (closed own))",
+            "(match kept ((Some f) (f 1 2)) ((None) 0))",
+            "(match (if (= t 99) (None) kept) ((Some f) (on f)) ((None) 0))",
+        ] {
+            let text = over(body, k);
+            assert!(is_open(&text) || numbers(&text) == called, "{body}");
+        }
+        let none = numbers(&over("7", k));
+        assert_eq!(numbers(&over("(never own)", k)), none);
+        for body in [
+            "(again own)",
+            "(let [some (Some own)] 7)",
+            "(let [f (fn [a] (own a 1))] 7)",
+        ] {
+            let text = over(body, k);
+            assert!(is_open(&text) || numbers(&text) == none, "{body}");
+        }
+    }
+}
+
+/// EVERY-25, SWAP-08: a swap that changes nothing that a function comes from does not make the body run again that calls
+/// it, also where a pattern takes it out of a value.
+#[test]
+fn a_function_that_stays_leaves_the_body_as_it_is() {
+    for body in [
+        "(match kept ((Some f) (f t)) ((None) 0))",
+        "(inner kept)",
+        "(match (Some own) ((Some f) (f t)) ((None) 0))",
+        "(fold t [1 2] (fn [a x] (+ a (own x))))",
+    ] {
+        let version = |beside: usize| {
+            format!(
+                "(let [t (+ (prev t 0) 1) own (fn [x] (* 2 x)) kept (Some own)
+                       inner (fn [o] (match o ((Some f) (f t)) ((None) 0)))]
+                   (+ {beside} (every-when (= t 1) {body})))"
+            )
+        };
+        let [old, new] = [1, 2].map(version);
+        let given = numbers(&format!("{old}\n;; === swap 3\n{new}"));
+        assert_eq!(given[3], given[2] + 1, "{body}");
+    }
+}
+
 /// STORE-21, ADR-0076: after a restart the program runs as at its first start, whether its text is
 /// written again or not.
 #[test]
@@ -662,4 +749,31 @@ fn a_line_between_versions_is_written_as_it_should_be() {
             other => panic!("{line}: {other:?}"),
         }
     }
+}
+
+/// SWAP-13, ZS-25: an island goes on when a swap gives it another rate, with the cells that it has. What an island
+/// reads then, the model reads by the clock of before (#735), and the engine stops.
+#[test]
+fn an_island_goes_on_at_another_rate() {
+    let version = |rate: u32, reads: &str| {
+        format!(
+            "(defisland b :tick 60 :out [(n Int :init 0)] (send 1 -> n))\n\
+             (defisland a :tick {rate} :out [(n Int :init 0)]\n\
+             \x20 (let [c (prev c 5)] (send (+ c {reads}) -> n)))\n(port a n)"
+        )
+    };
+    let swapped = |then: u32, reads: &str| {
+        let versions = [version(60, reads), version(then, reads)];
+        versions.join("\n;; === swap 4\n")
+    };
+    let same = ticks(&swapped(60, "0"));
+    for rate in [30, 90, 120] {
+        assert_eq!(ticks(&swapped(rate, "0")), same, "{rate}");
+        let reading = answer(&swapped(rate, "(port b n)"));
+        let Outcome::Stop { reason, .. } = &reading else {
+            panic!("{rate}: {reading:?}");
+        };
+        assert_eq!(reason, "fault of the model", "{rate}");
+    }
+    ticks(&swapped(60, "(port b n)"));
 }

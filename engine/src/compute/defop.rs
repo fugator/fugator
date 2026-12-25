@@ -2,8 +2,6 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
-use std::rc::Rc;
-
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
@@ -36,18 +34,11 @@ impl<'t> Walk<'t, '_, '_> {
             first: of.variables.start,
             of: fixed.map(stands_for).collect(),
         };
-        let Some((interface, number)) = of.method else {
+        if of.method.is_none() {
             return Ok((of.node, types));
-        };
+        }
         // Without an instance the checker has a finding or knows no type.
-        let instances = &self.scoped.interfaces[interface].instances;
-        let methods = types.of.first().and_then(|of| {
-            // For a value on the GPU that of its texel (GPU-79).
-            instances
-                .get(of)
-                .or_else(|| instances.get(of.off_the_gpu()))
-        });
-        let method = methods.and_then(|methods| methods[number]);
+        let method = self.scoped.method_at(defop, types.of.first());
         let method = method.ok_or(FAULT)?;
         Ok((self.scoped.defops[method].node, types))
     }
@@ -57,14 +48,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
-            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
-            Declared::Option(of) => {
-                return Declared::Option(Rc::new(self.stands_for(instance, of)));
-            }
-            Declared::Raster(raster, of) => {
-                return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
-            }
-            _ => return of.clone(),
+            _ => return of.with_args(|part| self.stands_for(instance, part)),
         };
         loop {
             let frame = &self.frames[&instance];

@@ -60,10 +60,10 @@ impl Show {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some(at);
     }
 
-    /// Its time by now; none before it has begun.
-    pub fn time(&self) -> Option<Duration> {
+    /// Its time at this instant; none before it has begun.
+    pub fn time(&self, now: Instant) -> Option<Duration> {
         let begun = *self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        Some(begun?.elapsed())
+        Some(now.saturating_duration_since(begun?))
     }
 }
 

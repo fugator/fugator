@@ -8,7 +8,7 @@ use super::steps::{Steps, V3};
 const STRAIGHT: usize = 16;
 
 /// (1 − t)³, 3(1 − t)²t, 3(1 − t)t² and t³ (DRAW-09).
-pub(super) fn weights(steps: &impl Steps, t: f32) -> [f32; 4] {
+pub(crate) fn weights(steps: &impl Steps, t: f32) -> [f32; 4] {
     let m = steps.sub(1.0, t);
     let (mm, tt) = (steps.mul(m, m), steps.mul(t, t));
     [
@@ -29,7 +29,8 @@ pub(crate) fn mixed<const N: usize>(
 }
 
 /// How curves are cut up into straight pieces (DRAW-15): the weights of the four vertices of a piece at
-/// each of its points.
+/// each of its points. With them no mixture of Floats leaves the Float: a rounded product or sum of larger
+/// numbers is never smaller, and the largest ones give a number.
 #[derive(Clone, Debug)]
 pub(crate) struct Cuts([[f32; 4]; STRAIGHT + 1]);
 
@@ -60,7 +61,7 @@ impl Cuts {
 }
 
 /// How many full pieces a curve with so many vertices has.
-fn pieces(vertices: usize) -> usize {
+pub(crate) fn pieces(vertices: usize) -> usize {
     if vertices < 4 { 0 } else { (vertices - 1) / 3 }
 }
 
@@ -86,12 +87,30 @@ impl Point {
     }
 }
 
+/// This length and that of the straight way between two places.
+fn with_the_way(length: f32, from: V3, to: V3, steps: &impl Steps) -> f32 {
+    steps.add(length, steps.length(steps.minus(to, from)))
+}
+
 /// Gives each point the length of the way to it from the first.
 pub(crate) fn measured(points: &mut [Point], steps: &impl Steps) {
     for n in 1..points.len() {
-        let way = steps.minus(points[n].place, points[n - 1].place);
-        points[n].length = steps.add(points[n - 1].length, steps.length(way));
+        let before = points[n - 1];
+        points[n].length = with_the_way(before.length, before.place, points[n].place, steps);
     }
+}
+
+/// The length of the way from the first of these places over all others to the last. A way that is no number
+/// makes the length none, whatever comes after it.
+pub(crate) fn length(mut places: impl Iterator<Item = V3>, steps: &impl Steps) -> f32 {
+    let Some(mut before) = places.next() else {
+        return 0.0;
+    };
+    places.fold(0.0, |length, place| {
+        let length = with_the_way(length, before, place, steps);
+        before = place;
+        length
+    })
 }
 
 /// From the start to this share of the length (DRAW-60). Where it ends between two points, an end point
@@ -137,5 +156,21 @@ pub(crate) fn share(length: f32, whole: f32, steps: &impl Steps) -> f32 {
         0.0
     } else {
         steps.div(length, whole)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::steps::Watched;
+    use super::*;
+
+    #[test]
+    fn a_mixture_is_a_number() {
+        let steps = Watched::default();
+        for (_, weights) in Cuts::new(&steps).points(4) {
+            assert!(weights.iter().all(|&weight| weight >= 0.0));
+            mixed(&steps, weights, [f32::MAX; 4]);
+        }
+        assert!(steps.sound());
     }
 }

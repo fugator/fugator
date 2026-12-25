@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use super::{Context, RASTER_SIGNATURES, Role, Step, Target, Walk, name_before};
 use crate::leaf::{self, Kind};
-use crate::library::{Head, constant};
+use crate::library::Head;
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -33,8 +33,8 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.resizes.insert(node, how);
                 (target, Some(start))
             }
-            [_, _, _, word, _] if self.leaf(word) == Some(":reset") => {
-                return self.is_lacking(node, part::REWRITES);
+            _ if self.tree.is_a_rewrite(node) => {
+                return self.rewrite(node, &children[1..], context);
             }
             // PREV-16: it is like a hole, but what stands in it is read.
             [_, target, start, ..] => {
@@ -74,6 +74,32 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(how) = how.filter(|&how| self.keyword(how).is_none()) {
             self.steps.push(Step::Enter(how, context));
         }
+    }
+
+    /// `(hold-when c k :init start)` (REWRITE-03); written otherwise its parts are read for themselves (REWRITE-04).
+    pub(super) fn hold_form(&mut self, node: usize, children: &[usize], context: Context) {
+        match self.tree.is_a_rewrite(node) {
+            true => self.rewrite(node, &children[1..], context),
+            false => self.broken(node, "E-FORM-03", &children[1..], context),
+        }
+    }
+
+    /// Notes a form that stands for another tree, which takes its place before the walk begins anew. What stands in
+    /// it, these parts, can hold another one.
+    pub(super) fn rewrite(&mut self, node: usize, parts: &[usize], context: Context) {
+        self.out.rewrites.insert(node);
+        self.children(node, parts, context);
+    }
+
+    pub(super) fn is_in_a_pattern(&self, node: usize) -> bool {
+        let mut around = std::iter::successors(Some(node), |&node| self.tree.parent(node));
+        around.any(|node| {
+            let form = self
+                .tree
+                .parent(node)
+                .filter(|&form| self.tree.is_a_branch(form));
+            form.is_some_and(|form| self.tree.children(form).first() == Some(&node))
+        })
     }
 
     /// `(readback g start)` and what it says of its delay after that (GPU-49, GPU-50). To what it
@@ -148,7 +174,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let is_one = match self.out.roles[node] {
                 Role::Operator(Op::Not) => {
-                    let &[compared, ..] = args else { continue };
+                    let &[compared] = args else { continue };
                     let parts = self.tree.children(compared);
                     // A program that defines `=` has an error (E-NAME-04).
                     self.tree.head(compared) == Some("=")
@@ -168,12 +194,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if !is_one {
                 continue;
             }
-            // DEFOP-31: a chain is the call that it writes, which the model does not see here.
-            let mut inside = node + 1..self.out.ends[node];
-            match inside.any(|k| self.tree.is_a_chain(k)) {
-                true => self.unstated_at(node, part::FAULT),
-                false => self.found("W-HINWEIS-21", self.line(node)),
-            }
+            self.found("W-HINWEIS-21", self.line(node));
         }
     }
 
@@ -271,13 +292,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let Some(used) = self.resolve(target, name, context, true) else {
             if !self.definitions.meanings.contains_key(name) && !module::is_prefixed(name) {
-                // Nothing binds `pi` or `tau`, so no rule says which form holds the cell (PREV-06). In a
-                // `for-each` the checker of the model takes it for no state of an element, and its run does.
-                let reason = match constant(name) {
-                    Some(_) => part::FAULT,
-                    None => TIME_VALUES,
-                };
-                self.open_at(target, reason);
+                // The language gives it, and no rule says which form holds the cell (PREV-06).
+                self.open_at(target, TIME_VALUES);
             }
             return Target::Unsaid(target);
         };
@@ -316,7 +332,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(scale) = scale {
             self.out.scales.insert(node, scale);
         }
-        delay.map_or(1, |value| self.counted(value).unwrap_or(0))
+        delay.map_or(1, |value| self.counted_or_to_come(value).unwrap_or(0))
     }
 
     /// An `Int` of at least 1 in the text: what a `pulse-every` and the `:delay` of a `readback` count to
@@ -325,7 +341,33 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.whole(node).filter(|&n| n > 0)
     }
 
-    /// The same, where 0 is one too.
+    /// The same where such a number may still come: a hole there leaves the call unfinished and is no error (HOLE-05).
+    pub(super) fn counted_or_to_come(&mut self, node: usize) -> Option<usize> {
+        self.is_to_come(node)
+            .then_some(1)
+            .or_else(|| self.counted(node))
+    }
+
+    /// Whether a hole stands where a call wants something written in the text (HOLE-05).
+    pub(super) fn is_to_come(&mut self, node: usize) -> bool {
+        let is_a_hole = self.is_a_hole(node);
+        if is_a_hole {
+            self.open_at(node, part::HOLES);
+        }
+        is_a_hole
+    }
+
+    /// What stands behind an option that takes one of a few words, and is none of them (DATA-47). A hole may become one
+    /// (HOLE-05).
+    pub(super) fn no_word(&mut self, value: Option<usize>) {
+        if let Some(value) = value
+            && !self.is_to_come(value)
+        {
+            self.no_words.push(value);
+        }
+    }
+
+    /// What [`Walk::counted`] gives, where 0 is one too.
     pub(super) fn whole(&self, node: usize) -> Option<usize> {
         let text = self.leaf(node)?;
         let is_whole = leaf::kind(text) == Kind::Number && !text.contains(['.', '-']);

@@ -47,8 +47,7 @@ Mit einem von beiden ist es keiner:
 ```python
 @rule('DRAW-23')
 def size_and_into(facts):
-    for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-        parts = call_parts(node)
-        if parts is not None and ':size' in parts[1] and ':into' in parts[1]:
+    for node, options in with_target(facts):
+        if ':size' in options and ':into' in options:
             yield Finding('E-ZEICHNEN-02', node.line, ':size und :into an einem Aufruf; mit :into gibt das Ziel die Größe')
 ```

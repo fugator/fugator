@@ -2,11 +2,11 @@
 //! what their fields give between them (DRAW-12, DRAW-13, DRAW-36) and at the handles of `fit-curve` (DRAW-80,
 //! DRAW-81).
 
-use super::Walk;
 use super::cells::Key;
+use super::{Walk, animation};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Names, Of, Piece};
-use crate::draw::{self, V3, Watched};
+use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
@@ -26,7 +26,11 @@ pub(super) fn numbers(of: &Data) -> Option<Vec<&[f32]>> {
 }
 
 /// Values of the type of `of` with these numbers.
-fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize) -> Data {
+pub(super) fn with_numbers(
+    of: &Data,
+    numbers: impl Iterator<Item = Vec<f32>>,
+    lanes: usize,
+) -> Data {
     let mut components = numbers.map(Data::Float);
     match of.vector() {
         Some(names) => Data::record(names, components.collect(), lanes),
@@ -36,7 +40,11 @@ fn with_numbers(of: &Data, numbers: impl Iterator<Item = Vec<f32>>, lanes: usize
 
 /// Vertices of the type of these: each field, or the whole vertex where it is a vector, given by `made` from its
 /// name and its values.
-fn by_fields(vertices: &Data, lanes: usize, made: impl Fn(Option<&str>, &Data) -> Data) -> Data {
+pub(super) fn by_fields(
+    vertices: &Data,
+    lanes: usize,
+    made: impl Fn(Option<&str>, &Data) -> Data,
+) -> Data {
     match vertices {
         Data::Record(record) if vertices.vector().is_none() => {
             let names = record.names();
@@ -178,8 +186,10 @@ impl Walk<'_, '_, '_> {
         Column::new(Data::geometry(of, vertices, active.len()), active)
     }
 
+    /// What `fit-curve` or `fit-anim` gives.
     pub(super) fn compute_fit(
         &mut self,
+        of: Geometry,
         list: Key,
         tolerance: Key,
         active: Vec<bool>,
@@ -196,14 +206,19 @@ impl Walk<'_, '_, '_> {
                 curves.push(Data::joined(&[]));
                 continue;
             }
-            // Each split looks at all vertices of its section again.
-            self.more_steps(length.saturating_mul(length))?;
+            // Each split looks at all vertices of its section again, and at each number of a key.
+            let numbers = match of {
+                Geometry::Anim => animation::along(vertices).len().max(1),
+                _ => 1,
+            };
+            let looks = length.saturating_mul(length);
+            self.more_steps(looks.saturating_mul(numbers))?;
             let steps = Watched::default();
-            let curve = fitted(
-                &vertices.part(begin..begin + length),
-                tolerance[lane],
-                &steps,
-            );
+            let vertices = vertices.part(begin..begin + length);
+            let curve = match of {
+                Geometry::Anim => animation::fitted(&vertices, tolerance[lane], &steps),
+                _ => fitted(&vertices, tolerance[lane], &steps),
+            };
             if !steps.sound() {
                 return Err(NON_FINITE);
             }
@@ -212,9 +227,50 @@ impl Walk<'_, '_, '_> {
         }
         let pieces: Vec<Piece<'_>> = curves.iter().map(|of| (of, 0, of.len())).collect();
         let curves = Lists::of_lengths(curves.iter().map(Data::len), Data::joined(&pieces));
-        let curves = Data::geometry(Geometry::Curve, Data::List(curves), active.len());
+        let curves = Data::geometry(of, Data::List(curves), active.len());
         Ok(Column::new(curves, active))
     }
+
+    /// DATA-40.
+    pub(super) fn compute_length(
+        &mut self,
+        curve: Key,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let curves = self.computed(curve).data.vertices().clone();
+        // Those with a full piece; the others have the length 0.
+        let on = (0..active.len()).filter(|&lane| active[lane]);
+        let on: Vec<usize> = on
+            .filter(|&lane| Cuts::count(curves.length(lane)) > 0)
+            .collect();
+        let points = on.iter().map(|&lane| Cuts::count(curves.length(lane)));
+        let points = points.fold(0, usize::saturating_add);
+        self.more_steps(points.saturating_mul(curves.of.size()))?;
+        let mut lengths = vec![0.0; active.len()];
+        for lane in on {
+            let (vertices, begin, count) = curves.piece(lane);
+            lengths[lane] = length_of(vertices, begin, count).ok_or(NON_FINITE)?;
+        }
+        Ok(Column::new(Data::Float(lengths), active))
+    }
+}
+
+/// The length of the curve with so many vertices from this one on (DATA-40), or none where it leaves the Float.
+/// What the vertices have beside their places is a number at each point ([`Cuts`]) and says nothing here.
+fn length_of(vertices: &Data, begin: usize, count: usize) -> Option<f32> {
+    let (cuts, of) = (Cuts::new(&Unwatched), components(vertices));
+    let places = cuts.points(count).map(|(first, weights)| {
+        let at = |of: &&[f32]| {
+            draw::mixed(
+                &Unwatched,
+                weights,
+                std::array::from_fn(|n| of[begin + first + n]),
+            )
+        };
+        std::array::from_fn(|n| of.get(n).map_or(0.0, at))
+    });
+    let length = draw::length(places, &Unwatched);
+    length.is_finite().then_some(length)
 }
 
 /// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).

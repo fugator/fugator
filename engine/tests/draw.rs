@@ -370,8 +370,7 @@ fn a_type_of_the_program_can_be_called_as_one_of_the_library() {
     }
 }
 
-/// REC-01: a field called like a drawing draws nothing and needs no size of reference (DRAW-22). The model
-/// wants one there (#572), so the engine stops, but not where a size is named.
+/// REC-01: a field called like a drawing draws nothing and needs no size of reference (DRAW-22).
 #[test]
 fn a_field_can_be_called_as_a_drawing() {
     for name in ["draw", "draw-strokes"] {
@@ -381,15 +380,12 @@ fn a_field_can_be_called_as_a_drawing() {
             run(&program, &Recording::ticks(1))
         };
         assert!(matches!(of(SIZE), Outcome::Values { .. }), "{text}");
-        let without = of(Size::Without);
-        let stops =
-            matches!(&without, Outcome::Stop { reason, .. } if reason == "fault of the model");
-        assert!(stops, "{text}: {without:?}");
+        assert_eq!(of(Size::Without), of(SIZE), "{text}");
     }
 }
 
-/// NR-121: whether two values are compared that hold rasters, no rule says, and the model does not see those of a
-/// `draw` with depths (#593). A `history` compares nothing.
+/// STATE-41: two values that hold rasters are not compared, also those of a `draw` with depths. A `history` compares
+/// nothing.
 #[test]
 fn the_rasters_of_a_drawing_are_not_compared() {
     let of = |form: &str| {
@@ -399,7 +395,18 @@ fn the_rasters_of_a_drawing_are_not_compared() {
         )
     };
     for form in ["(changed? d)", "(changed? [d])", "(debounce d 0.1)"] {
-        assert_eq!(stop(&of(form)), "fault of the model", "{form}");
+        let text = of(form);
+        let outcome = run(
+            &Program {
+                text: &text,
+                size: SIZE,
+            },
+            &Recording::ticks(2),
+        );
+        let Outcome::Error { findings } = outcome else {
+            panic!("{text}: {outcome:?}");
+        };
+        assert!(findings.iter().all(|of| of.code == "E-LIFT-02"), "{form}");
     }
     let program = Program {
         text: &of("(history d :depth 2)"),

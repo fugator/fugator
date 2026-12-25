@@ -8,10 +8,12 @@
 //! All but `mix` and `lerp` compute over rasters as over their texels (RASTER-30, LIB-59): they see the type
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
-use super::types::{ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, Type};
+use super::types::{
+    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
-use crate::library::{Head, Noise, Vector};
+use crate::library::{Head, Noise, Spatial, Vector};
 use crate::op::Op;
 use crate::scope::Common;
 
@@ -30,8 +32,8 @@ pub(super) struct Call {
 pub(super) enum What {
     /// `+`, `-`, `*` or `/` over two values; which pair of the call it is, from the left.
     Pair(Op, usize),
-    /// `min` or `max` where one of the two is a vector.
-    PerComponent(Head),
+    /// `min`, `max` or `clamp`.
+    Bounds(Head),
     /// `dot`, `length`, `distance`, `normalize`, `limit-length` or `fbm`: vectors of one type, none of them a
     /// colour.
     Whole(Head),
@@ -56,13 +58,8 @@ impl Checker<'_, '_> {
         args.iter().map(|&arg| (self.typ(arg), arg)).collect()
     }
 
-    /// Whether one of these types is a hole (TYPE-07).
-    pub(super) fn has_a_hole(&self, args: &[(Type, usize)]) -> bool {
-        args.iter().any(|&(of, _)| self.types.is_any(of))
-    }
-
     /// The type of a call with a finding: what the rule of its name says whatever its arguments are
-    /// (TYPE-30), but any beside a hole; `length` and `distance` give a `Float` there, too.
+    /// (TYPE-30), but any beside any type and beside a hole; `length` and `distance` give a `Float` there, too.
     fn always(&mut self, op: Op, args: &[(Type, usize)]) -> Type {
         match self.has_a_hole(args) {
             true if !matches!(op, Op::Library(Head::Length | Head::Distance)) => ANY,
@@ -85,7 +82,13 @@ impl Checker<'_, '_> {
                 Head::Smoothstep | Head::Step | Head::Noise { .. } | Head::Luma => FLOAT,
                 Head::Rgb | Head::Rgba | Head::Over => self.of_vectors(Vector::COLOR),
                 Head::Fade | Head::ShiftHue | Head::GradientMap => self.of_vectors(Vector::COLOR),
-                Head::Cross => self.of_vectors(Vector::VEC3),
+                Head::Cross | Head::Place => self.of_vectors(Vector::VEC3),
+                Head::Turn => self.spatial(Spatial::Quat),
+                Head::Pose { .. } | Head::Compose | Head::Invert => self.spatial(Spatial::Pose),
+                Head::Project { .. } => {
+                    let hit = self.spatial(Spatial::Hit);
+                    self.option(hit)
+                }
                 Head::UnitCircle | Head::Rotate => self.of_vectors(Vector::VEC2),
                 _ => ANY,
             },
@@ -97,8 +100,12 @@ impl Checker<'_, '_> {
         self.types.atom(Name::Vector(of))
     }
 
+    pub(super) fn spatial(&mut self, of: Spatial) -> Type {
+        self.types.atom(Name::Defined(self.scoped.spatial(of)))
+    }
+
     /// The type of each argument of a name that has the same whatever stands beside it (LIB-05, LIB-41,
-    /// POSE-01, DRAW-05, MATH-09 to MATH-47); none for the other names.
+    /// POSE-01 to POSE-15, DRAW-05, MATH-09 to MATH-47); none for the other names.
     fn wanted(&mut self, head: Head, count: usize) -> Option<Vec<Type>> {
         let [circle, space, colour] =
             [Vector::VEC2, Vector::VEC3, Vector::COLOR].map(|of| self.of_vectors(of));
@@ -116,6 +123,21 @@ impl Checker<'_, '_> {
             Head::Rotate => vec![circle, FLOAT],
             Head::Fade | Head::ShiftHue => vec![colour, FLOAT],
             Head::Luma => vec![colour],
+            Head::Turn => vec![space, FLOAT],
+            Head::Compose => vec![self.spatial(Spatial::Pose); 2],
+            Head::Invert => vec![self.spatial(Spatial::Pose)],
+            Head::Pose { pos, rot, scale } => {
+                let quat = self.spatial(Spatial::Quat);
+                let fields = [(pos, space), (rot, quat), (scale, FLOAT)].into_iter();
+                fields
+                    .filter_map(|(is_named, of)| is_named.then_some(of))
+                    .collect()
+            }
+            Head::Project { camera } => {
+                let mut wanted = vec![circle, self.spatial(Spatial::Pose)];
+                wanted.extend(camera.then(|| self.type_of_a_camera()));
+                wanted
+            }
             Head::GradientMap => {
                 let mut wanted = vec![colour; count];
                 wanted[0] = FLOAT;
@@ -136,16 +158,21 @@ impl Checker<'_, '_> {
     }
 
     /// A call whose arguments have names, in the order in which the name takes them; none where it does not
-    /// fit. What it gives, its name says alone (TYPE-30).
-    pub(super) fn named(&mut self, id: usize, op: Option<Op>, nodes: &[usize]) -> Type {
+    /// fit. What it gives, its name says alone (TYPE-30). `project` alone among them does not go over rasters
+    /// (LIB-59).
+    pub(super) fn named(&mut self, id: usize, op: Op, fits: bool, nodes: &[usize]) -> Type {
         let whole = self.given(nodes);
-        let args = self.seen_as_texels(&whole);
+        let is_lifted = !matches!(op, Op::Library(Head::Project { .. }));
+        let args = match is_lifted {
+            true => self.seen_as_texels(&whole),
+            false => whole.clone(),
+        };
         let of = match op {
-            None => {
+            _ if !fits => {
                 self.miscalled(id, nodes);
-                FLOAT
+                self.gives(op)
             }
-            Some(Op::Library(head)) => {
+            Op::Library(head) => {
                 let wanted = self.wanted(head, args.len()).unwrap_or_default();
                 let mut each: Vec<(Type, (Type, usize))> =
                     wanted.into_iter().zip(args.iter().copied()).collect();
@@ -154,19 +181,23 @@ impl Checker<'_, '_> {
                     self.each_is(want, &[arg]);
                 }
                 // MATH-38.
-                if matches!(head, Head::Noise { of: Noise::Sum, .. })
-                    && !self.has_a_hole(&args[..1])
-                {
+                if matches!(head, Head::Noise { of: Noise::Sum, .. }) {
                     self.computed(Call {
                         node: id,
                         what: What::Whole(head),
                         args: vec![args[0]],
                     });
                 }
-                self.always(Op::Library(head), &args)
+                match head {
+                    Head::Pose { .. } | Head::Project { .. } => self.gives(op),
+                    _ => self.always(op, &args),
+                }
             }
-            Some(_) => unreachable!("only names of the library have named arguments"),
+            _ => unreachable!("only names of the library have named arguments"),
         };
+        if !is_lifted {
+            return of;
+        }
         self.of_the_library_per_texel(of, &whole, id)
     }
 
@@ -222,13 +253,13 @@ impl Checker<'_, '_> {
 
     /// A call of one of the eight operators, over one texel each.
     fn of_the_eight(&mut self, id: usize, op: Op, args: &[(Type, usize)]) -> Type {
-        let has_a_hole = self.has_a_hole(args);
         if matches!(op, Op::Not | Op::Modulo) {
+            let is_known = !self.has_any_type(args);
             let want = self.gives(op);
             self.each_is(want, args);
-            return if has_a_hole { ANY } else { want };
+            return if is_known { want } else { ANY };
         }
-        if has_a_hole {
+        if self.unknown(args) {
             return ANY;
         }
         if op == Op::Subtract && args.len() == 1 {
@@ -291,7 +322,7 @@ impl Checker<'_, '_> {
     /// nothing has fixed. An argument that the call may not have whatever stands beside it is wrong at
     /// once.
     fn computed(&mut self, call: Call) -> Type {
-        if self.has_a_hole(&call.args) {
+        if self.unknown(&call.args) {
             return ANY;
         }
         if let Some(own) = self.own_call(&call) {
@@ -342,15 +373,25 @@ impl Checker<'_, '_> {
 
     /// Whether a number, a vector, a time or a sound is of this type.
     fn is_computed_with(&self, of: Type) -> bool {
-        self.types.is_number(of)
-            || self.is_of_the_library(of) && self.types.name(of) != Some(Name::Option)
+        match self.types.name(of) {
+            Some(Name::Option) => false,
+            Some(Name::Civil(of)) => of.is_computed_with(),
+            _ => self.types.is_number(of) || self.is_of_the_library(of),
+        }
     }
 
     /// Whether the library gives the type.
     fn is_of_the_library(&self, of: Type) -> bool {
         matches!(
             self.types.name(of),
-            Some(Name::Vector(_) | Name::ShowTime | Name::Duration | Name::Audio | Name::Option,)
+            Some(
+                Name::Vector(_)
+                    | Name::ShowTime
+                    | Name::Duration
+                    | Name::Civil(_)
+                    | Name::Audio
+                    | Name::Option
+            )
         )
     }
 
@@ -368,7 +409,8 @@ impl Checker<'_, '_> {
         let of = call.args[k].0;
         match call.what {
             What::Pair(..) => self.is_computed_with(of) || self.is_in_a_sign(call, k),
-            What::PerComponent(_) | What::Negation | What::One(_) | What::Seconds => true,
+            What::Bounds(_) => self.is_computed_with(of),
+            What::Negation | What::One(_) | What::Seconds => true,
             What::Whole(head) => match self.types.name(of) {
                 // LIB-36; over an `IVec2` a `length` would be the root of an `Int` (LIB-37).
                 Some(Name::Vector(of)) => !(of.is_a_color() || of.of_int && head != Head::Dot),
@@ -425,7 +467,10 @@ impl Checker<'_, '_> {
 
     /// The type of a call none of whose arguments is one that nothing has fixed.
     pub(super) fn typed_call(&mut self, call: &Call) -> Type {
-        let has_a_hole = self.has_a_hole(&call.args);
+        let has_a_hole = match call.what {
+            What::Vector(_) | What::Cycle => self.has_any_type(&call.args),
+            _ => self.unknown(&call.args),
+        };
         if !has_a_hole && let Some(own) = self.own_call(call) {
             return own;
         }
@@ -439,12 +484,7 @@ impl Checker<'_, '_> {
                 FLOAT
             }
             _ if has_a_hole => ANY,
-            What::PerComponent(_) => match call.args[..] {
-                [a, b] if [a.0, b.0].iter().all(|&of| self.types.vector(of).is_none()) => {
-                    self.ordered(call.node, a, b)
-                }
-                _ => self.in_the_table(call, None),
-            },
+            What::Bounds(_) => self.in_bounds(call),
             What::Whole(head) => self.over_vectors(call, head),
             What::One(head) => self.of_one(call, head),
             What::Seconds => self.in_seconds(call),
@@ -458,7 +498,11 @@ impl Checker<'_, '_> {
             unreachable!("a pair")
         };
         if self.is_of_the_library(a.0) || self.is_of_the_library(b.0) {
-            return self.in_the_table(call, Some(op));
+            // FILE-20: or sounds.
+            return match self.pair_of_sounds(call.node, op, [a, b]) {
+                Some(of) => of,
+                None => self.in_the_table(a, b, Some(op)),
+            };
         }
         let mut fit = true;
         for (of, node) in [a, b] {
@@ -474,15 +518,9 @@ impl Checker<'_, '_> {
     }
 
     /// Two vectors of one type, or a number beside one, whose type is that of its components (LIB-34); and
-    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16); or sounds (FILE-20).
-    fn in_the_table(&mut self, call: &Call, op: Option<Op>) -> Type {
-        let [a, b] = call.args[..] else {
-            unreachable!("a pair")
-        };
+    /// with `+` and `-` two times (TIME-05, TIME-15, TIME-16, TIME-29).
+    fn in_the_table(&mut self, a: (Type, usize), b: (Type, usize), op: Option<Op>) -> Type {
         let (x, y) = (self.types.now(a.0), self.types.now(b.0));
-        if let Some(of) = op.and_then(|op| self.pair_of_sounds(call.node, op, [a, b])) {
-            return of;
-        }
         if let Some(vector) = self.types.vector(x).or(self.types.vector(y)) {
             if x == y {
                 return x;
@@ -500,6 +538,11 @@ impl Checker<'_, '_> {
             (Some(Op::Subtract), SHOW_TIME, SHOW_TIME) => return DURATION,
             (Some(Op::Add | Op::Subtract), SHOW_TIME | DURATION, DURATION) => return x,
             (Some(Op::Add), DURATION, SHOW_TIME) => return SHOW_TIME,
+            // TIME-29, TIME-31, TIME-32.
+            (Some(Op::Subtract), WALL_TIME, WALL_TIME) => return DURATION,
+            (Some(Op::Subtract), TIME_OF_DAY, TIME_OF_DAY) => return DURATION,
+            (Some(Op::Add | Op::Subtract), WALL_TIME, DURATION) => return WALL_TIME,
+            (Some(Op::Add), DURATION, WALL_TIME) => return WALL_TIME,
             _ => {}
         }
         let mut wrong = false;
@@ -522,7 +565,7 @@ impl Checker<'_, '_> {
         let (of, node) = call.args[0];
         match self.types.name(of) {
             Some(Name::Vector(_) | Name::Duration) => self.types.now(of),
-            Some(Name::ShowTime | Name::Option) => {
+            Some(Name::ShowTime | Name::Civil(_) | Name::Option) => {
                 self.mismatched((of, node));
                 ANY
             }
@@ -541,13 +584,16 @@ impl Checker<'_, '_> {
     fn of_the_library(&mut self, id: usize, head: Head, args: Vec<(Type, usize)>) -> Type {
         let op = Op::Library(head);
         if let Some(wanted) = self.wanted(head, args.len()) {
-            let has_a_hole = self.has_a_hole(&args);
+            // Where one is any already, `over` gives any, too; where one is wrong, it gives a colour.
+            let is_known = match head {
+                Head::Over => !self.has_any_type(&args),
+                _ => !self.unknown(&args),
+            };
             for (want, &arg) in wanted.into_iter().zip(&args) {
                 self.each_is(want, &[arg]);
             }
             return match head {
-                // A number that is wrong here is no hole.
-                Head::Over if !has_a_hole => self.gives(op),
+                Head::Over if is_known => self.gives(op),
                 _ => self.always(op, &args),
             };
         }
@@ -555,7 +601,7 @@ impl Checker<'_, '_> {
             head,
             Head::Dot | Head::Length | Head::Distance | Head::Normalize
         );
-        if self.has_a_hole(&args) {
+        if self.unknown(&args) {
             return match is_whole {
                 true => self.always(op, &args),
                 false => ANY,
@@ -589,6 +635,16 @@ impl Checker<'_, '_> {
                 }
                 BOOL
             }
+            // POSE-08, POSE-09.
+            (Head::Place, &[pose, v]) => {
+                let want = self.spatial(Spatial::Pose);
+                self.each_is(want, &[pose]);
+                self.computed(Call {
+                    node: id,
+                    what: What::Whole(head),
+                    args: vec![v],
+                })
+            }
             // MATH-24.
             (Head::LimitLength, &[v, most]) => {
                 self.each_is(FLOAT, &[most]);
@@ -598,62 +654,126 @@ impl Checker<'_, '_> {
                     args: vec![v],
                 })
             }
-            (Head::Min | Head::Max, &[a, b]) => self.smaller_or_larger(id, head, a, b),
-            // `(min (max x lo) hi)` (LIB-16).
-            (Head::Clamp, &[x, lo, hi]) => {
-                let larger = self.smaller_or_larger(id, Head::Max, x, lo);
-                self.smaller_or_larger(id, Head::Min, (larger, id), hi)
-            }
-            _ => self.computed(Call {
+            (Head::Min | Head::Max | Head::Clamp, _) => self.number_or_vector(Call {
                 node: id,
-                what: What::One(head),
+                what: What::Bounds(head),
                 args,
             }),
+            _ => {
+                let call = Call {
+                    node: id,
+                    what: What::One(head),
+                    args,
+                };
+                // Any other takes one type alone, and the call fixes it (TYPE-02).
+                match is_per_component(head) {
+                    true => self.computed(call),
+                    false => self.typed_call(&call),
+                }
+            }
         }
     }
 
-    /// `min` and `max`: two values of one type that have `<` (LIB-14, LIB-15), per component over vectors
-    /// (LIB-33).
-    fn smaller_or_larger(
-        &mut self,
-        id: usize,
-        head: Head,
-        a: (Type, usize),
-        b: (Type, usize),
-    ) -> Type {
-        let is_a_vector = |of: Type| self.types.vector(of).is_some();
-        // What is read of `p` has its type only where rasters have theirs, and there after this call.
-        let is_open = |of: Type| self.types.is_plain(of) && self.types.open_texel(of).is_some();
-        if [a.0, b.0].iter().any(|&of| is_a_vector(of) || is_open(of)) {
-            return self.computed(Call {
-                node: id,
-                what: What::PerComponent(head),
-                args: vec![a, b],
-            });
+    /// `min`, `max` and `clamp` make the types of their arguments one, but beside a vector a number may stand (LIB-34):
+    /// with a vector there, the call waits for all of them. One that nothing has fixed may still become a vector: beside
+    /// numbers and others like it the call waits until a vector is there or none can come.
+    fn number_or_vector(&mut self, call: Call) -> Type {
+        if call
+            .args
+            .iter()
+            .any(|&(of, _)| self.types.vector(of).is_some())
+        {
+            return self.computed(call);
         }
-        self.ordered(id, a, b)
+        if !self.may_become_a_vector(&call) {
+            return self.typed_call(&call);
+        }
+        let out = self.types.left(self.line(call.node), Left::Waits);
+        self.computed.push((call.clone(), out, false));
+        self.soon(Later::NumberOrVector { call, out });
+        out
+    }
+
+    fn may_become_a_vector(&self, call: &Call) -> bool {
+        let is_plain = |&(of, _): &(Type, usize)| self.types.is_plain(of);
+        let mut args = call.args.iter();
+        call.args.iter().any(is_plain)
+            && args.all(|arg| is_plain(arg) || self.types.is_number(arg.0))
+    }
+
+    /// The types that such a call waits for: none where a vector is there or none can come, for an argument or the
+    /// result is known to be something else.
+    pub(super) fn waits_for_a_vector(&mut self, call: &Call, out: Type) -> Vec<u32> {
+        let is_another = !self.types.is_plain(out) && self.types.vector(out).is_none();
+        if is_another || !self.may_become_a_vector(call) {
+            return Vec::new();
+        }
+        let open = call.args.iter().map(|&(of, _)| of).chain([out]);
+        open.filter_map(|of| self.types.root(of)).collect()
+    }
+
+    pub(super) fn is_a_vector_there(&mut self, call: Call, out: Type) {
+        let node = call.node;
+        let mut args = call.args.iter();
+        let is_beside_a_number = args.any(|&(of, _)| self.types.is_number(of));
+        let of = if is_beside_a_number && self.wrong_ones(&call) {
+            self.refused(&call)
+        } else if call
+            .args
+            .iter()
+            .any(|&(of, _)| self.types.vector(of).is_some())
+        {
+            self.computed(call)
+        } else {
+            // One that has become any type by now makes no difference to the others, unlike one that had it before.
+            self.in_bounds(&call)
+        };
+        self.becomes(of, out, node);
+    }
+
+    /// The type of such a call; `(clamp x lo hi)` is `(min (max x lo) hi)` (LIB-16).
+    fn in_bounds(&mut self, call: &Call) -> Type {
+        let node = call.node;
+        match call.args[..] {
+            [x, lo, hi] => {
+                let larger = self.smaller_or_larger(node, x, lo);
+                self.smaller_or_larger(node, (larger, node), hi)
+            }
+            [a, b] => self.smaller_or_larger(node, a, b),
+            _ => unreachable!("two or three"),
+        }
+    }
+
+    /// Two values of one type that have `<` (LIB-14, LIB-15), per component over vectors (LIB-33).
+    fn smaller_or_larger(&mut self, node: usize, a: (Type, usize), b: (Type, usize)) -> Type {
+        if [a, b]
+            .iter()
+            .all(|&(of, _)| self.types.vector(of).is_none())
+        {
+            return self.ordered(node, a, b);
+        }
+        if self.unknown(&[a, b]) {
+            return ANY;
+        }
+        self.in_the_table(a, b, None)
     }
 
     /// Two values of one type that have `<`: the type of the smaller or larger one.
     fn ordered(&mut self, id: usize, a: (Type, usize), b: (Type, usize)) -> Type {
-        let Some(of) = self.alike(a, b) else {
+        if self.alike(a, b).is_none() {
             return match self.types.is_number(a.0) && self.types.is_number(b.0) {
                 true => a.0,
                 false => ANY,
             };
-        };
-        self.soon(Later::Ordering { of, node: id });
+        }
+        self.soon(Later::Ordering { of: a.0, node: id });
         a.0
     }
 
     /// A name over one number, or per component over a vector (LIB-17 to LIB-28, LIB-33).
     fn of_one(&mut self, call: &Call, head: Head) -> Type {
         let (of, node) = call.args[0];
-        let is_per_component = matches!(
-            head,
-            Head::Abs | Head::Sqrt | Head::Floor | Head::Ceil | Head::Round | Head::Fract
-        );
-        if let Some(vector) = self.types.vector(of).filter(|_| is_per_component) {
+        if let Some(vector) = self.types.vector(of).filter(|_| is_per_component(head)) {
             if !(head == Head::Abs || self.types.fits(FLOAT, component(vector))) {
                 self.mismatched((component(vector), node));
             }
@@ -677,9 +797,13 @@ impl Checker<'_, '_> {
     }
 
     /// `dot`, `length`, `distance` and `normalize` over vectors, two of one type (LIB-36 to LIB-39), and
-    /// `limit-length` and `fbm` over one (MATH-24, MATH-38).
+    /// `limit-length`, `fbm` and `place` over one (MATH-24, MATH-38, POSE-08).
     fn over_vectors(&mut self, call: &Call, head: Head) -> Type {
-        if self.wrong_ones(call) {
+        let is_wrong = self.wrong_ones(call);
+        if head == Head::Place {
+            return self.gives(Op::Library(head));
+        }
+        if is_wrong {
             return ANY;
         }
         if let [a, b] = call.args[..] {
@@ -700,7 +824,7 @@ impl Checker<'_, '_> {
         let of = if args.is_empty() {
             self.miscalled(id, parts);
             self.types.atom(Name::Vector(of))
-        } else if self.has_a_hole(&args) {
+        } else if self.unknown(&args) {
             ANY
         } else {
             self.computed(Call {
@@ -723,7 +847,7 @@ impl Checker<'_, '_> {
         });
         let counts: Vec<Option<usize>> = counts.collect();
         let count: usize = counts.iter().map(|count| count.unwrap_or(1)).sum();
-        let may_be_more = self.has_a_hole(&call.args) && count < of.count;
+        let may_be_more = self.has_any_type(&call.args) && count < of.count;
         if count != of.count && !(counts.len() == 1 && count == 1) && !may_be_more {
             let args: Vec<usize> = call.args.iter().map(|&(_, node)| node).collect();
             self.miscalled(call.node, &args);
@@ -763,7 +887,7 @@ impl Checker<'_, '_> {
             self.miscalled(id, nodes);
             return if self.has_a_hole(&args) { ANY } else { always };
         }
-        if self.has_a_hole(&args) {
+        if self.unknown(&args) {
             return ANY;
         }
         self.computed(Call {
@@ -772,6 +896,14 @@ impl Checker<'_, '_> {
             args,
         })
     }
+}
+
+/// Whether the name computes per component over a vector (LIB-33); each of the others over one value takes one type.
+fn is_per_component(head: Head) -> bool {
+    matches!(
+        head,
+        Head::Abs | Head::Sqrt | Head::Floor | Head::Ceil | Head::Round | Head::Fract
+    )
 }
 
 /// Whether the components of the one may stand in the other where it is built (LIB-31).

@@ -7,12 +7,9 @@
 //! (STEP-37), and no state in it freezes (STEP-18).
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 
-use super::purity::Site;
 use super::{Context, Role, Scoped, Step, Walk};
 use crate::leaf::{self, Kind};
-use crate::part::FAULT;
 use crate::read::Tree;
 
 /// A waiting step (STEP-02): `wait`, `wait-for` or `stay`.
@@ -76,6 +73,8 @@ pub(crate) struct Sequences {
     /// For each `let` and each `match` through which a sequence goes, the names that it holds (STEP-22): the leaf
     /// and the expression of each, which for a name in a pattern is the leaf.
     names: HashMap<usize, Vec<(usize, usize)>>,
+    /// What a sequence asks although nobody knows what it would be as a step.
+    unknown: HashSet<usize>,
 }
 
 /// What a sequence asks when it comes to a form, and the ways on from there, each as its steps (STEP-05).
@@ -278,9 +277,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             return;
         }
-        // DEFOP-31: a chain is the call that it writes. The model looks for a sequence and for state in the last stage alone,
-        // and goes the way to an `(entered?)` there in the chain as it is written.
-        let mut at_fault = None;
         let holding = out.holding_sequences(tree);
         let waits = out.surely_waiting(tree);
         for sequence in &out.sequences.all {
@@ -322,31 +318,18 @@ impl<'t, 'a> Walk<'t, 'a> {
                 if holding[node] {
                     // STEP-29 and STEP-54.
                     found.push(("E-ABLAUF-01", node));
-                    if !self.holds_in_its_stage(node, &holding) {
-                        at_fault.get_or_insert(node);
-                    }
                 } else if what == What::Acts || is_held {
                     // The names that the `let` binds there or later.
                     let is_bound = |(form, name): (usize, &'a str)| {
                         let here = bound.get(&node).filter(|&&(of, _)| of == form);
                         here.is_some_and(|(_, k)| last.get(&(form, name)).is_some_and(|of| of >= k))
                     };
-                    let [has_state, in_its_stage] = self.state_in_one_moment(node, is_bound);
                     // STEP-23.
-                    if has_state {
+                    if self.state_in_one_moment(node, is_bound) {
                         found.push(("W-HINWEIS-26", node));
-                    }
-                    let mut sites = self.sites_in(node).iter();
-                    if has_state != in_its_stage
-                        || tree.is_a_chain(node) && sites.any(|site| self.asks_for_entries(site))
-                    {
-                        at_fault.get_or_insert(node);
                     }
                 }
             }
-        }
-        if let Some(node) = at_fault {
-            self.unstated_at(node, FAULT);
         }
         for (code, node) in found {
             self.found(code, self.line(node));
@@ -354,48 +337,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether state stands in an expression that a sequence computes only once: a cell of its own, or that of a
-    /// name that the `let` binds there or later; and whether it does in the last stage of a chain.
+    /// name that the `let` binds there or later.
     fn state_in_one_moment(
         &self,
         node: usize,
         is_bound: impl Fn((usize, &'a str)) -> bool,
-    ) -> [bool; 2] {
-        let before = self.before_the_stage(node);
-        let has_state = |site: &&Site| {
+    ) -> bool {
+        self.sites_in(node).iter().any(|site| {
             self.cells_for(site, node) > 0 || self.looked_at(site.node).is_some_and(&is_bound)
-        };
-        let mut sites = self.sites_in(node).iter().filter(has_state).peekable();
-        let has_state = sites.peek().is_some();
-        [has_state, sites.any(|site| !before.contains(&site.node))]
-    }
-
-    /// The nodes that a chain writes into its last stage, which stand before that in the text; none for another node.
-    fn before_the_stage(&self, node: usize) -> Range<usize> {
-        let value = self.tree.value_of_a_stage(node);
-        let value = value.filter(|_| self.tree.is_a_chain(node));
-        value.map_or(0..0, |value| value..self.out.ends[value])
-    }
-
-    /// Whether a sequence stands in a node, also through a call, and where that is a chain in its last stage.
-    fn holds_in_its_stage(&self, node: usize, holding: &[bool]) -> bool {
-        let before = self.before_the_stage(node);
-        if before.is_empty() {
-            return holding[node];
-        }
-        let is_around = |k: usize| k < before.start && before.start < self.out.ends[k];
-        let mut inside = (node + 1..before.start).chain(before.end..self.out.ends[node]);
-        let is_one = |defop: usize| holding[self.out.defops[defop].node];
-        inside.any(|k| holding[k] && !is_around(k))
-            || matches!(self.out.roles[node], Role::Call { defop, .. } if is_one(defop))
-    }
-
-    /// Whether a place is an `(entered?)`, or a call of an operator that has one.
-    fn asks_for_entries(&self, site: &Site) -> bool {
-        match self.out.roles[site.node] {
-            Role::Entered { .. } => true,
-            Role::Call { defop, .. } | Role::Bare { defop, .. } => self.out.defops[defop].reads,
-            _ => false,
-        }
+        })
     }
 
     /// The form that binds the name at which the `prev` here looks back, and the name.
@@ -464,10 +414,11 @@ impl Scoped {
         Some(Ways { asked, on })
     }
 
-    /// The parts of an `if`, a `when` or a `repeat` that is not written as it must be: which of them is which,
-    /// the repair says, but a step among them stands right (STEP-03).
-    fn torn<'t>(&self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
-        let is_one = match self.roles[node] {
+    /// The parts of an `if`, a `cond`, a `when` or a `repeat` that is not written as it must be: which of them is
+    /// which, the repair says, but a step among them stands right (STEP-03).
+    fn torn<'t>(&'t self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
+        let is_one = match &self.roles[node] {
+            Role::Apart(parts) if tree.head(node) == Some("cond") => return parts,
             Role::Apart(_) => matches!(tree.head(node), Some("if" | "repeat")),
             _ => self.is_a_miscounted_when(tree, node),
         };
@@ -504,38 +455,38 @@ impl Scoped {
     }
 
     /// With what this expression ends: that of the body of a `let`, a `do` and a `reset-when`, and behind a call that of
-    /// the operator. What the walk finds on its way it notes.
+    /// the operator. The way ends at a call of an operator whose body it has been in. What the walk finds on a way
+    /// without such a call it notes: there it is the same from wherever it comes.
     fn end_of(&self, tree: &Tree<'_>, node: usize, known: &mut HashMap<usize, End>) -> End {
-        let mut way = Vec::new();
+        let (mut way, mut called) = (Vec::new(), HashSet::new());
         let mut at = node;
-        let end = loop {
+        let (end, is_known) = loop {
             if let Some(&end) = known.get(&at) {
-                break end;
+                break (end, true);
             }
-            // One that comes back to itself ends with a call.
-            known.insert(at, End::Other);
             way.push(at);
-            if self.is_no_known_step(tree, at) {
-                break End::Hole;
-            }
-            let body = match &self.roles[at] {
-                Role::Sequence(_) => break End::Sequence(at),
-                Role::Body { body, .. } | Role::ResetWhen { body, .. } => body,
-                Role::Call { defop, .. } => {
-                    let of = &self.defops[*defop];
-                    match of.method.is_none() && !of.free {
-                        true => &of.body,
-                        false => break End::Other,
-                    }
-                }
-                _ => break End::Other,
+            // A name that two definitions give is like a hole for its type alone (TYPE-33): the call goes on to the first.
+            let called_here = match self.roles[at] {
+                Role::Call { defop, .. } => Some((defop, &self.defops[defop])),
+                _ => None,
+            };
+            let called_here = called_here.filter(|(_, of)| of.method.is_none() && !of.free);
+            let is_met_again = called_here.is_some_and(|(defop, _)| !called.insert(defop));
+            let body = match (&self.roles[at], called_here) {
+                (_, Some((_, of))) if !is_met_again => &of.body,
+                _ if self.is_no_known_step(tree, at) => break (End::Hole, !is_met_again),
+                (Role::Sequence(_), _) => break (End::Sequence(at), true),
+                (Role::Body { body, .. } | Role::ResetWhen { body, .. }, _) => body,
+                _ => break (End::Other, !is_met_again),
             };
             match body.last() {
                 Some(&last) => at = last,
-                None => break End::Other,
+                None => break (End::Other, true),
             }
         };
-        known.extend(way.into_iter().map(|at| (at, end)));
+        if is_known {
+            known.extend(way.into_iter().map(|at| (at, end)));
+        }
         end
     }
 
@@ -558,6 +509,9 @@ impl Scoped {
                 }
             }
             let steps = self.steps_in(tree, items, &what);
+            let asked = steps.iter().filter(|(_, of)| *of == What::Asked);
+            let unknown = asked.filter(|(at, _)| what[at] == What::Unknown);
+            out.unknown.extend(unknown.map(|&(at, _)| at));
             out.what.extend(steps.iter().copied());
             out.all.push(Sequence { node, steps });
         }
@@ -726,6 +680,53 @@ impl Scoped {
             }
             What::Through | What::Together => None,
         })
+    }
+
+    /// What can keep a sequence for ever that comes to it, where `never` says it of each step, what is like a hole among
+    /// them (STEP-59): behind a hole it does not go on either (STEP-58).
+    pub(crate) fn staying(&self, never: HashMap<usize, bool>) -> HashSet<usize> {
+        let never = never.into_iter().filter(|&(_, never)| never);
+        let steps = never.map(|(step, _)| step);
+        steps
+            .chain(self.sequences.unknown.iter().copied())
+            .collect()
+    }
+
+    /// Whether a sequence can come to the end of these steps, one after the other, from those among them that it stands
+    /// in (STEP-59); `stays` are those that can keep it for ever.
+    pub(crate) fn may_end(
+        &self,
+        tree: &Tree<'_>,
+        way: &[usize],
+        running: &[usize],
+        stays: &HashSet<usize>,
+    ) -> bool {
+        let is_kept = |steps: &[usize]| steps.iter().any(|step| stays.contains(step));
+        let is_in = |step: usize| running.iter().any(|k| (step..self.ends[step]).contains(k));
+        let mut way = way.to_vec();
+        loop {
+            let at = way.iter().position(|&step| is_in(step));
+            let at = at.expect("it stands in one of them");
+            let step = way[at];
+            if is_kept(&way[at + 1..]) {
+                return false;
+            }
+            if running.contains(&step) {
+                return !stays.contains(&step);
+            }
+            let ways = self.ways(tree, step).expect("a form with ways on");
+            // Also before what lacks its value (STEP-30).
+            if let Some(k) = ways.asked.iter().position(|k| running.contains(k)) {
+                return !is_kept(&ways.asked[k..]) && !ways.on.iter().all(|way| is_kept(way));
+            }
+            if matches!(self.roles[step], Role::Repeat { times: None, .. }) {
+                return false;
+            }
+            let mut on = ways.on.into_iter();
+            way = on
+                .find(|way| way.iter().any(|&step| is_in(step)))
+                .expect("it stands on one of the ways");
+        }
     }
 
     /// Whether a form asks here a waiting step, or a hole, which may become one.

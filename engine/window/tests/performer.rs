@@ -1,0 +1,397 @@
+//! A program that performs beside a window. What it gives is not stated here (AGENTS.md rule 30): it is held against a
+//! rehearsal of the recording (ZS-10).
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, channel};
+use std::time::{Duration, Instant};
+
+use fugator::Size;
+use fugator::command::{self, Opened, Opens, State, Told, in_short};
+use fugator::files::Watched;
+use fugator::kernel::{Device, Given, Kernel, Outside, Refusal};
+use fugator::media::Media;
+use fugator::picture::Picture;
+use fugator::{Outcome, Program, Recording, run};
+use fugator_media::Files;
+use fugator_window::performer::{Call, Latest, News, Parts, Performer};
+
+const SIZE: Size = Size::Of(4, 2);
+const PROGRAM: &str = "\
+(Control light :default 0.25 :range [0 1])
+(let [n (+ (prev n 0) 1) l (control light)]
+  (generate (rel 1.0) (fn [p] (* l (+ p.uv.x (* 0.0001 (float n)))))))";
+
+/// How long a test waits for what is to come.
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A performance in a folder of its own, on the CPU unless a device is opened for it.
+struct Performance {
+    folder: PathBuf,
+    call: Call,
+    performer: Performer,
+    woken: Receiver<()>,
+    news: Vec<News>,
+}
+
+impl Performance {
+    fn of(name: &str, program: &str) -> Performance {
+        Performance::on(name, program, None)
+    }
+
+    fn on(name: &str, program: &str, device: Option<Opens>) -> Performance {
+        let parts = Parts {
+            device,
+            ..Parts::default()
+        };
+        Performance::with(name, program, false, parts)
+    }
+
+    /// With the files of [`WITH_FILES`] where it is to have them.
+    fn with(name: &str, program: &str, has_files: bool, parts: Parts) -> Performance {
+        let folder = format!("fugator-window-{}-{name}", std::process::id());
+        let folder = std::env::temp_dir().join(folder);
+        std::fs::create_dir(&folder).unwrap();
+        let call = Call {
+            program: folder.join("a.fuga"),
+            others: Vec::new(),
+            size: SIZE,
+            record: Some(folder.join("record.fuga")),
+            confirm: false,
+        };
+        std::fs::write(&call.program, program).unwrap();
+        if has_files {
+            // Those that the part for pictures, films and sounds has for its tests, and a picture of the engine itself.
+            let from = Path::new(env!("CARGO_MANIFEST_DIR")).join("../media/tests/files");
+            for file in ["steady.mp4", "tone.ogg"] {
+                std::fs::copy(from.join(file), folder.join(file)).unwrap();
+            }
+            let photo = rehearsed("(generate (rel 1.0) (fn [p] p.uv.x))", 1).remove(0);
+            std::fs::write(folder.join("foto.png"), photo.unwrap().png()).unwrap();
+        }
+        let (wake, woken) = channel();
+        let performer = Performer::of(&call, parts, move || {
+            let _ = wake.send(());
+        });
+        let performer = performer.unwrap();
+        Performance {
+            folder,
+            call,
+            performer,
+            woken,
+            news: Vec::new(),
+        }
+    }
+
+    /// Waits until this holds, of what was told and the last tick.
+    fn until(&mut self, holds: impl Fn(&[News], Option<&Latest>) -> bool) -> Option<Latest> {
+        let ends = Instant::now() + PATIENCE;
+        loop {
+            self.news.extend(self.performer.news());
+            let latest = self.performer.latest();
+            if holds(&self.news, latest.as_ref()) {
+                return latest;
+            }
+            let left = ends.saturating_duration_since(Instant::now());
+            let woken = self.woken.recv_timeout(left);
+            woken.unwrap_or_else(|_| panic!("it did not come: {:?}", self.news));
+        }
+    }
+
+    fn saves(&self, program: &str) {
+        std::fs::write(&self.call.program, program).unwrap();
+    }
+
+    fn told(&self, is: impl Fn(&Told) -> bool) -> bool {
+        self.news
+            .iter()
+            .any(|news| matches!(news, News::Told(told) if is(told)))
+    }
+
+    /// Closes the window, and gives the recording.
+    fn closed(self) -> String {
+        drop(self.performer);
+        let record = std::fs::read_to_string(self.folder.join("record.fuga")).unwrap_or_default();
+        std::fs::remove_dir_all(self.folder).unwrap();
+        record
+    }
+}
+
+fn is_taken(news: &[News]) -> bool {
+    news.iter()
+        .any(|news| matches!(news, News::Told(Told::Took { .. })))
+}
+
+/// The pictures that a rehearsal of a recording gives, tick by tick.
+fn rehearsed(record: &str, ticks: usize) -> Vec<Option<Picture>> {
+    let program = Program {
+        text: record,
+        size: SIZE,
+    };
+    let outcome = run(&program, &Recording::of_block(record, ticks));
+    let Outcome::Values { ticks, .. } = outcome else {
+        panic!("{outcome:?}")
+    };
+    let pictures = ticks
+        .iter()
+        .map(|tick| tick.value.as_ref().and_then(|of| Picture::of(of).ok()));
+    pictures.collect()
+}
+
+/// Whether it tells that a performance of this text begins.
+fn begins(news: &News, text: &str) -> bool {
+    matches!(news, News::Begins(of) if of.text() == text)
+}
+
+/// What the window shows is what a rehearsal of the recording gives in the same tick, also behind a line that came in.
+#[test]
+fn a_recording_computes_what_was_shown() {
+    let mut performance = Performance::of("recording", PROGRAM);
+    let first = performance.until(|_, latest| latest.is_some()).unwrap();
+    performance.performer.send("light 0.75".to_string());
+    performance.until(|news, _| is_taken(news));
+    // The line may take hold only in the next tick of `main`.
+    let least = first.number + 4;
+    let behind = performance.until(|_, latest| latest.is_some_and(|of| of.number > least));
+    let behind = behind.unwrap();
+    assert!(begins(&performance.news[0], PROGRAM));
+    let record = performance.closed();
+    let pictures = rehearsed(&record, behind.number);
+    for of in [first, behind] {
+        assert!(of.picture.is_some());
+        assert_eq!(of.picture, pictures[of.number - 1], "tick {}", of.number);
+    }
+}
+
+/// A saved file takes the place of the program; one with an error leaves it there.
+#[test]
+fn a_saved_file_comes_in() {
+    let mut performance = Performance::of("saved", PROGRAM);
+    performance.until(|_, latest| latest.is_some());
+    performance.saves("(Control light");
+    performance.until(|news, _| matches!(news.last(), Some(News::Told(Told::Kept { .. }))));
+    performance.saves(&PROGRAM.replace("0.0001", "0.0002"));
+    performance.until(|news, _| matches!(news.last(), Some(News::Told(Told::Swapped { .. }))));
+    performance.until(|_, latest| latest.is_some());
+    assert!(!performance.told(|of| matches!(of, Told::Stops(_))));
+    assert!(performance.closed().contains(";; === swap"));
+}
+
+/// Where the first program has an error, the next one that is saved begins, and only that is recorded.
+#[test]
+fn a_program_with_an_error_waits_for_the_next() {
+    let mut performance = Performance::of("anew", "(control light)");
+    performance.until(|news, _| news.last() == Some(&News::Ended(None)));
+    assert!(
+        performance.told(|of| matches!(of, Told::Findings(all) if all.iter().any(|of| of.error)))
+    );
+    performance.saves(PROGRAM);
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
+    let latest = performance.until(|_, latest| latest.is_some()).unwrap();
+    let record = performance.closed();
+    assert!(record.starts_with(PROGRAM));
+    assert_eq!(
+        rehearsed(&record, latest.number).pop(),
+        Some(latest.picture)
+    );
+}
+
+/// Where the engine stops, the next program that is saved begins, and has a recording of its own.
+#[test]
+fn after_a_stop_another_one_begins() {
+    // The engine lacks what stands in the branch, or the number leaves the finite ones there.
+    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let mut performance = Performance::of("stops", &stops);
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    performance.saves(PROGRAM);
+    performance.until(|news, _| news.iter().any(|of| begins(of, PROGRAM)));
+    let latest = performance.until(|_, latest| latest.is_some()).unwrap();
+    let second = performance.folder.join("record-2.fuga");
+    let second = std::fs::read_to_string(second).unwrap();
+    assert!(performance.closed().starts_with(&stops));
+    assert!(second.starts_with(PROGRAM));
+    assert_eq!(
+        rehearsed(&second, latest.number).pop(),
+        Some(latest.picture)
+    );
+}
+
+/// Where the engine has stopped, the program can also begin anew without a change.
+#[test]
+fn a_program_begins_anew_when_asked() {
+    let stops = PROGRAM.replace("(* l (+", "(* (if (> n 3) (/ l 0.0) l) (+");
+    let mut performance = Performance::of("again", &stops);
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    performance.news.clear();
+    performance.performer.again();
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+    assert!(begins(&performance.news[0], &stops));
+    // It is read anew, so where its file is gone that is told, and it can still come back.
+    std::fs::remove_file(&performance.call.program).unwrap();
+    performance.news.clear();
+    performance.performer.again();
+    performance.until(|news, _| matches!(news.last(), Some(News::Ended(Some(_)))));
+    performance.saves(PROGRAM);
+    performance.until(|_, latest| latest.is_some());
+    performance.closed();
+}
+
+/// How often a device was opened by [`lost`].
+static OPENED: AtomicUsize = AtomicUsize::new(0);
+
+/// A device that is lost as soon as something is to be computed.
+struct Lost;
+
+impl Device for Lost {
+    fn texels(&mut self, _: &Kernel, _: &[u32], _: Outside<'_>) -> Result<Given, Refusal> {
+        Err(Refusal::Lost("the driver broke down".to_string()))
+    }
+}
+
+fn lost() -> Result<Opened, String> {
+    OPENED.fetch_add(1, Ordering::Relaxed);
+    Ok(Box::new(Lost))
+}
+
+/// Where the device was lost, the next performance opens another one.
+#[test]
+fn each_performance_opens_its_own_device() {
+    let mut performance = Performance::on("lost", PROGRAM, Some(lost));
+    for opened in 1..4 {
+        performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+        assert!(performance.told(|of| matches!(of, Told::Stops(_))));
+        assert_eq!(OPENED.load(Ordering::Relaxed), opened);
+        performance.news.clear();
+        performance.performer.again();
+    }
+    performance.closed();
+}
+
+/// Computes with the beginning of a film and with a photo, and plays a sound.
+const WITH_FILES: &str = "\
+(Image foto :file \"foto.png\")
+(Video film :file \"steady.mp4\")
+(Sound ton :file \"tone.ogg\")
+(AudioOut boxen)
+(let [n (+ (prev n 0) 1) t (seconds 0.0)]
+  (do
+    (output boxen (audio ton))
+    (generate (rel 1.0) (fn [p]
+      (let [a (sample (texture film t) p.uv)
+            b (sample (texture foto) p.uv)]
+        (rgb a.r (* 0.5 (+ a.g b.g)) b.b))))))";
+
+fn files() -> Arc<dyn Media> {
+    Arc::new(Files::default())
+}
+
+/// The first so many different pictures of a program, as `play` gives them on the CPU.
+fn played(call: &Call, count: usize) -> Vec<Picture> {
+    let (project, _) = Watched::gathered(&call.program, &call.others, None).unwrap();
+    let (_lines, lines) = channel();
+    let performance = command::Performance {
+        size: call.size,
+        ticks: None,
+        lines: &lines,
+        writes: false,
+        changes: None,
+    };
+    let mut pictures = Vec::new();
+    let begun = Instant::now();
+    let mut keep = |_, picture| {
+        if pictures.last() != Some(&picture) {
+            pictures.push(picture);
+        }
+        match pictures.len() < count && begun.elapsed() < PATIENCE {
+            true => Ok(None),
+            false => Err("these are all".to_string()),
+        }
+    };
+    let project = project.with_media(Some(files()));
+    let keep: Option<command::Keep<'_>> = Some(&mut keep);
+    let ends = command::perform(
+        &project,
+        &performance,
+        None,
+        in_short,
+        keep,
+        &mut |_| Ok(()),
+    );
+    assert!(ends.is_err());
+    assert_eq!(pictures.len(), count);
+    pictures
+}
+
+/// A program shows its films and photos and has its sounds in the window as with `play`, also where a GPU computes with
+/// them, where it begins anew and where another version takes its place.
+#[test]
+fn films_photos_and_sounds_are_there_in_every_performance() {
+    let later = WITH_FILES.replace("(seconds 0.0)", "(seconds 1.0)");
+    let stops = WITH_FILES.replace("(seconds 0.0)", "(seconds (if (> n 9) (/ 0.0 0.0) 0.0))");
+    // Without that part of the engine nobody reads them.
+    let mut without = Performance::with("no-files", WITH_FILES, true, Parts::default());
+    let nothing = without.until(|_, latest| latest.is_some()).unwrap();
+    let first = Some(played(&without.call, 1).remove(0));
+    assert!(nothing.picture.is_some() && nothing.picture != first);
+    without.saves(&later);
+    // Until the later one is unpacked, there is none.
+    let second = Some(played(&without.call, 2).remove(1));
+    assert!(second != first);
+    without.closed();
+
+    for (name, device) in [
+        ("files", None),
+        ("files-gpu", Some(fugator_gpu::open as Opens)),
+    ] {
+        let parts = Parts {
+            device,
+            media: Some(files),
+        };
+        let mut performance = Performance::with(name, &stops, true, parts);
+        let shows_it = |performance: &mut Performance| {
+            performance.news.clear();
+            let latest = performance.until(|_, latest| latest.is_some()).unwrap();
+            for file in ["foto", "film", "ton"] {
+                let is_open = |told: &Told| matches!(told, Told::Device { name, state: State::Open(_) } if name == file);
+                assert!(performance.told(is_open), "{:?}", performance.news);
+            }
+            assert_eq!(latest.picture, first);
+        };
+        let ends = |performance: &mut Performance| {
+            performance.until(|news, _| matches!(news.last(), Some(News::Ended(_))));
+        };
+        shows_it(&mut performance);
+        ends(&mut performance);
+        performance.performer.again();
+        shows_it(&mut performance);
+        ends(&mut performance);
+        performance.saves(WITH_FILES);
+        shows_it(&mut performance);
+        performance.saves(&later);
+        performance.until(|_, latest| latest.is_some_and(|of| of.picture == second));
+        assert!(performance.told(|of| matches!(of, Told::Swapped { .. })));
+        performance.closed();
+    }
+}
+
+/// Without a program, or with a recording that would go over another file, nothing begins.
+#[test]
+fn what_cannot_begin_says_why() {
+    let folder = std::env::temp_dir().join(format!("fugator-window-{}-none", std::process::id()));
+    std::fs::create_dir(&folder).unwrap();
+    let mut call = Call {
+        program: folder.join("a.fuga"),
+        others: Vec::new(),
+        size: SIZE,
+        record: None,
+        confirm: false,
+    };
+    let problem = |call: &Call| Performer::of(call, Parts::default(), || {}).err().unwrap();
+    assert!(problem(&call).contains("a.fuga"));
+    std::fs::write(&call.program, PROGRAM).unwrap();
+    std::fs::write(folder.join("b"), "").unwrap();
+    call.record = Some(folder.join("b"));
+    assert!(problem(&call).contains("there is a file already"));
+    std::fs::remove_dir_all(folder).unwrap();
+}

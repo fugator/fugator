@@ -9,10 +9,10 @@
 use std::collections::{HashMap, HashSet};
 
 use super::record::Builder;
-use super::{CORE_FORMS, LETTERS, Role, Walk};
-use crate::leaf::{self, Initial};
+use super::{CORE_FORMS, Role, Walk};
+use crate::leaf::{self, Kind};
 use crate::module;
-use crate::part::FAULT;
+use crate::part;
 use crate::sign::Sign;
 
 /// What the name of a definition means at the head of a call or as a value.
@@ -22,15 +22,14 @@ pub(super) enum Meaning {
     Operator(usize),
     /// It builds a value.
     Builder(Builder),
-    /// The checker cannot say what it means. The state and the effects of this `defop` count all the same,
-    /// the first of the name, where it is written as one.
-    Hole(Option<usize>),
+    /// The checker cannot say what it means, so it means no operator (FIND-12).
+    Hole,
+    /// The same of a method.
+    HoleOfAMethod,
     /// A record or a case that is like a hole: what it gives, the checker cannot say, but no function runs
     /// in it (INCR-20).
     Unbuilt,
-    /// A case of the second of two enums that have one name: only the first is built.
-    OfASecond,
-    /// A `defop` that is not written as it must be: each use of the name has some type, which nothing says.
+    /// A `defop` with an option that no rule explains: each use of the name has some type, which nothing says.
     Unread,
 }
 
@@ -69,6 +68,8 @@ struct TypeName<'a> {
     text: &'a str,
     /// The enum of a case, by its name.
     case_of: Option<&'a str>,
+    /// The leaf of the name.
+    node: usize,
     line: u32,
 }
 
@@ -83,12 +84,18 @@ pub(super) struct Definitions<'a> {
     pub(super) cases: HashMap<&'a str, (usize, usize)>,
     /// The interfaces in the same way.
     pub(super) interfaces: HashMap<&'a str, usize>,
-    /// Every name that is like a hole.
-    pub(super) holes: HashSet<&'a str>,
+    /// Every name that is like a hole, and whether that is so because two definitions have it (TYPE-33).
+    pub(super) holes: HashMap<&'a str, bool>,
+    /// Whether one of these names is `derive`, which then is no form (LET-11).
+    pub(super) names_derive: bool,
+    /// Whether a `defop` anywhere has it.
+    pub(super) hides_derive: bool,
     /// Every form that defines a name, in the order of the text.
     all: Vec<Definition>,
-    /// The patterns that are written like a definition. They are none.
+    /// The patterns that are written like a definition. The checker does not look at one as such.
     pub(super) in_patterns: HashSet<usize>,
+    /// The brackets that are no call, whatever their first word is.
+    no_calls: HashSet<usize>,
     /// Each `defop` that is an own sign, which is no name (SIGN-02); none for one that is not written as its
     /// chapter says.
     pub(super) signs: HashMap<usize, Option<Sign>>,
@@ -99,11 +106,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn gather_definitions(&mut self, unmet: &HashSet<usize>) {
         let tree = self.tree;
         let tops = tree.tops();
+        self.definitions.no_calls = module::no_calls_in(tree, 0..tree.size());
         let named = (0..tree.size()).filter_map(|node| {
             let &[head, name, ..] = tree.call_of(node)? else {
                 return None;
             };
-            if tree.is_a_branch(node) {
+            if self.is_no_call(node) {
                 return None;
             }
             Some((
@@ -113,24 +121,26 @@ impl<'t, 'a> Walk<'t, 'a> {
                 tree.name(name)?,
             ))
         });
+        let named: Vec<_> = named.collect();
         let types = named
-            .clone()
+            .iter()
             .filter(|of| matches!(of.1, Sort::Record | Sort::Enum));
         let types: HashSet<&str> = types.map(|of| of.3).collect();
+        // Whether a `defop` with a type that is a path or has a prefix that no module has is an own sign, and for which
+        // types, shows only the repair (FIND-12).
+        let is_unread = |of: usize| {
+            let mut words = (of..tree.end(of)).filter_map(|k| tree.leaf(k));
+            words.any(|word| leaf::kind(word) == Kind::FieldPath || module::is_prefixed(word))
+        };
+        let is_own =
+            |of: usize| is_unread(of) || tree.leaf(of).is_some_and(|word| types.contains(word));
         for (node, sort, name, _) in named {
-            if let Some(written) = tree.sign(node, |of| {
-                tree.leaf(of).is_some_and(|of| types.contains(of))
-            }) {
-                let written = written.ok();
-                // The model takes what the types of an own sign are written with for a part of its name.
-                let breaks = |of: &str| of.contains('.') || module::is_prefixed(of);
-                if written
-                    .iter()
-                    .flat_map(|sign| &sign.types)
-                    .any(|of| breaks(of))
-                {
-                    self.unstated_at(node, FAULT);
-                }
+            if let Some(written) = tree.sign(node, is_own) {
+                let written = written.ok().filter(|_| {
+                    let parameters = tree.parameters(tree.children(node)[2]);
+                    let mut types = parameters.iter().flatten().map(|parameter| parameter.of);
+                    !types.any(is_unread)
+                });
                 self.definitions.signs.insert(node, written);
                 continue;
             }
@@ -145,18 +155,36 @@ impl<'t, 'a> Walk<'t, 'a> {
                 top: tops[top],
             });
         }
+        self.definitions.names_derive = self.has_the_name("derive");
+        self.definitions.hides_derive = module::names_derive(self.tree, self.tree.tops());
         self.definitions.holes = self.names_like_holes(unmet);
     }
 
+    /// Whether a definition gives this name to a value or a call.
+    pub(super) fn has_the_name(&self, name: &str) -> bool {
+        self.definitions.all.iter().any(|of| match of.sort {
+            Sort::Operator | Sort::Record => self.leaf(of.name) == Some(name),
+            Sort::Enum | Sort::Interface => {
+                of.node == of.top && self.is_well_written(of) && self.names_in(of).contains(&name)
+            }
+        })
+    }
+
     /// The names that are like holes: of a definition that is not written as one or does not stand on the
-    /// top level, and of two definitions (TYPE-33). None of a definition where the checker does not look: a
-    /// value or a call that names it has no type ([`Walk::give_meanings`]), and that is all.
-    fn names_like_holes(&self, unmet: &HashSet<usize>) -> HashSet<&'a str> {
-        let mut holes = HashSet::new();
+    /// top level, of two definitions (TYPE-33), of a built-in type or case (MOD-31), and a case that only the
+    /// second of two enums of one name has; also of an operator or a record where the checker does not look, and a word
+    /// with a prefix that means nothing (MOD-23).
+    fn names_like_holes(&self, unmet: &HashSet<usize>) -> HashMap<&'a str, bool> {
+        let (mut holes, mut twice) = (HashSet::new(), HashSet::new());
+        let (mut first, mut second) = (HashSet::<&str>::new(), HashSet::new());
+        let mut enums = HashSet::new();
         let mut places: HashMap<&'a str, usize> = HashMap::new();
         for of in &self.definitions.all {
             let text = self.leaf(of.name).expect("a name");
             if unmet.contains(&of.node) {
+                if matches!(of.sort, Sort::Operator | Sort::Record) {
+                    holes.insert(text);
+                }
                 continue;
             }
             let is_read = of.node == of.top && self.is_well_written(of);
@@ -167,13 +195,36 @@ impl<'t, 'a> Walk<'t, 'a> {
             if is_read {
                 names.extend(self.names_in(of));
             }
-            for name in names {
-                if *places.entry(name).or_insert(of.top) != of.top {
-                    holes.insert(name);
+            if matches!(of.sort, Sort::Enum) && is_read {
+                match enums.insert(text) {
+                    true => first.extend(&names[1..]),
+                    false => second.extend(&names[1..]),
+                }
+            }
+            let types = match of.sort {
+                Sort::Operator => 0,
+                Sort::Interface => 1,
+                Sort::Record | Sort::Enum => names.len(),
+            };
+            let types = names[..types].iter();
+            holes.extend(types.filter(|name| module::is_built_in(module::written(name))));
+            let mut methods = HashSet::new();
+            for (k, name) in names.into_iter().enumerate() {
+                let is_a_second_method =
+                    matches!(of.sort, Sort::Interface) && k > 0 && !methods.insert(name);
+                if *places.entry(name).or_insert(of.top) != of.top || is_a_second_method {
+                    twice.insert(name);
                 }
             }
         }
-        holes
+        holes.extend(second.difference(&first));
+        let unseen = self.tree.nodes().iter().enumerate();
+        let unseen = unseen.filter(|(_, of)| of.unseen().is_some_and(|unseen| unseen.prefixed));
+        let words = unseen.filter_map(|(node, _)| self.leaf(node));
+        holes.extend(words.map(module::without_fields));
+        let only_once = holes.difference(&twice).map(|&name| (name, false));
+        let twice = twice.iter().map(|&name| (name, true));
+        only_once.chain(twice).collect()
     }
 
     fn is_well_written(&self, of: &Definition) -> bool {
@@ -227,22 +278,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             let name = self.leaf(of.name).expect("a name");
             let meaning = match self.out.roles[of.node] {
-                Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
-                // With `:gpu` it is like one that is not written as it must be (box `options`).
+                _ if holes.contains_key(name) => Meaning::Hole,
                 Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
-                // Where no expression stands the checker does not look at it.
-                _ if matches!(
-                    self.tree.head(of.top),
-                    Some("defrecord" | "defenum" | "definterface")
-                ) =>
-                {
-                    Meaning::Hole(None)
-                }
-                _ => Meaning::Unread,
+                // One with `:gpu` (box `options`).
+                Role::Defop(_) => Meaning::Unread,
+                // It is not written as it must be, or stands where the checker does not look at it (FIND-12).
+                _ => Meaning::Hole,
             };
             meanings.entry(name).or_insert(meaning);
         }
-        let built = |name, builder| match holes.contains(name) {
+        let built = |name, builder| match holes.contains_key(name) {
             true => Meaning::Unbuilt,
             false => Meaning::Builder(builder),
         };
@@ -254,9 +299,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             let is_on_the_top = of.node == of.top;
             if of.sort == Sort::Enum && is_on_the_top && !types.contains_key(&of.node) {
                 let parts = self.tree.enum_parts(self.tree.children(of.node));
-                for (case, _) in parts.into_iter().flat_map(|parts| parts.parts) {
-                    of_a_second.extend(self.leaf(case));
-                }
+                let parts = parts.into_iter().flat_map(|parts| parts.parts);
+                of_a_second.extend(parts.filter_map(|(case, _)| self.leaf(case)));
             }
             if of.sort != Sort::Record {
                 continue;
@@ -274,11 +318,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             meanings.entry(name).or_insert(meaning);
         }
         for name in of_a_second {
-            let meaning = match holes.contains(name) {
-                true => Meaning::Unbuilt,
-                false => Meaning::OfASecond,
-            };
-            meanings.entry(name).or_insert(meaning);
+            meanings.entry(name).or_insert(Meaning::Unbuilt);
         }
         for (k, defop) in self.out.defops.iter().enumerate() {
             let Some((interface, number)) = defop.method else {
@@ -286,8 +326,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let name = self.out.interfaces[interface].name_of(number);
             let name = self.leaf(name).expect("a name");
-            let meaning = match holes.contains(name) {
-                true => Meaning::Hole(None),
+            let meaning = match holes.contains_key(name) {
+                true => Meaning::HoleOfAMethod,
                 false => Meaning::Operator(k),
             };
             meanings.entry(name).or_insert(meaning);
@@ -313,7 +353,11 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// them for the same reason: which type they name says nothing (FIND-10).
     pub(super) fn unmet_instances(&self) -> HashSet<usize> {
         let all = 0..self.tree.size();
-        all.filter(|&node| self.is_for_an_instance(node) && !self.is_met(node))
+        let is_met = |node: usize| {
+            // The head can be what a `let` binds (LET-11).
+            self.is_met(node) && !matches!(self.out.roles[node], Role::Apply(_))
+        };
+        all.filter(|&node| self.is_for_an_instance(node) && !is_met(node))
             .collect()
     }
 
@@ -323,29 +367,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         is_there && !self.definitions.in_patterns.contains(&node)
     }
 
-    /// Whether a form that defines a name has it at this node.
-    pub(super) fn is_the_name_of_a_definition(&self, node: usize) -> bool {
-        self.definitions.all.iter().any(|of| of.name == node)
+    /// Whether this bracket is no call, whatever its first word is: a branch, a field, a case, a payload, an entry.
+    pub(super) fn is_no_call(&self, node: usize) -> bool {
+        self.definitions.no_calls.contains(&node)
     }
 
-    /// Whether a definition that does not stand on the top level defines the name of this path; then what it
-    /// names is like a hole (FIND-12), and whether the model follows that where a value or a call names it: not
-    /// for an enum, an interface or a record with a small letter, nor for a name with a prefix where the checker
-    /// does not look at the definition.
-    pub(super) fn is_defined_beside_the_top(&self, path: &str) -> Option<bool> {
-        let name = module::without_fields(path);
-        let all = self.definitions.all.iter();
-        let beside = all.filter(|of| of.node != of.top && self.leaf(of.name) == Some(name));
-        let is_followed = |of: &Definition| {
-            let is_named = match of.sort {
-                Sort::Operator => true,
-                Sort::Record => module::without_a_prefix(name).starts_with(char::is_uppercase),
-                Sort::Enum | Sort::Interface => false,
-            };
-            is_named && (!module::is_prefixed(name) || self.is_met(of.node))
+    /// Whether the first definition of this name, as a value or a call finds it, stands below the top level: then what
+    /// the name means is like a hole (FIND-12).
+    pub(super) fn is_defined_below_the_top(&self, name: &str) -> bool {
+        let first = |sort| {
+            let mut all = self.definitions.all.iter();
+            all.find(|of| of.sort == sort && self.leaf(of.name) == Some(name))
         };
-        let followed: Vec<bool> = beside.map(is_followed).collect();
-        (!followed.is_empty()).then(|| followed.contains(&true))
+        let first = first(Sort::Operator).or_else(|| first(Sort::Record));
+        first.is_some_and(|of| of.node != of.top)
     }
 
     /// Whether the same names are like holes where these definitions are not met.
@@ -358,27 +393,33 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// core form (LET-10), one with a prefix (MOD-24) or a built-in one (MOD-31). A finding stands at the
     /// definition (FIND-07).
     pub(super) fn names_of_definitions(&mut self) {
-        let mut operators: Vec<(&'a str, u32)> = Vec::new();
-        let mut methods: Vec<(&'a str, u32)> = Vec::new();
-        let (mut types, mut interfaces) = (Vec::new(), Vec::new());
+        // The operators and the methods, each with its place, whether it is a method, and its line.
+        let mut functions: Vec<(usize, bool, &'a str, u32)> = Vec::new();
+        let mut types = Vec::new();
         // The names that are bound, each with its line.
         let mut bound: Vec<(&'a str, u32)> = Vec::new();
+        let mut in_a_broken_use = false;
         for of in &self.definitions.all {
+            let text = self.leaf(of.name).expect("a name");
             if !self.is_met(of.node) {
+                // The model finds the prefix there too, though nothing is checked in such a form (FIND-10, MOD-24).
+                let around = self.tree.head(of.top);
+                in_a_broken_use |=
+                    matches!(around, Some("use" | "module")) && module::is_prefixed(text);
                 continue;
             }
-            let text = self.leaf(of.name).expect("a name");
             let line = self.line(of.node);
             let own = TypeName {
                 text,
                 case_of: None,
+                node: of.name,
                 line,
             };
             let is_read = matches!(self.out.roles[of.node], Role::Definition);
             let children = self.tree.children(of.node);
             match of.sort {
                 Sort::Operator => {
-                    operators.push((text, line));
+                    functions.push((of.node, false, text, line));
                     bound.push((text, self.line(of.name)));
                 }
                 Sort::Record => {
@@ -394,41 +435,42 @@ impl<'t, 'a> Walk<'t, 'a> {
                         types.push(TypeName {
                             text: name,
                             case_of: Some(text),
+                            node: case,
                             line,
                         });
                         bound.push((name, self.line(case)));
                     }
                 }
                 Sort::Interface => {
-                    interfaces.push(own);
+                    types.push(own);
                     let parts = self.tree.interface_parts(of.node, &children[1..]);
                     let parts = parts.filter(|parts| is_read && parts.parameter.is_some());
                     for method in parts.into_iter().flat_map(|parts| parts.methods) {
                         let name = self.leaf(method.name).expect("a name");
-                        methods.push((name, self.line(method.node)));
+                        functions.push((method.node, true, name, self.line(method.node)));
                         bound.push((name, self.line(method.node)));
                     }
                 }
             }
         }
-        types.append(&mut interfaces);
-        for (names, others) in [(&operators, &methods), (&methods, &Vec::new())] {
-            let mut seen = HashSet::new();
-            for &(name, line) in names {
-                match leaf::initial(name) {
-                    Initial::Unsaid => self.unstated(LETTERS),
-                    Initial::Small if !name.starts_with("def") => {}
-                    _ => self.found("E-NAME-04", line),
-                }
-                if !seen.insert(name) {
-                    self.found("E-NAME-02", line);
-                }
-                let same = others.iter().filter(|&&(other, _)| other == name);
-                let lines: Vec<u32> = same.map(|&(_, other)| line.max(other)).collect();
-                for line in lines {
-                    self.found("E-NAME-02", line);
-                }
+        if in_a_broken_use {
+            self.unstated(part::FAULT);
+        }
+        types.sort_by_key(|of| of.node);
+        self.what_is_no_case(&types);
+        functions.sort_unstable();
+        // For each name whether an operator, and whether a method had it before.
+        let mut before: HashMap<&str, [bool; 2]> = HashMap::new();
+        for (_, is_a_method, name, line) in functions {
+            if !leaf::begins_small(name) || name.starts_with("def") {
+                self.found("E-NAME-04", line);
             }
+            // One finding at each, however many had it (IFACE-39).
+            let before = before.entry(name).or_default();
+            if before.contains(&true) {
+                self.found("E-NAME-02", line);
+            }
+            before[usize::from(is_a_method)] = true;
         }
         self.names_of_types(&types);
         for (name, line) in bound {
@@ -441,34 +483,66 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
+    /// The heads of patterns that name no case: a type or an interface of the program, or a field path (MATCH-12).
+    /// Beyond these it may be a case of the library: how many parts one has, the engine does not know (MATCH-04).
+    fn what_is_no_case(&mut self, types: &[TypeName<'a>]) {
+        for (node, case) in std::mem::take(&mut self.unknown_cases) {
+            if leaf::kind(case) == leaf::Kind::FieldPath || types.iter().any(|of| of.text == case) {
+                self.out.no_cases.insert(node);
+                continue;
+            }
+            match part::of_head(case) {
+                lacking @ (part::DEVICES | part::FAILURE) => self.unstated_at(node, lacking),
+                _ => self.open_at(node, part::LIBRARY),
+            }
+        }
+    }
+
     fn names_of_types(&mut self, types: &[TypeName<'a>]) {
-        // For each name the types and the cases that had it before.
+        // For each name whether a type had it before, and the enums with a case that had it.
         let mut before: HashMap<&str, (bool, HashSet<&str>)> = HashMap::new();
         for of in types {
-            match leaf::initial(of.text) {
-                Initial::Unsaid => self.unstated(LETTERS),
-                Initial::Capital => {}
-                _ => self.found("E-NAME-04", of.line),
+            if !leaf::begins_with_a_capital(of.text) {
+                self.found("E-NAME-04", of.line);
             }
             let (has_type, cases) = before.entry(of.text).or_default();
-            let found = match of.case_of {
-                None => [*has_type, !cases.is_empty(), false],
-                Some(own) => {
-                    let elsewhere = cases.iter().any(|&other| other != own);
-                    [cases.contains(own), elsewhere, *has_type]
-                }
+            let (of_one_sort, of_another) = match of.case_of {
+                None => (*has_type, !cases.is_empty()),
+                Some(own) => (cases.contains(own), *has_type),
             };
+            let in_another_enum = (of.case_of).is_some_and(|own| cases.iter().any(|of| *of != own));
             match of.case_of {
                 None => *has_type = true,
                 Some(own) => _ = cases.insert(own),
             }
-            for _ in found.into_iter().filter(|&is| is) {
-                self.found("E-NAME-02", of.line);
-            }
-            if module::is_built_in(module::written(of.text)) {
+            let is_built_in = module::is_built_in(module::written(of.text));
+            // REC-14, MOD-17, MOD-18, MOD-31.
+            for _ in [of_one_sort, in_another_enum, of_another, is_built_in]
+                .into_iter()
+                .filter(|&is| is)
+            {
                 self.found("E-NAME-02", of.line);
             }
         }
+    }
+
+    /// What the first definition of this sort says that has the name and is written as one. Beside a record an enum
+    /// may have the name as well (E-NAME-02): then an entry with one value means the record, and one with events the
+    /// enum.
+    pub(super) fn first_of<T>(
+        &self,
+        name: &str,
+        sort: Sort,
+        read: impl Fn(usize) -> Option<T>,
+    ) -> Option<T> {
+        if !self.definitions.types.contains_key(name) {
+            return None;
+        }
+        let mut all = self.definitions.all.iter();
+        all.find_map(|of| {
+            let is_it = of.sort == sort && of.node == of.top && self.leaf(of.name) == Some(name);
+            is_it.then(|| read(of.node)).flatten()
+        })
     }
 
     /// Whether the program defines no value and no function of this name but a record: then it stands as a
@@ -478,7 +552,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             None => true,
             Some(Meaning::Operator(_) | Meaning::Unread) => false,
             Some(Meaning::Builder(builder)) => builder.case.is_none(),
-            Some(Meaning::Hole(_) | Meaning::Unbuilt | Meaning::OfASecond) => {
+            Some(Meaning::Hole | Meaning::HoleOfAMethod | Meaning::Unbuilt) => {
                 let mut all = self.definitions.all.iter();
                 let is_of = |of: &&Definition| {
                     self.leaf(of.name) == Some(name)

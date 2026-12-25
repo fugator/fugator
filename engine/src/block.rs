@@ -30,11 +30,14 @@ pub(crate) fn script(text: &str) -> impl Iterator<Item = (u32, &str)> {
     lines.filter(|(_, line)| is_of_a_script(line))
 }
 
-/// Whether a line of a script stands in the text of a module after the first one.
-pub(crate) fn has_a_script_behind(text: &str) -> bool {
-    let lines = text.split('\n');
-    let mut behind = lines.skip_while(|line| line.trim_matches(is_space) != ";; ---");
-    behind.any(is_of_a_script)
+/// The number of the module of a block in whose text a line stands (ADR-0075 sentence 1).
+pub(crate) fn module(cuts: &[u32], line: u32) -> usize {
+    cuts.partition_point(|&cut| cut < line)
+}
+
+/// The number of the last module of a block, behind which stands what a run takes.
+pub(crate) fn last_module(text: &str) -> usize {
+    separators(text).len()
 }
 
 /// The text with one more `;` before each line of a script, so that it is none.
@@ -109,10 +112,13 @@ fn stage(line: &str, before: usize) -> Result<(Kind, usize, bool), &'static str>
     }
 }
 
-/// The text with an empty comment in the place of each line that divides a block, between modules or
-/// between versions.
+/// Whether a line divides a block, between modules or between versions.
+pub(crate) fn divides(line: &str) -> bool {
+    line.trim_matches(is_space) == ";; ---" || is_stage(line)
+}
+
+/// The text with an empty comment in the place of each line that divides a block.
 pub(crate) fn undivided(text: &str) -> String {
-    let divides = |line: &str| line.trim_matches(is_space) == ";; ---" || is_stage(line);
     let lines = text.split('\n');
     let lines = lines.map(|line| if divides(line) { ";;" } else { line });
     lines.collect::<Vec<_>>().join("\n")

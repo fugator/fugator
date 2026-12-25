@@ -58,7 +58,10 @@ impl<'t, 'a> Walk<'t, 'a> {
         let &[count, ref body @ ..] = items else {
             return self.broken(node, "E-FORM-03", items, context);
         };
-        let Some(n) = self.counted(count).filter(|_| !body.is_empty()) else {
+        if body.is_empty() {
+            return self.broken(node, "E-FORM-03", items, context);
+        }
+        let Some(n) = self.counted_or_to_come(count) else {
             return self.broken(node, "E-FORM-03", items, context);
         };
         // Its run is state (EVERY-03), and so is the count of its beat (EVERY-14).
@@ -71,9 +74,13 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn pulse_call(&mut self, node: usize, children: &[usize], context: Context) {
         let args = &children[1..];
         let counts = match *args {
-            [count] => Some((self.counted(count), Some(0))),
+            [count] => Some((self.counted_or_to_come(count), Some(0))),
             [count, word, phase] if self.leaf(word) == Some(":phase") => {
-                Some((self.counted(count), self.whole(phase)))
+                let first = match self.is_to_come(phase) {
+                    true => Some(0),
+                    false => self.whole(phase),
+                };
+                Some((self.counted_or_to_come(count), first))
             }
             _ => None,
         };

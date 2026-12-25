@@ -12,7 +12,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::read::{Bracket, Item, Tree};
 use crate::scope::{CORE_FORMS, TOP_LEVEL_FORMS};
 
@@ -103,14 +103,14 @@ pub(crate) struct Meanings<'t, 'a> {
     tree: &'t Tree<'a>,
     slots: Vec<Slot>,
     binds: Vec<Binds>,
-    /// The binders of a form whose whole body sees them.
+    /// The binders of a form whose whole body sees them, the innermost first.
     binders: HashMap<usize, Vec<usize>>,
     definitions: HashMap<&'a str, usize>,
     /// Every name that something but a `defop` binds: a head that is none of them need not be looked
     /// for.
     bound: HashSet<&'a str>,
-    /// The types of the program and the cases of its enums.
-    types: HashSet<&'a str>,
+    /// The types of the program, the cases of its enums and the methods of its interfaces.
+    given: HashSet<&'a str>,
 }
 
 /// The part of a name before its first point: a field path refers to it (LET-07).
@@ -128,7 +128,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
             binders: HashMap::new(),
             definitions: HashMap::new(),
             bound: HashSet::new(),
-            types: HashSet::new(),
+            given: HashSet::new(),
         };
         for &top in tree.tops() {
             let head = tree.head(top);
@@ -142,13 +142,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
             if let Some("defrecord" | "defenum" | "definterface") = head {
                 let children = tree.children(top);
                 let name = children.get(1).and_then(|&name| tree.name(name));
-                let cases = children.iter().skip(2).filter_map(|&case| tree.head(case));
-                out.types.extend(name);
-                out.types.extend(cases.filter(|_| head == Some("defenum")));
+                let parts = children.iter().skip(2).filter_map(|&part| tree.head(part));
+                out.given.extend(name);
+                out.given
+                    .extend(parts.filter(|_| head != Some("defrecord")));
             }
-            let declares = |head: &str| {
-                TOP_LEVEL_FORMS.contains(&head) || head.starts_with(|c: char| c.is_uppercase())
-            };
+            let declares =
+                |head: &str| TOP_LEVEL_FORMS.contains(&head) || leaf::begins_with_a_capital(head);
             out.slots[top] = match head.is_some_and(declares) {
                 true => Slot::Form,
                 false => Slot::Top,
@@ -180,9 +180,9 @@ impl<'t, 'a> Meanings<'t, 'a> {
     }
 
     /// The head of a call or a form, if the text means the form by it: a binding or a `defop` hides
-    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type or a case of
-    /// the program hides a name of the library (MOD-30), but not at the head of a declaration
-    /// (TICK-05).
+    /// the head of a rewrite, never a core form (LET-10, LET-11, DEFOP-08), and a type, a case or a
+    /// method of the program hides it and a name of the library (MOD-30), but not at the head of a
+    /// declaration (TICK-05).
     pub(crate) fn form(&self, node: usize) -> Option<&'a str> {
         let head = self.tree.head(node)?;
         let is_bound = || {
@@ -190,7 +190,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
             let any = self.bound.contains(head) || self.definitions.contains_key(head);
             any && self.means(head_node) != Meaning::Free
         };
-        let is_hidden = || self.types.contains(head) || is_bound();
+        let is_hidden = || self.given.contains(head) || is_bound();
         let stays = self.slots[node] == Slot::Form || CORE_FORMS.contains(&head);
         (stays || !is_hidden()).then_some(head)
     }
@@ -247,13 +247,13 @@ impl<'t, 'a> Meanings<'t, 'a> {
     /// Whether a node is a type, as in `(pool Int :capacity 4)` or `(list (List Int))`: a bare name
     /// that a capital leads (TICK-05) and that nothing binds, or a type over others.
     fn is_a_type(&self, node: usize) -> bool {
-        if let Some("List" | "Fn" | "Events" | "Op" | "Seq" | "Option") = self.form(node) {
+        if let Some("List" | "Fn" | "Events" | "Seq" | "Option" | "Pair" | "Map") = self.form(node)
+        {
             return true;
         }
         let name = self.tree.name(node);
         name.is_some_and(|name| {
-            leaf::initial(name) == Initial::Capital
-                && self.seen_from(node, name, false) == Meaning::Free
+            leaf::begins_with_a_capital(name) && self.seen_from(node, name, false) == Meaning::Free
         })
     }
 
@@ -286,6 +286,30 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
+    /// What stands in place of a name in a `let`, a `fn` or a `for-each`: one, or a vector of two
+    /// that takes a pair apart (DATA-04 to DATA-06).
+    fn binder_or_pair(&mut self, node: usize) -> Slot {
+        let tree = self.tree;
+        if !tree.takes_apart(node) {
+            return self.binder(node);
+        }
+        for &name in tree.children(node) {
+            self.slots[name] = self.binder(name);
+        }
+        Slot::Part
+    }
+
+    /// The names that these give, where each is one or a vector that takes a pair apart, the
+    /// innermost first: those of a vector stand in a `let` around the body, so they hide a name
+    /// beside it, and the last one hides the others.
+    fn innermost_first(&self, binders: &[usize]) -> Vec<usize> {
+        let tree = self.tree;
+        let (vectors, names): (Vec<usize>, Vec<usize>) =
+            binders.iter().partition(|&&of| tree.takes_apart(of));
+        let of_vectors = vectors.iter().rev().flat_map(|&of| tree.children(of));
+        of_vectors.copied().chain(names).collect()
+    }
+
     fn pattern(&mut self, node: usize) -> Slot {
         match self.tree.nodes()[node].item {
             Item::Leaf(_) => self.binder(node),
@@ -316,7 +340,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.binds[node] = Binds::Let;
                     for (k, &item) in items.iter().enumerate() {
                         self.slots[item] = match k % 2 {
-                            0 => self.binder(item),
+                            0 => self.binder_or_pair(item),
                             _ => Slot::Bound,
                         };
                     }
@@ -325,6 +349,18 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "if" => self.branches(children, 2),
             "catch" | "try" => self.branches(children, 1),
+            "cond" => {
+                // COND-01: a case is a pair of a condition and a value, and the last one stands behind `:else`.
+                self.branches(children, 1);
+                for part in tree.parts_of_cond(node) {
+                    if tree.is_a_case(part) {
+                        self.slots[part[0]] = Slot::Part;
+                        self.body(tree.children(part[0]), 1);
+                    } else if let &[one] = part {
+                        self.slots[one] = value;
+                    }
+                }
+            }
             "match" | "xfade" => {
                 // MATCH-09, FADE-22: a branch is a pair of a pattern and an expression.
                 let mut k = 2;
@@ -344,7 +380,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 1;
                 }
             }
-            "fn" => self.parameters(node, children, 1),
+            "fn" => self.parameters(node, children, 1, true),
             "for-each" => {
                 self.body(children, 2);
                 if let Some(&vector) = children.get(1)
@@ -368,7 +404,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
             }
             "reset-when" | "every-when" | "when" | "hold-when" | "every" => self.body(children, 2),
             "frame" => self.body(children, 1),
-            "control" | "fired?" | "stored" | "Save" => self.words(&children[1..], 1),
+            "control" | "fired?" | "stored" | "Save" | "file" | "audio" | "ended?" | "duration"
+            | "ok?" | "ready?" | "age" => self.words(&children[1..], 1),
             "port" => self.words(&children[1..], 2),
             "output" if children.len() > 2 => self.words(&children[1..], 1),
             "send" => {
@@ -391,7 +428,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     self.slots[method] = Slot::Part;
                     if let Some(parts) = tree.call_of(method) {
                         self.slots[parts[0]] = Slot::Word;
-                        self.parameters(method, parts, 1);
+                        self.parameters(method, parts, 1, false);
                     }
                 }
             }
@@ -432,24 +469,32 @@ impl<'t, 'a> Meanings<'t, 'a> {
         (pattern..tree.end(pattern)).filter(is_bound).collect()
     }
 
-    /// The names in the vector at this number, and the body behind it (FN-01).
-    fn parameters(&mut self, form: usize, children: &[usize], at: usize) {
+    /// The names in the vector at this number, and the body behind it (FN-01). Only a `fn` takes a pair apart
+    /// there (DATA-04).
+    fn parameters(&mut self, form: usize, children: &[usize], at: usize, is_a_fn: bool) {
         self.body(children, at + 1);
         if let Some(&vector) = children.get(at)
             && let Some(items) = self.tree.square(vector)
         {
-            // A method of an instance may name the types of its parameters, too.
+            // A parameter with its type is none of a method of an instance (IFACE-09), whose body is read all the
+            // same. In a `fn` with one nothing else is read, so its body may know the name.
             let names = items.iter().map(|&item| match self.tree.call_of(item) {
-                Some(&[name, ..]) => name,
+                Some(&[name, ..]) if is_a_fn => name,
                 _ => item,
             });
-            let names: Vec<usize> = names.collect();
+            let mut names: Vec<usize> = names.collect();
             self.unread(&[vector]);
             for &name in &names {
-                self.slots[name] = self.binder(name);
+                self.slots[name] = match is_a_fn {
+                    true => self.binder_or_pair(name),
+                    false => self.binder(name),
+                };
             }
             self.slots[vector] = Slot::Part;
             self.binds[form] = Binds::Body;
+            if is_a_fn {
+                names = self.innermost_first(&names);
+            }
             self.binders.insert(form, names);
         }
     }
@@ -477,7 +522,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     k += 2;
                 }
                 None => {
-                    self.slots[items[k]] = self.binder(items[k]);
+                    self.slots[items[k]] = self.binder_or_pair(items[k]);
                     k += 1;
                     if let Some(&next) = next
                         && self.tree.keyword(next).is_none()
@@ -582,6 +627,25 @@ impl<'t, 'a> Meanings<'t, 'a> {
         }
     }
 
+    /// The names that this binder gives: itself, or those of the pair that it takes apart.
+    pub(crate) fn names_in(&self, binder: usize) -> impl Iterator<Item = usize> + '_ {
+        let parts = match self.tree.takes_apart(binder) {
+            true => self.tree.children(binder),
+            false => &[],
+        };
+        let alone = parts.is_empty().then_some(binder);
+        alone.into_iter().chain(parts.iter().copied())
+    }
+
+    /// The number among the binders of a `let` and their values of the one that gives this name.
+    fn number_beside(&self, form: usize, name: usize) -> usize {
+        let vector = self.tree.children(form)[1];
+        match self.tree.around(name) {
+            Some(around) if around != vector => self.tree.number(around),
+            _ => self.tree.number(name),
+        }
+    }
+
     /// What a name would mean at the place of a node, there as what a `prev` looks back at or not.
     pub(crate) fn seen_from(&self, node: usize, name: &str, back: bool) -> Meaning {
         let tree = self.tree;
@@ -600,10 +664,11 @@ impl<'t, 'a> Meanings<'t, 'a> {
                 Binds::Let => {
                     let items = tree.children(tree.children(form)[1]);
                     // LET-18: of two bindings of one name the first counts.
-                    let first = items.iter().copied().step_by(2).find(is_it);
+                    let mut names = items.iter().step_by(2).flat_map(|&of| self.names_in(of));
+                    let first = names.find(is_it);
                     // LET-06: a name is seen from its binding on.
                     first.filter(|&k| {
-                        let seen = at > 1 || tree.number(k) + 1 < below;
+                        let seen = at > 1 || self.number_beside(form, k) + 1 < below;
                         if !seen {
                             doubt |= later.is_some();
                             later = later.or(first);
@@ -615,7 +680,8 @@ impl<'t, 'a> Meanings<'t, 'a> {
                     let items = tree.children(tree.children(form)[1]);
                     let key = |k: usize| matches!(self.slots[items[k]], Slot::Body { .. });
                     let sees = at > 1 || at == 1 && key(below);
-                    items.iter().copied().find(is_it).filter(|_| sees)
+                    let names = self.innermost_first(items);
+                    names.into_iter().find(is_it).filter(|_| sees)
                 }
                 Binds::Body => {
                     let sees = matches!(self.slots[child], Slot::Body { .. });
@@ -681,6 +747,7 @@ impl<'t, 'a> Meanings<'t, 'a> {
 mod tests {
     use super::*;
     use crate::Size;
+    use crate::read::apart;
     use crate::{module, read, scope};
 
     /// Compares what each name means here with what `scope` says of it, and gives how many names it
@@ -688,28 +755,41 @@ mod tests {
     fn compared(text: &str) -> usize {
         let Ok(tree) = read::read(text) else { return 0 };
         let meanings = Meanings::of(&tree);
-        let Ok(program) = module::read(text, &tree, 0) else {
+        // The engine writes out what takes a pair apart. A name stands where it stood.
+        let pairs = apart::Names::of(&tree);
+        let written = tree.clone().with_pairs_apart(&pairs);
+        let Ok(program) = module::read(text, &written, None) else {
             return 0;
         };
-        let scoped = scope::resolve(&program.tree(&tree), &program.modules, Size::Unknown);
-        if scoped.unstated.is_some() {
+        let scoped = scope::resolve(&program.tree(&written), &program.modules, Size::Unknown);
+        if scoped.unstated.is_some() || !scoped.rewrites.is_empty() {
             return 0;
         }
+        let leaves = (0..tree.size()).filter(|&node| tree.leaf(node).is_some());
+        let at: HashMap<usize, usize> = leaves
+            .map(|node| (tree.nodes()[node].range().start, node))
+            .collect();
+        let old = |node: usize| at[&written.nodes()[node].range().start];
+        let is_a_pair = |node: usize| written.leaf(node).is_some_and(apart::is_a_pair);
         let (mut doubts, mut has_two) = (0, false);
         for of in &scoped.uses {
             let binding = &scoped.bindings[of.binding];
-            let binder = binding.name;
+            if is_a_pair(binding.name) {
+                continue;
+            }
+            let binder = old(binding.name);
             // A name bound twice in one form is an error, and `scope` counts its uses for that.
             let of_one_form = scoped
                 .bindings
                 .iter()
                 .filter(|b| b.form() == binding.form());
-            let is_it = |b: &&scope::Binding| tree.leaf(b.name) == tree.leaf(binder);
+            let is_it = |b: &&scope::Binding| written.leaf(b.name) == tree.leaf(binder);
             if of_one_form.filter(is_it).count() > 1 {
                 has_two = true;
                 continue;
             }
-            let means = meanings.means(of.node);
+            let used = old(of.node);
+            let means = meanings.means(used);
             let agrees = match means {
                 Meaning::Bound(node) => node == binder,
                 Meaning::Doubt => of.in_prev,
@@ -719,8 +799,8 @@ mod tests {
             assert!(
                 agrees,
                 "{:?} of line {} means {means:?} and not {binder} in\n{text}",
-                tree.leaf(of.node),
-                tree.nodes()[of.node].line
+                tree.leaf(used),
+                tree.nodes()[used].line
             );
         }
         // Where two could be meant is an error of its own (LET-04).
@@ -747,6 +827,10 @@ mod tests {
         let forms = [
             "(let [N E N E] E)",
             "(let [N E] E)",
+            "(let [[N M] (pair E E)] E)",
+            "(let [N E [N N] (pair E E) M E] E)",
+            "(fn [N [N M]] E)",
+            "(for-each [[N _] [(pair E E)] [N M] [(pair E E)] :key N] E)",
             "(fold E [E] (fn [N M] E))",
             "(map [E] (fn [N] E))",
             "(for-each [N [E]] E)",

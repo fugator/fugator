@@ -189,13 +189,18 @@ fn an_unknown_declaration_changes_no_finding() {
     }
 }
 
-/// TICK-05, DEFOP-31: the head of a chain is `|>`, so a chain on the top level is an expression of
-/// `main`, also where its last stage is a name with a capital letter first.
+/// TICK-05, DEFOP-31: a chain on the top level is what the call is that it stands for, also a declaration that nobody
+/// knows where that begins with a name with a capital letter first.
 #[test]
-fn a_chain_is_no_declaration() {
-    for program in ["1 (|> 1 (?))", "(not 1) (|> 1 (+ 2) (? 1))"] {
-        let [small, capital] = ["nobody", "Nobody"].map(|name| program.replace('?', name));
-        assert_eq!(outcome(&capital), outcome(&small), "{program}");
+fn a_chain_on_the_top_level_is_its_call() {
+    for (chain, call) in [
+        ("1 (|> 1 (?))", "1 (? 1)"),
+        ("(not 1) (|> 1 (+ 2) (? 1))", "(not 1) (? (+ 1 2) 1)"),
+    ] {
+        for name in ["nobody", "Nobody"] {
+            let [chain, call] = [chain, call].map(|text| text.replace('?', name));
+            assert_eq!(outcome(&chain), outcome(&call), "{chain}");
+        }
     }
 }
 
@@ -267,12 +272,17 @@ fn a_definition_beside_the_top_level_says_nothing_of_its_uses() {
         (
             operator,
             ["f", "g", "x/g"],
-            ["(?)", "(not (?))", "(let [by ?] 1)"],
+            &["(?)", "(not (?))", "(let [by ?] 1)"][..],
         ),
         (
             record,
             ["F", "G", "x/G"],
-            ["(? :n 1)", "(not (? 1))", "(? :n true)"],
+            &[
+                "(? :n 1)",
+                "(not (? 1))",
+                "(? :n true)",
+                "(not (? :n true))",
+            ],
         ),
     ] {
         for around in ["(let [z 1] ?)", "(let [z] ?)", "(let z ?)", "(+ 1 ?)"] {
@@ -284,7 +294,13 @@ fn a_definition_beside_the_top_level_says_nothing_of_its_uses() {
                 let definition = around.replace('?', &definition.replace('?', name));
                 let of = |used: &str| format!("(use fx :as x)\n{definition}\n{used}\n{module}");
                 for used in uses {
-                    same(&of(&used.replace('?', name)), &of("1"));
+                    let is_declared = definition.contains("defrecord") && used.starts_with("(?");
+                    // A declaration is no expression, so the one before it is the last one (LET-12).
+                    let other = match is_declared {
+                        true => "(Nobody)",
+                        false => "1",
+                    };
+                    same(&of(&used.replace('?', name)), &of(other));
                 }
             }
         }
@@ -359,5 +375,49 @@ fn a_program_with_an_unknown_part_has_no_value() {
                 "{program}: {outcome:?}"
             );
         }
+    }
+}
+
+/// HOLE-03, HOLE-05: a hole where a call wants something written in the text is no error, and neither is one at the
+/// head of a call. What is wrong beside it is found as beside any other expression.
+#[test]
+fn a_hole_where_something_is_written_is_no_error() {
+    for call in [
+        "_",
+        "(_ 1 2.0)",
+        "(every _ 1)",
+        "(pulse-every _)",
+        "(pulse-every 2 :phase _)",
+        "(pulse-every _ :phase _)",
+        "(pulse-rate _)",
+        "(history 1 :depth _)",
+        "(format _ 1)",
+        "(format-time now-day _)",
+        "(pool _ :capacity 2 :domain :cpu)",
+        "(generate (vox 1 1 1) (fn [p] (random _)))",
+        "(generate (vox 1 1 1) (fn [p] (let [i _] (random i))))",
+        "(generate (vox 1 1 1) (fn [p] (iterate 0.0 _ (fn [x k] x))))",
+        "(for-each [x [1 2]] _ (_ x))",
+    ] {
+        for wrong in ["(not 1)", "(+ true 1)", "1x", "(mod 1.5 2)"] {
+            let of = |call: &str| format!("(let [now-day 2026-05-07 a {call}]\n {wrong})");
+            same(&of(call), &of("1"));
+        }
+    }
+}
+
+/// TYPE-34: beside the others a hole in a list or a map has their type, wherever it stands.
+#[test]
+fn a_hole_beside_others_has_their_type() {
+    for (all, value, end) in [
+        ("[1 ?]", "7", "(or-else (first xs) true)"),
+        ("[? 1]", "7", "(or-else (first xs) true)"),
+        ("{1 0.5 ? 0.5}", "7", "(or-else (get xs 1) true)"),
+        ("{? 0.5 1 0.5}", "7", "(or-else (get xs 1) true)"),
+        ("{1 0.5 2 ?}", "0.25", "(or-else (get xs 1) true)"),
+        ("{1 ? 2 0.5}", "0.25", "(get xs true)"),
+    ] {
+        let of = |part: &str| format!("(let [xs {}]\n {end})", all.replace('?', part));
+        same(&of("_"), &of(value));
     }
 }

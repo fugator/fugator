@@ -1,8 +1,10 @@
-//! What the cases of `Option` and `or-else` give (`73-library`).
+//! What the names of the library give that take values of any type: the cases of `Option` and `or-else`
+//! (`73-library`), and `points` and `length-of` (`85-data`); the rest stands in `lists.rs`, `maps.rs` and
+//! `elements.rs`.
 
 use super::Walk;
 use super::cells::Key;
-use crate::column::Column;
+use crate::column::{Column, Data};
 use crate::library::{Generic, SOME};
 
 impl Walk<'_, '_, '_> {
@@ -14,6 +16,11 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, _) = at;
+        for (place, &arg) in args.iter().enumerate() {
+            if of.takes_no_events(place) {
+                self.no_events((instance, arg))?;
+            }
+        }
         match (of, args) {
             (Generic::Some | Generic::None, _) => {
                 let case = of.case().expect("it builds one");
@@ -24,6 +31,14 @@ impl Walk<'_, '_, '_> {
                 self.more_elements(column.data.entries(false))?;
                 Ok(column)
             }
+            _ if of.is_of_pairs() => self.compute_of_pairs(at, of, args, active),
+            // DATA-39.
+            (Generic::Points, &[curve]) => {
+                let vertices = self.computed((instance, curve)).data.vertices().clone();
+                Ok(Column::new(Data::List(vertices), active))
+            }
+            (Generic::LengthOf, &[curve]) => self.compute_length((instance, curve), active),
+            (Generic::IsNone, &[option]) => Ok(self.compute_is_none((instance, option), active)),
             _ => self.compute_over_lists(at, of, args, active),
         }
     }

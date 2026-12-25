@@ -1,0 +1,34 @@
+;; Korpus 10: Video und Timeline nach Timecode
+;; Zweck: ein festes Stueck von 3:20, Video-Clips, Keyframes, Marken loesen Cues aus.
+;; Trifft: Filme, Timeline mit Spuren, Timecode, Zeiten in der Timeline, Lesen einer Spur an einer Stelle.
+;; Heutige Fassung von korpus/10-video.fuga (24.12.2026): ein eigener Modulname; seit ADR-0133 Video statt Media; seit ADR-0145 die Timeline ohne :clock, :length und :kind, mit m:ss statt Timecode, gelesen an der Stelle, die tc gibt; die Marken fragt das Programm mit passed?; die Cues aus korpus.licht fehlen, denn jenes Modul hat Ausdruecke (MOD-25).
+(module neu.video)
+(use core time show media)
+
+(AudioIn line-in :device :default :channels 1 :rate 48000)
+(Timecode tc :source :ltc :input line-in :fps 25 :on-loss :freewheel :then :pause)
+
+(Video intro :file "assets/intro.hap")
+(Video loop  :file "assets/loop.hap" :loop true)
+
+(Timeline stueck
+  (Track bild
+    (Clip intro 0:00)
+    (Clip loop  0:45 :until 3:00 :fade-in 2.0))
+  (Track titel
+    (Key 0:10 0.0)
+    (Key 0:12 1.0 :ease :out)
+    (Key 0:20 0.0))
+  (Track grade
+    (Key 0:00 0.0)
+    (Key 3:00 1.0))
+  (Marker loop-beginnt 0:45)
+  (Marker ende         3:00))
+
+(let [k (position tc)]                               ; die Stelle, die der Timecode nennt, eine Duration
+  (when (passed? stueck.loop-beginnt k) (Go Licht))
+  (when (passed? stueck.ende k)         (Go Licht :cue 1))
+  (output main
+    (|> (texture stueck.bild k)
+        (color-grade :amount (track stueck.grade k) :lut "assets/film.cube")
+        (over (text "Fugator" :size 0.1 :opacity (track stueck.titel k))))))

@@ -14,8 +14,15 @@ use crate::scope::{Defop, Scoped};
 use crate::sign::Calls;
 
 /// The calls of own signs that no node of the tree names yet.
+///
+/// One with a finding of its own stays as it is, so that it has that finding in the tree with the names too.
 pub(crate) fn own_calls(tree: &Tree<'_>, scoped: &Scoped) -> Calls {
-    Checker::typed(tree, scoped, None).own_calls
+    let mut checker = Checker::typed(tree, scoped, None);
+    let found_in: HashSet<usize> = checker.found_in.values().flatten().copied().collect();
+    checker
+        .own_calls
+        .retain(|(call, _), _| !found_in.contains(call));
+    checker.own_calls
 }
 
 /// The operator of such a call.
@@ -87,6 +94,7 @@ impl<'t> Checker<'t, '_> {
             return None;
         }
         if self.scoped.unread_signs.contains(&op) {
+            self.note_unread_sign(call.node);
             return Some(ANY);
         }
         if self.fitting_signs(call).is_empty() {
@@ -102,14 +110,13 @@ impl<'t> Checker<'t, '_> {
         Some(out)
     }
 
-    /// The types that a call of an own sign waits for: none where no sign fits any more, or a type is one that
-    /// an open question asks for.
+    /// The types that a call of an own sign waits for: none where no sign fits any more.
     pub(super) fn own_waits_for(&mut self, call: &Call) -> Vec<u32> {
         let mut open = Vec::new();
         for &(of, _) in &call.args {
             open.extend(self.types.open(of));
         }
-        match open.iter().any(|of| self.asked.contains(of)) || self.fitting_signs(call).is_empty() {
+        match self.fitting_signs(call).is_empty() {
             true => Vec::new(),
             false => open,
         }
@@ -126,7 +133,7 @@ impl<'t> Checker<'t, '_> {
                     What::Pair(_, step) => step,
                     _ => 0,
                 };
-                self.own_calls.insert((call.node, step), top);
+                self.note_own_call((call.node, step), top);
                 let result = self.result_of(&self.scoped.defops[defop], call.node);
                 return self.becomes(result, out, call.node);
             }

@@ -353,3 +353,43 @@ fn a_branch_is_no_call() {
     }
     assert!(2 * agreed > stopped, "{agreed} agree, {stopped} stop");
 }
+
+/// `72-sources`: the value of a line of a script is read by the module in whose text the line stands, so a name there
+/// means what it means in that module.
+#[test]
+fn a_line_of_a_script_is_read_by_its_module() {
+    let show = |lines: [&str; 3], root: &str, module: &str| {
+        let root = format!(
+            "{root}(defop wert [] -> Float 1.0)\n(Control k :default 0.0)\n(control k){}",
+            lines[0]
+        );
+        let teile = format!(
+            "(module teile)\n(defop wert [] -> Float 2.0)\n(defop mehr [(x Float)] -> Float (+ x (wert))){}",
+            lines[1]
+        );
+        let last = format!("(module letzte)\n{module}{}", lines[2]);
+        let text = block(&[&root, &teile, &last]);
+        match run(&Program::new(&text), &Recording::of_block(&text, 5)) {
+            Outcome::Values { ticks, .. } => ticks,
+            other => panic!("{text}: {other:?}"),
+        }
+    };
+    let last = "(use teile :as t)\n(defop wert [] -> Float 3.0)\n";
+    for root in ["(use teile)\n(use letzte)\n", "(use letzte)\n"] {
+        let written = [
+            "\n;; @ 1 k (wert)",
+            "\n;; @ 3 k (wert)\n;; @ 4 k (mehr 0.5)",
+            "\n;; @ 5 k (wert)\n;; @ 7 k (t/mehr (wert))",
+        ];
+        let computed = [
+            "\n;; @ 1 k 1.0",
+            "\n;; @ 3 k 2.0\n;; @ 4 k (+ 0.5 2.0)",
+            "\n;; @ 5 k 3.0\n;; @ 7 k (+ 3.0 2.0)",
+        ];
+        assert_eq!(
+            show(written, root, last),
+            show(computed, root, last),
+            "{root}"
+        );
+    }
+}

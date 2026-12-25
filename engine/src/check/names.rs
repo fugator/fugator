@@ -3,8 +3,10 @@
 use super::types::{ANY, Left, Name, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
+use crate::column::FIELDS_OF_A_PAIR;
 use crate::leaf;
 use crate::library::Vector;
+use crate::read::apart;
 
 impl<'a> Checker<'_, 'a> {
     /// Gives a binding its type.
@@ -21,6 +23,33 @@ impl<'a> Checker<'_, 'a> {
         }
     }
 
+    /// The type that a binder begins with, of which its writing says that it is a pair where it takes one apart
+    /// (DATA-04); this is said of what is open in it.
+    pub(super) fn of_a_binder(&mut self, binder: usize, left: Left) -> Type {
+        let line = self.line(binder);
+        match self.tree.leaf(binder).is_some_and(apart::is_a_pair) {
+            true => {
+                let parts = [(); 2].map(|()| self.types.left(line, left));
+                self.types.made(Name::Pair, &parts)
+            }
+            false => self.types.left(line, left),
+        }
+    }
+
+    /// The name of a `let` has the type of its expression (TYPE-02), which is a pair where it takes one apart.
+    pub(super) fn bind_value(&mut self, expression: usize) {
+        let mut of = self.typ(expression);
+        let binding = self.bound.get(&expression);
+        let name = binding.map(|&binding| self.scoped.bindings[binding].name);
+        let is_apart = |&name: &usize| self.tree.leaf(name).is_some_and(apart::is_a_pair);
+        if let Some(name) = name.filter(is_apart) {
+            let pair = self.of_a_binder(name, Left::Waits);
+            self.expect(pair, of, expression, MISFIT);
+            of = pair;
+        }
+        self.bind(expression, of);
+    }
+
     /// Whether the type of a use says nothing: its fault is reported elsewhere (TYPE-23, FIND-12).
     fn is_like_a_hole(&self, used: usize) -> bool {
         let used = &self.scoped.uses[used];
@@ -31,7 +60,10 @@ impl<'a> Checker<'_, 'a> {
     /// this use until the uses meet.
     pub(super) fn name(&mut self, id: usize, used: usize) -> Type {
         let of = self.used(id, used);
-        self.fields(id, of)
+        match self.is_like_a_hole(used) {
+            true => of,
+            false => self.fields(id, of),
+        }
     }
 
     /// The type of the name before the fields.
@@ -57,12 +89,22 @@ impl<'a> Checker<'_, 'a> {
         of
     }
 
-    /// The type of the field behind the name, one field after the other.
+    /// The type of the field behind the name, one field after the other. A field of a hole has one type, whatever stands
+    /// there (TYPE-35).
     pub(super) fn fields(&mut self, id: usize, of: Type) -> Type {
         let text = self.tree.leaf(id).expect("a name is a leaf");
         let mut of = of;
         for field in text.split('.').skip(1) {
+            let whose = self.types.of_the_name(of);
+            if let Some(&known) = self.fields_of_holes.get(&(whose, field)) {
+                of = known;
+                continue;
+            }
             let out = self.types.left(self.line(id), Left::Waits);
+            if self.is_a_hole(whose) {
+                self.fields_of_holes.insert((whose, field), out);
+                self.holes.push(out);
+            }
             self.soon(Later::Field {
                 of,
                 field,
@@ -101,8 +143,15 @@ impl<'a> Checker<'_, 'a> {
                 _ => None,
             },
             Some(Name::Defined(of)) => self.field_of_a_record(of, field),
+            // DATA-03.
+            Some(Name::Pair) => {
+                let mut parts = FIELDS_OF_A_PAIR.iter().zip(self.types.args(of));
+                parts.find(|&(name, _)| *name == field).map(|(_, &of)| of)
+            }
             Some(Name::Place(over)) => self.field_of_a_place(over, field),
+            Some(Name::Civil(of)) => self.field_of_a_civil(of, field, node),
             Some(Name::Camera) => self.field_of_a_camera(field),
+            Some(Name::New) => Some(self.types.left(self.line(node), Left::Waits)),
             Some(Name::StrokePoint) => self.field_of_a_stroke_point(field),
             Some(Name::Layers(_)) => {
                 let mut layers = self.types.layers(of).expect("they are some");
@@ -161,7 +210,7 @@ impl<'a> Checker<'_, 'a> {
 
     /// What the call gives of something that is not known to be a function: it must be one of these
     /// arguments.
-    fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
+    pub(super) fn called(&mut self, id: usize, of: Type, given: &[Type]) -> Type {
         let result = self.types.left(self.line(id), Left::Call);
         let wanted = self.types.function(given, result);
         match self.expect(wanted, of, self.children(id)[0], MISFIT) {

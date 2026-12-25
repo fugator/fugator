@@ -44,13 +44,13 @@ fn a_script_is_a_comment_of_the_program() {
     }
 }
 
-/// SRC-16: a Control that nothing reads changes nothing, whatever stands under its `:default`, also a function and also
-/// after a swap.
+/// SRC-16: a Control that nothing reads changes nothing, whatever stands under its `:default`, and also after a swap.
+/// Which function may stand there, no rule says.
 #[test]
 fn a_control_nobody_reads_changes_nothing() {
     let rest = "(defop twice [(x Int)] -> Int (* 2 x)) (let [n (+ (prev n 0) 1)] (twice n))";
     let alone = [rest, rest].join("\n;; === swap 2\n");
-    for default in ["1", "twice", "(let [f twice] f)"] {
+    for default in ["1", "0.5", "(twice 1)", "(let [f twice] (f 1))"] {
         let version = format!("(Control c :default {default}) {rest}");
         assert_eq!(ticks(&version), ticks(rest), "{default}");
         let swapped = [&version[..], &version].join("\n;; === swap 2\n");
@@ -79,8 +79,18 @@ fn a_control_takes_no_message() {
             "(Control NAME :default 3)",
             "(Trigger NAME)",
         ] {
-            for name in ["st", "show", "system"] {
-                assert_eq!(answer(declared, name), first, "{declared} {name} {sent}");
+            assert_eq!(answer(declared, "st"), first, "{declared} {sent}");
+            // These two names no declaration may have (PORT-52).
+            for name in ["show", "system"] {
+                let Outcome::Error { mut findings } = answer(declared, name) else {
+                    panic!("{declared} {name} {sent}");
+                };
+                findings.retain(|of| of.code != "E-NAME-05");
+                assert_eq!(
+                    Outcome::Error { findings },
+                    first,
+                    "{declared} {name} {sent}"
+                );
             }
         }
     }

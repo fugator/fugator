@@ -10,27 +10,19 @@ impl Checker<'_, '_> {
     pub(super) fn text(&mut self, id: usize, of: Text) -> Type {
         let nodes = self.args(id);
         let gives = self.declared(&of.declared());
-        if !of.takes(nodes.len()) {
-            self.miscalled(id, nodes);
-        } else if of == Text::Str {
-            for &node in nodes {
-                self.needs_a_text(node);
-            }
-        } else {
-            for (k, &node) in nodes.iter().enumerate() {
-                let want = match (of, k) {
-                    (Text::Join, 0) => self.types.list(STRING),
-                    _ => STRING,
-                };
-                self.expect(want, self.typ(node), node, MISFIT);
-            }
+        if of != Text::Str {
+            let takes: Vec<Type> = match of {
+                Text::Join => vec![self.listed(STRING, id), STRING],
+                Text::Split | Text::StartsWith => vec![STRING; 2],
+                _ => vec![STRING],
+            };
+            return self.by_signature(id, &takes, gives);
         }
-        // What the name means for a value of a type that nobody knows, nobody knows either.
-        let is_any = |&node: &usize| self.types.is_any(self.typ(node));
-        match of != Text::Str && nodes.iter().any(is_any) {
-            true => ANY,
-            false => gives,
+        match of.takes(nodes.len()) {
+            true => nodes.iter().for_each(|&node| self.needs_a_text(node)),
+            false => self.miscalled(id, nodes),
         }
+        gives
     }
 
     /// `(format pattern a …)`: as many arguments as the pattern has places (TEXT-15), a `Float` at `{:.n}`
@@ -67,6 +59,7 @@ impl Checker<'_, '_> {
     /// An argument of `str` or `format` has a type with a text (TEXT-07).
     pub(super) fn has_a_text(&mut self, of: Type, node: usize) {
         let has_one = match self.types.name(of) {
+            Some(Name::Civil(_)) => true,
             Some(Name::Defined(number)) => match &self.scoped.types[number].parts {
                 Parts::Enum(cases) => cases.iter().all(Vec::is_empty),
                 Parts::Record(_) => false,
@@ -84,5 +77,6 @@ impl Checker<'_, '_> {
             self.report(MISFIT, line);
             self.give_up(&[of]);
         }
+        self.reads_the_zone_for_a_text(of, node);
     }
 }

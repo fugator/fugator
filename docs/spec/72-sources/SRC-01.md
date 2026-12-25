@@ -37,6 +37,6 @@ Mit einer Angabe, die den Typ bestimmt, hier `:out`:
 An einer Art, die das Modell nicht kennt, hält es an:
 
 ```fuga clean open=library
-(Tracker kinect)
+(Ndi kamera)
 1
 ```

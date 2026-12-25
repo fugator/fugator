@@ -97,7 +97,7 @@ def use_options(facts):
     for m in facts.modules.program if facts.modules else ():
         for use in uses_of(m):
             pairs = options_of(use, 1 + len(named(use)))
-            if pairs is None or any(not (k == ':only' and names_vector(v) or k == ':as' and is_name(v) and v.text[:1].islower()
+            if pairs is None or any(not (k == ':only' and names_vector(v) or k == ':as' and is_name(v) and small(v.text)
                                          and not set('./') & set(v.text)) for k, v in pairs):
                 yield Finding('E-MODUL-02', use.line, 'hinter den Modulen kennt use nur :only [namen …] und :as name')
 ```

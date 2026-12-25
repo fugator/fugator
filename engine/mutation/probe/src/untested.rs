@@ -48,6 +48,11 @@ pub fn compared(a: i32, b: i32) -> [bool; 6] {
     [a == b, a != b, a < b, a <= b, a > b, a >= b]
 }
 
+/// With `+` for `-` the compiler refuses it, but only once it builds the code.
+pub fn below_the_last(n: u32) -> bool {
+    n < u32::MAX - 1
+}
+
 pub fn joined(a: bool, b: bool) -> [bool; 2] {
     [a && b, a || b]
 }
