@@ -9,6 +9,7 @@ needs:
   - "[[20-expressions]]"
   - "[[30-names]]"
   - "[[35-if]]"
+  - "[[36-cond]]"
   - "[[40-state]]"
   - "[[42-reset-when]]"
   - "[[44-every-when]]"
@@ -152,9 +153,6 @@ In der Bedingung steht `(entered?)` nicht im Körper; es liest den Kontext, in d
 ## Was das Modell noch nicht enthält
 
 ### Fehlende Werte
-
-> [!missing] missing-value-entry
-> Ein Tick, in dem ein Zweig nur deshalb nicht lief, weil ein Wert fehlte, zählt für `(entered?)` nicht: Läuft danach derselbe Zweig weiter, gibt es keinen Eintritt (`ne-abschluss.md` 5.2b Regel 5); für ein Element eines `for-each` sagt es [[EACH-38]]. Das Modell kennt keinen Ausdruck ohne Wert; wo einer scheitern könnte, hält es vorher an.
 
 ## Kleine Programme
 

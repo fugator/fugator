@@ -70,7 +70,7 @@ def freezes_between(start, node, facts):
     """Does the way from here down to the node go into a branch in which state freezes?"""
     here = start
     for k in node.path[len(start.path):]:
-        if branch_between(here, here.items[k], facts) and not any(anew(here, facts) for anew in BEGINS_ANEW):
+        if branch_between(here, here.items[k], facts, stairs=True) and not any(anew(here, facts) for anew in BEGINS_ANEW):
             return True
         here = here.items[k]
     return False

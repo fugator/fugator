@@ -34,8 +34,8 @@ class Waiting:
 
     def needed(self):
         if not self.done:
-            self.value, self.done = evaluate(self.expression, self.env, self.run), True
-            self.run.fresh[self.cell] = self.value
+            self.value, self.done = tried(evaluate, self.expression, self.env, self.run), True
+            kept_in(self.cell, self.value, self.run)
         return self.value
 
 
@@ -60,9 +60,9 @@ def eval_let(node, env, run):
             if not is_blank(n):
                 inner.values[n.text] = Waiting(e, Env(dict(inner.values), inner.places), run, (node.path, n.text))
             continue
-        value = evaluate(e, inner, run)
+        value = tried(evaluate, e, inner, run)            # a name without a value disturbs nothing until someone needs it (FAIL-02)
         if not is_blank(n):
             inner.values[n.text] = value
-            run.fresh[(node.path, n.text)] = value
+            kept_in((node.path, n.text), value, run)
     return evaluate_body(body, inner, run)
 ```

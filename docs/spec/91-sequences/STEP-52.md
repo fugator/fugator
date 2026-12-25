@@ -40,6 +40,14 @@ Zwei Teile, die der Swap vertauscht oder in ein weiteres `together` setzt, laufe
 (sequence (together (do (wait 0.0666) (send 2 -> p)) (together (do (wait 0.05) (send 1 -> p)) (nothing))) (send 3 -> p))
 ```
 
+Ein Loch neben einem Schritt füllt, was an seiner Stelle steht ([[STEP-56]]). Steht dort eine Gruppe, in der auch der andere Schritt liegt, wäre der Ablauf vor ihr und zugleich in ihr; er kann dort nicht stehen, und die alte Fassung läuft weiter:
+
+```fuga clean effects=-,-,-,-,2->p,- unfinished=1
+(sequence (together _ (do (wait 0.0666) (send 2 -> p))) (send 3 -> p))
+;; === swap 1
+(sequence (together (do (wait 0.0666) (send 2 -> p)) (send 1 -> p)) (send 3 -> p))
+```
+
 ## Modell
 
 ```python
@@ -50,6 +58,6 @@ def stands_together(running, steps):
 
 
 def shared(q, r):
-    """The place of the innermost form around these two steps."""
-    return q[:next(i for i, (a, b) in enumerate(zip(q, r)) if a != b)]
+    """The place of the innermost form around these two steps; None where the second lies in the first."""
+    return next((q[:i] for i, (a, b) in enumerate(zip(q, r)) if a != b), None)
 ```

@@ -91,8 +91,8 @@ over the maps of all lanes at once and compares their keys by a number for each 
 functions has a kernel but `pair`. A vector that takes a pair apart is written out behind the reader (DATA-04,
 `src/read/apart.rs`): the pair has a name, which no program can write, and the names in the vector stand for its
 fields. So what checks and computes knows only names. By that name an error stands where the vector does, and what
-has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. What changes the text of
-a program does not know such a vector yet (#714).
+has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. Only what changes the
+text of a program (`src/meaning.rs`, `src/edit/`) sees the vector itself.
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -167,11 +167,12 @@ texel that lies wholly inside or outside a triangle. A target is painted in band
 than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
 `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
-which lists, records and cells hold like any other. What a drawing costs counts as steps of the engine, and
-what it holds on the way, such as the vertices of all instances and the points of all strokes, as elements,
-before it arises; so one that is too much stops at one of these two limits, with about a million points of
-strokes in one drawing. There is no window and no pen; what a program draws comes out as a value or as a
-picture in a file, below.
+which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
+`length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
+the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
+so one that is too much stops at one of these two limits, with about a million points of strokes in one
+drawing. There is no window and no pen; what a program draws comes out as a value or as a picture in a file,
+below.
 
 **Rasters in blocks.** From 256 texels on the CPU computes a raster from its kernel ("On the GPU"): 256
 texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
@@ -556,6 +557,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
 | pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
+| `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |
@@ -627,6 +629,8 @@ state with it. `src/edit/mod.rs` lists the gestures and why one is refused.
   is refused.
 - A node without a name that needs one is called after its operator, with a number: `weich1`
   (`Draft::free_name` in `src/edit/draft.rs`).
+- The names in a vector that takes a pair apart go along like parameters, and the node behind the
+  vector has no name that a wire could take: such a wire is refused.
 - It takes one module at a time. It deletes no definition and no declaration, and renames no
   declaration and no port.
 - It does not know types: who puts nodes into a `defop` says those of its parameters and its

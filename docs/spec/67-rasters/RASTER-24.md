@@ -10,18 +10,21 @@ decisions:
 
 > Sind zwei Größen erst zur Laufzeit verschieden, scheitert der Ausdruck in diesem Tick.
 
-Satz N23 zu P8, Karte 10 ([[ADR-0058]]). Im Dokument kommt `a` aus `(rel (control zoom))` und `b` aus `(rel 1.0)`; bei zoom 0.5 hat `(+ a b)` keinen Wert. Hier wechselt `k` im zweiten Tick: Im ersten haben beide Raster die Größe 2 × 1, im zweiten hat das erste 1 × 1. Was ein Ausdruck ist, der scheitert, kennt das Modell nicht (Kasten `failure` in [[50-fn]]):
+Satz N23 zu P8, Karte 10 ([[ADR-0058]]). Im Dokument kommt `a` aus `(rel (control zoom))` und `b` aus `(rel 1.0)`; bei zoom 0.5 hat `(+ a b)` keinen Wert. Hier wechselt `k` im zweiten Tick: Im ersten haben beide Raster die Größe 2 × 1, im zweiten hat das erste 1 × 1:
 
-```fuga clean value=2x1[3.0;3.0] ticks=1 size=4x2
+```fuga clean value=2x1[3.0;3.0],_ size=4x2
 (let [t (+ (prev t 0) 1)
       k (if (< t 2) 0.5 0.25)]
   (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 2.0))))
 ```
 
-```fuga clean open=failure ticks=2 size=4x2
-(let [t (+ (prev t 0) 1)
-      k (if (< t 2) 0.5 0.25)]
-  (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 2.0))))
+Sein Fehler heißt `"size"` ([[FAIL-18]]):
+
+```fuga clean value="size" size=4x2
+(let [k 0.25]
+  (match (catch (+ (generate (rel k) (fn [p] 1.0)) (generate (rel 0.5) (fn [p] 1.0))))
+    ((Ok v) "ok")
+    ((Err f) f.text)))
 ```
 
 Trifft ein Raster aus einer Zelle auf eines derselben Dimension und anderer Größe, scheitert der Ausdruck ebenso; ohne Swap ändert sich seine Größe in der Zelle nur mit der Bezugsgröße ([[RASTER-76]]). Ein Raster anderer Dimension als der Startwert hat einen anderen Typ ([[RASTER-92]]), und das ist an einer Zelle `E-TYP-05` ([[PREV-12]]):
@@ -40,6 +43,6 @@ def common_size(rasters, what):
     expression fails, also where one of them comes from a cell (RASTER-76)."""
     sized = [r for r in rasters if r.size]
     if len({r.size for r in sized}) > 1:
-        not_modelled('failure', f'{what} über Raster verschiedener Größe')
+        failed('size')
     return sized[0].size if sized else ()
 ```
