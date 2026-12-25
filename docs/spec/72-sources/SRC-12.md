@@ -236,23 +236,23 @@ Was die Bibliothek ihrem Typ gibt, nimmt ihm auch ein falsch geschriebenes `deri
 (Control c :default (mix 0.0 4.0 0.5) :range [0 1])
 ```
 
-Für einen Wert auf der GPU gibt es die Instanz vielleicht nur für sein `GpuValue` ([[GPU-79]]); auch in ihr hält der Prüfer an:
+Eine Instanz für ein `GpuValue` ist selbst der Fehler ([[IFACE-38]]), und was sie rechnete, weiß niemand:
 
-```fuga open=NR-153
+```fuga finding=E-TYP-16@2 open=island-rasters
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell (GpuValue Float) (hell [x] (* 10.0 x)))
 (Control zahl :default (count (list (generate (rel 1.0) (fn [p] (hell p.uv.x))))) :range [5 6])
 ```
 
-```fuga open=NR-153
+```fuga finding=E-TYP-16@2
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell (GpuValue Float) (hell [x] 5.0))
 (Control zahl :default (hell 6.0) :range [0 1])
 ```
 
-Gibt es beide, nimmt die CPU die für `Float`, und an der anderen hält er nur für sich an:
+Steht die für `Float` daneben, rechnet die:
 
-```fuga finding=E-QUELLE-01@4 open=NR-153
+```fuga finding=E-TYP-16@3,E-QUELLE-01@4
 (definterface Hell [t] (hell [(x t)] -> Float))
 (instance Hell Float (hell [x] x))
 (instance Hell (GpuValue Float) (hell [x] (* 10.0 x)))

@@ -62,7 +62,11 @@ Wo `c` ein Loch ist oder der Prüfer es nicht kennt, kann `x` von jedem Typ sein
 ```python
 def answer_type(until, waited, options, t):
     """The type of the answer of a waiting step with a c, once the type of c is known."""
-    out = t.var(until.line)
+    out, step = t.var(until.line), until.path[:-1]
+
+    def used():                                          # what uses the answer may say which of the two it is, also beside a hole
+        if isinstance(resolved(out), Var) and resolved(out).texel:
+            t.types[step] = resolved(out).texel
 
     def check():
         whole = seen(waited, t)
@@ -71,13 +75,12 @@ def answer_type(until, waited, options, t):
             t.expect(BOOL, waited, until, 'worauf ein Schritt wartet')
         if ':for' in options:                            # STEP-39
             unify(out, UNIT_TYPE, t.trail)
-        elif ':timeout' in options and whole == ANY:     # what uses the answer may say which of the two it is
-            t.at_end.append(lambda: t.give_up(*[v.texel or v for v in open_vars(out)]))
         elif ':timeout' in options:
             unify(out, waited, t.trail)
         else:
             unify(out, whole.args[0] if some else ANY if whole == ANY else UNIT_TYPE, t.trail)
     t.known(waited, check)
+    t.at_end.append(used)
     return out
 
 

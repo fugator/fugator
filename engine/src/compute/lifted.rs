@@ -1,5 +1,5 @@
 //! What is lifted over rasters (`67-rasters`, "Lifting"; `93-library-over-rasters`): an operator, a
-//! `select`, a vector, a `hash` or `random` and the mean of an `xfade` compute for each texel of the
+//! `select`, a vector, a `hash` or `random`, `paper-grain` and the mean of an `xfade` compute for each texel of the
 //! common size of their rasters, with the texel at the same place of each and with a value of the CPU
 //! for every one (RASTER-30, RASTER-35, LIB-59, FADE-52). A `defop` does so in instances
 //! (`compute/raster.rs`). Where a device computes the texels, all of them become kernels.
@@ -8,10 +8,12 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::Key;
-use super::held::Held;
+use super::held::{Agree, Held};
 use super::kernel::Builder;
-use super::raster::AT_ONCE;
-use super::{Walk, operators, reading};
+use super::mixing::Way;
+use super::operators::{self, zip};
+use super::raster::{AT_ONCE, InBlocks};
+use super::{Walk, grain, reading};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Extent, Raster};
 use crate::identity::Maker;
@@ -31,13 +33,21 @@ pub(super) enum Texel {
     Vector(Vector),
     /// This call of `hash`, `hash-float` or `random`.
     Made(Maker, Key),
+    /// `paper-grain`: where the noise of the texels lies, in each column of the picture and in each row.
+    Grain([Raster; 2]),
     /// The mean of two values and more, each with what `lerp` gives to it against the mean of those before
     /// it; the first one has no share.
-    Mean(Vec<f32>),
+    Mean(Vec<f32>, Way),
+    /// A `lerp` or `mix` in which methods of the program have a part.
+    Mixed(Way),
+    /// What a `smooth` gives for its value before, the new one and how far it goes there.
+    Smoothed(Way),
+    /// The second of three values where it is the first one bit for bit, and else the third one.
+    ThereOr,
 }
 
 /// `lerp`, whose first two arguments are values of one type with `Lerp`.
-const LERP: Op = Op::Library(Head::Lerp);
+pub(super) const LERP: Op = Op::Library(Head::Lerp);
 
 impl Walk<'_, '_, '_> {
     /// A `select` over these arguments: over rasters one of its own (RASTER-35), over values on the GPU
@@ -86,9 +96,12 @@ impl Walk<'_, '_, '_> {
     ) -> Result<Raster, &'static str> {
         let size = self.common_size(args.iter().copied(), lane)?;
         self.count(size)?;
-        if self.turn.device.is_some() {
+        if self.turn.by.is_a_device() {
             let kernel = self.kernel_over(of, args, lane)?;
             return self.texels_of_the_device(&kernel, size);
+        }
+        if let Some(raster) = self.in_blocks_over(of, args, lane, size)? {
+            return Ok(raster);
         }
         let count = size.texels() as usize;
         let mut parts = Vec::new();
@@ -96,30 +109,69 @@ impl Walk<'_, '_, '_> {
             let part = first..count.min(first + AT_ONCE);
             let args = args.iter().map(|arg| texels_of(arg, lane, part.clone()));
             let args: Vec<Column> = args.collect();
-            let column = self.texel(of, &args.iter().collect::<Vec<_>>(), part.len())?;
+            let texels = part.len();
+            let column = self.texel(of, &args.iter().collect::<Vec<_>>(), part)?;
             if !column.is_finite() {
                 return Err(NON_FINITE);
             }
+            self.more_texels(column.data.size(), texels)?;
             parts.push(column.data);
         }
-        Ok(Raster::new(size, Rc::new(one_of(parts))))
+        Raster::held(size, one_of(parts)).ok_or(NON_FINITE)
     }
 
-    /// What this gives for so many texels, of which these are the arguments.
-    fn texel(&self, of: &Texel, args: &[&Column], texels: usize) -> Result<Column, &'static str> {
-        let active = vec![true; texels];
+    /// The same raster from the blocks, where one of its size comes from them and they can compute it.
+    pub(super) fn in_blocks_over(
+        &mut self,
+        of: &Texel,
+        args: &[&Column],
+        lane: usize,
+        size: Extent,
+    ) -> Result<Option<Raster>, &'static str> {
+        if !self.comes_in_blocks(size) {
+            return Ok(None);
+        }
+        self.to_look_at.set(self.parts_for(size));
+        let Ok(kernel) = self.kernel_over(of, args, lane) else {
+            return Ok(None);
+        };
+        Ok(match self.counted_in_blocks(&kernel, size)? {
+            InBlocks::Computed(texels) => Some(Raster::new(size, Rc::new(texels))),
+            _ => None,
+        })
+    }
+
+    /// What this gives for these texels, of which these are the arguments. No method of the program has a part in
+    /// it: with one the lanes of a call are the texels (`compute/mixing.rs`).
+    fn texel(
+        &self,
+        of: &Texel,
+        args: &[&Column],
+        texels: Range<usize>,
+    ) -> Result<Column, &'static str> {
+        let active = vec![true; texels.len()];
         Ok(match of {
             Texel::Operator(op) => operators::apply(*op, args, active),
             Texel::Select => selected(args, &active),
             Texel::Vector(of) => reading::vector(*of, args, active),
             Texel::Made(maker, at) => self.made(*at, *maker, args, active)?,
-            Texel::Mean(shares) => {
+            Texel::Grain(places) => grain::over_lanes(args, grain::noises(places, texels)),
+            Texel::Mixed(_) => unreachable!("a method has a part in it"),
+            Texel::Mean(shares, _) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
-                    let share = Column::new(Data::Float(vec![share; texels]), active.clone());
+                    let share = Column::new(Data::Float(vec![share; texels.len()]), active.clone());
                     mean = operators::apply(LERP, &[&mean, arg, &share], active.clone());
                 }
                 mean
+            }
+            Texel::Smoothed(_) => smoothed(args, active),
+            Texel::ThereOr => {
+                let [before, value, made] = args else {
+                    unreachable!("it has three arguments")
+                };
+                let is_there = same_lanes(&before.data, &value.data, &active);
+                Column::new(Data::select(&is_there, &value.data, &made.data), active)
             }
         })
     }
@@ -161,16 +213,59 @@ impl Builder<'_, '_, '_, '_> {
                 let before = self.walk.before_its_salts(*maker, *at)?;
                 self.mixed_behind(before, *maker, args)
             }
-            Texel::Mean(shares) => {
+            Texel::Grain(places) => self.grained(args, places),
+            Texel::Mixed(way) => {
+                let [a, b, share] = args else {
+                    unreachable!("a lerp has three arguments")
+                };
+                self.mixed_by(way, [a, b], share)
+            }
+            Texel::Mean(shares, way) => {
                 let mut mean = args[0].clone();
                 for (arg, &share) in args.iter().zip(shares).skip(1) {
                     let share = self.outside(Scalar::Float(share))?;
-                    mean = self.operator(LERP, &[mean, arg.clone(), share])?;
+                    mean = self.mixed_by(way, [&mean, arg], &share)?;
                 }
                 Ok(mean)
             }
+            Texel::Smoothed(way) => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                let mixed = self.mixed_by(way, [&args[0], &args[1]], &args[2])?;
+                self.either(is_there, &args[1], &mixed)
+            }
+            Texel::ThereOr => {
+                let is_there = self.agree(&args[0], &args[1], Agree::Bits)?;
+                self.either(is_there, &args[1], &args[2])
+            }
         }
     }
+}
+
+/// `lerp` over these three, and the second one where that is the first bit for bit (STATE-27).
+pub(super) fn smoothed(args: &[&Column], active: Vec<bool>) -> Column {
+    let is_there = same_lanes(&args[0].data, &args[1].data, &active);
+    let lerped = operators::apply(LERP, args, active);
+    Column {
+        data: Data::select(&is_there, &args[1].data, &lerped.data),
+        finite: zip(&is_there, &lerped.finite, |there, finite| there || finite),
+        ..lerped
+    }
+}
+
+/// In which of these lanes the two have the same value bit for bit, no pool without what it does not show.
+pub(super) fn same_lanes(a: &Data, b: &Data, lanes: &[bool]) -> Vec<bool> {
+    like_lanes(a, b, lanes, true)
+}
+
+/// In which of these lanes the two are the same ([`Data::same`]).
+pub(super) fn like_lanes(a: &Data, b: &Data, lanes: &[bool], also_hidden: bool) -> Vec<bool> {
+    let on: Vec<usize> = (0..lanes.len()).filter(|&lane| lanes[lane]).collect();
+    let pairs: Vec<[usize; 2]> = on.iter().map(|&lane| [lane, lane]).collect();
+    let mut same = vec![false; lanes.len()];
+    for (&lane, is_same) in on.iter().zip(a.same(b, &pairs, also_hidden)) {
+        same[lane] = is_same;
+    }
+    same
 }
 
 /// One of two values by a condition, in each lane (RASTER-35).

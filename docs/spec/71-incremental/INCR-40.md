@@ -238,14 +238,14 @@ L S - -  (mix a a 0.5)
 def swapped(report, trees):
     """What stands after a swap: each expression, and what the cells held in each tick, by their places in the new version."""
     a, b = side_of(report.trees), side_of(trees)
-    top = Pair(a, b, body_of(a.trees, 'main'), body_of(b.trees, 'main'))
+    top = pair_for(a, b, 'main')
     now, given = {}, {}
     for (contexts, place), key in report.now.items():
         there = tuple(expression_in_b(p, top) for p in contexts + (place,))
         if None not in there:
             now.setdefault((there[:-1], there[-1]), key)
     for u, cells in report.given.items():
-        given[u] = {there: v for c, v in cells.items() for there in [follows(c, top)] if there}
+        given[u] = {there: v for c, v in cells.items() for there in takers(c, top)}
     return now, given
 
 

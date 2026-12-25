@@ -19,7 +19,7 @@ needs:
 ---
 # Geräte und Ausgänge
 
-Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]).
+Was Sensoren, Mikrofone, Tasten, Kameras und MIDI einem Programm liefern, wie es erfährt, dass eines fehlt, und wohin es Bild, Ton, Licht und Nachrichten gibt. Die Sätze stehen in [[ADR-0124]]; die Nummer einer Regel `DEVICE-n` ist die ihres Satzes Nn dort, darum fehlen in der Reihe Nummern: Diese Sätze stehen bei den Ports ([[61-ports]]) und beim Stift ([[72-sources]]). Womit Licht hinausgeht, sagen die Regeln `LIGHT-n` ([[ADR-0152]]).
 
 Ein Programm liest ein Gerät wie eine Island, mit `(port g n)` oder einem Eingang `(n Typ :from g)` ([[SRC-01]], [[SRC-02]]). An einen Ausgang für Bild, Ton oder Licht gibt es mit `output` aus, an ein Gerät, das Nachrichten nimmt, sendet es mit `send`. Zwischen Kabel und Programm steht der Host. Was er aus einer Nachricht macht und was aus einem Wert am Kabel wird, zeigen Funktionen dieses Kapitels in Sitzungen; ein Drehbuch schreibt schon den fertigen Wert ([[ADR-0091]]). Was ein Host allein tut, etwa einen Port öffnen oder die Abtastrate umrechnen, rechnet das Modell nicht.
 
@@ -39,7 +39,7 @@ Welche Angaben eine Art kennt, was der Host braucht, um das Gerät zu öffnen, u
 | `Camera` | `:device`, `:size`, `:fps` | keine | `:device` |
 | `Pen` | `:device`, `:api`, `:filter`, `:fit` ([[SRC-03]]) | keine | `:device` |
 | `AudioOut` | `:device`, `:channels` (sonst 2), `:rate` (sonst 48000) | keine | `:device` |
-| `DmxOut` | `:universe`, `:protocol`, `:address`, `:in` | `:universe` | `:universe`, `:address` |
+| `DmxOut` | `:universe`, `:protocol` (sonst sACN, [[LIGHT-01]]), `:address`, `:in` | `:universe` | `:universe`, `:address` |
 | `OscOut` | `:address`, `:port` | beide | beide |
 | `MidiOut` | `:device`, `:channel` (sonst 1) | `:device` | `:device`, `:channel` |
 
@@ -742,6 +742,24 @@ def sound_where(node, t):
 
 ![[DEVICE-99]]
 
+Womit und wohin der Host die Kanäle sendet, sagen ihm `:protocol` und `:address` und, mit Art-Net, die Antworten der Geräte. `protocol_of` und `receivers` sagen es zu einer Deklaration; das Fragen und das Senden selbst rechnet das Modell nicht.
+
+![[LIGHT-01]]
+
+![[LIGHT-02]]
+
+![[LIGHT-03]]
+
+![[LIGHT-06]]
+
+![[NR-219]]
+
+![[LIGHT-04]]
+
+![[NR-220]]
+
+![[LIGHT-05]]
+
 ### Nachrichten
 
 ![[DEVICE-90]]
@@ -751,6 +769,8 @@ def sound_where(node, t):
 ![[DEVICE-92]]
 
 ![[DEVICE-93]]
+
+![[MIDI-01]]
 
 ![[NR-155]]
 

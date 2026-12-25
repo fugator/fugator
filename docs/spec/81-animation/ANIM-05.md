@@ -36,7 +36,7 @@ library_calls('anim')
 def type_anim(node, t):
     def typed(args):
         key = t.var(node.line)
-        t.expect(list_type(key), args[0], argument(node, 0), 'anim')
+        t.expect(t.listed(key, node), args[0], argument(node, 0), 'anim')
         animated_key(key, node, t)
         return Con(ANIM, (key,))
     return library_typed('anim', node, t, 1, 1, typed)

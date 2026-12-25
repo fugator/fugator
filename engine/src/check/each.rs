@@ -11,7 +11,7 @@ use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
 use crate::part::FAULT;
-use crate::scope::{self, Declared, Given, Kinds, Role, Small, rates};
+use crate::scope::{self, Declared, Given, Kinds, Role, Small, Target, rates};
 
 /// The reason to stop where a pool may lie on the CPU or on the GPU (box `pool-domains` of
 /// `64-collections`).
@@ -189,6 +189,11 @@ impl Checker<'_, '_> {
                 .zip(&shown)
                 .map(|(&(_, k), of)| of.or_else(|| self.kind_by_type(k)))
                 .collect();
+            // Which kinds stand together, nobody knows where a pool may lie on either side.
+            let is_unsure = known.contains(&None)
+                && pairs.iter().zip(&known).any(|(&(_, k), of)| {
+                    of.is_none() && self.types.name(self.typ(k)) == Some(Name::Pool)
+                });
             if key.is_some() {
                 match known[0] {
                     Some(Kinds::POOL) => self.found_there("E-SAMMLUNG-03", line),
@@ -203,7 +208,7 @@ impl Checker<'_, '_> {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
             let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
-            if pools > 1 {
+            if pools > 1 && !is_unsure {
                 self.found_there("E-SAMMLUNG-04", line);
             }
             // GPU-38 asks what the text shows.
@@ -212,7 +217,18 @@ impl Checker<'_, '_> {
                 self.found_there("E-GPU-10", line);
             }
             let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
-            if pools + on_the_gpu > 0 && beside > 0 {
+            // What only its type shows to be a list, or an `if` between a list and a `Seq`, the model does not
+            // find beside a pool, against COLL-21.
+            let is_unseen = |(&(_, k), &of): (&(usize, usize), &Option<Kinds>)| {
+                matches!(of, Some(Kinds::LIST | Kinds::SEQ)) || self.kinds[k] == Kinds::LIST_OR_SEQ
+            };
+            if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
+                self.unstated.get_or_insert(FAULT);
+            }
+            // Events stand alone (COLL-21), and beside a pool stands no list.
+            let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
+            let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
+            if are_apart && !is_unsure {
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
@@ -342,10 +358,10 @@ impl Checker<'_, '_> {
             }
             let is_outer = |&(each, _): &(usize, usize)| state.cell.is_some_and(|form| form < each);
             if over_events.last().is_some_and(is_outer) {
-                self.leave_open(OUTER_CELL);
+                self.leave_open_at(node, OUTER_CELL);
             }
             if is_own(&unclear) || !unclear.is_empty() && (state.other || state.cell.is_some()) {
-                self.leave_open(SIGNATURES);
+                self.leave_open_at(node, SIGNATURES);
                 if self.has_events_in_a_wrong_match() {
                     self.unstated.get_or_insert(FAULT);
                 }
@@ -376,7 +392,7 @@ impl Checker<'_, '_> {
             Name::Pool => {
                 let side = self.side_of_all_pools();
                 if side.is_none() {
-                    self.leave_open(DOMAINS);
+                    self.leave_open_at(collection, DOMAINS);
                 }
                 side
             }
@@ -441,6 +457,7 @@ impl Checker<'_, '_> {
             match small.stands_for_each(body, each) {
                 Ok(true) => {}
                 Ok(false) if holds_a_module => is_misread = true,
+                Err(FAULT) => is_misread = true,
                 Ok(false) => without.push(self.line(each)),
                 Err(reason) => open.push(reason),
             }
@@ -495,7 +512,7 @@ impl Checker<'_, '_> {
         let shown = self.sides_of_pools.as_ref().expect("just made")[pool].only();
         let side = shown.or_else(|| self.side_of_all_pools());
         if side.is_none() && self.makes_a_pool() {
-            self.leave_open(DOMAINS);
+            self.leave_open_at(pool, DOMAINS);
         }
         side == Some(Kinds::GPU_POOL)
     }
@@ -537,6 +554,19 @@ impl Checker<'_, '_> {
                 }
                 _ => None,
             };
+        }
+        // A name that a `prev` looks back at may be bound behind it.
+        for role in &scoped.roles {
+            if let Role::Prev {
+                target: Target::Name(used),
+                ..
+            } = *role
+            {
+                let used = &scoped.uses[used];
+                if !self.is_a_path(used.node) {
+                    of[used.node] = of[scoped.bindings[used.binding].expression];
+                }
+            }
         }
         of
     }

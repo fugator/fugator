@@ -44,6 +44,48 @@ fn a_script_is_a_comment_of_the_program() {
     }
 }
 
+/// SRC-16: a Control that nothing reads changes nothing, whatever stands under its `:default`, also a function and also
+/// after a swap.
+#[test]
+fn a_control_nobody_reads_changes_nothing() {
+    let rest = "(defop twice [(x Int)] -> Int (* 2 x)) (let [n (+ (prev n 0) 1)] (twice n))";
+    let alone = [rest, rest].join("\n;; === swap 2\n");
+    for default in ["1", "twice", "(let [f twice] f)"] {
+        let version = format!("(Control c :default {default}) {rest}");
+        assert_eq!(ticks(&version), ticks(rest), "{default}");
+        let swapped = [&version[..], &version].join("\n;; === swap 2\n");
+        assert_eq!(ticks(&swapped), ticks(&alone), "{default}");
+    }
+}
+
+/// PORT-33: a Control and a Trigger take no message, and whatever name they have, the same is wrong.
+#[test]
+fn a_control_takes_no_message() {
+    let sent = [
+        "(send 1 -> NAME)",
+        "(when true (send 1 -> NAME))",
+        "(defisland i :tick 60 (send 1 -> NAME)) 1",
+        "(defop f [] -> Unit (send 1 -> NAME)) (f)",
+    ];
+    for sent in sent {
+        let answer = |declared: &str, name: &str| {
+            let text = format!("{declared}\n{sent}").replace("NAME", name);
+            run(&Program::new(&text), &Recording::ticks(4))
+        };
+        let first = answer("(Control NAME)", "st");
+        assert!(matches!(first, Outcome::Error { .. }), "{sent}: {first:?}");
+        for declared in [
+            "(Control NAME)",
+            "(Control NAME :default 3)",
+            "(Trigger NAME)",
+        ] {
+            for name in ["st", "show", "system"] {
+                assert_eq!(answer(declared, name), first, "{declared} {name} {sent}");
+            }
+        }
+    }
+}
+
 /// PORT-29, SRC-16: a Control that nobody moves is its `:default`.
 #[test]
 fn a_control_nobody_moves_is_its_default() {

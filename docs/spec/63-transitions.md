@@ -358,10 +358,11 @@ def goes_to(fn, facts, outer=()):
         if up.path in keyed:
             found.append((up.path, [up.items[1].path]))           # retain calls the fn at :key with each element (FADE-42)
             continue
-        holder = let_binding(q, facts) or parameter_given(q, facts)[1]
+        bound = let_binding(q, facts)
+        holders = parameters_given(q, facts)[1] if bound is None else [bound]
         last = q == up.items[-1].path
-        if holder is not None:
-            more = [u.path for u in facts.uses if u.binding is holder]
+        if holders:
+            more = [u.path for u in facts.uses if any(u.binding is b for b in holders)]
         elif value_place(q, facts) != q:
             more = [value_place(q, facts)]
         elif last and head == 'fn' and up.path not in outer:
