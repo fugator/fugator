@@ -380,7 +380,7 @@ def names_asked(node, facts):
     """Where a form names a declaration it reads: its first argument, or what stands behind a keyword of READS_BEHIND."""
     if built_in(node, facts) is None:
         return ()
-    first = node.items[1:2] if node.items[0].text in READING else ()
+    first = [node.items[1]] if node.items[0].text in READING and len(node.items) > 1 else []
     return (*first, *(b for a, b in zip(node.items, node.items[1:]) if text_of(a) in READS_BEHIND))
 
 
