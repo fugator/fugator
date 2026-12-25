@@ -171,8 +171,9 @@ def texts_of(xs, ys, p):
     them."""
     parts, places, group, ways = {}, {}, {}, {}
     for version, (zs, side) in enumerate(((xs, p.a), (ys, p.b))):
+        read = p.reads(side)                             # with the names that hints give (SWAP-46)
         for z in zs:
-            form, literals = parted(z[1].node)
+            form, literals = parted(read(z[1].node))
             parts[z] = form, [Filled(version, n.path, n.text, side.types.get(n.path),
                                      2 if n.path in side.fixed else int(n.path in side.unclear)) for n in literals]
     for z, (form, literals) in parts.items():
