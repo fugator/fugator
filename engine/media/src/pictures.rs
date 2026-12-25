@@ -155,8 +155,8 @@ impl State {
     /// Drops the pictures that the program does not read any more, but those of the tick in which it read here last: it may
     /// go on there.
     fn forgets(&mut self) {
-        let (tick, last) = (self.tick, self.last);
-        let is_over = |read: Read| read.tick != last && read.is_over(KEPT, tick);
+        let (now, tick, last) = (Instant::now(), self.tick, self.last);
+        let is_over = |read: Read| read.tick != last && read.is_over(KEPT, now, tick);
         self.pictures.retain(|kept| !kept.read.is_some_and(is_over));
     }
 }

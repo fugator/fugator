@@ -48,7 +48,7 @@ enum How {
     H264(Arc<h264::Stream>),
     Hap(Arc<hap::Stream>),
     #[cfg(test)]
-    Test(Box<dyn Fn() -> Box<dyn Unpack> + Send + Sync>),
+    Test(Arc<tests::Stage>),
 }
 
 impl How {
@@ -71,7 +71,7 @@ impl How {
             How::H264(stream) => Box::new(H264::new(Arc::clone(stream), file, threads)),
             How::Hap(stream) => Box::new(Hap::new(Arc::clone(stream), file, threads)),
             #[cfg(test)]
-            How::Test(begins) => begins(),
+            How::Test(stage) => Box::new(tests::Slow::new(stage)),
         }
     }
 }
@@ -112,6 +112,9 @@ struct State {
     /// How many ticks of `show` have begun.
     tick: u64,
     is_over: bool,
+    /// The heads whose threads have found nothing to do since the program asked last.
+    #[cfg(test)]
+    resting: std::collections::HashSet<u64>,
 }
 
 impl State {
@@ -339,6 +342,14 @@ fn laid(picture: &dyn Picture, quarters: u8, onto: Onto) -> Arc<Placed> {
 }
 
 impl Shared {
+    fn now(&self) -> Instant {
+        #[cfg(test)]
+        if let How::Test(stage) = &self.how {
+            return stage.now();
+        }
+        Instant::now()
+    }
+
     /// The place so many pictures behind this one, or before it; none beyond the ends of a film that does not begin again.
     fn beside(&self, place: usize, by: isize) -> Option<usize> {
         let count = self.plan.shown() as isize;
@@ -461,7 +472,7 @@ impl Shared {
             let head = state.heads.iter().find(|head| head.id == id)?;
             if head
                 .asked
-                .is_some_and(|asked| asked.is_over(IDLE, state.tick))
+                .is_some_and(|asked| asked.is_over(IDLE, self.now(), state.tick))
             {
                 state.heads.retain(|head| head.id != id);
                 self.forgets(&mut state);
@@ -509,6 +520,8 @@ impl Shared {
                     return Some(lacks(place, place));
                 }
             }
+            #[cfg(test)]
+            state.resting.insert(id);
             let waited = self.wakes.wait_timeout(state, IDLE);
             state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
@@ -517,7 +530,7 @@ impl Shared {
     /// Goes on with the head that is nearest to this place. Where none is near, one goes there that the program does not
     /// need any more, or a new one, whose number it gives.
     fn asks(&self, state: &mut State, place: usize, onto: Onto, every: u64) -> Option<u64> {
-        let (now, tick) = (Instant::now(), state.tick);
+        let (now, tick) = (self.now(), state.tick);
         let asked = Some(Read {
             at: now,
             tick,
@@ -537,7 +550,8 @@ impl Shared {
             return None;
         }
         let is_full = state.heads.len() == HEADS;
-        let is_free = |head: &Head| is_full || head.asked.is_none_or(|of| of.is_over(HELD, tick));
+        let is_free =
+            |head: &Head| is_full || head.asked.is_none_or(|of| of.is_over(HELD, now, tick));
         let new = Head {
             id: state.count + 1,
             jumps: 0,
@@ -584,6 +598,8 @@ impl Inside for Film {
         let place = shared.plan.place(number);
         let mut state = locked(&shared.state);
         let new = shared.asks(&mut state, place, onto, every);
+        #[cfg(test)]
+        state.resting.clear();
         if state.is_ready(place, onto) {
             state.shown = Some((place, onto));
         }
@@ -647,11 +663,46 @@ mod tests {
     const WHOLE: usize = 250;
     const TICK: Duration = Duration::from_micros(16_667);
 
-    /// Unpacks pictures slowly, as those of a large film, and counts how many do so at once.
-    struct Slow {
-        at: usize,
+    /// A clock that only a test moves, and those who wait for it. So it does not matter to the tests how fast the
+    /// computer is, nor how long it really sleeps.
+    pub(super) struct Stage {
+        begun: Instant,
+        clock: Mutex<Clock>,
+        moves: Condvar,
+        /// How long it takes to unpack a picture.
         takes: Duration,
-        alive: Arc<Mutex<[usize; 2]>>,
+        /// How many unpack at once, and how many did at most.
+        alive: Mutex<[usize; 2]>,
+    }
+
+    #[derive(Default)]
+    struct Clock {
+        now: Duration,
+        /// When each of those who sleep wakes.
+        wakes: Vec<Duration>,
+        /// No one moves it any more, and no one waits for it.
+        is_over: bool,
+    }
+
+    impl Stage {
+        pub(super) fn now(&self) -> Instant {
+            self.begun + locked(&self.clock).now
+        }
+
+        fn sleeps(&self) {
+            let mut clock = locked(&self.clock);
+            let wakes = clock.now + self.takes;
+            clock.wakes.push(wakes);
+            while clock.now < wakes && !clock.is_over {
+                clock = self.moves.wait(clock).unwrap();
+            }
+        }
+    }
+
+    /// Unpacks pictures slowly, as those of a large film.
+    pub(super) struct Slow {
+        at: usize,
+        stage: Arc<Stage>,
     }
 
     struct Grey;
@@ -667,21 +718,18 @@ mod tests {
     }
 
     impl Slow {
-        fn new(takes: Duration, alive: &Arc<Mutex<[usize; 2]>>) -> Slow {
-            let mut all = locked(alive);
+        pub(super) fn new(stage: &Arc<Stage>) -> Slow {
+            let mut all = locked(&stage.alive);
             all[0] += 1;
             all[1] = all[1].max(all[0]);
-            Slow {
-                at: 0,
-                takes,
-                alive: Arc::clone(alive),
-            }
+            let stage = Arc::clone(stage);
+            Slow { at: 0, stage }
         }
     }
 
     impl Drop for Slow {
         fn drop(&mut self) {
-            locked(&self.alive)[0] -= 1;
+            locked(&self.stage.alive)[0] -= 1;
         }
     }
 
@@ -695,15 +743,21 @@ mod tests {
                 if !is_wanted(self.at) {
                     return Ok(None);
                 }
-                std::thread::sleep(self.takes);
+                self.stage.sleeps();
                 self.at += 1;
             }
             Ok(Some(Box::new(Grey)))
         }
     }
 
-    /// A film of 20 seconds, each of whose pictures takes so long.
-    fn slow(takes: Duration) -> (Film, Arc<Mutex<[usize; 2]>>) {
+    /// A film on such a stage.
+    struct Staged {
+        film: Film,
+        stage: Arc<Stage>,
+    }
+
+    /// A film of 20 seconds, each of whose pictures takes so many milliseconds.
+    fn slow(takes: u64) -> Staged {
         let samples = (0..COUNT as i64).map(|k| Sample {
             at: 0,
             length: 0,
@@ -721,12 +775,17 @@ mod tests {
             cut: Cut::default(),
         };
         let order: Vec<u32> = (0..COUNT as u32).collect();
-        let alive = Arc::default();
-        let made = Arc::clone(&alive);
+        let stage = Arc::new(Stage {
+            begun: Instant::now(),
+            clock: Mutex::default(),
+            moves: Condvar::new(),
+            takes: Duration::from_millis(takes),
+            alive: Mutex::default(),
+        });
         let shared = Shared {
             // Any file that is there.
             lies: Arc::new(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")),
-            how: How::Test(Box::new(move || Box::new(Slow::new(takes, &made)))),
+            how: How::Test(Arc::clone(&stage)),
             plan: Plan::of(&track, &order).unwrap(),
             quarters: 0,
             loops: false,
@@ -738,82 +797,125 @@ mod tests {
             sound: None,
             silent: Mutex::default(),
         };
-        (film, alive)
+        Staged { film, stage }
     }
 
-    /// Asks in each tick for the picture that this says, and gives which one stood then.
-    fn asked(film: &Film, ticks: usize, of: impl Fn(usize) -> usize) -> Vec<Option<usize>> {
-        let ticks = (0..ticks).map(|tick| {
-            std::thread::sleep(TICK);
-            film.ticks();
-            film.stands(of(tick), ONTO, 1)
-        });
-        ticks.collect()
+    impl Staged {
+        /// Waits until each thread sleeps or has nothing to do.
+        fn settles(&self) {
+            let begun = Instant::now();
+            loop {
+                let state = locked(&self.film.shared.state);
+                let resting = state.heads.iter();
+                let resting = resting.filter(|head| state.resting.contains(&head.id));
+                if resting.count() + locked(&self.stage.clock).wakes.len() == state.heads.len() {
+                    return;
+                }
+                drop(state);
+                assert!(begun.elapsed() < Duration::from_secs(60), "it hangs");
+                std::thread::yield_now();
+            }
+        }
+
+        /// Moves the clock, and stops wherever someone wakes until all that comes from it is done.
+        fn passes(&self, lasts: Duration) {
+            let until = locked(&self.stage.clock).now + lasts;
+            loop {
+                self.settles();
+                let mut clock = locked(&self.stage.clock);
+                let next = clock.wakes.iter().min().copied();
+                let Some(next) = next.filter(|&next| next <= until) else {
+                    clock.now = until;
+                    return;
+                };
+                clock.now = next;
+                clock.wakes.retain(|&wakes| wakes > next);
+                self.stage.moves.notify_all();
+            }
+        }
+
+        /// Asks in each tick for the picture that this says, and gives which one stood then.
+        fn asked(&self, ticks: usize, of: impl Fn(usize) -> usize) -> Vec<Option<usize>> {
+            let ticks = (0..ticks).map(|tick| {
+                self.passes(TICK);
+                self.film.ticks();
+                self.film.stands(of(tick), ONTO, 1)
+            });
+            ticks.collect()
+        }
+    }
+
+    impl Drop for Staged {
+        fn drop(&mut self) {
+            locked(&self.stage.clock).is_over = true;
+            self.stage.moves.notify_all();
+        }
     }
 
     #[test]
     fn a_film_stands_at_its_end_also_soon_after_a_jump() {
         // The way there takes one second, and by then the program is past the end.
-        let (film, _) = slow(Duration::from_millis(4));
-        let stood = asked(&film, 150, |tick| (480 + tick * 25 / 60).min(COUNT - 1));
+        let film = slow(4);
+        let stood = film.asked(150, |tick| (480 + tick * 25 / 60).min(COUNT - 1));
         assert_eq!(stood.last(), Some(&Some(COUNT - 1)));
     }
 
     #[test]
     fn a_film_that_is_stopped_soon_after_a_jump_shows_where() {
-        let (film, _) = slow(Duration::from_millis(4));
-        let stood = asked(&film, 150, |tick| 425 + (tick * 25 / 60).min(12));
+        let film = slow(4);
+        let stood = film.asked(150, |tick| 425 + (tick * 25 / 60).min(12));
         assert_eq!(stood.last(), Some(&Some(437)));
     }
 
     #[test]
     fn a_film_stands_only_once_at_a_jump() {
         for (takes, by) in [(4, 390), (8, 340), (14, 290)] {
-            let (film, _) = slow(Duration::from_millis(takes));
+            let film = slow(takes);
             let place = |tick: usize| tick * 25 / 60 + if tick < 20 { 0 } else { by };
-            let stood = asked(&film, 200, place);
+            let stood = film.asked(200, place);
             let is_right = |tick: &usize| stood[*tick] == Some(place(*tick));
             let first = (20..200).find(is_right).expect("it never goes on");
             let missed = (first..200).filter(|tick| !is_right(tick)).count();
-            // One tick may come just before its picture is ready.
-            assert!(missed <= 3, "{takes} ms: {missed} after {first}");
+            assert_eq!(missed, 0, "{takes} ms: after {first}");
         }
     }
 
     #[test]
     fn a_film_that_goes_back_a_little_stands_there_soon() {
-        let (film, _) = slow(Duration::from_millis(1));
+        let film = slow(1);
         let place = |tick: usize| 260 + if tick < 60 { tick / 3 } else { tick / 3 - 10 };
-        let stood = asked(&film, 90, place);
+        let stood = film.asked(90, place);
         let right: Vec<Option<usize>> = (75..90).map(|tick| Some(place(tick))).collect();
         assert_eq!(stood[75..], right);
     }
 
     #[test]
     fn few_unpack_a_film_that_jumps_in_each_tick() {
-        let (film, alive) = slow(Duration::from_millis(1));
-        asked(&film, 60, |tick| tick * 197 % COUNT);
-        let stood = asked(&film, 60, |_| 300);
+        let film = slow(1);
+        let stage = Arc::clone(&film.stage);
+        film.asked(60, |tick| tick * 197 % COUNT);
+        let stood = film.asked(60, |_| 300);
         assert_eq!(stood.last(), Some(&Some(300)));
-        assert!(locked(&alive)[1] <= HEADS, "{:?}", locked(&alive));
+        let most = locked(&stage.alive)[1];
+        assert!(most <= HEADS, "{most}");
         // And none is left when no one has the film any more.
         drop(film);
         let begun = Instant::now();
-        while locked(&alive)[0] > 0 {
-            assert!(begun.elapsed() < Duration::from_secs(5));
-            std::thread::sleep(TICK);
+        while locked(&stage.alive)[0] > 0 {
+            assert!(begun.elapsed() < Duration::from_secs(60), "it hangs");
+            std::thread::yield_now();
         }
     }
 
     #[test]
     fn slow_ticks_find_the_pictures_of_a_film_ready() {
-        let (film, _) = slow(Duration::from_millis(2));
+        let film = slow(2);
         let mut stood = Vec::new();
         for tick in 0..8 {
-            film.ticks();
-            stood.push(film.stands(tick * 8, ONTO, 1));
+            film.film.ticks();
+            stood.push(film.film.stands(tick * 8, ONTO, 1));
             // Longer than a place is held where no one asks.
-            std::thread::sleep(HELD + TICK);
+            film.passes(HELD + TICK);
         }
         let right: Vec<Option<usize>> = (0..8).map(|tick| Some(tick * 8)).collect();
         assert_eq!(stood[2..], right[2..]);
