@@ -125,7 +125,12 @@ impl<'t> Checker<'t, '_> {
                     What::Pair(_, step) => step,
                     _ => 0,
                 };
-                self.own_calls.insert((call.node, step), top);
+                // After a finding at an argument its type says nothing of it: the call stays as it is, so that it has the
+                // same finding in the tree that names the others.
+                let is_given_up = |&(of, _): &(Type, usize)| self.types.is_any(of);
+                if self.found.is_empty() || !call.args.iter().any(is_given_up) {
+                    self.own_calls.insert((call.node, step), top);
+                }
                 let result = self.result_of(&self.scoped.defops[defop], call.node);
                 return self.becomes(result, out, call.node);
             }

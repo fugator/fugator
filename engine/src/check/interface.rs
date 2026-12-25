@@ -199,7 +199,8 @@ impl Checker<'_, '_> {
     fn lacks_an_interface(&mut self, variable: usize) {
         let of = &self.scoped.variables[variable];
         if of.bounded {
-            self.report("E-TYP-13", self.line(of.definition));
+            // It says something of the head of the definition, not of the form that needs the interface (TYPE-22).
+            self.find_in((self.line(of.definition), "E-TYP-13"), None);
         }
     }
 
