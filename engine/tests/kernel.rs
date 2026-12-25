@@ -150,6 +150,26 @@ fn what_first_comes_up_later_has_the_kernel_of_the_first_tick() {
     }
 }
 
+/// GPU-13: nor is it that two rasters are the same one for a while, such as two pictures that change at other times.
+#[test]
+fn a_kernel_stays_the_same_where_two_rasters_become_one() {
+    let text = "(let [t (+ (prev t 0) 1)
+           a (generate (vox 2 1 1) (fn [p] p.uvw.x)) b (generate (vox 2 1 1) (fn [p] 0.25))
+           v (if (= (mod t 3) 0) a b) w (if (= (mod t 2) 0) a b)]
+         (generate (vox 2 1 1) (fn [p] (- (texel v p.px) (* p.uvw.x (texel w p.px))))))";
+    let (program, recording) = (rasters::program(text), Recording::ticks(9));
+    let mut device = StepByStep::default();
+    let with = run_on(&program, &recording, &mut device);
+    assert_eq!(shown(&with), shown(&run(&program, &recording)));
+    let mut kernels = device.kernels;
+    let mut different = Vec::new();
+    while let Some(kernel) = kernels.pop() {
+        kernels.retain(|of| *of != kernel);
+        different.push(kernel);
+    }
+    assert_eq!(different.len(), 3, "one for each `generate`");
+}
+
 /// PORT-05: a kernel that reads the start value of a port leaves the same behind as the delegate, so a
 /// swap that brings another one stops the engine or goes on, as it does without a device.
 #[test]

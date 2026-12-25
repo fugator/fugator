@@ -17,7 +17,7 @@
 //! which one that is. So whatever stops the engine there, such as a number that is not finite, stops
 //! the program, although the CPU alone would not have computed it.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -237,8 +237,6 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     pub(super) outside: Vec<Scalar>,
     pub(super) rasters: Vec<Raster>,
     pub(super) images: Vec<Image>,
-    /// Their numbers, by where their texels lie.
-    pub(super) numbers_of_images: HashMap<*const Data, usize>,
     /// What a name from outside gives: by the instance, the expression, the lane and the path to
     /// the field that is read.
     names: BTreeMap<(usize, usize, usize, &'t str), Held>,
@@ -426,7 +424,6 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             outside: Vec::new(),
             rasters: Vec::new(),
             images: Vec::new(),
-            numbers_of_images: HashMap::new(),
             names: BTreeMap::new(),
             cells: BTreeMap::new(),
             fields: BTreeMap::new(),
