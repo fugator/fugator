@@ -143,7 +143,7 @@ use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
 
 pub(crate) use cells::Cells;
-pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
+pub(crate) use swap::{Roots, Side, carried, ended, same_type};
 pub use trace::Traced;
 
 /// Of how many plain values a value may be made before the engine stops: records that hold a value
@@ -255,7 +255,7 @@ struct Walk<'t, 'a, 'r> {
     /// with how many texels it had.
     without_a_kernel: BTreeMap<usize, u128>,
     /// How many texels its rasters have together, with those that are gone by now.
-    texels: usize,
+    texels: Cell<usize>,
     /// What the aggregates gave over the rasters of this tick, by where their texels lie, with the
     /// texels: a delegate asks it for each of its texels.
     aggregates: RefCell<Aggregates>,
@@ -325,7 +325,7 @@ pub(crate) fn tick(
         in_blocks: blocks::MOST_STEPS,
         to_look_at: Cell::new(usize::MAX),
         without_a_kernel: BTreeMap::new(),
-        texels: 0,
+        texels: Cell::new(0),
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
         makers: RefCell::default(),
@@ -578,7 +578,7 @@ impl<'t> Walk<'t, '_, '_> {
                 self.begin_loop(at, *of, args, options, active)?
             }
             Role::Generic { of, args } if of.has_delegate() => {
-                self.begin_asking(at, *of, args, active)?
+                self.begin_asking(at, args, active)?
             }
             Role::Pool { capacity, init, .. } => self.begin_pool(at, *capacity, *init, active)?,
             Role::Stateful { of, args, .. } if of.compares_lists() => {

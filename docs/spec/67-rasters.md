@@ -79,6 +79,7 @@ def delegate_fn(node, facts):
 
 SIZES = {'Texture': Con('Größe einer Textur'), 'Volume': Con('Größe eines Volumens')}          # the types of a size and of p,
 PLACES = {'Texture': Con('Stelle einer Textur'), 'Volume': Con('Stelle eines Volumens')}       # by the raster (RASTER-82, RASTER-86)
+NEVER_WRITTEN += [*SIZES.values(), *PLACES.values()]
 
 
 def raster_typer(*heads):
@@ -108,7 +109,7 @@ def by_raster(table, got, what, node, t, item):
             t.becomes(table[name], out, node)
             return
         if whole != ANY:
-            t.unfit(whole, mismatch(out, whole, 'E-TYP-09'), t.origin(item).line, f'{node.items[0].text} braucht {what}, nicht {show_type(whole)}')
+            t.report(mismatch(out, whole, 'E-TYP-09'), t.origin(item).line, f'{node.items[0].text} braucht {what}, nicht {show_type(whole)}')
         t.give_up(out)
     t.known(got, check)
     return out
@@ -571,27 +572,9 @@ Was hinter dem Startwert eines `prev` sonst stehen darf, sagt [[PREV-16]]:
 
 ## Ausgänge von `main`
 
+![[RASTER-93]]
+
 ![[NR-204]]
-
-```python
-def off_raster(value):
-    """Is this a value on the GPU that is no raster, one without a dimension or a pool there, or a list, a case or a record
-    with one in it?"""
-    inside = value.payload if isinstance(value, Case) else [v for name, v in value.fields] if isinstance(value, Record) else value if isinstance(value, tuple) else ()
-    return isinstance(value, Raster) and not value.size or isinstance(value, Pool) and value.gpu or any(off_raster(v) for v in inside)
-
-
-def sent_from_the_gpu(original):
-    def evaluate_send(node, env, run):
-        given = original(node, env, run)
-        if off_raster(run.effects[-1][1]):
-            open_question('NR-204', f'send in Zeile {node.line} schickt einen Wert, der auf der GPU liegt')
-        return given
-    return evaluate_send
-
-
-FORMS['send'] = sent_from_the_gpu(FORMS['send'])
-```
 
 ## Islands außer `main`
 
@@ -892,4 +875,4 @@ Was dieses Kapitel den kleinen Programmen des Treibers beisteuert (`{}` steht f�
 ## Was das Modell noch nicht enthält
 
 > [!missing] raster-signatures
-> Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, eine andere Randregel als `:clamp`, `:wrap` und `:zero` ([[RASTER-42]]), ein anderer Filter als `:nearest` ([[RASTER-61]]) und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; es ist eine eigene Frage, die auch `:domain`, `:overflow` und `:read` betrifft ([[ADR-0111]]). Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Und ein Raster unter `changed?` oder `debounce`, das dort nur eine Typvariable nennt: Der Prüfer sieht es nicht und kann [[STATE-07]] nicht melden. Das Modell hält an ihnen an.
+> Angaben, die kein Text nennt: ein Schlüsselwort, das eine Form dieses Kapitels nicht kennt, und an `readback` eine Angabe, die [[66-gpu]] nicht nennt. Welcher Fehler das ist, sagt kein entschiedener Text; für ein unbekanntes Wort hinter einer Angabe sagt es [[DATA-47]]. Dazu `:format`: [[RASTER-50]] nennt es, aber nicht, welche Formate es gibt. Und ein Raster unter `changed?` oder `debounce`, das dort nur eine Typvariable nennt: Der Prüfer sieht es nicht und kann [[STATE-07]] nicht melden. Das Modell hält an ihnen an.

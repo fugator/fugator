@@ -51,6 +51,8 @@ impl Eq for MediaOf {}
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     text: String,
+    /// How long the part of the text is that its files hold.
+    written: usize,
     /// The folder in which its files lie, if it has one.
     folder: Option<PathBuf>,
     is_confined: bool,
@@ -114,6 +116,7 @@ impl Project {
         }
         let mut project = Project {
             text: String::new(),
+            written: 0,
             folder: None,
             is_confined: false,
             media: None,
@@ -130,6 +133,7 @@ impl Project {
             project.text += &file.text;
             project.files.push((first, file));
         }
+        project.written = project.text.len();
         Ok(project)
     }
 
@@ -215,6 +219,11 @@ impl Project {
     /// The text of the whole program: one block, each file a part of it.
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// The part of that text that stands in the files, without the module of [`Project::performing`].
+    pub fn written(&self) -> &str {
+        &self.text[..self.written]
     }
 
     /// The file that is the program.

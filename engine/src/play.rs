@@ -295,7 +295,7 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let zone = show.clock().map(|clock| clock.zone);
+        let zone = show.clock().map(|clock| &clock.zone);
         let heard = message::heard(version, device, message, zone);
         if heard.is_empty() {
             return Judged::PassesBy;
@@ -389,7 +389,7 @@ fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
-    clock: Option<Setting>,
+    clock: Option<&Setting>,
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
@@ -419,14 +419,15 @@ fn stands(
     let device = &scoped.outside.sources.devices[number];
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
-    let clock = show.clock();
+    let clock = show.clock().cloned();
+    let clock = clock.as_ref();
     let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
                 Some(value) => {
-                    message::written_as(value, &of.declared, version, clock.map(|of| of.zone))?
+                    message::written_as(value, &of.declared, version, clock.map(|of| &of.zone))?
                 }
                 None => ":unreadable".to_string(),
             };

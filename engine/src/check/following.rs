@@ -11,7 +11,6 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use super::Checker;
-use super::raster::computes_on_the_gpu;
 use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
@@ -23,68 +22,6 @@ pub(super) const FLOW: &str = "fn-flow";
 
 /// The reason to stop where following the values takes more than the engine spends on it.
 const FOLLOWED: &str = "a Seq that a function passes on";
-
-/// The forms whose parts say what they give.
-const THROUGH: [&str; 10] = [
-    "do",
-    "every-when",
-    "fn",
-    "for-each",
-    "if",
-    "let",
-    "match",
-    "or-else",
-    "reset-when",
-    "xfade",
-];
-
-/// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
-/// knows, nobody says.
-const FORMS: [&str; 43] = [
-    "became?",
-    "control",
-    "defenum",
-    "definterface",
-    "defisland",
-    "defop",
-    "defrecord",
-    "derive",
-    "do",
-    "emit",
-    "entered?",
-    "every",
-    "every-when",
-    "fired?",
-    "fn",
-    "for-each",
-    "format",
-    "hold-when",
-    "if",
-    "instance",
-    "is",
-    "lerp",
-    "let",
-    "merge",
-    "module",
-    "nothing",
-    "output",
-    "port",
-    "prev",
-    "pulse-every",
-    "readback",
-    "reset-when",
-    "retain",
-    "sample",
-    "Save",
-    "send",
-    "sequence",
-    "stored",
-    "texel",
-    "use",
-    "when",
-    "with",
-    "|>",
-];
 
 /// How many expressions the engine follows, each on each of its ways, and how deep in one another: one takes
 /// a few hundred bytes of the stack.
@@ -374,7 +311,11 @@ impl<'c, 'a> Following<'c, 'a> {
             .filter(|items| tree.leaf(items[0]).is_some())
         else {
             let items = self.each(children, names, way);
-            return Shape::list(Shape::one_of(&items));
+            // A call without a name is like a hole.
+            return match tree.call_of(node) {
+                Some(_) => Shape::of(Is::UNHEARD),
+                None => Shape::list(Shape::one_of(&items)),
+            };
         };
         match &scoped.roles[node] {
             Role::Body { bound, body } => {
@@ -457,21 +398,21 @@ impl<'c, 'a> Following<'c, 'a> {
                 };
                 self.call(&called, &given, (node, way), true)
             }
-            // One that is not written as it must be gives what the branches give that are.
-            Role::Apart(_) if matches!(tree.head(node), Some("match" | "xfade")) => {
-                let branches = items.get(2..).unwrap_or_default().iter();
-                let branches = branches.filter_map(|&branch| tree.call_of(branch));
-                let pairs =
-                    branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
-                let pairs: Vec<usize> = pairs.copied().collect();
-                // The model follows a form there by its text, though nobody reads it (FIND-12).
-                self.has_a_fault |= pairs.iter().any(|&k| tree.call_of(k).is_some());
-                Shape::one_of(&self.each(&pairs, names, way))
+            // Of one that is not written as it must be the checker looks at some parts, and what it gives nobody heard of
+            // (FIND-12).
+            Role::Apart(parts) => {
+                self.each(parts, names, way);
+                Shape::of(Is::UNHEARD)
             }
             // An operator that is not chosen yet gives what nobody heard of (HOLE-03).
             Role::Hole { .. } if scoped.is_a_written_hole(tree, node) => {
                 self.each(&items[1..], names, way);
                 Shape::of(Is::UNHEARD)
+            }
+            // The name of a definition that is like a hole means no function.
+            Role::Hole { .. } if scoped.is_of_a_definition(node) => {
+                self.each(&items[1..], names, way);
+                Shape::default()
             }
             role => {
                 let given = self.each(&items[1..], names, way);
@@ -483,17 +424,12 @@ impl<'c, 'a> Following<'c, 'a> {
     /// What a form or an operator of the language gives.
     fn of_a_form(&mut self, node: usize, role: &Role, given: &[Shape], way: Way) -> Shape {
         match (role, self.tree.head(node)) {
+            _ if self.scoped.is_known_by_nobody(self.tree, node) => Shape::of(Is::UNHEARD),
             (Role::If { .. }, Some("if")) => Shape::one_of(&given[1..]),
-            (Role::ResetWhen { .. }, _) => given.last().cloned().unwrap_or_default(),
-            (Role::EveryWhen { .. }, head) => {
-                let of = given.last().cloned().unwrap_or_default();
-                // An `every` is an `every-when` (REWRITE-02), but the model follows nothing through it.
-                self.has_a_fault |= head == Some("every") && of.may_carry();
-                of
+            (Role::ResetWhen { .. } | Role::EveryWhen { .. }, _) => {
+                given.last().cloned().unwrap_or_default()
             }
-            (Role::Prev { delay: None, .. }, _) | (Role::Apart(_), Some("prev")) => {
-                Shape::of(Is::NONE) // COLL-08
-            }
+            (Role::Prev { delay: None, .. }, _) => Shape::of(Is::NONE), // COLL-08
             // What is in the payload is stored there; the other value goes on.
             (
                 Role::Generic {
@@ -510,39 +446,8 @@ impl<'c, 'a> Following<'c, 'a> {
                 },
                 _,
             ) => self.operation(*of, given, (node, way)),
-            (Role::List(_), _) => {
-                // The model does not see that `(list a)` is `[a]` (COLL-05).
-                self.has_a_fault |= given.iter().any(Shape::may_carry);
-                Shape::list(Shape::one_of(given))
-            }
-            (Role::Apart(_), Some("reset-when" | "every-when" | "do")) if !given.is_empty() => {
-                given.last().cloned().expect("it has one")
-            }
-            (Role::Apart(_), Some(head)) if FORMS.contains(&head) => {
-                self.elements_given(given, (node, way))
-            }
-            (Role::Other | Role::Apart(_), head) => {
-                // Nobody reads the form at the head of a call, where the parameters of a `fn` should stand or in one
-                // that is written wrong, and the model follows it all the same. In a GPU body it finds more by that
-                // than what arrives.
-                let (tree, scoped) = (self.tree, self.scoped);
-                let is_apart = |form: usize| matches!(scoped.roles[form], Role::Apart(_));
-                // The names and the expressions of a `let` or a `for-each` stand in a vector of it.
-                let within = tree.parent(node).and_then(|of| match tree.call_of(of) {
-                    Some(_) => Some(of),
-                    None => tree.parent(of),
-                });
-                let is_for_the_parameters = |form| {
-                    tree.head(form) == Some("fn") && tree.children(form).get(1) == Some(&node)
-                };
-                self.has_a_fault |= matches!(role, Role::Other)
-                    && (tree.headed_by(node).is_some()
-                        || tree.parent(node).is_some_and(is_for_the_parameters)
-                        || within.is_some_and(is_apart))
-                    && head.is_some_and(|head| THROUGH.contains(&head))
-                    && (given.iter().any(Shape::may_carry) || computes_on_the_gpu(scoped));
-                Shape::of(Is::UNHEARD)
-            }
+            (Role::List(_), _) => Shape::list(Shape::one_of(given)),
+            (Role::Other, _) => Shape::of(Is::UNHEARD),
             // Another delegate gets elements of the collections beside it.
             _ => self.elements_given(given, (node, way)),
         }

@@ -85,16 +85,22 @@ Im Korpus trägt kein Wert-Port und kein Leser ein `:init`; `brainstorming/forma
 ## Modell
 
 ```python
-@rule('PORT-07')
-def no_start_value(facts):
+def unstarted(facts):
+    """(the entry of the port, the line, what reads it) for each read of a value port for which neither side has an :init."""
     heads = island_heads(facts.top)
     for node in facts.notes.get('port-reads', []):
         (q, n), pairs = read_parts(node, 2)
         entry = output_of(heads, q.text, n.text)
         if entry is not None and not is_events(entry) and not all_read(pairs) and None is option(pairs, ':init') is entry.get(':init'):
-            yield Finding('E-PORT-02', node.line, f'(port {q.text} {n.text}) hat vor der ersten Nachricht keinen Startwert')
+            yield entry, node.line, f'(port {q.text} {n.text})'
     for b, e in facts.notes.get('inputs', []):
         sender, port, entry = input_source(heads, None, e)
         if entry is not None and not is_events(entry) and not all_read(e.options) and None is e.get(':init') is entry.get(':init'):
-            yield Finding('E-PORT-02', e.node.line, f'der Eingang {e.name.text} hat vor der ersten Nachricht keinen Startwert')
+            yield entry, e.node.line, f'der Eingang {e.name.text}'
+
+
+@rule('PORT-07')
+def no_start_value(facts):
+    for entry, line, reads in unstarted(facts):
+        yield Finding('E-PORT-02', line, f'{reads} hat vor der ersten Nachricht keinen Startwert')
 ```

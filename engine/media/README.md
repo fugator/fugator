@@ -11,7 +11,7 @@ picture of a film stands until the next one is unpacked (FILE-06).
 
 ```
 Cargo.toml          the five crates; no other one without a decision (ADR-0059 sentence 2)
-src/lib.rs          Files: what the engine is given, and what is done where a crate breaks off
+src/lib.rs          Files: what the engine and the window are given, and what is done where a crate breaks off
 src/main.rs         the command fugator-media
 src/still.rs        a picture out of a file, upright (FILE-39)
 src/colours.rs      its colours as light with the primaries of sRGB (FILE-38), also those of a film
@@ -42,7 +42,7 @@ cargo run --release --locked -- play ../show.fuga --size 1280x720
 
 builds and starts it. On Linux that needs the library ALSA of the system (`libasound2-dev` on Debian and Ubuntu).
 It computes on the CPU, and it has no window: `--pictures` writes what the program shows, so far only rasters of
-`Float`. No program has a window or the GPU and this part together yet.
+`Float`. [../window/](../window/README.md) has this part, too, and the GPU beside it.
 
 ## What it reads
 
