@@ -11,15 +11,19 @@ use egui::{
     PointerButton, Pos2, Rect, RichText, Sense, Shape, Stroke, StrokeKind, Ui, Vec2,
 };
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
-use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters};
+use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK};
 use fugator::graph::{Graph, Kind, Layout, Point, of_text};
+use fugator::project::Project;
 
 use crate::fonts::bold_code;
 
-/// How large it is shown at least and at most, and how small at first: below that nobody reads its words.
+/// How small and how large one makes it with the wheel, and how small it is at first: below that nobody reads its words.
 const LEAST: f32 = 0.05;
 const MOST: f32 = 4.0;
 const READABLE: f32 = 0.5;
+
+/// How small the whole of it can get. Where that is not enough, it is longer than a program can be.
+const TINY: f32 = 1e-4;
 
 /// How much one notch of the wheel enlarges it.
 const NOTCH: f32 = 1.2;
@@ -33,8 +37,8 @@ const LONGEST: usize = 200;
 /// How wide a letter is at least that is drawn at all, in points.
 const LEGIBLE: f32 = 2.0;
 
-/// How wide the line around the chosen node and along its wires is, before it is enlarged.
-const THICK: f32 = 2.5;
+/// How much room the words that say what the colours mean need, in points.
+const ROOM: f32 = 30.0;
 
 /// How often it looks whether a graph has been laid out, while nothing else asks for a frame.
 const PATIENCE: Duration = Duration::from_millis(20);
@@ -42,14 +46,13 @@ const PATIENCE: Duration = Duration::from_millis(20);
 /// The sheet with the graph of a program.
 #[derive(Default)]
 pub struct Sheet {
-    /// The graph of the last text that was laid out; none where that cannot be read.
-    drawn: Option<Drawn>,
-    /// Where the graph of the text comes from that performs now, as long as that is not laid out.
-    coming: Option<Receiver<Option<Drawn>>>,
+    /// The graph of the last program that was laid out, or why it has none.
+    drawn: Option<Result<Drawn, &'static str>>,
+    /// Where the graph of the program comes from that performs now, as long as that is not laid out.
+    coming: Option<Receiver<Result<Drawn, &'static str>>>,
+    fits: Fits,
     /// The view of the last frame; none before the graph is seen for the first time.
     view: Option<View>,
-    /// How large the graph or the area gets changes the view only as long as nobody has moved it.
-    fits: Fits,
     chosen: Option<Chosen>,
     /// Where it stands; none where it is not seen.
     place: Option<Rect>,
@@ -62,13 +65,13 @@ enum Fits {
     AsAtFirst,
     /// All of it is seen, however small it gets.
     Whole,
-    /// It stays where someone has moved it.
-    Not,
+    /// It stands where someone has moved it, however large the graph and the area get.
+    Moved(View),
 }
 
 /// A graph, laid out and ready to be drawn.
 struct Drawn {
-    text: String,
+    project: Project,
     graph: Graph,
     layout: Layout,
     steps: Vec<Step>,
@@ -95,12 +98,13 @@ enum Asked {
 }
 
 impl Drawn {
-    fn of(text: String) -> Option<Drawn> {
-        let graph = of_text(&text).ok()?;
+    fn of(project: Project) -> Result<Drawn, &'static str> {
+        let none = "The text cannot be read, so it has no graph.";
+        let graph = of_text(project.written()).map_err(|_| none)?;
         let layout = Layout::of(&graph);
         let steps = drawing(&graph, &layout);
-        Some(Drawn {
-            text,
+        Ok(Drawn {
+            project,
             graph,
             layout,
             steps,
@@ -127,32 +131,22 @@ impl Drawn {
         node.map(|from_behind| self.graph.nodes.len() - 1 - from_behind)
     }
 
-    /// What there is to say about a node, first where it begins and last what stands there. In a program of several modules
-    /// the line counts from the beginning of its own, as in the file that holds it.
+    /// What there is to say about a node: first the line in its file where it begins, and last what stands there.
     fn says(&self, node: usize) -> String {
-        let (nodes, of) = (&self.graph.nodes, &self.graph.nodes[node]);
-        let divider = nodes[..node]
-            .iter()
-            .rposition(|of| of.kind == Kind::Divider);
-        let (line, module) = match divider {
-            None => (of.line, None),
-            Some(k) => {
-                let names = nodes[k + 1..].iter().flat_map(|of| of.lines.first());
-                let mut names = names.filter_map(|line| line.strip_prefix("(module "));
-                (of.line - nodes[k].line, names.next())
-            }
+        let of = &self.graph.nodes[node];
+        let (file, line) = self.project.place(of.line);
+        let file = match self.project.files().count() {
+            1 => String::new(),
+            _ => format!("{} ", file.name),
         };
-        let module = module.map_or(String::new(), |name| {
-            format!(" of {}", name.trim_end_matches(')'))
-        });
-        let written = &self.text[of.range.clone()];
+        let written = &self.project.written()[of.range.clone()];
         let mut words: String = written.split_whitespace().collect::<Vec<_>>().join(" ");
         if let Some((longest, _)) = words.char_indices().nth(LONGEST) {
             words.truncate(longest);
             words.push('…');
         }
         let says = self.graph.says(node).join(", ");
-        let says = [format!("line {line}{module}:"), says, words];
+        let says = [format!("{file}line {line}:"), says, words];
         let says = says.into_iter().filter(|says| !says.is_empty());
         says.collect::<Vec<_>>().join("  ")
     }
@@ -162,7 +156,7 @@ impl View {
     /// The whole graph in the middle of an area, but no larger than it is.
     fn whole(graph: Vec2, area: Vec2) -> View {
         let sides = area / graph;
-        View::in_the_middle(sides.min_elem().clamp(LEAST, 1.0), graph, area)
+        View::in_the_middle(sides.min_elem().clamp(TINY, 1.0), graph, area)
     }
 
     /// As one sees it at first: the whole of it, or where its words would be too small, its beginning.
@@ -188,7 +182,8 @@ impl View {
 
     /// Enlarged by this factor; what is at this point of the area stays there.
     fn enlarged(self, by: f32, around: Vec2) -> View {
-        let scale = (self.scale * by).clamp(LEAST, MOST);
+        // The whole of a long program may be smaller than that.
+        let scale = (self.scale * by).clamp(LEAST.min(self.scale), MOST);
         View {
             scale,
             at: around - (around - self.at) * (scale / self.scale),
@@ -207,19 +202,18 @@ impl View {
 }
 
 impl Sheet {
-    /// The program has this text from now on. As long as its graph is not laid out, one sees the one before.
-    pub fn has(&mut self, text: &str) {
+    /// This program performs from now on. As long as its graph is not laid out, one sees the one before.
+    pub fn has(&mut self, project: Project) {
         let (out, coming) = channel();
-        let text = text.to_string();
-        // That of a long program takes longer than a frame. What breaks down there breaks down in the engine, too.
+        // That of a long program takes longer than a frame.
         std::thread::spawn(move || {
-            // Nobody waits for it any more where the text has changed again meanwhile.
-            let _ = out.send(Drawn::of(text));
+            // Nobody waits for it any more where another program performs meanwhile.
+            let _ = out.send(Drawn::of(project));
         });
         self.coming = Some(coming);
     }
 
-    /// Whether the graph is that of the text that performs.
+    /// Whether the graph is that of the program that performs.
     pub fn is_ready(&self) -> bool {
         self.coming.is_none()
     }
@@ -236,7 +230,10 @@ impl Sheet {
 
     /// Where the node stands in the window that is the first with this title; none where there is none.
     pub fn place_of(&self, title: &str) -> Option<Rect> {
-        let (drawn, view, place) = (self.drawn.as_ref()?, self.view?, self.place?);
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
+        let (view, place) = (self.view?, self.place?);
         let node = drawn.graph.nodes.iter().position(|of| of.title == title)?;
         let at = drawn.layout.boxes[node];
         let corner = Point { x: at.x, y: at.y };
@@ -251,10 +248,10 @@ impl Sheet {
         let drawn = match coming.try_recv() {
             Ok(drawn) => drawn,
             Err(TryRecvError::Empty) => return ui.ctx().request_repaint_after(PATIENCE),
-            Err(TryRecvError::Disconnected) => None,
+            Err(TryRecvError::Disconnected) => Err("The graph of this program cannot be drawn."),
         };
         // Its nodes are others, even where they have the same numbers.
-        (self.drawn, self.coming, self.chosen) = (drawn, None, None);
+        (self.drawn, self.coming, self.chosen) = (Some(drawn), None, None);
     }
 
     /// Shows it, and below it what there is to say about the node that is chosen, or else what the colours mean.
@@ -270,7 +267,9 @@ impl Sheet {
     /// The line below the graph. It gives the view that one asks for there.
     fn says(&self, ui: &mut Ui) -> Option<Asked> {
         let mut asked = None;
-        let drawn = self.drawn.as_ref()?;
+        let Some(Ok(drawn)) = &self.drawn else {
+            return None;
+        };
         ui.horizontal(|ui| {
             let right = egui::Layout::right_to_left(egui::Align::Center);
             ui.with_layout(right, |ui| {
@@ -281,11 +280,15 @@ impl Sheet {
                     asked = Some(Asked::OwnSize);
                 }
                 let left = egui::Layout::left_to_right(egui::Align::Center);
-                ui.with_layout(left, |ui| match self.chosen.as_ref() {
+                ui.with_layout(left, |ui| match &self.chosen {
                     Some(of) => drop(ui.add(egui::Label::new(drawn.says(of.node)).truncate())),
                     None => {
                         for (is, what) in KEY {
-                            ui.label(RichText::new(what).small().color(colour(is)));
+                            // Beyond the room there is they would lie over the buttons.
+                            if ui.available_width() > ROOM {
+                                let what = RichText::new(what).small().color(colour(is));
+                                ui.add(egui::Label::new(what).truncate());
+                            }
                         }
                     }
                 });
@@ -298,38 +301,42 @@ impl Sheet {
         let place = ui.available_rect_before_wrap();
         self.place = Some(place);
         let hand = ui.allocate_rect(place, Sense::click_and_drag());
-        let Some(drawn) = &self.drawn else {
-            let what = match self.coming {
-                Some(_) => "",
-                None => "The text cannot be read, so it has no graph.",
-            };
-            let middle = Rect::from_center_size(place.center(), 0.8 * place.size());
-            ui.put(middle, egui::Label::new(RichText::new(what).weak()));
-            return;
+        let drawn = match &self.drawn {
+            Some(Ok(drawn)) => drawn,
+            Some(Err(why)) => {
+                let middle = Rect::from_center_size(place.center(), 0.8 * place.size());
+                ui.put(middle, egui::Label::new(RichText::new(*why).weak()));
+                return;
+            }
+            None => return,
         };
         let (graph, area) = (drawn.size(), place.size());
         if let Some(Asked::Whole) = asked {
             self.fits = Fits::Whole;
         }
-        let shown = match (self.fits, self.view) {
-            (Fits::Not, Some(view)) => view,
-            (Fits::Whole, _) => View::whole(graph, area),
-            _ => View::at_first(graph, area),
+        let before = match self.fits {
+            Fits::AsAtFirst => View::at_first(graph, area),
+            Fits::Whole => View::whole(graph, area),
+            Fits::Moved(view) => view.in_sight(graph, area),
         };
         let mut view = match asked {
             Some(Asked::OwnSize) => View::in_the_middle(1.0, graph, area),
-            _ => shown,
+            _ => before,
         };
         if hand.dragged_by(PointerButton::Primary) || hand.dragged_by(PointerButton::Middle) {
-            view.at += hand.drag_delta();
+            // It begins to be dragged only when the hand has moved some way.
+            view.at += match hand.drag_started() {
+                true => hand.total_drag_delta().unwrap_or_default(),
+                false => hand.drag_delta(),
+            };
         }
         if let Some(at) = hand.hover_pos() {
             view = turned(view, at - place.min, ui);
         }
-        if view != shown {
-            self.fits = Fits::Not;
+        if view != before || matches!(asked, Some(Asked::OwnSize)) {
+            view = view.in_sight(graph, area);
+            self.fits = Fits::Moved(view);
         }
-        view = view.in_sight(graph, area);
         self.view = Some(view);
         let at = hand.interact_pointer_pos();
         if let Some(at) = at.filter(|_| hand.clicked()) {
@@ -503,7 +510,7 @@ impl Brush {
         // Even from far away a line stays a line, and dashes do not run into each other.
         let scale = self.view.scale;
         let (width, of) = match is_chosen {
-            true => ((scale * THICK).max(1.5), CHOSEN),
+            true => ((scale * THICK as f32).max(1.5), CHOSEN),
             false => ((scale * line.width as f32).max(0.7), line.colour),
         };
         let dash = line.dash;

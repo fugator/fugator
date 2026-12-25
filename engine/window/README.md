@@ -79,11 +79,13 @@ its fader stands, not what `show` sends on its way there under `:slew`.
 
 **The graph** is that of the text that performs, as `fugator graph` draws it (`../README.md`, "The graph of a program").
 Until one moves it, all of it is seen, or its upper part where the words would be too small else. The mouse drags the
-sheet, its wheel enlarges what lies under the pointer, and a trackpad moves it with two fingers and enlarges it with a
-pinch; "whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large
-as it is meant to be read. A click on a node lights it with the wires at it, and below stand its line, what it keeps,
-reads and does, and its text. When a file is saved, the graph follows as soon as the new version performs; a sheet that
-was moved stays where it is, but the nodes on it are placed anew. One cannot move a node yet, nor change the text there.
+sheet and its wheel enlarges what lies under the pointer. A trackpad moves it with two fingers and enlarges it with a
+pinch where the system tells it from a wheel, as macOS does; with Windows two fingers enlarge it, too. The button
+"whole", or two clicks beside every node, shows all of it until one moves it again, and "100%" makes it as large as it
+is meant to be read. A click on a node lights it with the wires at it, and below stand its line, with the name of its
+file where there are several, what it keeps, reads and does, and its text. When a file is saved, the graph follows as
+soon as the new version performs; a sheet that was moved stays where it is, but the nodes on it are placed anew. One
+cannot move a node yet, nor change the text there.
 
 **The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside
@@ -127,10 +129,10 @@ engine gives values, and keeps the device to itself. On that way the CPU makes t
 which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
 whether a program and its window hinder each other on one card, needs a computer with a graphics card.
 
-The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it took
-4 to 9 ms for programs of 40 to 80 lines and 40 ms for 800 bindings that hang on each other. To draw it took less than a
-millisecond of each picture. What it looks like stands in one place for the window, the page and the picture as SVG,
-`../src/graph/look.rs`, and which marks a graph is made of in `../src/graph/drawing.rs`.
+The graph is laid out on a thread of its own, once for each version, so a large program holds up no picture: here it
+took 4 to 11 ms for programs of 40 to 80 lines and about 50 ms for 800 bindings that hang on each other. To draw it took
+less than a millisecond of each picture. What it looks like stands in one place for the window, the page and the picture
+as SVG, `../src/graph/look.rs`, and which marks a graph is made of in `../src/graph/drawing.rs`.
 
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the

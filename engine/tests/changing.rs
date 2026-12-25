@@ -504,7 +504,7 @@ fn a_performance_tells_of_a_version() {
     let expected = Told::Swapped {
         from: before + 1,
         findings: Vec::new(),
-        text: DOUBLED.to_string(),
+        project: project(DOUBLED),
         confirm: false,
     };
     assert_eq!(*swapped, expected);

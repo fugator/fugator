@@ -9,6 +9,7 @@ use std::panic::catch_unwind;
 use egui::{Align, Color32, CursorIcon, Event, Frame, Key, Layout, Rect, RichText, Ui, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::movable::{Control, Movable};
+use fugator::project::Project;
 use fugator::shown::shown_value;
 use fugator::{Program, Size, Value};
 
@@ -224,14 +225,14 @@ impl Desk {
     /// Hears what the performance tells.
     pub fn hears(&mut self, news: News) {
         match news {
-            News::Begins(text) => {
+            News::Begins(project) => {
                 self.faders.clear();
                 self.sent.clear();
                 self.findings.clear();
                 self.devices.clear();
                 (self.problem, self.kept, self.refused) = (None, None, None);
                 self.has_ended = false;
-                self.has(&text);
+                self.has(project);
             }
             News::Ended(problem) => {
                 // Nobody judges what was still on its way, and no other version plays on.
@@ -261,9 +262,11 @@ impl Desk {
                 self.is_judged(&line);
                 self.refused = Some(format!("refused  {line}: {reason}"));
             }
-            Told::Swapped { findings, text, .. } => {
+            Told::Swapped {
+                findings, project, ..
+            } => {
                 (self.findings, self.kept, self.refused) = (findings, None, None);
-                self.has(&text);
+                self.has(project);
             }
             Told::Kept { reason, findings } => {
                 (self.findings, self.kept) = (findings, Some(reason));
@@ -293,13 +296,13 @@ impl Desk {
         self.sent.pop_front_if(|sent| sent == line);
     }
 
-    /// The program has this text from now on. Where the engine took a fader to, it stands on, if a Control of its name
+    /// This program performs from now on. Where the engine took a fader to, it stands on, if a Control of its name
     /// is still there (SRC-16, ZS-26), and what is half typed stays, too.
-    fn has(&mut self, text: &str) {
-        self.sheet.has(text);
-        let size = self.size;
+    fn has(&mut self, project: Project) {
+        let (text, size) = (project.text(), self.size);
         // What breaks down in here breaks down in the performance, too, which says so.
         let movable = catch_unwind(|| Movable::of(&Program { text, size }));
+        self.sheet.has(project);
         let movable = movable.ok().flatten().unwrap_or_default();
         let mut before = std::mem::take(&mut self.faders);
         let faders = movable.controls.into_iter().map(|control| {

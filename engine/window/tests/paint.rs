@@ -10,6 +10,7 @@ use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
 use fugator::picture::Picture;
+use fugator::project::{File, Project};
 use fugator::{Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
@@ -163,7 +164,11 @@ fn the_desk_stands_beside_the_picture() {
         let mut painter = painter(&gpu);
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
         let program = "(Control speed :default 1.0 :range [0 4])\n(control speed)";
-        desk.hears(News::Begins(program.to_string()));
+        let file = File {
+            name: "a.fuga".to_string(),
+            text: program.to_string(),
+        };
+        desk.hears(News::Begins(Project::new(file, Vec::new()).unwrap()));
         desk.hears(News::Told(Told::Findings(Vec::new())));
         let of = picture([200, SIZE[1]]);
         let window = drawn(&mut painter, &gpu, &mut desk, Some(of.clone()), 1.0);

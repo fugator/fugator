@@ -7,6 +7,7 @@ use std::time::{Duration, Instant};
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
 use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
+use fugator::project::{File, Project};
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::{ALONE, Asked, Desk};
@@ -21,6 +22,15 @@ const PROGRAM: &str = "\
 (Control on :default false)
 (Control free :default 0.5)
 (if (fired? flash) 0.0 (if (control on) (control speed) (+ (control free) (float (control many)))))";
+
+/// The program of one file.
+fn project(text: &str) -> Project {
+    let file = File {
+        name: "a.fuga".to_string(),
+        text: text.to_string(),
+    };
+    Project::new(file, Vec::new()).unwrap()
+}
 
 /// A desk with a pointer and keys, and the texts and pictures it shows with the places where they stand, but for the
 /// words of its graph.
@@ -37,7 +47,7 @@ impl Table {
         let context = egui::Context::default();
         context.set_fonts(fugator_window::of_this_computer().unwrap());
         let mut desk = Desk::new("a.fuga".to_string(), Size::Unknown);
-        desk.hears(News::Begins(program.to_string()));
+        desk.hears(News::Begins(project(program)));
         let texels = Texels::Float(vec![0.5; 32]);
         let size = vec![8, 4];
         let picture = Picture::of(&Value::Raster { size, texels }).unwrap();
@@ -309,16 +319,10 @@ fn a_refused_line_moves_nothing() {
 fn a_smaller_range_moves_nothing() {
     let mut table = Table::new(PROGRAM);
     table.is_told(took("speed 4.0"));
-    let swapped = |text: String| Told::Swapped {
-        from: 7,
-        findings: Vec::new(),
-        text,
-        confirm: false,
-    };
-    table.is_told(swapped(PROGRAM.replace("[0 4]", "[0 2]")));
+    table.is_told(swapped(&PROGRAM.replace("[0 4]", "[0 2]")));
     assert!(table.shows("2.00") && !table.shows("4.00"));
     assert_eq!(table.frame(Vec::new()), []);
-    table.is_told(swapped(PROGRAM.to_string()));
+    table.is_told(swapped(PROGRAM));
     assert!(table.shows("4.00"));
 }
 
@@ -332,7 +336,7 @@ fn a_line_on_its_way_outlives_a_swap() {
     table.is_told(Told::Swapped {
         from: 7,
         findings: Vec::new(),
-        text: PROGRAM.to_string(),
+        project: project(PROGRAM),
         confirm: false,
     });
     assert!(table.shows("4.00"));
@@ -341,7 +345,7 @@ fn a_line_on_its_way_outlives_a_swap() {
     }
     assert!(table.shows("4.00"));
     // The same where the program has begun anew before the desk heard of it.
-    table.desk.hears(News::Begins(PROGRAM.to_string()));
+    table.desk.hears(News::Begins(project(PROGRAM)));
     table.is_told(took("speed 4.0"));
     assert!(table.shows("4.00"));
 }
@@ -370,7 +374,7 @@ fn a_swap_leaves_what_is_half_typed() {
     table.is_told(Told::Swapped {
         from: 7,
         findings: Vec::new(),
-        text: format!("{program}\n"),
+        project: project(&format!("{program}\n")),
         confirm: false,
     });
     assert!(table.shows("(* 0.5"));
@@ -389,12 +393,12 @@ fn a_swap_keeps_what_was_moved() {
     table.is_told(Told::Swapped {
         from: 7,
         findings: Vec::new(),
-        text: text.replace("free :default 0.5", "free :default 0.25"),
+        project: project(&text.replace("free :default 0.5", "free :default 0.25")),
         confirm: false,
     });
     assert!(table.shows("9") && table.shows("0.25"));
     // Where it begins anew, nothing has moved it.
-    table.desk.hears(News::Begins(text));
+    table.desk.hears(News::Begins(project(&text)));
     table.frame(Vec::new());
     assert!(!table.shows("9") && table.shows("4"));
 }
@@ -430,7 +434,7 @@ fn a_version_that_waits_is_not_forgotten() {
     table.is_told(Told::Swapped {
         from: 7,
         findings: Vec::new(),
-        text: PROGRAM.to_string(),
+        project: project(PROGRAM),
         confirm: false,
     });
     assert!(!table.shows("no reason"));
@@ -515,7 +519,7 @@ fn swapped(text: &str) -> Told {
     Told::Swapped {
         from: 7,
         findings: Vec::new(),
-        text: text.to_string(),
+        project: project(text),
         confirm: false,
     }
 }
@@ -567,7 +571,7 @@ fn an_area_stays_where_one_drags_it() {
     // The same where one opens another program in the window.
     table.desk = Desk::new("b.fuga".to_string(), Size::Unknown);
     table.settles();
-    table.desk.hears(News::Begins(PROGRAM.to_string()));
+    table.desk.hears(News::Begins(project(PROGRAM)));
     table.settles();
     assert!(table.place("controls") == put && table.shows("speed"));
 }
@@ -654,7 +658,7 @@ fn the_graph_is_that_of_what_performs() {
     table.desk.hears(News::Ended(None));
     table.settles();
     assert_eq!(nodes(&table), [false, true, false]);
-    table.desk.hears(News::Begins("(tan 0.5)".to_string()));
+    table.desk.hears(News::Begins(project("(tan 0.5)")));
     table.settles();
     assert_eq!(nodes(&table), [false, false, true]);
 }
@@ -666,11 +670,7 @@ fn the_graph_is_an_area() {
     let node = table.desk.sheet().place_of("fired?").unwrap();
     assert_eq!(table.clicks(node.center()), []);
     table.frame(Vec::new());
-    assert!(
-        table.shows("line 6:  (fired? flash)"),
-        "{:?}",
-        table.texts
-    );
+    assert!(table.shows("line 6:  (fired? flash)"), "{:?}", table.texts);
     let from = table.desk.sheet().place().unwrap().left_bottom() + Vec2::new(5.0, -5.0);
     assert_eq!(table.drags(from, from + Vec2::new(30.0, -20.0)), []);
     let moved = table.desk.sheet().place_of("fired?").unwrap();

@@ -12,6 +12,8 @@ pub struct Colour(pub u8, pub u8, pub u8);
 pub const GROUND: Colour = Colour(0x17, 0x18, 0x1c);
 /// The node one has chosen, and its wires.
 pub const CHOSEN: Colour = Colour(0x4c, 0x9d, 0xff);
+/// How wide the line around it is, and that of its wires.
+pub const THICK: f64 = 2.5;
 
 const BOX: Colour = Colour(0x2a, 0x2e, 0x36);
 const REGION: Colour = Colour(0x1e, 0x20, 0x25);

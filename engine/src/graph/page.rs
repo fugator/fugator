@@ -24,10 +24,11 @@ pub fn page(name: &str, text: &str, graph: &Graph, layout: &Layout) -> String {
     let key =
         look::KEY.map(|(is, what)| format!("<span style=\"--is:{}\">{what}</span>", code(is)));
     let key = key.concat();
+    let (ground, on, thick) = (code(look::GROUND), code(look::CHOSEN), look::THICK);
     format!(
         "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n\
-         <title>{name}</title>\n<style>\n{STYLE}</style>\n</head>\n<body>\n\
+         <title>{name}</title>\n<style>\n:root{{--ground:{ground};--on:{on};--thick:{thick}}}\n{STYLE}</style>\n</head>\n<body>\n\
          <header><h1>{name}</h1><span class=\"quiet\">{}, {}</span>\
          <span class=\"zoom\"><button id=\"less\" aria-label=\"smaller\">−</button>\
          <button id=\"more\" aria-label=\"larger\">+</button>\

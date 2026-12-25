@@ -9,6 +9,7 @@ use egui::{
     RawInput, Rect, Shape, TouchPhase, Vec2,
 };
 use fugator::graph::look::{CHOSEN, Colour};
+use fugator::project::{File, Project};
 use fugator_window::sheet::Sheet;
 
 /// Two nodes that a wire joins, one beside them, and a name for each to find it by.
@@ -27,8 +28,12 @@ struct Table {
     sheet: Sheet,
     area: Vec2,
     words: Vec<(String, Rect)>,
-    /// How many boxes and wires stand out.
+    /// How many boxes and wires stand out, one with dashes as many times as it has some.
     lit: usize,
+    /// How many shapes it is made of.
+    shapes: usize,
+    /// How long it waits for the next frame where nothing asks for one before.
+    waits: Duration,
 }
 
 impl Table {
@@ -45,6 +50,8 @@ impl Table {
             area,
             words: Vec::new(),
             lit: 0,
+            shapes: 0,
+            waits: Duration::MAX,
         };
         table.has(program);
         table
@@ -52,7 +59,11 @@ impl Table {
 
     /// The program has this text from now on, and its graph is laid out.
     fn has(&mut self, text: &str) {
-        self.sheet.has(text);
+        self.performs(Project::new(file("a", text), Vec::new()).unwrap());
+    }
+
+    fn performs(&mut self, project: Project) {
+        self.sheet.has(project);
         let begin = Instant::now();
         while !self.sheet.is_ready() {
             assert!(begin.elapsed() < Duration::from_secs(20), "no graph");
@@ -75,6 +86,8 @@ impl Table {
         });
         self.words.clear();
         self.lit = output.shapes.iter().filter(|of| is_lit(&of.shape)).count();
+        self.shapes = output.shapes.len();
+        self.waits = output.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         for of in &output.shapes {
             words(&of.shape, &mut self.words);
         }
@@ -95,12 +108,16 @@ impl Table {
 
     /// Turns the wheel, or moves two fingers on a pad.
     fn turns(&mut self, unit: MouseWheelUnit, delta: Vec2, at: Pos2) {
+        self.turns_with(Modifiers::NONE, unit, delta, at);
+    }
+
+    fn turns_with(&mut self, modifiers: Modifiers, unit: MouseWheelUnit, delta: Vec2, at: Pos2) {
         let wheel = Event::MouseWheel {
             unit,
             delta,
             phase: TouchPhase::Move,
             source: MouseWheelSource::Unknown,
-            modifiers: Modifiers::NONE,
+            modifiers,
         };
         self.frame(vec![Event::PointerMoved(at)]);
         self.frame(vec![wheel]);
@@ -125,6 +142,21 @@ impl Table {
     fn shows(&self, text: &str) -> bool {
         self.words.iter().any(|(of, _)| of.contains(text))
     }
+}
+
+fn file(name: &str, text: &str) -> File {
+    File {
+        name: name.to_string(),
+        text: text.to_string(),
+    }
+}
+
+/// A program of this many bindings, each of which takes the one before.
+fn chain(bindings: usize) -> String {
+    let names: String = (1..=bindings)
+        .map(|k| format!("a{k} (sin a{})\n", k - 1))
+        .collect();
+    format!("(let [a0 1.0\n{names}] a{bindings})")
 }
 
 fn button(pos: Pos2, pressed: bool) -> Event {
@@ -154,6 +186,7 @@ fn is_lit(shape: &Shape) -> bool {
     match shape {
         Shape::Rect(of) => of.stroke.color == chosen,
         Shape::Path(of) => of.stroke.color == ColorMode::Solid(chosen),
+        Shape::LineSegment { stroke, .. } => stroke.color == chosen,
         _ => false,
     }
 }
@@ -192,6 +225,13 @@ fn the_sheet_is_dragged() {
     let by = Vec2::new(37.0, -21.0);
     table.drags(from, from + by);
     assert!(is_near(table.node("sin"), before.translate(by)));
+    // One who drags slowly gets as far.
+    let before = table.node("sin");
+    table.frame(vec![Event::PointerMoved(from)]);
+    table.frame(vec![button(from, true)]);
+    (1..=20).for_each(|k| table.frame(vec![Event::PointerMoved(from + k as f32 * by / 20.0)]));
+    table.frame(vec![button(from + by, false)]);
+    assert!(is_near(table.node("sin"), before.translate(by)));
     for far in [Vec2::new(-1e4, -1e4), Vec2::new(1e4, 1e4)] {
         table.drags(from, from + far);
         let sheet = table.sheet.place().unwrap();
@@ -213,6 +253,12 @@ fn it_fits_until_it_is_moved() {
     let moved = table.node("main");
     table.area = Vec2::new(900.0, 700.0);
     table.frame(Vec::new());
+    assert!(is_near(table.node("main"), moved));
+    // Also where there was no room for it meanwhile.
+    for area in [Vec2::new(60.0, 50.0), Vec2::ZERO, Vec2::new(900.0, 700.0)] {
+        table.area = area;
+        table.frame(Vec::new());
+    }
     assert!(is_near(table.node("main"), moved));
     // Whoever has asked for the whole gets it of the next version, too.
     table.clicks(table.word("whole").center());
@@ -246,14 +292,28 @@ fn the_wheel_enlarges_at_the_pointer() {
     }
 }
 
-/// Two fingers on a pad move it.
+/// Two fingers on a pad move it, and enlarge it with the key for that or apart from each other.
 #[test]
 fn a_pad_moves_it() {
     let mut table = Table::new(PROGRAM);
     let before = table.node("sin");
     let by = Vec2::new(12.0, 30.0);
     table.turns(MouseWheelUnit::Point, by, before.center());
-    assert!(is_near(table.node("sin"), before.translate(by)));
+    let moved = before.translate(by);
+    assert!(is_near(table.node("sin"), moved));
+    let ratio = |table: &Table| table.node("sin").width() / moved.width();
+    let up = Vec2::new(0.0, 50.0);
+    table.turns_with(
+        Modifiers::COMMAND,
+        MouseWheelUnit::Point,
+        up,
+        moved.center(),
+    );
+    let first = ratio(&table);
+    assert!(first > 1.05);
+    table.frame(vec![Event::Zoom(1.5)]);
+    assert!((ratio(&table) / first - 1.5).abs() < 0.01);
+    assert!((table.node("sin").center() - moved.center()).length() < NEAR);
 }
 
 /// A click on a node says what it is and where it stands in the text, and the node and its wires stand out; a click
@@ -278,24 +338,66 @@ fn a_click_chooses_a_node() {
     assert_eq!(table.lit, 0);
 }
 
-/// Of a program of several files a line counts from the beginning of its own, by the name of its module.
+/// A line counts in its file, whatever modules that holds, and what the window adds to read by stands in none and is not
+/// shown.
 #[test]
-fn a_line_counts_in_its_module() {
-    let mut table = Table::new(
-        "(use farben)\n(farben/hell 0.5)\n;; ---\n(module farben)\n\n(defop hell [(x Float)] -> Float\n  (sqrt x))",
-    );
-    table.clicks(table.node("sqrt").center());
-    assert!(
-        table.shows("line 4 of farben:  (sqrt x)"),
-        "{:?}",
-        table.words
-    );
-    table.clicks(table.node("farben/hell").center());
-    assert!(
-        table.shows("line 2:  (farben/hell 0.5)"),
-        "{:?}",
-        table.words
-    );
+fn a_line_counts_in_its_file() {
+    let mut table = Table::new(PROGRAM);
+    let farben = "(module farben :private [halb])\n\n(defop hell [(x Float)] -> Float\n  (sqrt x))\n(defop halb [(x Float)] -> Float (exp x))";
+    let show = "(use farben)\n(use form)\n(farben/hell 0.5)\n;; ---\n(module\nform)\n(defop rund [(x Float)] -> Float (cos x))";
+    let project = Project::new(file("show", show), vec![file("farben", farben)]).unwrap();
+    let project = project.performing();
+    assert_ne!(project.text(), project.written());
+    table.performs(project);
+    for (title, line) in [
+        ("farben/hell", "show line 3:  (farben/hell 0.5)"),
+        ("cos", "show line 7:  (cos x)"),
+        ("sqrt", "farben line 4:  (sqrt x)"),
+        ("exp", "farben line 5:  (exp x)"),
+    ] {
+        table.clicks(table.node(title).center());
+        assert!(table.shows(line), "{line} in {:?}", table.words);
+    }
+    assert!(table.shows("form)") && !table.shows("outside"));
+}
+
+/// What goes through the edge of a region stands out on both sides of it, and a wire with dashes, too.
+#[test]
+fn a_wire_stands_out_as_far_as_it_goes() {
+    let mut table = Table::new("(let [a (sin 0.5)] (if (< a 0.2) (cos 0.1) (tan (exp a))))");
+    table.clicks(table.node("sin").center());
+    // The box, the wire to the comparison, and three pieces into the branch.
+    assert_eq!(table.lit, 1 + 1 + 3);
+    let mut table = Table::new("(let [a (+ (prev a 0.0) (sin 0.5))] a)");
+    table.clicks(table.node("sin").center());
+    let through = table.lit;
+    table.clicks(table.node("prev").center());
+    assert!(table.lit > through + 5, "{}", table.lit);
+}
+
+/// Where nobody asks for a frame, it does so itself until the graph is there.
+#[test]
+fn the_graph_comes_by_itself() {
+    let mut table = Table::new(PROGRAM);
+    assert!(table.waits > Duration::from_secs(1), "{:?}", table.waits);
+    let project = Project::new(file("a", &chain(2000)), Vec::new()).unwrap();
+    table.sheet.has(project);
+    table.frame(Vec::new());
+    assert!(!table.sheet.is_ready() && table.waits < Duration::from_millis(100));
+}
+
+/// In a narrow area the buttons still can be pressed.
+#[test]
+fn there_is_room_for_the_buttons() {
+    for width in [120.0, 160.0, 215.0, 260.0, 400.0] {
+        let mut table = Table::on(&chain(30), Vec2::new(width, 500.0));
+        for (button, is_whole) in [("whole", true), ("100%", false), ("whole", true)] {
+            table.clicks(table.word(button).center());
+            let sheet = table.sheet.place().unwrap();
+            let main = table.node("main");
+            assert_eq!(sheet.contains_rect(main), is_whole, "{button} at {width}");
+        }
+    }
 }
 
 /// Two buttons show the whole of it and its own size again, and so does a double click for the whole.
@@ -358,12 +460,18 @@ fn a_text_that_cannot_be_read_says_so() {
 /// What nobody sees costs nothing: of a long program only the nodes in the area are drawn, and from far away no words.
 #[test]
 fn only_what_one_sees_is_drawn() {
-    let names: String = (1..400)
-        .map(|k| format!("a{k} (sin a{})\n", k - 1))
-        .collect();
-    let mut table = Table::new(&format!("(let [a0 1.0\n{names}] a399)"));
+    let mut table = Table::new(&chain(800));
     let words = table.words.iter().filter(|(of, _)| of == "sin").count();
     assert!((3..60).contains(&words), "{words}");
+    let shapes = table.shapes;
     table.clicks(table.word("whole").center());
     assert!(!table.shows("sin"));
+    // The whole is the whole, however long it is, and there one sees each node.
+    let sheet = table.sheet.place().unwrap();
+    assert!(sheet.contains_rect(table.node("main")));
+    assert!(
+        table.shapes > 1600 && table.shapes > 2 * shapes,
+        "{shapes} of {}",
+        table.shapes
+    );
 }

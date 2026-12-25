@@ -223,6 +223,8 @@ impl Graph {
             }
         }
         out.sort_unstable();
+        // Two inputs may get theirs through one edge.
+        out.dedup();
         out
     }
 
