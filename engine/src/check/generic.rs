@@ -70,7 +70,8 @@ impl Checker<'_, '_> {
         let wants = self.wanted_by(of, [a, b]);
         let in_each: Vec<_> = wants.iter().map(|&want| self.types.open(want)).collect();
         let mut known = [a, b];
-        let given = self.given(args);
+        // Behind the place of an `at` may stand an edge rule that is none.
+        let given = self.given(&args[..wants.len()]);
         for k in self.holes_last(&given) {
             let (want, (got, arg)) = (wants[k], given[k]);
             // An argument that does not fit says nothing of the variables in its type.
