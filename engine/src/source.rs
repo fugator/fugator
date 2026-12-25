@@ -642,7 +642,12 @@ impl Show {
 
     /// Its next tick: each Control whose value changes, then what the script lets it send
     /// (PORT-24, SRC-08, SRC-19).
-    pub(crate) fn turn(&mut self, post: &mut Post) -> Result<(), Halt> {
+    pub(crate) fn turn(
+        &mut self,
+        post: &mut Post,
+        scoped: &Scoped,
+        checked: &Checked,
+    ) -> Result<(), Halt> {
         let k = self.begun;
         self.begun += 1;
         let at = Clock::SHOW.begins(k);
@@ -654,6 +659,14 @@ impl Show {
             if let Some(value) = &value
                 && fader.shown.as_ref().is_none_or(|shown| !same(shown, value))
             {
+                // It has the type of its `:default`, whether somebody reads it or not (SRC-25).
+                let element = checked.elements[fader.output].as_ref();
+                if element.is_some_and(|of| !of.is_type_of(value, &scoped.types)) {
+                    return Err(Halt {
+                        reason: SIGNATURES,
+                        line: fader.moved(k).map(|of| of.line),
+                    });
+                }
                 post.send(fader.output, at, at, value)?;
             }
             fader.shown = value;
@@ -678,10 +691,15 @@ impl Fader {
         self.moves.drain(..begun.saturating_sub(1));
     }
 
+    /// The line that has moved it to where it stands in tick `k`.
+    fn moved(&self, k: u64) -> Option<&Move> {
+        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
+        moved.map(|k| &self.moves[k])
+    }
+
     /// What `show` computes of it in tick `k`; none where it sends nothing (SRC-09).
     fn value(&self, k: u64) -> Result<Option<Value>, Halt> {
-        let moved = self.moves.partition_point(|of| of.k <= k).checked_sub(1);
-        let moved = moved.map(|k| &self.moves[k]);
+        let moved = self.moved(k);
         let stands = moved.map(|of| &of.value).or(self.start.as_ref());
         let Some(stands) = stands else {
             return Ok(None);
@@ -731,7 +749,8 @@ fn fits(
     }
 }
 
-/// The value of a Control has the type that whoever reads its output expects.
+/// The value of a Control has the type of its `:default` (SRC-25), whoever reads it. One without a `:default` has a
+/// type only where somebody reads it (NR-134).
 fn is_read_as(
     output: usize,
     value: &Value,
@@ -739,12 +758,13 @@ fn is_read_as(
     checked: &Checked,
 ) -> Result<(), &'static str> {
     let mut reads = scoped.outside.reads.iter();
-    let element = checked.elements[output].as_ref();
-    match reads.any(|read| read.output == Some(output))
-        && !element.is_some_and(|element| element.is_type_of(value, &scoped.types))
-    {
-        true => Err(TYPE_AT_A_PORT),
-        false => Ok(()),
+    let is_of_its_type = match &checked.elements[output] {
+        Some(element) => element.is_type_of(value, &scoped.types),
+        None => !reads.any(|read| read.output == Some(output)),
+    };
+    match is_of_its_type {
+        true => Ok(()),
+        false => Err(TYPE_AT_A_PORT),
     }
 }
 

@@ -255,7 +255,7 @@ impl Session {
             ..
         } = self;
         if show.begins() == now {
-            show.turn(post)?;
+            show.turn(post, &version.scoped, &version.checked)?;
         }
         for island in running {
             while island.begins() == now {
