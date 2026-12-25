@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::effect::top_of;
 use super::{Context, Role, Walk};
+use crate::medium::Look;
 use crate::module::{self, Why};
 use crate::part;
 
@@ -161,6 +162,7 @@ impl Walk<'_, '_> {
             }
             let word = self.leaf(node).unwrap_or("");
             let is_meant = self.meant.contains(&node);
+            let is_unique = unseen.unique || self.is_a_folder_that_is_counted(node);
             // The model forgets the prefix, so that it takes the word for what a `let`, a parameter or a pattern
             // binds, for a variable of a type, for what the library has or for a call that nobody knows, against
             // MOD-23, and at the type of a `pool` it does not see that nobody knows it.
@@ -192,7 +194,7 @@ impl Walk<'_, '_> {
                     };
                     is_taken || is_of_a_pool || self.is_bound_around(node, name)
                 }
-                None if unseen.prefixed && !unseen.unique && !module::is_prefixed(word) => {
+                None if unseen.prefixed && !is_unique && !module::is_prefixed(word) => {
                     used.contains(&node) || small(word) && !is_meant
                 }
                 None => false,
@@ -202,7 +204,7 @@ impl Walk<'_, '_> {
                 continue;
             }
             // The model asks what a form with a name as `control` reads, also where a `let` binds that name.
-            if !unseen.unique && !is_meant && self.has_the_place_of_a_source(node) {
+            if !is_unique && !is_meant && self.has_the_place_of_a_source(node) {
                 self.unstated_at(node, part::FAULT);
                 continue;
             }
@@ -211,10 +213,10 @@ impl Walk<'_, '_> {
                 continue;
             }
             // LET-08: a binding is meant, not the name of a module. An island or a declaration is no value.
-            if !unseen.unique && used.contains(&node) {
+            if !is_unique && used.contains(&node) {
                 continue;
             }
-            if !unseen.unique && !is_meant {
+            if !is_unique && !is_meant {
                 // A variable of a type (TYPE-08), a method in an instance, or a word that the
                 // checker does not read.
                 let is_one = small(word) && !module::is_prefixed(word);
@@ -225,7 +227,7 @@ impl Walk<'_, '_> {
             // What a definition that does not stand on the top level defines, nobody knows (FIND-12). The model
             // finds the name in a pattern or a type all the same. One that lost its prefix is another name (MOD-24).
             let is_itself = unseen.prefixed == module::is_prefixed(word);
-            let beside = (!unseen.unique).then(|| self.is_defined_beside_the_top(word));
+            let beside = (!is_unique).then(|| self.is_defined_beside_the_top(word));
             if let Some(is_followed) = beside.flatten() {
                 if !(is_itself && is_followed && is_meant) {
                     self.unstated_at(node, part::FAULT);
@@ -244,6 +246,20 @@ impl Walk<'_, '_> {
             found.push((code, self.line(node)));
         }
         found
+    }
+
+    /// Whether this is the name of an `Images` under a `count` (FILE-30).
+    fn is_a_folder_that_is_counted(&self, node: usize) -> bool {
+        let form = self.tree.parent(node);
+        form.is_some_and(|form| {
+            matches!(
+                self.out.roles[form],
+                Role::Look {
+                    look: Look::Count,
+                    ..
+                }
+            )
+        })
     }
 
     /// Whether the model takes this word, the head of a rewrite that another module defines, for another one than where

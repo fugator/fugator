@@ -5,7 +5,7 @@
 //! What is there is held with the type under which it was saved, as the program writes it: the model is
 //! not determined where the `Stored` that reads it names another ([`SHAPES`]).
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::Finding;
@@ -15,7 +15,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Load, Turn};
 use crate::read::Tree;
-use crate::scope::Declared;
+use crate::scope::{Declared, Spelled};
 
 /// The box of the model where a value was kept under another type than the one that now reads it.
 pub(crate) const SHAPES: &str = "shapes";
@@ -25,11 +25,10 @@ pub(crate) const SHAPES: &str = "shapes";
 pub(crate) struct Stored {
     pub(crate) node: usize,
     pub(crate) name: String,
-    /// The type after its `:type`, and how that is written.
+    /// The type after its `:type`, where that stands, and how it is written.
     pub(crate) of: Declared,
-    pub(crate) written: String,
-    /// The definitions of the records and enums in it.
-    pub(crate) defined: Rc<BTreeSet<String>>,
+    pub(crate) written: usize,
+    pub(crate) spelled: Rc<Spelled>,
     /// The expression after `:else`.
     pub(crate) start: Option<usize>,
     /// The names after `:was` (STORE-18).
@@ -57,12 +56,10 @@ impl Declarations {
     }
 }
 
-/// What lies in a `Stored`: the type as it was written where it was saved, with the definitions in
-/// it, and the value.
+/// What lies in a `Stored`: the type as it was written where it was saved, and the value.
 #[derive(Clone, Debug)]
 struct Held {
-    of: String,
-    defined: Rc<BTreeSet<String>>,
+    of: Rc<Spelled>,
     value: Value,
 }
 
@@ -129,8 +126,7 @@ impl Store {
             sent,
             leaves,
             held: Held {
-                of: into.written.clone(),
-                defined: Rc::clone(&into.defined),
+                of: Rc::clone(&into.spelled),
                 value: value.clone(),
             },
             size,
@@ -156,7 +152,7 @@ impl Store {
             if let Some(held) = saved.or_else(|| self.kept.get(name)) {
                 // What a value is then whose type, or the definition of it, says something else, no rule
                 // says.
-                return match held.of == stored.written && held.defined == stored.defined {
+                return match held.of.is(&stored.spelled)? {
                     true => Ok(Some(&held.value)),
                     false => Err(SHAPES),
                 };

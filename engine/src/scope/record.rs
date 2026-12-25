@@ -5,6 +5,7 @@
 //! payload takes its value. The model does not look at the type of the first (TYPE-05), and reports the
 //! second whatever the type of the part is (#457).
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -221,18 +222,78 @@ impl Tree<'_> {
     }
 }
 
+/// How a type is written, with the definitions of all that it names, by which two versions of a program have the
+/// same one (SWAP-11, DEVICE-55).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Spelled {
+    /// As the model reads it, which tells the modules apart by their numbers in the block.
+    by_number: Spelling,
+    /// With the name of each module instead.
+    by_module: Spelling,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Spelling {
+    text: String,
+    definitions: BTreeSet<String>,
+}
+
+impl Spelled {
+    /// Whether both are one type; the reason to stop where a module has another place in the block or another
+    /// name, so that the two readings say something else.
+    pub(crate) fn is(&self, other: &Spelled) -> Result<bool, &'static str> {
+        let is_same = self.by_number == other.by_number;
+        match is_same == (self.by_module == other.by_module) {
+            true => Ok(is_same),
+            false => Err(FAULT),
+        }
+    }
+}
+
 impl Scoped {
-    /// The definitions of these records and enums and of all that they name, each as every version
-    /// of the program writes it that has the same; and each name with the number of its module, by
-    /// which the model tells the values apart.
-    pub(crate) fn definitions(
+    /// The type of this text, which names these records and enums.
+    pub(crate) fn spelled(
         &self,
         tree: &Tree<'_>,
         modules: &Modules,
-        of: &[usize],
-    ) -> BTreeSet<String> {
+        text: String,
+        named: &[usize],
+    ) -> Spelled {
+        // A type variable is none of the names that a module defines.
+        fn told<'w>(modules: &Modules, word: &'w str) -> Cow<'w, str> {
+            match leaf::initial(word) {
+                Initial::Small => module::without_a_number(word),
+                _ => modules.told(word),
+            }
+        }
+        let (mut by_number, mut by_module) = (BTreeSet::new(), BTreeSet::new());
+        for node in self.definitions(tree, named) {
+            by_number.insert(tree.text(node));
+            by_module.insert(tree.text_as(node, |_, word| told(modules, word)));
+        }
+        let is_between = |c: char| "()[] ".contains(c);
+        let words = text.split_inclusive(is_between).map(|part| {
+            let word = part.trim_end_matches(is_between);
+            format!("{}{}", told(modules, word), &part[word.len()..])
+        });
+        let by_module = Spelling {
+            text: words.collect(),
+            definitions: by_module,
+        };
+        let by_number = Spelling {
+            text,
+            definitions: by_number,
+        };
+        Spelled {
+            by_number,
+            by_module,
+        }
+    }
+
+    /// The nodes of the definitions of these records and enums and of all that they name.
+    fn definitions(&self, tree: &Tree<'_>, of: &[usize]) -> Vec<usize> {
         let (mut todo, mut seen) = (of.to_vec(), HashSet::new());
-        let mut out = BTreeSet::new();
+        let mut out = Vec::new();
         while let Some(of) = todo.pop() {
             if !seen.insert(of) {
                 continue;
@@ -240,12 +301,7 @@ impl Scoped {
             let Some(node) = self.types[of].node else {
                 continue;
             };
-            out.insert(self.types[of].names.name.clone());
-            // A type variable is none of the names that a module defines.
-            out.insert(tree.text_as(node, |_, word| match leaf::initial(word) {
-                Initial::Small => module::without_a_number(word),
-                _ => modules.told(word),
-            }));
+            out.push(node);
             for k in node..self.ends[node] {
                 let named = |name| self.types.iter().position(|of| of.names.name == name);
                 todo.extend(tree.leaf(k).and_then(named));

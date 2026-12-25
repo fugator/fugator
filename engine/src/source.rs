@@ -685,7 +685,7 @@ impl Show {
         self.clock = before.clock;
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
-        for (of, last) in device::stay([from.side(), to.side()])
+        for (of, last) in device::stay([from.side(), to.side()])?
             .into_iter()
             .enumerate()
         {

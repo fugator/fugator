@@ -369,7 +369,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   type, and where `main` reads an output of its own to which it sends what it reads there;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
-- `device beside modules` (#606): a device in a program of several modules;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
@@ -381,12 +380,12 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
-  module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. So it is at a chain where this model does not read the call that the chain
-  writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an own sign; the model
-  of `main` reads that call everywhere. For an `Option` it is so
-  at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
-  one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
+  module another place in the program or another name, or takes over the bit of a branch behind a `:key`
+  (COLL-58), and where a port is called `module` or `use`. So it is at a chain where this model does not read the
+  call that the chain writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an
+  own sign; the model of `main` reads that call everywhere. For an `Option` it is so at `(Some x)` and `(None)`
+  as an expression of the top level, a declaration (REC-15), at an `xfade` over one (FADE-21), at a key that is
+  one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of
   events in a field or a payload (STORE-07), and at an `xfade` that mixes whole rasters by an `instance` of
   the program for them (RASTER-32), where the model gives the method their texels one by one. Those of #572 are about
@@ -805,7 +804,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
   another name of the library that the program has given a meaning of its own, or a type that the last module of the
-  text does not see, which reads the line, or lies more than 64 values deep.
+  text does not see, which reads the line, or lies more than 64 values deep. In a program out of several files the
+  last module is the one that a `use` reaches last; a `use` of the module with the type there, also one with a prefix,
+  lets the message in (#775).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine

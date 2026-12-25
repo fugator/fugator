@@ -8,7 +8,6 @@ anim #559
 fault of the model #593
 is over a swap #635
 device #598
-device beside modules #606
 pools that show the same #642
 random in a hold-when #687
 what a compared value holds #694

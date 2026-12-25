@@ -280,13 +280,19 @@ impl Declaration {
 
     /// Whether this source from a file reads the same as the other one (DEVICE-53): the same path, written so that it
     /// means the same, and as the same type.
-    fn reads_the_same(&self, side: Side<'_>, (before, old): (&Declaration, Side<'_>)) -> bool {
+    fn reads_the_same(
+        &self,
+        side: Side<'_>,
+        (before, old): (&Declaration, Side<'_>),
+    ) -> Result<bool, &'static str> {
         let plain = |of: &Declaration, side: Side<'_>| of.path(side.tree).map(|path| plain(&path));
-        let typ = |of: &Declaration, side: Side<'_>| {
-            let typ = of.option(":type")?;
-            Some((side.tree.text(typ), side.definitions_in(typ)))
-        };
-        plain(self, side) == plain(before, old) && typ(self, side) == typ(before, old)
+        if plain(self, side) != plain(before, old) {
+            return Ok(false);
+        }
+        match (self.option(":type"), before.option(":type")) {
+            (Some(of), Some(last)) => side.spelled_at(of).is(&old.spelled_at(last)),
+            (of, last) => Ok(of.is_none() && last.is_none()),
+        }
     }
 
     /// Whether the host can open it (DEVICE-58).
@@ -433,14 +439,16 @@ impl Shows {
 
 /// For each device of the new version the one of the version before a swap that goes on in it: that of its name and
 /// kind, and a source from a file only where it reads the same (DEVICE-53).
-pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Vec<Option<usize>> {
+pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'static str> {
     let [before, now] = [old, new].map(|side| &side.scoped.outside.sources.devices);
     let last = now.iter().map(|of| {
-        let place = before.iter().position(|last| last.name == of.name)?;
+        let Some(place) = before.iter().position(|last| last.name == of.name) else {
+            return Ok(None);
+        };
         let last = &before[place];
         let is_one = last.kind.name == of.kind.name;
-        let is_one = is_one && (!of.is_a_source() || of.reads_the_same(new, (last, old)));
-        is_one.then_some(place)
+        let is_one = is_one && (!of.is_a_source() || of.reads_the_same(new, (last, old))?);
+        Ok(is_one.then_some(place))
     });
     last.collect()
 }

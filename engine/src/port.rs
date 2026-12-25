@@ -390,6 +390,13 @@ struct Letter {
     size: usize,
 }
 
+impl Letter {
+    /// When it was sent, and when it left.
+    fn times(&self) -> (i128, i128) {
+        (self.sent, self.leaves)
+    }
+}
+
 /// A device in a run, beside what it delivers.
 #[derive(Clone, Debug)]
 struct Opened {
@@ -543,8 +550,7 @@ impl Post {
         let mut behind = |sent: i128, leaves: i128| {
             let is_behind = is_behind((sent, leaves), islands, latest);
             if is_behind {
-                let (s, l) = last.unwrap_or((sent, leaves));
-                *last = Some((sent.max(s), leaves.max(l)));
+                is_dropped(last, (sent, leaves));
             }
             is_behind
         };
@@ -566,6 +572,12 @@ pub(crate) struct Reads {
     pub(crate) samples: bool,
     /// How many of its ticks have begun.
     pub(crate) begun: u64,
+}
+
+/// Remembers that a message with these times is no longer there, beside the latest times of those before.
+fn is_dropped(last: &mut Option<(i128, i128)>, (sent, leaves): (i128, i128)) {
+    let (s, l) = last.unwrap_or((sent, leaves));
+    *last = Some((sent.max(s), leaves.max(l)));
 }
 
 /// Whether a message with these times reaches a tick of each of the islands that has begun, under every
@@ -604,9 +616,8 @@ impl Post {
                     };
                     let nodes = entry(old, a).zip(entry(new, b)).map(|(a, b)| [a, b]);
                     if let Some([a, b]) = nodes {
-                        let same = sides[0].tree.text(a) == sides[1].tree.text(b)
-                            && from.events == to.events
-                            && sides[0].definitions_in(a) == sides[1].definitions_in(b);
+                        let same = from.events == to.events
+                            && sides[0].spelled_at(a).is(&sides[1].spelled_at(b))?;
                         match same {
                             true => continue,
                             false => return Err(SHAPES),
@@ -651,14 +662,27 @@ impl Post {
         if self.gone.iter().any(is_back) {
             return Err(FAULT);
         }
-        for (device, last) in device::stay([old, new]).into_iter().enumerate() {
+        for (device, last) in device::stay([old, new])?.into_iter().enumerate() {
             let Some(last) = last else {
                 continue;
             };
             self.opened[device] = before.opened[last].clone();
             let [was, is] = [(here, last), (there, device)].map(|(of, k)| &of.sources.devices[k]);
-            for (from, to) in kept(was, is, [old, new]) {
+            let kept = kept(was, is, [old, new], |output| {
+                let mut letters = before.letters[output].iter();
+                match letters.len() {
+                    0 => Holds::Nothing,
+                    _ if letters.all(|of| is_behind(of.times(), islands, self.latest)) => {
+                        Holds::WhatAllHaveSeen
+                    }
+                    _ => Holds::More,
+                }
+            })?;
+            for (from, to) in kept.goes_on {
                 self.letters[to] = before.letters[from].clone();
+            }
+            for letter in kept.is_over.iter().flat_map(|&from| &before.letters[from]) {
+                is_dropped(&mut self.behind, letter.times());
             }
         }
         for (from, letters) in here.outputs.iter().zip(&before.letters) {
@@ -688,22 +712,50 @@ impl Post {
     }
 }
 
-/// The outputs of a device that keep over a swap what it has delivered there, each with its number before and
-/// after it: those with one name and one type (DEVICE-53, DEVICE-55), and what tells of the device itself.
-fn kept(was: &Declaration, is: &Declaration, [old, new]: [Side<'_>; 2]) -> Vec<(usize, usize)> {
-    let stays = |name: &str| {
-        let Some((a, b)) = was.entry(name).zip(is.entry(name)) else {
-            return false;
-        };
-        old.tree.text(a.of) == new.tree.text(b.of)
-            && a.events == b.events
-            && old.definitions_in(a.of) == new.definitions_in(b.of)
+/// What a device has delivered at an output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    Nothing,
+    /// A tick of each island that has begun has it behind it.
+    WhatAllHaveSeen,
+    More,
+}
+
+/// What a swap does with what a device has delivered.
+struct Kept {
+    /// The outputs that keep it, each with its number before and after the swap.
+    goes_on: Vec<(usize, usize)>,
+    /// The outputs before the swap whose events are over.
+    is_over: Vec<usize>,
+}
+
+/// The outputs of a device that keep over a swap what it has delivered there: those with one name and one type
+/// (DEVICE-53, DEVICE-55), and what tells of the device itself. Events that all have seen are over, whatever their
+/// type is.
+fn kept(
+    was: &Declaration,
+    is: &Declaration,
+    [old, new]: [Side<'_>; 2],
+    holds: impl Fn(usize) -> Holds,
+) -> Result<Kept, &'static str> {
+    let mut out = Kept {
+        goes_on: vec![(was.there, is.there), (was.heard, is.heard)],
+        is_over: Vec::new(),
     };
-    let outputs = is.outputs.iter().filter(|(name, _)| stays(name));
-    let outputs = outputs.filter_map(|(name, to)| Some((was.output(name)?, *to)));
-    let of_itself = [(was.there, is.there), (was.heard, is.heard)];
-    let content = was.content.zip(is.content);
-    outputs.chain(of_itself).chain(content).collect()
+    out.goes_on.extend(was.content.zip(is.content));
+    for (name, to) in &is.outputs {
+        let from = was.output(name);
+        let from = from.filter(|&from| holds(from) != Holds::Nothing);
+        let (Some(from), Some((a, b))) = (from, was.entry(name).zip(is.entry(name))) else {
+            continue;
+        };
+        if a.events && b.events && holds(from) == Holds::WhatAllHaveSeen {
+            out.is_over.push(from);
+        } else if a.events == b.events && old.spelled_at(a.of).is(&new.spelled_at(b.of))? {
+            out.goes_on.push((from, *to));
+        }
+    }
+    Ok(out)
 }
 
 impl Read {
