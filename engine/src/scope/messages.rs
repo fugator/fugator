@@ -236,16 +236,37 @@ impl Scoped {
         for top in self.main(tree) {
             there[top] = true;
         }
+        self.also_inside(tree, &mut there, |node, k, child| {
+            k >= 2 && tree.head(node) == Some("if")
+                || matches!(self.roles[node], Role::If { then, .. } if then == child)
+                || matches!(self.roles[child], Role::Branch { .. })
+        });
+        there
+    }
+
+    /// Whether each node stands in a step of a sequence.
+    fn in_a_step(&self, tree: &Tree<'_>) -> Vec<bool> {
+        let mut there = vec![false; self.roles.len()];
+        self.also_inside(tree, &mut there, |node, _, _| {
+            matches!(self.roles[node], Role::Sequence(_))
+        });
+        there
+    }
+
+    /// Whatever stands in a node that is there is there, too, and so is the child of this number of a node where
+    /// it is meant.
+    fn also_inside(
+        &self,
+        tree: &Tree<'_>,
+        there: &mut [bool],
+        is_meant: impl Fn(usize, usize, usize) -> bool,
+    ) {
         // A node comes before what stands in it.
         for node in 0..there.len() {
-            let children = tree.children(node);
-            for (k, &child) in children.iter().enumerate() {
-                let is_a_branch = k >= 2 && tree.head(node) == Some("if")
-                    || matches!(self.roles[child], Role::Branch { .. });
-                there[child] |= there[node] || is_a_branch;
+            for (k, &child) in tree.children(node).iter().enumerate() {
+                there[child] |= there[node] || is_meant(node, k, child);
             }
         }
-        there
     }
 }
 
@@ -299,8 +320,11 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
     }
     let mut messages = Messages::new(tree, scoped);
     let (mut found, mut unclear) = (Vec::new(), Vec::new());
-    for node in (0..in_a_cell.len()).filter(|&node| in_a_cell[node]) {
+    for node in 0..in_a_cell.len() {
         let of = match scoped.roles[node] {
+            // The time since the last event (FILE-17).
+            Role::Look { on: Some(on), .. } => messages.is_from_outside(on),
+            _ if !in_a_cell[node] => continue,
             Role::Apply(_) | Role::Call { .. } => messages.reads_outside(node),
             Role::Read(_) => messages.is_from_outside(node),
             _ if messages.used[node].is_some() => messages.is_from_outside(node),
@@ -340,6 +364,11 @@ pub(super) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         }
     }
     let there = scoped.may_rest(tree);
+    // The model takes a step of a sequence for a branch, too, and ISLAND-37 does not name it.
+    let is_in_a_step = scoped.in_a_step(tree);
+    let mut met = found.iter().chain(&unclear);
+    let is_unnamed = met.any(|&node| is_in_a_step[node] && !there[node]);
+    let unstated = unstated.or(is_unnamed.then_some(FAULT));
     let unclear = unclear.into_iter().find(|&node| there[node]);
     scoped.unstated = scoped.unstated.or(unstated);
     if let Some(node) = unclear {

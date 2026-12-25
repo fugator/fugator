@@ -1594,10 +1594,14 @@ impl<'a> Within<'_, '_, 'a> {
                     // Maybe the pictures of a folder.
                     if let ("count", Some(&of)) = (head, children.get(1))
                         && !self.is_taken(head, bound.as_deref())
-                        && self.seen(of).is_some()
+                        && self.prefixed(of).is_some()
                     {
-                        self.unique(of, true, out);
-                        kept.insert(of);
+                        if self.seen(of).is_some() {
+                            self.unique(of, true, out);
+                            kept.insert(of);
+                        }
+                        // The model takes a text with a `/` in it for a name with a prefix, too.
+                        out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                     }
                 }
                 names.extend(self.view.names_from_show(children));
