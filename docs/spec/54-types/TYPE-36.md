@@ -5,7 +5,7 @@ title: "Kein zweiter Befund an einem ersten"
 status: proposed
 decisions:
   - "[[ADR-0150]]"
-implementation: "`of_name` und `give_up` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt"
+implementation: "`of_name`, `give_up` und `still_open` in [[54-types]]: Was einen Befund hat und wie ein Loch gilt, hat den Typ `ANY`, der zu jedem passt"
 ---
 # TYPE-36 Kein zweiter Befund an einem ersten
 
@@ -40,18 +40,20 @@ Welches `f` gemeint ist, zeigt erst die Reparatur:
 (+ (f 1) true)
 ```
 
-Hier ist `k` für `not` ein `Bool` und für `*` eine Zahl. Was `iterate` dann gibt und ob es ein Raster ist, hängt daran, und dass es offen bleibt, ist kein `E-TYP-01`:
+Hier ist `k` für `not` ein `Bool` und für `*` eine Zahl. Ob `iterate` dann einen Wert oder ein Raster gibt, hängt daran, und dass es offen bleibt, ist kein `E-TYP-01`:
 
-```fuga finding=E-TYP-09@1
-(let [f (fn [k] (pair (not k) (iterate k 3 (fn [x i] (* x 0.5)))))] (f 1))
+```fuga finding=E-TYP-09@2
+(let [f (fn [k]
+          (pair (not k)
+                (iterate k 3 (fn [x i] (* x 0.5)))))]
+  (f 1))
 ```
 
-```fuga finding=E-TYP-09@1
-(let [f (fn [k] (pair (not k) (iterate-all k 3 (fn [x i] (* x 0.5)))))] (f true))
-```
-
-```fuga finding=E-TYP-09@1
-(let [f (fn [k] (pair (and k true) (iterate k 3 (fn [x i] (+ x x)))))] (f true))
+```fuga finding=E-TYP-09@2
+(let [f (fn [k]
+          (pair (not k)
+                (iterate-all k 3 (fn [x i] (* x 0.5)))))]
+  (f true))
 ```
 
 Was nicht davon abhängt, bekommt seinen Befund:
