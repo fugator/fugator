@@ -93,10 +93,19 @@ fn is_of_a_sequence((_, code): &(u32, &'static str)) -> bool {
     matches!(*code, "E-ABLAUF-01" | "E-ABLAUF-03")
 }
 
-/// Whether it is the finding on events beside another collection (COLL-21). The model does not look for it with the types
-/// of what a `merge` gives (#786).
-fn is_beside_events((_, code): &(u32, &'static str)) -> bool {
-    *code == "E-SAMMLUNG-05"
+/// What a second look at a program with more types shows.
+enum Change {
+    /// The types say something else. There the model stops.
+    OfTypes,
+    /// Only a rule that asks for them does, such as GPU-41 on a list in a GPU body or COLL-21 on events beside a list. The
+    /// model asks these rules once, without the types, so it gives values to what they find wrong ([`FAULT`]).
+    OfRules,
+}
+
+/// Whether it is a hint on what runs in every tick. The model gives it as far as it knows the types, and it says nothing
+/// of the values.
+fn is_on_the_cost((_, code): &(u32, &'static str)) -> bool {
+    matches!(*code, "W-KOSTEN-02" | "W-HINWEIS-01")
 }
 
 /// Checks the definitions that a Control uses together with it, but not its numbers.
@@ -145,29 +154,23 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
             opens_controls: true,
             ..only(&outputs, std::iter::empty())
         };
-        if changes_with(tree, scoped, &known, &first_counts) {
-            first.open = Some(TYPE_OF_A_CONTROL);
-        }
+        let change = changes_with(tree, scoped, &known, &first_counts);
+        first.open = change.map(|of| of.reason(TYPE_OF_A_CONTROL));
     }
     let is_untyped = |output: usize| {
         let of = &scoped.outside.outputs[output];
         of.owner == Owner::Main || of.owner == Owner::Show && of.events
     };
     let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
-    // Without a reader there are no events, and the model does not look a second time.
-    let merged = !scoped.outside.reads.is_empty()
-        && scoped
-            .roles
-            .iter()
-            .any(|role| matches!(role, Role::Merge(_)));
+    let mut roles = scoped.roles.iter();
+    let merged = roles.any(|role| matches!(role, Role::Merge(_)));
     if is_determined(&first) && (merged || reads.any(is_untyped)) {
         let known = Known {
             merged,
             ..only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)))
         };
-        if changes_with(tree, scoped, &known, &first_counts) {
-            first.open = Some(SIGNATURES);
-        }
+        let change = changes_with(tree, scoped, &known, &first_counts);
+        first.open = change.map(|of| of.reason(SIGNATURES));
     }
     let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
     let is_more = |k: usize| !matches!(scoped.outside.outputs[k].owner, Owner::Island(_));
@@ -188,9 +191,6 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
-    if checker.there.iter().any(is_beside_events) {
-        checker.leave_open(FAULT);
-    }
     if !checker.found.is_empty() || of_a_sequence || !checker.own_calls.is_empty() {
         checker.leave_open(TYPE_AT_A_PORT);
     }
@@ -269,7 +269,7 @@ fn types_by_starts(
             && sent[k] == outputs[k]
             && start.is_none_or(|start| start == outputs[k])
     };
-    reads.iter().all(fits) && !changes_with(tree, scoped, &known, first)
+    reads.iter().all(fits) && changes_with(tree, scoped, &known, first).is_none()
 }
 
 /// The types of these outputs alone.
@@ -286,16 +286,20 @@ fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known 
 
 /// Whether the checker says something else than these once it knows what the readers of some outputs read. That nothing
 /// fixes a type which the readers of a Control should give it changes nothing, nor which type but `Float` a number has.
-fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> bool {
+fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> Option<Change> {
     let mut checker = Checker::typed(tree, scoped, Some(known));
-    checker.finish();
+    let is_open = checker.open.is_some();
+    checker.finish_with(false);
     let second = checker.what_counts();
     let of_types = |counts: &Counts| {
         let found = counts.found.iter().copied();
-        let found = found.filter(|of| !is_of_a_sequence(of) && !is_beside_events(of));
         let found = found
             .filter(|of| !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of));
         found.collect::<Vec<_>>()
+    };
+    let of_rules = |counts: &Counts| {
+        let there = counts.there.iter().copied();
+        there.filter(|of| !is_on_the_cost(of)).collect::<Vec<_>>()
     };
     let literals = |counts: &Counts| {
         let literals = counts.literals.iter();
@@ -306,10 +310,26 @@ fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts)
         }
     };
     // An own sign is meant that no node of the tree names.
-    !checker.own_calls.is_empty()
-        || second.open.is_some()
+    let is_of_types = !checker.own_calls.is_empty()
+        || is_open
         || of_types(&second) != of_types(first)
-        || literals(&second) != literals(first)
+        || literals(&second) != literals(first);
+    let is_of_rules = second.open.is_some() || of_rules(&second) != of_rules(first);
+    match (is_of_types, is_of_rules) {
+        (true, _) => Some(Change::OfTypes),
+        (false, true) => Some(Change::OfRules),
+        (false, false) => None,
+    }
+}
+
+impl Change {
+    /// The reason to stop, where the model has this one.
+    fn reason(self, of_the_model: &'static str) -> &'static str {
+        match self {
+            Change::OfTypes => of_the_model,
+            Change::OfRules => FAULT,
+        }
+    }
 }
 
 /// Whether an operator reads or saves a `Stored`.
@@ -330,7 +350,7 @@ fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked
     let mut checker = checker.rounds();
     checker.finish();
     let without = checker.what_counts();
-    if without.found != with.found {
+    if (&without.found, &without.there) != (&with.found, &with.there) {
         first.unstated.get_or_insert(FAULT);
     } else if without != *with {
         first.open.get_or_insert(FAULT);
@@ -342,6 +362,7 @@ fn beside_the_model(checker: Checker<'_, '_>, with: &Counts, first: &mut Checked
 #[derive(PartialEq)]
 struct Counts {
     found: Vec<(u32, &'static str)>,
+    there: Vec<(u32, &'static str)>,
     open: Option<&'static str>,
     floats: Vec<bool>,
     literals: Vec<Option<Declared>>,
@@ -352,6 +373,11 @@ impl Checker<'_, '_> {
     /// What is found once every type is known. Where the program was looked at twice, both have to find the same, also
     /// in the GPU bodies: a field of a name may have a type only in the second one.
     fn finish(&mut self) {
+        self.finish_with(true);
+    }
+
+    /// The same, with or without the hints on what runs in every tick.
+    fn finish_with(&mut self, cost: bool) {
         self.what_operations_lack();
         self.find_kinds();
         self.each_by_kind();
@@ -362,13 +388,15 @@ impl Checker<'_, '_> {
         self.what_may_fail();
         self.without_a_binder();
         self.what_is_drawn();
-        self.what_stands();
+        if cost {
+            self.what_stands();
+        }
         self.no_function_is_sent();
         self.sounds();
         let Some(mut before) = self.before.take() else {
             return;
         };
-        before.finish();
+        before.finish_with(cost);
         if (&before.found, &before.there) != (&self.found, &self.there) {
             self.unstated.get_or_insert(FAULT);
         }
@@ -386,9 +414,9 @@ impl Checker<'_, '_> {
             let mut variables = self.scoped.variables[variables].iter();
             variables.any(|variable| !variable.needs.is_empty())
         });
-        let found = self.found.iter().chain(&self.there);
         Counts {
-            found: found.copied().collect(),
+            found: self.found.iter().copied().collect(),
+            there: self.there.clone(),
             open: self.open,
             floats: self.floats(),
             literals: self
