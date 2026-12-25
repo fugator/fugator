@@ -695,10 +695,10 @@ impl Sheet {
             && let Some(Ok(drawn)) = &mut self.drawn
             && held.by != Vec2::ZERO
         {
-            let layout = &mut drawn.layout;
-            let places = layout.put(&drawn.graph, &self.places, &held.layout, held.node);
             // It is seen there already before the others have made room.
-            (layout.seen, drawn.steps) = (held.layout, held.steps);
+            let layout = &mut drawn.layout;
+            let places = layout.put(&drawn.graph, &self.places, held.layout, held.node);
+            drawn.steps = held.steps;
             let name = drawn.names[held.node].clone();
             self.puts(places, Some(name));
             ui.ctx().request_repaint();
