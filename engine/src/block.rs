@@ -112,10 +112,13 @@ fn stage(line: &str, before: usize) -> Result<(Kind, usize, bool), &'static str>
     }
 }
 
-/// The text with an empty comment in the place of each line that divides a block, between modules or
-/// between versions.
+/// Whether a line divides a block, between modules or between versions.
+pub(crate) fn divides(line: &str) -> bool {
+    line.trim_matches(is_space) == ";; ---" || is_stage(line)
+}
+
+/// The text with an empty comment in the place of each line that divides a block.
 pub(crate) fn undivided(text: &str) -> String {
-    let divides = |line: &str| line.trim_matches(is_space) == ";; ---" || is_stage(line);
     let lines = text.split('\n');
     let lines = lines.map(|line| if divides(line) { ";;" } else { line });
     lines.collect::<Vec<_>>().join("\n")
