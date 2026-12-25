@@ -469,9 +469,9 @@ def state_read(places, inside, facts):
     within = lambda path: any(lies_in(path, i) for i in inside)
     cells = [q.place for q in facts.notes.get('prevs', [])
              if q.target is None or q.target.binding is not None and within(q.target.binding.place)]
-    cells += [u.path for u in facts.uses if u.binding is not None and within(u.binding.place) and matched_later(u.binding, facts) == []]
     cells += [n.path for n in facts.notes.get('every-whens', [])] + [n.path for n, what in library_cells(facts)]
     cells += [call.path for call, callee in calls_and_names(facts) if way_to_cell(callee, facts) is not None]
+    cells += [u.path for u in facts.uses if u.binding is not None and within(u.binding.place) and matched_later(u.binding, facts) == []]
     bits = facts.notes.get('entered', []) + [call for call, callee in calls_and_names(facts) if reads_at_call(callee, facts) is not None]
     return any(any(lies_in(c, p) for c in cells) or any(lies_in(e.path, p) and bit_inside(e, inside, facts) for e in bits)
                for p in read_by(places, inside, facts)[0])
