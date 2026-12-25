@@ -133,7 +133,7 @@ def type_set(parts, t):
             t.expect(want, type_of(options[word], t), options[word], word)
 
 
-READ_BEHIND[':font'] = lambda name, run: content_of(run.island, name)        # None: the one brought along (LETTER-03)
+READS_BEHIND.append(':font')
 
 
 @form('layout')
@@ -146,7 +146,7 @@ def set_values(node, env, run):
     font holds is read."""
     (s,), options = call_parts(node)
     if ':font' in options:
-        READ_BEHIND[':font'](text_of(options[':font']), run)
+        READ[0](content_of(run.island, text_of(options[':font'])), run)               # None: the one brought along (LETTER-03)
     return evaluate(s, env, run), {word: evaluate(value, env, run) for word, value in options.items() if word != ':font'}
 
 

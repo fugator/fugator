@@ -33,6 +33,28 @@ Ein `defop`:
 (a/f)
 ```
 
+Auch einer, der nicht auf oberster Ebene steht, und auch wo etwas anderes ohne Vorsatz so heißt:
+
+```fuga finding=E-NAME-04@2
+(Trigger P)
+(let [y/P 1] 1)
+```
+
+```fuga finding=E-FORM-04@2,E-NAME-04@2
+(use fx :as x)
+(let [z 1] (defop y/f [] -> Int 1))
+;; ---
+(module fx)
+(Control f :default 1)
+```
+
+In einer Form, in der der Prüfer nichts prüft ([[FIND-10]]), steht der Befund nicht:
+
+```fuga finding=E-FORM-03@1
+(let (count (defop a/f [] -> Float 1.0)) 1)
+(not (a/f))
+```
+
 ## Modell
 
 Ein Name ohne Vorsatz lässt sich binden:
@@ -45,6 +67,6 @@ Ein Name ohne Vorsatz lässt sich binden:
 @rule('MOD-24')
 def prefix_bound(facts):
     for b in facts.bindings:
-        if is_prefixed(b.name):
+        if is_prefixed(b.name) and not unchecked(node_at(facts, b.place), facts, False):
             yield Finding('E-NAME-04', b.line, 'einen Namen mit Vorsatz bindet nichts')
 ```

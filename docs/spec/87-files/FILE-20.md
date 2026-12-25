@@ -140,7 +140,7 @@ def no_raster_beside(node, t):
     """No argument of the call is a raster: what it computes with is no texel (RASTER-31)."""
     call = up_to(node)
     whole = [t.types[x.path] for x in call.items[1:]]
-    only_beside_texels(whole, whole, call, t)
+    only_beside_texels(zip(whole, call.items[1:]), whole, call, t)
 
 
 def audio_pair(head, a, b, node, t):

@@ -85,6 +85,14 @@ Das gilt auch, wo der Delegate ein `defop` ist, der Wert eines `let`, oder ein F
     r.werte)))
 ```
 
+Kann der Prüfer nicht sagen, ob eine andere Regel dort einen Code nennt, hält er nur an diesem `generate` an (Kasten `fn-flow` in [[64-collections]]) und prüft das nächste:
+
+```fuga finding=E-GPU-04@2,E-TYP-12@2,E-TYP-09@3 open=fn-flow size=2x1
+(definterface Hell [t] (hell [(x t)] -> t))
+(let [a (generate (rel 1.0) (fn [p] (hell [1])))]
+  (generate (rel 1.0) (fn [p] (range 2))))
+```
+
 Nicht jede Liste hat im GPU-Körper einen Fehler: Eine mit fester Länge ist dort lesbar, und `range` ist eine Folge. Als Texel bleibt sie `E-TYP-09`:
 
 ```fuga finding=E-TYP-09@1 size=2x1
@@ -158,8 +166,9 @@ def lists_as_texels(facts):
         gives = fn.args[-1] if isinstance(fn, Con) and fn.name == 'Fn' else ANY
         if isinstance(gives, Con) and gives.name in ('String', 'List') and ('E-TYP-09', node.line) not in t.found:
             given = texel_given(node.items[2], facts)
-            if given is None or not has_a_code(given, facts):
-                found.setdefault(node.line, NO_TEXEL + show_type(gives))
+            with place(facts):
+                if given is None or not has_a_code(given, facts):
+                    found.setdefault(node.line, NO_TEXEL + show_type(gives))
     for line, text in sorted(found.items()):
         yield Finding('E-TYP-09', line, text)
 

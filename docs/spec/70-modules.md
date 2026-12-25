@@ -22,7 +22,7 @@ Ein Beispiel aus mehreren Modulen steht in einem Block: Eine Zeile `;; ---` tren
 
 Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10-reading]], `PROGRAMS`). Er nimmt das Wurzelmodul und jedes Modul, das `use` von dort erreicht ([[MOD-33]]), in der Folge des Blocks. Hat das Programm mehr als ein Modul, gibt er jedem Namen, den ein Modul definiert, seinen Namen im Programm: den Namen mit der Nummer des Moduls in geschweiften Klammern, `glow{1}`. Kein Wort eines Texts trägt eine geschweifte Klammer ([[READ-01]]), also trifft kein solcher Name einen geschriebenen. Den Namen einer Island lässt er, wie er ist; er ist im Programm eindeutig ([[MOD-15]]). Dann schreibt er in jedem Modul jedes Wort um, das einen solchen Namen meint, so wie das Modul ihn sieht: einen eigenen, einen, den `use` bringt, oder einen mit Vorsatz. Was nach den Regeln keinen Namen des Programms meint, bleibt, wie es ist. Ein Ausdruck auf oberster Ebene eines Moduls, das nicht das Wurzelmodul ist, kommt nicht ins Programm; [[MOD-25]] meldet ihn. Alle anderen Kapitel sehen danach ein Programm, wie es in einer Datei stünde, mit den Zeilen des Blocks.
 
-Wo ein Wort einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte, und merkt es sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
+Wo ein Wort ohne Vorsatz einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte; ein Wort mit Vorsatz bleibt, wie es ist. Beide merkt er sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
 
 Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
 
@@ -159,10 +159,10 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30), or of
-    one of the language, from which the checker tells it by the number (MOD-31). An island and a declaration keep
-    their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES
+    well as a type, a case or an interface that has the name of one of the library or of a function, which it hides
+    (MOD-30), or of one of the language, from which the checker tells it by the number (MOD-31). An island and a
+    declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    hides = kind in ('type', 'case', 'interface') and (name in LIBRARY_NAMES or given(name) and not name[:1].isupper())
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -179,8 +179,10 @@ class Sight:
 
 
 def sight(m, program, many):
+    taken = [(d.items[1].text, CARRIED[d.items[0].text], None) for d in definitions(m.forms, *CARRIED)
+             if len(d.path) > 1 and d not in m.nameless]
     own = carried(m)
-    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in own if kind not in UNIQUE}, {}, {},
+    s = Sight({n: in_program(m, n, kind, many) for n, kind, owner in taken + own if kind not in UNIQUE}, {}, {},
               {n for n, kind, owner in own if kind in UNIQUE})
     for use in uses_of(m):
         pairs = dict(options_of(use, 1 + len(named(use))) or ())
@@ -248,20 +250,36 @@ def meaning(word, s, m, program, many):
             return in_program(u, name, public(u)[name], many), None
         if u is not None and name in public(u, True):
             return in_program(u, name, 'defop', True), None        # an island or a declaration, which no value is, also not a local name
-        return elsewhere(name, ([u] if u is not None else []) + program, many, word), None if s.outside else 'E-NAME-07'
+        return word, None if s.outside else 'E-NAME-07'
     if word in s.brought:
         return s.brought[word][0], 'E-NAME-06' if len(s.brought[word]) > 1 else None
     if given(word):
         return word, None
-    new = elsewhere(word, [u for u in program if u is not m], many, None, s.unique)
+    new = elsewhere(word, [u for u in program if u is not m], many, s.unique)
     return (word, None) if new is None else (new, None if s.outside else 'E-NAME-07')
 
 
-def elsewhere(name, modules, many, otherwise, seen=()):
+def elsewhere(name, modules, many, seen):
     """The name in the program of the first of these modules that carries the name, but not of an island or a
-    declaration among seen; otherwise where none does."""
+    declaration among seen; None where none does."""
     found = (in_program(u, n, kind, many) for u in modules for n, kind, owner in carried(u) if n == name)
-    return next((n for n in found if n not in seen), otherwise)
+    return next((n for n in found if n not in seen), None)
+
+
+def no_calls(node, taken=()):
+    """The places under a form, counted from the form, of what stands in brackets there and is no call, whatever its first
+    word is: a branch, a field, a case, a payload, an entry. A method is none either; its name is a definition the module sees."""
+    if not is_call(node) or node.items[0].text in taken:
+        return set()
+    head, items = node.items[0].text, node.items
+    if head in ('match', 'xfade'):
+        return {(i,) for i in range(2, len(items)) if head == 'match' or not is_keyword(items[i - 1])}
+    if head == 'defrecord' and record_parts(node) or head == 'defenum' and enum_parts(node):
+        return {p for i, c in enumerate(items) for p in [(i,), *((i, j) for j in range(len(getattr(c, 'items', ()))))]}
+    return {(i, j) for i, j, e in island_entries(node)} if head == 'defisland' or is_declaration(node) else set()
+
+
+NO_CALLS.append(no_calls)
 
 
 def kept(node, taken):
@@ -284,12 +302,13 @@ def names_itself(tree):
     """The places on the top level where a declaration names itself, its entries, and a Venue what stands in it."""
     if not is_declaration(tree):
         return set()
-    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_declaration(x)}
+    return {(1,)} | {(i, j, 0) for i, j, e in island_entries(tree)} | {(i, 1) for i, x in enumerate(tree.items) if is_form(tree, 'Venue') and is_declaration(x)}
 
 
 def island_entries(node):
-    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
-    return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
+    """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device; the bounds of
+    a Control and the body of an island are expressions."""
+    return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '[' and text_of(node.items[i - 1]) in (':in', ':out')
             for j, e in enumerate(v.items) if isinstance(e, Seq) and e.items]
 
 
@@ -321,25 +340,31 @@ def targets(node):
     return {(i + 1,) for i, x in enumerate(node.items[:-1]) if text_of(x) == '->'} if is_form(node, 'send') or is_form(node, 'emit') else set()
 
 
-def names_bound(node):
-    """The names a let, a fn or a defop binds, as they stand in its vector: in it they hide a form of that name (LET-08)."""
-    vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ()) if is_call(node) and node.items[0].text in ('let', 'fn', 'defop') else ()
-    return {text_of(x.items[0] if is_call(x) else x) for x in vector[::2 if is_form(node, 'let') else 1]}
+def hiding(node, i, taken):
+    """taken and what hides a form of its name in part i of this node: the names that a let, a fn or a defop binds in its
+    vector (LET-08), and a pattern for its branch."""
+    head, vector = node.items[0].text if is_call(node) else None, ()
+    if head in ('let', 'fn', 'defop'):
+        vector = next((x.items for x in node.items if isinstance(x, Seq) and x.open == '['), ())[::2 if head == 'let' else 1]
+    elif head in ('match', 'xfade') and (i,) in no_calls(node, taken) and isinstance(node.items[i], Seq):
+        vector = [n for pattern in node.items[i].items[:1] for n in atoms(pattern)]
+    return taken | {text_of(x.items[0] if is_call(x) else x) for x in vector}
 
 
-def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()):
+def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset(), plain=frozenset()):
     """The node with each word as rename gives it, but not at the places skip names, counted from the node; a word
-    at a place refs names, and a target, as keep gives it."""
+    at a place refs names, and a target, as keep gives it. plain: the places of no calls (no_calls)."""
     if () in skip:
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
-    if is_form(node, 'module') or is_form(node, 'use') or is_form(node, 'Moved'):    # a Stelle names what it names as that is written (SWAP-39)
+    if () not in plain and (is_form(node, 'module') or is_form(node, 'use') or is_form(node, 'Moved')):    # a Stelle names what it names as that is written (SWAP-39)
         return node
-    taken = taken | names_bound(node)
-    own = kept(node, taken)
-    skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, taken), own & targets(node)
-    counts = is_form(node, 'count') and 'count' not in taken        # maybe the pictures of a folder (FILE-30)
+    hidden = taken | {text_of(node.items[0])} if () in plain and node.items else taken       # the name of a field is no form
+    own = kept(node, hidden)
+    skip, refs, goals = set(skip) | own, set(refs) | unique_refs(node, hidden), own & targets(node)
+    plain = plain | no_calls(node, hidden)
+    counts = is_form(node, 'count') and 'count' not in hidden        # maybe the pictures of a folder (FILE-30)
 
     def read(i, item):
         here = place + (i,)
@@ -347,7 +372,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
             return keep(item, here, True)
         if counts and i == 1 and isinstance(item, Atom) and is_prefixed(item.text) and keep(item, here) is not item:
             return keep(item, here)
-        return renamed(item, here, rename, keep, taken, {p[1:] for p in skip if p[:1] == (i,)}, {p[1:] for p in refs if p[:1] == (i,)})
+        return renamed(item, here, rename, keep, hiding(node, i, taken), *({p[1:] for p in places if p[:1] == (i,)} for places in (skip, refs, plain)))
     return Seq(node.open, tuple(read(i, item) for i, item in enumerate(node.items)), node.line)
 
 
@@ -363,10 +388,9 @@ def unique_words(node, place, taken, refs=frozenset(), own=frozenset()):
     MOD-14), a lamp as the name of its device; not where a send names an output of its own island, own (PORT-36)."""
     if isinstance(node, Atom):
         return [(place, node.text.partition('.')[0])] if () in refs else []
-    taken = taken | names_bound(node)
     own = {text_of(e.items[0]) for i, j, e in island_entries(node)} if is_form(node, 'defisland') else own
     refs = refs | unique_refs(node, taken) | from_show(node) | {p for p in targets(node) if text_of(node.items[p[0]]) not in own}
-    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), taken, {p[1:] for p in refs if p[:1] == (i,)}, own)]
+    return [w for i, item in enumerate(node.items) for w in unique_words(item, place + (i,), hiding(node, i, taken), {p[1:] for p in refs if p[:1] == (i,)}, own)]
 
 
 def definition(tree, trees, brought=()):
@@ -440,7 +464,7 @@ def in_one(text, trees, every=False):
         def owned(word, m=m):
             types = {in_program(u, n, kind, many) for u in program for n, kind, owner in carried(u) if kind == 'type'}
             return meaning(word, sight(m, program, many), m, program, many)[0] in types
-        m.nameless = [t for t in m.forms if any(nameless(t, owned) for nameless in NAMELESS)]
+        m.nameless = [d for d in definitions(m.forms, 'defop') if any(nameless(d, owned) for nameless in NAMELESS)]
     for m in program:
         s = sight(m, program, many)
         if s.outside:
@@ -606,7 +630,7 @@ def own_words(m, form):
 
 ## Welche Namen ein Modul sieht
 
-Wo der Leser ein Wort auf einen Namen umgeschrieben hat, den das Modul nicht sieht, meldet die Regel des Befunds es nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
+Ein Wort, zu dem der Leser sich gemerkt hat, dass das Modul seinen Namen nicht sieht, meldet die Regel des Befunds nur, wo das Wort im Programm einen Namen eines Moduls meint: wo es kein `let`, kein Parameter und kein Muster bindet und keine solche Bindung meint ([[LET-08]]). Er steht an jeder solchen Stelle ([[FIND-05]]).
 
 ```python
 def defines(b, facts):
@@ -629,17 +653,29 @@ def meant_here(place, word, facts):
 
 
 def names_unique(place, facts):
-    """Does the word at this place name an island or a declaration, also a folder of pictures after count (FILE-30)?"""
+    """Does the word at this place name an island or a declaration, also a folder of pictures after count (FILE-30)? Under
+    a head that something binds there it does not (LET-08), nor in brackets that are no call (no_calls)."""
     if any(n.path + (1,) == place for n in facts.notes.get('file-reads', [])):
         return True
     above = [(node_at(facts, place[:-d]), place[-d:]) for d in (1, 3) if len(place) > d]
-    return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above)
+    bound = {u.path[:-1] for u in facts.uses if u.binding is not None and u.path[-1:] == (0,)}
+    no_call = lambda path: any(path[-d:] in no_calls(node_at(facts, path[:-d])) for d in (1, 2) if len(path) > d and path[:-d] not in bound)
+    return any(p in unique_refs(node) | from_show(node) | targets(node) for node, p in above if node.path not in bound and not no_call(node.path))
 
 
 def looked_at(place, facts):
     """Does the checker look at the name at this place? The head of a form it does not know it does see (FIND-02)."""
     form = node_at(facts, place[:-1]) if len(place) > 1 else None
     return not unchecked(form if place[-1] == 0 and is_call(form) else node_at(facts, place), facts, False)
+
+
+def unseen(facts):
+    """The words with a prefix that mean nothing the program names, as the reader left them: a use is like a hole (FIND-12),
+    also where only the library knows the name; the reader stops there."""
+    return [word for code, place, word, m in (facts.modules.forced if facts.modules else ()) if is_prefixed(word)]
+
+
+LIKE_HOLES.append(unseen)
 
 
 def forced_findings(facts, code, prefixed):

@@ -38,6 +38,20 @@ Ein `fn` liest das Bit des Kontexts, in dem er steht ([[ENTER-02]], [[FN-18]]). 
   (if (< (seconds now) 1.0) (count [(f)]) 0))
 ```
 
+Was ein Kontext ist, sagt dieselbe Regel wie überall ([[ENTER-02]]): Die Dauer eines `xfade` steht außerhalb seiner Zweige, und ein `when`, das das Programm selbst bindet, ist ein gewöhnlicher Aufruf ([[LET-11]]). Das `(entered?)` liest beide Male das Bit der obersten Ebene, und die Liste bekommt keinen Hinweis:
+
+```fuga clean
+(defenum Look (Hell) (Dunkel))
+(let [l (if (< (seconds now) 1.0) (Hell) (Dunkel))]
+  (xfade l :time (float (count [(entered?)])) ((Hell) 1.0) ((Dunkel) 2.0)))
+```
+
+```fuga finding=W-KOSTEN-02@2
+(let [when (fn [a b] b)]
+  (count (when (< (seconds now) 1.0)
+           [(entered?)])))
+```
+
 Ruft einen Operator eine Stelle ohne Rate außerhalb eines `every-when` auf und eine mit Rate nur in einem, bekommt keine Ausprägung den Hinweis ([[INCR-30]]). Das Modell führt die Raten nicht je Ausprägung und hält am Kasten `rates` in [[71-incremental]] an:
 
 ```fuga clean open=rates
