@@ -6,7 +6,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use fugator::kernel::Blocks;
 use fugator::{Finding, Outcome, Program, Recording, run_in_blocks, run_on};
 
-use crate::compare::{Case, Judgement, Said, judge};
+use crate::compare::{Case, Judgement, Said, TOO_DEEP, judge};
 use crate::device;
 use crate::lists::Lists;
 
@@ -59,7 +59,9 @@ impl Tally {
             .programs
             .entry((case.source.clone(), kind))
             .or_default() += 1;
-        if matches!(case.said, Said::LeftOut { .. }) && case.source == "damaged" {
+        if let Said::LeftOut { why } = &case.said
+            && (case.source == "damaged" || why == TOO_DEEP)
+        {
             return;
         }
         let program = Program {

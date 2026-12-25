@@ -27,6 +27,10 @@ pub enum Said {
     LeftOut { why: String },
 }
 
+/// Why the model comes to no end where the stack of Python ends before PURE-59 says so. Only this may keep a program
+/// that is no damaged copy out of the comparison.
+pub const TOO_DEEP: &str = "deeper than the stack of Python";
+
 /// One program of the comparison: where it comes from, its name there, its text, how long it runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Case {

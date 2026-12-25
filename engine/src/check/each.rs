@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use super::types::{INT, Left, Name, Type, Types, UNIT};
 use super::waiting::Later;
-use super::{Checker, Step};
+use super::{Checker, MISFIT, Step};
 use crate::collection::Operation;
 use crate::effect::SIGNATURES;
 use crate::leaf;
@@ -240,8 +240,10 @@ impl Checker<'_, '_> {
             let count = |of: &[Option<Kinds>], kind: Kinds| {
                 of.iter().filter(|&&of| of == Some(kind)).count()
             };
-            let (pools, on_the_gpu) = (count(&known, Kinds::POOL), count(&known, Kinds::GPU_POOL));
-            if pools > 1 && !is_unsure {
+            let collections: Vec<usize> = pairs.iter().map(|&(_, k)| k).collect();
+            let two_pools = |of: &[Option<Kinds>]| count(of, Kinds::POOL) > 1;
+            if !is_unsure && let Some(line) = self.line_beside(id, &collections, &known, two_pools)
+            {
                 self.found_there("E-SAMMLUNG-04", line);
             }
             // GPU-38 asks what the text shows.
@@ -249,28 +251,22 @@ impl Checker<'_, '_> {
             if shown_there > 0 && shown_there + count(&shown, Kinds::POOL) > 1 {
                 self.found_there("E-GPU-10", line);
             }
-            let beside = count(&shown, Kinds::LIST) + count(&shown, Kinds::SEQ);
-            // What only its type shows to be a list, or an `if` between a list and a `Seq`, the model does not
-            // find beside a pool, against COLL-21.
-            let is_unseen = |(&(_, k), &of): (&(usize, usize), &Option<Kinds>)| {
-                matches!(of, Some(Kinds::LIST | Kinds::SEQ)) || self.kinds[k] == Kinds::LIST_OR_SEQ
-            };
-            if pools + on_the_gpu > 0 && beside == 0 && pairs.iter().zip(&known).any(is_unseen) {
-                self.unstated.get_or_insert(FAULT);
-            }
             if pairs.iter().any(|&(_, k)| wrong[k]) {
                 self.unstated.get_or_insert(FAULT);
             }
             // Events stand alone (COLL-21), and beside a pool stands no list.
-            let of_events = pairs.iter().any(|&(_, k)| events[k] == Some(true));
-            let are_apart = pairs.len() > 1 && of_events || pools + on_the_gpu > 0 && beside > 0;
-            if are_apart && !is_unsure {
-                // The model takes a `use` or a `module` in it for something else than a hole (FIND-12).
-                let is_a_module = |k| scoped.is_a_nested_module(self.tree, k);
-                let mut within = pairs.iter().flat_map(|&(_, k)| k..scoped.ends[k]);
-                if pools + on_the_gpu > 0 && within.any(is_a_module) {
-                    self.unstated.get_or_insert(FAULT);
-                }
+            let of_events: Vec<bool> = collections
+                .iter()
+                .map(|&k| events[k] == Some(true))
+                .collect();
+            let beside_events = |of: &[bool]| of.len() > 1 && of.contains(&true);
+            let beside_a_pool = |of: &[Option<Kinds>]| {
+                count(of, Kinds::POOL) + count(of, Kinds::GPU_POOL) > 0
+                    && count(of, Kinds::LIST) + count(of, Kinds::SEQ) > 0
+            };
+            let apart = self.line_beside(id, &collections, &of_events, beside_events);
+            let apart = apart.or_else(|| self.line_beside(id, &collections, &known, beside_a_pool));
+            if !is_unsure && let Some(line) = apart {
                 self.found_there("E-SAMMLUNG-05", line);
             }
             let fixed: Vec<Option<u64>> = pairs.iter().map(|&(_, k)| lengths[k]).collect();
@@ -292,6 +288,27 @@ impl Checker<'_, '_> {
                 self.found_there("W-ZUSTAND-02", line);
             }
         }
+    }
+
+    /// The line where the collections of this `for-each` may not stand beside each other, each being what `are` says:
+    /// that of the `for-each`, or where they may without a parameter whose type a call brought, that of the argument
+    /// (TYPE-32).
+    fn line_beside<T: Clone>(
+        &mut self,
+        id: usize,
+        collections: &[usize],
+        are: &[T],
+        wrong: impl Fn(&[T]) -> bool,
+    ) -> Option<u32> {
+        let mut order: Vec<usize> = (0..collections.len()).collect();
+        order.sort_by_key(|&k| self.brought(collections[k]).is_some());
+        let order_of: Vec<T> = order.iter().map(|&k| are[k].clone()).collect();
+        let last = (1..=order.len()).find(|&count| wrong(&order_of[..count]))?;
+        let last = collections[order[last - 1]];
+        Some(match self.brought(last) {
+            Some(_) => self.blamed(last, MISFIT).0,
+            None => self.line(id),
+        })
     }
 
     /// For each expression whether its value is events, as the text or its type shows it; none where

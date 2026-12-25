@@ -131,7 +131,7 @@ Where `main` has no expression, a tick of the model has no value, and it shows t
 | gives values or reports an error | stops, with only findings the model gives | a stop: it holds only if its reason stands in `stops.txt` (sentence 6) |
 | anything | anything else, or a finding the model does not give, an error without a finding that is an error, or a panic | a deviation |
 | fails itself | anything | a deviation: the comparison cannot judge the program; at a broken program allowed if the failure stands in `crashes.txt` and the engine does not panic |
-| came to no end with a damaged copy | is not asked | allowed and counted |
+| came to no end with a damaged copy, or is deeper than the stack of Python | is not asked | allowed and counted |
 
 The engine computes a large raster in blocks and a small one without them, a long loop as a kernel and a
 short one round by round, and the programs here have small and short ones. So it answers each program twice:
