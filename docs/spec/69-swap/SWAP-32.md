@@ -414,12 +414,12 @@ Der Swap legt in jeden neuen Platz `AWAITED`, wenn die neue Fassung ein `:init` 
 AWAITED = Empty()                     # what a new place holds until a prev reads it
 
 
-def texts(pools, side):
+def texts(pools, side, read):
     """What these pools have as :init, each with its names replaced (traced), None for a pool without one."""
-    return {x.init and traced(*x.init, side) for x in pools}
+    return {x.init and traced(*x.init, side, read) for x in pools}
 
 
-def new_place(cell, side, sources, n, awaited):
+def new_place(cell, side, sources, n, awaited, read):
     """What a new place holds of the pool of n places that a swap leaves in a cell, whose pool comes from one of these
     sources if no prev reads it: nothing without an :init, and else what the next prev that reads the cell puts there
     (begun). If an earlier swap left places that no prev has read yet, awaited is what texts gives for their pools."""
@@ -427,7 +427,7 @@ def new_place(cell, side, sources, n, awaited):
     for p in side.facts.notes.get('prevs', []):
         if p.place == site(cell) or p.target and p.target.binding and names_cell(cell, [p.target.binding], side):
             starts += [written_pool(*x, side) for x in pool_sources(side.nodes[p.place].items[2], calls_around(cell), side, ways)]
-    inits, sizes = texts(starts or sources, side), {places_in(x.size) for x in starts}
+    inits, sizes = texts(starts or sources, side, read), {places_in(x.size) for x in starts}
     line = side.nodes[site(cell)].line
     unseen = Unspecified('shapes', f'was in den neuen Plätzen des Pools in Zeile {line} steht')
     if None in sizes or awaited and (awaited != inits or len(inits) > 1):
