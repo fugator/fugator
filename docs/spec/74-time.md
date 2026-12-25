@@ -148,10 +148,11 @@ def zone_of(run):
 def wall_line(text):
     """(WallTime, time zone) a line of the script sets the clock to, the changes of the zone behind commas; None where it
     writes none, or two distances from UTC for one point."""
-    points = [(moment_written(point, fixed_zone(0)), point) for point in map(str.strip, text.split(','))]
+    utc = fixed_zone(0)
+    points = [(moment_written(point, utc), utc if is_number(Atom(point, None)) else zone_behind(point, utc)[1]) for point in map(str.strip, text.split(','))]
     if any(moment is None for moment, _ in points):
         return None
-    offsets = sorted({(moment.micros, 0 if is_number(Atom(point, None)) else zone_behind(point, fixed_zone(0))[1].offset(0) // 10**6) for moment, point in points})
+    offsets = sorted({(moment.micros, zone.offsets[0][1]) for moment, zone in points})
     if len({start for start, _ in offsets}) < len(offsets):
         return None
     return points[0][0], Zone(((-math.inf, offsets[0][1]), *offsets[1:]))
