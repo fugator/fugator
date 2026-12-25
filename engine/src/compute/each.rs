@@ -35,7 +35,6 @@ pub(super) struct Each {
     pub(super) given: Vec<Data>,
     /// The pool it goes over, if it is one.
     pools: Option<Pools>,
-    /// Whether it goes over events.
     /// Over events where each of them stands among the messages, in each lane.
     events: Option<Vec<Vec<Position>>>,
     /// The lane of each element, once its key is known.

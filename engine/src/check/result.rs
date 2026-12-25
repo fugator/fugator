@@ -128,6 +128,10 @@ pub(crate) fn check(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Chec
             .roles
             .iter()
             .any(|role| matches!(role, Role::Merge(_)));
+    let outputs = match merged && outputs.iter().any(Option::is_none) {
+        true => outputs_beside_a_merge(tree, scoped, &outputs),
+        false => outputs,
+    };
     if is_determined(&first) && (merged || reads.any(is_untyped)) {
         let known = Known {
             merged,
@@ -188,6 +192,29 @@ fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known 
         known.outputs[output].clone_from(&outputs[output]);
     }
     known
+}
+
+/// The types of the outputs, once what a `merge` gives has a type: `main` may send it on. For the model such an output
+/// has none, and it stops at a start value there.
+fn outputs_beside_a_merge(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    first: &[Option<Declared>],
+) -> Vec<Option<Declared>> {
+    let known = Known {
+        merged: true,
+        ..only(first, std::iter::empty())
+    };
+    let mut checker = Checker::typed(tree, scoped, Some(&known));
+    checker.finish();
+    let mut outputs = checker.types_of_outputs();
+    let starts = scoped.outside.reads.iter();
+    for output in starts.filter_map(|read| read.output.filter(|_| read.init.is_some())) {
+        if first[output].is_none() {
+            outputs[output] = None;
+        }
+    }
+    outputs
 }
 
 /// Whether the checker says something else than these once it knows what the readers of some outputs read.

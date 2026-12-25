@@ -256,7 +256,8 @@ impl Checker<'_, '_> {
     /// and some the other ([`FAULT`], #786); that shows once each of these numbers has its type.
     pub(super) fn merged(&mut self, args: &[Type], node: usize) {
         let mut pairs = args.iter().flat_map(|&a| args.iter().map(move |&b| (a, b)));
-        if pairs.any(|(a, b)| !self.types.fits(a, b)) {
+        // Beyond the limit nothing is compared any more, and the engine stops for that.
+        if pairs.any(|(a, b)| self.types.is_large() || !self.types.fits(a, b)) {
             let is_fixed = self.known.is_some_and(|known| known.floats.is_some());
             self.leave_open_at(node, if is_fixed { FAULT } else { SIGNATURES });
         }

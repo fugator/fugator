@@ -147,6 +147,12 @@ fn events_that_double_stop_the_engine() {
         .map(|k| format!(" m{k} (merge m{0} m{0})", k - 1))
         .collect();
     let text = islands(CLOCKS[0]) + &format!("(let [m0 (port a e){doubled}] (count m59))");
-    let outcome = run(&Program::new(&text), &Recording::ticks(3));
-    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+    let in_a_body = islands(CLOCKS[0])
+        + &format!(
+            "(generate (pixels 128 128) (fn [p] (let [m0 (port a e){doubled}] (count m59))))"
+        );
+    for text in [text, in_a_body] {
+        let outcome = run(&Program::new(&text), &Recording::ticks(3));
+        assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+    }
 }

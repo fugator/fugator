@@ -369,7 +369,8 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   checker of the model (NR-137, NR-135), and neither has what a `merge` gives. The engine types such a program a
   second time with the types these values have, that of a `merge` being the one of its first argument, and stops where
   that finds more, or that the body of a `for-each` over events is a `Unit` (#786), where a value comes to a reader
-  that expects another type, and where `main` reads an output of its own to which it sends what it reads there;
+  that expects another type, where `main` reads an output of its own to which it sends what it reads there, and at a
+  start value where `main` sends what comes of a `merge`;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
 - `device beside modules` (#606): a device in a program of several modules;

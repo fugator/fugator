@@ -110,6 +110,12 @@ impl Walk<'_, '_> {
                     self.open_at(node, part::LIBRARY);
                     continue;
                 }
+                Why::Missed => {
+                    if !used.contains(&node) {
+                        self.unstated_at(node, part::FAULT);
+                    }
+                    continue;
+                }
             };
             // Of an operator with such an option the model reads nothing (box `options`).
             if self.has_an_option_nobody_knows(top_of(self.tree, node)) {

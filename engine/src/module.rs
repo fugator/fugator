@@ -230,6 +230,9 @@ pub(crate) enum Why {
     /// It has the prefix of a module of the library, and only the library says whether that module
     /// holds it (box `library`).
     Library,
+    /// It has such a prefix and stands under a `count`. There the model says of each that the module does not hold
+    /// it, also of `core/sin`, but where something binds it (MOD-23, #786).
+    Missed,
 }
 
 /// What a name on the top level of a module names.
@@ -1397,7 +1400,14 @@ impl<'a> Within<'_, '_, 'a> {
                             self.unique(of, true, out);
                             kept.insert(of);
                         }
-                        out.has_a_fault |= self.is_missed_in_the_library(of);
+                        if self.may_be_in_the_library(of) {
+                            let mark = Unseen {
+                                why: Why::Missed,
+                                prefixed: true,
+                                unique: false,
+                            };
+                            out.unseen.insert(of, mark);
+                        }
                     }
                 }
                 names.extend(self.view.names_from_show(children));
@@ -1490,7 +1500,7 @@ impl<'a> Within<'_, '_, 'a> {
                 prefixed: is_prefixed(first),
                 unique: false,
             };
-            out.unseen.insert(node, mark);
+            out.unseen.entry(node).or_insert(mark);
         }
     }
 
@@ -1595,16 +1605,12 @@ impl<'a> Within<'_, '_, 'a> {
         is_seen.then_some(word)
     }
 
-    /// Whether this is a name behind the prefix of a module of the library that the module may hold. Under a `count`
-    /// the model says of each that it does not, also of `core/sin` (MOD-23, #786).
-    fn is_missed_in_the_library(&self, node: usize) -> bool {
-        let word = self.view.path(node).filter(|word| is_prefixed(word));
-        let is_of_the_library = |word: &str| {
+    /// Whether this is a name behind the prefix of a module of the library that this module may hold.
+    fn may_be_in_the_library(&self, node: usize) -> bool {
+        self.view.path(node).is_some_and(|word| {
             let prefix = word.split_once('/').map(|(prefix, _)| prefix);
             prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
-        };
-        word.is_some_and(|word| {
-            is_of_the_library(word) && matches!(self.meaning(word).1, None | Some(Why::Library))
+                && matches!(self.meaning(word).1, None | Some(Why::Library))
         })
     }
 

@@ -15,6 +15,9 @@ use crate::{Events, Value};
 
 /// The reason to stop where a tick reads more events than an `Int` counts.
 const MANY_EVENTS: &str = "more events than an Int counts";
+/// How many elements of a column take about as much memory as a number in an event does, which is a value of its own
+/// and has its place beside it.
+const AN_EVENT: usize = 16;
 
 /// A reader in a kernel for which there is no value. The kernel computes it for every texel, also where
 /// none of them needs it, and there the CPU would not stop.
@@ -269,7 +272,12 @@ impl Builder<'_, '_, '_, '_> {
 
     /// `(merge a b)` (EACH-33).
     pub(super) fn merge(&mut self, args: &[Held]) -> Result<Held, &'static str> {
-        self.computed_before(args, &mut |_, args| {
+        self.computed_before(args, &mut |builder, args| {
+            let held = args.iter().filter_map(|data| match data {
+                Data::Events(events) => Some(&events[0].values),
+                _ => None,
+            });
+            builder.more_copied(AN_EVENT * held.flatten().map(carried::size).sum::<usize>())?;
             let events = merged(args.iter().map(|&data| (data, 0)))?;
             Ok(Data::Events(vec![events]))
         })
