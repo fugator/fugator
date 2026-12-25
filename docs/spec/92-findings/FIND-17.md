@@ -241,6 +241,16 @@ Zustand kann auch in einem Körper liegen, den der `for-each` ruft, und wo ein L
   (fold _ [1 2] f))
 ```
 
+Ruft noch niemand `je`, weiß man nicht, ob dort etwas stehen bleibt, auch wenn das Loch selbst in einer Schleife rechnet:
+
+```fuga clean value=_ unfinished=5
+(definterface T [t] (paare [(x t)] -> Int))
+(instance T Int (paare [n] (count (for-each [y [1 2] :key y] [y n]))))
+(instance T Float (paare [x] 1))
+(defop je [(x s)] -> Int :where [(T s)] (paare x))
+(fold 0 [1 2] (fn [a x] (+ a _)))
+```
+
 Eine Länge, die im Loch steht, kann passen: `(list Int)` hat kein Element, `(list 1)` eines, und `(range 8)` hat eine feste Zahl davon ([[COLL-54]], [[COLL-57]]):
 
 ```fuga clean value=_ unfinished=1

@@ -642,7 +642,7 @@ def stands_where(path, facts, seen=()):
         if is_call(around) and around.items[0].text in ('fn', 'defop') or any(around is m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]):
             if around.path in seen:
                 return set()
-            there = [stands_where(hole.path, facts, seen + (around.path,)) for hole in calling_holes(around, facts, seen)]      # a call in it stands where it does (FIND-17)
+            there = [stands_where(hole.path, facts, seen + (around.path,)) - {False} for hole in calling_holes(around, facts, seen)]      # a call that comes into it may stand there (FIND-17)
             return calls_stand(named_at(around, facts), facts, seen + (around.path,)).union(*there)
     return {True}
 
