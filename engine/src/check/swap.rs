@@ -52,6 +52,7 @@ impl Written {
                 true => "WriteImage",
                 false => "WriteText",
             }),
+            Declared::Civil(of) => self.add(of.name()),
             Declared::Id => self.add("Id"),
             Declared::Camera => self.add("Camera"),
             Declared::Vector(of) => self.add(of.name()),
@@ -65,6 +66,8 @@ impl Written {
             }
             Declared::List(_)
             | Declared::Option(_)
+            | Declared::Pair(_)
+            | Declared::Map(_)
             | Declared::Raster(..)
             | Declared::Geometry(..)
             | Declared::Events(_)
@@ -157,6 +160,8 @@ impl Checker<'_, '_> {
             Name::List => "List",
             Name::Pool => "Pool",
             Name::Option => "Option",
+            Name::Pair => "Pair",
+            Name::Map => "Map",
             Name::Retained => "Retained",
             Name::Geometry(of) => of.name(),
             Name::Raster(of) => {

@@ -31,7 +31,7 @@ use crate::scope::{Declared, Dimensions, Parts, Role};
 pub(super) enum Way {
     /// The library: a `Float` (FADE-18), and each part of a vector, a colour or a record by itself.
     Library,
-    /// Each field of a record by itself, in one of them by the program. Two fields of one type share theirs: a type
+    /// Each field of a record or a pair by itself, in one of them by the program. Two fields of one type share theirs: a type
     /// can have many more parts than types lie in it.
     Fields(Rc<[Way]>),
     /// The method whose definition this node is.
@@ -293,22 +293,30 @@ impl Walk<'_, '_, '_> {
         if let Some(method) = self.scoped.own_lerp(of) {
             return Way::Own(method);
         }
-        let Declared::Named(of) = of else {
+        let of = match of {
+            Declared::Named(of) => *of,
+            // DATA-07.
+            Declared::Pair(parts) => return self.way_of(&parts[..], known),
+            _ => return Way::Library,
+        };
+        let Parts::Record(fields) = &self.scoped.types[of].parts else {
             return Way::Library;
         };
-        let Parts::Record(fields) = &self.scoped.types[*of].parts else {
-            return Way::Library;
-        };
-        if let Some(way) = known.get(of) {
+        if let Some(way) = known.get(&of) {
             return way.clone();
         }
+        let way = self.way_of(fields, known);
+        known.insert(of, way.clone());
+        way
+    }
+
+    /// The same of two values with such fields.
+    fn way_of(&self, fields: &[Declared], known: &mut BTreeMap<usize, Way>) -> Way {
         let ways: Rc<[Way]> = fields.iter().map(|field| self.way(field, known)).collect();
-        let way = match ways.iter().all(|way| matches!(way, Way::Library)) {
+        match ways.iter().all(|way| matches!(way, Way::Library)) {
             true => Way::Library,
             false => Way::Fields(ways),
-        };
-        known.insert(*of, way.clone());
-        way
+        }
     }
 
     /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed.

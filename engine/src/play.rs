@@ -23,6 +23,7 @@ use std::collections::BTreeMap;
 use std::ops::ControlFlow;
 use std::time::Duration;
 
+use crate::civil::Setting;
 use crate::content::reading::{Fails, value_in_file};
 use crate::dmx::Levels;
 use crate::island::{Clock, SECOND};
@@ -30,10 +31,11 @@ use crate::kernel::{By, Device};
 use crate::message::Heard;
 use crate::osc::Message;
 use crate::port::Load;
+use crate::read::apart;
 use crate::scope::Declared;
 use crate::session::{Judged, Version};
 use crate::shelf::Shelf;
-use crate::source::{self, Happens, NO_LINE, Script, Show};
+use crate::source::{self, Happens, NO_LINE, Script, Show, Written};
 use crate::{
     Finding, Input, Outcome, Place, Program, Recording, Size, Tick, Value, block, carried, content,
     message, module, read, session,
@@ -204,7 +206,7 @@ pub fn play(
     host: &mut dyn Host,
 ) -> Outcome {
     let size = program.size;
-    let (texts, modules) = (Shelf::new(), Shelf::new());
+    let (texts, pairs, modules) = (Shelf::new(), Shelf::new(), Shelf::new());
     let mut names = Vec::new();
     // The program, or the version that comes after another one, with its findings.
     let mut load = |text: String, before: Option<&Version<'_>>| {
@@ -220,7 +222,9 @@ pub fn play(
                 return Err(Outcome::Error { findings });
             }
         };
-        let program = modules.keep(module::read(text, &read, 0).map_err(nothing)?);
+        let pairs = pairs.keep(apart::Names::of(&read));
+        let read = read.with_pairs_apart(pairs).map_err(nothing)?;
+        let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
         let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
         let mut findings = version.checked.findings.clone();
@@ -235,12 +239,17 @@ pub fn play(
         Err(outcome) => return outcome,
     };
     let judged = |version: &Version<'_>, show: &mut Show, k: u64, line: &str| {
-        let line = Input::Script(script_line(k, line).ok_or(NO_LINE)?);
+        let line = Input::Script {
+            line: script_line(k, line).ok_or(NO_LINE)?,
+            module: block::last_module(version.text),
+        };
         let line = Recording { inputs: vec![line] };
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
-        let value = |value: &str| crate::value_beside(version, size, value);
-        let happens = script.happens(value).map_err(|halt| halt.reason)?;
+        let happens = script.happens(show.clock(), |value, clock| {
+            crate::value_beside(version, size, value, clock)
+        });
+        let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
         happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
     };
@@ -259,13 +268,14 @@ pub fn play(
                 return judged.unwrap_or(Judged::PassesBy);
             }
         };
-        let (tree, scoped) = (&version.tree, &version.scoped);
+        let scoped = &version.scoped;
         let mut devices = scoped.outside.sources.devices.iter();
         let Some(number) = devices.position(|of| of.name == *name) else {
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let heard = message::heard(tree, scoped, device, message);
+        let zone = show.clock().map(|clock| clock.zone);
+        let heard = message::heard(version, device, message, zone);
         if heard.is_empty() {
             return Judged::PassesBy;
         }
@@ -314,10 +324,10 @@ impl Source<'_> {
         }
         let device = scoped.outside.sources.device(&self.of.name)?;
         let (path, of) = device.path(tree).zip(device.file.as_ref())?;
-        let value = value_of(self.version, self.size, (&path, &of.declared), bytes);
+        let value = value_of(self.version, self.size, (&path, &of.declared), None, bytes);
         Some(value.is_ok_and(|value| {
             let can_come = Load::can_come(carried::size(&value), source::BESIDE_CONTENT);
-            can_come && message::written_as(&value, &of.declared, scoped).is_ok()
+            can_come && message::written_as(&value, &of.declared, self.version, None).is_ok()
         }))
     }
 
@@ -337,7 +347,7 @@ pub(crate) fn sources(text: &str, size: Size, hears: &mut dyn FnMut(&Source<'_>)
     let Ok(Ok(read)) = crate::read_as_far(text) else {
         return;
     };
-    let program = module::read(text, &read, 0);
+    let program = module::read(text, &read, None);
     let version = program
         .as_ref()
         .ok()
@@ -358,10 +368,17 @@ fn value_of(
     version: &Version<'_>,
     size: Size,
     (path, of): (&str, &Declared),
+    clock: Option<Setting>,
     bytes: &[u8],
 ) -> Result<Value, Fails> {
     let (tree, scoped) = (&version.tree, &version.scoped);
-    let mut computes = |node: usize| crate::value_beside(version, size, &tree.text(node));
+    let mut computes = |node: usize| {
+        let value = Written {
+            text: &tree.text(node),
+            module: version.modules.in_the_block(tree, node),
+        };
+        crate::value_beside(version, size, &value, clock)
+    };
     let text = content::text_of(bytes);
     value_in_file(path, &text, of, (tree, scoped), &mut computes)
 }
@@ -381,12 +398,15 @@ fn stands(
     let device = &scoped.outside.sources.devices[number];
     let (content, of) = device.content.zip(device.file.as_ref())?;
     let path = device.path(tree)?;
-    let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), bytes);
+    let clock = show.clock();
+    let value = |bytes: &[u8]| value_of(version, size, (&path, &of.declared), clock, bytes);
     let mut lines = Vec::new();
     let mut take = |value: Result<Option<Value>, &'static str>| {
         let line = value.and_then(|value| {
             let says = match &value {
-                Some(value) => message::written_as(value, &of.declared, scoped)?,
+                Some(value) => {
+                    message::written_as(value, &of.declared, version, clock.map(|of| of.zone))?
+                }
                 None => ":unreadable".to_string(),
             };
             Ok((says, value))

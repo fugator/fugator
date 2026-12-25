@@ -7,12 +7,14 @@
 
 use std::ops::Range;
 use std::rc::Rc;
+use std::slice;
 
 use super::definitions::Meaning;
 use super::interface::Variable;
 use super::texel::Dimensions;
 use super::{Context, Frame, Geometry, Hole, LETTERS, Role, Step, Walk};
 use crate::check::LARGE_TYPES;
+use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
 use crate::library::Vector;
 use crate::module;
@@ -36,6 +38,10 @@ pub(crate) enum Declared {
     List(Rc<Declared>),
     /// `(Option A)`: the type of what is in a `Some` (LIB-44).
     Option(Rc<Declared>),
+    /// `(Pair A B)`: the types of its parts (DATA-01).
+    Pair(Rc<[Declared; 2]>),
+    /// `(Map K V)`: the types of its keys and of its values (DATA-08).
+    Map(Rc<[Declared; 2]>),
     Unit,
     ShowTime,
     Duration,
@@ -45,6 +51,8 @@ pub(crate) enum Declared {
     ToWrite {
         is_a_picture: bool,
     },
+    /// A point of the wall clock, a day or a time of day (TIME-21).
+    Civil(Civil),
     Id,
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
@@ -93,21 +101,43 @@ impl Declared {
                 is_a_picture: name == "WriteImage",
             },
             "Camera" => Declared::Camera,
+            _ if let Some(of) = Civil::named(name) => Declared::Civil(of),
             _ => Declared::Vector(Vector::named(name)?),
         })
     }
 
-    /// Whether a function lies anywhere in it.
-    pub(crate) fn holds_a_function(&self) -> bool {
+    /// The types behind the head of one that is written with others, but for a function.
+    pub(crate) fn args(&self) -> &[Declared] {
         match self {
-            Declared::Function(_) => true,
             Declared::List(of)
             | Declared::Option(of)
             | Declared::Events(of)
             | Declared::Raster(_, of)
-            | Declared::Geometry(_, of) => of.holds_a_function(),
-            _ => false,
+            | Declared::Geometry(_, of) => slice::from_ref(of),
+            Declared::Pair(of) | Declared::Map(of) => &of[..],
+            _ => &[],
         }
+    }
+
+    /// The type with what this gives for each of them.
+    pub(crate) fn with_args(&self, new: impl Fn(&Declared) -> Declared) -> Declared {
+        let one = |of: &Declared| Rc::new(new(of));
+        let two = |of: &[Declared; 2]| Rc::new(of.each_ref().map(&new));
+        match self {
+            Declared::List(of) => Declared::List(one(of)),
+            Declared::Option(of) => Declared::Option(one(of)),
+            Declared::Events(of) => Declared::Events(one(of)),
+            Declared::Raster(raster, of) => Declared::Raster(*raster, one(of)),
+            Declared::Geometry(kind, of) => Declared::Geometry(*kind, one(of)),
+            Declared::Pair(of) => Declared::Pair(two(of)),
+            Declared::Map(of) => Declared::Map(two(of)),
+            other => other.clone(),
+        }
+    }
+
+    /// Whether a function lies anywhere in it.
+    pub(crate) fn holds_a_function(&self) -> bool {
+        matches!(self, Declared::Function(_)) || self.args().iter().any(Declared::holds_a_function)
     }
 }
 
@@ -118,10 +148,9 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("Anim", _) | ("Pair" | "Map", 2) => part::LIBRARY,
+        ("Anim", _) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage", 0) => part::DEVICES,
-        ("WallTime" | "Date" | "TimeOfDay" | "Weekday", 0) => part::CALENDAR,
         _ => return None,
     })
 }
@@ -142,6 +171,8 @@ pub(super) struct Reading<'a> {
     texels: Vec<(Declared, usize)>,
     /// The same of the vertices of each curve and each mesh.
     vertices: Vec<(Declared, usize)>,
+    /// The same of the keys of each map.
+    keys: Vec<(Declared, usize)>,
     /// The type of a curve or a mesh without that of its vertices.
     bare: Vec<usize>,
 }
@@ -294,14 +325,6 @@ pub(crate) enum Fit {
 }
 
 impl Tree<'_> {
-    /// Whether a vector of two names, or `_`, stands in place of a name, which takes a pair apart (DATA-04).
-    pub(crate) fn takes_apart(&self, node: usize) -> bool {
-        let parts = self.square(node);
-        parts.is_some_and(|parts| {
-            parts.len() == 2 && parts.iter().all(|&part| self.is_name_or_blank(part))
-        })
-    }
-
     /// Whether a leaf may be the name of a definition or of a parameter, which `_` stands for too.
     pub(crate) fn is_name_or_blank(&self, node: usize) -> bool {
         self.leaf(node)
@@ -435,7 +458,12 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// has its findings; nothing in either is read.
     pub(super) fn definition(&mut self, node: usize) {
         if self.tree.tops().binary_search(&node).is_err() {
-            return self.broken(node, "E-FORM-04", &[], Context::default());
+            return match self.tree.head(node) {
+                Some("instance" | "derive") => {
+                    self.broken(node, "E-FORM-04", &[], Context::default());
+                }
+                _ => self.beside_the_top(node),
+            };
         }
         if let Some(lines) = self.wrong.remove(&node) {
             for line in lines {
@@ -468,7 +496,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         // In the order of the text, in which a named one can stand before one that is not.
         params.sort_unstable();
         let frame = self.frames.len();
-        let names = self.parameters(node, &params, frame);
+        let names = self.parameters(node, &params, node, frame);
         self.frames.push(Frame { ready: 0, names });
         self.steps.push(Step::Exit(frame));
         self.steps.push(Step::Leave(node));
@@ -482,6 +510,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(&default) = defaults.iter().find(|&&k| !self.is_a_literal(k)) {
             self.open_at(default, DEFAULTS);
         }
+    }
+
+    /// Whether it is a `defop` with an option that the model does not know (box `options`): it reads neither the
+    /// names of its parameters nor its body.
+    pub(super) fn has_an_option_nobody_knows(&self, form: usize) -> bool {
+        let is_untyped =
+            matches!(self.out.roles[form], Role::Defop(k) if !self.out.defops[k].is_typed);
+        // Not a method of an instance.
+        is_untyped && self.tree.parent(form).is_none()
     }
 
     fn is_a_literal(&self, node: usize) -> bool {
@@ -573,11 +610,22 @@ impl<'t, 'a> Walk<'t, 'a> {
     pub(super) fn read_types(&mut self, reading: &Reading<'a>) {
         self.out.texels.extend(reading.texels.iter().cloned());
         self.out.vertices.extend(reading.vertices.iter().cloned());
-        for &node in &reading.bare {
+        self.out.keys.extend(reading.keys.iter().cloned());
+        let is_typed = |node: &&usize| !self.untyped.iter().any(|of| of.contains(node));
+        let [bare, wrong] = [&reading.bare, &reading.wrong].map(|of| {
+            let typed: Vec<usize> = of.iter().filter(is_typed).copied().collect();
+            typed
+        });
+        for node in bare {
             self.of_a_type("E-ZEICHNEN-01", self.line(node)); // DRAW-02, DRAW-18
         }
-        for &node in &reading.wrong {
+        for node in wrong {
             self.of_a_type("E-TYP-03", self.line(node));
+            if self.is_one_beside_the_top(node) {
+                // Whether the name of such a definition is one of a type hangs in the model on whether anything else
+                // names it, too (FIND-12).
+                self.unstated(part::FAULT);
+            }
         }
         if let Some(node) = reading.unknown {
             self.open_at(node, part::LIBRARY);
@@ -585,6 +633,29 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some((node, part)) = reading.lacks {
             self.unstated_at(node, part);
         }
+    }
+
+    /// Whether a name that stands for no type is one that a definition beside the top level has, which is like a hole,
+    /// and something else names it, too, or the definition stands in a chain. Beside the parameters of a `defop`, which
+    /// are no type either, the finding stands all the same.
+    fn is_one_beside_the_top(&self, node: usize) -> bool {
+        let tree = self.tree;
+        let Some(name) = self.leaf(node) else {
+            return false;
+        };
+        if self.is_defined_beside_the_top(name).is_none() {
+            return false;
+        }
+        let around = tree.parent(node).map(|of| tree.children(of));
+        let is_beside_parameters = match around {
+            Some(&[_, first, params, ..]) => {
+                first == node
+                    && tree.square(params).is_some()
+                    && self.line(params) == self.line(node)
+            }
+            _ => false,
+        };
+        !is_beside_parameters && self.is_named_beside(name, node)
     }
 
     /// A type as a definition writes it: one of the plain ones, a record or an enum of the program,
@@ -620,6 +691,16 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             Some(("Events", &[of])) if !self.definitions.types.contains_key("Events") => {
                 Declared::Events(Rc::new(self.declared(of, depth + 1, reading)))
+            }
+            Some((head @ ("Pair" | "Map"), &[first, second]))
+                if !self.definitions.types.contains_key(head) =>
+            {
+                let parts = [first, second].map(|of| self.declared(of, depth + 1, reading));
+                if head == "Pair" {
+                    return Declared::Pair(Rc::new(parts));
+                }
+                reading.keys.push((parts[0].clone(), node));
+                Declared::Map(Rc::new(parts))
             }
             Some((head, &[of]))
                 if let Some(raster) = Dimensions::of(head)
@@ -686,6 +767,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(&of) = self.definitions.types.get(name) {
             return Declared::Named(of);
         }
+        if name == "Weekday" {
+            return Declared::Named(self.out.weekday);
+        }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
         }
@@ -712,7 +796,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         args: usize,
         reading: &mut Reading<'a>,
     ) -> bool {
-        let is_defined = self.definitions.types.contains_key(head);
+        let is_defined = self.definitions.types.contains_key(head) || head == "Weekday";
         if is_defined || ["Op", "Seq", "Fn", "List"].contains(&head) || Declared::of(head).is_some()
         {
             return false;
@@ -854,12 +938,20 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.out.order.push(node);
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
-            (Meaning::Hole(None) | Meaning::Unbuilt | Meaning::OfASecond | Meaning::Unread, _) => {
+            (
+                Meaning::Hole(None)
+                | Meaning::HoleOfAMethod
+                | Meaning::Unbuilt
+                | Meaning::OfASecond
+                | Meaning::Unread,
+                _,
+            ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();
                 self.children(node, &args, context);
                 let of = match meaning {
                     Meaning::Unbuilt | Meaning::OfASecond => Hole::Builder,
                     Meaning::Unread => Hole::Defop,
+                    Meaning::HoleOfAMethod => Hole::Method,
                     _ => Hole::Anything,
                 };
                 self.out.roles[node] = Role::Hole { args, of };

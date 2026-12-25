@@ -36,6 +36,8 @@ impl Kinds {
     pub(crate) const UNKNOWN: Kinds = Kinds(16);
     /// It is like a hole (FIND-12), and so none that counts beside another.
     pub(crate) const NONE: Kinds = Kinds(0);
+    /// How many there are.
+    const COUNT: usize = 5;
 
     /// The one kind it has, where the text shows it.
     pub(crate) fn only(self) -> Option<Kinds> {
@@ -70,6 +72,40 @@ pub(crate) fn kinds(
     has_a_value: impl Fn(usize) -> bool,
 ) -> Vec<Kinds> {
     let mut of = vec![Kinds::UNKNOWN; scoped.roles.len()];
+    let mut place = vec![0; scoped.roles.len()];
+    for (k, &id) in scoped.order.iter().enumerate() {
+        place[id] = k;
+    }
+    // The names whose expression comes later: a `prev` or a `readback` looks back at it, or it is a circle.
+    let uses = scoped.uses.iter().filter(|used| is_plain(tree, used.node));
+    let read = uses.map(|used| (used.node, scoped.bindings[used.binding].expression));
+    let late: Vec<(usize, usize)> = read.filter(|&(name, of)| place[name] < place[of]).collect();
+    // Each time but the last one of them gets a kind that it had not.
+    for _ in 0..=late.len().saturating_mul(Kinds::COUNT) {
+        find_kinds(tree, scoped, &has_a_value, &mut of);
+        let mut is_settled = true;
+        for &(name, expression) in &late {
+            is_settled &= of[name] == of[expression];
+            of[name] = of[expression];
+        }
+        if is_settled {
+            break;
+        }
+    }
+    of
+}
+
+fn is_plain(tree: &Tree<'_>, name: usize) -> bool {
+    tree.leaf(name).is_some_and(|text| !text.contains('.'))
+}
+
+/// Goes over all expressions once; a name has the kinds that were last found for its expression.
+fn find_kinds(
+    tree: &Tree<'_>,
+    scoped: &Scoped,
+    has_a_value: impl Fn(usize) -> bool,
+    of: &mut [Kinds],
+) {
     // An expression comes after what stands in it and after the bindings it can read.
     for &id in &scoped.order {
         of[id] = match &scoped.roles[id] {
@@ -96,7 +132,7 @@ pub(crate) fn kinds(
                 true => Kinds::GPU_POOL,
                 false => Kinds::POOL,
             },
-            Role::Name(used) if tree.leaf(id).is_some_and(|text| !text.contains('.')) => {
+            Role::Name(used) if is_plain(tree, id) => {
                 of[scoped.bindings[scoped.uses[*used].binding].expression]
             }
             // Where a `Seq` goes into a cell, it becomes a list (COLL-08).
@@ -116,13 +152,6 @@ pub(crate) fn kinds(
             _ => Kinds::UNKNOWN,
         };
     }
-    // A name that a `prev` or a `readback` looks back at: its expression may come later.
-    for used in scoped.uses.iter().filter(|used| used.in_prev) {
-        if tree.leaf(used.node).is_some_and(|text| !text.contains('.')) {
-            of[used.node] = of[scoped.bindings[used.binding].expression];
-        }
-    }
-    of
 }
 
 impl Tree<'_> {
@@ -154,6 +183,15 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// number of arguments (DEFOP-26).
     pub(super) fn list(&mut self, node: usize, items: &[usize], context: Context) {
         self.out.roles[node] = Role::List(items.to_vec());
+        self.children(node, items, context);
+    }
+
+    /// `{k v …}` (DATA-09). Where a key has no value, nobody knows to what an expression belongs (DATA-10).
+    pub(super) fn map(&mut self, node: usize, items: &[usize], context: Context) {
+        if !items.len().is_multiple_of(2) {
+            return self.broken(node, "E-FORM-03", items, context);
+        }
+        self.out.roles[node] = Role::Map(items.to_vec());
         self.children(node, items, context);
     }
 

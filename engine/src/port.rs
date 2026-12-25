@@ -16,6 +16,7 @@ use std::sync::Arc;
 
 use crate::Value;
 use crate::carried;
+use crate::civil::Setting;
 use crate::column::{Column, Data};
 use crate::compute::{self, Side};
 use crate::device::{self, CONTENT, Declaration, Sink, Sounding};
@@ -407,6 +408,8 @@ pub(crate) struct Post {
     pub(crate) store: Store,
     /// The pictures that the ticks have shown last.
     pub(crate) pictures: Pictures,
+    /// How the wall clock is set, once something has set it.
+    pub(crate) clock: Option<Setting>,
     /// The names of the islands and the outputs whose messages found no place in the program at a swap, and
     /// may in one to come.
     gone: HashSet<(String, String)>,
@@ -438,6 +441,7 @@ impl Post {
             opened: opened.collect(),
             store: Store::default(),
             pictures: Pictures::default(),
+            clock: None,
             gone: HashSet::new(),
             latest,
             behind: None,
@@ -618,8 +622,8 @@ impl Post {
         Ok(())
     }
 
-    /// The messages on their way still arrive, and what the `Stored` hold stays there. The islands begin
-    /// with these ticks.
+    /// The messages on their way still arrive, what the `Stored` hold stays there, and the wall clock goes on. The
+    /// islands begin with these ticks.
     pub(crate) fn take_over(
         &mut self,
         before: &Post,
@@ -635,6 +639,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
+        self.clock = before.clock;
         self.gone = before.gone.clone();
         let is_back = |(island, name): &(String, String)| there.output(island, name).is_some();
         if self.gone.iter().any(is_back) {
@@ -844,17 +849,20 @@ impl Turn<'_> {
     ) -> Result<(), &'static str> {
         let output = read.output.expect("the checker saw the output");
         let of = &scoped.outside.outputs[output];
+        // The place of a texel holds in its delegate alone, and no port carries it.
+        let is_a_place = matches!(start.data, Data::TexelPlace(_));
         let takes = |element: &Declared| {
             let mut lanes = (0..start.active.len()).filter(|&lane| start.active[lane]);
-            lanes.all(|lane| {
-                let value = start.value(lane);
-                element.is_type_of(&value, &scoped.types)
-                    && match of.owner {
-                        Owner::Main => element.is_plain(),
-                        Owner::Island(_) => carried::is_carried(&value),
-                        Owner::Show | Owner::Device(_) => true,
-                    }
-            })
+            !is_a_place
+                && lanes.all(|lane| {
+                    let value = start.value(lane);
+                    element.is_type_of(&value, &scoped.types)
+                        && match of.owner {
+                            Owner::Main => element.is_plain(),
+                            Owner::Island(_) => carried::is_carried(&value),
+                            Owner::Show | Owner::Device(_) => true,
+                        }
+                })
         };
         match &self.elements[output] {
             Some(element) if takes(element) => Ok(()),
@@ -944,6 +952,7 @@ fn a_message_for_a_version_to_come_takes_no_room() {
         gone: HashSet::new(),
         latest: 0,
         behind: None,
+        clock: None,
         held: Load::default(),
         full: Load::default(),
     };

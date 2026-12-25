@@ -46,7 +46,7 @@ use crate::check::{Checked, LARGE_TYPES, Written};
 use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
-use crate::read::Tree;
+use crate::read::{Tree, apart, is_of_a_hold};
 use crate::scope::{Declared, Role, Scoped, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
@@ -155,7 +155,7 @@ struct Swap<'v, 'c> {
     reading: Reading,
     branches: Branches,
     bodies: HashMap<(usize, Whose), Rc<Body<'v>>>,
-    found: HashMap<[Whose; 2], Result<Rc<Found<'v>>, &'static str>>,
+    found: HashMap<[Whose; 2], Rc<Found<'v>>>,
     /// Whether the types at these nodes are the same.
     types: HashMap<([usize; 2], bool), Result<bool, &'static str>>,
     /// The pairs of bodies in which the bits of what has no state, or all, have been looked for.
@@ -252,6 +252,15 @@ fn holds_state(scoped: &Scoped, stateful: &[bool], form: usize) -> bool {
     })
 }
 
+/// The reason to stop where only the bits ask, which the model keeps where the rules know no state: the place of a
+/// cell under a pair that is taken apart matters to no one else then.
+fn unasked(reason: &'static str) -> &'static str {
+    match reason {
+        apart::UNNAMED => FAULT,
+        reason => reason,
+    }
+}
+
 /// Whether a branch or an element has a bit there.
 fn has_a_bit(role: &Role) -> bool {
     matches!(
@@ -268,6 +277,14 @@ impl<'v> Side<'v> {
             true => module::written(name),
             false => name,
         }
+    }
+
+    /// How long the longest name of a cell of a `hold-when` in this form is: each has a letter for every other one
+    /// around it.
+    fn deepest_hold(&self, node: usize) -> usize {
+        let leaves = (node..self.tree.end(node)).filter_map(|inside| self.tree.leaf(inside));
+        let names = leaves.filter(|leaf| is_of_a_hold(leaf));
+        names.map(str::len).max().unwrap_or(0)
     }
 
     /// Whether an `is` stands in it, or a `became?`, which is a `rising` over one.
@@ -634,7 +651,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             varied: false,
         }];
         while let Some(pair) = todo.pop() {
-            let found = swap.found(pair.codes)?;
+            let found = swap.found(pair.codes);
             swap.visited.push(pair.codes);
             swap.names(&pair, &found)?;
             swap.values(&pair, &found)?;
@@ -741,22 +758,17 @@ impl<'v, 'c> Swap<'v, 'c> {
     }
 
     /// What the swap finds again in these two bodies.
-    fn found(&mut self, codes: [Whose; 2]) -> Result<Rc<Found<'v>>, &'static str> {
+    fn found(&mut self, codes: [Whose; 2]) -> Rc<Found<'v>> {
         if let Some(found) = self.found.get(&codes) {
-            return found.clone();
+            return Rc::clone(found);
         }
         let bodies = [OLD, NEW].map(|side| self.body(side, codes[side]));
         let versions = self.versions.each_ref();
         let is_between = matches!(codes[OLD], Whose::Sequence(_));
-        let found = Found::new(
-            &mut self.codes,
-            versions,
-            bodies,
-            self.reading.by_module,
-            is_between,
-        );
-        let found = found.map(Rc::new);
-        self.found.insert(codes, found.clone());
+        let by_module = self.reading.by_module;
+        let found = Found::new(&mut self.codes, versions, bodies, by_module, is_between);
+        let found = Rc::new(found);
+        self.found.insert(codes, Rc::clone(&found));
         found
     }
 
@@ -1122,7 +1134,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             let mut rounds = Vec::new();
             let moves = self.moves.len();
             if !names.is_empty() || held.iter().any(|(_, of)| of.iter().any(is_counted)) {
-                let found = self.found(between.codes)?;
+                let found = self.found(between.codes);
                 self.names(&between, &found)?;
                 for &(step, of) in held.iter().filter(|(_, of)| of.iter().any(is_counted)) {
                     if let Some(there) = self.form(&found, step)? {
@@ -1147,7 +1159,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     },
                 };
                 // The model finds the place of where it stands among those of all forms in that body.
-                self.found(codes)?.are_told()?;
+                self.found(codes).are_told()?;
             }
             for &(step, of) in &held {
                 let stands = |of: &Standing| matches!(of, Standing::Since(_) | Standing::Lasting);
@@ -1292,7 +1304,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             if self.doubtful || !self.looked.insert((codes, all)) {
                 continue;
             }
-            let found = self.found(codes)?;
+            let found = self.found(codes);
             let here = self.versions[OLD].side.scoped;
             for (k, place) in found.bodies[OLD].inside() {
                 let role = &here.roles[place.node];
@@ -1301,7 +1313,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     continue;
                 }
                 if place.part == Part::Branch {
-                    match found.form(k, Kind::Branch)? {
+                    match found.form(k, Kind::Branch).map_err(unasked)? {
                         Some(there) if self.asks(found.bodies[NEW].places[there].node) => {
                             return Err(FAULT);
                         }
@@ -1317,7 +1329,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { .. } => {}
                     _ => continue,
                 }
-                match self.called(&found, place.node)? {
+                match self.called(&found, place.node).map_err(unasked)? {
                     Some(codes) => todo.push((codes, true)),
                     None => self.doubtful |= self.holds_state(place.node),
                 }
@@ -1353,14 +1365,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             if !seen.insert(codes) {
                 continue;
             }
-            let found = self.found(codes)?;
+            let found = self.found(codes);
             let here = &self.versions[OLD];
             let body = &found.bodies[OLD];
             for (k, place) in body.inside() {
                 match here.side.scoped.roles[place.node] {
                     Role::Call { defop, .. } | Role::Bare { defop, .. } if !self.asking[defop] => {}
                     Role::Call { .. } | Role::Bare { .. } | Role::ForEach { .. } => {
-                        todo.extend(self.called(&found, place.node)?);
+                        todo.extend(self.called(&found, place.node).map_err(unasked)?);
                     }
                     _ => {}
                 }
@@ -1368,7 +1380,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     continue;
                 }
                 let around = place.around.map(|around| body.places[around].node);
-                match found.form(k, Kind::Branch)? {
+                match found.form(k, Kind::Branch).map_err(unasked)? {
                     None => self.lost |= around.is_some_and(|is| self.holds_state(is)),
                     Some(there) => {
                         let new = self.versions[NEW].side;
