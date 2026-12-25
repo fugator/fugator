@@ -969,9 +969,12 @@ mod tests {
             });
             let works = Arc::clone(&staged.film.shared);
             std::thread::spawn(move || works.begins(0));
-            // It has gone on for two seconds, and the first tick that can read the film comes half a second later.
+            // It has gone on for two seconds, and the first tick that can read the film comes half a second later. By then
+            // the film has looked so many times where the show is.
             show.begins(begun - Duration::from_secs(2));
-            staged.passes(Duration::from_millis(500));
+            for _ in 0..62 {
+                staged.passes(FOLLOWS);
+            }
             let film = &staged.film;
             film.ticks();
             if is_read {
