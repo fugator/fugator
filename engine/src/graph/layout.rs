@@ -421,6 +421,14 @@ impl Layout {
         Some((Point { x, y }, shown))
     }
 
+    /// The row in which a `states` that is closed says what it holds, and how many characters that has.
+    pub(super) fn row_for_a_state(&self, node: usize) -> Option<(Point, usize)> {
+        let (Point { x, y }, longest) = self.faces[node].row_for_a_state()?;
+        let at = self.boxes[node];
+        let (x, y) = (at.x + x, at.y + y);
+        Some((Point { x, y }, longest))
+    }
+
     /// The diagram of a `states` that is open.
     pub fn diagram(&self, node: usize) -> Option<(Point, &Diagram)> {
         match self.shown(node)? {

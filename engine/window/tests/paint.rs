@@ -56,6 +56,8 @@ fn drawn(
         },
         picture: of,
         late: 0,
+        held: Vec::new(),
+        version: 1,
     });
     let texture = target(gpu);
     let view = texture.create_view(&Default::default());

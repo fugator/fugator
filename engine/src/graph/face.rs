@@ -32,6 +32,9 @@ const POINT: f64 = 14.0;
 /// How many characters are shown of a value, of a line and of a head.
 const LONGEST_VALUE: usize = 28;
 const LONGEST_LINE: usize = 64;
+/// How many characters there is room for in a node that is closed: of a state that holds, and of for how long it does.
+const LONGEST_STATE: usize = 24;
+const LONGEST_TIME: usize = 8;
 
 /// What a word on a node is, so that it looks like it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,6 +76,8 @@ pub(super) struct Face {
     pub pinned: f64,
     /// What is seen in it, if it is open, with its place.
     pub shown: Option<(Point, Shown)>,
+    /// The row in which a `states` that is closed says what it holds.
+    pub state: Option<Point>,
 }
 
 /// What one sees in a node that is open.
@@ -245,6 +250,13 @@ pub(super) fn of(node: &Node) -> Face {
         right = right.max(EDGE + width);
         face.shown = Some((at, shown));
     }
+    if let Some(Inside::States(machine)) = node.opens.as_ref().filter(|_| !node.is_open) {
+        y += SMALL_LINE;
+        let longest = machine.longest_state().min(LONGEST_STATE) + LONGEST_TIME;
+        right = right.max(EDGE + longest as f64 * SMALL);
+        let x = EDGE;
+        face.state = Some(Point { x, y: y - 4.0 });
+    }
     if node.opens.is_some() {
         right += OPENER;
     }
@@ -253,7 +265,19 @@ pub(super) fn of(node: &Node) -> Face {
     face
 }
 
+/// A state and for how long it holds, no longer than the row for that.
+pub(super) fn in_its_row(state: &str, time: &str, longest: usize) -> String {
+    let left = longest.saturating_sub(columns(time) + 2).max(1);
+    format!("{}  {time}", short(state, left))
+}
+
 impl Face {
+    /// How many characters the row has in which it says what it holds, and where that begins.
+    pub(super) fn row_for_a_state(&self) -> Option<(Point, usize)> {
+        let letters = (self.width - 2.0 * EDGE) / SMALL;
+        self.state.map(|at| (at, letters as usize))
+    }
+
     fn put(&mut self, x: f64, y: f64, role: Role, text: String) {
         self.words.push(Word { x, y, role, text });
     }

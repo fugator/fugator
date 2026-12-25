@@ -897,6 +897,31 @@ impl Data {
         }
     }
 
+    /// The value in one lane as far as it takes no work to say it: the cases, and the single values in them. Anything
+    /// else, such as a list or what lies on the GPU, is `…`.
+    pub(crate) fn outline(&self, lane: usize) -> Value {
+        match self {
+            Data::Case(of) => {
+                let case = of.case[lane];
+                let payload = of.payload(case).into_iter().flatten();
+                Value::Case {
+                    name: of.names.parts[case].clone(),
+                    payload: payload.map(|part| part.outline(lane)).collect(),
+                }
+            }
+            Data::Int(_)
+            | Data::Float(_)
+            | Data::Bool(_)
+            | Data::String(_)
+            | Data::Keyword(_)
+            | Data::Unit(_)
+            | Data::ShowTime(_)
+            | Data::Duration(_)
+            | Data::Civil(..) => self.value(lane),
+            _ => Value::Keyword("…".to_string()),
+        }
+    }
+
     /// The value in one lane.
     pub(crate) fn value(&self, lane: usize) -> Value {
         let each = |parts: &[Data]| parts.iter().map(|part| part.value(lane)).collect();

@@ -1,6 +1,8 @@
 //! What a graph looks like, for the picture and for the window: every colour, line and letter stands here
 //! and nowhere else. How large the nodes are and how far apart they lie stands in `face` and `layout`.
 
+use std::time::Duration;
+
 use super::face::Role;
 use super::{Carries, Entry, Kind, Node};
 
@@ -255,6 +257,31 @@ pub(super) fn of_an_opener() -> Ink {
 /// The arrow of a line, which may lead back to where a state was left.
 pub(super) fn of_an_arrow(is_back: bool) -> Ink {
     Ink::line(WIRE, 1.2, is_back.then_some([4.0, 3.0]))
+}
+
+/// The line around the box of the state that holds, and what is said of it.
+pub(super) fn of_a_state_that_holds() -> Ink {
+    Ink::line(KEEPS, 2.0, None)
+}
+
+pub(super) fn of_what_holds() -> Letters {
+    Letters {
+        colour: KEEPS,
+        ..of_a_word(Role::Line, Kind::Form)
+    }
+}
+
+/// How long an arrow stays bright after its line was taken, in seconds.
+const BRIGHT: f32 = 0.8;
+
+/// The arrow of a line that was taken so long ago: bright at first, and none where it looks like the others again.
+pub(super) fn of_a_taken_arrow(ago: Duration, is_back: bool) -> Option<Ink> {
+    let left = 1.0 - ago.as_secs_f32() / BRIGHT;
+    let mixed = |a: u8, b: u8| (f32::from(a) + left * (f32::from(b) - f32::from(a))) as u8;
+    let (Colour(r, g, b), Colour(red, green, blue)) = (WIRE, KEEPS);
+    let colour = Colour(mixed(r, red), mixed(g, green), mixed(b, blue));
+    let dash = is_back.then_some([4.0, 3.0]);
+    (left > 0.0).then(|| Ink::line(colour, 1.2 + 1.2 * f64::from(left), dash))
 }
 
 /// The number of an effect beside its node.

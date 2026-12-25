@@ -1,0 +1,87 @@
+//! What one sees in the graph of a program while it runs: which state each `states` holds and for how long, and the
+//! arrow of the line that it took last. The engine says it ([`Held`]), and here are the marks for it, which lie over
+//! those of the drawing. A node that is closed says the state in the row that its face keeps free for it.
+
+use std::collections::BTreeMap;
+use std::time::Duration;
+
+use super::diagram::Diagram;
+use super::drawing::{Mark, Word};
+use super::face::{Shown, in_its_row};
+use super::layout::Layout;
+use super::look;
+use super::machine::{Machine, title_of};
+use super::{Graph, Inside};
+use crate::play::Held;
+
+/// What the program shows of itself while it holds this, over the graph where it lies so. What the engine says of a text
+/// that is not that of the graph has no meaning here.
+pub fn live(graph: &Graph, layout: &Layout, held: &[Held]) -> Vec<Mark> {
+    let mut of_each: BTreeMap<usize, Vec<&Held>> = BTreeMap::new();
+    for of in held {
+        of_each.entry(of.at).or_default().push(of);
+    }
+    let mut out = Vec::new();
+    for (k, node) in graph.nodes.iter().enumerate() {
+        let (Some(Inside::States(machine)), Some(held)) =
+            (&node.opens, of_each.get(&node.range.start))
+        else {
+            continue;
+        };
+        if let Some((place, Shown::States(diagram))) = layout.shown(k) {
+            let marks = lights(machine, diagram, held).into_iter();
+            out.extend(marks.map(|mark| mark.moved(place)));
+        } else if let Some((at, longest)) = layout.row_for_a_state(k) {
+            out.push(Mark::Word(Word {
+                at,
+                is_the_end: false,
+                letters: look::of_what_holds(),
+                text: in_its_row(&title_of(&held[0].state), &since(held), longest),
+            }));
+        }
+    }
+    out
+}
+
+/// The boxes of the states that hold, each with its time, and the arrows of the lines that were taken a moment ago.
+fn lights(machine: &Machine, diagram: &Diagram, held: &[&Held]) -> Vec<Mark> {
+    let mut out = Vec::new();
+    for (line, way) in machine.lines.iter().zip(&diagram.arrows) {
+        let taken = held.iter().filter_map(|of| of.taken);
+        let taken = taken.filter(|(at, _)| *at == line.range.start);
+        let ink = taken
+            .map(|(_, ago)| ago)
+            .min()
+            .and_then(|ago| look::of_a_taken_arrow(ago, line.is_back));
+        out.extend(ink.map(|ink| Mark::Line(way.clone(), ink)));
+    }
+    let mut lit: BTreeMap<usize, Vec<&Held>> = BTreeMap::new();
+    for of in held {
+        for state in machine.holding(&of.state) {
+            lit.entry(state).or_default().push(of);
+        }
+    }
+    for (state, held) in lit {
+        out.extend(diagram.lit(state, since(&held)));
+    }
+    out
+}
+
+/// For how long the first of them holds, and how many there are, where the form runs in several contexts.
+fn since(held: &[&Held]) -> String {
+    let time = spoken(held[0].time);
+    match held.len() {
+        1 => time,
+        several => format!("{time} ×{several}"),
+    }
+}
+
+/// A time in seconds, or from a minute on as a clock says it.
+fn spoken(time: Duration) -> String {
+    let seconds = time.as_secs();
+    match (seconds / 3600, seconds / 60 % 60, seconds % 60) {
+        (0, 0, _) => format!("{}.{} s", seconds, time.subsec_millis() / 100),
+        (0, minutes, seconds) => format!("{minutes}:{seconds:02}"),
+        (hours, minutes, seconds) => format!("{hours}:{minutes:02}:{seconds:02}"),
+    }
+}

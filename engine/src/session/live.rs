@@ -8,7 +8,7 @@ use crate::device::{self, Declaration, Ports, Shows};
 use crate::dmx::Levels;
 use crate::island::Clock;
 use crate::kernel::By;
-use crate::play::{self, Change, Host, Incoming, Peripheral, Sent, Unreadable};
+use crate::play::{self, Change, Held, Host, Incoming, Peripheral, Sent, Unreadable, lasts};
 use crate::scope::Declared;
 use crate::source::Show;
 use crate::{Finding, Outcome, Stopped};
@@ -174,6 +174,9 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        if !ticks.is_empty() && host.looks() {
+            host.holds(session.held(&version));
+        }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
@@ -220,6 +223,29 @@ pub(crate) fn play<'v>(
         k += 1;
     }
     Ok(())
+}
+
+impl Session {
+    /// What each `states` of each island holds.
+    fn held(&self, version: &Version<'_>) -> Vec<Held> {
+        let place = |node: usize| version.tree.nodes()[node].range().start;
+        let held = self.running.iter().flat_map(|island| {
+            island.cells.states().map(move |of| {
+                let taken = of.taken.map(|(line, ticks)| {
+                    let since = island.begun.saturating_sub(ticks);
+                    let ago = island.clock.time(island.begun) - island.clock.time(since);
+                    (place(line), lasts(ago))
+                });
+                Held {
+                    at: place(of.node),
+                    state: of.state,
+                    time: lasts(of.time.max(0)),
+                    taken,
+                }
+            })
+        });
+        held.collect()
+    }
 }
 
 impl Version<'_> {

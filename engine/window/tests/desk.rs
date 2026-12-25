@@ -61,6 +61,8 @@ impl Table {
             },
             picture: Some(picture),
             late: 0,
+            held: Vec::new(),
+            version: 1,
         });
         let mut table = Table {
             context,

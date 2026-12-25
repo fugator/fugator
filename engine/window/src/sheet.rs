@@ -16,7 +16,8 @@ use egui::{
 };
 use fugator::graph::drawing::{Mark, Piece, Step, Way, Word, drawing};
 use fugator::graph::look::{CHOSEN, Colour, GROUND, Ink, KEY, Letters, THICK};
-use fugator::graph::{self, Graph, Kind, Layout, Opened, Places, Point, of_text};
+use fugator::graph::{self, Graph, Kind, Layout, Opened, Places, Point, live, of_text};
+use fugator::play::Held;
 use fugator::project::Project;
 
 use crate::fonts::bold_code;
@@ -56,8 +57,11 @@ const AGAIN: f64 = 2.0;
 /// The sheet with the graph of a program.
 #[derive(Default)]
 pub struct Sheet {
-    /// The program that performs.
+    /// The program that performs, and which of all those that did it is.
     project: Option<Project>,
+    version: usize,
+    /// What it holds.
+    runs: Vec<Held>,
     /// The graph of the last program that was laid out, or why it has none.
     drawn: Option<Result<Drawn, &'static str>>,
     /// Where the graph of the program comes from that performs now, as long as that is not laid out.
@@ -67,7 +71,7 @@ pub struct Sheet {
     view: Option<View>,
     chosen: Option<Chosen>,
     /// The node that one holds.
-    held: Option<Held>,
+    held: Option<InHand>,
     /// What stays where one sees it when the next graph comes; none where that is what one looks at.
     stays: Option<Stays>,
     /// The nodes that are open, by their names.
@@ -117,6 +121,7 @@ enum Fits {
 /// A graph, laid out and ready to be drawn.
 struct Drawn {
     project: Project,
+    version: usize,
     graph: Graph,
     /// What its nodes are called.
     names: Vec<String>,
@@ -127,7 +132,7 @@ struct Drawn {
 }
 
 /// A node that one holds, as it is seen until one lets it go.
-struct Held {
+struct InHand {
     node: usize,
     /// Where on the sheet one has taken it.
     from: Pos2,
@@ -163,7 +168,7 @@ enum Asked {
 
 impl Drawn {
     fn of(
-        project: Project,
+        (project, version): (Project, usize),
         places: &Places,
         open: &HashSet<String>,
     ) -> Result<Drawn, &'static str> {
@@ -176,6 +181,7 @@ impl Drawn {
         let layout = Opened::of(&graph, places);
         Ok(Drawn {
             project,
+            version,
             names,
             steps: drawing(&graph, &layout.seen),
             places: layout.after(&graph, places),
@@ -340,20 +346,28 @@ impl Sheet {
     /// sees the one before.
     pub fn has(&mut self, project: Project) {
         self.project = Some(project);
+        self.version += 1;
+        self.runs.clear();
         self.lays_out();
+    }
+
+    /// The program that performs holds this now.
+    pub fn runs(&mut self, held: Vec<Held>) {
+        self.runs = held;
     }
 
     fn lays_out(&mut self) {
         let Some(project) = self.project.clone() else {
             return;
         };
+        let program = (project, self.version);
         let places = self.places.clone();
         let open = self.open.clone();
         let (out, coming) = channel();
         // That of a long program takes longer than a frame.
         std::thread::spawn(move || {
             // Nobody waits for it any more where another program performs meanwhile.
-            let _ = out.send(Drawn::of(project, &places, &open));
+            let _ = out.send(Drawn::of(program, &places, &open));
         });
         self.coming = Some(coming);
     }
@@ -665,6 +679,15 @@ impl Sheet {
             wide: ui.fonts_mut(|of| of.glyph_width(&FontId::monospace(MEASURE), 'm')) / MEASURE,
         };
         brush.draws(drawn, self.held.as_ref(), self.chosen.as_ref());
+        if drawn.version == self.version {
+            let layout = self.held.as_ref().map(|of| &of.layout);
+            let marks = live(
+                &drawn.graph,
+                layout.unwrap_or(&drawn.layout.seen),
+                &self.runs,
+            );
+            marks.iter().for_each(|mark| brush.draw(mark, false));
+        }
         self.lets_go(&hand, ui);
         if let Some(name) = opens {
             self.opens(name, view);
@@ -714,9 +737,9 @@ impl Drawn {
         }
     }
 
-    fn held(&self, node: usize, from: Pos2, by: Vec2) -> Held {
+    fn held(&self, node: usize, from: Pos2, by: Vec2) -> InHand {
         let (layout, steps) = (self.layout.seen.clone(), self.steps.clone());
-        let mut held = Held {
+        let mut held = InHand {
             node,
             from,
             by: Vec2::ZERO,
@@ -728,7 +751,7 @@ impl Drawn {
     }
 }
 
-impl Held {
+impl InHand {
     /// The hand is at this place of the sheet.
     fn goes_to(&mut self, at: Pos2, drawn: &Drawn) {
         let by = at - self.from;
@@ -814,7 +837,7 @@ struct Brush {
 }
 
 impl Brush {
-    fn draws(&self, drawn: &Drawn, held: Option<&Held>, chosen: Option<&Chosen>) {
+    fn draws(&self, drawn: &Drawn, held: Option<&InHand>, chosen: Option<&Chosen>) {
         let (layout, steps) = match held {
             Some(held) => (&held.layout, &held.steps),
             None => (&drawn.layout.seen, &drawn.steps),

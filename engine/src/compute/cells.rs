@@ -249,6 +249,16 @@ pub(super) struct Automaton {
     pub(super) past: Vec<Vec<(Data, i128)>>,
 }
 
+/// What a `states` holds in one of its lanes, for one who looks at it.
+pub(crate) struct Holding {
+    pub(crate) node: usize,
+    pub(crate) state: Value,
+    /// For how long, in units of show time.
+    pub(crate) time: i128,
+    /// The line that it took last, and how many ticks ago.
+    pub(crate) taken: Option<(usize, u64)>,
+}
+
 /// What the state of a program holds between two ticks, each at its place.
 #[derive(Clone, Default)]
 pub(crate) struct Cells {
@@ -277,6 +287,9 @@ pub(crate) struct Cells {
     pub(super) steps: BTreeMap<Key, Vec<Standing>>,
     /// What each `states` holds.
     pub(super) automata: BTreeMap<Key, Automaton>,
+    /// The line that each `states` has taken last in each lane, and in which tick. Nothing in the program reads it, and
+    /// no other version takes it over: it is for [`Cells::states`].
+    pub(super) taken: BTreeMap<Key, Vec<Option<(usize, u64)>>>,
     /// For a context and an `every-when` in it, the tick in which the body ran last (ENTER-08): it has seen the context
     /// if that was not entered since; at the place of the context, so a reset around it takes it away (ENTER-06) and one
     /// inside it does not (ENTER-07).
@@ -324,6 +337,24 @@ impl Cells {
     /// Whether a `readback` has read something.
     pub(super) fn holds_a_readback(&self) -> bool {
         !self.readbacks.is_empty()
+    }
+
+    /// What each `states` holds in each context in which it has begun, in an order that stays.
+    pub(crate) fn states(&self) -> impl Iterator<Item = Holding> {
+        self.automata.iter().flat_map(move |(at, held)| {
+            let taken = self.taken.get(at);
+            let lanes = held.state.active.iter().enumerate();
+            let lanes = lanes.filter(|&(_, &has_begun)| has_begun);
+            lanes.map(move |(lane, _)| {
+                let taken = taken.and_then(|of| *of.get(lane)?);
+                Holding {
+                    node: at.1,
+                    state: held.state.data.outline(lane),
+                    time: held.time[lane],
+                    taken: taken.map(|(line, tick)| (line, (self.ticks - tick).saturating_sub(1))),
+                }
+            })
+        })
     }
 
     /// The calls and the `for-each` that have an instance in this one, each with its number.

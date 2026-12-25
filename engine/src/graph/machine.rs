@@ -10,8 +10,9 @@
 use std::ops::Range;
 
 use super::face::short;
-use crate::leaf;
 use crate::read::Tree;
+use crate::shown::shown_value;
+use crate::{Value, leaf};
 
 /// How many cases may stand in one another; what stands deeper counts as a word.
 const DEEPEST: usize = 6;
@@ -92,6 +93,37 @@ impl Shape {
         Shape::Case(case.to_string(), payload.collect())
     }
 
+    /// A state that holds, as the text says it.
+    fn of_a_value(value: &Value) -> Shape {
+        match value {
+            Value::Case { name, payload } => {
+                let case = name.rsplit('/').next().unwrap_or_default();
+                Shape::Case(
+                    case.to_string(),
+                    payload.iter().map(Shape::of_a_value).collect(),
+                )
+            }
+            value => Shape::Word(shown_value(value)),
+        }
+    }
+
+    /// Whether it stands for this state.
+    fn fits(&self, state: &Value) -> bool {
+        match (self, state) {
+            (Shape::Any, _) => true,
+            (Shape::Word(word), Value::Int(number)) => word.parse() == Ok(*number),
+            (Shape::Word(word), Value::Float(number)) => word.parse() == Ok(*number),
+            (Shape::Word(word), value) => *word == shown_value(value),
+            (Shape::Case(case, those), Value::Case { name, payload }) => {
+                let mut pairs = those.iter().zip(payload);
+                name.rsplit('/').next() == Some(case)
+                    && those.len() == payload.len()
+                    && pairs.all(|(shape, value)| shape.fits(value))
+            }
+            (Shape::Case(..), _) => false,
+        }
+    }
+
     /// Whether it stands for all that the other one stands for.
     fn holds(&self, other: &Shape) -> bool {
         match (self, other) {
@@ -155,6 +187,11 @@ impl Shape {
     }
 }
 
+/// What a state that holds is called.
+pub(super) fn title_of(state: &Value) -> String {
+    Shape::of_a_value(state).title(None)
+}
+
 impl Line {
     /// What stands in its row.
     pub fn text(&self) -> String {
@@ -215,6 +252,25 @@ impl Machine {
         };
         out.puts_into_one_another(met);
         out
+    }
+
+    /// The boxes for a state that holds: those that stand for it, without one around another of them.
+    pub fn holding(&self, state: &Value) -> Vec<usize> {
+        let fits: Vec<bool> = self.states.iter().map(|of| of.shape.fits(state)).collect();
+        let inner = |k: usize| {
+            let mut states = self.states.iter().zip(&fits);
+            states.any(|(of, &fits)| fits && of.around == Some(k))
+        };
+        (0..fits.len()).filter(|&k| fits[k] && !inner(k)).collect()
+    }
+
+    /// How many characters the longest state has of which the text says something.
+    pub(super) fn longest_state(&self) -> usize {
+        let titles = self
+            .states
+            .iter()
+            .map(|of| of.shape.title(None).chars().count());
+        titles.max().unwrap_or(0)
     }
 
     /// Whether the text says with which state it begins, so that the diagram says that whole.

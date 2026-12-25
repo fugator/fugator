@@ -50,6 +50,8 @@ pub(super) struct Turning {
     to: Option<Column>,
     since: Vec<i128>,
     back: Vec<bool>,
+    /// The line that has led each lane there.
+    taken: Vec<Option<usize>>,
     /// How far the lanes are that look for an event that leads somewhere.
     search: Search,
 }
@@ -164,6 +166,7 @@ impl<'t> Walk<'t, '_, '_> {
             to: None,
             since: vec![0; active.len()],
             back: vec![false; active.len()],
+            taken: vec![None; active.len()],
             search: Search::default(),
         };
         self.loops.insert(at, Loop::States(Box::new(turning)));
@@ -713,6 +716,16 @@ impl<'t> Walk<'t, '_, '_> {
                 past[lane].retain(|(state, _)| !are_alike((state, 0), (&to.data, lane)));
             }
         }
+        let tick = self.cells.ticks;
+        let taken = self.cells.taken.entry(at).or_default();
+        taken.resize(lanes, None);
+        for lane in on(&active) {
+            match turning.taken[lane] {
+                Some(line) => taken[lane] = Some((line, tick)),
+                None if turning.begins[lane] => taken[lane] = None,
+                None => {}
+            }
+        }
         Column::keep(&mut held, state.clone());
         let automaton = Automaton {
             state: held.expect("it holds one now"),
@@ -773,6 +786,9 @@ impl Turning {
     /// This line has led somewhere in these lanes. Where an event did it, those behind it wait for the next tick
     /// (STATES-13).
     fn use_up(&mut self, arrow: Arrow, lanes: &[bool]) {
+        for lane in on(lanes) {
+            self.taken[lane] = Some(arrow.node);
+        }
         for lane in on(lanes).filter(|_| arrow.line.on.is_some()) {
             self.waiting[lane].drain(..=self.search.event[lane]);
             self.search.open[lane] = false;

@@ -14,7 +14,7 @@ use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
 use crate::play::{
-    self, Change, Contents, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
+    self, Change, Contents, Held, Host, Incoming, New, Peripheral, Sent, Unreadable, begins_at,
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
@@ -386,6 +386,22 @@ pub fn perform(
     keep: Option<Keep<'_>>,
     hear: Hear<'_>,
 ) -> Result<(), String> {
+    perform_and_look(project, performance, device, show, keep, None, hear)
+}
+
+/// Takes what each `states` of the program holds, before the tick is told behind which it does.
+pub type Look<'l> = &'l mut dyn FnMut(Vec<Held>);
+
+/// [`perform`], and someone looks into the program meanwhile.
+pub fn perform_and_look(
+    project: &Project,
+    performance: &Performance<'_>,
+    device: Option<&mut (dyn Device + 'static)>,
+    show: fn(&Value) -> String,
+    keep: Option<Keep<'_>>,
+    look: Option<Look<'_>>,
+    hear: Hear<'_>,
+) -> Result<(), String> {
     let program = Program {
         text: project.text(),
         size: performance.size,
@@ -395,6 +411,7 @@ pub fn perform(
         performance,
         show,
         keep,
+        look,
         hear,
         begun: None,
         ticks: 0,
@@ -446,11 +463,12 @@ pub const LOSS: &str = "something that the program holds would get lost";
 const OF_SHOW: u64 = 2;
 
 /// Where a program performs.
-struct Stage<'s, 'k, 'h> {
+struct Stage<'s, 'k, 'l, 'h> {
     project: &'s Project,
     performance: &'s Performance<'s>,
     show: fn(&Value) -> String,
     keep: Option<Keep<'k>>,
+    look: Option<Look<'l>>,
     hear: Hear<'h>,
     begun: Option<Instant>,
     ticks: usize,
@@ -474,7 +492,7 @@ pub(crate) fn in_part(mut message: String) -> String {
     message
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     /// How long after its begin tick `k` of `show` is now.
     fn since(&self, k: u64) -> Duration {
         let begun = self.begun.map_or(Duration::ZERO, |begun| begun.elapsed());
@@ -496,7 +514,7 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Stage<'_, '_, '_> {
+impl Stage<'_, '_, '_, '_> {
     fn tell_all(&mut self, all: Vec<Told>) {
         let _ = all.into_iter().try_for_each(|told| self.tell(told));
     }
@@ -536,7 +554,7 @@ impl Stage<'_, '_, '_> {
     }
 }
 
-impl Host for Stage<'_, '_, '_> {
+impl Host for Stage<'_, '_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
         let missing = missing_files(self.project, self.performance.size, &mut self.disk);
         let findings = all_placed(self.project, findings, &missing);
@@ -639,6 +657,16 @@ impl Host for Stage<'_, '_, '_> {
     fn shines(&mut self, lights: &[(&str, Levels)]) {
         let told = self.network.shines(lights);
         self.tell_all(told);
+    }
+
+    fn looks(&self) -> bool {
+        self.look.is_some()
+    }
+
+    fn holds(&mut self, held: Vec<Held>) {
+        if let Some(look) = &mut self.look {
+            look(held);
+        }
     }
 
     fn gives(&mut self, tick: Tick) -> ControlFlow<()> {
