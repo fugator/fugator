@@ -9,7 +9,7 @@
 //! The program may itself be a block of several modules. In the other files a line that would divide a
 //! block is the comment that it is for Fuga (READ-02).
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use crate::block;
 use crate::leaf::{self, Kind};
@@ -114,7 +114,7 @@ impl Project {
     /// The project as it performs. What comes in is read by the last module of a text, behind which it stands in a
     /// recording (`72-sources`). Which one that is says only the order in which a `use` reaches them, and it does not
     /// see what another defines. So a program of several modules gets one more, which none of them uses: it sees each
-    /// of the others behind its name, `technik/Person`.
+    /// of the others that has a name behind that, `technik/Person`.
     pub fn performing(mut self) -> Project {
         let text = &self.text;
         if block::separators(text).is_empty() || !matches!(block::versions(text), Ok(None)) {
@@ -128,8 +128,13 @@ impl Project {
         let names = names.filter_map(|k| modules[k].name.as_deref());
         // What is written in the place of a name and is none, such as a bracket, has a finding (MOD-36).
         let is_name = |part: &str| !part.contains(BRACKETS) && leaf::kind(part) == Kind::Name;
-        let names: Vec<&str> = names.filter(|name| name.split('.').all(is_name)).collect();
-        let is_taken = |name: &str| modules.iter().any(|of| of.name.as_deref() == Some(name));
+        let mut names: Vec<&str> = names.filter(|name| name.split('.').all(is_name)).collect();
+        // The prefix of a name without a point is that name, whatever the others are called.
+        names.sort_by_key(|name| name.contains('.'));
+        // A module that a `use` names and the program lacks has a finding, too (MOD-46).
+        let named = modules.iter().flat_map(|of| of.name.iter().chain(&of.uses));
+        let named: HashSet<&str> = named.map(String::as_str).collect();
+        let is_taken = |name: &str| named.contains(name);
         let mut reader = format!("(module {})", unused(OUTSIDE, is_taken));
         let mut prefixes: Vec<String> = Vec::new();
         for name in names {
