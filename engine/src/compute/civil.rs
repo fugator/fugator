@@ -11,10 +11,11 @@ use super::cells::Key;
 use super::kernel::fields_of;
 use super::text::strings;
 use super::time::{each, over_times};
-use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part, Zone};
+use crate::civil::{self, Civil, Dated, Field, Language, NO_CLOCK, Part};
 use crate::column::{Column, Data};
 use crate::op::Op;
 use crate::time::LONG;
+use crate::zone::{self, Zone};
 
 /// The time on this path of fields, where one lies there, and the fields behind it.
 pub(super) fn civil_on<'d, 'n>(
@@ -37,18 +38,18 @@ pub(super) fn civil_on<'d, 'n>(
 
 impl Walk<'_, '_, '_> {
     /// The time zone of the computer in this tick, which matters only where a lane computes with it.
-    pub(super) fn zone(&self, active: &[bool]) -> Result<Zone, &'static str> {
-        match self.turn.post.clock {
-            Some(clock) => Ok(clock.zone),
+    pub(super) fn zone(&self, active: &[bool]) -> Result<&Zone, &'static str> {
+        match &self.turn.post.clock {
+            Some(clock) => Ok(&clock.zone),
             None if active.contains(&true) => Err(NO_CLOCK),
-            None => Ok(Zone::UTC),
+            None => Ok(&zone::UTC),
         }
     }
 
     /// What the wall clock shows when the tick begins (TIME-22), in each of these lanes, or what the fields on
     /// this path give of it.
     pub(super) fn wall_clock(&self, path: &str, active: &[bool]) -> Result<Data, &'static str> {
-        let shows = match self.turn.post.clock {
+        let shows = match &self.turn.post.clock {
             _ if !active.contains(&true) => 0,
             Some(clock) => clock.shows(self.turn.clock.begins(self.turn.k))?,
             None => return Err(NO_CLOCK),
@@ -141,7 +142,7 @@ impl Walk<'_, '_, '_> {
                 };
                 let zone = match of {
                     Civil::WallTime => self.zone(&active)?,
-                    _ => Zone::UTC,
+                    _ => &zone::UTC,
                 };
                 let values = each(&active, |lane| civil::parsed(of, &texts[lane], zone));
                 return Ok(self.numbers(&values, |values| Data::Civil(of, values), active));
@@ -166,7 +167,7 @@ impl Walk<'_, '_, '_> {
         };
         let zone = match of {
             Civil::WallTime => self.zone(&active)?,
-            _ => Zone::UTC,
+            _ => &zone::UTC,
         };
         let data = strings(&active, |lane| {
             Ok(civil::formatted(

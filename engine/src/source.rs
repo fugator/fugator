@@ -20,6 +20,7 @@ use crate::read::{self, Tree, is_space};
 use crate::scope::{Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
+use crate::zone::follows;
 use crate::{Input, Recording, Value, compute};
 
 /// The reason to stop at a line that ADR-0091 does not allow in a script.
@@ -79,7 +80,7 @@ impl Control {
 }
 
 /// What a line of a script does.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 enum Moves {
     /// The fader of this one of [`Sources::controls`] stands on the value from this tick on.
     Fader(usize),
@@ -155,13 +156,13 @@ impl<'r> Script<'r> {
     /// What the lines let happen, in their order, with the value of what each writes; or the first of them
     /// whose value is none. A value can rest on the time zone, which the last line before it says that sets the
     /// clock, or this is how the clock stands before the first line.
-    pub(crate) fn happens(
-        &self,
-        mut clock: Option<Setting>,
-        value: impl Fn(&Written<'_>, Option<Setting>) -> Result<Value, &'static str>,
+    pub(crate) fn happens<'c>(
+        &'c self,
+        mut clock: Option<&'c Setting>,
+        value: impl Fn(&Written<'_>, Option<&Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
         let happens = self.lines.iter().enumerate().map(|(number, of)| {
-            if let Moves::Clock(setting) = of.moves {
+            if let Moves::Clock(setting) = &of.moves {
                 clock = Some(setting);
             }
             let value = of.value.map_or(Ok(Value::Unit), |of| value(&of, clock));
@@ -169,7 +170,7 @@ impl<'r> Script<'r> {
             Ok(Happens {
                 line: number,
                 k: of.k,
-                moves: of.moves,
+                moves: of.moves.clone(),
                 value: value.map_err(|reason| Halt { reason, line })?,
             })
         });
@@ -239,7 +240,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
         })
         .find_map(|(top, head, name)| (name == word).then_some((top, head)));
     let Some((top, kind)) = declared else {
-        if word != "wall-clock" {
+        if word != follows::WORD {
             return None;
         }
         let setting = Setting::written(rest, Clock::SHOW.time(k))?;
@@ -480,7 +481,7 @@ impl Show {
                 self.hears(k, (of, says), value, scoped)?;
             }
             Moves::Clock(setting) => {
-                self.clock = Some(setting);
+                self.clock = Some(setting.clone());
                 self.sends.push_back((k, Sends::Clock(setting)));
             }
             Moves::Elsewhere => return Err(SHOW_ENGINE),
@@ -572,7 +573,7 @@ impl Show {
         before: &Show,
         [from, to]: [&Version<'_>; 2],
     ) -> Result<(), &'static str> {
-        self.clock = before.clock;
+        self.clock.clone_from(&before.clock);
         let (new, checked) = (&to.scoped, &to.checked);
         let old = &from.scoped.outside;
         for (of, last) in new.outside.stay(old).into_iter().enumerate() {
@@ -605,8 +606,8 @@ impl Show {
     }
 
     /// How the wall clock stands behind all lines so far.
-    pub(crate) fn clock(&self) -> Option<Setting> {
-        self.clock
+    pub(crate) fn clock(&self) -> Option<&Setting> {
+        self.clock.as_ref()
     }
 
     /// When its next tick begins.

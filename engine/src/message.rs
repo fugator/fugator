@@ -3,7 +3,7 @@
 //! holds the line, so that a rehearsal of it gives the same (ZS-10).
 
 use crate::Value;
-use crate::civil::{self, Civil, Told, Zone};
+use crate::civil::{self, Civil, Told};
 use crate::device::{Declaration, Ports};
 use crate::leaf::string_of;
 use crate::module::{self, Modules};
@@ -13,6 +13,7 @@ use crate::scope::{Declared, Defined, Parts, Scoped};
 use crate::session::Version;
 use crate::shown::shown_value;
 use crate::unicode::normal;
+use crate::zone::{self, Zone};
 
 /// The names of the library that a line writes a value with, beside those of the days of the week.
 pub(crate) const WORDS: [&str; 9] = [
@@ -65,7 +66,7 @@ pub(crate) fn heard<'d>(
     version: &Version<'_>,
     device: &'d Declaration,
     message: &Message,
-    zone: Option<Zone>,
+    zone: Option<&Zone>,
 ) -> Vec<Heard<'d>> {
     let (tree, scoped) = (&version.tree, &version.scoped);
     let has_outputs = device.kind.ports == Ports::Outputs;
@@ -80,7 +81,7 @@ pub(crate) fn heard<'d>(
             scoped,
             has_a_zone: zone.is_some(),
             needs_a_zone: false,
-            zone: zone.unwrap_or(Zone::UTC),
+            zone: zone.unwrap_or(&zone::UTC),
             left: &message.arguments,
         };
         let value = match cases(scoped, entry) {
@@ -151,7 +152,7 @@ enum Left {
 struct Arguments<'a> {
     scoped: &'a Scoped,
     /// The one of the computer, where a line has said it.
-    zone: Zone,
+    zone: &'a Zone,
     has_a_zone: bool,
     /// One of them names a point of the wall clock that nobody knows without it.
     needs_a_zone: bool,
@@ -252,7 +253,7 @@ impl Arguments<'_> {
                 let count = match of {
                     Civil::WallTime => self.point(argument),
                     Civil::Date | Civil::TimeOfDay => match argument {
-                        Argument::Text(text) => civil::parsed(*of, text, Zone::UTC),
+                        Argument::Text(text) => civil::parsed(*of, text, &zone::UTC),
                         _ => None,
                     },
                 };
@@ -282,7 +283,7 @@ impl Arguments<'_> {
 /// A value as a program writes it, on its way into a line.
 struct Text<'t> {
     scoped: &'t Scoped,
-    zone: Option<Zone>,
+    zone: Option<&'t Zone>,
     /// They say what a name means where the line is read.
     modules: &'t Modules,
     out: &'t mut String,

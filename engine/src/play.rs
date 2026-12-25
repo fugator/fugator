@@ -76,6 +76,8 @@ pub enum Incoming {
     Gone(String),
     /// It has come back.
     Back(String),
+    /// A line that sets the wall clock as the computer has it.
+    Clock(String),
 }
 
 /// A device that the program declares.
@@ -199,7 +201,7 @@ pub fn play(
             Judged::Lines(vec![(line, judged)])
         };
         let (name, message) = match incoming {
-            Incoming::Line(line) => return one(line.clone()),
+            Incoming::Line(line) | Incoming::Clock(line) => return one(line.clone()),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),
             Incoming::Message(name, message) => (name, message),
@@ -210,7 +212,7 @@ pub fn play(
             return Judged::PassesBy;
         };
         let device = &scoped.outside.sources.devices[number];
-        let zone = show.clock().map(|clock| clock.zone);
+        let zone = show.clock().map(|clock| &clock.zone);
         let heard = message::heard(version, device, message, zone);
         if heard.is_empty() {
             return Judged::PassesBy;

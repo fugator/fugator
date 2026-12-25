@@ -461,6 +461,36 @@ fn days_and_times_come_in() {
     }
 }
 
+/// TIME-34: where a clock is set back it shows an hour twice. A line names the second of both points too.
+#[test]
+fn a_point_in_an_hour_that_comes_twice_comes_in() {
+    let clock = "wall-clock 2026-10-25T00:30+02:00, 2026-10-25T02:00+01:00, 2027-03-28T03:00+02:00";
+    let clock = (0, Incoming::Line(clock.into()));
+    let mut before: Option<Rehearsed> = None;
+    // From an hour before the change to two hours behind it, each to a fraction of a second.
+    for quarter in -4..8 {
+        let point = 1_792_890_000.25 + 900.0 * f64::from(quarter);
+        let come = vec![
+            clock.clone(),
+            (1, message("/wann", &[Argument::Double(point)])),
+        ];
+        let host = played(TIMES, 4, come);
+        assert!(
+            host.refused.is_empty() && host.taken.lines().count() == 2,
+            "{point}"
+        );
+        assert!(
+            same(&host.ticks, &rehearsed(TIMES, &host)),
+            "{}",
+            host.taken
+        );
+        if let Some(before) = before {
+            assert!(!same(&host.ticks, &before.ticks), "{point}");
+        }
+        before = Some(host);
+    }
+}
+
 /// TIME-33: only with the time zone of the computer does a program name a point of the wall clock. Where no line has
 /// said it, the program goes on without the message.
 #[test]

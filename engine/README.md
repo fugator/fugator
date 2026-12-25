@@ -25,9 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
-- files, films and what a program writes (`87-files`; #607);
-- the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
-  `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
+- files, films and what a program writes (`87-files`; #607).
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -127,9 +125,9 @@ way of calls to it in the tick.
 **Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
 the clock at tick `k` of `show`; from there it goes on with the show, and the zone of the line is that of the
-computer (`74-time`). Such a zone is always as far from UTC, so TIME-34, about the nights when clocks are
-changed, has nothing to say there yet. What reads the clock or its zone where no line has set them stops for
-`wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
+computer (`74-time`), with every change of its clocks that stands there behind a comma (TIME-34, `src/zone.rs`).
+`fugator play` takes both from the computer, below. What reads the clock or its zone where no line has set them
+stops for `wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
 and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
 through twice.
 
@@ -527,6 +525,8 @@ src/stateful.rs       the operators with state of the library and what each take
 src/island.rs         the clocks of the islands
 src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
                       text says of them, and the patterns of format-time
+src/zone.rs           a time zone with the changes of its clocks, and the line of a script that names it; in zone/
+                      the one of the computer, and how a program that plays follows its clock
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -737,9 +737,8 @@ goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
 the line `;; end` comes in, or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
 are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
-a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, `world
-cmd 7` for an input without `:from`, and `wall-clock 2026-12-24T18:29:50+01:00` for the clock, which the
-engine does not yet take from the computer itself (#733).
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, and `world
+cmd 7` for an input without `:from`.
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
@@ -757,6 +756,15 @@ engine does not yet take from the computer itself (#733).
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
+- A program that reads `wall-clock`, or has a `WallTime` of another kind, gets the clock of the computer and the time
+  zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the first tick,
+  and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the computer, or
+  the computer is in another zone. The recording holds these lines, so `run` gives the same (ZS-10). Behind the comma
+  stands every change of the clocks from 1970 to 2099, as far as the computer knows it, so the first line is
+  long. Whoever types such a line sets the clock, and from then on it goes on from there, for a rehearsal of New
+  Year's Eve in October. The zone is that of the variable `TZ` or of the file `/etc/localtime`, and on
+  Windows that of the settings; where the computer names none, the command says so once, and the program has no
+  wall clock until a line sets it.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
@@ -788,9 +796,8 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
   text does not see, which reads the line, or lies more than 64 values deep.
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
-  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
-  has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
-  and the command says why.
+  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`, with
+  `(+ … (seconds 3600.0))` around it for the second of two (TIME-34).
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a
@@ -881,7 +888,7 @@ With `--json` each thing that is told is one line of data, in the order it happe
 `findings` stands first and once; where one is an error, nothing follows. `at` is the tick of `show`, 120 in
 a second, and `after` the number of the last tick of `main` before it, 0 before the first. `device` is the
 name of one, with what it is `open` as, why it is `gone`, or that the program no longer has it, `closed`.
-`heard` is a line that came from a device, as `took` is one that was typed, and `missed` a message that
+`heard` is a line that came from a device or from the clock of the computer, as `took` is one that was typed, and `missed` a message that
 nothing was taken of. `tick` is the number of the tick of `main`, counted from 1, 60 in a second, and `late`
 stands there in milliseconds, only where the tick was late. `swapped` is the number of the first tick of a new version and `kept` the reason
 why the old one plays on; the findings beside them are those of the new one, and `where` is a place in it.

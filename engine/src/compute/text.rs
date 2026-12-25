@@ -4,10 +4,11 @@ use std::borrow::Cow;
 use std::rc::Rc;
 
 use super::Walk;
-use crate::civil::{self, Civil, Zone};
+use crate::civil::{self, Civil};
 use crate::column::{Column, Data, Lists};
 use crate::module;
 use crate::text::{self, Part, Place, Text};
+use crate::zone::{self, Zone};
 
 /// How long the text of an `Int`, a `Float` and a `Bool` is at most.
 const LONGEST_INT: usize = 11;
@@ -86,11 +87,11 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The time zone of the computer, where the text of one of these rests on it.
-    fn zone_for(&self, args: &[&Data], active: &[bool]) -> Result<Zone, &'static str> {
+    fn zone_for(&self, args: &[&Data], active: &[bool]) -> Result<&Zone, &'static str> {
         let is_one = |of: &&Data| matches!(of, Data::Civil(Civil::WallTime, _));
         match args.iter().any(is_one) {
             true => self.zone(active),
-            false => Ok(Zone::UTC),
+            false => Ok(&zone::UTC),
         }
     }
 
@@ -171,12 +172,12 @@ fn length_of(of: &Data, lane: usize) -> usize {
         Data::Float(_) => LONGEST_FLOAT,
         Data::Bool(_) => LONGEST_BOOL,
         Data::Civil(..) => LONGEST_TIME,
-        _ => text_of(of, lane, Zone::UTC).len(),
+        _ => text_of(of, lane, &zone::UTC).len(),
     }
 }
 
 /// The text of a value (TEXT-08), in this time zone (TIME-43).
-fn text_of(of: &Data, lane: usize, zone: Zone) -> Cow<'_, str> {
+fn text_of<'d>(of: &'d Data, lane: usize, zone: &Zone) -> Cow<'d, str> {
     match of {
         Data::String(texts) | Data::Keyword(texts) => (&*texts[lane]).into(),
         Data::Int(n) => n[lane].to_string().into(),

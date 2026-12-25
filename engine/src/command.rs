@@ -14,6 +14,7 @@ use crate::picture::{NO_RASTER, Picture};
 use crate::play::{self, Change, Host, Incoming, New, Peripheral, begins_at};
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
+use crate::zone::follows::{self, Follows};
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -293,8 +294,8 @@ pub enum Told {
     Refused { line: String, reason: String },
     /// How it is with a device from now on.
     Device { name: String, state: State },
-    /// What a device delivered in this tick of `show`, or that it went or came back, as [`Told::Took`] says it of a
-    /// line.
+    /// What a device delivered in this tick of `show`, or that it went or came back, or how the clock of the computer
+    /// stood, as [`Told::Took`] says it of a line.
     Heard { at: u64, after: usize, line: String },
     /// The program takes nothing of a message for a device, for this reason. Of each address this is told once.
     Missed {
@@ -370,6 +371,7 @@ pub fn perform(
         coming: None,
         losing: None,
         network: Network::default(),
+        clock: WallClock::default(),
         screen: Screen::default(),
         failed: None,
     };
@@ -409,6 +411,27 @@ pub const LOSS: &str = "something that the program holds would get lost";
 /// How many ticks of `show` begin with each one of `main` (PORT-27, ISLAND-23).
 const OF_SHOW: u64 = 2;
 
+/// How the wall clock of a performance goes.
+#[derive(Default)]
+enum WallClock {
+    /// No version so far can read it.
+    #[default]
+    Unread,
+    /// It is the one of the computer.
+    Follows(Follows),
+    /// A line from outside has set it, or the computer says no time zone: it goes on as it is.
+    GoesAlone,
+}
+
+impl WallClock {
+    /// This version of the program is to perform.
+    fn is_for(&mut self, text: &str) {
+        if matches!(self, WallClock::Unread) && follows::is_read_by(text) {
+            *self = WallClock::Follows(Follows::begin());
+        }
+    }
+}
+
 /// Where a program performs.
 struct Stage<'s, 'k, 'h> {
     project: &'s Project,
@@ -423,6 +446,7 @@ struct Stage<'s, 'k, 'h> {
     /// The one that was not taken because of a loss, and when that was told.
     losing: Option<(Project, Instant)>,
     network: Network,
+    clock: WallClock,
     screen: Screen,
     failed: Option<String>,
 }
@@ -497,6 +521,7 @@ impl Stage<'_, '_, '_> {
 impl Host for Stage<'_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
         let _ = self.tell(Told::Findings(placed(self.project, findings)));
+        self.clock.is_for(self.project.text());
         self.begun = Some(Instant::now());
     }
 
@@ -512,7 +537,21 @@ impl Host for Stage<'_, '_, '_> {
         if self.performance.ticks.is_some_and(is_over) || self.failed.is_some() {
             return None;
         }
-        let mut incoming = self.lines_until(self.begun? + begins_at(k))?;
+        let begun = self.begun?;
+        let lines = self.lines_until(begun + begins_at(k))?;
+        let mut incoming = Vec::new();
+        if let WallClock::Follows(clock) = &mut self.clock {
+            match clock.line(k, begun) {
+                Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
+                Some(Err(reason)) => {
+                    self.clock = WallClock::GoesAlone;
+                    let line = follows::WORD.to_string();
+                    let _ = self.tell(Told::Refused { line, reason });
+                }
+                None => {}
+            }
+        }
+        incoming.extend(lines);
         let (from_devices, told) = self.network.comes_in();
         self.tell_all(told);
         incoming.extend(from_devices);
@@ -520,7 +559,20 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn judged(&mut self, k: u64, of: &Incoming, line: &str, judged: Result<(), &'static str>) {
-        let (at, after, line) = (k, self.ticks, line.to_string());
+        let (at, after) = (k, self.ticks);
+        let sets_the_clock = |line: &str| line.split_whitespace().next() == Some(follows::WORD);
+        match (judged, of) {
+            (Ok(()), Incoming::Line(line)) if sets_the_clock(line) => {
+                self.clock = WallClock::GoesAlone;
+            }
+            // To the program the word means something else.
+            (Err(_), Incoming::Clock(_)) => {
+                self.clock = WallClock::GoesAlone;
+                return;
+            }
+            _ => {}
+        }
+        let line = line.to_string();
         let _ = self.tell(match (judged, of) {
             (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
             (Ok(()), _) => Told::Heard { at, after, line },
@@ -589,6 +641,7 @@ impl Host for Stage<'_, '_, '_> {
         match project {
             Ok(project) => {
                 let text = project.text().to_string();
+                self.clock.is_for(&text);
                 self.coming = Some((project, confirm));
                 Some(New { text, confirm })
             }

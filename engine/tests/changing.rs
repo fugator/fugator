@@ -519,6 +519,18 @@ fn a_performance_tells_of_a_version() {
     assert!(kept.starts_with("{\"kept\": \"it has an error\", \"findings\": [{"));
 }
 
+/// The first version that reads the wall clock finds it set.
+#[test]
+fn a_version_may_be_the_first_to_read_the_wall_clock() {
+    let clock = "(let [n (+ (prev n 0) 1) t wall-clock] (+ n t.time.hour))";
+    let told = performed(COUNTS, vec![version(clock, false)], Vec::new());
+    let is_set =
+        |of: &Told| matches!(of, Told::Heard { line, .. } if line.starts_with("wall-clock "));
+    let is_swapped = |of: &Told| matches!(of, Told::Swapped { .. });
+    let ticks = |is: &dyn Fn(&Told) -> bool| told.iter().find(|(_, of)| is(of)).unwrap().0;
+    assert!(ticks(&is_set) <= ticks(&is_swapped), "{told:?}");
+}
+
 /// SWAP-12: a version that would lose something can still be confirmed, once, and only until another one
 /// has come.
 #[test]

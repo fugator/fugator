@@ -590,7 +590,7 @@ impl Post {
         }
         let [here, there] = [old, new].map(|side| &side.scoped.outside);
         self.store = before.store.clone();
-        self.clock = before.clock;
+        self.clock.clone_from(&before.clock);
         self.gone = before.gone.clone();
         let is_back = |(island, name): &(String, String)| there.output(island, name).is_some();
         if self.gone.iter().any(is_back) {
