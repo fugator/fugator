@@ -158,11 +158,12 @@ texel that lies wholly inside or outside a triangle. A target is painted in band
 than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
 `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
-which lists, records and cells hold like any other. What a drawing costs counts as steps of the engine, and
-what it holds on the way, such as the vertices of all instances and the points of all strokes, as elements,
-before it arises; so one that is too much stops at one of these two limits, with about a million points of
-strokes in one drawing. There is no window and no pen; what a program draws comes out as a value or as a
-picture in a file, below.
+which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
+`length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
+the way, such as the vertices of all instances and the points of all strokes, as elements, before it arises;
+so one that is too much stops at one of these two limits, with about a million points of strokes in one
+drawing. There is no window and no pen; what a program draws comes out as a value or as a picture in a file,
+below.
 
 **Rasters in blocks.** From 256 texels on the CPU computes a raster from its kernel ("On the GPU"): 256
 texels are a block, each step goes over a whole block at once, and the blocks go to as many threads as the
@@ -537,6 +538,7 @@ which matches the head or the role of a node and calls into the file of its part
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
+| `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
 | names, field paths, `let`, `do` | `names.rs` | `names.rs` | `names.rs` |

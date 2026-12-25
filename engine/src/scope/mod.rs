@@ -522,6 +522,8 @@ pub(crate) enum Given {
     /// A list or an `Option`, and nobody knows of what.
     List,
     Option,
+    /// A `Float` (DATA-40).
+    Float,
     /// A camera (CAM-04).
     Camera,
     /// A picture in colour (MATH-49).

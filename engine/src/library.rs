@@ -442,6 +442,9 @@ pub(crate) enum Generic {
     /// `(find xs p)` and `(find-last xs p)` (LIB-54, LIB-55).
     Find,
     FindLast,
+    /// `(points c)` and `(length-of c)` of a curve (DATA-39, DATA-40).
+    Points,
+    LengthOf,
 }
 
 /// The number of the case `Some` of an `Option`, and that of `None`.
@@ -465,6 +468,8 @@ impl Generic {
             "drop-last" => Generic::DropLast,
             "find" => Generic::Find,
             "find-last" => Generic::FindLast,
+            "points" => Generic::Points,
+            "length-of" => Generic::LengthOf,
             _ => return None,
         })
     }
@@ -486,7 +491,9 @@ impl Generic {
             | Generic::First
             | Generic::Last
             | Generic::Flatten
-            | Generic::DropLast => 1,
+            | Generic::DropLast
+            | Generic::Points
+            | Generic::LengthOf => 1,
             Generic::OrElse
             | Generic::RemoveWhere
             | Generic::Take
@@ -512,12 +519,13 @@ impl Generic {
 
     /// Whether it gives a list.
     pub(crate) fn gives_a_list(self) -> bool {
-        !self.gives_an_option() && self != Generic::OrElse
+        !self.gives_an_option() && !matches!(self, Generic::OrElse | Generic::LengthOf)
     }
 
-    /// Whether it goes over a collection (INCR-17): `first` and `last` take one element.
+    /// Whether it goes over a collection or the vertices of a curve (INCR-17): `first` and `last` take one
+    /// element.
     pub(crate) fn goes_over_a_collection(self) -> bool {
-        self.gives_a_list() || matches!(self, Generic::Find | Generic::FindLast)
+        self.gives_a_list() || matches!(self, Generic::Find | Generic::FindLast | Generic::LengthOf)
     }
 
     /// Whether it calls a function with each element of its list.

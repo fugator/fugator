@@ -1019,13 +1019,14 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What a call gives whose arguments do not fit.
     fn of_a_miscalled(&mut self, given: &Given, args: &[usize]) -> Type {
         match given {
-            Given::List | Given::Option
+            Given::List | Given::Option | Given::Float
                 if args.iter().any(|&arg| self.types.is_any(self.typ(arg))) =>
             {
                 ANY
             }
             Given::List => self.types.list(ANY),
             Given::Option => self.option(ANY),
+            Given::Float => FLOAT,
             Given::Bool => BOOL,
             Given::Unit => UNIT,
             Given::Camera => self.type_of_a_camera(),
