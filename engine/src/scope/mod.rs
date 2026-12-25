@@ -46,6 +46,7 @@
 
 mod branch;
 mod collections;
+mod cond;
 mod definitions;
 mod defop;
 mod device;
@@ -115,6 +116,7 @@ use purity::Site;
 use record::Builder;
 
 pub(crate) use collections::{Kinds, kinds};
+pub(crate) use cond::Cases;
 pub(crate) use defop::{Declared, Defop, Fit};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
@@ -752,9 +754,11 @@ pub(crate) struct Scoped {
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
     /// output, of a port or of a case in a pattern is none.
     holes: HashSet<usize>,
-    /// Each form that stands for another tree: `hold-when`, and `prev` with `:reset`. As long as there is one,
+    /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
+    /// The first expression in a wrong `cond` that the model reads in another way than the rules say ([`Tree::misread`]).
+    pub(crate) misread: Option<usize>,
     /// Each chain of `|>` that is written as one, in a tree in which they still stand
     /// ([`Tree::chains_written_out`]).
     pub(crate) chains: Vec<usize>,
@@ -850,7 +854,7 @@ impl Scoped {
     }
 
     /// This node is why the engine stops for a reason, unless one before it is.
-    fn stops_at(&mut self, node: usize, reason: &'static str) {
+    pub(crate) fn stops_at(&mut self, node: usize, reason: &'static str) {
         if self.place(reason).is_none() {
             self.places.push((reason, node));
         }
@@ -1249,6 +1253,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             "fn" => self.function_form(node, children, context),
             "let" => self.binding_form(node, children, context),
             "if" => self.condition_form(node, children, context),
+            "cond" => self.cond_form(node, context),
             "match" => self.match_form(node, children, context),
             "is" | "became?" => self.is_form(node, children, context),
             "xfade" => self.fade_form(node, context),
@@ -1493,6 +1498,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 defined: Vec::new(),
                 holes: HashSet::new(),
                 rewrites: HashSet::new(),
+                misread: None,
                 chains: Vec::new(),
                 effects: Effects::default(),
                 outside: Outside::default(),

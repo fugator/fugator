@@ -33,11 +33,11 @@ mod steps;
 mod structure;
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Cells, ElementKey, Fading, Key, Standing};
+use super::cells::{Cells, ElementKey, Fading, Key, Standing, is_new};
 use super::instances::TOP;
 use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
@@ -117,6 +117,8 @@ struct Pair {
     calls: [usize; 2],
     /// The type variables of its operator stand for other types.
     varied: bool,
+    /// The context in which its body stands in the new version, or which that is.
+    context: Key,
 }
 
 /// What a swap takes over of the state of an island, in a sequence that begins anew nothing.
@@ -174,6 +176,10 @@ struct Swap<'v, 'c> {
     /// Where the bit of a branch goes, and the first expression of the body of a `for-each`, which
     /// stands for the context that an element is.
     contexts: HashMap<Key, Key>,
+    /// The `if` of later cases of a `cond` in the new version that get a bit, each with the context around the `cond`.
+    later: Vec<[Key; 2]>,
+    /// The `every-when` of the old version that have seen an entry of their context.
+    looking: BTreeSet<Key>,
     /// Where an `every-when` goes.
     slower: HashMap<Key, Key>,
     /// The sequence in which each step of the old version stands.
@@ -538,7 +544,7 @@ pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
     let stateful = reaching(side.scoped, has_a_cell);
     let holds = |form: usize| holds_state(side.scoped, &stateful, form);
     // The bit of its top level is there once it has computed a tick.
-    cells.ran && holds(island) || cells.has(side, TOP, &holds)
+    cells.ran() && holds(island) || cells.has(side, TOP, &cells.looking(), &holds)
 }
 
 /// What a swap has taken over.
@@ -630,6 +636,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             asking: reaching(sides[OLD].scoped, |role| matches!(role, Role::Is { .. })),
             is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
+            later: Vec::new(),
+            looking: from.looking(),
             slower: HashMap::new(),
             sequences: HashMap::new(),
             looks,
@@ -643,13 +651,14 @@ impl<'v, 'c> Swap<'v, 'c> {
                 .extend(steps.map(|step| (step, sequence.node)));
         }
         // ENTER-13: the top level is a context that stays.
-        swap.to.ran = from.ran;
+        swap.to.ticks = from.ticks;
         swap.to.dropped = from.dropped;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
             codes: [Whose::Island; 2],
             calls: [NO_CALL; 2],
             varied: false,
+            context: OUTERMOST,
         }];
         while let Some(pair) = todo.pop() {
             let found = swap.found(pair.codes);
@@ -660,12 +669,13 @@ impl<'v, 'c> Swap<'v, 'c> {
             swap.calls(&pair, &found, &mut todo)?;
             swap.steps(&pair, &found, &mut todo)?;
             // Before the first tick no bit is there to lose.
-            if from.ran && !looks {
+            if from.ran() && !looks {
                 swap.look_for_bits(pair.codes, false)?;
             }
         }
         swap.entries();
-        if reading.is_as_a_match && from.ran && !looks {
+        swap.side_by_side()?;
+        if reading.is_as_a_match && from.ran() && !looks {
             swap.look_at_each_is()?;
         }
         // The model asks for a name wherever it is in the program, also in another element.
@@ -911,6 +921,16 @@ impl<'v, 'c> Swap<'v, 'c> {
                 self.to.forced.insert(at, anew);
             }
         }
+        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
+        let looking: Vec<Key> = self.looking.range(range.clone()).copied().collect();
+        for every in looking {
+            let value = cells.values.get(&every);
+            if value.is_none_or(|of| !of.active.contains(&true))
+                && let Some(other) = self.form(found, every.1)?
+            {
+                self.slower.insert(every, (to, other));
+            }
+        }
         for (&(_, node), counts) in cells.counts.range(range.clone()) {
             if counts.iter().all(|&count| count == 0) {
                 continue;
@@ -1005,10 +1025,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             match found.form(place, Kind::Branch)? {
                 Some(there) => {
+                    let context = self.context(pair, found, there);
                     let there = found.bodies[NEW].places[there].node;
                     let at = self.moved((from, node), (to, there));
                     self.contexts.insert((from, node), at);
                     self.to.branches.insert(at, bits.clone());
+                    if self.versions[NEW].side.tree.goes_on(there) {
+                        self.later.push([at, context]);
+                    }
                 }
                 None => {
                     let form = found.bodies[OLD].places[place].around;
@@ -1018,6 +1042,21 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
         Ok(())
+    }
+
+    /// The context in the new version around this place of it, or the one that it is itself. A later case of a `cond`
+    /// is none (COND-03).
+    fn context(&self, pair: &Pair, found: &Found<'v>, place: usize) -> Key {
+        let places = &found.bodies[NEW].places;
+        let tree = self.versions[NEW].side.tree;
+        let mut around = Some(place);
+        while let Some(place) = around.map(|k| places[k]) {
+            if place.part == Part::Branch && !tree.goes_on(place.node) {
+                return (pair.instances[NEW], place.node);
+            }
+            around = place.around;
+        }
+        pair.context
     }
 
     /// The instances of the calls in this pair.
@@ -1037,7 +1076,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             let side = self.versions[OLD].side;
             let holds = |counts: &dyn Fn(usize) -> bool| {
-                counts(call) && cells.are_elements(callee) || cells.has(side, callee, counts)
+                counts(call) && cells.are_elements(callee)
+                    || cells.has(side, callee, &self.looking, counts)
             };
             if !holds(&|_| true) {
                 continue;
@@ -1066,6 +1106,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             let codes = codes.map(Whose::Form);
             let at = self.moved((from, call), (to, other));
             let instance = self.to.instance(at);
+            let place = found.bodies[NEW].place_of(other).ok_or(FAULT)?;
+            let mut context = self.context(pair, found, place);
             if let Some(elements) = cells.elements.get(&callee) {
                 self.keeps_keys(elements.iter().flatten().map(|element| &element.key))?;
                 if !self.looks && cells.are_untold(callee) && self.reads_elements(call, other) {
@@ -1076,7 +1118,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     Role::ForEach { body, .. } => body[0],
                     _ => unreachable!("a for-each"),
                 };
-                let context = (instance, first(there, other));
+                context = (instance, first(there, other));
                 self.contexts.insert((callee, first(here, call)), context);
             }
             let of_the_calls = [call, other];
@@ -1092,6 +1134,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                     true => self.varies(pair, of_the_calls)?,
                     false => pair.varied,
                 },
+                context,
             });
         }
         Ok(())
@@ -1449,12 +1492,81 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         }
     }
+
+    /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
+    /// version has an `if` in the last branch of another one there (COND-07). Where that `if` did not run, no case in it
+    /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now
+    /// (ENTER-08). Its body has something to see there if it still waits to see that the `if` was entered, or if that
+    /// context was entered since it ran. For the model it is enough to have seen the last entry of one of the two.
+    fn side_by_side(&mut self) -> Result<(), &'static str> {
+        let side = self.versions[NEW].side;
+        for [later, around] in std::mem::take(&mut self.later) {
+            let bits = self
+                .to
+                .branches
+                .remove(&later)
+                .expect("the bit of a later case");
+            let cases = side.scoped.cases(side.tree, later.1);
+            for &value in &cases.values {
+                let of = self.to.branches.get_mut(&(later.0, value));
+                for (of, bit) in of.into_iter().flatten().zip(&bits) {
+                    of.was &= !bit.known || bit.was;
+                }
+            }
+            let condition = cases.conditions[0];
+            let condition = condition..side.scoped.ends[condition];
+            let stands_there = |&every: &Key| {
+                let node = self.to.node_in(later.0, every);
+                node.is_some_and(|node| condition.contains(&node))
+            };
+            let seen_in = |context: Key| {
+                let seen = self.to.seen.range((context, (0, 0))..);
+                seen.map(|(&(of, every), _)| (of, every))
+                    .take_while(move |&(of, _)| of == context)
+                    .map(|(_, every)| every)
+            };
+            let mut readers: BTreeSet<Key> = seen_in(later).collect();
+            readers.extend(seen_in(around).filter(stands_there));
+            for every in readers {
+                let asks = self.asks(every.1);
+                let of_the_if = self.to.seen.remove(&(later, every));
+                let around_it = self.to.branches.get(&around);
+                let seen = self.to.seen.entry((around, every));
+                let seen = seen.or_insert_with(|| vec![None; bits.len()]);
+                for (lane, (seen, bit)) in seen.iter_mut().zip(&bits).enumerate() {
+                    let of_the_if = of_the_if.as_ref().and_then(|of| of[lane]);
+                    let entered = around_it.and_then(|bits| bits.get(lane));
+                    let entered = entered.map_or(0, |bit| bit.entered);
+                    let ran = of_the_if.max(*seen);
+                    let waits = is_new(of_the_if, bit.entered) && is_new(*seen, entered);
+                    if asks && waits != (is_new(ran, bit.entered) || is_new(ran, entered)) {
+                        return Err(FAULT);
+                    }
+                    *seen = ran.filter(|_| !waits);
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 impl Cells {
-    /// Whether anything is in this instance, or in one that is called from there, that a swap can lose. A
-    /// bit counts only where that holds of the form it belongs to (SWAP-34).
-    fn has(&self, side: Side<'_>, instance: usize, counts: &dyn Fn(usize) -> bool) -> bool {
+    /// The `every-when` that have seen an entry of their context (ENTER-08).
+    fn looking(&self) -> BTreeSet<Key> {
+        let seen = self.seen.iter();
+        let some = seen.filter(|(_, seen)| seen.iter().any(Option::is_some));
+        some.map(|(&(_, every), _)| every).collect()
+    }
+
+    /// Whether anything is in this instance, or in one that is called from there, that a swap can lose, with the
+    /// `every-when` that are `looking`. A bit counts only where that holds of the form it belongs to (SWAP-34).
+    fn has(
+        &self,
+        side: Side<'_>,
+        instance: usize,
+        looking: &BTreeSet<Key>,
+        counts: &dyn Fn(usize) -> bool,
+    ) -> bool {
         // The branch of a `match` stands in its form, and so does that of an `if`.
         let form = |branch: usize| {
             side.tree
@@ -1470,6 +1582,7 @@ impl Cells {
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || self.retained.range(range.clone()).next().is_some()
+                || looking.range(range.clone()).next().is_some()
                 || (self.steps.range(range)).any(|(_, of)| of.iter().any(|&of| of != Standing::Not))
                 || bits.any(|(&(_, at), of)| of.iter().any(|bit| bit.known) && counts(form(at)))
             {

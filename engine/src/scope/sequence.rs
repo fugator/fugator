@@ -412,10 +412,11 @@ impl Scoped {
         Some(Ways { asked, on })
     }
 
-    /// The parts of an `if`, a `when` or a `repeat` that is not written as it must be: which of them is which,
-    /// the repair says, but a step among them stands right (STEP-03).
-    fn torn<'t>(&self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
-        let is_one = match self.roles[node] {
+    /// The parts of an `if`, a `cond`, a `when` or a `repeat` that is not written as it must be: which of them is
+    /// which, the repair says, but a step among them stands right (STEP-03).
+    fn torn<'t>(&'t self, tree: &'t Tree<'_>, node: usize) -> &'t [usize] {
+        let is_one = match &self.roles[node] {
+            Role::Apart(parts) if tree.head(node) == Some("cond") => return parts,
             Role::Apart(_) => matches!(tree.head(node), Some("if" | "repeat")),
             _ => self.is_a_miscounted_when(tree, node),
         };

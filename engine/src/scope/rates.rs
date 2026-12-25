@@ -245,8 +245,9 @@ impl<'x, 'a> Program<'x, 'a> {
     }
 
     /// The rates of the nodes. `joined`, a parameter has those that its arguments have at any call; else it has
-    /// none, nor has what only a call decides.
-    fn rates(&self, joined: bool) -> Vec<Rate> {
+    /// none, nor has what only a call decides. `is_misread`, the bit of a context hangs on what the model takes for that
+    /// ([`Program::deciding_in_the_model`]).
+    fn rates(&self, joined: bool, is_misread: bool) -> Vec<Rate> {
         let (tree, out) = (self.small.tree, self.small.out);
         let count = out.roles.len();
         let mut rates = Rates {
@@ -258,14 +259,18 @@ impl<'x, 'a> Program<'x, 'a> {
         rates.cells[tick] = TICK;
         rates.cells[instance] = if joined { INSTANCE } else { 0 };
 
-        // For each node what decides whether its contexts run, and what begins its state anew.
+        // For each node what decides whether its contexts run, whether the innermost of them begins, which is the bit
+        // that an `(entered?)` reads there, and what begins its state anew. For that bit the conditions of a `cond`
+        // before the one in which the node stands decide nothing: its context is the one around the `cond` (COND-03).
         let nothing = rates.cell();
         let (mut deciding, mut renewing) = (vec![nothing; count], vec![nothing; count]);
+        let mut entering = vec![nothing; count];
         for node in 0..count {
             let head = tree.head(node);
             let is_a_defop = matches!(out.roles[node], Role::Defop(_)) && head == Some("defop");
             if is_a_defop && joined {
                 (deciding[node], renewing[node]) = (rates.cell(), rates.cell());
+                entering[node] = rates.cell();
             }
             let children = tree.children(node);
             let is_a_context = head.is_some_and(|head| CONTEXTS.contains(&head));
@@ -277,8 +282,12 @@ impl<'x, 'a> Program<'x, 'a> {
             });
             for (k, &child) in children.iter().enumerate() {
                 (deciding[child], renewing[child]) = (deciding[node], renewing[node]);
+                entering[child] = entering[node];
                 if let Some(inside) = inside.filter(|_| k >= 2) {
                     deciding[child] = inside;
+                    if !tree.goes_on(child) {
+                        entering[child] = inside;
+                    }
                 }
             }
             let begins_anew = match &out.roles[node] {
@@ -309,7 +318,23 @@ impl<'x, 'a> Program<'x, 'a> {
             {
                 for &place in self.small.named(defop.node) {
                     rates.give(deciding[place], deciding[defop.node]);
+                    rates.give(entering[place], entering[defop.node]);
                     rates.give(renewing[place], renewing[defop.node]);
+                }
+            }
+        }
+        if is_misread {
+            for (node, role) in out.roles.iter().enumerate() {
+                let reads_a_bit = match *role {
+                    Role::Entered { .. } => true,
+                    Role::Call { defop, .. } | Role::Bare { defop, .. } => self.asks[defop],
+                    _ => false,
+                };
+                if reads_a_bit {
+                    entering[node] = rates.cell();
+                    for decides in self.deciding_in_the_model(node) {
+                        rates.give(decides, entering[node]);
+                    }
                 }
             }
         }
@@ -381,13 +406,13 @@ impl<'x, 'a> Program<'x, 'a> {
                         None => read(defop.node, None, false),
                     }
                     if self.asks[index] {
-                        read(deciding[node], None, true);
+                        read(entering[node], None, true);
                     }
                     if defop.stateful {
                         read(renewing[node], None, true);
                     }
                 }
-                Role::Entered { .. } => read(deciding[node], None, true),
+                Role::Entered { .. } => read(entering[node], None, true),
                 Role::Prev { .. } | Role::EveryWhen { .. } => read(renewing[node], None, true),
                 Role::Read(_) if word(0) == Some("port") => {
                     let from = word(1).zip(word(2));
@@ -444,6 +469,33 @@ impl<'x, 'a> Program<'x, 'a> {
             }
         }
         rates.settle()
+    }
+
+    /// What decides on the bit that is read in this place as the model finds it. It walks over the forms around the
+    /// place and then over those around each place that names its `defop`, one after another. Once it has come to a
+    /// context, the conditions before that of a `cond` decide as well, also around a place that it comes to later: by
+    /// the rules they never do for a condition that lies in no other context (INCR-38, COND-03).
+    fn deciding_in_the_model(&self, place: usize) -> Vec<usize> {
+        let (tree, out) = (self.small.tree, self.small.out);
+        let (mut todo, mut been, mut found) = (vec![place], HashSet::new(), Vec::new());
+        while let Some(mut at) = todo.pop() {
+            while let Some(form) = tree.around(at) {
+                let items = tree.children(form);
+                let is_a_context = tree.head(form).is_some_and(|head| CONTEXTS.contains(&head));
+                let is_inside = is_a_context && !items.iter().take(2).any(|&item| item == at);
+                if is_inside && (!found.is_empty() || !tree.goes_on(at)) {
+                    found.push(items[1]);
+                }
+                at = form;
+            }
+            let is_a_defop =
+                matches!(out.roles[at], Role::Defop(_)) && tree.head(at) == Some("defop");
+            // A second walk through it finds nothing else, but where only the first one had come to no context yet.
+            if is_a_defop && been.insert((at, found.is_empty())) {
+                todo.extend(self.small.named(at).iter().rev());
+            }
+        }
+        found
     }
 
     /// Gives a parameter of a function, the one with this number, the rates of what the calls of it pass there.
@@ -558,7 +610,9 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
     if costly.is_empty() || !nodes.any(|node| ticks(node) && !program.starts[node]) {
         return found;
     }
-    let (joined, alone) = (program.rates(true), program.rates(false));
+    let (joined, alone) = (program.rates(true, false), program.rates(false, false));
+    let has_a_cond = (0..out.roles.len()).any(|node| tree.goes_on(node));
+    let misread = has_a_cond.then(|| program.rates(true, true));
     let runs = program.runs();
     let runs_of = |node: usize| match program.around[node] {
         Around::Runs(runs) => runs,
@@ -588,7 +642,16 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
             continue;
         }
         let runs = runs_of(node);
-        if joined[node] == 0 || runs == IN {
+        let is_over = |joined: &[Rate]| {
+            let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
+            alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact
+        };
+        let is_sure = is_over(&joined);
+        let is_told = |joined: &[Rate]| joined[node] != 0 && runs != IN;
+        let differs = misread.as_ref().is_some_and(|misread| {
+            is_told(misread) != is_told(&joined) || is_over(misread) != is_sure
+        });
+        if !is_told(&joined) && !differs {
             continue;
         }
         match small.is_one_not_small(node) {
@@ -599,10 +662,8 @@ pub(crate) fn every_tick(small: &Small<'_, '_>) -> EveryTick {
                 continue;
             }
         }
-        let is_exact = runs == OUT && joined[node] & (INSTANCE | OVER) == 0;
-        let is_sure =
-            alone[node] & TICK != 0 && runs & OUT != 0 || joined[node] & TICK != 0 && is_exact;
         match is_sure {
+            _ if differs => found.open.push(part::FAULT),
             true => found.lines.push(tree.nodes()[node].line),
             false => found.open.push(RATES),
         }

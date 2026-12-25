@@ -64,6 +64,8 @@ struct Called {
 /// a `for-each`, or the steps of a `sequence` (STEP-37).
 fn branches_of<'s>(tree: &'s Tree<'_>, scoped: &'s Scoped, node: usize) -> &'s [usize] {
     match &scoped.roles[node] {
+        // A later case of a `cond` is no branch, but holds one (COND-03).
+        Role::If { otherwise, .. } if tree.goes_on(*otherwise) => &tree.children(node)[2..3],
         Role::If { .. } => &tree.children(node)[2..],
         Role::Apart(_) | Role::Other if tree.head(node) == Some("if") => {
             tree.children(node).get(2..).unwrap_or_default()

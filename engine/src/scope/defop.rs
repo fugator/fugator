@@ -1005,7 +1005,10 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             match call.map(|call| (self.leaf(call[0]), call)) {
                 Some((Some("let" | "fn" | "for-each" | "match" | "xfade"), _)) => {}
-                Some((Some("cond"), _)) => self.unstated_at(step, part::COND),
+                Some((Some("cond"), _)) => {
+                    let inside = self.expressions_in_cond(step).into_iter();
+                    parts.extend(inside.map(|of| (of, context)));
+                }
                 // What stands behind the first part of an `if` is a branch, also here (ENTER-02).
                 Some((Some("if"), [_, condition, branches @ ..])) => {
                     parts.push((*condition, context));

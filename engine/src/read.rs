@@ -5,6 +5,7 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 pub(crate) mod apart;
+mod cond;
 mod rewrite;
 mod write;
 
@@ -89,6 +90,8 @@ pub struct Node<'a> {
     unseen: Option<Unseen>,
     /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
+    /// It is the `if` that a later case of a `cond` stands for (COND-04), not the first one.
+    is_a_later_case: bool,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -124,6 +127,8 @@ pub struct Tree<'a> {
     /// The expressions behind the program that a script gives (`source.rs`).
     values: Vec<usize>,
     depth: usize,
+    /// Each `cond` is read as the model does it, also where that breaks a rule ([`Tree::misread`]).
+    misreads: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -160,6 +165,12 @@ impl<'a> Tree<'a> {
         }
         way.reverse();
         way
+    }
+
+    /// Whether a `cond` goes on in this node: it is the `if` that a later case stands for. It is no branch of the
+    /// `if` it stands in, for the cases lie side by side (COND-03).
+    pub(crate) fn goes_on(&self, node: usize) -> bool {
+        self.nodes[node].is_a_later_case
     }
 
     /// The node that this one stands in; none for one on the top level.
@@ -218,6 +229,7 @@ impl<'a> Tree<'a> {
             },
             unseen: None,
             sign: None,
+            is_a_later_case: false,
             item,
         });
         id
@@ -481,6 +493,7 @@ impl<'a> Tree<'a> {
             // A step that stands for itself has no text of its own.
             if step.is_none() {
                 out.nodes[new].written = old.written;
+                out.nodes[new].is_a_later_case = old.is_a_later_case;
             }
             open.push(new);
             todo.push(None);
@@ -489,6 +502,7 @@ impl<'a> Tree<'a> {
         for (node, sign) in signs {
             out.nodes[node].sign = Some(out.tops[sign]);
         }
+        out.misreads = self.misreads;
         out.with_values_behind(self.tops.len())
     }
 

@@ -29,6 +29,17 @@ impl Context {
             ..self.inside(place)
         }
     }
+
+    /// The context in which a later case of a `cond` stands. It is no branch of the `if` before it, so an `(entered?)`
+    /// in its condition reads the bit around the `cond` (COND-03); but it is computed only where the conditions before
+    /// it are false, so it may rest like one (COND-04).
+    fn in_a_later_case(self, freezes: bool) -> Context {
+        Context {
+            rests: self.rests || freezes,
+            is_in_a_branch: true,
+            ..self
+        }
+    }
 }
 
 impl<'t, 'a> Walk<'t, 'a> {
@@ -50,7 +61,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             otherwise,
         };
         self.steps.push(Step::Leave(node));
-        self.branch(node, otherwise, context);
+        if self.tree.goes_on(otherwise) {
+            let context = context.in_a_later_case(self.out.sequences.freezes(node));
+            self.steps.push(Step::Enter(otherwise, context));
+        } else {
+            self.branch(node, otherwise, context);
+        }
         self.branch(node, then, context);
         self.steps.push(Step::Enter(condition, context));
     }

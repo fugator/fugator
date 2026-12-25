@@ -118,6 +118,8 @@ pub(crate) struct Checked {
     pub(crate) open: Option<&'static str>,
     /// The first node that is why the engine stops for a reason, where one is.
     pub(crate) place: Option<(&'static str, usize)>,
+    /// The first expression in a `cond` that the model reads in another way than the rules say ([`Tree::misread`]).
+    pub(crate) misread: Option<usize>,
     pub(crate) typed: Typed,
     /// For each output of the program the type of its values; none where the engine sends none of it.
     pub(crate) elements: Vec<Option<Declared>>,
@@ -403,6 +405,8 @@ struct Checker<'t, 'a> {
     unstated: Option<&'static str>,
     open: Option<&'static str>,
     place: Option<(&'static str, usize)>,
+    /// The values of the cases of each `cond` with several.
+    in_cases: Vec<(Type, usize)>,
 }
 
 impl<'t, 'a> Checker<'t, 'a> {
@@ -504,6 +508,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             unstated: scoped.unstated,
             open: scoped.open,
             place: None,
+            in_cases: Vec::new(),
         }
     }
 
@@ -770,6 +775,10 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.steps.push(Step::Sized(id, *size));
                 self.steps.push(Step::Enter(*size));
             }
+            Role::If { otherwise, .. } if self.tree.goes_on(*otherwise) => {
+                let cases = scoped.cases(self.tree, id);
+                self.then(id, &[cases.conditions, cases.values].concat());
+            }
             role => {
                 let parts = self.parts(id, role);
                 self.then(id, &parts);
@@ -924,6 +933,9 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.condition(*condition);
                 self.expect(UNIT, self.typ(*then), *then, MISFIT);
                 UNIT
+            }
+            Role::If { otherwise, .. } if self.tree.goes_on(*otherwise) => {
+                self.choice_of_cases(id, &self.scoped.cases(self.tree, id))
             }
             Role::If {
                 condition,
