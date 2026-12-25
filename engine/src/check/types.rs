@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::{Declared, Dimensions, Geometry};
 
@@ -35,6 +36,14 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
+    /// A point of the wall clock, a day or a time of day (TIME-21).
+    Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// A function: the types of its parameters, then that of its result.
@@ -43,6 +52,10 @@ pub(super) enum Name {
     Pool,
     /// What is in a `Some` (LIB-44).
     Option,
+    /// A pair of values of two types (DATA-01).
+    Pair,
+    /// From keys of a type to values of one (DATA-08).
+    Map,
     /// The events of a port (PORT-05).
     Events,
     /// An element of what `retain` gives (FADE-42): the type of its value.
@@ -89,9 +102,13 @@ pub(super) const UNIT: Type = Type::Con(6);
 pub(super) const ID: Type = Type::Con(7);
 pub(super) const SHOW_TIME: Type = Type::Con(8);
 pub(super) const DURATION: Type = Type::Con(9);
+pub(super) const WALL_TIME: Type = Type::Con(10);
+pub(super) const DATE: Type = Type::Con(11);
+pub(super) const TIME_OF_DAY: Type = Type::Con(12);
+pub(super) const AUDIO: Type = Type::Con(13);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 10] = [
+const FIRST: [Name; 14] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -102,7 +119,20 @@ const FIRST: [Name; 10] = [
     Name::Id,
     Name::ShowTime,
     Name::Duration,
+    Name::Civil(Civil::WallTime),
+    Name::Civil(Civil::Date),
+    Name::Civil(Civil::TimeOfDay),
+    Name::Audio,
 ];
+
+/// A type of civil time.
+pub(super) fn civil(of: Civil) -> Type {
+    match of {
+        Civil::WallTime => WALL_TIME,
+        Civil::Date => DATE,
+        Civil::TimeOfDay => TIME_OF_DAY,
+    }
+}
 
 /// What leaves a type open where nothing fixes it: at which of them `E-TYP-01` stands, the first kind
 /// first (TYPE-29).
@@ -245,6 +275,8 @@ pub(super) struct Types {
     skips: u32,
     /// Where the trail stood when the last of them came.
     skipped: usize,
+    /// The types that met behind the first step of a [`Types::unify`]: their ways may be long.
+    long: Vec<Type>,
 }
 
 impl Types {
@@ -271,6 +303,7 @@ impl Types {
             let_go: false,
             skips: 0,
             skipped: 0,
+            long: Vec::new(),
         }
     }
 
@@ -665,6 +698,13 @@ impl Types {
         open
     }
 
+    /// Those of them that may be something else than a number.
+    pub(super) fn open_but_numbers(&mut self, t: Type) -> Vec<u32> {
+        let mut open = self.open(t);
+        open.retain(|&v| self.is_plain(Type::Var(v)));
+        open
+    }
+
     /// Those of them that may be a raster.
     pub(super) fn open_rasters(&mut self, t: Type) -> Vec<u32> {
         let mut open = self.open(t);
@@ -745,12 +785,17 @@ impl Types {
             Name::Id => Declared::Id,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Audio => Declared::Audio,
+            Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
+            Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),
             Name::Rigid(of) => Declared::Variable(of),
             Name::List => Declared::List(Rc::new(part(0)?)),
             Name::Option => Declared::Option(Rc::new(part(0)?)),
+            Name::Pair => Declared::Pair(Rc::new([part(0)?, part(1)?])),
+            Name::Map => Declared::Map(Rc::new([part(0)?, part(1)?])),
             Name::Raster(of) => Declared::Raster(of, Rc::new(part(0)?)),
             Name::Geometry(of) => Declared::Geometry(of, Rc::new(part(0)?)),
             Name::Camera => Declared::Camera,
@@ -836,6 +881,10 @@ impl Types {
     }
 
     fn unify_with(&mut self, a: Type, b: Type, holes: bool) -> bool {
+        // Shortened behind a step, a way would hold only until the step is undone.
+        for of in std::mem::take(&mut self.long) {
+            self.shorten(of);
+        }
         let mark = self.mark();
         let mut todo = vec![Join::Both(a, b, None)];
         while let Some(join) = todo.pop() {
@@ -848,6 +897,8 @@ impl Types {
                     if self.trail.len() == mark {
                         self.shorten(a);
                         self.shorten(b);
+                    } else {
+                        self.long.extend([a, b]);
                     }
                     self.join(a, b, by, holes, &mut todo)
                 }

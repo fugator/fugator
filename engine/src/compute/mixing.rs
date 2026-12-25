@@ -16,7 +16,7 @@ use super::function::APPLIED;
 use super::held::{Held, What};
 use super::instances::{Callee, TOP, Types};
 use super::kernel::{self, Around, At, Builder, Entered, NO_KERNEL};
-use super::lifted::{LERP, Texel, one_of, same_lanes, texels_of};
+use super::lifted::{LERP, Texel, like_lanes, one_of, texels_of};
 use super::raster::AT_ONCE;
 use super::{Task, Walk, add, both, operators};
 use crate::check::NON_FINITE;
@@ -31,7 +31,7 @@ use crate::scope::{Declared, Dimensions, Parts, Role};
 pub(super) enum Way {
     /// The library: a `Float` (FADE-18), and each part of a vector, a colour or a record by itself.
     Library,
-    /// Each field of a record by itself, in one of them by the program. Two fields of one type share theirs: a type
+    /// Each field of a record or a pair by itself, in one of them by the program. Two fields of one type share theirs: a type
     /// can have many more parts than types lie in it.
     Fields(Rc<[Way]>),
     /// The method whose definition this node is.
@@ -191,10 +191,11 @@ impl Mixing {
 }
 
 impl Portions {
-    /// The same, where a `smooth` that is there has only the value to which it goes.
-    fn that_move(mut self) -> Result<Portions, &'static str> {
+    /// The same, where a `smooth` that is there has only the value to which it goes. To see that may take as many
+    /// steps as are `left`.
+    fn that_move(mut self, left: &mut usize) -> Result<Portions, &'static str> {
         if let ([before, value], true) = (&mut self.all[..], self.of_a_smooth) {
-            let there = are_the_same(&before.value, &value.value)?;
+            let there = are_the_same(&before.value, &value.value, left)?;
             for (lane, there) in before.value.active.iter_mut().zip(there) {
                 *lane &= !there;
             }
@@ -235,7 +236,8 @@ impl Rasters {
             all: all.collect(),
             ..self.portions
         };
-        portions.that_move().map(Some)
+        // No texel holds a list.
+        portions.that_move(&mut { usize::MAX }).map(Some)
     }
 
     /// Takes over the next texels.
@@ -254,11 +256,11 @@ impl Rasters {
 }
 
 /// In which lanes both compute and have the same value bit for bit.
-fn are_the_same(a: &Column, b: &Column) -> Result<Vec<bool>, &'static str> {
+fn are_the_same(a: &Column, b: &Column, left: &mut usize) -> Result<Vec<bool>, &'static str> {
     let lanes = both(&a.active, &b.active);
     a.data.bring_in(&lanes)?;
     b.data.bring_in(&lanes)?;
-    Ok(same_lanes(&a.data, &b.data, &lanes))
+    Ok(like_lanes(&a.data, &b.data, &lanes, true, left))
 }
 
 impl Walk<'_, '_, '_> {
@@ -293,22 +295,30 @@ impl Walk<'_, '_, '_> {
         if let Some(method) = self.scoped.own_lerp(of) {
             return Way::Own(method);
         }
-        let Declared::Named(of) = of else {
+        let of = match of {
+            Declared::Named(of) => *of,
+            // DATA-07.
+            Declared::Pair(parts) => return self.way_of(&parts[..], known),
+            _ => return Way::Library,
+        };
+        let Parts::Record(fields) = &self.scoped.types[of].parts else {
             return Way::Library;
         };
-        let Parts::Record(fields) = &self.scoped.types[*of].parts else {
-            return Way::Library;
-        };
-        if let Some(way) = known.get(of) {
+        if let Some(way) = known.get(&of) {
             return way.clone();
         }
+        let way = self.way_of(fields, known);
+        known.insert(of, way.clone());
+        way
+    }
+
+    /// The same of two values with such fields.
+    fn way_of(&self, fields: &[Declared], known: &mut BTreeMap<usize, Way>) -> Way {
         let ways: Rc<[Way]> = fields.iter().map(|field| self.way(field, known)).collect();
-        let way = match ways.iter().all(|way| matches!(way, Way::Library)) {
+        match ways.iter().all(|way| matches!(way, Way::Library)) {
             true => Way::Library,
             false => Way::Fields(ways),
-        };
-        known.insert(*of, way.clone());
-        way
+        }
     }
 
     /// A `lerp` or `mix` in which a method of the program has a part begins once its arguments are computed.
@@ -419,7 +429,7 @@ impl Walk<'_, '_, '_> {
                 mixing.over = Some(self.rasters_of(portions, &mixing.way)?);
                 self.go_on_with_the_texels(&mut mixing)?;
             }
-            false => mixing.begin(portions.that_move()?),
+            false => mixing.begin(self.compare(|left| portions.that_move(left))??),
         }
         self.mix_the_next(at, mixing)?;
         Ok(true)

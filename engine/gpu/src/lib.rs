@@ -13,12 +13,14 @@ mod gpu;
 mod kernel;
 mod lanes;
 mod near;
+mod opened;
 mod watch;
 mod wgsl;
 
 pub use card::Travelled;
 pub use compared::Compared;
-pub use gpu::{Error, Gpu};
+pub use gpu::{Error, Gpu, wait};
 pub use kernel::{Kernel, Step};
 pub use lanes::{Kind, Lanes};
 pub use near::near;
+pub use opened::{open, open_telling};

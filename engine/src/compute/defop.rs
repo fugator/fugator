@@ -2,8 +2,6 @@
 //! with cells of its own (DEFOP-03). The call of a method computes the body that the instance for
 //! its type gives it (IFACE-11). A call with a raster lifts it (RASTER-31, `compute/raster.rs`).
 
-use std::rc::Rc;
-
 use super::cells::Key;
 use super::instances::{Callee, Types};
 use super::{Task, Walk};
@@ -57,14 +55,7 @@ impl<'t> Walk<'t, '_, '_> {
     pub(super) fn stands_for(&self, mut instance: usize, of: &Declared) -> Declared {
         let variable = match of {
             Declared::Variable(variable) => variable,
-            Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
-            Declared::Option(of) => {
-                return Declared::Option(Rc::new(self.stands_for(instance, of)));
-            }
-            Declared::Raster(raster, of) => {
-                return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
-            }
-            _ => return of.clone(),
+            _ => return of.with_args(|part| self.stands_for(instance, part)),
         };
         loop {
             let frame = &self.frames[&instance];

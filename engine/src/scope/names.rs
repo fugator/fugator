@@ -3,9 +3,8 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Use, Walk};
+use super::{Binding, CORE_FORMS, Context, Frame, Role, Scoped, Step, Unseen, Use, Walk};
 use crate::leaf::{self, Kind};
-use crate::part;
 use crate::read::Tree;
 
 /// The pairs of name and expression of a `let`, and its body.
@@ -92,6 +91,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         let Some(meant) = self.binding_of(name, in_prev) else {
             self.is_unbound(node);
+            if self.is_of_the_unmet(name) {
+                self.definitions.of_the_unmet.push(node);
+            }
             return None;
         };
         let Meant {
@@ -117,6 +119,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             owner: context.owner,
         });
         Some(self.out.uses.len() - 1)
+    }
+
+    /// Whether a name means a binding here.
+    pub(super) fn has_a_binding(&self, name: &str) -> bool {
+        self.binding_of(name, false).is_some()
     }
 
     /// Which binding a name means: from the inside out the first that has its value, in one form the first
@@ -158,7 +165,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             _ => return,
         };
         if let Some(meant) = self.binding_of(name, false) {
-            self.out.under_unknown.push(meant.binding);
+            self.out.under_unknown.push(Unseen {
+                leaf,
+                binding: meant.binding,
+                is_in_a_definition: false,
+            });
         }
     }
 
@@ -169,9 +180,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         };
         let entries = self.square(*vector)?;
         let (pairs, rest) = entries.as_chunks();
-        let is_named = |&[name, _]: &[usize; 2]| {
-            self.tree.is_name_or_blank(name) || self.tree.takes_apart(name)
-        };
+        let is_named = |&[name, _]: &[usize; 2]| self.tree.is_name_or_blank(name);
         if body.is_empty() || !rest.is_empty() || !pairs.iter().all(is_named) {
             return None;
         }
@@ -188,9 +197,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let Some(Parts { pairs, body }) = self.parts(children) else {
             return self.broken(node, "E-FORM-03", &[], context);
         };
-        if pairs.iter().any(|&(name, _)| self.leaf(name).is_none()) {
-            return self.is_lacking(node, part::TAKEN_APART);
-        }
         let frame = self.frames.len();
         let mut names = Vec::new();
         let mut before = HashSet::new();

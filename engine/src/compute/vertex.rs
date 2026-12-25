@@ -6,7 +6,7 @@ use super::Walk;
 use super::cells::Key;
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Lists, Names, Of, Piece};
-use crate::draw::{self, V3, Watched};
+use crate::draw::{self, Cuts, Unwatched, V3, Watched};
 use crate::library::Vector;
 use crate::scope::{FIELDS_OF_A_CAMERA, Geometry};
 
@@ -215,6 +215,47 @@ impl Walk<'_, '_, '_> {
         let curves = Data::geometry(Geometry::Curve, Data::List(curves), active.len());
         Ok(Column::new(curves, active))
     }
+
+    /// DATA-40.
+    pub(super) fn compute_length(
+        &mut self,
+        curve: Key,
+        active: Vec<bool>,
+    ) -> Result<Column, &'static str> {
+        let curves = self.computed(curve).data.vertices().clone();
+        // Those with a full piece; the others have the length 0.
+        let on = (0..active.len()).filter(|&lane| active[lane]);
+        let on: Vec<usize> = on
+            .filter(|&lane| Cuts::count(curves.length(lane)) > 0)
+            .collect();
+        let points = on.iter().map(|&lane| Cuts::count(curves.length(lane)));
+        let points = points.fold(0, usize::saturating_add);
+        self.more_steps(points.saturating_mul(curves.of.size()))?;
+        let mut lengths = vec![0.0; active.len()];
+        for lane in on {
+            let (vertices, begin, count) = curves.piece(lane);
+            lengths[lane] = length_of(vertices, begin, count).ok_or(NON_FINITE)?;
+        }
+        Ok(Column::new(Data::Float(lengths), active))
+    }
+}
+
+/// The length of the curve with so many vertices from this one on (DATA-40), or none where it leaves the Float.
+/// What the vertices have beside their places is a number at each point ([`Cuts`]) and says nothing here.
+fn length_of(vertices: &Data, begin: usize, count: usize) -> Option<f32> {
+    let (cuts, of) = (Cuts::new(&Unwatched), components(vertices));
+    let places = cuts.points(count).map(|(first, weights)| {
+        let at = |of: &&[f32]| {
+            draw::mixed(
+                &Unwatched,
+                weights,
+                std::array::from_fn(|n| of[begin + first + n]),
+            )
+        };
+        std::array::from_fn(|n| of.get(n).map_or(0.0, at))
+    });
+    let length = draw::length(places, &Unwatched);
+    length.is_finite().then_some(length)
 }
 
 /// The names of what `:fragment` of `draw-strokes` gets of a stroke (DRAW-65).

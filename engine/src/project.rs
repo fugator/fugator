@@ -10,8 +10,11 @@
 //! block is the comment that it is for Fuga (READ-02).
 
 use std::collections::VecDeque;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use crate::block;
+use crate::media::Media;
 use crate::module::{self, Named};
 use crate::read::{self, is_space};
 
@@ -26,10 +29,26 @@ pub struct File {
     pub text: String,
 }
 
+/// What reads the pictures, films and sounds of a project.
+#[derive(Clone, Debug)]
+struct MediaOf(Arc<dyn Media>);
+
+impl PartialEq for MediaOf {
+    fn eq(&self, other: &MediaOf) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for MediaOf {}
+
 /// A program with the files it reaches.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Project {
     text: String,
+    /// The folder in which its files lie, if it has one.
+    folder: Option<PathBuf>,
+    is_confined: bool,
+    media: Option<MediaOf>,
     /// Each file, the program first, with the line of the block in which it begins.
     files: Vec<(u32, File)>,
 }
@@ -89,6 +108,9 @@ impl Project {
         }
         let mut project = Project {
             text: String::new(),
+            folder: None,
+            is_confined: false,
+            media: None,
             files: Vec::new(),
         };
         let mut files: Vec<Option<File>> = files.into_iter().map(Some).collect();
@@ -103,6 +125,47 @@ impl Project {
             project.files.push((first, file));
         }
         Ok(project)
+    }
+
+    /// The project of this folder: from it on count the paths in the program (FILE-74).
+    pub fn in_folder(self, folder: &Path) -> Project {
+        let here = folder.as_os_str().is_empty();
+        let folder = if here { Path::new(".") } else { folder };
+        Project {
+            folder: Some(folder.to_path_buf()),
+            ..self
+        }
+    }
+
+    /// The same project, whose program reads and writes only what lies in the folder itself, and nothing to which a
+    /// link in it leads elsewhere.
+    pub fn confined(self) -> Project {
+        Project {
+            is_confined: true,
+            ..self
+        }
+    }
+
+    /// The same project, whose pictures, films and sounds this reads, and whose sound it plays. Without it, they are as
+    /// ones that no one can read.
+    pub fn with_media(self, media: Option<Arc<dyn Media>>) -> Project {
+        Project {
+            media: media.map(MediaOf),
+            ..self
+        }
+    }
+
+    pub(crate) fn media(&self) -> Option<&Arc<dyn Media>> {
+        self.media.as_ref().map(|of| &of.0)
+    }
+
+    pub(crate) fn is_confined(&self) -> bool {
+        self.is_confined
+    }
+
+    /// The folder in which the program reads and writes its files; without one it has none.
+    pub fn folder(&self) -> Option<&Path> {
+        self.folder.as_deref()
     }
 
     /// The text of the whole program: one block, each file a part of it.

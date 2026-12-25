@@ -1,7 +1,7 @@
 //! The checks that need a type which is not known yet: each waits until it is ([`Checker::soon`]), and
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::Checker;
 use super::operators::Call;
@@ -148,8 +148,17 @@ pub(super) enum Later<'a> {
         node: usize,
         call: usize,
     },
+    /// The parts of a pair that is mixed, or a part of an `Id`, of which some were not known then.
+    PartsOfAMix {
+        of: Type,
+    },
     /// The value is an argument of `str` or `format`, which gives its text (TEXT-07).
     Shown {
+        of: Type,
+        node: usize,
+    },
+    /// The value is what this `format-time` writes (TIME-46).
+    Pattern {
         of: Type,
         node: usize,
     },
@@ -208,6 +217,27 @@ pub(super) enum Later<'a> {
     /// What is given to an output for a picture (DEVICE-67).
     Presented {
         of: Type,
+        node: usize,
+    },
+    /// Which picture of a folder a `texture` names (FILE-34, FILE-35).
+    Place {
+        of: Type,
+        node: usize,
+    },
+    /// What stands behind `:on` at a film or a sound (FILE-17).
+    Events {
+        of: Type,
+        node: usize,
+    },
+    /// What is given to an output for sound (DEVICE-76).
+    Heard {
+        of: Type,
+        node: usize,
+    },
+    /// What this device gets as a message (DEVICE-90).
+    Told {
+        of: Type,
+        device: usize,
         node: usize,
     },
     /// What `texel` and `sample` read of a raster.
@@ -287,12 +317,39 @@ pub(super) struct Waiting<'a> {
 }
 
 impl Later<'_> {
+    /// The type of what stands at its place, which the check says once it runs.
+    fn gives(&self) -> Option<Type> {
+        match *self {
+            Later::Field { out, .. }
+            | Later::Computed { out, .. }
+            | Later::Own { out, .. }
+            | Later::Result { out, .. }
+            | Later::Element { out, .. }
+            | Later::Aggregated { out, .. }
+            | Later::Aggregate { out, .. }
+            | Later::Same { out, .. }
+            | Later::Each { out, .. }
+            | Later::PerTexel { out, .. }
+            | Later::Method { out, .. }
+            | Later::ByRaster { out, .. }
+            | Later::TexelOf { out, .. }
+            | Later::Instance { out, .. }
+            | Later::Target { out, .. }
+            | Later::Drawn { out, .. } => Some(out),
+            _ => None,
+        }
+    }
+
     /// Whether the check always runs as soon as one type is known.
     fn needs_one_type(&self) -> bool {
         matches!(
             self,
             Later::Field { .. }
                 | Later::Presented { .. }
+                | Later::Place { .. }
+                | Later::Events { .. }
+                | Later::Heard { .. }
+                | Later::Told { .. }
                 | Later::Chosen { .. }
                 | Later::NoFunction { .. }
                 | Later::Kept { .. }
@@ -305,6 +362,7 @@ impl Later<'_> {
                 | Later::FixedSizeOfTheHeld { .. }
                 | Later::Mixed { .. }
                 | Later::Shown { .. }
+                | Later::Pattern { .. }
                 | Later::PartOfAnId { .. }
                 | Later::ReadBack { .. }
                 | Later::ByRaster { .. }
@@ -346,6 +404,10 @@ impl<'a> Checker<'_, 'a> {
             }
             Later::Chosen { got: of, .. }
             | Later::NoFunction { of, .. }
+            | Later::Place { of, .. }
+            | Later::Events { of, .. }
+            | Later::Heard { of, .. }
+            | Later::Told { of, .. }
             | Later::Kept { of, .. }
             | Later::With { of, .. }
             | Later::Covered { of, .. }
@@ -355,6 +417,7 @@ impl<'a> Checker<'_, 'a> {
             | Later::FixedSizeOfTheHeld { of }
             | Later::Mixed { of, .. }
             | Later::Shown { of, .. }
+            | Later::Pattern { of, .. }
             | Later::PartOfAnId { of, .. }
             | Later::ReadBack { got: of, .. }
             | Later::ByRaster { got: of, .. }
@@ -409,15 +472,13 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            // One that is a number has `Hash`, whichever it is.
+            Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
             Later::Ordering { of, .. } | Later::Equality { of, .. } => {
                 match self.types.is_open(*of) || self.types.is_function(*of) {
                     true => root(&mut self.types, *of),
-                    false => {
-                        let mut open = self.types.open(*of);
-                        open.retain(|&v| self.types.is_plain(Type::Var(v)));
-                        open
-                    }
+                    false => self.types.open_but_numbers(*of),
                 }
             }
             Later::Computed { call, .. } => {
@@ -465,6 +526,12 @@ impl<'a> Checker<'_, 'a> {
                 waits.push(check);
             }
         }
+    }
+
+    /// The open types that a check which waits will fix.
+    pub(super) fn given_later(&self) -> HashSet<u32> {
+        let given = self.waiting.checks.values().filter_map(Later::gives);
+        given.filter_map(|of| self.types.root(of)).collect()
     }
 
     /// Notes the checks that wait for what has been fixed since.
@@ -586,8 +653,14 @@ impl<'a> Checker<'_, 'a> {
                 on_the_gpu,
             } => self.fixed_size(of, node, on_the_gpu),
             Later::Mixed { of, node, call } => self.mixes(of, node, call),
+            Later::PartsOfAMix { of } => self.parts_of_a_mix(of),
             Later::Presented { of, node } => self.is_shown(of, node),
             Later::Shown { of, node } => self.has_a_text(of, node),
+            Later::Place { of, node } => self.is_a_place(of, node),
+            Later::Events { of, node } => self.are_events(of, node),
+            Later::Heard { of, node } => self.is_heard(of, node),
+            Later::Told { of, device, node } => self.is_told(of, device, node),
+            Later::Pattern { of, node } => self.fits_its_pattern(of, node),
             Later::PartOfAnId { of, call } => self.part_of_an_id(of, call),
             Later::ReadBack {
                 got,

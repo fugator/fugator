@@ -273,13 +273,8 @@ impl<'a> Walk<'_, 'a> {
         if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
             self.open_at(top, BUILT_IN_NAMES);
         }
+        self.out.binds_values = self.is_a_value_bound();
         let sources = &self.out.outside.sources;
-        if !self.tree.values().is_empty() {
-            let needing = self.needing_their_place();
-            let mut values = self.tree.values().iter();
-            self.out.binds_values =
-                values.any(|&value| self.is_bound_to_its_place(value, &needing));
-        }
         if !sources.controls.is_empty() {
             let (reading, needing) = (self.reading_or_acting(), self.needing_their_place());
             let mut unknown = Vec::new();

@@ -11,17 +11,32 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 
 use super::Checker;
+use super::raster::computes_on_the_gpu;
 use crate::collection::Operation;
 use crate::library::Generic;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Given, Kinds, Role, Scoped};
+use crate::scope::{Given, Hole, Kinds, Role, Scoped};
 
 /// The box of the model at what it does not follow.
 pub(super) const FLOW: &str = "fn-flow";
 
 /// The reason to stop where following the values takes more than the engine spends on it.
 const FOLLOWED: &str = "a Seq that a function passes on";
+
+/// The forms whose parts say what they give.
+const THROUGH: [&str; 10] = [
+    "do",
+    "every-when",
+    "fn",
+    "for-each",
+    "if",
+    "let",
+    "match",
+    "or-else",
+    "reset-when",
+    "xfade",
+];
 
 /// The forms that a program can write wrong: what one of those gives is no `Seq`. What a form gives that nobody
 /// knows, nobody says.
@@ -406,7 +421,13 @@ impl<'c, 'a> Following<'c, 'a> {
                 }
                 Shape::one_of(&given)
             }
-            Role::Apply(_) | Role::Call { .. } | Role::Record { .. } | Role::Case { .. } => {
+            Role::Apply(_)
+            | Role::Call { .. }
+            | Role::Record { .. }
+            | Role::Case { .. }
+            | Role::Hole {
+                of: Hole::Method, ..
+            } => {
                 let args = self.each(&items[1..], names, way);
                 let Some((positional, options)) = tree.options_apart(&items[1..]) else {
                     return Shape::default(); // DEFOP-34
@@ -430,6 +451,7 @@ impl<'c, 'a> Following<'c, 'a> {
                 let called = match scoped.roles[node] {
                     Role::Apply(used) => self.used(used, names),
                     Role::Call { defop, .. } => self.operator(defop),
+                    Role::Hole { .. } => Shape::function(None),
                     _ => Shape::default(),
                 };
                 self.call(&called, &given, (node, way), true)
@@ -441,6 +463,8 @@ impl<'c, 'a> Following<'c, 'a> {
                 let pairs =
                     branches.filter_map(|branch| branch.get(1).filter(|_| branch.len() == 2));
                 let pairs: Vec<usize> = pairs.copied().collect();
+                // The model follows a form there by its text, though nobody reads it (FIND-12).
+                self.has_a_fault |= pairs.iter().any(|&k| tree.call_of(k).is_some());
                 Shape::one_of(&self.each(&pairs, names, way))
             }
             role => {
@@ -491,7 +515,28 @@ impl<'c, 'a> Following<'c, 'a> {
             (Role::Apart(_), Some(head)) if FORMS.contains(&head) => {
                 self.elements_given(given, (node, way))
             }
-            (Role::Other | Role::Apart(_), _) => Shape::of(Is::UNHEARD),
+            (Role::Other | Role::Apart(_), head) => {
+                // Nobody reads the form at the head of a call, where the parameters of a `fn` should stand or in one
+                // that is written wrong, and the model follows it all the same. In a GPU body it finds more by that
+                // than what arrives.
+                let (tree, scoped) = (self.tree, self.scoped);
+                let is_apart = |form: usize| matches!(scoped.roles[form], Role::Apart(_));
+                // The names and the expressions of a `let` or a `for-each` stand in a vector of it.
+                let within = tree.parent(node).and_then(|of| match tree.call_of(of) {
+                    Some(_) => Some(of),
+                    None => tree.parent(of),
+                });
+                let is_for_the_parameters = |form| {
+                    tree.head(form) == Some("fn") && tree.children(form).get(1) == Some(&node)
+                };
+                self.has_a_fault |= matches!(role, Role::Other)
+                    && (tree.headed_by(node).is_some()
+                        || tree.parent(node).is_some_and(is_for_the_parameters)
+                        || within.is_some_and(is_apart))
+                    && head.is_some_and(|head| THROUGH.contains(&head))
+                    && (given.iter().any(Shape::may_carry) || computes_on_the_gpu(scoped));
+                Shape::of(Is::UNHEARD)
+            }
             // Another delegate gets elements of the collections beside it.
             _ => self.elements_given(given, (node, way)),
         }
@@ -593,6 +638,9 @@ impl<'c, 'a> Following<'c, 'a> {
         match self.scoped.roles[node] {
             Role::Name(used) if self.tree.name(node).is_some() => self.used(used, names),
             Role::Bare { defop, .. } => self.operator(defop),
+            Role::Hole {
+                of: Hole::Method, ..
+            } => Shape::function(None),
             Role::BareBuilder => Shape::default(),
             _ => Shape::of(Is::NONE),
         }

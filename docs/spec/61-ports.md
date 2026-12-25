@@ -786,11 +786,15 @@ def declaration_of(name, facts):
     return next((t for t in declaring(facts.top) if text_of(t.items[1]) == name), None)
 
 
+NO_PAIRS = []             # the kinds of declarations the model knows that are not written as pairs of a keyword and its value (95-timeline)
+
+
 def of_known_kind(name, facts):
     """Does a declaration of a kind the model knows have this name, written as one or, for a Venue, with its Outputs? At
     any other it stops already (box library)."""
     found = declaration_of(name, facts)
-    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', []))
+    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', [])
+                                     or found.items[0].text in NO_PAIRS)
     return written and len(found.path) == 1 and found.items[0].text in SCANNERS
 
 
@@ -1274,6 +1278,7 @@ class Islands:
     present: dict = field(default_factory=dict)     # device -> is it there when the run begins (72-sources)
     since: dict = field(default_factory=dict)       # device -> the time since which it stands in the program (65-stored, 86-devices)
     loaded: dict = field(default_factory=dict)      # source from a file -> what stood in it when the run began (72-sources, 87-files)
+    late: dict = field(default_factory=dict)        # (tick of show, film or folder, picture) -> the picture that stands instead, None for none (87-files)
     given: dict = field(default_factory=dict)       # target of a Sink -> [(time, value)] for what the ticks gave it (86-devices)
 
     def clock(self, name):

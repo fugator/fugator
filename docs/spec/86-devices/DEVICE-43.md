@@ -34,7 +34,7 @@ Auch wenn beides vor dem ersten Tick geschieht:
 ;; @ 0 knopf :gone
 ```
 
-Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]). Wo ein `OscIn` oder `Serial` einen eigenen Ausgang `held`, `level` oder `audio` nennt, gilt der Satz nicht ([[GONE-01]]).
+Ein anderer Ausgang behält seinen letzten Wert ([[DEVICE-40]]); nur `bodies` an einem `Tracker` wird leer ([[TRACK-11]]). Wo ein `OscIn` oder `Serial` einen eigenen Ausgang `held`, `level` oder `audio` nennt, gilt der Satz nicht ([[GONE-01]]).
 
 ## Modell
 

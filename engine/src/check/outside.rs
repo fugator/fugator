@@ -43,6 +43,16 @@ impl Checker<'_, '_> {
                 self.walk_these([init]);
                 self.start_of_a_port(entry, init); // DEVICE-17
             }
+            let otherwise = device.option(":else");
+            if let Some(otherwise) = otherwise.filter(|_| device.kind.name == "File") {
+                self.walk_these([otherwise]);
+                let is_read = device
+                    .content
+                    .is_some_and(|k| outside.outputs[k].declared.is_some());
+                if let Some(entry) = device.file.as_ref().filter(|_| is_read) {
+                    self.start_of_a_port(entry, otherwise); // FILE-41
+                }
+            }
         }
         for entry in outside.islands.iter().flat_map(|island| &island.inputs) {
             self.input(entry);
@@ -168,10 +178,13 @@ impl Checker<'_, '_> {
     /// What a reader reads of `main`, `show` or a device, or of what does not exist: any type, or events
     /// of any.
     fn of_no_island(&mut self, read: &Read) -> Type {
-        let known = self
-            .known
-            .and_then(|known| known.outputs[read.output?].as_ref());
-        let value = known.map_or(ANY, |known| self.declared(known));
+        let known = self.known.zip(read.output);
+        let of = known.and_then(|(known, output)| known.outputs[output].as_ref());
+        let start = known.and_then(|(known, output)| {
+            let start = read.init.filter(|_| known.as_the_start.contains(&output))?;
+            Some(self.typ(start))
+        });
+        let value = of.map(|of| self.declared(of)).or(start).unwrap_or(ANY);
         match read.seen {
             true => self.events_of(value),
             false => value,
@@ -255,18 +268,24 @@ impl Checker<'_, '_> {
                     self.at_the_end(want, value);
                 }
             }
-            Goal::Shown(sink) => self.shown(sink, got, value),
+            Goal::Shown(sink) | Goal::Told(sink) => self.shown(sink, got, value),
             Goal::Stored(_) | Goal::None => {}
         }
         UNIT
     }
 
-    /// The type of what a program gives to an output for a picture (DEVICE-67), or to a lamp: its own type, and
-    /// where it stands for several a list of it (DEVICE-82, DEVICE-83).
+    /// The type of what a program gives to an output for a picture (DEVICE-67) or for sound, to a device as a
+    /// message, or to a lamp: its own type, and where it stands for several a list of it (DEVICE-82, DEVICE-83).
     fn shown(&mut self, sink: usize, got: Type, node: usize) {
         let outside = &self.scoped.outside;
         match outside.sinks[sink].shows {
             Shows::Picture => self.soon(Later::Presented { of: got, node }),
+            Shows::Sound(_) => self.soon(Later::Heard { of: got, node }),
+            Shows::Messages(device) => self.soon(Later::Told {
+                of: got,
+                device,
+                node,
+            }),
             Shows::Light { device, entry } => {
                 let lamp = outside.lamp(device, entry);
                 let of = self.declared(&lamp.declared);

@@ -498,6 +498,7 @@ mod tests {
                 .map(|(word, value)| (word.to_string(), value.to_string()))
                 .collect(),
             is_set_up: true,
+            fields: Vec::new(),
         }
     }
 
@@ -514,6 +515,7 @@ mod tests {
                 .map(|(word, value)| (word.to_string(), value))
                 .into(),
             is_set_up: true,
+            fields: Vec::new(),
         };
         let mut network = Network::default();
         network.opens(&[device("a")]);

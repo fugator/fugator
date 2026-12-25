@@ -267,9 +267,8 @@ def faulty(place, facts):
     t = with_merges(typing(facts))
     places = computing_for([place], facts, t)
     there = [n for place in places for n in inside(node_at(facts, place))]
-    holes, lines = set(facts.notes.get('like-holes', ())), {n.line for n in there}
-    holes |= {case for case, enum in defined_in(facts).cases.items() if enum in holes}
-    unread = [n for n in there if text_of(n) in holes or n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
+    lines = {n.line for n in there}
+    unread = [n for n in there if n.path in t.types and final_type(n, t) == ANY and in_use(n.path, t)]
     unread += [typ for interface, typ in asked_at(places, t) if None in givers(interface, typ, t)]
     return bool(unread) or any(is_error(f) and f.line in lines for rule in RULES.values() for f in rule(facts)) or stops_in(lines, facts)
 
@@ -558,10 +557,12 @@ Wie ein Beispiel ein Drehbuch schreibt, sagt [[ADR-0091]] (T1); für Fuga ist je
 | `;; @ k g :gone`, `;; @ k g :back` | das Gerät `g` verschwindet oder kommt wieder ([[ADR-0124]]) |
 | `;; @ k q v` | in der Datei oder dem Ordner der Quelle `q` steht ab jetzt `v`; mit `@ 0` steht es beim Start darin und gilt in Tick 0 ([[87-files]], [[ADR-0133]]) |
 | `;; @ k q :gone`, `;; @ k q :unreadable` | sie ist weg, oder ihr neuer Inhalt lässt sich nicht lesen |
+| `;; @ k q :late n`, `;; @ k q :late n :shows m` | Bild `n` des Films `q` ist in Tick `k` noch nicht da; es steht keines oder Bild `m` ([[87-files]], [[ADR-0165]]) |
+| `;; @ k q :late "a.jpg"` | dieses Bild des Ordners `q` ist in Tick `k` noch nicht da |
 | `;; @ k i p v` | `show` schickt `v` an den Eingang `p` der Island `i`, der kein `:from` hat |
 | `;; @ k c v` | der Fader des Controls `c` steht ab Tick `k` auf `v` |
 | `;; @ k t` | der Trigger `t` löst in Tick `k` aus |
-| `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z` ([[74-time]]) |
+| `;; @ k wall-clock z` | die Wanduhr steht in Tick `k` auf `z`; hinter Kommas folgen die Umstellungen ihrer Zone ([[74-time]]) |
 
 `v` ist ein Ausdruck in Fuga, umgebungsfrei wie ein `:init` ([[PORT-22]]), mit den Definitionen des Programms; das Modell rechnet ihn, wenn der Lauf beginnt. Zeilen mit demselben `k` gelten in der Folge, in der sie stehen. Eine Zeile, die mit `;; @` beginnt und nicht so geschrieben ist, ein Wort, das kein Gerät, keine Island, kein Control und kein Trigger des Programms ist, ein Ausgang, den das Gerät nicht hat, ein Eingang, den die Island nicht hat, ein Wert, der nicht genau ein Ausdruck ist, und ein Drehbuch in einem Block mit Trennzeilen ([[ADR-0076]]) lehnt das Werkzeug ab, wie die Trennzeilen eine falsch geschriebene ablehnen. Was die Show mit `Send` an einen Eingang mit `:from` schickt, prüft das Paket der Show-Engine (P2 in [[ADR-0090]]); dort hält der Lauf am Kasten `show-engine` in [[63-transitions]] an.
 
@@ -650,6 +651,24 @@ def one_expression(n, text, wrong):
     return written[0]
 
 
+LATE = ':late'            # what the script says of a picture that is not there yet
+
+
+def late_picture(kind, text):
+    """(the picture that is not there, the one that stands instead or None for none), as such a line names them: a film
+    by their numbers, a folder one by its name; None where the line is written otherwise."""
+    try:
+        items = read(text)
+    except ReadError:
+        return None
+    words, given = [[text_of(item) for item in items[n::2]] for n in (0, 1)]
+    if kind == 'Images' and words == [LATE] and len(given) == 1 and is_string(items[1]):
+        return string_of(given[0]), None
+    if kind == 'Video' and words in ([LATE], [LATE, ':shows']) and len(given) == len(words) and all(map(str.isdecimal, given)):
+        return (*map(int, given), None)[:2]
+    return None
+
+
 CONTENT, UNREADABLE = ':content', ':unreadable'      # the output of a source from a file that no program names: what stands in it; what the script says of a content that no one can read
 
 
@@ -657,6 +676,11 @@ def content_line(k, n, word, tree, text, wrong):
     """A line for a source from a file (T1 in ADR-0133): what stands in it from then on, that it is gone, or that its new content cannot be read."""
     if text in (':gone', UNREADABLE):
         return ScriptLine(k, n, 'device', word, text, None, UNIT)
+    if text.startswith(LATE):
+        value = late_picture(tree.items[0].text, text)
+        if value is None:
+            raise wrong
+        return ScriptLine(k, n, 'device', word, LATE, None, value)
     written = one_expression(n, text, wrong)
     try:
         value = DEVICES[tree.items[0].text].content(written)
@@ -802,6 +826,10 @@ def new_content(islands, line):
     tree = islands.heads.devices[g]
     if not set_up(tree):
         raise ValueError(f'Zeile {line.line}: {g} nennt keine Datei')
+    if line.port == LATE:
+        if islands.late.setdefault((line.k, g, line.value[0]), line.value[1]) != line.value[1]:
+            raise ValueError(f'Zeile {line.line}: für dieses Bild steht in Tick {line.k} schon ein anderes')
+        return
     if there:
         of_port(islands.heads.outside[(g, CONTENT)], line.value, f'Zeile {line.line}: {g} enthält', islands.trees)
         if (g in islands.loaded or (g, CONTENT) in islands.letters) and says(tree, ':watch', 'false'):

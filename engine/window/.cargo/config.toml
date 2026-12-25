@@ -1,0 +1,8 @@
+# What Cargo builds here goes where git and `risk` already leave it out: into the folder target of the engine.
+[build]
+target-dir = "../target/window"
+
+# One test after the other, as in ../gpu: the GPU made of software that Windows brings dies now and then where one test
+# gives its device back while another draws.
+[env]
+RUST_TEST_THREADS = "1"

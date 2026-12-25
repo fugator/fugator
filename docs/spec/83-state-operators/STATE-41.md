@@ -93,6 +93,11 @@ Bringt erst der Aufruf eines Operators das Bild an eine Typvariable, zeigt der T
 (neu (generate (rel 1.0) (fn [p] 1.0)))
 ```
 
+```fuga clean open=raster-signatures size=2x1
+(defop ruhig [(x t)] -> t (debounce x 0.1))
+(count (ruhig [(generate (rel 1.0) (fn [p] 1.0))]))
+```
+
 ## Modell
 
 ```python

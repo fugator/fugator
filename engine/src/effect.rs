@@ -24,6 +24,8 @@ pub(crate) enum Goal {
     /// What an `output` gives something to (PORT-47, DEVICE-62): this one of
     /// [`Outside::sinks`](crate::port::Outside).
     Shown(usize),
+    /// A device that takes messages (PORT-13, PORT-48): this one of the same.
+    Told(usize),
     /// A `Stored` (STORE-01): this one of [`Declarations::all`](crate::stored::Declarations).
     Stored(usize),
     /// None that the program has, or one that the engine does not know.

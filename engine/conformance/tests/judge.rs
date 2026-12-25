@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, Texels, Value, run};
+use fugator::{Civil, Outcome, Program, Recording, Texels, Value, Voice, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -61,6 +61,13 @@ const VALUES: &[&str] = &[
     "now",
     "tick-dt",
     "(seconds -2.5)",
+    "2026-12-24",
+    "(if (prev true false) 0001-03-01 9999-12-31)",
+    "(if (prev true false) 23:59:59 00:00)",
+    "wall-clock.time\n;; @ 0 wall-clock 2026-12-24T23:59:59.99+05:30",
+    "wall-clock\n;; @ 0 wall-clock 1969-12-31T23:59:59.5Z\n;; @ 2 wall-clock 2026-12-31T23:59:59.99Z",
+    "[(Some 18:30) (None)]",
+    "(let [d 2026-12-24] d.weekday)",
     "(id-of 1)",
     "(let [x (+ (prev x 0.5) 1)] [0.1 x -0.0])",
     "[(list Int) [7] [1 2]]",
@@ -69,8 +76,15 @@ const VALUES: &[&str] = &[
     "(append (pool Float :domain :cpu :capacity 4) [0.1 7])",
     "(filter (pool Int :domain :cpu :capacity 3 :init (fn [i] i)) (fn [x] (not (= x 1))))",
     "(defrecord P (a Int))\n(pool P :domain :cpu :capacity 2 :init (fn [i] (P :a i)))",
+    "(let [n (+ (prev n 0) 1)] (pair n (pair \"7.0} \" [0.1 -0.0])))",
+    "(let [n (+ (prev n 0) 1)] {n 7 2 n (* n 5) 1})",
+    "[{} {\"a} \" (Some 0.1) \"|b\" (None)}]",
     "(defisland a :tick 240 :out [(e (Events Float))]\n  (let [c (+ (prev c 0.0) 0.1)] (send c -> e)))\n(port a e)",
     "(defisland a :tick 120 :out [(e (Events String))] (send \"7.0|\" -> e))\n(port a e)",
+    "(silence)",
+    "(Sound a :file \"a.wav\")\n(let [n (+ (prev n 0) 1)] (+ (* 0.1 (audio a)) (audio a (seconds 0.5))))\n;; @ 0 a (Sound :duration 7)",
+    "[(WriteText \"7.0\" \"a|\") (WriteText \"a\" \"\")]",
+    "(let [] (WriteImage \"a.png\" (fill (pixels 2 1) (rgb 0.1 0.5 7.0))))",
 ];
 
 /// The first text the engine reports an error at, with the findings as `model.py` writes them.
@@ -149,7 +163,7 @@ fn values(findings: &[(String, u32)], shown: &[String], effects: Option<&str>) -
 /// The findings and values the engine gives a text in four ticks, `None` in a tick without a value.
 /// It gives no effect at any of these texts: the test below says so to the comparison.
 fn given(text: &str) -> (Vec<(String, u32)>, Vec<Option<Value>>) {
-    match run(&Program::new(text), &Recording::ticks(4)) {
+    match run(&Program::new(text), &Recording::of_block(text, 4)) {
         Outcome::Values { findings, ticks } if ticks.iter().all(|t| t.effects.is_empty()) => (
             findings.into_iter().map(|f| (f.code, f.line)).collect(),
             ticks.into_iter().map(|tick| tick.value).collect(),
@@ -201,6 +215,13 @@ fn shown(value: &Option<Value>) -> String {
             let payload: String = payload.iter().map(|v| format!(" {}", one(v))).collect();
             format!("({name}{payload})")
         }
+        Some(Value::Pair(parts)) => format!("(pair {} {})", one(&parts[0]), one(&parts[1])),
+        Some(Value::Map(entries)) => {
+            let entries = entries
+                .iter()
+                .map(|(k, v)| format!("{} {}", one(k), one(v)));
+            format!("{{{}}}", entries.collect::<Vec<_>>().join(" "))
+        }
         Some(Value::List(values)) => in_a_row(values.iter().map(one).collect()),
         Some(Value::Pool { places, on_the_gpu }) => {
             let of = if *on_the_gpu { "gpu" } else { "" };
@@ -209,14 +230,87 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Civil(Civil::Date, days)) => day(*days),
+        Some(Value::Civil(Civil::TimeOfDay, micros)) => time_of_day(*micros),
+        Some(Value::Civil(Civil::WallTime, micros)) => {
+            let of_a_day = 86_400_000_000;
+            let (days, time) = (micros.div_euclid(of_a_day), micros.rem_euclid(of_a_day));
+            format!("{}T{}Z", day(days), time_of_day(time))
+        }
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+        Some(Value::Audio(voices)) => sounds(voices.iter().map(voice).collect()),
+        Some(Value::ToWrite { name, content }) => to_write(content, &json(name), &one(content)),
+        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
+    }
+}
+
+/// The day so many days after 1970-01-01, found by going there year by year and month by month.
+fn day(days: i64) -> String {
+    let is_a_leap_year = |year: i64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let (mut year, mut left) = (1970, days);
+    let length = |year| 365 + i64::from(is_a_leap_year(year));
+    while left < 0 {
+        year -= 1;
+        left += length(year);
+    }
+    while left >= length(year) {
+        left -= length(year);
+        year += 1;
+    }
+    let february = 28 + i64::from(is_a_leap_year(year));
+    let mut month = 1;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if left < length {
+            break;
+        }
+        left -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}", left + 1)
+}
+
+/// A time of day of so many microseconds, without zeros at the end of a fraction.
+fn time_of_day(micros: i64) -> String {
+    let seconds = micros / 1_000_000;
+    let [hour, minute, second] = [seconds / 3600, seconds / 60 % 60, seconds % 60];
+    let whole = format!("{hour:02}:{minute:02}:{second:02}");
+    match micros % 1_000_000 {
+        0 => whole,
+        rest => format!("{whole}.{}", format!("{rest:06}").trim_end_matches('0')),
     }
 }
 
 /// The text of a value that is there.
 fn one(value: &Value) -> String {
     shown(&Some(value.clone()))
+}
+
+/// The units of time in a second (TIME-01).
+const SECOND: i128 = 254_016_000_000;
+
+/// A voice as the model writes it: how loud it is, whose it is and where it begins.
+fn voice(of: &Voice) -> String {
+    let begin = one(&Value::Float((of.time as f64 / SECOND as f64) as f32));
+    let factor = match of.factor == 1.0 {
+        true => String::new(),
+        false => one(&Value::Float(of.factor)) + "*",
+    };
+    format!("{factor}{}@{begin}", of.name)
+}
+
+/// A sound as the model writes it, from the texts of its voices.
+fn sounds(voices: Vec<String>) -> String {
+    format!("Ton[{}]", voices.join("|"))
+}
+
+/// What a folder takes, as the model writes it, from the texts of its name and of what it holds.
+fn to_write(content: &Value, name: &str, whole: &str) -> String {
+    let kind = match content {
+        Value::Raster { .. } => "WriteImage",
+        _ => "WriteText",
+    };
+    format!("{kind}[{name}|{whole}]")
 }
 
 /// The text of a place of a pool, which can be empty.
@@ -423,6 +517,35 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.push(texts.join(" "));
             others
         }
+        Some(Value::Pair(parts)) => {
+            let whole = |texts: &[String]| format!("(pair {})", texts.join(" "));
+            let [a, b] = parts.each_ref().map(one);
+            let mut others = with_another_part(&parts[..], whole);
+            others.push(whole(&[b.clone(), a.clone()]));
+            others.push(whole(std::slice::from_ref(&a)));
+            // As a list, as a vector, and as an entry of a map.
+            others.push(in_a_row(vec![a.clone(), b.clone()]));
+            others.push(format!("({a} {b})"));
+            others.push(format!("{{{a} {b}}}"));
+            others
+        }
+        Some(Value::Map(entries)) => {
+            let whole = |texts: &[String]| format!("{{{}}}", texts.join(" "));
+            let parts = entries.iter().flat_map(|(k, v)| [k.clone(), v.clone()]);
+            let parts: Vec<Value> = parts.collect();
+            let texts: Vec<String> = parts.iter().map(one).collect();
+            let mut others = with_another_part(&parts, whole);
+            // The entries stand in the order in which their keys came first (DATA-14).
+            let turned: Vec<String> = texts.chunks(2).rev().flatten().cloned().collect();
+            others.push(whole(&turned));
+            others.push(whole(&texts[2.min(texts.len())..]));
+            others.push(whole(
+                &[&texts[..], &["0".to_string(), "0".to_string()]].concat(),
+            ));
+            others.push(in_a_row(texts.clone()));
+            others.push(texts.join(" ") + ".");
+            others
+        }
         Some(Value::Curve(vertices)) => with_other_vertices(vertices, "curve", "mesh"),
         Some(Value::Mesh(vertices)) => with_other_vertices(vertices, "mesh", "curve"),
         Some(Value::Case { name, payload }) => {
@@ -481,6 +604,12 @@ fn others(value: &Option<Value>) -> Vec<String> {
             format!("(ShowTime {units})"),
             units.to_string(),
         ],
+        Some(Value::Civil(of, count)) => {
+            let next = [1, -1].map(|step| shown(&Some(Value::Civil(*of, count + step))));
+            let same = shown(value);
+            let others = [json(&same), format!("{same}0"), count.to_string()];
+            next.into_iter().chain(others).collect()
+        }
         Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
         Some(Value::List(values) | Value::Events(values)) => {
             let texts: Vec<String> = values.iter().map(one).collect();
@@ -488,6 +617,40 @@ fn others(value: &Option<Value>) -> Vec<String> {
             others.extend(with_another_part(values, |texts| in_a_row(texts.to_vec())));
             others
         }
+        Some(Value::Audio(voices)) => {
+            let texts: Vec<String> = voices.iter().map(voice).collect();
+            let mut others = another_row(&texts, sounds);
+            for (k, of) in voices.iter().enumerate() {
+                let later = Voice {
+                    time: of.time + SECOND,
+                    ..of.clone()
+                };
+                let louder = Voice {
+                    factor: of.factor.next_up(),
+                    ..of.clone()
+                };
+                let other = Voice {
+                    name: of.name.clone() + "0",
+                    ..of.clone()
+                };
+                let wrong = [&later, &louder, &other].map(|of| sounds(with(&texts, k, &voice(of))));
+                others.extend(wrong);
+            }
+            others
+        }
+        Some(Value::ToWrite { name, content }) => {
+            let (name, whole) = (json(name), one(content));
+            let mut others = vec![
+                to_write(content, &json("other"), &whole),
+                to_write(&Value::Unit, &name, &whole).replacen("Text", "Texts", 1),
+                name.clone(),
+            ];
+            others.extend(with_another_part(&[(**content).clone()], |of| {
+                to_write(content, &name, &of[0])
+            }));
+            others
+        }
+        Some(of @ Value::Medium(_)) => unreachable!("no text here gives {of:?}"),
     };
     others.retain(|other| *other != shown(value));
     others
