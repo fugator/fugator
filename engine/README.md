@@ -950,12 +950,12 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
   (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
   begin (#746).
-- A film of 1920 x 1080 texels that a program shows as it is keeps its time with `fugator-media play` on four processors
-  as long as nobody asks for the pictures. In the window each picture still goes over the CPU, which makes its numbers
-  for the screen: there ticks are late at that size, and at 1280 x 720 they are not. What computes over all its texels
-  does not keep its time on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three
-  ticks. A `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind,
-  and its sound goes back to where it is, again and again.
+- A film of 1920 x 1080 texels that a program shows as it is keeps its time on four processors, with
+  `fugator-media play` as long as nobody asks for the pictures, and in the window but for a tick here and there, not
+  counting what it takes to draw there, which was not measured. What computes over all its texels does not keep its
+  time on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three ticks. A
+  `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind, and its
+  sound goes back to where it is, again and again.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound, at which device it plays and how.
 

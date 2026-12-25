@@ -112,9 +112,8 @@ that is ready, hands it to the desk, and draws. With 60 ticks a second it draws 
 where someone does something there.
 
 A picture goes from the GPU that computes it over the CPU to the GPU that draws it, also where both are the same: the
-engine gives values, and keeps the device to itself. On that way the CPU makes the numbers of a screen out of light,
-which for 1920 by 1080 texels in colour took it about 40 ms here, more than a tick has. What the way costs besides, and
-whether a program and its window hinder each other on one card, needs a computer with a graphics card.
+engine gives values, and keeps the device to itself. What that way costs, and whether a program and its window hinder
+each other on one card, needs a computer with a graphics card.
 
 The desk knows neither a window nor a GPU. It takes what `fugator::command::perform` tells and gives lines, so the
 tests move a mouse over it without a screen. In the cloud, or wherever there is no screen, `Xvfb` gives one for the
