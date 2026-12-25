@@ -63,6 +63,7 @@ impl Walk<'_, '_, '_> {
         taking: &[bool],
         active: &[bool],
     ) -> Vec<bool> {
+        let now = self.cells.ticks + 1;
         let bits = self.cells.branches.entry(branch);
         let bits = bits.or_insert_with(|| vec![Branch::default(); active.len()]);
         let entering: Vec<bool> = bits
@@ -73,7 +74,9 @@ impl Walk<'_, '_, '_> {
                 if active[lane] {
                     (bit.was, bit.known) = (taking[lane], true);
                 }
-                bit.entries += u64::from(entering);
+                if entering {
+                    bit.entered = now;
+                }
                 entering
             })
             .collect();

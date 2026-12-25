@@ -923,7 +923,7 @@ impl<'t> Walk<'t, '_, '_> {
             Column::keep(&mut cell, column);
             self.cells.values.extend(cell.map(|cell| (place, cell)));
         }
-        self.cells.ran = true;
+        self.cells.ticks += 1;
     }
 
     /// The column of a node of the code of this instance, if it has been computed in any lane.

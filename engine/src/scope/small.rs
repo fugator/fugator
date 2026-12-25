@@ -72,11 +72,13 @@ const UNKNOWN: Stands = 4;
 
 /// Whether a call with this head can be an expression that the text describes. None is one of a type or a
 /// declaration, of a form that stands elsewhere, or of a name that has a value; of `catch`, `frame`, `try` and
-/// `hold-when` the text says only what they are called.
+/// `hold-when` the text says only what they are called, and so it is of a `cond` that is still there: it is not written
+/// as it must be (COND-05).
 fn is_of_an_expression(head: &str) -> bool {
     let is_none = matches!(
         head,
         "catch"
+            | "cond"
             | "frame"
             | "try"
             | "hold-when"

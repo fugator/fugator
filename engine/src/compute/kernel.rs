@@ -1478,7 +1478,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
                         // True in the first tick (ENTER-03).
-                        [None, None] => !walk.cells.ran,
+                        [None, None] => !walk.cells.ran(),
                     };
                     self.outside(Scalar::Bool(entered))?
                 }
