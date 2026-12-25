@@ -504,8 +504,12 @@ TYPERS['texture'] = typed_read(lambda node, t: PICTURE)
 def eval_texture(node, env, run):
     args, options = call_parts(node)
     kind = run.island.islands.heads.devices[args[0].text].items[0].text
-    otherwise = evaluate(options[':else'], env, run) if ':else' in options else None
-    which = evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else None
+
+    def asked():
+        return evaluate(args[1], env, run) if kind == 'Images' else time_read(node, args, options, env, run) if kind == 'Video' else None
+    given = {word: evaluate(options[word], env, run) if word == ':else' else asked()
+             for word in (options if ':on' in options else ['', *options])}                  # in the order of the text (FAIL-19)
+    otherwise, which = given.pop(':else', None), *given.values()
     return picture_of(args[0].text, which, node, run, otherwise)
 
 

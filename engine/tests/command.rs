@@ -5,7 +5,8 @@
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
 
-use fugator::{Finding, Outcome, Program, Recording, run};
+use fugator::shown::readable_value;
+use fugator::{Finding, Outcome, Place, Program, Recording, run};
 
 /// Programs with values and effects, with findings beside values, with errors, and with a stop.
 const PROGRAMS: &[&str] = &[
@@ -34,7 +35,7 @@ fn fugator(args: &[&str], input: &str) -> Output {
 }
 
 /// What the engine says to a program, as the command writes it down: a line for each finding, then one
-/// for each tick with its value and its effects in their order, or one for the reason to stop.
+/// for each tick with its value and its effects in their order, or one for the reason to stop with its place.
 fn lines(program: &str, ticks: usize) -> Vec<String> {
     let outcome = run(&Program::new(program), &Recording::of_block(program, ticks));
     let of = |findings: &[Finding]| -> Vec<String> {
@@ -43,20 +44,27 @@ fn lines(program: &str, ticks: usize) -> Vec<String> {
     };
     match outcome {
         Outcome::Error { findings } => of(&findings),
-        Outcome::Stop { reason, findings } => {
+        Outcome::Stop {
+            reason,
+            findings,
+            at,
+        } => {
             let mut out = of(&findings);
-            out.push(format!("stops    {reason}"));
+            let at = at.map_or(String::new(), |Place { word, line }| {
+                let word = word.map_or(String::new(), |word| format!(": {word}"));
+                format!("{word}, line {line}")
+            });
+            out.push(format!("stops    {reason}{at}"));
             out
         }
         Outcome::Values { findings, ticks } => {
             let mut out = of(&findings);
             for (k, tick) in ticks.iter().enumerate() {
-                let mut line = match &tick.value {
-                    Some(value) => format!("tick {}   {value:?}", k + 1),
-                    None => format!("tick {}   no value", k + 1),
-                };
+                let shown = |value| readable_value(value, usize::MAX);
+                let value = tick.value.as_ref().map_or("no value".to_string(), shown);
+                let mut line = format!("tick {}   {value}", k + 1);
                 for effect in &tick.effects {
-                    line += &format!("   {:?} -> {}", effect.value, effect.target);
+                    line += &format!("   {} -> {}", shown(&effect.value), effect.target);
                 }
                 out.push(line);
             }
@@ -91,7 +99,11 @@ fn the_programs_have_answers_of_every_sort() {
 fn the_command_prints_what_the_engine_says() {
     for program in PROGRAMS {
         let output = fugator(&["run", "-"], program);
-        assert!(output.status.success(), "{program:?}");
+        // A program that gives nothing ends the command with 1.
+        let outcome = run(&Program::new(program), &Recording::of_block(program, 4));
+        let gives = matches!(outcome, Outcome::Values { .. });
+        let code = output.status.code();
+        assert_eq!(code, Some(if gives { 0 } else { 1 }), "{program:?}");
         assert_eq!(printed(&output), lines(program, 4), "{program:?}");
         assert!(output.stderr.is_empty(), "{program:?}");
     }

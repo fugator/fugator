@@ -24,6 +24,8 @@ Der Leser macht aus den Modulen eines Programms die Bäume eines Programms ([[10
 
 Wo ein Wort einen Namen meint, den das Modul nicht sieht, schreibt der Leser es trotzdem auf den Namen um, den es meinen könnte, und merkt es sich; der Befund steht dann bei der Regel, die ihn meldet ([[MOD-12]], [[MOD-13]], [[MOD-23]]), und was an diesem Wort hängt, bekommt keinen eigenen Befund („Was wegen der Ursache ohne Wert bleibt, steht in ihr und ist keine eigene Meldung.“, `ne-abschluss.md` 9 Punkt 2).
 
+Welchen Namen ein Wort meint, hängt an seiner Stelle im Aufruf, und in einer Kette `|>` steht das erste Wort nicht dort: In `(|> p/hell (control))` nennt `p/hell` eine Deklaration, denn die Kette schreibt `(control p/hell)` aus ([[DEFOP-31]]). Was eine Kette ist, hängt wieder an den Namen, denn eine Bindung kann `|>` verdecken ([[LET-11]]). Deshalb liest der Leser ein Programm mit Ketten mehrmals: Er setzt an die Stelle jeder Kette, die er findet, ihren Aufruf und liest die Module neu, bis er keine mehr findet; in einer Deklaration, die eine Kette ausschreibt, sieht er die nächste erst dann.
+
 Nicht umgeschrieben werden die Wörter, die keinen Namen eines Moduls nennen: das Feld eines Records oder eines Payloads, der Name einer Island, eines Ports, eines Controls und einer Deklaration, ein Ziel hinter `->` und alles in `module` und `use`. Ein Wort, das ein `let`, ein Parameter oder ein Muster bindet, schreibt der Leser im ganzen Modul gleich um; so bleibt die Bindung, was sie war ([[LET-08]]).
 
 ```python
@@ -157,9 +159,10 @@ def public(module, unique=False):
 
 def in_program(module, name, kind, many):
     """The name of a definition in a program of more than one module: with the number of its module in braces, as
-    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30). An
-    island and a declaration keep their names (MOD-15), and so does what has the name of a core form (LET-10)."""
-    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES and name not in BUILT_IN
+    well as a type, a case or an interface that has the name of one of the library, which it hides (MOD-30), or of
+    one of the language, from which the checker tells it by the number (MOD-31). An island and a declaration keep
+    their names (MOD-15), and so does what has the name of a core form (LET-10)."""
+    hides = kind in ('type', 'case', 'interface') and name in LIBRARY_NAMES
     return name if kind in UNIQUE or name in CORE_FORMS or not (many or hides) else f'{name}{{{module.index}}}'
 
 
@@ -287,7 +290,7 @@ def names_itself(tree):
 def island_entries(node):
     """(i, j, entry) for each entry (name Typ :from i …) in a vector of the head of an island or of a device."""
     return [(i, j, e) for i, v in enumerate(node.items) if isinstance(v, Seq) and v.open == '['
-            for j, e in enumerate(v.items) if isinstance(e, Seq)]
+            for j, e in enumerate(v.items) if isinstance(e, Seq) and e.items]
 
 
 def named_after(node, *words):
@@ -402,8 +405,30 @@ NAMELESS = []             # functions(defop, owned) -> True for a defop whose na
 
 
 def modules_read(text, trees):
-    """The trees of the program a text writes: the root module and what use reaches from it, with the names of the
-    program; and what the reader found about the modules."""
+    """The trees of the program a text writes, with the calls in the place of the chains of |>: what a word names hangs on
+    its place in its call (DEFOP-31), and what is a chain hangs on the names; so chains are looked for until there is none."""
+    while '|>' in text and (chains := chains_in(in_one(text, trees, True))):
+        trees = tuple(placed(without_chains(tree, tree.path, chains), tree.path) for tree in trees)
+    return in_one(text, trees)
+
+
+def chains_in(program):
+    """The places, as the text has them, of the chains of |> in a program of all trees of its modules."""
+    at = {place: tree.path for m in program.modules.program for place, tree in zip(m.places, m.forms)}
+    return {at[node.path[:1]] + node.path[1:] for node, whole in scanned(program).notes.get('chains', [])}
+
+
+def without_chains(node, path, chains):
+    """The tree as the module writes it, with its call in the place of each chain at one of these places."""
+    if isinstance(node, Atom):
+        return node
+    node = Seq(node.open, tuple(without_chains(item, path + (i,), chains) for i, item in enumerate(node.items)), node.line)
+    return piped(node, lambda e: e.items[0].text == 'for-each') if path in chains else node
+
+
+def in_one(text, trees, every=False):
+    """The root module and what use reaches from it as the trees of one program, with the names of the program; and what
+    the reader found about the modules. every: also the expressions that do not belong to it (MOD-25)."""
     block = pieces(text, trees)
     program = reached(block)
     many, flat, forced, outside = len(program) > 1, [], [], []
@@ -418,7 +443,7 @@ def modules_read(text, trees):
         if s.outside:
             outside.append(m)
         for tree in m.forms:
-            if m.index and not definition(tree, m.forms, s.brought):
+            if m.index and not every and not definition(tree, m.forms, s.brought):
                 m.dropped.append(tree)
                 continue
             k = len(flat)
@@ -432,7 +457,13 @@ def modules_read(text, trees):
     return out
 
 
-PROGRAMS.append(modules_read)
+def modules_anew(trees, out, now):
+    """What the reader found about the modules holds for the program written anew; a word stands at its new place."""
+    out.modules = replace(trees.modules, forced=[(code, now[place], word, m) for code, place, word, m in trees.modules.forced])
+
+
+PROGRAMS.insert(0, modules_read)      # first: what else the reader does, it does to one program (10-reading)
+ANEW.append(modules_anew)
 
 
 BESIDE = []               # functions(program) -> the program as the run computes it, where its last tree is one that read_beside read (84-own-signs)
@@ -445,16 +476,15 @@ def read_beside(modules, tree, place):
     return renamed(tree, place, *in_names(s, m, modules.program, forced)), forced
 ```
 
-Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]) und die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
+Danach schreibt er die Umschreibungen aus, `(prev x start :reset c)` und `hold-when` ([[40-state]]), in einer Zeile des Drehbuchs auch die Pipe `|>` ([[DEFOP-31]]): Erst jetzt steht fest, welchen Namen ein Modul meint, und ob eine Bindung das Wort `hold-when` oder `|>` verdeckt. Was der Leser zu einem Wort notiert hat, bleibt bei seinem Knoten.
 
 ```python
 def written_out(text, trees):
-    """The program with the tree in the place of each rewriting of REWRITES and of each chain of |>, every node with its
-    new way from the root; the words the reader noted keep their nodes (chapter 70). Again while there are chains: in a
-    declaration that a chain writes out, the scanner sees the next one only then."""
-    if not any(word in text for word in ('|>', ':reset', 'hold-when')):
+    """The program with the tree in the place of each rewriting of REWRITES and, beside it, of each chain of |> (10-reading
+    writes it anew)."""
+    if not any(word in text for word in ('|>', ':reset', 'hold-when', 'try')):
         return trees
-    facts, moved = scanned(trees), {}
+    facts = scanned(trees)
     chains = {node.path: whole for node, whole in facts.notes.get('chains', [])}
 
     def over(node, around):
@@ -462,18 +492,10 @@ def written_out(text, trees):
             return node
         node = chains.get(node.path, node)
         head = built_in(node, facts)
-        whole = Seq(node.open, tuple(over(item, around + 'v' if head == 'hold-when' else around) for item in node.items), node.line, node.path)
+        holds = head == 'hold-when' or head == 'try' and ':hold' in map(text_of, node.items)
+        whole = Seq(node.open, tuple(over(item, around + 'v' * holds) for item in node.items), node.line, node.path)
         return head in REWRITES and REWRITES[head](whole, around) or whole
-
-    def settled(node, path):
-        moved.setdefault(node.path, path)
-        if not isinstance(node, Seq):
-            return Atom(node.text, node.line, path)
-        return Seq(node.open, tuple(settled(item, path + (i,)) for i, item in enumerate(node.items)), node.line, path)
-    out = type(trees)(settled(over(tree, 'v'), tree.path) for tree in trees)
-    out.modules = trees.modules
-    out.modules.forced[:] = [(code, moved[place], word, m) for code, place, word, m in out.modules.forced]
-    return written_out(text, out) if chains else out
+    return written_anew(trees, [over(tree, 'v') for tree in trees])
 
 
 PROGRAMS.append(written_out)
@@ -531,6 +553,7 @@ ValueError: das 2. Modul des Blocks hat kein (module …), und kein use kann es 
 def scan_module(node, scope, owner, facts):
     if len(node.path) > 1:
         facts.note('nested-modules', node)
+        apart(node, (), scope, owner, facts)             # like a hole (FIND-12)
 
 
 SCANNERS['use'] = scan_module

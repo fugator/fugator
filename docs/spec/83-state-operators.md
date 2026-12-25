@@ -177,7 +177,7 @@ def same_in_branches(facts):
     calls = [node for node, what in facts.notes.get('state-calls', [])]
     for name in sorted({node.items[0].text for node in calls}):
         sites = [node for node in calls if node.items[0].text == name]
-        if len(sites) > 1 and any(branch_between(facts.top[node.path[0]], node, facts) for node in sites):
+        if len(sites) > 1 and any(branch_between(facts.top[node.path[0]], node, facts, stairs=True) for node in sites):
             leave_open(facts, 'instances', f'{name} hat Zustand und steht an {len(sites)} Stellen, eine davon in einem Zweig')
 
 

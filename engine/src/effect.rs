@@ -11,13 +11,19 @@ pub(crate) const SIGNATURES: &str = "signatures";
 /// The targets that the show brings (EFFECT-07, PORT-13).
 pub(crate) const BUILT_IN: [&str; 2] = ["show", "system"];
 
-/// What the target of a `send` or a `Save` is.
+/// The box of the model at what `show` and `system` take as a message.
+pub(crate) const TARGETS: &str = "builtin-targets";
+
+/// What the target of a `send`, an `output` or a `Save` is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Goal {
     /// An output of `main` (PORT-32): this one of [`Outside::outputs`](crate::port::Outside).
     Main(usize),
     /// An output of the island in whose body the `send` stands (PORT-13).
     Own(usize),
+    /// What an `output` gives something to (PORT-47, DEVICE-62): this one of
+    /// [`Outside::sinks`](crate::port::Outside).
+    Shown(usize),
     /// A `Stored` (STORE-01): this one of [`Declarations::all`](crate::stored::Declarations).
     Stored(usize),
     /// None that the program has, or one that the engine does not know.
@@ -38,12 +44,11 @@ pub(crate) fn head_of<'a>(tree: &Tree<'a>, node: usize) -> Option<&'a str> {
     }
 }
 
-/// The name of the target of a `send` or a `Save`.
+/// The name of the target of a `send`, an `output` or a `Save`.
 pub(crate) fn target_of<'a>(tree: &Tree<'a>, act: usize) -> Option<&'a str> {
-    let place = if head_of(tree, act) == Some("Save") {
-        1
-    } else {
-        3
+    let place = match head_of(tree, act) {
+        Some("Save" | "output") => 1,
+        _ => 3,
     };
     tree.leaf(*tree.children(act).get(place)?)
 }

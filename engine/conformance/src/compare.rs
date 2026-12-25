@@ -180,7 +180,12 @@ pub fn judge(said: &Said, outcome: &Outcome) -> Judgement {
         );
     }
     match (said, outcome) {
-        (_, Outcome::Stop { reason, findings }) => match foreign(findings, model) {
+        (
+            _,
+            Outcome::Stop {
+                reason, findings, ..
+            },
+        ) => match foreign(findings, model) {
             Some(f) => Judgement::Deviation(format!(
                 "the engine stops with {} in line {}, which the model does not give",
                 f.code, f.line
@@ -402,6 +407,7 @@ mod tests {
         Outcome::Stop {
             reason: reason.to_string(),
             findings,
+            at: None,
         }
     }
 

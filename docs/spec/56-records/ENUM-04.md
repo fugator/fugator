@@ -6,7 +6,7 @@ status: decided
 decisions:
   - "[[ADR-0063]]"
   - "[[ADR-0080]]"
-implementation: "`Some` und `None` bringt [[LIB-44]]; an `Ok` und `Err` halten `type_from` in [[54-types]] und `pattern_type` in [[58-match]] an `library` an"
+implementation: "`Some` und `None` bringt [[LIB-44]], `Ok` und `Err` [[88-failure]]"
 ---
 # ENUM-04 Ok, Err, Some, None
 
@@ -31,9 +31,14 @@ Im Muster eines anderen Typs ist `Some` ein Fall eines anderen Typs ([[MATCH-04]
   ((Some x) 1))
 ```
 
-`Ok` und `Err` gehören zu `Result` der Bibliothek, das ein späteres Paket bringt; das Modell kennt sie nicht und hält an (Kasten `library` in [[20-expressions]]):
+`Ok` und `Err` gehören zu `Result` der Bibliothek ([[FAIL-27]]):
 
-```fuga clean open=library
+```fuga clean
 (let [x (Ok 1)]
   x)
+```
+
+```fuga clean value=1
+(let [x (Ok 1)]
+  (match x ((Ok n) n) ((Err e) 0)))
 ```

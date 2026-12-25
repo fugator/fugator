@@ -99,8 +99,8 @@ def unseen_type(port, start, events, t):
 
 def typed_readers(facts):
     """Does what the checker says depend on the type of what main sends, a trigger fires or merge gives? It types the
-    program again with these types: a finding more or less, a stop more, or a number literal of another type, and the
-    model stops."""
+    program again with these types: a finding more or less, a stop more, a number literal of another type or another
+    case a match lacks, and the model stops."""
     first, heads = typing(facts), island_heads(facts.top)
     reads = first.facts.notes.get('unseen-reads', set())
     sent = first.facts.notes.get('main-port-types', {})
@@ -117,7 +117,13 @@ def differs(first, second):
     kinds = {n.path: resolved(v) for n, v in second.literals}
     return ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys()]
             + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if resolved(v) != kinds[n.path]]
-            + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+            + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in first.facts.undetermined])
+
+
+def cases_apart(first, second):
+    """The missing cases of a match that only one of the two typings names (HOLE-02)."""
+    lacks, before = [{(node.line, *rows) for node, rows in t.facts.notes.get('missing-cases', {}).values()} for t in (second, first)]
+    return [f'ein fehlender Fall in Zeile {line}' for line, *cases in lacks ^ before]
 
 
 AFTER.append(typed_readers)
@@ -744,11 +750,12 @@ NO_PAIRS = []             # the kinds of declarations the model knows that are n
 
 
 def of_known_kind(name, facts):
-    """Does a declaration of a kind the model knows have this name, written as one? At any other it stops already (box
-    library)."""
+    """Does a declaration of a kind the model knows have this name, written as one or, for a Venue, with its Outputs? At
+    any other it stops already (box library)."""
     found = declaration_of(name, facts)
-    return found is not None and len(found.path) == 1 and found.items[0].text in SCANNERS and (
-        read_parts(found, 1) is not None or found.items[0].text in NO_PAIRS)
+    written = found is not None and (read_parts(found, 1) is not None or found in facts.notes.get('venues', [])
+                                     or found.items[0].text in NO_PAIRS)
+    return written and len(found.path) == 1 and found.items[0].text in SCANNERS
 
 
 def named_targets(facts):
@@ -765,7 +772,7 @@ def sends_to_none(facts, where):
     """The sends to a declaration that takes no message and is no output either: where they stand, 'defisland' for the
     body of an island, 'defop' for that of an operator, None for an expression of main."""
     for node, target, how in named_targets(facts):
-        unit = facts.top[node.path[0]].items[0].text
+        unit = text_of(facts.top[node.path[0]].items[0])
         unit = unit if unit in ('defisland', 'defop') else None
         if how == 'send' and unit == where and of_known_kind(target, facts) and target not in heads_in(facts).sinks:
             yield node, target
@@ -846,7 +853,7 @@ def default_free(facts):
 
 ## Events im Körper eines `every-when`
 
-Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` hat Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
+Events im Körper eines `every-when` zu lesen ist ein Fehler ([[EVERY-09]] bis [[EVERY-11]]). Der Prüfer sucht im Körper, in den Operatoren, die er aufruft, und in den Funktionen, deren Namen er liest (`reached` in [[52-defop]]), nach einem Leser, der Events liest, und nach einem Namen, der für Events steht: einem Eingang mit Events, einem Namen, den ein `let` außen an Events bindet, und einem Namen, der für einen solchen Namen steht. Was die Art eines Ausdrucks ist, sieht das Modell nur an seiner Form: Ein Leser liest Events, wenn sein Port Events hat oder er `:read :all` sagt. Ein `if` und ein `match` haben Events, wenn ein Zweig sie hat, ein `let`, wenn sein Körper sie hat, ein Name eines Musters hat keine, wenn der Wert, auf den das `match` blickt, keine hat, und `count` rechnet Events zu einer Zahl (kern 5.3); jeder andere Aufruf, der Events bekommt, hat eine Art, die das Modell nicht sieht, und dort hält es an, wenn ein `every-when` ihn liest (Kasten `signatures` in [[20-expressions]]).
 
 Einem Namen folgt er zu einem `let`, nicht zu einer Methode, die in einer Instanz `let` heißt; das Interface kennt hier nur die Bibliothek:
 
@@ -887,6 +894,8 @@ def has_events(node, facts, heads, seen=()):
         return False if b is None else bound_events(b, facts, heads, seen)
     if head == 'if':
         return either([has_events(x, facts, heads, seen) for x in node.items[2:]])
+    if head == 'match':
+        return either([has_events(pair.items[1], facts, heads, seen) for pair in node.items[2:]])
     if head == 'let':
         return has_events(node.items[-1], facts, heads, seen)
     if head in ('count', 'control', 'gather') or not is_call(node):
@@ -909,7 +918,8 @@ def bound_events(b, facts, heads, seen):
         return has_events(let_parts(owner)[1][b.index], facts, heads, seen + (b,))
     if head == 'defop' and b.index is None:
         return text_of(defop_parts(owner)[2]).startswith('(Events')
-    return None
+    looked_at = [m.items[1] for m in facts.notes.get('matches', []) if any(x.path == b.place for x in m.items[2:])]
+    return False if any(has_events(x, facts, heads, seen) is False for x in looked_at) else None   # a name of a pattern
 
 
 @rule('EVERY-11')
@@ -951,6 +961,8 @@ def shows_events(node, facts, seen=()):
     typ = resolved(typing(facts).types.get(node.path, ANY))
     if typ != ANY:                                       # one that nothing fixes is that of a fn nobody uses (FN-08)
         return isinstance(typ, Con) and typ.name == 'Events'
+    if any(lies_in(hole.path, node.path) for hole in facts.notes.get('holes', [])):
+        return False                                     # a hole does not say it, and that is no fault (TYPE-07)
     return None if b is None else bound_events(b, facts, heads, seen)
 
 
@@ -1002,7 +1014,7 @@ Ein Leser, der nicht so geschrieben ist, wie das Kapitel ihn liest, hat eine Art
   s)
 ```
 
-Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if`, dessen Zweige Events geben, oder ein `let`, dessen Wert Events sind:
+Ein Name steht für Events, wenn gibt, woran das `let` ihn bindet: ein `if` oder ein `match`, dessen Zweige Events geben ([[EVERY-11]]), oder ein `let`, dessen Wert Events sind:
 
 ```fuga finding=E-TAKT-01@3
 (defisland takt :tick 120 :out [(e (Events Int))] (send 1 -> e))
@@ -1071,9 +1083,9 @@ Der Prüfer sucht die Stellen, an denen Events von außen in die Rechnung kommen
 
 ```python
 def sent_from_outside(sender, heads):
-    """Is this sender a source outside the program: no island of it, not main and not show (ISLAND-38)? A trigger and a
-    Control send through show (72-sources)."""
-    return sender not in heads and sender not in ('main', 'show')
+    """Is this sender a source outside the program: a device it declares, and no island of it (ISLAND-38)? An island whose
+    head has a fault and a name nothing declares are like holes (FIND-12)."""
+    return sender in heads.devices and sender not in heads
 
 
 def outside_events(node, facts, heads, seen=()):
@@ -1173,7 +1185,7 @@ def outside_state(facts, heads):
 def hinted_place(node, facts):
     """Does this expression stand in a branch of an if or a match, or in an island on the display clock, main included?"""
     unit = facts.top[node.path[0]]
-    if branch_between(unit, node, facts):
+    if branch_between(unit, node, facts, stairs=True):
         return True
     if is_call(unit) and unit.items[0].text == 'defisland':
         return clock_written(island_head(unit).get(':tick')) == ('display',)
@@ -1259,9 +1271,9 @@ class Turn:
     def enter(self, env, run):
         for e in entries(self.head, ':in') if self.head else ():
             place = self.head.name.path                   # the cell of an input belongs to its island (PREV-02)
-            env.values[e.name.text] = read_entry(self, e, env, run)
+            env.values[e.name.text] = tried(read_entry, self, e, env, run)
             env.places[e.name.text] = place
-            run.fresh[(place, e.name.text)] = env.values[e.name.text]
+            kept_in((place, e.name.text), env.values[e.name.text], run)
 
 
 ALONE.append(Turn('main', None, DISPLAY, DISPLAY.time(1)))

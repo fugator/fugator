@@ -46,7 +46,7 @@ Eine Textur aus `pixels` hat zwei Dimensionen wie eine aus `(rel k)`; neben eine
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
-```fuga clean open=failure size=4x1
+```fuga clean value=_ size=4x1
 (+ (generate (pixels 2 1) (fn [p] 1.0)) (generate (rel 1.0) (fn [p] 2.0)))
 ```
 
