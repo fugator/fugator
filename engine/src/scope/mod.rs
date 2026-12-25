@@ -85,6 +85,7 @@ mod stored;
 mod texel;
 mod text;
 mod time;
+mod timeline;
 mod unknown;
 
 use std::collections::{HashMap, HashSet};
@@ -132,6 +133,7 @@ pub(crate) use small::Small;
 pub(crate) use source::declared_name;
 pub(crate) use states::{Line, Timing};
 pub(crate) use texel::{Dimensions, Holder};
+pub(crate) use timeline::{Reader, TimelineRead};
 
 /// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
 pub(crate) const CORE_FORMS: [&str; 19] = [
@@ -350,6 +352,8 @@ pub(crate) enum Role {
         on: Option<usize>,
         otherwise: Option<usize>,
     },
+    /// A form that reads a `Timeline` (`95-timeline`).
+    Reads(TimelineRead),
     /// `(silence)` (FILE-21).
     Silence,
     /// `(WriteText name text)` or `(WriteImage name picture)` (FILE-88) with its arguments.
@@ -656,6 +660,8 @@ impl Role {
             } => 1,
             // The time since the last event (FILE-17).
             Role::Look { on: Some(_), .. } => 1,
+            // The place of the tick before (LINE-21, LINE-26).
+            Role::Reads(of) => usize::from(of.by.has_state()),
             _ => 0,
         }
     }
@@ -1392,6 +1398,9 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Osc(args);
             }
+            _ if let Some(by) = Reader::of(head) => {
+                self.reads_a_timeline(node, by, children, context);
+            }
             "stored" => self.stored_call(node, children),
             "Save" => self.save_call(node, children, context),
             // They are declarations on the top level alone.
@@ -1460,7 +1469,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 self.under_a_hole(node);
                 return self.hole(node, part::HOLES);
             }
-            Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
+            Kind::NoNumber if self.may_read_a_leaf(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {
                 self.found("E-BLATT-01", self.line(node));
@@ -1692,6 +1701,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.types_at_devices();
         self.holes_in_declarations();
         self.stored();
+        self.values_of_keys();
         self.of_modules();
         self.effects();
         let mut out = self.out;

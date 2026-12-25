@@ -440,6 +440,7 @@ impl<'t, 'a> Walk<'t, 'a> {
     fn reads_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
         matches!(role, Role::Moment(_) | Role::Look { .. } | Role::Read(_))
+            || matches!(role, Role::Reads(of) if of.by.is_like_a_source())
             || self.is_a_form_of(node, &READERS)
     }
 

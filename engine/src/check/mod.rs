@@ -71,6 +71,7 @@ mod swap;
 mod texels;
 mod text;
 mod time;
+mod timeline;
 mod types;
 mod waiting;
 mod ways;
@@ -365,6 +366,8 @@ struct Checker<'t, 'a> {
     named_of_main: HashMap<usize, Vec<(Type, usize)>>,
     /// The type of each Control, once it is known (SRC-25).
     controls: Vec<Option<Type>>,
+    /// The type of the Keys of each track of each `Timeline`, once they are read.
+    tracks: Vec<Vec<Option<Type>>>,
     /// The expressions that give something to an output for sound, each with whether that is an `Audio`.
     heard: Vec<(usize, bool)>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
@@ -490,6 +493,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             sent: HashMap::new(),
             named_of_main: HashMap::new(),
             controls: Vec::new(),
+            tracks: Vec::new(),
             heard: Vec::new(),
             stored: Vec::new(),
             is_blind: false,
@@ -601,13 +605,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             let of = self.declared(of);
             self.key(of, *node);
         }
-        match self.alone {
-            None => self.types_of_controls(),
-            // Beside the definitions alone no other Control says anything of its type.
-            Some(_) => {
-                self.controls = vec![None; self.scoped.outside.sources.controls.len()];
-            }
-        }
+        self.types_on_top();
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
         let has_a_body = |&k: &usize| self.scoped.defops[k].method.is_none();
@@ -821,6 +819,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 scale,
             } => [*picture, *strength].into_iter().chain(*scale).collect(),
             Role::List(items) | Role::Stateful { args: items, .. } => items.clone(),
+            Role::Reads(reading) => reading.args.clone(),
             // First its keys, and then its values.
             Role::Map(items) => {
                 let of = |side: usize| items.iter().copied().skip(side).step_by(2);
@@ -976,6 +975,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 self.look(id, &read)
             }
             Role::Silence => self.sound(id),
+            Role::Reads(reading) => self.reads_a_timeline(id, reading),
             Role::ToWrite { is_a_picture, args } => self.file_to_write(id, *is_a_picture, args),
             Role::Osc(args) => self.osc_message(id, args),
             Role::Fn { params, body, .. } => self.leave_fn(params, body),

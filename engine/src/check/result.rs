@@ -20,7 +20,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
+use crate::scope::{Declared, Dimensions, Reader, Role, Scoped, TimelineRead, resolve_with};
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
@@ -308,14 +308,27 @@ impl Change {
     }
 }
 
-/// Whether an operator reads or saves a `Stored`.
+/// Whether an operator reads or saves a `Stored`, or reads a track with a Key that does.
 fn in_bodies(scoped: &Scoped) -> bool {
+    let is_stored =
+        |id: usize| matches!(scoped.roles[id], Role::Content { .. } | Role::Save { .. });
     let within = |id: usize| {
         let mut defops = scoped.defops.iter();
         defops.any(|defop| defop.node <= id && id < scoped.ends[defop.node])
     };
-    let mut roles = scoped.roles.iter().enumerate();
-    roles.any(|(id, role)| matches!(role, Role::Content { .. } | Role::Save { .. }) && within(id))
+    let mut nodes = 0..scoped.roles.len();
+    nodes.any(|id| match &scoped.roles[id] {
+        Role::Reads(TimelineRead {
+            by: Reader::Track,
+            of: Some((timeline, track)),
+            ..
+        }) => {
+            let track = &scoped.outside.timelines[*timeline].tracks[*track];
+            let mut keys = track.keys.iter().map(|key| key.value);
+            keys.any(|value| (value..scoped.ends[value]).any(is_stored)) && within(id)
+        }
+        _ => is_stored(id) && within(id),
+    })
 }
 
 /// Faults of the model ([`FAULT`]), so the engine stops where they make a difference. The model types the bodies of the

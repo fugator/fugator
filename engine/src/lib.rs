@@ -80,6 +80,7 @@ mod stateful;
 mod stored;
 mod text;
 mod time;
+mod timeline;
 mod unicode;
 mod zone;
 
@@ -350,6 +351,8 @@ pub enum Step {
     /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
     /// goes with its element where that moves in its list.
     Element(Value, usize),
+    /// Which clip of the track of a `Timeline` that the `audio` before it reads (LINE-36).
+    Clip(usize),
 }
 
 /// Events, in the order in which a tick reads them (PORT-05). Two are equal where their values are, whatever messages

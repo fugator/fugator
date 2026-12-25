@@ -111,6 +111,7 @@ mod swap;
 mod target;
 mod text;
 mod time;
+mod timeline;
 mod trace;
 mod triangles;
 mod vertex;
@@ -719,6 +720,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Read(read) | Role::Fired(read) => self.needs_of_read(at, *read, active),
             Role::Content { of, .. } => self.needs_of_content(at, *of),
             Role::Look { .. } => self.needs_of_look(at, self.look(id), active),
+            Role::Reads(reading) => self.needs_of_a_reading(at, reading, active),
             Role::ToWrite { args, .. } | Role::Osc(args) => {
                 Task::each(instance, args.iter().copied(), active)
             }
@@ -869,6 +871,7 @@ impl<'t> Walk<'t, '_, '_> {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
             }
             Role::Look { .. } => self.compute_look(at, self.look(id), active)?,
+            Role::Reads(reading) => self.compute_a_reading(at, reading, active)?,
             Role::Silence => Column::new(Data::Audio(medium::silence(active.len())), active),
             Role::ToWrite { args, .. } => self.compute_to_write(instance, args, active)?,
             Role::Osc(args) => self.compute_osc(instance, args, active)?,

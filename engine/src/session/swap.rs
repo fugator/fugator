@@ -5,7 +5,7 @@ use super::{Running, Session, Version};
 use crate::compute::{Roots, Side, carried, ended};
 use crate::part::FAULT;
 use crate::port::{Owner, Reads};
-use crate::scope::Role;
+use crate::scope::{Reader, Role, TimelineRead};
 
 impl<'v> Version<'v> {
     pub(crate) fn side(&'v self) -> Side<'v> {
@@ -49,6 +49,10 @@ impl<'v> Version<'v> {
                     | Role::Fired(_)
                     | Role::Status { .. }
                     | Role::Look { .. }
+                    | Role::Reads(TimelineRead {
+                        by: Reader::Texture | Reader::Audio,
+                        ..
+                    })
             ) && !in_main(node)
         }) || (scoped.outside.islands.iter()).any(|island| !island.inputs.is_empty())
     }
