@@ -120,9 +120,9 @@ def went_back(report, s):
 def read_cells(trees, path):
     """The cells of the names that the expression at this place reads, not through prev, and that are bound outside
     it: the place of the form that binds the name around the expression, and the name."""
-    facts, w, out = facts_of(trees), written(path), []
-    for u in facts.uses:
-        if lies_in(u.path, w) and u.binding is not None and not lies_in(u.binding.place, w) and not u.in_prev:
+    facts, out = facts_of(trees), []
+    for u in names_read(written(path), facts):
+        if not u.in_prev:
             around = [path[:i] for i in range(len(path)) if written(path[:i]) == u.binding.place]
             out += [(around[-1], u.name.split('.')[0])] if around else []
     return out
