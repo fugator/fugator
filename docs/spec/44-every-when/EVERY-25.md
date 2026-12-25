@@ -195,6 +195,24 @@ Der Körper kann sie auch von dem Operator haben, in dem er steht. Zu jedem Aufr
   [(halte t summe) (halte t (fn [a x] (+ a (* 2 x))))])
 ```
 
+Das gilt auch, wenn dieser Operator sie selbst nur bekommen hat:
+
+```fuga clean value=3,3,3,30,30
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop halte [(t Int) (f (Fn [Int Int] Int))] -> Int
+  (every-when (= t 1) (fold 0 [1 2] f)))
+(defop aussen [(t Int) (f (Fn [Int Int] Int))] -> Int (halte t f))
+(let [t (+ (prev t 0) 1)]
+  (aussen t summe))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop halte [(t Int) (f (Fn [Int Int] Int))] -> Int
+  (every-when (= t 1) (fold 0 [1 2] f)))
+(defop aussen [(t Int) (f (Fn [Int Int] Int))] -> Int (halte t f))
+(let [t (+ (prev t 0) 1)]
+  (aussen t summe))
+```
+
 Oder ein Aufruf gibt sie, und sie hat davor ihren Namen bekommen:
 
 ```fuga clean value=6,6,6,-6,-6
@@ -239,6 +257,102 @@ Ein Operator darf sie auch an sich selbst weitergeben:
 (defop spaeter [(f (Fn [Int Int] Int)) (n Int)] -> Int (if (< n 1) (f 1 2) (spaeter f (- n 1))))
 (let [t (+ (prev t 0) 1)]
   (every-when (= t 1) (spaeter summe 2)))
+```
+
+Auch ein `fn` kann sie geben. Es zählt nur der Aufruf, der sie gibt: Der Swap ändert `laut`, und nur der zweite Körper läuft noch einmal:
+
+```fuga clean value=[4|4],[4|4],[4|4],[4|1],[4|1]
+(let [t     (+ (prev t 0) 1)
+      misch (fn [k] (fn [a x] (+ a (* k x))))
+      laut  (fn [k] (fn [a x] (+ a (* k x))))
+      f     (misch 1)
+      g     (laut 1)]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      misch (fn [k] (fn [a x] (+ a (* k x))))
+      laut  (fn [k] (fn [a x] (- a (* k x))))
+      f     (misch 1)
+      g     (laut 1)]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+```
+
+Gibt der `fn` zurück, was er bekommt, zählt, was dieser Aufruf ihm gibt:
+
+```fuga clean value=[4|7],[4|7],[4|7],[4|-2],[4|-2]
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [h] h)
+      f    (nimm (fn [a x] (+ a x)))
+      g    (nimm (fn [a x] (+ a (* 2 x))))]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+;; === swap 3
+(let [t    (+ (prev t 0) 1)
+      nimm (fn [h] h)
+      f    (nimm (fn [a x] (+ a x)))
+      g    (nimm (fn [a x] (- a (* 2 x))))]
+  [(every-when (= t 1) (fold t [1 2] f))
+   (every-when (= t 1) (fold t [1 2] g))])
+```
+
+Auch ein `fn` kann sie aufrufen:
+
+```fuga clean value=3,3,3,21,21
+(let [t     (+ (prev t 0) 1)
+      summe (fn [a x] (+ a x))
+      paar  (fn [f] (f 1 2))]
+  (every-when (= t 1) (paar summe)))
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      summe (fn [a x] (+ a (* 10 x)))
+      paar  (fn [f] (f 1 2))]
+  (every-when (= t 1) (paar summe)))
+```
+
+Bekommt ein Operator zwei und ruft nur eine auf, zählt nur die. Hier ändert der Swap die andere:
+
+```fuga clean value=5,5,5,5,5
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop nie [(f (Fn [Int Int] Int)) (n Int)] -> Int n)
+(defop beide [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> Int (+ (f 1 2) (nie g 3)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (beide (fn [a x] a) summe))))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop nie [(f (Fn [Int Int] Int)) (n Int)] -> Int n)
+(defop beide [(f (Fn [Int Int] Int)) (g (Fn [Int Int] Int))] -> Int (+ (f 1 2) (nie g 3)))
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (beide (fn [a x] a) summe))))
+```
+
+Ruft der Operator seinen `:default` nicht auf, zählt auch der nicht:
+
+```fuga clean value=3,3,3,3,3
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop nie [(n Int) :f (f (Fn [Int Int] Int) :default summe)] -> Int n)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (nie 2))))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop nie [(n Int) :f (f (Fn [Int Int] Int) :default summe)] -> Int n)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (+ t (nie 2))))
+```
+
+Gibt ein Aufruf sie und ruft sie dann niemand auf, zählt sie nicht:
+
+```fuga clean value=3,3,3,3,3
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop gib [] -> (Fn [Int Int] Int) summe)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [g (gib)] (+ t 2))))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop gib [] -> (Fn [Int Int] Int) summe)
+(let [t (+ (prev t 0) 1)]
+  (every-when (= t 1) (let [g (gib)] (+ t 2))))
 ```
 
 Nennt der Körper sie nur in einer Bindung, ruft er sie nicht auf ([[EVERY-20]]), auch wenn ein anderer Ausdruck es tut:
