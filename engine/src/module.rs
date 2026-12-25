@@ -102,8 +102,7 @@ const IN_NO_MODULE: &str =
     "now tick-dt merge Some None Option Ok Err Result Error is became? hold-when try catch";
 
 /// The built-in types and cases, which no definition hides (MOD-31).
-const BUILT_IN: &str =
-    "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Result Error Ok Err Some None";
+const BUILT_IN: &str = "Int Float Bool String Keyword Unit Id List Fn Events Op Seq Option Result Error Ok Err Some None";
 
 /// The other names every module sees without a `use` (MOD-05): the core forms and the heads of the
 /// rewrites (kern 1.1, 1.2), what is built in (kern 1.3), and what decided text gives the library
@@ -158,6 +157,15 @@ pub(crate) fn is_prefixed(word: &str) -> bool {
 /// The name as the program writes it, without the number of its module.
 pub(crate) fn written(name: &str) -> &str {
     name.split('{').next().unwrap_or(name)
+}
+
+/// A form as the program writes it, without the number of a module at any name in it.
+pub(crate) fn unnumbered(form: &str) -> String {
+    let mut parts = form.split('{');
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |written, part| {
+        written + part.split_once('}').map_or("", |(_, behind)| behind)
+    })
 }
 
 /// A word as the program writes it, without the number of a module in it: the name before a path of

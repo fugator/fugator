@@ -207,7 +207,10 @@ impl Tree<'_> {
     /// the field, so it is a name (ENUM-01).
     fn is_a_payload(&self, part: usize) -> bool {
         let field = match self.call_of(part) {
-            Some(&[field, _]) => self.leaf(field).filter(|text| begins_small(text)).map(|_| field),
+            Some(&[field, _]) => self
+                .leaf(field)
+                .filter(|text| begins_small(text))
+                .map(|_| field),
             _ => None,
         };
         field.is_none_or(|field| self.name(field).is_some())

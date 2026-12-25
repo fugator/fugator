@@ -512,7 +512,23 @@ impl Checker<'_, '_> {
             };
             Ok(side == Some(Kinds::GPU_POOL))
         };
-        let small = Small::new(tree, scoped, &self.places.bodies, &is_on_the_gpu);
+        // One of a name that is wrong itself says nothing about it.
+        let is_from_a_hole = |node: usize| {
+            let is_wrong = match scoped.roles[node] {
+                Role::Name(used) => scoped.on_circle[scoped.uses[used].binding],
+                Role::Hole { of, .. } => of != scope::Hole::Anything,
+                _ => false,
+            };
+            self.of[node].is_some() && self.types.is_any(self.typ(node)) && !is_wrong
+        };
+        let small = Small::new(
+            tree,
+            scoped,
+            &self.ways,
+            &self.places.bodies,
+            &is_on_the_gpu,
+            &is_from_a_hole,
+        );
         let (mut without, mut open) = (Vec::new(), Vec::new());
         let mut is_misread = false;
         // A `use` or a `module` that does not stand on the top level is like a hole (FIND-12), but not for the model.

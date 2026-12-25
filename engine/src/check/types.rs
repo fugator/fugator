@@ -725,6 +725,11 @@ impl Types {
         false
     }
 
+    /// Whether a type variable of a signature lies in it (TYPE-08).
+    pub(super) fn has_variable(&mut self, t: Type) -> bool {
+        self.find(t, |types, t| matches!(types.name(t), Some(Name::Rigid(_))))
+    }
+
     /// Whether a hole lies in it, or something of which nothing is known.
     pub(super) fn has_hole(&mut self, t: Type) -> bool {
         self.find(t, |types, t| {

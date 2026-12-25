@@ -759,7 +759,7 @@ pub(crate) struct Scoped {
     /// The interfaces, in reading order.
     pub(crate) interfaces: Vec<Interface>,
     /// What each form names that would be an instance or a `derive` but is none (FIND-15).
-    maybe_given: Vec<Vec<String>>,
+    maybe_given: Vec<interface::MaybeGiven>,
     /// For each node the innermost `every-when` in whose body it stands, also through a `fn`; empty
     /// where the program does not read the time (EVERY-07).
     pub(crate) slower: Vec<Option<usize>>,
@@ -990,6 +990,8 @@ struct Walk<'t, 'a> {
     methods: HashMap<usize, Vec<usize>>,
     /// The `instance` that gives an interface to a type.
     given: HashMap<(usize, Declared), usize>,
+    /// The same for a type that nobody knows, by its name.
+    unknown: HashSet<(usize, &'a str)>,
     /// The start values the walk is in, the outermost first.
     starts: Vec<usize>,
     /// The `fn` the walk is in, the outermost first, and each `for-each` behind whose `:key` it is: no state
@@ -1441,6 +1443,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             wrong: HashMap::new(),
             methods: HashMap::new(),
             given: HashMap::new(),
+            unknown: HashSet::new(),
             starts: Vec::new(),
             fns: Vec::new(),
             keys: 0,

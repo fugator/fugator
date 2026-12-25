@@ -9,7 +9,6 @@ use std::collections::HashMap;
 use super::types::{ANY, Left, Shape, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT, Step};
-use crate::part::FAULT;
 use crate::scope::{Declared, Role};
 
 impl Checker<'_, '_> {
@@ -135,8 +134,9 @@ impl Checker<'_, '_> {
         values: Vec<Type>,
     ) -> Type {
         self.only_beside_texels(&args, values.clone());
-        let mut instances = self.scoped.interfaces[interface].instances.keys();
-        if !instances.any(|of| matches!(of, Declared::Raster(..))) {
+        let of = &self.scoped.interfaces[interface];
+        let mut instances = of.instances.keys();
+        if !of.is_like_a_hole && !instances.any(|of| matches!(of, Declared::Raster(..))) {
             return self.method_as(id, true);
         }
         let out = self.types.left(self.line(id), Left::Waits);
@@ -156,17 +156,14 @@ impl Checker<'_, '_> {
         node: usize,
         out: Type,
     ) {
-        let instances = &self.scoped.interfaces[interface].instances;
-        let has_one = |&of: &Type| {
-            self.types.texel_of(of).is_some()
-                && (self.types.written(of)).is_some_and(|of| instances.contains_key(&of))
+        let of = &self.scoped.interfaces[interface];
+        let has_one = |&value: &Type| match self.types.written(value) {
+            Some(value) => {
+                matches!(value, Declared::Raster(..)) && of.instances.contains_key(&value)
+                    || (self.scoped).is_maybe_given(&of.name, &self.scoped.written(&value))
+            }
+            None => self.scoped.is_maybe_given(&of.name, &of.name),
         };
-        if values
-            .iter()
-            .any(|&of| self.both_hold_a_hole(interface, of))
-        {
-            self.unstated.get_or_insert(FAULT);
-        }
         let lifts = !values.iter().any(has_one);
         let of = self.method_as(node, lifts);
         self.becomes(of, out, node);

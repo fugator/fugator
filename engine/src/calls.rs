@@ -14,7 +14,9 @@
 //! ([`Runs`]).
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::rc::Rc;
 
+use crate::check::Ways;
 use crate::collection::Operation;
 use crate::hints::value_place;
 use crate::read::Tree;
@@ -106,17 +108,25 @@ pub(crate) struct Runs<'s, 'a> {
     written: Vec<bool>,
     /// For each node the innermost function around it.
     around: Vec<Option<usize>>,
-    /// For the method of an instance, among [`Scoped::defops`], the one that its interface declares.
-    declared: HashMap<usize, usize>,
-    /// The functions that compute on the top level, too.
-    on_top: HashSet<usize>,
+    /// Where the names of methods lead.
+    ways: Rc<Ways>,
+    /// The functions that compute on the top level, too, each with the calls that lead there ([`Ways`]).
+    on_top: HashSet<Run>,
 }
+
+/// A function, with the calls of the operators around the name of a method through which its type comes, from the
+/// inside out: only these lead further from there.
+type Run = (usize, Vec<usize>);
+
+/// How many of them the engine follows.
+const MOST_RUNS: usize = 1 << 14;
 
 impl<'s, 'a> Runs<'s, 'a> {
     /// Looks at every function of the program, or says why the engine stops.
     pub(crate) fn new(
         tree: &'s Tree<'a>,
         scoped: &'s Scoped,
+        ways: Rc<Ways>,
         lifted: HashSet<usize>,
         written: Vec<bool>,
     ) -> Result<Runs<'s, 'a>, &'static str> {
@@ -139,26 +149,53 @@ impl<'s, 'a> Runs<'s, 'a> {
             lifted,
             written,
             around,
-            declared: declared(scoped),
+            ways,
             on_top: HashSet::new(),
         };
+        let functions = (0..scoped.roles.len()).filter(|&node| is_a_function(node));
+        let mut found: Vec<Run> = functions.map(|function| (function, Vec::new())).collect();
+        let mut seen: HashSet<Run> = found.iter().cloned().collect();
         let mut todo = Vec::new();
-        let mut inside: HashMap<usize, Vec<usize>> = HashMap::new();
-        for function in (0..scoped.roles.len()).filter(|&node| is_a_function(node)) {
-            for place in runs.places_of(function) {
-                match runs.around[place] {
-                    _ if runs.written[place] => {}
-                    None => todo.push(function),
-                    Some(other) => inside.entry(other).or_default().push(function),
-                }
+        let mut inside: HashMap<Run, Vec<Run>> = HashMap::new();
+        let mut places: HashMap<usize, Vec<Place>> = HashMap::new();
+        let mut next = 0;
+        while let Some(run) = found.get(next).cloned() {
+            next += 1;
+            let (function, calls) = &run;
+            if !places.contains_key(function) {
+                let of = runs.runs_from(*function);
+                places.insert(*function, of);
             }
-            if runs.program.is_large() {
+            // Of an operator whose call gives the type that one leads further.
+            let by = calls
+                .first()
+                .filter(|&&call| runs.is_called_at(*function, call));
+            for place in &places[function] {
+                if runs.written[place.at] || by.is_some_and(|&by| by != place.by) {
+                    continue;
+                }
+                let Some(around) = runs.around[place.at] else {
+                    todo.push(run.clone());
+                    continue;
+                };
+                let calls = match &place.calls[..] {
+                    [] => calls[usize::from(by.is_some())..].to_vec(),
+                    given => given.to_vec(),
+                };
+                let around = (around, calls);
+                if seen.insert(around.clone()) {
+                    found.push(around.clone());
+                }
+                inside.entry(around).or_default().push(run.clone());
+            }
+            if runs.program.is_large() || found.len() > scoped.roles.len() + MOST_RUNS {
                 return Err(LARGE);
             }
         }
-        while let Some(function) = todo.pop() {
-            if runs.on_top.insert(function) {
-                todo.extend(inside.remove(&function).into_iter().flatten());
+        while let Some(run) = todo.pop() {
+            if !runs.on_top.contains(&run) {
+                todo.extend(inside.remove(&run).into_iter().flatten());
+                runs.on_top.insert(run);
             }
         }
         Ok(runs)
@@ -166,28 +203,54 @@ impl<'s, 'a> Runs<'s, 'a> {
 
     /// Whether what stands here computes on the top level, outside every GPU body (GPU-07).
     pub(crate) fn is_on_top(&self, node: usize) -> bool {
-        !self.written[node]
-            && self.around[node].is_none_or(|function| self.on_top.contains(&function))
+        let is_on_top = |function| self.on_top.contains(&(function, Vec::new()));
+        !self.written[node] && self.around[node].is_none_or(is_on_top)
+    }
+
+    /// Whether this is a call of this operator, or its bare name.
+    fn is_called_at(&self, function: usize, call: usize) -> bool {
+        let scoped = self.program.scoped;
+        match (&scoped.roles[function], &scoped.roles[call]) {
+            (&Role::Defop(of), &(Role::Call { defop, .. } | Role::Bare { defop, .. })) => {
+                of == defop
+            }
+            _ => false,
+        }
     }
 
     /// Where the function at this node is called, but for the calls that lift it, and where a value that
     /// stands for it goes with no call to see (FN-05).
     pub(crate) fn places_of(&mut self, function: usize) -> Vec<usize> {
+        let places = self.runs_from(function).into_iter();
+        places.map(|place| place.at).collect()
+    }
+
+    fn runs_from(&mut self, function: usize) -> Vec<Place> {
         let scoped = self.program.scoped;
-        let Role::Defop(defop) = scoped.roles[function] else {
-            return self.goes_to(function);
+        let mut places = Vec::new();
+        let values = match scoped.roles[function] {
+            // A method is called by the name that its interface declares, and by the library where it mixes.
+            Role::Defop(defop) if scoped.defops[defop].free => {
+                let mut ways = self.ways.to(function);
+                ways.retain(|(at, _)| !self.lifted.contains(at));
+                return ways
+                    .into_iter()
+                    .map(|(at, calls)| Place { at, by: at, calls })
+                    .collect();
+            }
+            Role::Defop(defop) => {
+                let met = self.program.met[defop].clone().into_iter();
+                let (calls, names): (Vec<usize>, Vec<usize>) =
+                    met.partition(|&node| matches!(scoped.roles[node], Role::Call { .. }));
+                let calls = calls.into_iter().filter(|call| !self.lifted.contains(call));
+                places.extend(calls.map(|at| Place::new(at, at)));
+                names
+            }
+            _ => vec![function],
         };
-        // A method is called by the name that its interface declares.
-        if let Some(&method) = self.declared.get(&defop) {
-            return self.program.met[method].clone();
-        }
-        let met = self.program.met[defop].clone().into_iter();
-        let (calls, names): (Vec<usize>, Vec<usize>) =
-            met.partition(|&node| matches!(scoped.roles[node], Role::Call { .. }));
-        let calls = calls.into_iter();
-        let mut places: Vec<usize> = calls.filter(|call| !self.lifted.contains(call)).collect();
-        for name in names {
-            places.extend(self.goes_to(name));
+        for value in values {
+            let goes_to = self.goes_to(value).into_iter();
+            places.extend(goes_to.map(|at| Place::new(at, value)));
         }
         places
     }
@@ -199,8 +262,32 @@ impl<'s, 'a> Runs<'s, 'a> {
         places
     }
 
+    /// Of these the calls alone.
+    pub(crate) fn calls_of(&mut self, node: usize) -> Vec<usize> {
+        self.program.goes_to(node, &mut Vec::new()).0
+    }
+
     pub(crate) fn is_large(&self) -> bool {
         self.program.is_large()
+    }
+}
+
+/// A place where a function runs.
+struct Place {
+    at: usize,
+    /// The call, or the value that stands for the function.
+    by: usize,
+    /// For a method the calls of the operators around that give its type.
+    calls: Vec<usize>,
+}
+
+impl Place {
+    fn new(at: usize, by: usize) -> Place {
+        Place {
+            at,
+            by,
+            calls: Vec::new(),
+        }
     }
 }
 
@@ -215,24 +302,6 @@ fn is_a_retain(role: &Role) -> bool {
         _ => return false,
     };
     *of == Operation::Retain
-}
-
-/// For each method of an instance the one that its interface declares.
-fn declared(scoped: &Scoped) -> HashMap<usize, usize> {
-    let defops = scoped.defops.iter().enumerate();
-    let methods = defops.filter_map(|(k, defop)| Some((defop.method?, k)));
-    let methods: HashMap<(usize, usize), usize> = methods.collect();
-    let mut declared = HashMap::new();
-    for (number, interface) in scoped.interfaces.iter().enumerate() {
-        for of_a_type in interface.instances.values() {
-            for (method, defop) in of_a_type.iter().enumerate() {
-                if let (Some(defop), Some(&of)) = (defop, methods.get(&(number, method))) {
-                    declared.insert(*defop, of);
-                }
-            }
-        }
-    }
-    declared
 }
 
 impl<'s, 'a> Program<'s, 'a> {

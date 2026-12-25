@@ -88,8 +88,7 @@ impl Checker<'_, '_> {
         }
         let name = self.types.name(of);
         if let Some(Name::Rigid(variable)) = name {
-            let needs = &self.scoped.variables[variable].needs;
-            if !needs.contains(&self.scoped.common(interface)) {
+            if !(self.scoped).asks_for(variable, self.scoped.common(interface)) {
                 self.lacks_an_interface(variable);
             }
             return true;
@@ -156,7 +155,7 @@ impl Checker<'_, '_> {
             _ => None,
         };
         let has_it = match variable {
-            Some(variable) => self.scoped.variables[variable].needs.contains(&interface),
+            Some(variable) => self.scoped.asks_for(variable, interface),
             None => self.has_an_instance(interface, of, node),
         };
         if has_it {
@@ -208,34 +207,18 @@ impl Checker<'_, '_> {
             // An `=` finds that an enum lacks it all the same.
             return has_it || is_unsure;
         }
-        let is_there = |of: &Declared| interface.instances.contains_key(of);
-        let of = match self.types.is_any(of) {
-            true => return true,
-            false => self.types.written(of),
-        };
-        let written = of.as_ref().map(|of| self.scoped.written(of));
-        let is_maybe_given = |written: Option<&str>| {
-            let interface = &interface.name;
-            self.scoped
-                .is_maybe_given(interface, written.unwrap_or(interface))
-        };
-        if self.both_hold_a_hole(number, whole) {
-            self.unstated.get_or_insert(FAULT);
+        if self.types.has_hole(whole) {
+            return true;
         }
-        is_maybe_given(written.as_deref())
-            || of.is_some_and(|of| {
-                is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
-            })
-    }
-
-    /// Whether this is a texture of what nobody knows, and the interface has an instance for one. The model takes the
-    /// two for one type, though what is like a hole fits any type, also the texel of another instance (TYPE-06).
-    pub(super) fn both_hold_a_hole(&self, interface: usize, of: Type) -> bool {
-        let mut instances = self.scoped.interfaces[interface].instances.keys();
-        let texel = self.types.texel_of(of);
-        texel.is_some_and(|texel| self.types.now(texel) == ANY)
-            && instances
-                .any(|of| matches!(of, Declared::Raster(_, texel) if **texel == Declared::Untyped))
+        let Some(of) = self.types.written(whole) else {
+            return self.scoped.is_maybe_given(&interface.name, &interface.name);
+        };
+        // An instance for a value on the GPU has its own open question.
+        let on_the_gpu = Declared::Raster(Dimensions::Zero, Rc::new(of.clone()));
+        [of, on_the_gpu].iter().any(|of| {
+            let is_there = interface.instances.contains_key(of);
+            is_there || (self.scoped).is_maybe_given(&interface.name, &self.scoped.written(of))
+        })
     }
 
     /// Whether a type is a key: `Int`, `String`, `Id`, and an enum whose payloads are keys (EACH-20,

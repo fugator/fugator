@@ -21,7 +21,6 @@ use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
 
-
 /// A type that a definition names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Declared {
@@ -911,10 +910,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
             (Meaning::Builder(builder), _) => self.build(node, builder, &children[1..], context),
             (
-                Meaning::Hole(None)
-                | Meaning::HoleOfAMethod
-                | Meaning::Unbuilt
-                | Meaning::Unread,
+                Meaning::Hole(None) | Meaning::HoleOfAMethod | Meaning::Unbuilt | Meaning::Unread,
                 _,
             ) => {
                 let args = children.get(1..).unwrap_or(&[]).to_vec();

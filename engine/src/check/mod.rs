@@ -68,10 +68,12 @@ mod text;
 mod time;
 mod types;
 mod waiting;
+mod ways;
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::iter::Peekable;
 use std::ops::Range;
+use std::rc::Rc;
 
 use crate::Finding;
 use crate::civil::ZoneReads;
@@ -88,6 +90,7 @@ use places::Places;
 use sequence::{InSequence, Sequences};
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{FoundIn, Later, Waiting};
+pub(crate) use ways::Ways;
 
 pub(crate) use result::{FromOutside, check};
 pub(crate) use signs::own_calls;
@@ -360,6 +363,12 @@ struct Checker<'t, 'a> {
     own_calls: Calls,
     /// The calls that a raster may lift ([`texels`]).
     lifts: HashSet<usize>,
+    /// Where the names of methods lead, once the types are known.
+    ways: Rc<Ways>,
+    /// For each `defop` its calls and its bare names, once something asks for them.
+    calls_of: Option<HashMap<usize, Vec<usize>>>,
+    /// How many calls were followed for the types that they give.
+    followed: usize,
     /// What is drawn.
     drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
@@ -462,6 +471,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             computed: Vec::new(),
             own_calls: Calls::new(),
             lifts: HashSet::new(),
+            ways: Rc::default(),
+            calls_of: None,
+            followed: 0,
             drawn: Vec::new(),
             sides: Vec::new(),
             holes_there: HashSet::new(),
@@ -538,6 +550,7 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What is found by the types once no round changes them any more.
     fn at_last(&mut self) {
+        self.find_ways();
         self.find_places();
         self.two_types();
         self.of_sequences();

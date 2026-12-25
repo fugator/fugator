@@ -107,7 +107,7 @@ impl Scoped {
         let mut found = Vec::new();
         let mut reaches = |defop: usize, line| {
             let of = &self.defops[defop];
-            // Which method it is, only the types say.
+            // Which method it is, only the types say (`check/ways.rs`).
             if of.method.is_none() {
                 found.push(GpuBody {
                     node: of.node,
@@ -170,6 +170,12 @@ impl Scoped {
                 | Role::Defop(_)
         );
         tree.head(node).filter(|_| !is_none)
+    }
+
+    /// Whether the library mixes values here, by an instance of `Lerp` for those of the program (IFACE-28, FADE-52).
+    pub(crate) fn mixes(&self, tree: &Tree<'_>, node: usize) -> bool {
+        let head = self.form_at(tree, node);
+        matches!(head, Some("mix" | "lerp" | "smooth" | "xfade"))
     }
 
     /// Whether a `use` or a `module` stands here, though not on the top level, where it is like a hole (FIND-12). The
