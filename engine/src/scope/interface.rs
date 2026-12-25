@@ -428,6 +428,10 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// An instance on the top level: its methods are operators without a name of their own.
     fn define_instance(&mut self, top: usize, items: &[usize]) {
         let line = self.line(top);
+        // The model does not write out a `|>` that stands for a method (DEFOP-31).
+        if items.iter().any(|&item| self.tree.is_a_chain(item)) {
+            self.unstated(part::FAULT);
+        }
         let Some((name, of, written)) = self.instance_parts(items) else {
             return;
         };
@@ -559,7 +563,11 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether this form is an instance or a `derive`, or would be one.
     pub(super) fn is_for_an_instance(&self, node: usize) -> bool {
-        matches!(self.tree.head(node), Some("instance" | "derive"))
+        match self.tree.head(node) {
+            Some("instance") => true,
+            Some("derive") => !self.definitions.names_derive,
+            _ => false,
+        }
     }
 
     /// A form that would be an instance or a `derive`, but is not written as one or does not stand on the

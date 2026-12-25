@@ -60,7 +60,7 @@ fn is_of_an_expression(head: &str) -> bool {
     );
     module::is_given(head)
         && !is_none
-        && !head.starts_with(char::is_uppercase)
+        && (matches!(head, "Some" | "None") || !head.starts_with(char::is_uppercase))
         && !TOP_LEVEL_FORMS.contains(&head)
 }
 
@@ -97,11 +97,14 @@ fn names(tree: &Tree<'_>, out: &Scoped) -> HashMap<usize, Vec<usize>> {
     named
 }
 
+/// The names of the `defop`s where the checker looks at the first of that name.
 fn defops<'a>(tree: &Tree<'a>, out: &Scoped) -> HashSet<&'a str> {
-    let nodes = 0..out.roles.len();
+    let nodes = (0..out.roles.len()).filter(|&node| tree.head(node) == Some("defop"));
+    let mut seen = HashSet::new();
     nodes
-        .filter(|&node| tree.head(node) == Some("defop") && !matches!(out.roles[node], Role::Other))
-        .filter_map(|defop| tree.leaf(*tree.children(defop).get(1)?))
+        .filter_map(|defop| Some((defop, tree.leaf(*tree.children(defop).get(1)?)?)))
+        .filter(|&(defop, name)| seen.insert(name) && !matches!(out.roles[defop], Role::Other))
+        .map(|(_, name)| name)
         .collect()
 }
 

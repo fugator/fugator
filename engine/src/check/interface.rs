@@ -193,8 +193,8 @@ impl Checker<'_, '_> {
 
     /// Whether a type has an interface: one of the program where there is an instance for it, also for a value of
     /// it on the GPU, or may be one.
-    fn has_an_instance(&mut self, interface: usize, of: Type, node: usize) -> bool {
-        let interface = &self.scoped.interfaces[interface];
+    fn has_an_instance(&mut self, number: usize, whole: Type, node: usize) -> bool {
+        let (interface, of) = (&self.scoped.interfaces[number], whole);
         if let Some(common) = interface.common {
             let before = self.interfaces_met.len();
             let has_it = self.has(common, of, node);
@@ -219,10 +219,23 @@ impl Checker<'_, '_> {
             self.scoped
                 .is_maybe_given(interface, written.unwrap_or(interface))
         };
+        if self.both_hold_a_hole(number, whole) {
+            self.unstated.get_or_insert(FAULT);
+        }
         is_maybe_given(written.as_deref())
             || of.is_some_and(|of| {
                 is_there(&of) || is_there(&Declared::Raster(Dimensions::Zero, Rc::new(of)))
             })
+    }
+
+    /// Whether this is a texture of what nobody knows, and the interface has an instance for one. The model takes the
+    /// two for one type, though what is like a hole fits any type, also the texel of another instance (TYPE-06).
+    pub(super) fn both_hold_a_hole(&self, interface: usize, of: Type) -> bool {
+        let mut instances = self.scoped.interfaces[interface].instances.keys();
+        let texel = self.types.texel_of(of);
+        texel.is_some_and(|texel| self.types.now(texel) == ANY)
+            && instances
+                .any(|of| matches!(of, Declared::Raster(_, texel) if **texel == Declared::Untyped))
     }
 
     /// Whether a type is a key: `Int`, `String`, `Id`, and an enum whose payloads are keys (EACH-20,

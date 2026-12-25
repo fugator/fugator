@@ -209,7 +209,11 @@ impl<'t, 'a> Walk<'t, 'a> {
             if let Some(name) = self.name(node) {
                 names.push(self.bind(branch, node, value, frame));
                 self.out.roles[node] = Role::Caught;
-                if !before.insert(name) {
+                // The name of an own sign holds its types (SIGN-02).
+                let form = self.tree.parent(node);
+                let form = form.filter(|&form| self.tree.children(form).get(1) == Some(&node));
+                let sign = form.and_then(|form| self.definitions.signs.get(&form).cloned());
+                if !before.insert((name, sign)) {
                     self.found("E-NAME-02", self.line(node));
                 }
                 continue;

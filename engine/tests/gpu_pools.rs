@@ -70,6 +70,49 @@ fn a_pool_holds_the_same_on_both_sides() {
     assert!(pooled > 0, "some programs give a pool");
 }
 
+/// GPU-79, LET-01: a `fn` that computes in a GPU body gives what its body gives where it is called, also where it reads
+/// its parameter more than once.
+#[test]
+fn a_function_in_a_gpu_body_gives_what_its_body_gives() {
+    let pools = [
+        (
+            "Float",
+            "0.25 0.75",
+            ["(+ x x)", "(- (* x 3.0) x)", "(if (< x 0.5) x 1.0)"],
+        ),
+        (
+            "Vec2",
+            "(vec2 1.0 2.0) (vec2 0.5 0.25)",
+            [
+                "(+ x.x x.y)",
+                "(- x.x (* x.y 2.0))",
+                "(let [y x] (* y.x y.y))",
+            ],
+        ),
+    ];
+    for (of, elements, bodies) in pools {
+        for body in bodies {
+            let around = |of_each: &str| {
+                let pool = format!("(append (pool {of} :capacity 4 :domain :gpu) [{elements}])");
+                let each = format!("(for-each [x {pool}] {of_each})");
+                [format!("(sum {each})"), each]
+            };
+            let written = around(body);
+            let named = around(&format!("(let [f (fn [x] {body})] (f x))"));
+            let within = around(&format!(
+                "(let [f (let [g (fn [x] {body})] (fn [x] (g x)))] (f x))"
+            ));
+            for (k, text) in named.iter().chain(&within).enumerate() {
+                assert_eq!(
+                    shown(&values(text)),
+                    shown(&values(&written[k % 2])),
+                    "{text}"
+                );
+            }
+        }
+    }
+}
+
 /// GPU-51, GPU-55: `readback` brings the value of an aggregate back, each time one tick later.
 #[test]
 fn a_readback_of_an_aggregate_is_its_last_value() {

@@ -1,7 +1,7 @@
 //! The checks that need a type which is not known yet: each waits until it is ([`Checker::soon`]), and
 //! once something has fixed a type, those that wait for it run in the order in which they came.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::Checker;
 use super::operators::Call;
@@ -287,6 +287,29 @@ pub(super) struct Waiting<'a> {
 }
 
 impl Later<'_> {
+    /// The type of what stands at its place, which the check says once it runs.
+    fn gives(&self) -> Option<Type> {
+        match *self {
+            Later::Field { out, .. }
+            | Later::Computed { out, .. }
+            | Later::Own { out, .. }
+            | Later::Result { out, .. }
+            | Later::Element { out, .. }
+            | Later::Aggregated { out, .. }
+            | Later::Aggregate { out, .. }
+            | Later::Same { out, .. }
+            | Later::Each { out, .. }
+            | Later::PerTexel { out, .. }
+            | Later::Method { out, .. }
+            | Later::ByRaster { out, .. }
+            | Later::TexelOf { out, .. }
+            | Later::Instance { out, .. }
+            | Later::Target { out, .. }
+            | Later::Drawn { out, .. } => Some(out),
+            _ => None,
+        }
+    }
+
     /// Whether the check always runs as soon as one type is known.
     fn needs_one_type(&self) -> bool {
         matches!(
@@ -465,6 +488,12 @@ impl<'a> Checker<'_, 'a> {
                 waits.push(check);
             }
         }
+    }
+
+    /// The open types that a check which waits will fix.
+    pub(super) fn given_later(&self) -> HashSet<u32> {
+        let given = self.waiting.checks.values().filter_map(Later::gives);
+        given.filter_map(|of| self.types.root(of)).collect()
     }
 
     /// Notes the checks that wait for what has been fixed since.
