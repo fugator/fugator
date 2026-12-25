@@ -33,8 +33,6 @@ pub(crate) const FAILURE: &str = "failure";
 pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
-/// `states` and `state-time` (`94-states`).
-pub(crate) const STATES: &str = "states";
 /// `Timeline` and what it brings (`95-timeline`).
 pub(crate) const TIMELINE: &str = "timeline";
 /// Text in a picture (`96-lettering`).
@@ -73,7 +71,6 @@ pub(crate) fn of_head(head: &str) -> &'static str {
         "raise" | "try" | "catch" | "Ok" | "Err" | "Error" | "oks" | "and-then" | "first!"
         | "last!" | "get!" => FAILURE,
         "defnative" | "delay" => NATIVE,
-        "states" | "state-time" => STATES,
         "track" | "playhead" | "passed?" => TIMELINE,
         "Layout" | "layout" | "text" | "extent" | "draw-text" | "hud" => LETTERING,
         "Stereo" | "stereo" | "pan" => STEREO,

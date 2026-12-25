@@ -66,6 +66,7 @@ mod sizes;
 mod sources;
 mod state;
 mod stateful;
+mod states;
 mod swap;
 mod texels;
 mod text;
@@ -89,6 +90,7 @@ use crate::sign::Calls;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
+use states::InStates;
 use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{FoundIn, Later, Waiting};
 pub(crate) use ways::Ways;
@@ -216,6 +218,7 @@ enum Step {
     Elements(usize),
     /// What is to do in a `sequence`.
     InSequence(InSequence),
+    InStates(InStates),
     /// The size of a `generate` has its type: this expression.
     Sized(usize, usize),
 }
@@ -338,6 +341,8 @@ struct Checker<'t, 'a> {
     cases: HashMap<usize, Type>,
     /// The sequences around, and what their waiting steps give so far.
     sequences: Sequences,
+    /// What is known of each `states` around.
+    states: HashMap<usize, states::Typed>,
     /// The expressions whose place expects nothing (FIND-09, FIND-16).
     unplaced: Vec<usize>,
     /// The bindings with a use that is like a hole (TYPE-23).
@@ -475,6 +480,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             ended: HashSet::new(),
             cases: HashMap::new(),
             sequences: Sequences::default(),
+            states: HashMap::new(),
             unplaced: Vec::new(),
             unseen: Vec::new(),
             unread: VecDeque::new(),
@@ -552,6 +558,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         self.find_places();
         self.two_types();
         self.of_sequences();
+        self.states_without_a_way();
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
@@ -668,6 +675,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 Step::End(defop) => self.end(defop),
                 Step::Elements(id) => self.elements(id),
                 Step::InSequence(task) => self.in_sequence(task),
+                Step::InStates(task) => self.in_states(task),
                 Step::Sized(id, size) => self.sized(id, size),
             }
         }
@@ -684,7 +692,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Step::Elements(id)
             | Step::Sized(id, _) => Some(id),
             Step::Bind(node) | Step::Expect(_, node) => self.tree.parent(node),
-            Step::InSequence(_) => self.here,
+            Step::InSequence(_) | Step::InStates(_) => self.here,
             Step::Begin(_) | Step::End(_) => None,
         }
     }
@@ -741,6 +749,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.enter_branches(id, *value, *time, branches),
             Role::ForEach { .. } => self.enter_each(id),
             Role::Sequence(steps) => self.enter_sequence(id, steps),
+            Role::States { .. } => self.enter_states(id),
             Role::Generate { size, delegate } => {
                 self.then(id, &[*delegate]);
                 self.steps.push(Step::Sized(id, *size));
@@ -787,6 +796,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             | Role::Text(_)
             | Role::Format(_)
             | Role::Pulse { .. }
+            | Role::StateTime(_)
             | Role::Texel { .. } => self.args(id).to_vec(),
             Role::Call { args, .. } => {
                 let is_written = |&arg: &usize| !self.scoped.is_default(arg);
@@ -1012,6 +1022,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             } => self.pool(id, of.as_ref(), *capacity, *init, kind.on_the_gpu),
             Role::ForEach { .. } => self.leave_each(id),
             Role::Sequence(_) => self.leave_sequence(id),
+            Role::States { .. } => self.leave_states(id),
+            Role::StateTime(_) => self.time_of_a_state(id),
             role @ (Role::Waits(_) | Role::Repeat { .. } | Role::Together(_)) => {
                 self.step_elsewhere(&self.parts(id, role))
             }

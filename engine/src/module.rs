@@ -25,7 +25,7 @@ use crate::leaf::{self, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree, apart};
-use crate::scope::{self, CORE_FORMS, TOP_LEVEL_FORMS};
+use crate::scope::{self, CORE_FORMS, TOP_LEVEL_FORMS, states};
 use crate::{Events, Finding, Texels, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
@@ -94,7 +94,8 @@ const OF_THE_LIBRARY: [(&str, &str); 16] = [
 ];
 
 /// The built-in names that lie in no module of the library (LIB-02).
-const IN_NO_MODULE: &str = "now tick-dt merge Some None Option Ok Err Result Error is became? hold-when try catch state-time";
+const IN_NO_MODULE: &str = "now tick-dt merge Some None Option Ok Err Result Error is became? hold-when try catch \
+     state-time";
 
 /// The built-in types and cases, which no definition hides (MOD-31).
 const BUILT_IN: &str = "Int Float Bool String Keyword Unit Id List Fn Events Pool Seq Option Result Error Ok Err Some None";
@@ -1184,9 +1185,9 @@ impl<'t, 'a> View<'t, 'a> {
                 let groups = children.windows(2).skip(1);
                 let groups = groups.filter(|pair| tree.keyword(pair[0]).is_none());
                 let lines = groups.flat_map(|pair| tree.children(pair[1]));
-                let words = lines.filter_map(|&line| tree.call_of(line)?.first().copied());
-                let begins = |word: &usize| matches!(tree.leaf(*word), Some("to" | "back-to"));
-                words.filter(begins).collect()
+                let lines = lines.filter_map(|&line| Some(tree.call_of(line)?[0]));
+                let is_a_word = |&head: &usize| tree.leaf(head).is_some_and(states::begins_a_line);
+                lines.filter(is_a_word).collect()
             }
             head => {
                 let mut kept = self.unique(children);

@@ -31,6 +31,7 @@
 //! - [`device`]: devices, the outputs for a picture, `ok?`, `ready?` and `age` (`86-devices`);
 //! - [`stored`]: `Stored`, `stored` and `Save` (`65-stored`);
 //! - [`stateful`]: the operators with state of the library, such as `rising` (`83-state-operators`);
+//! - [`states`]: `states` and `state-time` (`94-states`);
 //! - [`time`]: `now`, `tick-dt`, `tick-rate`, `wall-clock` and the functions over times (`74-time`);
 //! - [`identity`]: `random`, `new-id`, `id-of`, `hash` and `hash-float` (`75-identity`);
 //! - [`text`]: the functions over text, and the pattern of a `format` (`82-text`);
@@ -79,6 +80,7 @@ mod small;
 mod source;
 mod state;
 mod stateful;
+pub(crate) mod states;
 mod stored;
 mod texel;
 mod text;
@@ -128,6 +130,7 @@ pub(crate) use record::{Defined, Parts, Spelled};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
 pub(crate) use source::declared_name;
+pub(crate) use states::{Line, Timing};
 pub(crate) use texel::{Dimensions, Holder};
 
 /// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
@@ -543,6 +546,20 @@ pub(crate) enum Role {
     },
     /// A `together` with its parts (STEP-26).
     Together(Vec<usize>),
+    /// A `states` (STATES-01): its `start`, what stands behind `:events`, and the brackets of its groups.
+    States {
+        start: usize,
+        events: Option<usize>,
+        groups: Vec<usize>,
+    },
+    /// The bracket of a group of a `states`, the form that binds the names of its pattern, and those of its lines
+    /// (STATES-02).
+    Group { pattern: usize, lines: Vec<usize> },
+    /// The bracket of such a line, the form that binds the names of the pattern behind its `:on`. The names in a
+    /// pattern behind `back-to` belong to that pattern itself.
+    Line(Line),
+    /// `(state-time)` or `(state-time x)`.
+    StateTime(Timing),
     /// A call of one of these names of the library, which take values of any type.
     Generic { of: Generic, args: Vec<usize> },
     /// `(is value F)`: whether the value is of the case `F`, by the number of its enum and its own (LIB-56);
@@ -624,13 +641,14 @@ impl Role {
     }
 
     /// How many cells of its own a form of the library has, which no `prev` of the text shows
-    /// (EVERY-14, FADE-30, FADE-41, STATE-02, STEP-04).
+    /// (EVERY-14, FADE-30, FADE-41, STATE-02, STEP-04, STATES-04).
     pub(crate) fn cells(&self) -> usize {
         match self {
             Role::Pulse { .. }
             | Role::Stateful { .. }
             | Role::Miscalled { counts: true, .. }
-            | Role::Sequence(_) => 1,
+            | Role::Sequence(_)
+            | Role::States { .. } => 1,
             Role::Fade { time, resets, .. } => usize::from(time.is_some()) + usize::from(*resets),
             Role::Operation {
                 of: Operation::Retain,
@@ -681,13 +699,13 @@ pub(crate) struct Binding {
     /// The leaf of the name.
     pub(crate) name: usize,
     /// Its `let`, the `fn` or `defop` whose parameter it is, the `for-each` whose binder, or the branch
-    /// of a `match` or an `xfade` whose pattern it stands in.
+    /// of a `match` or an `xfade`, the group or the line of a `states` whose pattern it stands in.
     form: usize,
     /// A `prev` looks back at it: it has a cell.
     pub(crate) looked: bool,
     /// Its expression; for a parameter or a name in a pattern its leaf, which gets its value.
     pub(crate) expression: usize,
-    /// What it reads: its expression, or for a name in a pattern the value that is matched.
+    /// What it reads: its expression, or for a name in a pattern the value that is matched, in a `states` that form.
     pub(crate) reads: usize,
 }
 
@@ -783,6 +801,8 @@ pub(crate) struct Scoped {
     pub(crate) ends: Vec<usize>,
     /// For the expression of a binding with a cell, the leaf of its name.
     cell_names: Vec<Option<usize>>,
+    /// Each `states` whose time a `(state-time)` says.
+    pub(crate) timed: HashSet<usize>,
     /// For each `for-each`, whether its elements have state; empty where there is none.
     pub(crate) state_of_elements: Vec<bool>,
     /// For each node, whether state arises in it: a cell, or the bit of a context that something in it reads.
@@ -1052,8 +1072,15 @@ enum Step {
     Function(usize),
     /// The body, or what stands behind `:key`, is behind.
     FunctionDone,
+    /// What follows is as pure as the body of a `fn`, which is at this place of a `states` (STATES-25).
+    Pure(usize),
+    PureDone,
     /// The collections of this `for-each` are behind.
     Elements(usize, Context),
+    /// A group of this `states`: its bracket first.
+    Group(usize, usize, Context),
+    /// A line of a group of this `states`.
+    Line(usize, usize, Context),
     /// What stands in this Control is behind, and how often the walk had met something undetermined before.
     Declared(usize, usize),
 }
@@ -1094,6 +1121,8 @@ struct Walk<'t, 'a> {
     fns: Vec<usize>,
     /// How many of them are a `for-each`.
     keys: usize,
+    /// How many are a part of a `states` (STATES-25).
+    pure: usize,
     /// Where state arises or the bit of a context is read, as far as a form of the text shows it.
     sites: Vec<Site>,
     /// What stands in each `generate` as its delegate.
@@ -1195,15 +1224,30 @@ impl<'t, 'a> Walk<'t, 'a> {
                     let node = self.fns.pop().expect("the walk is in it");
                     self.keys -= usize::from(self.is_an_each(node));
                 }
+                Step::Pure(place) => {
+                    self.fns.push(place);
+                    self.pure += 1;
+                }
+                Step::PureDone => {
+                    self.fns.pop();
+                    self.pure -= 1;
+                }
                 Step::Elements(node, context) => self.elements(node, context),
                 Step::Declared(control, opened) => self.declared_control(control, opened),
-                Step::Exit(frame) => {
-                    for binding in std::mem::take(&mut self.frames[frame].names) {
-                        let name = self.leaf(self.out.bindings[binding].name).expect("a name");
-                        self.sight.get_mut(name).expect("it is in sight").pop();
-                    }
+                Step::Group(node, states, context) => {
+                    self.group_of_states(node, states, context);
                 }
+                Step::Line(node, states, context) => self.line_of_states(node, states, context),
+                Step::Exit(frame) => self.leave_frame(frame),
             }
+        }
+    }
+
+    /// The names of a form are no longer in sight.
+    fn leave_frame(&mut self, frame: usize) {
+        for binding in std::mem::take(&mut self.frames[frame].names) {
+            let name = self.leaf(self.out.bindings[binding].name).expect("a name");
+            self.sight.get_mut(name).expect("it is in sight").pop();
         }
     }
 
@@ -1301,6 +1345,8 @@ impl<'t, 'a> Walk<'t, 'a> {
             "hold-when" => self.hold_form(node, children, context),
             "for-each" => self.each_form(node, children, context),
             "sequence" => self.sequence_form(node, children, context),
+            "states" => self.states_form(node, context),
+            "state-time" => self.state_time_form(node, children, context),
             "wait" | "wait-for" | "stay" => self.waiting_form(node, head, children, context),
             "repeat" | "together" => self.group_form(node, head, children, context),
             "reset-when" | "every-when" => self.renewing_form(node, head, children, context),
@@ -1556,6 +1602,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 outside: Outside::default(),
                 ends: ends.to_vec(),
                 cell_names: vec![None; count],
+                timed: HashSet::new(),
                 state_of_elements: Vec::new(),
                 state_inside: Vec::new(),
                 defops: Vec::new(),
@@ -1596,6 +1643,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             pools: 0,
             fns: Vec::new(),
             keys: 0,
+            pure: 0,
             sites: Vec::new(),
             delegates: HashSet::new(),
             inits: Vec::new(),
@@ -1629,6 +1677,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.circles();
         self.purity();
         self.of_sequences();
+        self.times_of_states();
         self.own_signs();
         self.hints_of_for_each();
         self.rasters();

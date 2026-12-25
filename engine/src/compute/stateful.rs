@@ -27,7 +27,7 @@ use crate::time::{self, LONG};
 const HELD: &str = "what a compared value holds";
 /// Whether two pools are one value where their places show the same, but were filled in another way, no rule says
 /// (#642).
-const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
+pub(super) const POOLS_THAT_SHOW_THE_SAME: &str = "pools that show the same";
 
 /// What the cell of a `time-true` holds where its condition did not: it has run, and no time goes on.
 const NONE: i64 = i64::MIN;

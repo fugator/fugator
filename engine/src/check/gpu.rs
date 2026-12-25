@@ -196,7 +196,8 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// What no GPU body does, by its form alone: nothing fails in it (GPU-18), it makes no collection (GPU-29),
     /// sends nothing for each element (GPU-36), calls nothing that calls itself (GPU-37), and the text gives
-    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` runs in it (STEP-36).
+    /// each of its loops a number of steps or a `:max` (GPU-43); and no `sequence` and no `states` runs in it (STEP-36,
+    /// STATES-24).
     fn forms_there(&mut self) {
         let (tree, scoped) = (self.tree, self.scoped);
         // Of these forms the engine has `at!` alone, so the others are like holes.
@@ -225,6 +226,12 @@ impl<'t, 'a> Checker<'t, 'a> {
         for sequence in &scoped.sequences.all {
             for line in self.lines_on_the_gpu(&[sequence.node]) {
                 self.found_there("E-ABLAUF-01", line);
+            }
+        }
+        // The same for each `states` (STATES-24).
+        for id in scoped.all(|role| matches!(role, Role::States { .. })) {
+            for line in self.lines_on_the_gpu(&[id]) {
+                self.found_there("E-AUTOMAT-02", line);
             }
         }
     }

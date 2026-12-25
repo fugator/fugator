@@ -363,6 +363,21 @@ impl<'c, 'a> Following<'c, 'a> {
                 }
                 Shape::one_of(&given)
             }
+            // Each of its values is one of an enum, in which everything is stored (COLL-08).
+            Role::States {
+                start,
+                events,
+                groups,
+            } => {
+                let lines = scoped.lines_of(groups).flat_map(|(_, line)| {
+                    let aim = (!line.goes_back).then_some(line.aim);
+                    [aim, line.after, line.when]
+                });
+                let parts = [Some(*start), *events].into_iter().chain(lines);
+                let parts: Vec<usize> = parts.flatten().collect();
+                self.each(&parts, names, way);
+                Shape::of(Is::NONE)
+            }
             Role::Apply(_)
             | Role::Call { .. }
             | Role::Record { .. }
@@ -565,6 +580,7 @@ impl<'c, 'a> Following<'c, 'a> {
         }
         let is_a_part = match self.scoped.roles[self.scoped.bindings[binding].form()] {
             Role::Branch { pattern, .. } => self.tree.leaf(pattern).is_none(),
+            Role::Group { .. } | Role::Line(_) => true,
             _ => false,
         };
         match is_a_part {

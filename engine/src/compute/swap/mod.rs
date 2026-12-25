@@ -425,9 +425,15 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
         };
         let mut values = cells.values.range(range.clone());
         let mut retained = cells.retained.range(range.clone());
+        let mut automata = cells.automata.range(range.clone());
         let mut fades = cells.fades.range(range);
         if values.any(|(&(_, node), of)| holds(*named.get(&node).unwrap_or(&node), of))
             || retained.any(|(&(_, node), of)| holds(node, &of.values))
+            || automata.any(|(&(_, node), of)| {
+                let mut past = of.past.iter().flatten();
+                holds(node, &of.state)
+                    || past.any(|(state, _)| lies_there(state, &[0], node, variables))
+            })
             || fades.any(|(&(_, node), of)| match scoped.roles[node] {
                 Role::Fade { value, .. } => of.iter().any(|of| holds(value, &of.value)),
                 _ => unreachable!("an xfade"),
@@ -867,6 +873,45 @@ impl<'v, 'c> Swap<'v, 'c> {
             let at = self.moved((from, node), (to, other));
             self.to.fades.insert(at, entries);
         }
+        self.automata(pair, found)
+    }
+
+    /// What each `states` in this pair holds (STATES-04, STATES-13).
+    fn automata(&mut self, pair: &Pair, found: &Found<'v>) -> Result<(), &'static str> {
+        let [from, to] = pair.instances;
+        let cells = self.from;
+        let [here, there] = self.versions.each_ref().map(|of| of.side.scoped);
+        for (&(_, node), held) in cells.automata.range((from, 0)..=(from, usize::MAX)) {
+            if !held.state.active.contains(&true) {
+                continue;
+            }
+            let Some(other) = self.form(found, node)? else {
+                continue;
+            };
+            let nodes = [node, other];
+            self.same_type(nodes, pair.varied)?;
+            let mut held = held.clone();
+            held.state = self.refitted(pair, nodes, Cell::Unread, &held.state, None)?;
+            for (state, _) in held.past.iter_mut().flatten() {
+                let past = Column::new(state.clone(), vec![true]);
+                *state = self.refitted(pair, nodes, Cell::Unread, &past, None)?.data;
+            }
+            if held.waiting.iter().any(|events| !events.is_empty()) {
+                let events = |scoped: &Scoped, node: usize| match scoped.roles[node] {
+                    Role::States { events, .. } => events,
+                    _ => unreachable!("a states"),
+                };
+                match (events(here, node), events(there, other)) {
+                    (Some(old), Some(new)) => self.same_type([old, new], pair.varied)?,
+                    _ => {
+                        self.lost = true;
+                        held.waiting.iter_mut().for_each(Vec::clear);
+                    }
+                }
+            }
+            let at = self.moved((from, node), (to, other));
+            self.to.automata.insert(at, held);
+        }
         Ok(())
     }
 
@@ -929,13 +974,14 @@ impl<'v, 'c> Swap<'v, 'c> {
     }
 
     /// The context in the new version around this place of it, or the one that it is itself. A later case of a `cond`
-    /// is none (COND-03).
+    /// is none (COND-03), and no group of a `states` (STATES-18).
     fn context(&self, pair: &Pair, found: &Found<'v>, place: usize) -> Key {
         let places = &found.bodies[NEW].places;
-        let tree = self.versions[NEW].side.tree;
+        let Side { tree, scoped, .. } = self.versions[NEW].side;
+        let is_a_group = |node: usize| matches!(scoped.roles[node], Role::Group { .. });
         let mut around = Some(place);
         while let Some(place) = around.map(|k| places[k]) {
-            if place.part == Part::Branch && !tree.goes_on(place.node) {
+            if place.part == Part::Branch && !tree.goes_on(place.node) && !is_a_group(place.node) {
                 return (pair.instances[NEW], place.node);
             }
             around = place.around;
@@ -1337,6 +1383,10 @@ impl Cells {
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || self.retained.range(range.clone()).next().is_some()
+                || self
+                    .automata
+                    .range(range.clone())
+                    .any(|(_, of)| of.state.active.contains(&true))
                 || looking.range(range.clone()).next().is_some()
                 || (self.steps.range(range)).any(|(_, of)| of.iter().any(|&of| of != Standing::Not))
                 || bits.any(|(&(_, at), of)| of.iter().any(|bit| bit.known) && counts(form(at)))

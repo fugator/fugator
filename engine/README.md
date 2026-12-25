@@ -25,8 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
-- the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
-  and stereo (`97-stereo`; #829);
+- a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828) and stereo (`97-stereo`; #829);
 - what a swap takes over of a value on the GPU (`69-swap`, SWAP-58 to SWAP-65; #703), and what a `Moved` or a `Keep`
   tells it (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
@@ -68,6 +67,15 @@ notes at each but the first that the `cond` goes on there (`Tree::goes_on`). Onl
 for that: such an `if` is no context, so an `(entered?)` in its condition reads the one around the `cond`, and each case
 begins anew whichever held before (COND-03); the cases get their type together (COND-06); and at a swap from the `if` in
 each other to a `cond` the bits of the inner ones become those of its cases.
+
+**States.** A `states` keeps in one cell the state that holds, for how long it does, the events that wait and the last
+state of each kind with its time (`src/compute/states.rs`). In each tick it computes what stands behind the lines without
+`:on` of the state that holds (STATES-17, STATES-30), then asks one event after the other (STATES-12), then these
+lines, and at last what stands behind those of a state that begins (STATES-18). The lanes go through that together:
+each step computes for all of them that need it, so the elements of a `for-each` may be in different states. A condition
+beside `:on` is computed once for each event that is asked, in an instance of its own, as it has no state (STATES-25).
+What stands in a group keeps its cells under the place of that group, as a branch of a `match` does under its case,
+and a swap finds them by the pattern of the group (STATES-28).
 
 **Operators with state.** `rising`, `smooth`, `history` and the others of `83-state-operators` have one cell
 each, at the place of the call (STATE-02), and take one step from it at each activation: it begins, rests and
@@ -403,8 +411,8 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `island-rasters` (#773): a size at the head of an island, in which the model finds errors though it stops there;
 - `device` (#801): `MidiIn`, `MidiOut`, `Touch` and `Camera`, and the names that they bring, such as `NoteOn` and
   `TouchPoint`;
-- `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
-  `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
+- `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of `95-timeline`, the names
+  of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
 - `gpu-state` (#703): what a swap takes over of a value on the GPU that is computed on the CPU here (SWAP-58 to SWAP-65);
 - `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
@@ -438,7 +446,10 @@ the devices say themselves which one it is, as `device`. The reasons are:
   one decide on the rate of an `(entered?)` that a `defop` reads, once it has come to a call of that `defop` in
   another context (INCR-38). And at a swap from the `if` in each other to a `cond` it takes the body of an
   `every-when` for one that has nothing left to see where it has seen the last entry of only one of the two, such an
-  `if` or what is around the `cond` (COND-07, ENTER-08; all #752).
+  `if` or what is around the `cond` (COND-07, ENTER-08; all #752). At last it is so at the time of a `states` that a
+  `let` in a `sequence` has bound in an earlier step (STATES-21), at a `(state-time x)` where `x` is a name of the
+  library such as `now` (STATES-22), and where an aim calls a binding that has the name of a case (STATES-23; all
+  #817).
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives a
 verdict: `no line of a script`, where the model never comes to the script; `unicode`, where a newer Python
@@ -647,6 +658,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `for-each` | `each.rs` | `each.rs` | `each.rs` |
 | records, enums, what builds a value of one, `with` | `record.rs` | `record.rs` | `record.rs` |
 | `match` and its patterns | `matching.rs` | `matching.rs` | `matching.rs` |
+| `states` and `state-time` | `states.rs` | `states.rs` | `states.rs` |
 | `xfade`, `retain` | `matching.rs`, `collections.rs` | `matching.rs`, `collections.rs` | `fade.rs`, `retain.rs` |
 | interfaces, instances, `derive` | `interface.rs` | `interface.rs` | |
 | rasters, and what is lifted over them | `raster.rs`, `texel.rs` | `raster.rs`, `texels.rs`, `sizes.rs` | `raster.rs`, `lifted.rs`, `reading.rs` |

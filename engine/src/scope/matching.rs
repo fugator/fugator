@@ -198,8 +198,14 @@ impl<'t, 'a> Walk<'t, 'a> {
         self.steps.push(Step::Enter(expression, context));
     }
 
-    /// Reads the pattern of a branch and binds its names (MATCH-02), each once (MATCH-10).
-    fn pattern(&mut self, branch: usize, pattern: usize, value: usize, frame: usize) -> Vec<usize> {
+    /// Reads the pattern of a branch, or one in a `states`, and binds its names (MATCH-02), each once (MATCH-10).
+    pub(super) fn pattern(
+        &mut self,
+        branch: usize,
+        pattern: usize,
+        value: usize,
+        frame: usize,
+    ) -> Vec<usize> {
         let leaves = (pattern..self.tree.end(pattern)).filter_map(|k| Some((k, self.leaf(k)?)));
         let leaves: Vec<_> = leaves.collect();
         for (node, text) in leaves {

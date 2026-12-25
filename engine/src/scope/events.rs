@@ -95,6 +95,8 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped, mut by_type: impl FnMut(usize) -> Sho
         match role {
             Role::Read(read) if scoped.outside.reads[*read].seen => shown[node] = Shown::Events,
             Role::Read(_) | Role::Apart(_) => {}
+            // A state is the value of an enum (STATES-04), and a time is none either.
+            Role::States { .. } | Role::StateTime(_) => {}
             Role::BareBuilder => shown[node] = Shown::Unsaid,
             Role::Bare { defop, .. } => shown[node] = scoped.shown_by_its_name(*defop),
             Role::Name(used) if tree.name(node).is_some() => {
@@ -183,6 +185,7 @@ impl Scoped {
             Role::Branch {
                 value, fade: None, ..
             } => Some((value, Way::Part)),
+            Role::Group { .. } | Role::Line(_) => Some((of.reads, Way::Part)),
             _ => None,
         }
     }
