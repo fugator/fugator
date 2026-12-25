@@ -462,7 +462,7 @@ impl<'a> Walk<'_, 'a> {
             matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
         });
         if is_a_result && output.is_some() {
-            self.open_at(node, part::LIBRARY);
+            self.open_at(node, part::FAILURE);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {
