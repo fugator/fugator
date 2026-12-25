@@ -10,7 +10,7 @@ use std::sync::mpsc::{Receiver, channel};
 use std::time::{Duration, Instant};
 
 use fugator::command::{CONFIRM, Changed, LOSS, Performance, Told, in_short, perform};
-use fugator::files::{Record, Watched, as_recorded, files_of};
+use fugator::files::{NOTHING_IN_IT, Record, Watched, as_recorded, files_of};
 use fugator::play::{Change, Host, Incoming, New, VERSIONS, play, swap_line};
 use fugator::project::{File, Project};
 use fugator::{Finding, Outcome, Program, Recording, Tick, run};
@@ -711,12 +711,22 @@ impl Playing {
         Playing { child, out }
     }
 
-    /// The next lines, up to one that begins so.
+    /// The next lines, up to one that begins so. A file is empty for a moment while it is written, and where that
+    /// moment is long the command says that nothing stands in it: this is no answer to what is written there.
     fn until(&mut self, with: &str) -> Vec<String> {
-        let mut lines: Vec<String> = Vec::new();
+        let end = Instant::now() + Duration::from_secs(60);
+        let (mut lines, mut passed): (Vec<String>, Vec<String>) = Default::default();
         while lines.last().is_none_or(|line| !line.starts_with(with)) {
-            let next = self.out.recv_timeout(Duration::from_secs(60));
-            lines.push(next.unwrap_or_else(|_| panic!("no {with} behind {lines:?}")));
+            // The ticks go on, so a wait for the next line alone would not end.
+            let left = end.saturating_duration_since(Instant::now());
+            let Ok(next) = self.out.recv_timeout(left) else {
+                lines.retain(|line| !line.starts_with("{\"tick\": "));
+                panic!("no {with} behind {lines:?} and some ticks, passed over: {passed:?}");
+            };
+            match next.contains(NOTHING_IN_IT) {
+                true => passed.push(next),
+                false => lines.push(next),
+            }
         }
         lines
     }
@@ -749,6 +759,9 @@ fn the_command_plays_what_is_saved() {
     told.extend(playing.until("{\"kept\": "));
     let kept = told.last().unwrap();
     assert!(kept.contains("a line ;; @ in it"), "{kept}");
+    // Whoever writes a file empties it first, and may take a while.
+    std::fs::write(show, "").unwrap();
+    std::thread::sleep(8 * Watched::PAUSE);
     std::fs::write(show, "7").unwrap();
     told.extend(playing.until("{\"kept\": "));
     let mut lines = playing.child.stdin.take().unwrap();
