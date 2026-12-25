@@ -314,3 +314,24 @@ fn a_method_twice_is_one_for_an_instance() {
         }
     }
 }
+
+/// IFACE-11: an instance that no call takes changes nothing, also where a method has a further type variable. Where
+/// that variable stands for the type of another instance, the model takes that instance, too (#784), and the engine
+/// gives no value.
+#[test]
+fn a_further_variable_chooses_no_instance() {
+    let of = |other: &str, second: &str| {
+        format!(
+            "(definterface Hell [x] (hell [(t x) (u y)] -> Float))\n{other}\n\
+             (instance Hell Int (hell [x y] (* 2.0 (float x))))\n\
+             (generate (vox 2 1 1) (fn [p] (hell p.px.x {second})))"
+        )
+    };
+    let other = "(instance Hell Float (hell [x y] (if (= \"a\" \"b\") 1.0 x)))";
+    for second in ["1", "true"] {
+        alike(&of("", second), &of(other, second));
+    }
+    assert!(values(&of("", "1.0")).is_some());
+    let outcome = answer(&of(other, "1.0"));
+    assert!(matches!(outcome, Outcome::Stop { .. }), "{outcome:?}");
+}

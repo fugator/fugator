@@ -375,3 +375,47 @@ fn a_program_with_an_unknown_part_has_no_value() {
         }
     }
 }
+
+/// HOLE-03, HOLE-05: a hole where a call wants something written in the text is no error, and neither is one at the
+/// head of a call. What is wrong beside it is found as beside any other expression.
+#[test]
+fn a_hole_where_something_is_written_is_no_error() {
+    for call in [
+        "_",
+        "(_ 1 2.0)",
+        "(every _ 1)",
+        "(pulse-every _)",
+        "(pulse-every 2 :phase _)",
+        "(pulse-every _ :phase _)",
+        "(pulse-rate _)",
+        "(history 1 :depth _)",
+        "(format _ 1)",
+        "(format-time now-day _)",
+        "(pool _ :capacity 2 :domain :cpu)",
+        "(generate (vox 1 1 1) (fn [p] (random _)))",
+        "(generate (vox 1 1 1) (fn [p] (let [i _] (random i))))",
+        "(generate (vox 1 1 1) (fn [p] (iterate 0.0 _ (fn [x k] x))))",
+        "(for-each [x [1 2]] _ (_ x))",
+    ] {
+        for wrong in ["(not 1)", "(+ true 1)", "1x", "(mod 1.5 2)"] {
+            let of = |call: &str| format!("(let [now-day 2026-05-07 a {call}]\n {wrong})");
+            same(&of(call), &of("1"));
+        }
+    }
+}
+
+/// TYPE-34: beside the others a hole in a list or a map has their type, wherever it stands.
+#[test]
+fn a_hole_beside_others_has_their_type() {
+    for (all, value, end) in [
+        ("[1 ?]", "7", "(or-else (first xs) true)"),
+        ("[? 1]", "7", "(or-else (first xs) true)"),
+        ("{1 0.5 ? 0.5}", "7", "(or-else (get xs 1) true)"),
+        ("{? 0.5 1 0.5}", "7", "(or-else (get xs 1) true)"),
+        ("{1 0.5 2 ?}", "0.25", "(or-else (get xs 1) true)"),
+        ("{1 ? 2 0.5}", "0.25", "(get xs true)"),
+    ] {
+        let of = |part: &str| format!("(let [xs {}]\n {end})", all.replace('?', part));
+        same(&of("_"), &of(value));
+    }
+}
