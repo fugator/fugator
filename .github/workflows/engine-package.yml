@@ -42,8 +42,12 @@ defaults:
 jobs:
   folder:
     if: ${{ !github.event.pull_request.draft }}
-    name: the folder for Windows
+    name: probe ${{ matrix.of }}
     runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        of: [HEAD, bc962a278e0d6ba3f89fe77de71295dd6156c5c8]
     timeout-minutes: 40
     env:
       PYTHONUTF8: '1'
@@ -66,23 +70,10 @@ jobs:
         run: |
           rustup toolchain install
           rustc -vV
-      - name: Build and pack the folder
-        run: python engine/package/pack.py "$RUNNER_TEMP/out"
-      - name: Try it
+      - name: Build
         run: |
-          python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" --pictures "$RUNNER_TEMP/pictures"
-      - name: What the screen showed
-        if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: pictures
-          path: ${{ runner.temp }}/pictures
-          retention-days: 14
-      - name: Would the trial notice a defect
-        run: python engine/package/trial.py "$RUNNER_TEMP/out/Fugator-windows-x64.zip" --defects
-      - name: Keep the folder
-        uses: actions/upload-artifact@v7
-        with:
-          path: ${{ runner.temp }}/out/Fugator-windows-x64.zip
-          archive: false
-          retention-days: ${{ github.event_name == 'pull_request' && 14 || 90 }}
+          if [ "${{ matrix.of }}" != "HEAD" ]; then git checkout "${{ matrix.of }}" -- engine; fi
+          python probe/patch.py
+          cd engine/window && cargo build --release --locked 2>&1 | tail -3
+      - name: Probe
+        run: python probe/run.py engine/target/window/release/fugator-window.exe
