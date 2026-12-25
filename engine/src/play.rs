@@ -174,6 +174,11 @@ pub trait Host {
     /// (DEVICE-12).
     fn passes_by(&mut self, _device: &str, _message: &Message) {}
 
+    /// Cues or controls of the desk that turn, and no line of their own since, have moved the faders of these Controls to
+    /// these values since the last tick of `main` (CUE-23, CUE-24, CUE-40): a desk that shows where its faders stand
+    /// shows them there. Each comes with its name, before the next such tick is given.
+    fn moves(&mut self, _faders: Vec<(&str, Value)>) {}
+
     /// The program has taken what stands in the file of a source, or no one can read it, and what the program had of
     /// it still holds. The lines that say so were judged before.
     fn reads(&mut self, _source: &str, _contents: &Contents, _read: Result<(), Unreadable>) {}
@@ -240,7 +245,7 @@ pub fn play(
             }
         };
         let pairs = pairs.keep(apart::Names::of(&read));
-        let read = read.with_pairs_apart(pairs).map_err(nothing)?;
+        let read = read.with_pairs_apart(pairs);
         let program = modules.keep(module::read(text, &read, None).map_err(nothing)?);
         let version = crate::version(text, &read, program, size, Some(&mut names));
         let version = version.map_err(|of| crate::stop(of, Vec::new()))?;
@@ -263,12 +268,12 @@ pub fn play(
         let line = Recording { inputs: vec![line] };
         let script =
             Script::of(&version.tree, &version.scoped, &line).map_err(|halt| halt.reason)?;
-        let happens = script.happens(show.clock(), |value, clock| {
+        let happens = script.happens(version, show.clock(), |value, clock| {
             crate::value_beside(version, size, value, clock)
         });
         let happens = happens.map_err(|halt| halt.reason)?;
         let mut happens = happens.into_iter();
-        happens.try_for_each(|of| show.take(of, &version.scoped, &version.checked))
+        happens.try_for_each(|of| show.take(of, version))
     };
     let mut takes = |version: &Version<'_>, show: &mut Show, k: u64, incoming: &Incoming| {
         let mut one = |line: String| {
@@ -305,7 +310,7 @@ pub fn play(
                 let output = device.output(entry).ok_or(NO_LINE);
                 let judged = output.and_then(|output| {
                     let happens = Happens::delivered(k, number, output, value);
-                    show.take(happens, scoped, &version.checked)
+                    show.take(happens, version)
                 });
                 Some((line, judged))
             }
@@ -435,7 +440,7 @@ fn stands(
         let (says, judged) = match line {
             Ok((says, value)) => {
                 let happens = Happens::stands(k, number, content, value);
-                (says, show.take(happens, scoped, &version.checked))
+                (says, show.take(happens, version))
             }
             Err(reason) => ("what stands in its file".to_string(), Err(reason)),
         };
@@ -488,7 +493,7 @@ fn shows(
     let says = medium.map_or_else(|| ":unreadable".to_string(), Medium::line);
     let value = medium.map(|medium| Value::Medium(Arc::new(medium.clone())));
     let happens = Happens::stands(k, number, content, value);
-    let judged = show.take(happens, &version.scoped, &version.checked);
+    let judged = show.take(happens, version);
     Some(Judged::Lines(vec![(format!("{name} {says}"), judged)]))
 }
 

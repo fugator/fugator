@@ -1,6 +1,8 @@
 //! Rasters whose texels the CPU computes in blocks, on one thread or on several (`Blocks`): a program gives
 //! what it gives without them. What that is, is not stated here (AGENTS.md rule 30).
 
+#[path = "shared/cues.rs"]
+mod cues;
 #[path = "shared/late.rs"]
 mod late;
 #[path = "shared/rasters.rs"]
@@ -41,6 +43,15 @@ fn both_ways(program: &Program<'_>, ticks: usize) -> Outcome {
 fn blocks_give_what_the_delegate_gives() {
     for text in rasters::all_programs().chain(late::programs()) {
         both_ways(&rasters::program(&text), 4);
+    }
+}
+
+/// The same in every tick of a way that a cue goes from one case of an enum to another (CUE-28, CUE-29).
+#[test]
+fn a_blend_of_a_cue_gives_the_same_in_blocks() {
+    for text in cues::PROGRAMS {
+        let outcome = both_ways(&Program::new(text), cues::TICKS);
+        assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
     }
 }
 

@@ -5,6 +5,7 @@
 //! that no text, however deeply its brackets nest, makes it recurse.
 
 pub(crate) mod apart;
+mod cond;
 mod rewrite;
 mod write;
 
@@ -85,14 +86,12 @@ pub struct Node<'a> {
     from: usize,
     /// Its text, from its first character to its last.
     written: &'a str,
-    /// The line in which the chain begins that writes it, where one does (DEFOP-31).
-    chain: Option<u32>,
     /// The word means a name that its module does not see.
     unseen: Option<Unseen>,
-    /// It is what a chain writes, as a whole.
-    whole: bool,
     /// It is a call of an own sign: that of this node on the top level (SIGN-05).
     sign: Option<usize>,
+    /// It is the `if` that a later case of a `cond` stands for (COND-04), not the first one.
+    is_a_later_case: bool,
     /// What it is.
     pub item: Item<'a>,
 }
@@ -107,11 +106,6 @@ impl<'a> Node<'a> {
     /// belongs to neither.
     pub fn range(&self) -> Range<usize> {
         self.from..self.from + self.written.len()
-    }
-
-    /// The line in which the chain begins that writes this bracket, where one does (DEFOP-31).
-    pub(crate) fn chain(&self) -> Option<u32> {
-        self.chain
     }
 
     /// The own sign that this is a call of: its node on the top level.
@@ -133,9 +127,8 @@ pub struct Tree<'a> {
     /// The expressions behind the program that a script gives (`source.rs`).
     values: Vec<usize>,
     depth: usize,
-    /// Somewhere `|>` or the head of a rewrite stands other than at the head of a bracket, so a
-    /// program may bind it, in a program with `|>`.
-    bindable: bool,
+    /// Each `cond` is read as the model does it, also where that breaks a rule ([`Tree::misread`]).
+    misreads: bool,
 }
 
 impl<'a> Tree<'a> {
@@ -172,6 +165,12 @@ impl<'a> Tree<'a> {
         }
         way.reverse();
         way
+    }
+
+    /// Whether a `cond` goes on in this node: it is the `if` that a later case stands for. It is no branch of the
+    /// `if` it stands in, for the cases lie side by side (COND-03).
+    pub(crate) fn goes_on(&self, node: usize) -> bool {
+        self.nodes[node].is_a_later_case
     }
 
     /// The node that this one stands in; none for one on the top level.
@@ -228,10 +227,9 @@ impl<'a> Tree<'a> {
                 Item::Leaf(text) => text,
                 Item::Seq { .. } => "",
             },
-            chain: None,
             unseen: None,
-            whole: false,
             sign: None,
+            is_a_later_case: false,
             item,
         });
         id
@@ -255,10 +253,6 @@ enum Source {
 type Stages = Vec<(usize, Option<usize>)>;
 
 impl<'a> Tree<'a> {
-    pub(crate) fn bindable(&self) -> bool {
-        self.bindable
-    }
-
     /// The text of a leaf.
     pub(crate) fn leaf(&self, node: usize) -> Option<&'a str> {
         match self.nodes[node].item {
@@ -453,17 +447,6 @@ impl<'a> Tree<'a> {
         out
     }
 
-    /// The tree with each word as it stands in the text, and nothing noted about it.
-    pub(crate) fn in_the_text(mut self) -> Tree<'a> {
-        for node in &mut self.nodes {
-            if matches!(node.item, Item::Leaf(_)) {
-                node.item = Item::Leaf(node.written);
-            }
-            node.unseen = None;
-        }
-        self
-    }
-
     /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that
     /// `(+ a b c)` stands as `(+ (+ a b) c)`.
     pub(crate) fn with_signs(self, calls: &Calls) -> Tree<'a> {
@@ -504,17 +487,13 @@ impl<'a> Tree<'a> {
                 children: Vec::new(),
             };
             let new = out.add(&open, old.line, old.from, item);
-            out.nodes[new] = Node {
-                chain: old.chain,
-                whole: old.whole,
-                ..out.nodes[new].clone()
-            };
             let known = old.sign.and_then(|top| self.tops.binary_search(&top).ok());
             let sign = step.map_or(known, |step| calls.get(&(id, step)).copied());
             signs.extend(sign.map(|sign| (new, sign)));
             // A step that stands for itself has no text of its own.
             if step.is_none() {
                 out.nodes[new].written = old.written;
+                out.nodes[new].is_a_later_case = old.is_a_later_case;
             }
             open.push(new);
             todo.push(None);
@@ -523,7 +502,7 @@ impl<'a> Tree<'a> {
         for (node, sign) in signs {
             out.nodes[node].sign = Some(out.tops[sign]);
         }
-        out.bindable = self.bindable;
+        out.misreads = self.misreads;
         out.with_values_behind(self.tops.len())
     }
 
@@ -541,7 +520,7 @@ impl<'a> Tree<'a> {
                     bracket: Bracket::Square,
                     children: Vec::new(),
                 };
-                (node.chain, node.unseen, node.whole, node.sign) = (None, None, false, None);
+                (node.unseen, node.sign) = (None, None);
             }
         }
         out.tops.retain(|top| kept.contains(top));
@@ -549,28 +528,99 @@ impl<'a> Tree<'a> {
         out
     }
 
-    /// What stands in a round bracket that is a part of a form, as a parameter or a branch. A chain is none:
-    /// it is a call, which stands for a value (DEFOP-31).
-    pub(crate) fn part_of(&self, node: usize) -> Option<&[usize]> {
-        self.call_of(node).filter(|_| !self.is_a_chain(node))
-    }
-
-    /// Whether a chain stands in the text where the node is: its last stage, with the value written
-    /// into it.
-    pub(crate) fn is_a_chain(&self, node: usize) -> bool {
-        self.nodes[node].whole
-    }
-
-    /// The value that a chain writes into this stage of it. In the text it stands before the stage.
-    pub(crate) fn value_of_a_stage(&self, node: usize) -> Option<usize> {
-        self.nodes[node].chain?;
-        let parts = self.entries(node, Bracket::Round)?;
-        let parts = match self.leaf(parts[0]) {
-            Some("for-each") => self.entries(parts[1], Bracket::Square)?,
-            _ => parts,
+    /// The tree of these definitions with a declaration for each of these: the Control at this node, under this name and
+    /// with `(if true value default)` as its `:default`, so that the value has the type of the one it is for. Each
+    /// stands on a line of its own; its new nodes come back in their order. Every own sign in them must be among the
+    /// definitions.
+    pub(crate) fn with_starts<'b>(
+        &self,
+        definitions: &[usize],
+        controls: impl Iterator<Item = (usize, &'b str, usize)>,
+    ) -> (Tree<'b>, Vec<usize>)
+    where
+        'a: 'b,
+    {
+        let mut out: Tree<'b> = Tree {
+            misreads: self.misreads,
+            ..Tree::default()
         };
-        let is_before = |&part: &usize| self.nodes[part].from < self.nodes[node].from;
-        parts.iter().copied().find(is_before)
+        for &top in definitions {
+            out.copy(self, top, &[], None);
+        }
+        let last = out.nodes.iter().map(|node| node.line).max().unwrap_or(0);
+        let mut added = Vec::new();
+        for (line, (control, name, value)) in (last + 1..).zip(controls) {
+            let bracket = Bracket::Round;
+            let call = || Item::Seq {
+                bracket,
+                children: Vec::new(),
+            };
+            let top = out.add(&[], line, 0, call());
+            added.push(top);
+            for word in ["Control", name] {
+                out.add(&[top], line, 0, Item::Leaf(word));
+            }
+            for (word, option) in self.pairs(&self.children(control)[2..]).unwrap_or_default() {
+                match word {
+                    ":default" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        let either = out.add(&[top], line, 0, call());
+                        for word in ["if", "true"] {
+                            out.add(&[top, either], line, 0, Item::Leaf(word));
+                        }
+                        for part in [value, option] {
+                            out.copy(self, part, &[top, either], Some(line));
+                        }
+                    }
+                    ":range" => {
+                        out.add(&[top], line, 0, Item::Leaf(word));
+                        out.copy(self, option, &[top], Some(line));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // The copies still name the definition of their sign as this tree does.
+        let (nodes, tops) = (&mut out.nodes, &out.tops);
+        for sign in nodes.iter_mut().filter_map(|node| node.sign.as_mut()) {
+            let definition = definitions.iter().position(|of| of == sign);
+            *sign = tops[definition.expect("a value brings along what it names")];
+        }
+        (out, added)
+    }
+
+    /// Adds a node of another tree with all that stands in it, on this line or each on its own.
+    fn copy(&mut self, from: &Tree<'a>, node: usize, open: &[usize], line: Option<u32>) {
+        let mut open = open.to_vec();
+        // The nodes still to copy, the next on top; none closes the bracket that is open.
+        let mut todo = vec![Some(node)];
+        while let Some(next) = todo.pop() {
+            let Some(id) = next else {
+                open.pop();
+                continue;
+            };
+            let old = &from.nodes[id];
+            let (item, children) = match &old.item {
+                Item::Leaf(text) => (Item::Leaf(text), None),
+                Item::Seq { bracket, children } => {
+                    let (bracket, none) = (*bracket, Vec::new());
+                    let item = Item::Seq {
+                        bracket,
+                        children: none,
+                    };
+                    (item, Some(children))
+                }
+            };
+            let new = self.add(&open, line.unwrap_or(old.line), old.from, item);
+            let new_node = &mut self.nodes[new];
+            (new_node.written, new_node.unseen) = (old.written, old.unseen);
+            (new_node.sign, new_node.is_a_later_case) = (old.sign, old.is_a_later_case);
+            if let Some(children) = children {
+                open.push(new);
+                todo.push(None);
+                todo.extend(children.iter().rev().copied().map(Some));
+            }
+        }
     }
 
     fn entries(&self, node: usize, of: Bracket) -> Option<&[usize]> {
@@ -597,9 +647,8 @@ impl<'a> Tree<'a> {
     }
 
     /// The value, the stages and, of a `for-each`, the place for the value, of a chain
-    /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. Every other form a stage may not
-    /// be (DEFOP-32), `forms` names them.
-    fn chain(&self, node: usize, forms: &[&str]) -> Option<(usize, Stages)> {
+    /// `(|> a (f b) …)` that is written as DEFOP-31 shows it. No other form may be a stage (DEFOP-32).
+    fn chain(&self, node: usize, is_a_form: impl Fn(&str) -> bool) -> Option<(usize, Stages)> {
         let items = self.entries(node, Bracket::Round)?;
         let &[head, value, ref stages @ ..] = items else {
             return None;
@@ -608,46 +657,35 @@ impl<'a> Tree<'a> {
             return None;
         }
         let stages = stages.iter().map(|&stage| {
-            let parts = self.entries(stage, Bracket::Round)?;
+            // A step that is not written yet is a call without its operator (HOLE-03).
+            let parts = self.entries(stage, Bracket::Round);
+            let parts = parts.unwrap_or(std::slice::from_ref(&stage));
             let name = self.leaf(*parts.first()?)?;
-            if leaf::kind(name) != Kind::Name {
-                return None;
+            match leaf::kind(name) {
+                Kind::Blank => return Some((stage, None)),
+                Kind::Name if parts[0] != stage => {}
+                _ => return None,
             }
             if name == "for-each" {
                 let at = self.free_binder(*parts.get(1)?)?;
                 return Some((stage, Some(at)));
             }
-            (!forms.contains(&name)).then_some((stage, None))
+            (!is_a_form(name)).then_some((stage, None))
         });
         Some((value, stages.collect::<Option<Vec<_>>>()?))
     }
 
-    /// The tree with every chain of `|>` written out as the calls it stands for (DEFOP-31), so
-    /// that reading order, lines and places are those of the calls. A chain that is not written
-    /// as DEFOP-31 shows stays. Where `|>` or the head of a rewrite may be bound, the tree
-    /// stays as it is (LET-11).
-    pub(crate) fn pipes_written_out(mut self, forms: &[&str], core: &[&str]) -> Tree<'a> {
-        let pipes: Vec<usize> = (0..self.nodes.len())
-            .filter(|&id| self.leaf(id) == Some("|>"))
-            .collect();
-        if pipes.is_empty() {
-            return self;
-        }
-        // LET-10, LET-11: a core form is never bound, the head of a rewrite may be.
-        self.bindable = (0..self.nodes.len()).any(|id| {
-            let text = self.leaf(id);
-            let rewrite = text.is_some_and(|t| forms.contains(&t) && !core.contains(&t));
-            rewrite
-                && self.nodes[id].parent.is_none_or(|p| {
-                    self.nodes[id].number != 0 || self.entries(p, Bracket::Round).is_none()
-                })
-        });
-        if self.bindable {
-            return self;
-        }
+    /// Whether it is a chain that is written as one, where these words are heads of forms.
+    pub(crate) fn is_a_chain(&self, node: usize, is_a_form: impl Fn(&str) -> bool) -> bool {
+        self.chain(node, is_a_form).is_some()
+    }
+
+    /// The tree with each of these chains written out as the calls it stands for (DEFOP-31), so
+    /// that reading order, lines and places are those of the calls.
+    pub(crate) fn chains_written_out(&self, chains: &HashSet<usize>) -> Tree<'a> {
         let mut out = Tree::default();
-        // The stages met so far, each with the value written into it and the line of its chain.
-        let mut stages: Vec<(usize, Option<usize>, Source, u32)> = Vec::new();
+        // The stages met so far, each with the value written into it.
+        let mut stages: Vec<(usize, Option<usize>, Source)> = Vec::new();
         // What is still to write, the next on top; none closes the bracket that is open.
         let mut todo: Vec<Option<Source>> = self
             .tops
@@ -662,17 +700,16 @@ impl<'a> Tree<'a> {
                 open.pop();
                 continue;
             };
-            let mut of_a_chain = false;
             if let Source::Old(id) = source
-                && let Some((value, chain)) = self.chain(id, forms)
+                && chains.contains(&id)
+                && let Some((value, chain)) = self.chain(id, |_| false)
             {
                 let mut written = Source::Old(value);
                 for (stage, at) in chain {
-                    stages.push((stage, at, written, self.nodes[id].line));
+                    stages.push((stage, at, written));
                     written = Source::Stage(stages.len() - 1);
                 }
                 source = written;
-                of_a_chain = true;
             }
             let (node, parts) = match source {
                 Source::Old(id) => {
@@ -685,8 +722,9 @@ impl<'a> Tree<'a> {
                     (id, parts)
                 }
                 Source::Stage(k) => {
-                    let (stage, at, value, _) = stages[k];
-                    let old = self.entries(stage, Bracket::Round).expect("a stage");
+                    let (stage, at, value) = stages[k];
+                    let old = self.entries(stage, Bracket::Round);
+                    let old = old.unwrap_or(std::slice::from_ref(&stage));
                     let mut parts = vec![Source::Old(old[0])];
                     match at {
                         Some(at) => parts.push(Source::Binders(old[1], at, k)),
@@ -704,23 +742,22 @@ impl<'a> Tree<'a> {
                 }
             };
             let old = &self.nodes[node];
-            let (item, whole) = match old.item {
-                Item::Leaf(text) => (Item::Leaf(text), None),
-                Item::Seq { bracket, .. } => {
-                    let children = Vec::new();
-                    (Item::Seq { bracket, children }, Some(()))
-                }
+            let bracket = match (&old.item, source) {
+                (Item::Seq { bracket, .. }, _) => Some(*bracket),
+                (Item::Leaf(_), Source::Stage(_)) => Some(Bracket::Round),
+                (Item::Leaf(_), _) => None,
+            };
+            let children = Vec::new();
+            let item = match (bracket, &old.item) {
+                (None, item) => item.clone(),
+                (Some(bracket), _) => Item::Seq { bracket, children },
             };
             let id = out.add(&open, old.line, old.from, item);
-            out.nodes[id].unseen = old.unseen;
-            out.nodes[id].whole = of_a_chain;
             // A bracket that a chain writes has no text of its own.
-            match source {
-                Source::Old(_) => out.nodes[id].written = old.written,
-                Source::Stage(k) => out.nodes[id].chain = Some(stages[k].3),
-                Source::Binders(..) => {}
+            if let Source::Old(_) = source {
+                out.nodes[id].written = old.written;
             }
-            if whole.is_some() {
+            if bracket.is_some() {
                 open.push(id);
                 todo.push(None);
                 todo.extend(parts.into_iter().rev().map(Some));

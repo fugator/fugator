@@ -59,6 +59,7 @@ impl Declared {
             | (Declared::ShowTime, Value::ShowTime(_))
             | (Declared::Duration, Value::Duration(_))
             | (Declared::Audio, Value::Audio(_))
+            | (Declared::OscMessage, Value::OscMessage { .. })
             | (Declared::Id, Value::Id(_)) => true,
             (Declared::ToWrite { is_a_picture }, Value::ToWrite { content, .. }) => {
                 *is_a_picture == matches!(**content, Value::Raster { .. })
@@ -89,8 +90,12 @@ impl Declared {
                 let Parts::Record(of) = parts else {
                     return false;
                 };
-                let mut each = of.iter().zip(fields);
-                names.name == *name && each.all(|(of, (_, value))| of.is_type_of(value, types))
+                let mut each = of.iter().zip(&names.parts).zip(fields);
+                names.name == *name
+                    && of.len() == fields.len()
+                    && each.all(|((of, part), (field, value))| {
+                        part == field && of.is_type_of(value, types)
+                    })
             }
             (Declared::Named(k), Value::Case { name, payload }) => {
                 let Defined { names, parts, .. } = &types[*k];
@@ -100,7 +105,8 @@ impl Declared {
                 let case = names.parts.iter().position(|case| case == name);
                 case.is_some_and(|case| {
                     let mut each = cases[case].iter().zip(payload);
-                    each.all(|(of, value)| of.is_type_of(value, types))
+                    cases[case].len() == payload.len()
+                        && each.all(|(of, value)| of.is_type_of(value, types))
                 })
             }
             _ => false,
@@ -109,10 +115,10 @@ impl Declared {
 }
 
 /// Whether a port of an island carries this value where the model looks at it: it does not know the types of
-/// vectors, keywords and ids there.
+/// keywords and ids there.
 pub(crate) fn is_carried(value: &Value) -> bool {
     match value {
-        Value::Vector(_) | Value::Keyword(_) | Value::Id(_) => false,
+        Value::Keyword(_) | Value::Id(_) => false,
         Value::List(values)
         | Value::Case {
             payload: values, ..
@@ -143,6 +149,9 @@ pub(crate) fn size(value: &Value) -> usize {
                 content => size(content),
             };
             1 + name.len() + texels
+        }
+        Value::OscMessage { address, arguments } => {
+            1 + address.len() + arguments.iter().map(size).sum::<usize>()
         }
         Value::Pair(parts) => 1 + parts.iter().map(size).sum::<usize>(),
         Value::Map(entries) => {

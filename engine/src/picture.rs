@@ -56,6 +56,14 @@ impl Picture {
         })
     }
 
+    /// The same size, all black.
+    pub fn black(&self) -> Picture {
+        Picture {
+            channels: vec![vec![0.0; self.width as usize * self.height as usize]],
+            ..*self
+        }
+    }
+
     /// How wide and how high it is.
     pub fn size(&self) -> (u32, u32) {
         (self.width, self.height)

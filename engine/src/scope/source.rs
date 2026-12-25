@@ -9,6 +9,7 @@ use std::collections::HashMap;
 use super::effect::top_of;
 use super::port::reader_options;
 use super::{Context, Role, Step, Walk, unknown};
+use crate::desk::is_of_the_desk;
 use crate::device::Kind;
 use crate::effect::SIGNATURES;
 use crate::part;
@@ -24,10 +25,17 @@ const WORDS: [&str; 4] = [":default", ":range", ":slew", ":owner"];
 const BUILT_IN: [&str; 3] = ["main", "show", "system"];
 const BUILT_IN_NAMES: &str = "NR-156";
 
+/// Whether a declaration has the name of an island that every program has.
+pub(crate) fn has_the_name_of_an_island(name: &str) -> bool {
+    BUILT_IN.contains(&name)
+}
+
 /// Whether a declaration with this head is one of the engine that brings something into the program or takes
 /// something out of it.
 pub(super) fn is_source(head: &str) -> bool {
-    matches!(head, "Control" | "Trigger" | "Venue") || Kind::of(head).is_some()
+    matches!(head, "Control" | "Trigger" | "Venue")
+        || is_of_the_desk(head)
+        || Kind::of(head).is_some()
 }
 
 impl<'a> Walk<'_, 'a> {
@@ -67,6 +75,7 @@ impl<'a> Walk<'_, 'a> {
                 let triggers = &mut self.out.outside.sources.triggers;
                 triggers.entry(name.to_string()).or_insert(index);
             }
+            _ if is_of_the_desk(head) => self.out.outside.sources.board.add(self.tree, node),
             _ => {
                 let pairs = self.tree.pairs(&children[2..]);
                 if let Some((kind, pairs)) = Kind::of(head).zip(pairs) {
@@ -110,6 +119,7 @@ impl<'a> Walk<'_, 'a> {
         match tree.head(node) {
             Some("Control" | "Trigger") => {}
             Some("Venue") => return self.venue_form(node, children),
+            Some(head) if is_of_the_desk(head) => return self.desk_form(node, children, context),
             _ => return self.device_form(node, context),
         }
         let controls = &self.out.outside.sources.controls;
@@ -266,11 +276,11 @@ impl<'a> Walk<'_, 'a> {
     pub(super) fn sources(&mut self) {
         let mut found = self.named_twice();
         let (tree, mut declared) = (self.tree, self.tree.tops().iter().copied());
-        let has_the_name_of_an_island = |top: usize| {
+        let is_built_in = |top: usize| {
             let name = tree.children(top).get(1).and_then(|&name| tree.leaf(name));
-            unknown::declares(tree, top) && name.is_some_and(|name| BUILT_IN.contains(&name))
+            unknown::declares(tree, top) && name.is_some_and(has_the_name_of_an_island)
         };
-        if let Some(top) = declared.find(|&top| has_the_name_of_an_island(top)) {
+        if let Some(top) = declared.find(|&top| is_built_in(top)) {
             self.open_at(top, BUILT_IN_NAMES);
         }
         self.out.binds_values = self.is_a_value_bound();
@@ -323,7 +333,8 @@ impl<'a> Walk<'_, 'a> {
         for (node, name, what) in islands.chain(stored).chain(sources) {
             by_name.entry(name).or_default().push((node, what));
         }
-        let module = |node: usize| self.modules.of(self.tree, node);
+        // An `Output` stands in its `Venue`.
+        let module = |node: usize| self.module(node);
         let mut found = Vec::new();
         for named in by_name.values().filter(|named| named.len() > 1) {
             for what in [Named::Island, Named::Stored] {

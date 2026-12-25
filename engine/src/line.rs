@@ -32,11 +32,12 @@ usage: fugator run PROGRAM [FILE | FOLDER]... [--ticks N] [--size WxH] [--pictur
 
   run                computes a program as fast as it goes; what happens outside, its lines ;; @ say
   play               lets it run on in time; what happens outside comes in on standard input, one
-                     line each: a Control with its value, as in speed 1.5, or a trigger; it opens
-                     the devices OscIn and DmxOut of the program on the network, and reads and
-                     writes its files (File, CsvLog, Folder), which lie beside it; when the program
-                     or a module is saved, it goes on as the new one, with what it holds;
-                     the line ;; end ends it
+                     line each: a Control with its value, as in speed 1.5, a trigger, a cue, the
+                     next one of a list as in (Go main) or this one as in (Go main :cue 3), a key
+                     as in Desk (key :space), or (Panic); it opens the devices OscIn, OscOut and
+                     DmxOut of the program on the network, and reads and writes its files (File,
+                     CsvLog, Folder), which lie beside it; when the program or a module is saved,
+                     it goes on as the new one, with what it holds; the line ;; end ends it
   mcp                does both for a client that speaks MCP on standard input and output; the
                      client can name the files of the folder
   PROGRAM            a file, or - for standard input, which only run can read
@@ -310,7 +311,7 @@ impl Call {
             let printed = match (&of, self.json) {
                 (_, true) => writeln!(out, "{}", of.json()),
                 (Told::Findings(findings), _) => write!(out, "{}", listed(findings, many)),
-                (Told::Took { .. } | Told::Heard { .. }, _) => Ok(()),
+                (Told::Took { .. } | Told::Heard { .. } | Told::Moved { .. }, _) => Ok(()),
                 (Told::Device { name, state }, _) => {
                     match state {
                         State::Open(how) => eprintln!("open     {name}: {how}"),
@@ -477,6 +478,7 @@ fn a_reason_for_no_picture_is_told_once() {
         effects: Vec::new(),
         picture: None,
         no_picture: why.map(str::to_string),
+        is_dark: false,
     };
     let mut pictures = Pictures::default();
     let ticks = [None, Some("a"), Some("a"), Some("b"), None, Some("b")];

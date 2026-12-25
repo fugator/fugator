@@ -174,6 +174,12 @@ pub(crate) fn play<'v>(
                 computed.map_err(|reason| version.stopped(reason))?
             }
         };
+        if !ticks.is_empty() {
+            let moved = session.show.moved_by_itself(&version);
+            if !moved.is_empty() {
+                host.moves(moved);
+            }
+        }
         let mut ticks = ticks.into_iter();
         if ticks.try_for_each(|tick| host.gives(crate::as_written(tick))) == ControlFlow::Break(())
         {
@@ -245,7 +251,8 @@ impl Version<'_> {
 
     /// The sources from files, but for those that go on from the version before (DEVICE-53).
     fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
-        let stay = before.map(|before| device::stay([before.side(), self.side()]));
+        // Where nobody can say it, the swap stops.
+        let stay = before.and_then(|before| device::stay([before.side(), self.side()]).ok());
         let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
         let sources = self
             .devices()

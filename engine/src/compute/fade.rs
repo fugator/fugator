@@ -14,7 +14,8 @@ use super::{Task, Walk, add, both};
 use crate::check::NON_FINITE;
 use crate::column::{Column, Data, Raster};
 use crate::part::FAULT;
-use crate::time;
+use crate::scope::Role;
+use crate::{Value, time};
 
 /// The box of the model for what the show has to say on an `xfade`: here an effect in a branch beside
 /// another that runs (FADE-39).
@@ -53,11 +54,21 @@ impl Walk<'_, '_, '_> {
         }
         let entries = match time {
             Some(time) => self.weights(at, value, time, active)?,
-            None => vec![Entry {
-                value: self.computed((instance, value)).data.clone(),
-                lanes: active.to_vec(),
-                weight: vec![1.0; active.len()],
-            }],
+            None => match self.weights_of_a_cue(value) {
+                Some(weights) => {
+                    let each = weights.iter().map(|(value, weight)| Entry {
+                        value: Column::of(value, active, &self.scoped.types).data,
+                        lanes: active.to_vec(),
+                        weight: vec![*weight; active.len()],
+                    });
+                    each.collect()
+                }
+                None => vec![Entry {
+                    value: self.computed((instance, value)).data.clone(),
+                    lanes: active.to_vec(),
+                    weight: vec![1.0; active.len()],
+                }],
+            },
         };
         let mut shares = self.shares.remove(&at).unwrap_or_default();
         let mut taking = vec![vec![false; active.len()]; branches.len()];
@@ -104,6 +115,24 @@ impl Walk<'_, '_, '_> {
             }
         }
         Ok(true)
+    }
+
+    /// The cases of an enum with their weights, where this node reads the value of a Control that a cue has moved from
+    /// one case to another (CUE-29).
+    pub(super) fn weights_of_a_cue(&self, node: usize) -> Option<Vec<(Value, f32)>> {
+        let Role::Read(read) = self.scoped.roles[node] else {
+            return None;
+        };
+        let read = &self.scoped.outside.reads[read];
+        let weights = self.turn.weights(self.scoped, read)?.iter();
+        let weights = weights.map(|of| match of {
+            Value::Pair(of) => match &**of {
+                [value, Value::Float(weight)] => (value.clone(), *weight),
+                _ => unreachable!("a weight is a Float"),
+            },
+            _ => unreachable!("each value has its weight"),
+        });
+        Some(weights.collect())
     }
 
     /// The weights that the operator behind `:time` makes of the value, in the order of the enum

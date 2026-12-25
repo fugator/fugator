@@ -141,6 +141,7 @@ impl Checker<'_, '_> {
         let (want, line) = (self.types.now(want), self.line(node));
         let args = self.types.args(want).to_vec();
         match (want, self.types.shape(want)) {
+            _ if want == ANY => want,
             (_, Shape::Raster(of)) if of.has_sides() => want,
             (_, Shape::Raster(_)) => self.types.one_or_raster(line, args[0], true),
             (Type::Var(_), Shape::One) => want,

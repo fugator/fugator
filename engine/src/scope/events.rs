@@ -79,9 +79,10 @@ enum Shown {
     Events,
 }
 
-/// For each node what the text shows of its value: that of a name is what is bound to it, that of an `if` is
-/// what one of its branches gives, and of any other call the text shows it only where nothing in it is
-/// events. A name that comes back to itself brings nothing but what the rest gives.
+/// For each node what the text shows of its value: that of a name is what is bound to it, that of an `if` or a
+/// `match` is what one of its branches gives, and of any other call the text shows it only where nothing in it
+/// is events, as of a name in a pattern only where the value that is matched is none. A name that comes back
+/// to itself brings nothing but what the rest gives.
 fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
     let count = scoped.roles.len();
     let mut shown = vec![Shown::Nothing; count];
@@ -98,8 +99,15 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
             }
             Role::Name(used) if tree.name(node).is_some() => {
                 match scoped.bound_to(scoped.uses[*used].binding) {
-                    Some(value) => leads[value].push((node, true)),
+                    Some((value, is_itself)) => leads[value].push((node, is_itself)),
                     None => shown[node] = Shown::Unsaid,
+                }
+            }
+            Role::Match { branches, .. } => {
+                for &branch in branches {
+                    if let Role::Branch { expression, .. } = scoped.roles[branch] {
+                        leads[expression].push((node, true));
+                    }
                 }
             }
             _ => match tree.head(node) {
@@ -122,11 +130,7 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
     let mut todo: Vec<usize> = (0..count).filter(is_some).collect();
     while let Some(node) = todo.pop() {
         for &(to, is_itself) in &leads[node] {
-            let value = if is_itself {
-                shown[node]
-            } else {
-                Shown::Unsaid
-            };
+            let value = passed_on(shown[node], is_itself);
             if value > shown[to] {
                 shown[to] = value;
                 todo.push(to);
@@ -136,12 +140,27 @@ fn shown(tree: &Tree<'_>, scoped: &Scoped) -> Vec<Shown> {
     shown
 }
 
+/// What the text shows of a value that is this one, or only comes from it.
+fn passed_on(shown: Shown, is_itself: bool) -> Shown {
+    if is_itself || shown == Shown::Nothing {
+        shown
+    } else {
+        Shown::Unsaid
+    }
+}
+
 impl Scoped {
-    /// The expression whose value a name has: what a `let` binds to it, or what an input reads.
-    fn bound_to(&self, binding: usize) -> Option<usize> {
+    /// The expression whose value a name has, what a `let` binds to it or what an input reads; or, without being
+    /// that value itself, the one that is matched, for a name in a pattern of a `match`.
+    fn bound_to(&self, binding: usize) -> Option<(usize, bool)> {
         let of = &self.bindings[binding];
-        let role = &self.roles[of.form()];
-        (role.is_let() || matches!(role, Role::Island)).then_some(of.expression)
+        match self.roles[of.form()] {
+            Role::Body { .. } | Role::Island => Some((of.expression, true)),
+            Role::Branch {
+                value, fade: None, ..
+            } => Some((value, false)),
+            _ => None,
+        }
     }
 }
 
@@ -205,7 +224,10 @@ impl Walk<'_, '_> {
         let names = scoped.uses.iter().filter(|of| tree.name(of.node).is_some());
         let names = names.map(|of| {
             let value = scoped.bound_to(of.binding);
-            (of.node, value.map_or(Shown::Unsaid, |value| shown[value]))
+            let shown = value.map_or(Shown::Unsaid, |(value, is_itself)| {
+                passed_on(shown[value], is_itself)
+            });
+            (of.node, shown)
         });
         // What builds a value, and a method: the text does not show what they give.
         let others = roles().filter(|(_, role)| match role {

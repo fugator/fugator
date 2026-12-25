@@ -11,6 +11,7 @@ use crate::column::{Column, Data};
 use crate::identity::{Hash, Id, Made, Maker};
 use crate::kernel::{Scalar, Step};
 use crate::library::Vector;
+use crate::part::FAULT;
 use crate::scope::Role;
 
 /// The box of the model where an operator is called as the value of a name, or in a method: the way
@@ -32,16 +33,23 @@ impl Walk<'_, '_, '_> {
     }
 
     /// The call site whose last parts are these, from the inside out, behind those of the calls that
-    /// lead to this instance.
+    /// lead to this instance. In a recursion the model takes the way to the outermost call for that to each (#794).
     fn site_behind<'s>(
         &'s self,
         mut instance: usize,
         mut parts: Vec<&'s str>,
     ) -> Result<String, &'static str> {
+        let mut recursive = Vec::new();
         loop {
             let frame = &self.frames[&instance];
             instance = match (frame.call(), frame.around()) {
                 (Some((caller, call)), _) => {
+                    if self.is_recursive(frame.base()) {
+                        if recursive.contains(&frame.base()) {
+                            return Err(FAULT);
+                        }
+                        recursive.push(frame.base());
+                    }
                     parts.push(self.site(call)?);
                     caller
                 }

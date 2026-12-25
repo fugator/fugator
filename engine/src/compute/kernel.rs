@@ -451,13 +451,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
     }
 
     /// The reason to stop at a kernel that is too large. One that calls what calls itself has no end: there is none,
-    /// however much the engine counts (GPU-37). The checker finds it in the text of a GPU body only (#600).
+    /// however much the engine counts (GPU-37).
     pub(super) fn too_large(&self) -> &'static str {
-        let scoped = self.walk.scoped;
-        let calls_itself = |body: &Body| match scoped.roles[body.code.start] {
-            Role::Defop(defop) => scoped.defops[defop].is_counted,
-            _ => false,
-        };
+        let calls_itself = |body: &Body| self.walk.is_recursive(body.code.start);
         match self.bodies.iter().any(calls_itself) {
             true => NO_KERNEL,
             false => STEPS,
@@ -1232,14 +1228,35 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                 let also = self.steps_of(body, &[*value, *time]);
                 self.with(mean, also)?
             }
-            // Without a `:time` an `xfade` gives the value of one branch (FADE-06, FADE-17).
+            Role::Fade {
+                value,
+                time: None,
+                branches,
+                ..
+            } if let Some(weights) = self.weights_there(*value) => {
+                let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let Some(taken) = self.fades_by_a_cue(at, *value, weights, branches)? else {
+                        return Ok(Some(What::Unknown.into()));
+                    };
+                    self.bodies[body].branches.insert(node, taken);
+                    return Ok(None);
+                };
+                let mean = self.mean_of_the_branches(at, &taken)?;
+                let also = self.steps_of(body, &[*value]);
+                self.with(mean, also)?
+            }
+            // Else an `xfade` without a `:time` gives the value of one branch (FADE-06, FADE-17).
             Role::Match { value, branches }
             | Role::Fade {
                 value, branches, ..
             } => {
                 let steps = self.steps_of(body, &[*value]);
-                let value = self.given((body, *value));
                 let Some(taken) = self.bodies[body].branches.get(&node).cloned() else {
+                    let still = match walk.scoped.roles[node] {
+                        Role::Fade { .. } => self.still_by_a_cue(*value)?,
+                        _ => None,
+                    };
+                    let value = still.unwrap_or_else(|| self.given((body, *value)));
                     let Some(taken) = self.branches(body, &value, branches)? else {
                         return Ok(Some(What::Unknown.into()));
                     };
@@ -1468,7 +1485,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
                         [_, Some((reader, lane))] => walk.since[&reader][lane],
                         [Some((branch, lane)), None] => walk.entering[&branch][lane],
                         // True in the first tick (ENTER-03).
-                        [None, None] => !walk.cells.ran,
+                        [None, None] => !walk.cells.ran(),
                     };
                     self.outside(Scalar::Bool(entered))?
                 }

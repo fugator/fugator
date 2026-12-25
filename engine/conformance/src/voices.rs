@@ -40,6 +40,7 @@ impl Host for Hears<'_> {
         self.heard.push(Tick {
             value: Some(Value::String(String::new())),
             effects: Vec::new(),
+            is_dark: false,
         });
         ControlFlow::Continue(())
     }
