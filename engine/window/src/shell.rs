@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use egui::{FontDefinitions, ViewportId};
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
+use winit::dpi::{LogicalSize, PhysicalSize};
 use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
 use winit::window::{Fullscreen, Window, WindowId};
@@ -155,39 +155,38 @@ struct Drawing {
     name: String,
 }
 
+/// A GPU that can draw into the window, opened for that.
+struct OnAGpu {
+    name: String,
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    configuration: wgpu::SurfaceConfiguration,
+}
+
 impl Drawing {
+    /// Takes the first GPU that draws into the window, in the order in which the engine takes one to compute.
     fn new(window: &Arc<Window>, fonts: &FontDefinitions) -> Result<Drawing, String> {
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(Arc::clone(window));
         let surface = surface.map_err(|e| format!("nothing can be drawn into the window: {e}"))?;
-        let adapter = instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference: wgpu::PowerPreference::HighPerformance,
-            compatible_surface: Some(&surface),
-            ..Default::default()
-        });
-        let adapter = fugator_gpu::wait(adapter);
-        let adapter = adapter.map_err(|e| format!("no GPU draws into the window: {e}"))?;
-        let name = adapter.get_info();
-        let name = format!("{} ({})", name.name, name.backend);
-        let (device, queue) = fugator_gpu::wait(adapter.request_device(&wgpu::DeviceDescriptor {
-            required_limits: adapter.limits(),
-            ..Default::default()
-        }))
-        .map_err(|e| format!("the GPU for the window gives no device: {e}"))?;
+        let gpus = fugator_gpu::wait(instance.enumerate_adapters(wgpu::Backends::PRIMARY));
+        let mut no_use = Vec::new();
+        let on = |gpu: &wgpu::Adapter| Drawing::on(gpu, &surface, window.inner_size());
+        let opened = fugator_gpu::first(gpus, on, |of| no_use.push(of.to_string()));
+        let opened = opened.ok_or_else(|| match no_use.is_empty() {
+            true => "wgpu finds no GPU on this computer that draws into the window".to_string(),
+            false => format!("no GPU draws into the window: {}", no_use.join("; ")),
+        })?;
+        for of in no_use {
+            eprintln!("no use   {of}, for the window");
+        }
+        let OnAGpu {
+            name,
+            device,
+            queue,
+            configuration,
+        } = opened;
         let is_lost = is_lost(&device);
-        let offered = surface.get_capabilities(&adapter).formats;
-        let format = Painter::FORMATS.into_iter().find(|of| offered.contains(of));
-        let format = format.ok_or("the window takes no colours of 8 bits")?;
-        let size = window.inner_size();
-        let configuration =
-            surface.get_default_config(&adapter, size.width.max(1), size.height.max(1));
-        let configuration = wgpu::SurfaceConfiguration {
-            format,
-            // Each frame waits for the screen, so that none is torn.
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 1,
-            ..configuration.ok_or("the GPU for the window cannot draw into it")?
-        };
         surface.configure(&device, &configuration);
         let side = device.limits().max_texture_dimension_2d as usize;
         let (context, root) = (egui::Context::default(), ViewportId::ROOT);
@@ -195,13 +194,44 @@ impl Drawing {
         let input = egui_winit::State::new(context.clone(), root, window, None, None, Some(side));
         Ok(Drawing {
             surface,
-            painter: Painter::new(device.clone(), queue, format),
+            painter: Painter::new(device.clone(), queue, configuration.format),
             device,
             configuration,
             context,
             input,
             is_lost,
             name,
+        })
+    }
+
+    /// This GPU opened for a window of this size, or why it does not draw into it.
+    fn on(
+        gpu: &wgpu::Adapter,
+        surface: &wgpu::Surface<'_>,
+        size: PhysicalSize<u32>,
+    ) -> Result<OnAGpu, String> {
+        let configuration = surface.get_default_config(gpu, size.width.max(1), size.height.max(1));
+        let configuration = configuration.ok_or("it cannot draw into the window")?;
+        let offered = surface.get_capabilities(gpu).formats;
+        let format = Painter::FORMATS.into_iter().find(|of| offered.contains(of));
+        let configuration = wgpu::SurfaceConfiguration {
+            format: format.ok_or("the window takes no colours of 8 bits from it")?,
+            // Each frame waits for the screen, so that none is torn.
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 1,
+            ..configuration
+        };
+        let device = gpu.request_device(&wgpu::DeviceDescriptor {
+            required_limits: gpu.limits(),
+            ..Default::default()
+        });
+        let (device, queue) = fugator_gpu::wait(device).map_err(|e| e.to_string())?;
+        let name = gpu.get_info();
+        Ok(OnAGpu {
+            name: format!("{} ({})", name.name, name.backend),
+            device,
+            queue,
+            configuration,
         })
     }
 
