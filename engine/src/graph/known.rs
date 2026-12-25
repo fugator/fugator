@@ -328,14 +328,14 @@ impl<'a> Text<'a> {
             // STEP-37: whatever a `sequence` arrives at is a context.
             let is_a_step = form_of(meanings, around) == Some("sequence");
             let is_a_branch = match tree.around(around) {
-                // A branch of a `match` is a bracket of its form.
+                // A branch of a `match` is a bracket of its form, and so is a case of a `cond` (COND-03).
                 Some(form) if meanings.slot(around) == Slot::Part => {
-                    matches!(meanings.form(form), Some("match" | "xfade"))
+                    matches!(meanings.form(form), Some("match" | "xfade" | "cond"))
                 }
                 // EFFECT-18: `when` is an `if`.
                 _ => matches!(
                     meanings.form(around),
-                    Some("if" | "for-each" | "when" | "hold-when")
+                    Some("if" | "cond" | "for-each" | "when" | "hold-when")
                 ),
             };
             let is_a_body = matches!(meanings.slot(node), Slot::Body { .. });

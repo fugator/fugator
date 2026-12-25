@@ -748,6 +748,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 self.looks_back(node, children, region)
             }
             Some("if") if children.len() == 4 => self.choice(node, children, region),
+            Some("cond") if children.len() > 1 => self.cases(node, region),
             Some("match" | "xfade") if children.len() > 1 => {
                 self.matching(node, children, region, before)
             }
@@ -867,14 +868,72 @@ impl<'t, 'a> Builder<'t, 'a> {
         self.graph.nodes[out].gives = false;
         self.give(out, None, children[1], condition);
         for (name, &branch) in ["then", "else"].into_iter().zip(&children[2..]) {
-            self.branch(branch, name, &[branch], out);
+            self.branch(branch, name, None, &[branch], out);
+        }
+        from(End::Output(out))
+    }
+
+    /// `cond`: a node where all its values stand in the text or have a name, else a region with one branch for
+    /// each case and beside it its condition, which is computed only where no case before it holds (COND-04).
+    fn cases(&mut self, node: usize, region: usize) -> Gives {
+        let tree = self.tree;
+        let parts = tree.parts_of_cond(node);
+        let small = parts.iter().all(|part| {
+            let value = match part {
+                part if tree.is_a_case(part) => tree.children(part[0])[1],
+                part => part[part.len() - 1],
+            };
+            self.fixed[value] || tree.leaf(value).is_some()
+        });
+        let out = self.add(node, Kind::Form, "cond", Some(region));
+        self.graph.nodes[out].region = !small;
+        self.graph.nodes[out].gives = small;
+        for part in parts {
+            if tree.is_a_case(part) {
+                let &[condition, value] = tree.children(part[0]) else {
+                    continue;
+                };
+                if small {
+                    let gives = self.expression(condition, region);
+                    self.give(out, None, condition, gives);
+                    let gives = self.expression(value, region);
+                    self.give(out, Some("then".to_string()), value, gives);
+                } else {
+                    let gives = self.expression(condition, out);
+                    self.branch(part[0], "then", Some((condition, gives)), &[value], out);
+                }
+            } else if tree.is_the_last_case(part) {
+                if small {
+                    let gives = self.expression(part[1], region);
+                    self.give(out, Some("else".to_string()), part[1], gives);
+                } else {
+                    self.branch(part[1], "else", None, &part[1..], out);
+                }
+            } else {
+                // COND-05: this is no case.
+                let (&value, word) = part.split_last().expect("a part is never empty");
+                let word = word.first().map(|&word| self.written(word).to_string());
+                let gives = self.expression(value, region);
+                self.give(out, word, value, gives);
+            }
         }
         from(End::Output(out))
     }
 
     /// A branch of a form: a node where its value stands in the text or has a name, else a region.
-    fn branch(&mut self, of: usize, title: &str, body: &[usize], form: usize) -> usize {
+    /// A condition of its own leads to it.
+    fn branch(
+        &mut self,
+        of: usize,
+        title: &str,
+        condition: Option<(usize, Gives)>,
+        body: &[usize],
+        form: usize,
+    ) -> usize {
         let node = self.add(of, Kind::Branch, title, Some(form));
+        if let Some((of, gives)) = condition {
+            self.give(node, None, of, gives);
+        }
         match body {
             &[only] if self.fixed[only] || self.tree.leaf(only).is_some() => {
                 let gives = self.expression(only, form);
@@ -1086,7 +1145,7 @@ impl<'t, 'a> Builder<'t, 'a> {
                 Some(word) => self.written(word).to_string(),
                 None => format!("{}", k + 1),
             };
-            self.branch(body[0], &title, &body, out);
+            self.branch(body[0], &title, None, &body, out);
         }
         from(End::Output(out))
     }
