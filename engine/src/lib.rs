@@ -48,6 +48,7 @@ mod light;
 pub mod line;
 pub mod mcp;
 mod meaning;
+pub mod medium;
 mod message;
 mod module;
 pub mod movable;
@@ -84,11 +85,13 @@ use std::collections::HashSet;
 use std::fmt;
 use std::ops::ControlFlow;
 use std::rc::Rc;
+use std::sync::Arc;
 
 use block::Versions;
 use civil::Setting;
 use column::Names;
 use kernel::{Blocks, By};
+use medium::Medium;
 use port::Post;
 use read::{Item, Tree, apart};
 use session::Version;
@@ -294,6 +297,43 @@ pub enum Value {
     Curve(Vec<Value>),
     /// A mesh: its vertices in their order, three for each triangle (DRAW-19).
     Mesh(Vec<Value>),
+    /// Sound that is played as a whole (FILE-19): the voices that sound together, none for silence.
+    Audio(Vec<Voice>),
+    /// A message to a `Folder` (FILE-88).
+    ToWrite {
+        /// The name of the file.
+        name: String,
+        /// What is to stand in it: a string of a `WriteText`, or the raster of a `WriteImage`.
+        content: Box<Value>,
+    },
+    /// What stands in the file of a source. No expression of a program gives it.
+    Medium(Arc<Medium>),
+}
+
+/// One sound that the host plays (FILE-07).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Voice {
+    /// The name of the film or the sound.
+    pub name: String,
+    /// From which time in it, in the units of a `Duration`.
+    pub time: i128,
+    /// How loud (FILE-20).
+    pub factor: f32,
+    /// Which `audio` gives it (FILE-12): the way there from outside. Voices of one tick with the same way are the
+    /// same `audio` several times, in this order (FILE-96). It holds for one version of the program: in the next one
+    /// the nodes have other numbers.
+    pub call: Vec<Step>,
+}
+
+/// A step on the way to an `audio` in a program.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Step {
+    /// The node of the `audio` itself, or before it that of a call of an operator or of a `for-each` in which it stands.
+    /// The call of a `fn` is none: all its calls give the `audio` in it (FILE-96).
+    At(usize),
+    /// Which element of the `for-each` before it: its key, and how many before it have the same (EACH-12). So a voice
+    /// goes with its element where that moves in its list.
+    Element(Value, usize),
 }
 
 /// The texels of a raster, all of one type (RASTER-09).

@@ -24,8 +24,9 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
-- the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
-- files, films and what a program writes (`87-files`; #607);
+- the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
+- files themselves: what stands in one comes in with the recording alone; nobody reads or writes a text or a
+  table yet (`87-files`; #667), nor a picture, a film or a sound (#668);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -133,10 +134,20 @@ changed, has nothing to say there yet. What reads the clock or its zone where no
 and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
 through twice.
 
-**Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut` and `Pen`, with `ok?`, `ready?` and `age`
-(`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
+**Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut`, `Pen` and `AudioOut`, with `ok?`, `ready?`
+and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
 fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a picture is
 an effect of the tick. Only `fugator play` opens a device, below.
+
+**Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
+file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
+(FILE-65, ZS-10), and stays when what comes later cannot be read (FILE-43). Of a picture, a film and a sound a
+script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
+the number k; whoever plays gives the pictures themselves (`Frames` in `src/medium.rs`). `texture` lays a picture
+on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
+state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
+its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
+`for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root
 and every module that `use` reaches (MOD-33), each name that a module defines with the number of its
@@ -362,7 +373,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
 - `device beside modules` (#606): a device in a program of several modules;
-- `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
