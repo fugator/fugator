@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 use super::effect::Place;
 use super::names::circles;
 use super::{Context, Defop, Role, Scoped, Target, Walk};
+use crate::civil::ReadBy;
 
 /// The reason to stop where there would be more findings than the engine counts: each place has its own
 /// (PURE-09), so their number can grow with the square of the depth.
@@ -405,9 +406,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                     matches!(self.out.roles[k], Role::Entered { .. }) && !cells.contains(&k)
                 };
                 let nodes = defop.node..self.out.ends[defop.node];
-                let reads = nodes.filter(|&k| self.reads(k) || is_the_bit(k));
-                let reads = reads.filter(|&k| !self.is_in_a_pattern(k));
-                found.extend(reads.map(|k| ("E-FREI-01", k)));
+                for k in nodes.filter(|&k| !self.is_in_a_pattern(k)) {
+                    let times = self.times_it_reads(k) + usize::from(is_the_bit(k));
+                    found.extend(std::iter::repeat_n(("E-FREI-01", k), times));
+                }
             }
         }
     }
@@ -431,9 +433,28 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// Whether a form reads something of its surroundings beside `(entered?)`: a port, a Control, a
-    /// `Stored`, a trigger, the time or its place (PORT-22, RAND-07).
+    /// `Stored`, a trigger, the time or its place (PORT-22, RAND-07), or the time zone of the computer.
     pub(super) fn reads(&self, node: usize) -> bool {
+        self.times_it_reads(node) > 0
+    }
+
+    /// How many findings a node has where it may read nothing: at `wall-clock.date` it reads the clock and the
+    /// time zone.
+    fn times_it_reads(&self, node: usize) -> usize {
+        usize::from(self.reads_more_than_the_zone(node)) + self.times_it_reads_the_zone(node)
+    }
+
+    fn reads_more_than_the_zone(&self, node: usize) -> bool {
         matches!(self.out.roles[node], Role::Moment(_)) || self.is_a_form_of(node, &READERS)
+    }
+
+    /// TIME-23, TIME-33, TIME-42 to TIME-44. The checker says so, as it takes the types.
+    fn times_it_reads_the_zone(&self, node: usize) -> usize {
+        let reads = [ReadBy::Itself, ReadBy::ItsText].map(|by| (node, by));
+        let reads = reads
+            .iter()
+            .filter(|read| self.out.zone_reads.contains(read));
+        reads.count()
     }
 
     /// Whether the checker reads a node as a form with one of these heads, however it is written.
@@ -459,13 +480,34 @@ impl<'t, 'a> Walk<'t, 'a> {
     /// Whether a form reads something, has state or acts: what is free of its surroundings holds none such
     /// (PORT-22).
     pub(super) fn needs_its_place(&self, node: usize) -> bool {
+        self.needs_more_than_the_zone(node) || self.times_it_reads_the_zone(node) > 0
+    }
+
+    fn needs_more_than_the_zone(&self, node: usize) -> bool {
         let role = &self.out.roles[node];
         matches!(
             role,
             Role::Entered { .. } | Role::Prev { .. } | Role::EveryWhen { .. }
         ) || role.cells() > 0
-            || self.reads(node)
+            || self.reads_more_than_the_zone(node)
             || self.is_a_form_of(node, &ACTS)
+    }
+
+    /// Whether something in one of the values of a script, or in an operator that it names, needs its place. The
+    /// script says itself in which time zone the computer stands, so what reads that does not count
+    /// (`72-sources`).
+    pub(super) fn is_a_value_bound(&self) -> bool {
+        let mut values = self.tree.values().iter().peekable();
+        if values.peek().is_none() {
+            return false;
+        }
+        let needing = self
+            .out
+            .reaching(|node, _| self.needs_more_than_the_zone(node));
+        let mut nodes = values.flat_map(|&value| value..self.out.ends[value]);
+        nodes.any(|k| {
+            self.needs_more_than_the_zone(k) || self.named_at(k).is_some_and(|of| needing[of])
+        })
     }
 
     /// Whether something in a node, or in an operator that it names, needs its place. For each `defop`

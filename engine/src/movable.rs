@@ -2,6 +2,7 @@
 //! shows them, such as a window. A line with the name of one, as [`play`](crate::play) takes it, moves it.
 
 use crate::port::Post;
+use crate::read::apart;
 use crate::{Program, Value, compute, module, passed, read_as_far, version};
 
 /// The Controls and the triggers of a program, each in the order of the text.
@@ -28,7 +29,9 @@ impl Movable {
     pub fn of(program: &Program<'_>) -> Option<Movable> {
         let text = program.text;
         let read = read_as_far(text).ok()?.ok()?;
-        let written = module::read(text, &read, 0).ok()?;
+        let pairs = apart::Names::of(&read);
+        let read = read.with_pairs_apart(&pairs).ok()?;
+        let written = module::read(text, &read, None).ok()?;
         let version = version(text, &read, &written, program.size, None).ok()?;
         passed(
             std::slice::from_ref(&version),

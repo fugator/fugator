@@ -23,6 +23,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::slice;
 
+use crate::civil::Civil;
 use crate::collection::PoolKind;
 use crate::half::in_format;
 use crate::identity::{Hash, Id};
@@ -52,6 +53,8 @@ pub(crate) enum Data {
     ShowTime(Vec<i128>),
     /// Spans of show time, in its units (TIME-02).
     Duration(Vec<i64>),
+    /// Points of the wall clock, days or times of day, as each is counted (TIME-21).
+    Civil(Civil, Vec<i64>),
     Id(Vec<Id>),
     /// The events that a tick reads from a port, in their order (PORT-05).
     Events(Vec<Vec<Value>>),
@@ -444,7 +447,7 @@ impl Data {
             Data::Function(v) => v.len(),
             Data::Unit(v) => v.len(),
             Data::ShowTime(v) => v.len(),
-            Data::Duration(v) => v.len(),
+            Data::Duration(v) | Data::Civil(_, v) => v.len(),
             Data::Id(v) => v.len(),
             Data::Events(v) => v.len(),
             Data::Record(v) => v.lanes,
@@ -566,6 +569,7 @@ impl Data {
             Data::Unit(v) => Data::Unit(pick(v, lanes)),
             Data::ShowTime(v) => Data::ShowTime(pick(v, lanes)),
             Data::Duration(v) => Data::Duration(pick(v, lanes)),
+            Data::Civil(of, v) => Data::Civil(*of, pick(v, lanes)),
             Data::Id(v) => Data::Id(pick(v, lanes)),
             Data::Events(v) => Data::Events(pick(v, lanes)),
             Data::Record(v) => {
@@ -609,7 +613,7 @@ impl Data {
             Data::Function(v) => grow(v, lanes),
             Data::Unit(v) => grow(v, lanes),
             Data::ShowTime(v) => grow(v, lanes),
-            Data::Duration(v) => grow(v, lanes),
+            Data::Duration(v) | Data::Civil(_, v) => grow(v, lanes),
             Data::Id(v) => grow(v, lanes),
             Data::Events(v) => grow(v, lanes),
             Data::Record(_) | Data::Case(_) => {
@@ -665,6 +669,16 @@ impl Data {
             Some(Data::TexelPlace(_)) => of!(TexelPlace),
             Some(Data::Raster(_)) => of!(Raster),
             Some(Data::Away(_)) => unreachable!("{IN_A_RASTER}"),
+            Some(Data::Civil(kind, _)) => {
+                let mut all = Vec::new();
+                for &(data, begin, length) in pieces.iter().filter(|&&(_, _, n)| n > 0) {
+                    let Data::Civil(_, values) = data else {
+                        unreachable!("the checker gives the elements one type")
+                    };
+                    all.extend_from_slice(&values[begin..begin + length]);
+                }
+                Data::Civil(*kind, all)
+            }
             Some(Data::Record(first)) => Data::joined_records(&first.names, pieces),
             Some(Data::Case(first)) => Data::joined_cases(&first.names, pieces),
             Some(Data::List(_)) => {
@@ -841,6 +855,7 @@ impl Data {
             Data::Unit(_) => Value::Unit,
             Data::ShowTime(v) => Value::ShowTime(v[lane]),
             Data::Duration(v) => Value::Duration(v[lane]),
+            Data::Civil(of, v) => Value::Civil(*of, v[lane]),
             Data::Id(v) => Value::Id(v[lane].clone()),
             Data::Events(v) => Value::Events(v[lane].clone()),
             Data::Function(_) => unreachable!("the checker lets no function be a value of main"),
@@ -950,6 +965,7 @@ impl Data {
             Value::Unit => Data::Unit(vec![(); lanes]),
             Value::ShowTime(x) => Data::ShowTime(vec![*x; lanes]),
             Value::Duration(x) => Data::Duration(vec![*x; lanes]),
+            Value::Civil(of, x) => Data::Civil(*of, vec![*x; lanes]),
             Value::Id(x) => Data::Id(vec![x.clone(); lanes]),
             Value::Events(x) => Data::Events(vec![x.clone(); lanes]),
             Value::Record { name, fields } => {
@@ -1249,7 +1265,8 @@ impl Data {
             | Data::Keyword(_)
             | Data::Id(_)
             | Data::ShowTime(_)
-            | Data::Duration(_) => true,
+            | Data::Duration(_)
+            | Data::Civil(..) => true,
             Data::Record(of) => match of.names.of {
                 Of::Named | Of::Vector | Of::Pair | Of::Map => {
                     of.fields.iter().all(Data::has_equality)
@@ -1305,6 +1322,8 @@ impl Data {
             // TIME-04.
             (Data::ShowTime(a), Data::ShowTime(b)) => each(a, b),
             (Data::Duration(a), Data::Duration(b)) => each(a, b),
+            // TIME-35.
+            (Data::Civil(_, a), Data::Civil(_, b)) => each(a, b),
             // IFACE-14.
             (Data::Record(a), Data::Record(b)) => all(lanes, &a.fields, &b.fields),
             (Data::Case(a), Data::Case(b)) => {
@@ -1343,6 +1362,7 @@ impl Data {
                 | Data::Keyword(_)
                 | Data::ShowTime(_)
                 | Data::Duration(_)
+                | Data::Civil(..)
                 | Data::Id(_)
                 | Data::Record(_)
                 | Data::Case(_)
@@ -1382,6 +1402,7 @@ impl Data {
             (Data::String(a), Data::String(b)) => each(a, b),
             (Data::ShowTime(a), Data::ShowTime(b)) => each(a, b),
             (Data::Duration(a), Data::Duration(b)) => each(a, b),
+            (Data::Civil(_, a), Data::Civil(_, b)) => each(a, b),
             (Data::Record(a), Data::Record(b)) => first(lanes, &a.fields, &b.fields),
             (Data::Case(a), Data::Case(b)) => {
                 let mut order = each(&a.case, &b.case);
@@ -1424,7 +1445,7 @@ impl Data {
             Data::String(of) | Data::Keyword(of) => first(of.iter()),
             Data::Id(of) => first(of.iter()),
             Data::ShowTime(of) => first(of.iter()),
-            Data::Duration(of) => first(of.iter()),
+            Data::Duration(of) | Data::Civil(_, of) => first(of.iter()),
             Data::Record(of) => {
                 let fields = of.fields.iter().map(Data::first_equals);
                 fields.fold(vec![0; of.lanes], |all, field| {
@@ -1527,6 +1548,7 @@ impl Data {
             (Data::Id(a), Data::Id(b)) => return each(a, b, lanes),
             (Data::ShowTime(a), Data::ShowTime(b)) => return each(a, b, lanes),
             (Data::Duration(a), Data::Duration(b)) => return each(a, b, lanes),
+            (Data::Civil(_, a), Data::Civil(_, b)) => return each(a, b, lanes),
             (Data::Size(a), Data::Size(b)) => return each(a, b, lanes),
             (Data::Record(a), Data::Record(b)) => {
                 all(&mut same, (&a.fields, &b.fields), lanes, also_hidden)
@@ -1608,6 +1630,7 @@ impl Data {
             (Data::Unit(a), Data::Unit(_)) => Data::Unit(a.clone()),
             (Data::ShowTime(a), Data::ShowTime(b)) => Data::ShowTime(pick(condition, a, b)),
             (Data::Duration(a), Data::Duration(b)) => Data::Duration(pick(condition, a, b)),
+            (Data::Civil(of, a), Data::Civil(_, b)) => Data::Civil(*of, pick(condition, a, b)),
             (Data::Id(a), Data::Id(b)) => Data::Id(pick(condition, a, b)),
             (Data::Events(a), Data::Events(b)) => Data::Events(pick(condition, a, b)),
             (Data::Size(a), Data::Size(b)) => Data::Size(pick(condition, a, b)),
@@ -1964,6 +1987,7 @@ impl Column {
             | Data::Unit(_)
             | Data::ShowTime(_)
             | Data::Duration(_)
+            | Data::Civil(..)
             | Data::Id(_)
             | Data::Events(_)
             | Data::Size(_)

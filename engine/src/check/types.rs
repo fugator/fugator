@@ -10,6 +10,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use crate::civil::Civil;
 use crate::library::Vector;
 use crate::scope::{Declared, Dimensions, Geometry};
 
@@ -35,6 +36,8 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
+    /// A point of the wall clock, a day or a time of day (TIME-21).
+    Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// A function: the types of its parameters, then that of its result.
@@ -93,9 +96,12 @@ pub(super) const UNIT: Type = Type::Con(6);
 pub(super) const ID: Type = Type::Con(7);
 pub(super) const SHOW_TIME: Type = Type::Con(8);
 pub(super) const DURATION: Type = Type::Con(9);
+pub(super) const WALL_TIME: Type = Type::Con(10);
+pub(super) const DATE: Type = Type::Con(11);
+pub(super) const TIME_OF_DAY: Type = Type::Con(12);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 10] = [
+const FIRST: [Name; 13] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -106,7 +112,19 @@ const FIRST: [Name; 10] = [
     Name::Id,
     Name::ShowTime,
     Name::Duration,
+    Name::Civil(Civil::WallTime),
+    Name::Civil(Civil::Date),
+    Name::Civil(Civil::TimeOfDay),
 ];
+
+/// A type of civil time.
+pub(super) fn civil(of: Civil) -> Type {
+    match of {
+        Civil::WallTime => WALL_TIME,
+        Civil::Date => DATE,
+        Civil::TimeOfDay => TIME_OF_DAY,
+    }
+}
 
 /// What leaves a type open where nothing fixes it: at which of them `E-TYP-01` stands, the first kind
 /// first (TYPE-29).
@@ -759,6 +777,7 @@ impl Types {
             Name::Id => Declared::Id,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),
             Name::Defined(of) => Declared::Named(of),

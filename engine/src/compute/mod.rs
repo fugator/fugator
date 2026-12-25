@@ -57,6 +57,7 @@
 mod blocks;
 mod branch;
 mod cells;
+mod civil;
 mod collections;
 mod components;
 mod composed;
@@ -613,10 +614,12 @@ impl<'t> Walk<'t, '_, '_> {
         match &self.scoped.roles[id] {
             Role::Operator(_)
             | Role::Timed(_)
+            | Role::Dated(_)
             | Role::Make(_)
             | Role::Text(_)
             | Role::Format(_) => Task::each(instance, self.arguments(id).iter().copied(), active),
             Role::Named { args, .. } => Task::each(instance, args.iter().copied(), active),
+            Role::FormatTime { args, .. } => Task::each(instance, [args[0]], active),
             Role::Name(used) => Task::each(instance, [self.expression(*used)], active),
             Role::Body { bound, body } => self.needs_of_a_body(instance, bound, body, active),
             Role::If {
@@ -838,6 +841,15 @@ impl<'t> Walk<'t, '_, '_> {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)
             }
             Role::Timed(timed) => self.compute_timed(at, *timed, active),
+            Role::Dated(dated) => self.compute_dated(at, *dated, active)?,
+            Role::FormatTime {
+                args,
+                pattern,
+                lang,
+            } => {
+                let pattern = pattern.as_ref().expect("the checker asks for one");
+                self.compute_format_time((instance, args[0]), pattern, lang.flatten(), active)?
+            }
             Role::Make(maker) => self.compute_made(at, *maker, active)?,
             Role::Text(of) => self.compute_text(instance, *of, self.arguments(id), active)?,
             Role::Format(parts) => {

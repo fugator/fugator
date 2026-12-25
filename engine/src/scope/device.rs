@@ -269,6 +269,10 @@ impl<'a> Walk<'_, 'a> {
         };
         let of = &devices[device];
         let starts = of.entries.iter().flatten();
+        // DEVICE-08: of an entry that no message fills, nobody looks at the type of its start value.
+        let unfit = starts.clone().filter(|entry| !self.fits_an_entry(entry));
+        let unfit = unfit.filter_map(|entry| entry.init);
+        let unfit: Vec<_> = unfit.map(|init| init..self.out.ends[init]).collect();
         let starts: Vec<usize> = starts.filter_map(|entry| entry.init).collect();
         let has_faults = self.is_unread(of);
         let named = of.kind.ports.entries();
@@ -292,6 +296,7 @@ impl<'a> Walk<'_, 'a> {
             .any(|(word, _)| FALLBACK.contains(&word.as_str()))
             || words.any(|&word| tree.leaf(word).is_some_and(|word| FALLBACK.contains(&word)));
         let name = of.name.clone();
+        self.untyped.extend(unfit);
         self.out.outside.sources.declared.push((node, name));
         self.out.roles[node] = Role::Source(None);
         if is_twice || has_faults {

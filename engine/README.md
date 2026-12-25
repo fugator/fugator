@@ -26,7 +26,8 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
-- the time of day, days and the wall clock (`74-time`, from TIME-21 on; #613).
+- the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
+  `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
 It checks a program, gives the findings, and computes `main` for each tick (`20-expressions`, "Der
 Tick"); where `main` has no expression, a tick has no value (TICK-04). It computes a binding only where
@@ -122,6 +123,15 @@ what a block says in its lines `;; @` (ADR-0091): `Recording::of_block` takes th
 are comments. A time is a whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is
 rounded once from the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the
 way of calls to it in the tick.
+
+**Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
+(TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
+the clock at tick `k` of `show`; from there it goes on with the show, and the zone of the line is that of the
+computer (`74-time`). Such a zone is always as far from UTC, so TIME-34, about the nights when clocks are
+changed, has nothing to say there yet. What reads the clock or its zone where no line has set them stops for
+`wall-clock`, but only where it is computed. Which nodes read the zone, only their types say, as at `t.date`
+and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
+through twice.
 
 **Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut` and `Pen`, with `ok?`, `ready?` and `age`
 (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
@@ -326,7 +336,7 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `anim`, `file` and `time of day` say themselves which one it is. The others are:
+`library`, `anim` and `file` say themselves which one it is. The others are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -337,8 +347,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `random in a hold-when` (#687): which number `random` gives in a `hold-when`, and which `Id` `new-id`: the call
   site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
   (REWRITE-03);
-- `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
-  text of a module that is not the root;
 - `default that is no literal` (#435): a default of a parameter that is no literal;
 - `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
   (LET-11), as the engine writes a `|>` out before it knows what is bound where;
@@ -378,13 +386,19 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   same, and a type of the program called `Camera` or `StrokePoint` beside the one of the library, which the
   model takes for the same. So it is where a field, a case or a pattern is called `draw` or `draw-strokes`,
   which the model takes for a target, and where a `changed?` or a `debounce` goes over a `draw` that gives a
-  record of rasters, as the model does not see them there (NR-121).
+  record of rasters, as the model does not see them there (NR-121). And so it is at the two of #734: a
+  `format-time` with another option than `:lang` and a name in its arguments, and a line of a script in a module
+  that the program does not reach, where its value names something that only this module sees, something that it
+  does not see, or something of the library where the root defines that name as well: the model takes what the
+  program has by that name.
 
 Some reasons have no line, although beyond the compared programs the engine meets them where the model gives
 a verdict: `capital and small letters` (#454), at a name on the top level or of a case that begins beyond
 ASCII with a sign that is both or none of the two; `no line of a script`, where the model never comes to the
 script; `unicode`, where a newer Python than 3.11 runs the model, which needs no issue as long as
-`.github/workflows/engine.yml` judges with 3.11; and the limits of the engine, below.
+`.github/workflows/engine.yml` judges with 3.11, and at a letter of the scripts of India and its neighbours in the
+pattern of a `format-time`, where the engine does not tell letters from marks (TIME-46, #745); and the limits of
+the engine, below.
 
 ### What nobody knows yet
 
@@ -407,7 +421,8 @@ chapters of `docs/spec/`, or the number of an open question:
 | `island-rasters`, `raster-signatures`, `output-size`, `NR-204` | `67-rasters` |
 | `gpu-state`, `structure`, `shapes`, `NR-203`, `NR-207` | `69-swap` |
 | `small-instances`, `gpu-work`, `rates` | `71-incremental` |
-| `unicode` | `10-reading`, `82-text` |
+| `wall-clock` | `74-time` |
+| `unicode` | `10-reading`, `74-time`, `82-text` |
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
 | `NR-121`, `NR-125` | `83-state-operators` |
@@ -510,6 +525,8 @@ src/arithmetic.rs     Int in 32 bits, wrapping, and the way from a Float to one
 src/exact.rs          `exp`, rounded from as many digits as it takes, and in exact/ the whole numbers for that
 src/stateful.rs       the operators with state of the library and what each takes
 src/island.rs         the clocks of the islands
+src/civil.rs          days, times of day and the points of the wall clock: how they are counted, what a
+                      text says of them, and the patterns of format-time
 src/session/          the run of all islands beside each other, its restarts and its swaps, also one that plays
 src/stored.rs         what a program declares as Stored, and what each holds in a run
 src/port.rs           the outputs, their messages and what a tick reads of them
@@ -590,6 +607,7 @@ which matches the head or the role of a node and calls into the file of its part
 | Controls, triggers, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
 | `OscIn`, `DmxOut`, `Pen`, `Venue`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |
 | `now`, `tick-dt`, `tick-rate`, `seconds`, `cycle`, sums of times | `time.rs` | `time.rs` | `time.rs` |
+| `wall-clock`, days, times of day, `format-time` | `time.rs` | `civil.rs` | `civil.rs` |
 | `random`, `random2`, `random3`, `new-id`, `id-of`, `hash`, `hash-float` | `identity.rs` | `time.rs` | `identity.rs` |
 | `module` and `use` | `modules.rs` | | |
 
@@ -720,17 +738,20 @@ goes on: `fugator-gpu` at a body that has no kernel yet and at a raster that is 
 `fugator play show.fuga lib/ --size 64x36 --record evening.fuga` lets the program run on in time, until
 the line `;; end` comes in, or for as many ticks as `--ticks` says. The files, `--size`, `--pictures` and `--json`
 are those of `run`. What happens outside comes in on standard input, one line each: what a line `;; @` of
-a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger and `world
-cmd 7` for an input without `:from`.
+a script says behind its tick (ADR-0091), so `speed 1.5` for a Control, `flash` for a trigger, `world
+cmd 7` for an input without `:from`, and `wall-clock 2026-12-24T18:29:50+01:00` for the clock, which the
+engine does not yet take from the computer itself (#733).
 
 - A tick of `main` begins every sixtieth of a second and one of `show` every 120th (ISLAND-23, PORT-27),
   and none of them begins before its time; the ticks of a faster island are computed together, with the
   tick of `show` before them. A line goes to the next tick of `show`; the end of the input ends nothing.
-- A value is an expression over the definitions of the program, as in a script. A line that the engine
+- A value is an expression over the definitions of the program, as in a script. In a program of several modules the
+  last one reads its names, as the line stands in its text in the recording (`72-sources`). A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
-- A number, `true`, a string, a keyword, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`, `rgb` and `rgba` over
-  such are judged at once. Any other expression, such as a record, has the engine read the whole program
+- A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
+  `rgb`, `rgba`, `wall-time`, `seconds`, `+` and `-` over such are judged at once, but for a name that the program
+  gives a meaning of its own. Any other expression, such as a record, has the engine read the whole program
   again, which in one of several hundred definitions takes longer than a tick.
 - `--record` writes the program into a new file, and behind it each line that was taken with its tick of
   `show`, as a script and at once. `fugator run evening.fuga` with the same `--size` and as many ticks
@@ -764,7 +785,13 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the program has given a meaning of its own, or lies more than 64 values deep.
+  another name of the library that the program has given a meaning of its own, or a type that the last module of the
+  text does not see, which reads the line, or lies more than 64 values deep.
+- An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
+  32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
+  at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine
+  has to know the time zone for that: until a line `wall-clock` says it (#733), a message with a `WallTime` is lost,
+  and the command says why.
 - No sender brings a show to its end: of what a slow island has still to read, half of the room is for what
   comes from outside, and a message that does not fit in there is lost like one that no entry takes.
 - `DmxOut` sends its universe as sACN (ANSI E1.31), at most 44 times a second while something moves and once a

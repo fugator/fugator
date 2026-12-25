@@ -6,7 +6,7 @@
 use std::path::PathBuf;
 use std::process::Command;
 
-use fugator::{Outcome, Program, Recording, Texels, Value, run};
+use fugator::{Civil, Outcome, Program, Recording, Texels, Value, run};
 
 /// Texts to take answers from. Which of them the engine reports an error at and which it stops at does
 /// not matter here, as long as it does each at one; if it does no longer, another text belongs here.
@@ -61,6 +61,13 @@ const VALUES: &[&str] = &[
     "now",
     "tick-dt",
     "(seconds -2.5)",
+    "2026-12-24",
+    "(if (prev true false) 0001-03-01 9999-12-31)",
+    "(if (prev true false) 23:59:59 00:00)",
+    "wall-clock.time\n;; @ 0 wall-clock 2026-12-24T23:59:59.99+05:30",
+    "wall-clock\n;; @ 0 wall-clock 1969-12-31T23:59:59.5Z\n;; @ 2 wall-clock 2026-12-31T23:59:59.99Z",
+    "[(Some 18:30) (None)]",
+    "(let [d 2026-12-24] d.weekday)",
     "(id-of 1)",
     "(let [x (+ (prev x 0.5) 1)] [0.1 x -0.0])",
     "[(list Int) [7] [1 2]]",
@@ -152,7 +159,7 @@ fn values(findings: &[(String, u32)], shown: &[String], effects: Option<&str>) -
 /// The findings and values the engine gives a text in four ticks, `None` in a tick without a value.
 /// It gives no effect at any of these texts: the test below says so to the comparison.
 fn given(text: &str) -> (Vec<(String, u32)>, Vec<Option<Value>>) {
-    match run(&Program::new(text), &Recording::ticks(4)) {
+    match run(&Program::new(text), &Recording::of_block(text, 4)) {
         Outcome::Values { findings, ticks } if ticks.iter().all(|t| t.effects.is_empty()) => (
             findings.into_iter().map(|f| (f.code, f.line)).collect(),
             ticks.into_iter().map(|tick| tick.value).collect(),
@@ -219,8 +226,51 @@ fn shown(value: &Option<Value>) -> String {
         Some(Value::Unit) => "()".to_string(),
         Some(Value::ShowTime(units)) => format!("(ShowTime {units})"),
         Some(Value::Duration(units)) => format!("(Duration {units})"),
+        Some(Value::Civil(Civil::Date, days)) => day(*days),
+        Some(Value::Civil(Civil::TimeOfDay, micros)) => time_of_day(*micros),
+        Some(Value::Civil(Civil::WallTime, micros)) => {
+            let of_a_day = 86_400_000_000;
+            let (days, time) = (micros.div_euclid(of_a_day), micros.rem_euclid(of_a_day));
+            format!("{}T{}Z", day(days), time_of_day(time))
+        }
         Some(Value::Id(_)) => "Id".to_string(),
         Some(Value::Events(values)) => in_a_row(values.iter().map(one).collect()),
+    }
+}
+
+/// The day so many days after 1970-01-01, found by going there year by year and month by month.
+fn day(days: i64) -> String {
+    let is_a_leap_year = |year: i64| year % 4 == 0 && (year % 100 != 0 || year % 400 == 0);
+    let (mut year, mut left) = (1970, days);
+    let length = |year| 365 + i64::from(is_a_leap_year(year));
+    while left < 0 {
+        year -= 1;
+        left += length(year);
+    }
+    while left >= length(year) {
+        left -= length(year);
+        year += 1;
+    }
+    let february = 28 + i64::from(is_a_leap_year(year));
+    let mut month = 1;
+    for length in [31, february, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31] {
+        if left < length {
+            break;
+        }
+        left -= length;
+        month += 1;
+    }
+    format!("{year:04}-{month:02}-{:02}", left + 1)
+}
+
+/// A time of day of so many microseconds, without zeros at the end of a fraction.
+fn time_of_day(micros: i64) -> String {
+    let seconds = micros / 1_000_000;
+    let [hour, minute, second] = [seconds / 3600, seconds / 60 % 60, seconds % 60];
+    let whole = format!("{hour:02}:{minute:02}:{second:02}");
+    match micros % 1_000_000 {
+        0 => whole,
+        rest => format!("{whole}.{}", format!("{rest:06}").trim_end_matches('0')),
     }
 }
 
@@ -520,6 +570,12 @@ fn others(value: &Option<Value>) -> Vec<String> {
             format!("(ShowTime {units})"),
             units.to_string(),
         ],
+        Some(Value::Civil(of, count)) => {
+            let next = [1, -1].map(|step| shown(&Some(Value::Civil(*of, count + step))));
+            let same = shown(value);
+            let others = [json(&same), format!("{same}0"), count.to_string()];
+            next.into_iter().chain(others).collect()
+        }
         Some(Value::Id(_)) => vec!["Id2".to_string(), "()".to_string(), json("Id")],
         Some(Value::List(values) | Value::Events(values)) => {
             let texts: Vec<String> = values.iter().map(one).collect();
