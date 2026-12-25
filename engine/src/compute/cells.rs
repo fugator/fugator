@@ -62,6 +62,9 @@ impl Hash for CaseName {
 /// How many lanes after the one of the element before it an element is looked for without a map.
 const NEAR: usize = 4;
 
+/// How many lanes a `for-each` may have beside four for each element before it gives them back.
+const MOST_FREE: usize = 64;
+
 /// A quick hash for the keys of elements: they come from the program and its input, and no order of a
 /// map reaches a value.
 #[derive(Default)]
@@ -481,6 +484,17 @@ impl Cells {
     pub(super) fn are_untold(&self, instance: usize) -> bool {
         let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
         elements.any(|element| element.key == ElementKey::Some)
+    }
+
+    /// Where a `for-each` whose elements have no state had far more of them than these, it begins with none: each step
+    /// goes over all lanes, also those that are free. Only what stands is lost.
+    pub(super) fn make_room(&mut self, instance: usize, now: usize) {
+        let lanes = self.elements.get(&instance).map_or(0, Vec::len);
+        if lanes > MOST_FREE + 4 * now {
+            self.take_all_away(instance, 0..usize::MAX, &vec![true; lanes], true);
+            self.elements.remove(&instance);
+            self.arranged.remove(&instance);
+        }
     }
 
     /// The elements that a `for-each` has now in the lanes around it that are `active`: the lane

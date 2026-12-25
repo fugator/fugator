@@ -22,7 +22,7 @@
 mod tests;
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 
 use super::cells::Key;
@@ -72,6 +72,8 @@ pub(super) struct Stood {
     read: Vec<Read>,
     /// What it has read of the tick.
     of_the_tick: Vec<OfTheTick>,
+    /// How many steps it took to compute it in all lanes that needed it.
+    steps: u64,
 }
 
 /// What an element or a function has read that no place of the program holds.
@@ -94,7 +96,8 @@ struct Read {
     /// For each of its lanes the one there that it sees; none in its own instance.
     sees: Option<Lanes>,
     value: Rc<Column>,
-    /// Whether it needed the value: a kernel looks at some that no texel needs.
+    /// Whether it needed the value, once it comes to it in all of these lanes: a kernel looks at some that no texel
+    /// needs.
     needed: bool,
 }
 
@@ -132,6 +135,10 @@ struct Open {
     moves: bool,
     /// Whether nobody watches it from the next tick on, so that what it reads says nothing.
     rests: bool,
+    /// How many steps the tick had made when it began.
+    before: u64,
+    /// Whether it stands in some of the lanes that need it.
+    stands: bool,
 }
 
 enum Stage {
@@ -159,7 +166,13 @@ pub(super) struct Opens {
     around: RefCell<Vec<usize>>,
     /// The number of the one of which the walk computes a part.
     now: Cell<usize>,
+    /// What was compared in this tick, the value before and that of now, by where the two lie, and whether they are the
+    /// same in all lanes: many can read one value.
+    compared: RefCell<HashMap<[*const Column; 2], (Compared, bool)>>,
 }
+
+/// Two values that were compared. As long as they are held here, no other one can lie where they do.
+type Compared = [Rc<Column>; 2];
 
 impl Opens {
     /// From here on the walk computes a part of the one with this number.
@@ -178,6 +191,19 @@ impl Opens {
             number = around[number];
         }
         number == other
+    }
+
+    /// Whether these two are the same in all lanes, if someone has found out in this tick.
+    fn are_the_same(&self, then: &Rc<Column>, now: &Rc<Column>) -> Option<bool> {
+        let compared = self.compared.borrow();
+        let found = compared.get(&[Rc::as_ptr(then), Rc::as_ptr(now)]);
+        found.map(|&(_, is_same)| is_same)
+    }
+
+    fn were_compared(&self, then: &Rc<Column>, now: &Rc<Column>, is_same: bool) {
+        let at = [Rc::as_ptr(then), Rc::as_ptr(now)];
+        let held = [Rc::clone(then), Rc::clone(now)];
+        self.compared.borrow_mut().insert(at, (held, is_same));
     }
 
     /// Whether the last one that has begun is the one at this place.
@@ -307,6 +333,12 @@ impl Walk<'_, '_, '_> {
             Some((_, false)) => (Stage::IsComputed(false), self.does_not_stand(at)),
             None => (Stage::IsComputed(false), false),
         };
+        if let Stage::Compares(..) = stage {
+            // As long as it stands nothing in it says so to those around it.
+            for of in &self.cells.stood[&at].of_the_tick {
+                self.hangs_on(around, Some(of));
+            }
+        }
         self.opens.of.borrow_mut().push(Open {
             at,
             number,
@@ -319,6 +351,8 @@ impl Walk<'_, '_, '_> {
             looks: false,
             moves: false,
             rests,
+            before: self.steps,
+            stands: false,
         });
     }
 
@@ -391,20 +425,32 @@ impl Walk<'_, '_, '_> {
             let part_of = self.note_for(around, Some(at.0), &task, true);
             return (stands, Some((task, part_of)));
         }
-        if around != 0 {
-            self.note_for(around, Some(at.0), &task, read.needed);
-        }
+        // Lanes in which it is not there are computed anew, and then say themselves what they read.
         let Some(value) = self.frames[&owner].shared(node) else {
             return (without(&stands, &concerned), None);
         };
-        let is_as_it_was =
-            Rc::ptr_eq(value, &read.value) && pairs.iter().all(|&[then, now]| then == now);
-        if is_there && is_as_it_was {
+        if around != 0 {
+            self.note_for(around, Some(at.0), &task, read.needed && is_sure);
+        }
+        let stay_there = is_there && pairs.iter().all(|&[then, now]| then == now);
+        if stay_there && Rc::ptr_eq(value, &read.value) {
             return (stands, None);
+        }
+        let is_one = value.active.len() == 1 && read.value.active.len() == 1;
+        match self.opens.are_the_same(&read.value, value) {
+            Some(true) if stay_there => return (stands, None),
+            Some(false) if is_one => return (without(&stands, &concerned), None),
+            _ => {}
         }
         let has = |lane: usize| value.active.get(lane) == Some(&true);
         let known: Vec<[usize; 2]> = pairs.iter().copied().filter(|&[_, now]| has(now)).collect();
-        let mut same = unchanged(&read.value.data, &value.data, &known).into_iter();
+        let same = unchanged(&read.value.data, &value.data, &known);
+        let is_same = !same.contains(&false);
+        let in_all = || known.len() == value.active.iter().filter(|&&on| on).count();
+        if stay_there && value.active == read.value.active && (is_one || is_same && in_all()) {
+            self.opens.were_compared(&read.value, value, is_same);
+        }
+        let mut same = same.into_iter();
         for (&lane, &[_, now]) in lanes.iter().zip(&pairs) {
             if !has(now) || !same.next().expect("one for each lane that has a value") {
                 stands[lane] = false;
@@ -441,21 +487,20 @@ impl Walk<'_, '_, '_> {
             // It makes room for the next value before that arises.
             self.cells.stood.remove(&at);
         }
-        let rests = !stands.contains(&true) && self.does_not_stand(at);
-        if stands.contains(&true) {
-            self.cells.restless.remove(&at);
-        }
-        let mut opens = self.opens.of.borrow_mut();
         if !rest.contains(&true) {
-            opens.pop();
+            self.cells.restless.remove(&at);
+            self.opens.of.borrow_mut().pop();
             return Ok(Next::Stood);
         }
+        let rests = !stands.contains(&true) && self.does_not_stand(at);
+        let mut opens = self.opens.of.borrow_mut();
         let open = opens.last_mut().expect("it has begun");
         #[cfg(test)]
         tests::is_computed(self.tree, at, &rest);
         open.lanes.clone_from(&rest);
         open.stage = Stage::IsComputed(true);
         open.rests = rests;
+        open.stands = stands.contains(&true);
         Ok(Next::IsComputed(rest.into(), open.number, true))
     }
 
@@ -466,19 +511,29 @@ impl Walk<'_, '_, '_> {
         if open.rests {
             return;
         }
+        let steps = self.steps - open.before;
         let stood = self.cells.stood.remove(&at);
-        match self.all_that_stands(at, open, stood) {
-            Some(stood) => {
-                self.cells.stood.insert(at, stood);
-            }
-            None => {
-                self.does_not_stand(at);
-            }
+        // To compute it in some lanes can take as long as in all of them, as each step goes over all.
+        let in_all = stood.as_ref().map_or(0, |stood| stood.steps);
+        let is_in_vain = open.stands && steps > in_all / 4 * 3;
+        if open.stands && !is_in_vain {
+            self.cells.restless.remove(&at);
         }
+        let steps = if open.stands { in_all } else { steps };
+        let stood = self.all_that_stands(at, (open, steps), stood);
+        if (is_in_vain || stood.is_none()) && self.does_not_stand(at) {
+            return;
+        }
+        self.cells.stood.extend(stood.map(|stood| (at, stood)));
     }
 
     /// What was computed now, with what stood before in other lanes; none where it does not stand.
-    fn all_that_stands(&self, at: Key, mut open: Open, before: Option<Stood>) -> Option<Stood> {
+    fn all_that_stands(
+        &self,
+        at: Key,
+        (mut open, steps): (Open, u64),
+        before: Option<Stood>,
+    ) -> Option<Stood> {
         let (instance, id) = at;
         let value = Rc::clone(self.frames[&instance].shared(id)?);
         if open.moves || !can_stand(&value.data) {
@@ -488,7 +543,8 @@ impl Walk<'_, '_, '_> {
             if let OfTheTick::Port(read, Found::Start(start)) = of {
                 let read = &self.scoped.outside.reads[*read];
                 let at_the_port = read.init.is_none().then(|| read.start(self.scoped, TOP).1);
-                *start = at_the_port.and_then(|node| self.frames[&TOP].shared(node).cloned());
+                let now = at_the_port.and_then(|node| self.frames[&TOP].shared(node));
+                *start = now.cloned().or(start.take());
             }
         }
         let mut read = Vec::with_capacity(open.noted.len());
@@ -511,12 +567,15 @@ impl Walk<'_, '_, '_> {
             value,
             read,
             of_the_tick: open.of_the_tick,
+            steps,
         };
         let Some(mut before) = before else {
             return Some(now);
         };
         before.lanes = without(&before.lanes, &now.lanes);
-        match before.lanes.contains(&true) {
+        // Lanes that this tick has not come to have not looked at it.
+        let is_as_then = before.of_the_tick.iter().all(|of| self.is_as_then(of));
+        match before.lanes.contains(&true) && is_as_then {
             true => Some(now.beside(before)),
             false => Some(now),
         }
@@ -577,18 +636,18 @@ impl Walk<'_, '_, '_> {
             }
             _ => None,
         };
+        self.hangs_on(self.opens.now(), of.as_ref());
+    }
+
+    /// The expression with this number and those around it hang on this, or on more than can be written down.
+    fn hangs_on(&self, mut number: usize, of: Option<&OfTheTick>) {
         let mut opens = self.opens.of.borrow_mut();
-        let mut number = self.opens.now();
         while number != 0 {
             let k = place(&opens, number);
             let open = &mut opens[k];
-            match &of {
+            match of {
                 None => open.moves = true,
-                Some(of)
-                    if open
-                        .of_the_tick
-                        .iter()
-                        .any(|other| other.is_of_the_same(of)) => {}
+                Some(of) if open.of_the_tick.iter().any(|it| it.is_of_the_same(of)) => {}
                 Some(of) => open.of_the_tick.push(of.clone()),
             }
             number = open.around;
@@ -711,42 +770,45 @@ impl Stood {
     /// The same with what stood before in other lanes.
     fn beside(mut self, mut before: Stood) -> Stood {
         let stands = either(&self.lanes, &before.lanes);
-        // What stands in the other lanes has found the same in this tick.
+        // Both have found the same: what is there now.
         let mut of_the_tick = std::mem::take(&mut self.of_the_tick);
         before
             .of_the_tick
             .retain(|of| !of_the_tick.iter().any(|other| other.is_of_the_same(of)));
         of_the_tick.append(&mut before.of_the_tick);
         before.read.retain_mut(|read| {
-            read.lanes = of_both(&read.lanes, &before.lanes);
+            let lanes = of_both(&read.lanes, &before.lanes);
+            // Of what lies in another instance no one knows which lane has read it: maybe none of those that are left.
+            read.needed &= read.sees.is_none() || within(&read.lanes, &lanes);
+            read.lanes = lanes;
             read.lanes.contains(&true)
         });
         // Mostly the other lanes were looked at in this tick, and so they have their values in the same columns.
         let is_in_the_column = within(&before.lanes, &self.value.active);
         let is_the_same = |(now, then): (&Read, &Read)| {
-            now.at == then.at
-                && now.needed == then.needed
-                && now.sees == then.sees
-                && within(&then.there, &now.value.active)
+            now.at == then.at && now.sees == then.sees && within(&then.there, &now.value.active)
         };
         if is_in_the_column
             && self.read.len() == before.read.len()
             && self.read.iter().zip(&before.read).all(is_the_same)
         {
-            let read = self
-                .read
-                .into_iter()
-                .zip(before.read)
-                .map(|(now, then)| Read {
+            let read = self.read.into_iter().zip(before.read).map(|(now, then)| {
+                let mut needed = now.needed && then.needed;
+                needed |= now.needed && within(&then.there, &now.there);
+                needed |= then.needed && within(&now.there, &then.there);
+                Read {
                     lanes: either(&now.lanes, &then.lanes),
                     there: either(&now.there, &then.there).into(),
+                    needed,
                     ..now
-                });
+                }
+            });
             return Stood {
                 read: read.collect(),
                 lanes: stands,
                 value: self.value,
                 of_the_tick,
+                steps: self.steps,
             };
         }
         if before.read.len() > MOST_READ + self.read.len() {
@@ -772,6 +834,7 @@ impl Stood {
             lanes: stands,
             value,
             of_the_tick,
+            steps: self.steps,
         }
     }
 }

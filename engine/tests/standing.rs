@@ -148,3 +148,55 @@ fn a_drawing_that_others_need_later() {
     let outcome = both_ways(&text);
     assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
 }
+
+/// INCR-09: also what stands inside an expression says what it hangs on, and a lane that a tick has not come to has not
+/// seen what is new. A value that only another element asked for is not computed.
+#[test]
+fn what_is_read_further_inside_counts() {
+    let defined = "(Control c :default 2)
+        (defop same [(x Int)] -> Int x)
+        (defop calls [(f (Fn [Int] Int)) (x Int)] -> Int (+ (f x) (sum (for-each [y [x 1]] (f y)))))";
+    let names = "n (+ (prev n 0) 1) odd (= (mod n 2) 1) few (min n 2)
+        bad (/ 1.0 (float (if (< n 3) 1 0))) early (if (= n 2) bad 0.0)";
+    for body in [
+        // Around it a list changes, and then a Control.
+        "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (* y (control c)))))))",
+        "(sum (for-each [x [few 1]] (+ x (calls (fn [y] (sum (for-each [z [y 2]] (* z (control c))))) 3))))",
+        "(sum (for-each [x [few 1]] (+ x (sum (for-each [y [1 2]] (int (* 1000.0 (seconds tick-dt))))))))",
+        // The elements compute in turns.
+        "(for-each [x [0 1]] (if (= (mod n 2) x) (same (sum (for-each [y [1 2]] (* y (control c))))) 0))",
+        "(for-each [x [0 1 2]] (if (= (mod n 3) x) (sum (for-each [y [1 x]] (+ y (count (range (control c)))))) 0))",
+        "(if odd (sum (for-each [y [1 2]] (* y (control c)))) (sum (for-each [y [3 2]] (* y (control c)))))",
+        // Only an element that is gone has asked for the number that is not finite.
+        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
+        "(+ early (sum (for-each [x (if (< n 2) [2 1] [1])] (sum (for-each [y [1.0 2.0]] (if (= x 2) (* y bad) y))))))",
+        "(+ early (sum (for-each [x [1 (if (< n 2) 2 1)]] (sum (for-each [y [1.0]] (fold y [1.0 (float x)] (fn [a z] (if (= z 2.0) bad a))))))))",
+    ] {
+        for script in [
+            "",
+            ";; @ 2 c 3",
+            ";; @ 4 c 3\n;; @ 5 c 2",
+            ";; @ 7 c 1\n;; @ 13 c 5",
+        ] {
+            let text = format!("{defined}\n(let [{names}] {body})\n{script}");
+            let outcome = both_ways(&text);
+            assert!(
+                matches!(outcome, Outcome::Values { .. }),
+                "{text}: {outcome:?}"
+            );
+        }
+    }
+}
+
+/// A limit of the engine comes no earlier because something stands: 2050 calls whose elements each hold what can.
+#[test]
+fn what_stands_takes_no_room_in_the_tick() {
+    let calls: Vec<String> = (0..2050).map(|k| format!("(f {k})")).collect();
+    let text = format!(
+        "(defop f [(x Int)] -> Int (sum (for-each [y [1 2]] (count (range (mod (+ x y) 3))))))
+         (sum [{}])",
+        calls.join(" ")
+    );
+    let outcome = both_ways(&text);
+    assert!(matches!(outcome, Outcome::Values { .. }), "{outcome:?}");
+}
