@@ -1476,9 +1476,9 @@ impl Data {
     /// both have one `:overflow`. Two rasters are where all their texels are, which whoever compares them brings
     /// ([`Data::bring_in`]). Every kind of value has a line here.
     ///
-    /// What several lanes share is compared once, and elements and texels in parts: what lies in a value for each
-    /// of its lanes can be far more than what it holds. It may make as many steps as are `left`; once that
-    /// is nothing, the answer says nothing.
+    /// What lies in a value for each of its lanes can be far more than what it holds. So elements and texels are
+    /// compared in parts, and in each part once what several lanes share, where it lies alike in both values. It may
+    /// make as many steps as are `left`; once that is nothing, the answer says nothing.
     pub(crate) fn same(
         &self,
         other: &Data,
@@ -1524,45 +1524,57 @@ impl Data {
             also_hidden: bool,
             left: &mut usize,
         ) {
-            // The pairs of lists with elements, each once, and which of them each entry has.
-            let (mut pairs, mut met, mut of) = (Vec::new(), HashMap::new(), Vec::new());
+            // Of each two lists how far the elements of the second lie behind those of the first, the first of these,
+            // how many there are, and the entry. In this order lists that share elements stand side by side.
+            let mut lists: Vec<[usize; 4]> = Vec::new();
             for (k, &[i, j]) in lanes.iter().enumerate() {
-                let pair = [a.spans[i], b.spans[j]];
-                same[k] &= pair[0].1 == pair[1].1;
-                if same[k] && pair[0].1 > 0 {
-                    let number = *met.entry(pair).or_insert_with(|| {
-                        pairs.push(pair);
-                        pairs.len() - 1
-                    });
-                    of.push((k, number));
+                let ((first, length), (other, others)) = (a.spans[i], b.spans[j]);
+                same[k] &= length == others;
+                if same[k] && length > 0 {
+                    lists.push([other.wrapping_sub(first), first, length, k]);
                 }
             }
-            let mut are_same = vec![true; pairs.len()];
-            let mut elements: Vec<([usize; 2], usize)> = Vec::new();
-            let mut compare = |elements: &mut Vec<([usize; 2], usize)>, are_same: &mut [bool]| {
-                let there: Vec<[usize; 2]> = elements.iter().map(|&(there, _)| there).collect();
-                let answers = a.of.same(&b.of, &there, also_hidden, left);
-                for ((_, number), one) in elements.drain(..).zip(answers) {
-                    are_same[number] &= one;
-                }
-            };
-            for (number, [(first, length), (other, _)]) in pairs.into_iter().enumerate() {
-                for n in 0..length {
-                    if elements.len() == AT_ONCE {
-                        compare(&mut elements, &mut are_same);
-                    }
-                    if !are_same[number] {
+            lists.sort_unstable();
+            let (mut elements, mut answered) = (Vec::new(), 0);
+            // Compares these elements, and answers for the lists that need no other one. The next one has all those
+            // that were compared from its first on, and there none differs: so no list behind it needs them either.
+            let mut compare = |elements: &mut Vec<[usize; 2]>| {
+                let answers = a.of.same(&b.of, elements, also_hidden, left);
+                let at = |&[n, other]: &[usize; 2]| [other.wrapping_sub(n), n];
+                let last = elements.last().map(at);
+                let answers = elements.drain(..).zip(answers);
+                let differing = answers.filter(|&(_, is_same)| !is_same);
+                let differing: Vec<[usize; 2]> = differing.map(|(of, _)| at(&of)).collect();
+                while let Some(&[behind, first, length, k]) = lists.get(answered) {
+                    let next = differing.partition_point(|&of| of < [behind, first]);
+                    let end = [behind, first + length];
+                    let differs = differing.get(next).is_some_and(|&of| of < end);
+                    if !differs && last.is_none_or(|[of, n]| [of, n + 1] < end) {
                         break;
                     }
-                    elements.push(([first + n, other + n], number));
+                    same[k] = !differs;
+                    answered += 1;
                 }
+                *left > 0
+            };
+            // Up to where the elements that lie so far behind the others were met.
+            let mut met = [0, 0];
+            for &[behind, first, length, _] in &lists {
+                let from = match met[0] == behind {
+                    true => first.max(met[1]),
+                    false => first,
+                };
+                for n in from..first + length {
+                    if elements.len() == AT_ONCE && !compare(&mut elements) {
+                        return;
+                    }
+                    elements.push([n, n.wrapping_add(behind)]);
+                }
+                met = [behind, from.max(first + length)];
             }
             // Where there is no element, its kind of data says nothing.
             if !elements.is_empty() {
-                compare(&mut elements, &mut are_same);
-            }
-            for (k, number) in of {
-                same[k] &= are_same[number];
+                compare(&mut elements);
             }
         }
         *left = left.saturating_sub(COMPARED.saturating_mul(lanes.len()));
@@ -1615,7 +1627,7 @@ impl Data {
                 let spans = |[i, j]: [usize; 2]| [a.spans[i], b.spans[j]];
                 same = once(lanes, spans, |[i, j]| {
                     let places = [a.places(i), b.places(j)];
-                    let steps = COMPARED.saturating_mul(places[0].len() + places[1].len());
+                    let steps = COMPARED.saturating_mul(16 + places[0].len() + places[1].len());
                     *left = left.saturating_sub(steps);
                     let [x, y] = places.map(|of| of.iter().map(|place| place.filled));
                     *left == 0 || x.eq(y) && (!also_hidden || a.order(i) == b.order(j))

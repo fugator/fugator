@@ -445,15 +445,15 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
-to compare a number with that of the tick before takes four, once for the elements that several lists share;
-an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
-or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
-a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
-a single thread it can be half a minute. Each step of a delegate counts for each texel. What the CPU computes
-in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel and 16 more for
-a whole block, and what goes beyond them it computes without blocks, so a large raster with a long delegate
-can reach the limit. The rounds of a loop that is a kernel count there, each step of them at least 64 times,
-with the making of the kernel, and not among the elements.
+to compare a number with that of the tick before takes four, once for what several lists share that lie
+alike in both ticks; an expression takes one for each of its lanes and 256 more, and where it reads a name
+from outside a function or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for
+each expression in it. So a tick that goes on to this limit takes some seconds and not hours, whatever it
+computes; on a computer with a single thread it can be half a minute. Each step of a delegate counts for
+each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there,
+each for one texel and 16 more for a whole block, and what goes beyond them it computes without blocks, so a
+large raster with a long delegate can reach the limit. The rounds of a loop that is a kernel count there,
+each step of them at least 64 times, with the making of the kernel, and not among the elements.
 
 ## The files
 
