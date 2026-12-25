@@ -969,8 +969,9 @@ plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. 
   of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
 - An `AudioIn` says in each tick of `show` how loud it was since the one before, at its loudest channel (DEVICE-18,
   DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
-  back: `level` comes some 10 to 20 milliseconds later by that, but in every tick. Where the ticks are late, one of them
-  takes what is left over. The recording holds each `level`, 120 lines in a second (ZS-10). The output
+  back: `level` comes some 10 to 20 milliseconds later by that, but in every tick, also in one that is late. Only where a
+  program stays behind for more than four seconds does one tick take all that is left over, so that `level` is of now
+  again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
   `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
   each output for sound and each microphone, which device it is and how it goes.

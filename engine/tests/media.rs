@@ -38,7 +38,7 @@ struct Lines {
     outputs: Arc<Mutex<Vec<String>>>,
     played: Arc<Mutex<Vec<Played>>>,
     problem: Arc<Mutex<Option<String>>>,
-    /// How loud it hums at every microphone, in thousandths.
+    /// How loud it hums at every microphone, in billionths.
     hums: Arc<AtomicUsize>,
 }
 
@@ -174,7 +174,7 @@ impl Media for Lines {
     }
 }
 
-/// A microphone at which it hums: each sample is as loud as this number of thousandths, and 480 of them come at once.
+/// A microphone at which it hums: each sample is as loud as this number of billionths, and 480 of them come at once.
 struct Hums {
     says: String,
     rate: u32,
@@ -200,7 +200,7 @@ impl Microphone for Hums {
     fn hears(&mut self) -> Vec<[f32; 2]> {
         let count = self.begun.elapsed().as_secs_f64() * f64::from(self.rate);
         let count = count as usize / 480 * 480;
-        let loud = self.loud.load(Ordering::Relaxed) as f32 / 1000.0;
+        let loud = self.loud.load(Ordering::Relaxed) as f32 / 1e9;
         let new = vec![[loud, -loud]; count - self.given];
         self.given = count;
         new
@@ -334,6 +334,8 @@ impl Drop for Folder {
 }
 
 const SIZE: Size = Size::Of(4, 2);
+/// Half as loud as can be, for a microphone at which it hums.
+const HALF: usize = 500_000_000;
 /// For a test that waits for something: it does not come for ever.
 const LONG: usize = 60 * 20;
 
@@ -811,10 +813,10 @@ fn an_output_that_no_one_wants_is_not_tried_again() {
 #[test]
 fn a_microphone_says_how_loud_it_is_in_each_tick() {
     let folder = Folder::new("hums");
-    folder.media.hums.store(500, Ordering::Relaxed);
+    folder.media.hums.store(HALF, Ordering::Relaxed);
     let text = "(AudioIn mic :device \"Pult\" :channels 2 :rate 44100)\n(port mic level)";
     let told = folder.performed_with(text, LONG, |told, lines, _| match values(told).len() {
-        60 => folder.media.hums.store(250, Ordering::Relaxed),
+        60 => folder.media.hums.store(HALF / 2, Ordering::Relaxed),
         120 => drop(lines.send(Ok(END.to_string()))),
         _ => {}
     });
@@ -835,11 +837,52 @@ fn a_microphone_says_how_loud_it_is_in_each_tick() {
     is_as_recorded(text, &told);
 }
 
+/// DEVICE-18: also what is hardly to be heard has a level, and the recording has it.
+#[test]
+fn a_microphone_hears_what_is_quiet() {
+    let folder = Folder::new("quiet");
+    folder.media.hums.store(5_000, Ordering::Relaxed);
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed(text, 30);
+    assert_ne!(values(&told).first(), values(&told).last());
+    assert_eq!(useless(&told), 0, "{told:?}");
+    is_as_recorded(text, &told);
+}
+
+/// DEVICE-54: what the microphone of the version before still heard is not for the new one. Where a line says that one
+/// is gone that hears on, the command says once that its levels are of no use, and not in each tick.
+#[test]
+fn a_level_is_for_the_microphone_that_heard_it() {
+    let folder = Folder::new("swapped");
+    let text = "(AudioIn mic)\n(port mic level)";
+    let told = folder.performed_with(text, 40, |told, _, changes| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            let version = folder.version(&text.replace("mic", "ohr"));
+            changes.send(version).unwrap();
+        }
+    });
+    assert!(matches!(states(&told, "ohr")[..], [State::Open(_)]));
+    assert_eq!(useless(&told), 0, "{told:?}");
+
+    let told = folder.performed_with(text, 40, |told, lines, _| {
+        if let (10, Some(Told::Tick { .. })) = (values(told).len(), told.last()) {
+            lines.send(Ok("mic :gone".to_string())).unwrap();
+        }
+    });
+    assert_eq!(useless(&told), 1, "{told:?}");
+}
+
+/// How often the command says that something that has come in is of no use.
+fn useless(told: &[Told]) -> usize {
+    let useless = |of: &&Told| matches!(of, Told::Missed { .. } | Told::Refused { .. });
+    told.iter().filter(useless).count()
+}
+
 /// DEVICE-43, DEVICE-52: at a microphone that is gone it is as loud as before the first level.
 #[test]
 fn a_microphone_that_is_gone_is_silent() {
     let folder = Folder::new("silent");
-    folder.media.hums.store(500, Ordering::Relaxed);
+    folder.media.hums.store(HALF, Ordering::Relaxed);
     let text = "(AudioIn mic)\n[(port mic level) (if (ok? mic) 1.0 0.0)]";
     let told = folder.performed_with(text, LONG, |told, lines, _| {
         let is_gone = told

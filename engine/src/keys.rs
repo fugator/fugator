@@ -113,7 +113,7 @@ impl Held {
         let mut come = Vec::new();
         let says = |output: &str, text: &str| {
             let text = shown_value(&Value::String(text.to_string()));
-            Incoming::Says(format!("{device} {output} {text}"))
+            Incoming::Says(device.to_string(), format!("{output} {text}"))
         };
         match stroke {
             Stroke::Down {

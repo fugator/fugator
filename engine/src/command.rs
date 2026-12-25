@@ -615,6 +615,9 @@ impl Host for Stage<'_, '_, '_> {
             (Err(reason), Incoming::Words(device, line)) => {
                 return self.miss(device, reason, tame(line).to_string(), reason);
             }
+            (Err(reason), Incoming::Says(device, says)) => {
+                return self.miss(device, reason, says.clone(), reason);
+            }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
                 reason: reason.to_string(),

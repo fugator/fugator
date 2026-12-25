@@ -82,8 +82,8 @@ pub enum Incoming {
     Message(String, Message),
     /// This line of words for the `Serial` of this name (DEVICE-06).
     Words(String, String),
-    /// This line as in a script, from a device that the host has opened.
-    Says(String),
+    /// What the device of this name says, as a line of a script has it behind the name.
+    Says(String, String),
     /// These keys are held at the `Keyboard` of this name (DEVICE-28).
     Held(String, Vec<String>),
     /// The device of this name has gone (DEVICE-52).
@@ -286,7 +286,8 @@ pub fn play(
             Judged::Lines(vec![(line, judged)])
         };
         let (name, says) = match incoming {
-            Incoming::Line(line) | Incoming::Says(line) => return one(line.clone()),
+            Incoming::Line(line) => return one(line.clone()),
+            Incoming::Says(name, says) => return one(format!("{name} {says}")),
             Incoming::Held(name, keys) => return one(message::held(version, name, keys)),
             Incoming::Gone(name) => return one(format!("{name} :gone")),
             Incoming::Back(name) => return one(format!("{name} :back")),

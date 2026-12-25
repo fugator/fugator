@@ -115,8 +115,8 @@ How long a jump in a film takes, during which the last picture stands (FILE-06),
   `:rate`, it plays at its own. The program hears of a device that is not there or goes as of every other one
   (DEVICE-52), and it is tried again every second.
 - An `AudioIn` opens the device with the name behind `:device`, or the one of the system, in the same way. With
-  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two (#823). One from
-  which nothing has come for three seconds is gone, also where the system does not say so.
+  `:channels 1` it hears the first channel of a device that has more, with `:channels 2` the first two. One from which
+  nothing has come for three seconds, not even silence, is gone, also where the system does not say so (#823).
 - What an island in the clock of samples gives to an `AudioOut`, no one plays yet: only voices of `audio`.
 
 ## What is checked

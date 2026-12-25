@@ -3,15 +3,15 @@
 
 use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex, PoisonError, Weak};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::Value;
 use crate::command::{State, Told};
 use crate::leaf::string_of;
 use crate::level::Level;
 use crate::media::{Input, Media, Microphone, Output, Played, Speaker};
+use crate::message::written;
 use crate::play::{Incoming, Peripheral};
-use crate::shown::shown_value;
 
 /// How long the program waits at its begin for a device: from its first tick on it knows whether that is there
 /// (DEVICE-52).
@@ -122,6 +122,7 @@ impl Audible for Ear {
 
 /// All devices of one kind of the program that plays.
 pub(crate) struct Devices<T> {
+    begun: Instant,
     media: Option<Arc<dyn Media>>,
     all: Vec<Open<T>>,
     /// The program has begun.
@@ -146,6 +147,7 @@ type Closing<T> = Arc<Mutex<Vec<T>>>;
 impl<T: Audible> Devices<T> {
     pub(crate) fn of(media: Option<Arc<dyn Media>>) -> Devices<T> {
         Devices {
+            begun: Instant::now(),
             media,
             all: Vec::new(),
             is_playing: false,
@@ -289,13 +291,14 @@ impl Microphones {
     /// (DEVICE-19).
     pub(crate) fn comes_in(&mut self) -> (Vec<Incoming>, Vec<Told>) {
         let (mut incoming, told) = self.turns();
+        let now = self.begun.elapsed();
         for open in &mut self.all {
             let Some(Ear { microphone, level }) = &mut open.is else {
                 continue;
             };
-            if let Some(level) = level.of_a_tick(microphone.hears(), microphone.at_once()) {
-                let level = shown_value(&Value::Float(level));
-                incoming.push(Incoming::Says(format!("{} level {level}", open.of.name)));
+            if let Some(level) = level.of_a_tick(microphone.hears(), microphone.at_once(), now) {
+                let says = format!("level {}", written(&Value::Float(level)));
+                incoming.push(Incoming::Says(open.of.name.clone(), says));
             }
         }
         (incoming, told)

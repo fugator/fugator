@@ -24,10 +24,10 @@ struct Open {
     says: String,
     rate: u32,
     heard: Receiver<Vec<[f32; 2]>>,
-    /// When something came from it last.
-    last: Instant,
-    /// The most samples that the device has given at once so far.
+    /// How many samples it gives at once.
     at_once: Arc<AtomicUsize>,
+    /// When something came from it last.
+    last: Arc<Mutex<Instant>>,
     /// Why it hears nothing any more.
     problem: Arc<Mutex<Option<String>>>,
     stream: Held,
@@ -38,16 +38,19 @@ pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
     let (hears, heard) = channel();
     let problem = Arc::new(Mutex::new(None));
     let at_once = Arc::new(AtomicUsize::new(0));
+    let last = Arc::new(Mutex::new(Instant::now()));
     let (named, channels, rate) = (of.device.map(str::to_string), of.channels, of.rate);
     let of = Hearing {
         hears,
         at_once: Arc::clone(&at_once),
+        last: Arc::clone(&last),
         is_mono: channels == 1,
     };
     let told = Arc::clone(&problem);
     let (stream, (says, rate)) = Held::opens(Duration::ZERO, move || {
         let device = device(Way::In, named.as_deref())?;
-        let config = config(Way::In, &device, channels, rate)?;
+        // Of a device that has two channels the program is to hear the first, not what the system makes of both.
+        let config = config(Way::In, &device, channels.max(2), rate)?;
         let stream = begins(&device, &config, of, told)?;
         Ok((stream, (says(&device, &config), config.sample_rate())))
     })?;
@@ -55,8 +58,8 @@ pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
         says,
         rate,
         heard,
-        last: Instant::now(),
         at_once,
+        last,
         problem,
         stream,
     }))
@@ -66,6 +69,7 @@ pub(crate) fn listens(of: &Input<'_>) -> Result<Box<dyn Microphone>, String> {
 struct Hearing {
     hears: Sender<Vec<[f32; 2]>>,
     at_once: Arc<AtomicUsize>,
+    last: Arc<Mutex<Instant>>,
     /// The program has one channel for it.
     is_mono: bool,
 }
@@ -117,7 +121,11 @@ impl Hearing {
         let samples = samples.chunks_exact(channels);
         let samples = samples.map(|of| [0, second].map(|k| f32::from_sample_(of[k])));
         let samples: Vec<[f32; 2]> = samples.collect();
-        self.at_once.fetch_max(samples.len(), Ordering::Relaxed);
+        // One that gives more just once is taken for one that does so always, and for less and less of that.
+        let before = self.at_once.load(Ordering::Relaxed);
+        let now = samples.len().max(before - before / 128);
+        self.at_once.store(now, Ordering::Relaxed);
+        *locked(&self.last) = Instant::now();
         // Who does not listen any more is about to close it.
         let _ = self.hears.send(samples);
     }
@@ -137,16 +145,12 @@ impl Microphone for Open {
     }
 
     fn hears(&mut self) -> Vec<[f32; 2]> {
-        let heard: Vec<_> = self.heard.try_iter().flatten().collect();
-        if !heard.is_empty() {
-            self.last = Instant::now();
-        }
-        heard
+        self.heard.try_iter().flatten().collect()
     }
 
     fn problem(&mut self) -> Option<String> {
         let says = locked(&self.problem).take();
-        let is_silent = self.last.elapsed() > SILENT;
+        let is_silent = locked(&self.last).elapsed() > SILENT;
         says.or_else(|| is_silent.then(|| "nothing comes from it any more".to_string()))
     }
 }
@@ -168,6 +172,7 @@ mod tests {
         let of = Hearing {
             hears,
             at_once: Arc::clone(&at_once),
+            last: Arc::new(Mutex::new(Instant::now())),
             is_mono,
         };
         of.hears(samples, channels);
