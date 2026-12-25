@@ -64,7 +64,7 @@ Der Delegate von `filter` ist kein GPU-Körper ([[GPU-05]]), aber er rechnet je 
 
 Für den Delegate hinter `:init` gilt dasselbe ([[GPU-88]]).
 
-Auch wo die Funktion von woanders kommt, ist es der Fehler. Kommt sie als Argument, steht er in der Zeile, in der dort ihr Name steht; gibt ein Aufruf sie zurück, steht er in ihrem Körper:
+Auch wo die Funktion von woanders kommt, ist es der Fehler, ob als Argument oder als das, was ein Aufruf zurückgibt. Er steht, wo dort ihr Name steht, und, wo dort ein `fn` steht, in dessen Körper:
 
 ```fuga finding=E-GPU-07@6 open=native-code
 (defnative hell [(x Float)] -> Bool
@@ -130,6 +130,17 @@ Dasselbe gilt in einem Körper auf der GPU. Hier läuft `hell` nie, denn der Auf
   1)
 ```
 
+Rechnet der `:default` selbst mit fremdem Code, zählt das, wo er gilt, wie ein Argument an seiner Stelle, in der Zeile des Aufrufs:
+
+```fuga finding=E-GPU-07@6 open=native-code
+(defnative roh [(x Float)] -> Float
+  :crate "fugator-test" :symbol "roh")
+(defop dazu [(x Float) :k (k Float :default (roh 1.0))] -> Float (+ x k))
+(let [ps (pool Float :capacity 2) a (for-each [x ps] (dazu x :k 2.0))]
+  (for-each [x ps]
+    (dazu x)))
+```
+
 Ruft der Körper einen Parameter, steht der Fehler an diesem Aufruf:
 
 ```fuga finding=E-GPU-07@4 open=native-code
@@ -160,6 +171,28 @@ Welcher Aufruf die Funktion gibt, hält der Prüfer auseinander. `zu` macht aus 
   (fn [x] (f x)))
 (let [ps (filter (pool Float :capacity 2) (zu hell))]
   (count (filter [1.0] (zu klein))))
+```
+
+Das gilt auch, wo ein solcher Aufruf in einem anderen steht. `und` ruft beide Funktionen, `nur` ruft die zweite nie:
+
+```fuga finding=E-GPU-07@5 open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop und [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool)
+  (fn [x] (if (f x) (g x) false)))
+(let [ps (filter (pool Float :capacity 2) (und (und klein klein) hell))]
+  1)
+```
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool)
+  (fn [x] (f x)))
+(let [ps (filter (pool Float :capacity 2) (nur klein (nur hell klein)))]
+  1)
 ```
 
 Auch ein zweiter Name für `zu` ändert daran nichts:
@@ -198,9 +231,9 @@ Nimmt eine Methode die Funktion, zählt die Instanz, die der Aufruf nimmt, auch 
 (+ (um 1.0 hell) (um 1 klein))
 ```
 
-Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen oder einen Typ um den anderen:
+Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen:
 
-```fuga finding=E-GPU-07@5,E-GPU-07@6 open=native-code
+```fuga finding=E-GPU-07@6 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
 (defop oft [(f (Fn [Float] Bool)) (n Int)] -> Int
@@ -208,6 +241,20 @@ Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen
       (oft (fn [x] (f x)) (- n 1))))
 (oft hell 2)
 ```
+
+Läuft davon nur ein Teil über dem Pool, zählt auch nur der; hier läuft `hell` allein über die Liste:
+
+```fuga clean open=native-code
+(defnative hell [(x Float)] -> Bool
+  :crate "fugator-test" :symbol "hell")
+(defop klein [(x Float)] -> Bool (< x 1.0))
+(defop oft [(f (Fn [Float] Bool)) (g (Fn [Float] Bool)) (n Int)] -> Int
+  (let [ps (filter (pool Float :capacity 2) f) k (count (filter [1.0] g))]
+    (if (< n 1) k (oft (fn [x] (f x)) g (- n 1)))))
+(oft klein hell 2)
+```
+
+Auch ein Typ darf dabei um den anderen kommen; jedem Aufruf folgt der Prüfer einmal:
 
 ```fuga clean open=native-code
 (defnative hell [(x Float)] -> Bool

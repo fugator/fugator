@@ -493,8 +493,8 @@ def functions_from(place, worth, facts):
     worth: pairs of a parameter, by its id, and the functions that come there, or of a type variable and its type."""
     known = facts.notes.setdefault('functions', {})      # asked once
     if (place, worth) not in known:
-        known[place, worth] = ()                         # a call that must first be computed itself gives none
-        known[place, worth] = tuple(dict.fromkeys(functions_given(place, worth, facts)))
+        known[place, worth] = frozenset()                # a call that must first be computed itself gives none
+        known[place, worth] = frozenset(functions_given(place, worth, facts))
     return known[place, worth]
 
 
@@ -505,9 +505,9 @@ def functions_given(place, worth, facts):
         call = next(((call, head) for call, head in facts.notes.get('calls', []) if call.path == place), None)
         if call is not None:
             return [found for function in functions_from(call[1].path, worth, facts)
-                    for found in functions_from(*body_begun(function, facts, call[0], worth), facts)]
+                    for found in functions_from(*bodies_of(function, facts, call[0], worth)[0], facts)]
         if built_in(node, facts) == 'fn':
-            return [f for f in functions_within(worth) if f[0] == place] or [(place, worth, None)]      # one that comes to itself is there once
+            return [(place, frozenset(pair for pair in worth if isinstance(pair[0], str) or pair[0] in names_behind(place, facts)), None)]
         return functions_from(node.items[-1].path, worth, facts) if built_in(node, facts) in ('let', 'do', '|>') else []
     use = next((use for use in facts.uses if use.path == place and use.binding is not None), None)
     if use is None:
@@ -515,7 +515,7 @@ def functions_given(place, worth, facts):
     if bound_by_let(use.binding, facts):
         return functions_from(bound_expression(node, facts).path, worth, facts)
     if use.binding.index is not None and all(form.path != use.binding.place for form in facts.notes.get('interfaces', [])):
-        return dict(worth).get(id(use.binding), ())
+        return dict(worth).get(id(use.binding), [])
     types = {name: substituted(typ, dict(worth)) for name, typ in types_fixed(use, facts).items() if use.binding.index is None}
     once = [substituted(typ, {}) for typ, calls in types_at_use(use, facts)]      # what goes through a call twice is not followed: a type could grow for ever
     return [(form.path, frozenset((name, typ) for name, typ in types.items() if typ in once), use.line) for form in ways_led(use, worth, facts)]
@@ -523,7 +523,23 @@ def functions_given(place, worth, facts):
 
 def functions_within(worth):
     """The functions that come to the parameters there, and those that come to theirs."""
-    return [f for name, functions in worth if isinstance(functions, tuple) for function in functions for f in (function, *functions_within(function[1]))]
+    return [f for name, functions in worth if isinstance(functions, frozenset) for function in functions for f in (function, *functions_within(function[1]))]
+
+
+def names_behind(place, facts, seen=()):
+    """The ids of the names that stand at this place, and of those behind the names of a let there."""
+    met = {id(use.binding): use.path for use in facts.uses if lies_in(use.path, place) and id(use.binding) not in seen}
+    behind = [bound_expression(node_at(facts, path), facts) for path in met.values()]
+    return {*met, *(name for e in behind if e is not None for name in names_behind(e.path, facts, (*seen, *met)))}
+
+
+def unwound(functions, worth):
+    """These functions for an operator that may call itself: one that holds functions from here, where the names are worth that,
+    comes beside them instead of around them. Otherwise each call could put one more around the others, for ever."""
+    held = functions_within(worth)
+    return frozenset(found for function in functions for within in [functions_within(function[1])]
+                     for found in ([function] if function in held or not any(f in held for f in within) else
+                                   [(place, frozenset(pair for pair in there if isinstance(pair[0], str)), line) for place, there, line in (function, *within)]))
 
 
 def ways_led(use, worth, facts, texels=None):
@@ -531,40 +547,43 @@ def ways_led(use, worth, facts, texels=None):
     return [form for way in ways_of(use, facts, texels, worth) for form in way] if sure(use, facts) else []
 
 
-def body_begun(function, facts, call=None, worth=frozenset()):
-    """The place of the body of this function (functions_from), and what the names are worth in it when this call calls it,
-    where the names are worth that; without a call the library calls it."""
+def bodies_of(function, facts, call=None, worth=None):
+    """What such a function computes when this call calls it, where the names are worth that, or, without a call, the library:
+    the place of its body with what the names are worth there, and each default that the call leaves in place.
+    worth: None where the functions that the call gives count already where they stand."""
     place, there, line = function
     form = node_at(facts, place)
-    params, given = [b for b in facts.bindings if b.place == place], {}
+    params, given, defaults = [b for b in facts.bindings if b.place == place], {}, {}
     if any(form is defop for defop, own in facts.notes.get('defops', [])):
         positional, named = param_parts(defop_parts(form)[1]) or ((), ())
-        given = {p.items[0].text: (p.items[3], frozenset()) for word, p in named if len(p.items) == 4}
-        given |= {name: (e, worth) for name, e in passed(call, form)} if call is not None and (positional or named) else {}
+        given = dict(passed(call, form)) if call is not None and (positional or named) else {}
+        defaults = {p.items[0].text: p.items[3] for word, p in named if len(p.items) == 4 and p.items[0].text not in given}
     elif call is not None:
-        given = {b.name: (e, worth) for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
-    come = {id(b): functions_from(given[b.name][0].path, given[b.name][1], facts) for b in params if b.name in given}
-    return form.items[-1].path, frozenset({**dict(there), **{param: functions for param, functions in come.items() if functions}}.items())
+        given = {b.name: e for b in params for k, e in enumerate(call.items[1:]) if k == b.index}
+    come = {b: functions_from(defaults[b.name].path, frozenset(), facts) if b.name in defaults else functions_from(given[b.name].path, worth, facts)
+            for b in params if b.name in defaults or b.name in given and worth is not None}
+    come = {id(b): unwound(functions, worth or ()) if place in forms_in_circle(facts) else functions for b, functions in come.items() if functions}
+    return [(form.items[-1].path, frozenset({**dict(there), **come}.items())), *[(e.path, frozenset()) for e in defaults.values()]]
 
 
-def bodies_begun(place, worth, facts, texels=None):
+def bodies_begun(place, worth, facts, texels=None, follow=True):
     """The bodies that what stands at this place computes: of the functions called there, of those named there without a call,
     and of the instances with which the library mixes there. Each with what the names are worth in it, and with the line there.
-    texels: only what is lifted there, or mixed texel by texel."""
+    texels: only what is lifted there, or mixed texel by texel. follow: whether what a call gives a parameter counts there."""
     calls, heads = facts.notes.get('calls', []), {head.path for call, head in facts.notes.get('calls', [])}
     found = [(function, call, call.line) for call, head in calls if lies_in(call.path, place) and (texels is None or lifts(call.path, facts))
              for function in functions_from(head.path, worth, facts)]
     found += [(function, None, use.line) for use in facts.uses if texels is None and lies_in(use.path, place) and use.path not in heads
               for function in functions_from(use.path, worth, facts)]
     found += [((form.path, frozenset(), None), None, use.line) for use in mixes(facts) if lies_in(use.path, place) for form in ways_led(use, worth, facts, texels)]
-    return [(*body_begun(function, facts, call, worth), line) for function, call, line in found]
+    return [(*body, line) for function, call, line in found for body in bodies_of(function, facts, call, worth if follow else None)]
 
 
-def bodies_reached(found, facts):
+def bodies_reached(found, facts, follow=False):
     """These bodies, each with what the names are worth there and with a line or None, and those they reach, each with its line
-    or with that of the first call."""
+    or with that of the first call. follow: see bodies_begun."""
     for place, worth, line in found:                      # it grows while it is read
-        begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts)]
+        begun = [(body, there, at if line is None else line) for body, there, at in bodies_begun(place, worth, facts, None, follow)]
         found += [entry for entry in dict.fromkeys(begun) if entry not in found]
     return found
 
@@ -573,11 +592,11 @@ def bodies_computed(facts):
     """What the program computes, once for each way it may be called: the forms at the top, and each body with what its
     parameters and its type variables are worth there; of a defop that nothing calls, with its defaults."""
     if 'computed' not in facts.notes:
-        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts)
+        found = facts.notes['computed'] = bodies_reached([(form.path, frozenset(), 'CPU') for form in facts.top], facts, True)
         for defop, own in facts.notes.get('defops', []):
             if all(place != defop.items[-1].path for place, worth, line in found):
-                found.append((*body_begun((defop.path, frozenset(), None), facts), 'CPU'))
-                bodies_reached(found, facts)
+                found += [(*body, 'CPU') for body in bodies_of((defop.path, frozenset(), None), facts)]
+                bodies_reached(found, facts, True)
     return [(place, worth) for place, worth, line in facts.notes['computed']]
 
 
@@ -592,7 +611,7 @@ def bodies_per_element(nodes, facts, also=()):
     found = list(also)
     for node in nodes:
         there = [worth for place, worth in bodies_computed(facts) if lies_in(node.path, place)]
-        begun = [(*body_begun(function, facts), function[2]) for worth in there for function in functions_from(node.path, worth, facts)]
+        begun = [(*body, function[2]) for worth in there for function in functions_from(node.path, worth, facts) for body in bodies_of(function, facts)]
         found += begun or [(node.path, worth, None) for worth in there]
     return [(place, line) for place, worth, line in bodies_reached(list(dict.fromkeys(found)), facts)]
 
