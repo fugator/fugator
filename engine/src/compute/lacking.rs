@@ -348,11 +348,16 @@ impl<'t> Walk<'t, '_, '_> {
         for (k, task) in needs.iter().enumerate() {
             let (instance, node) = task.at;
             let (owner, lanes) = self.owner(instance, node);
+            // The start value of a `Stored` and of a Control is one for all lanes.
+            let of_the_need = |lane: usize| lane.min(task.active.len() - 1);
             let lacks = self.frames[&owner].lacks(node);
-            let there = |lane: usize| lanes.as_ref().map_or(lane, |lanes| lanes[lane]);
+            let there = |lane: usize| {
+                let lane = of_the_need(lane);
+                lanes.as_ref().map_or(lane, |lanes| lanes[lane])
+            };
             let given = self.frames[&owner].column(node);
             let is_given = |lane: usize| given.is_some_and(|of| of.active[there(lane)]);
-            for lane in (0..active.len()).filter(|&lane| task.active[lane]) {
+            for lane in (0..active.len()).filter(|&lane| task.active[of_the_need(lane)]) {
                 if !is_open[lane] || is_given(lane) || k >= from && !self.is_read(at, node, lane) {
                     continue;
                 }
