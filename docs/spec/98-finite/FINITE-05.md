@@ -75,5 +75,10 @@ def into_guarded(new, old, run):
     return cell_takes(new, old) if is_guarded(run) else new
 
 
-GUARD.update({'into': into_guarded, 'finite': is_finite, 'lasts': lambda e, run: is_finite(e) or not is_guarded(run)})
+def lasts(event, run):
+    """Is this event held beyond its tick? Without a guard, too, one with a part that was never taken is not (SWAP-68)."""
+    return is_finite(event) or not (is_guarded(run) or any(isinstance(part, Unheld) for part in singles(event)))
+
+
+GUARD.update({'into': into_guarded, 'finite': is_finite, 'lasts': lasts})
 ```

@@ -96,11 +96,10 @@ def sent_on(turn, entry, value):
     last, start = turn.islands.went.get((turn.name, entry.name.text)), entry.get(':init')
     begin = None if start is None else tried(init_of, start, turn, types_of(turn.islands.trees))
     begin = None if isinstance(begin, NoValue) else begin  # an :init without a value gives no part
-    goes = neutral_rest(filled_from(cell_takes(value, last), begin))
-    known = begin if last is None else last
-    if not any(is_finite(part) for part in singles(value)) and (known is None or goes == known):
-        return None                                      # nothing in it is new
-    return goes
+    taken, known = cell_takes(value, last), begin if last is None else last
+    goes = neutral_rest(filled_from(taken, begin))
+    nothing_new = isinstance(taken, Unheld) if known is None else goes == known
+    return None if nothing_new and not any(is_finite(part) for part in singles(value)) else goes
 
 
 GUARD['sent'] = sent_on
@@ -122,12 +121,17 @@ GUARD['sent'] = sent_on
 
 ## Was einen Tick überdauert
 
-Nach jedem Tick ist endlich, was in den Zellen steht ([[ZS-32]]). `held_over` gibt dafür jede Zahl, jeden Vektor und jede Farbe, die in ihnen stehen, ohne das, was noch nie da war, und ohne den Wert, mit dem `changed?` und `debounce` nur vergleichen ([[STATE-43]]). Einen Vektor nimmt eine Zelle ganz oder gar nicht ([[FINITE-06]]), eine Liste Element für Element, und das `True` steht für `(entered?)`:
+Nach jedem Tick ist endlich, was in den Zellen steht ([[ZS-32]]). `held_over` gibt dafür jede Zahl, jeden Vektor und jede Farbe, die in ihnen stehen, ohne das, was noch nie da war, und ohne den Wert, mit dem `changed?` und `debounce` nur vergleichen ([[STATE-43]]). Einen Vektor nimmt eine Zelle ganz oder gar nicht ([[FINITE-06]]), eine Liste Element für Element, das `True` steht für `(entered?)`, und ein `xfade` mit `:time` hält je Fall den Wert und sein Gewicht ([[FADE-29]]):
 
 ```pycon
 >>> trees = read('(let [x (vec2 (/ 1.0 0.0) 2.0) xs [3.0 (/ 0.0 0.0)] a (prev x x) b (prev xs xs)] 1)')
 >>> list(held_over(trees, tick(trees, {})[1]))
 [3.0, True]
+>>> trees = read('(defenum L (A Float) (B)) (xfade (A 2.0) :time 1.0 ((A c) c) ((B) 0.0))')
+>>> tick(trees, {})[1][(1,), ':time']
+{'A': (Case(name='A', payload=(2.0,)), 1.0)}
+>>> list(held_over(trees, {((1,), ':time'): {'A': (Case('A', (math.nan,)), 0.5), 'B': (Case('B', ()), 0.5)}}))
+[nan, 0.5, 0.5]
 >>> trees = read('(let [x 1.0] (prev x 1.0))')
 >>> list(held_over(trees, {((0,), 'x'): Raster((2,), (0.5, math.nan))}))
 [0.5, nan]
@@ -152,9 +156,9 @@ def is_cell(cell, trees):
 
 
 def one_by_one(held):
-    """What a cell holds, one value after the other: an operator keeps several side by side."""
-    if type(held) is tuple:
-        for part in held:
+    """What a cell holds, one value after the other: an operator keeps several, side by side or by their cases (FADE-29)."""
+    if type(held) in (tuple, dict):
+        for part in held.values() if type(held) is dict else held:
             yield from one_by_one(part)
     elif held is not None:
         yield from singles(held)
@@ -188,6 +192,8 @@ Nach einem Swap rechnet eine Island mit Schutz nur mit Zellen weiter, die auch e
 ```python
 def never_taken(held):
     """What a cell holds, where a part that is not finite was never taken."""
+    if type(held) is dict:
+        return {case: never_taken(part) for case, part in held.items()}
     return tuple(never_taken(part) for part in held) if type(held) is tuple else cell_takes(held, None)
 
 

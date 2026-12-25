@@ -54,3 +54,46 @@ Was nie angenommen ist, kommt auch nicht wieder, wenn ein späterer Swap den Sch
   (let [t (+ (prev t 0) 1) xs (every-when (= t 1) [1.0 (/ 1.0 0.0)])] (send (count (filter xs (fn [x] (< x 9.0)))) -> n)))
 (port a n)
 ```
+
+Das gilt für alles, was etwas in den nächsten Tick trägt, auch für die Fälle, die ein `xfade` mit `:time` ausblendet. Bis zum Swap ist `c` NaN, und der Fall gibt 2.0; danach blendet er mit dem neutralen Wert aus und gibt 1.0 wie der andere:
+
+```fuga clean value=0.0,2.0,2.0,1.0,1.0
+(defenum Licht (Farbe Float) (Schwarz))
+(defisland a :tick 60 :nan-guard false :out [(n Float :init 0.0)]
+  (let [t (+ (prev t 0) 1)
+        m (if (< t 3) (Farbe (/ 0.0 0.0)) (Schwarz))]
+    (send (xfade m :time 1.0 ((Farbe c) (if (finite? c) 1.0 2.0)) ((Schwarz) 1.0)) -> n)))
+(port a n)
+;; === swap 2
+(defenum Licht (Farbe Float) (Schwarz))
+(defisland a :tick 60 :out [(n Float :init 0.0)]
+  (let [t (+ (prev t 0) 1)
+        m (if (< t 3) (Farbe (/ 0.0 0.0)) (Schwarz))]
+    (send (xfade m :time 1.0 ((Farbe c) (if (finite? c) 1.0 2.0)) ((Schwarz) 1.0)) -> n)))
+(port a n)
+```
+
+Ein Event, dem beim Swap ein Teil genommen wird, hält `gather` nicht mehr ([[STATE-47]]), auch wenn es erst in der dritten Fassung wieder läuft; eine 0.0 wäre ein Event, das es nie gab:
+
+```fuga clean value=[0.0],[],[0.0],[],[3.0],[3.0|4.0]
+(defisland ohr :tick 60 :out [(beat (Events Int))] (let [n (+ (prev n 0) 1)] (send n -> beat)))
+(defisland a :tick 60 :nan-guard false :out [(ns (List Float) :init [0.0])]
+  (let [t (+ (prev t 0) 1)
+        werte (for-each [e (port ohr beat)] (if (= e 1) (/ 1.0 0.0) (float e)))]
+    (send (if (= t 3) (list Float) (for-each [x (gather false werte)] x)) -> ns)))
+(port a ns)
+;; === swap 2
+(defisland ohr :tick 60 :out [(beat (Events Int))] (let [n (+ (prev n 0) 1)] (send n -> beat)))
+(defisland a :tick 60 :out [(ns (List Float) :init [0.0])]
+  (let [t (+ (prev t 0) 1)
+        werte (for-each [e (port ohr beat)] (if (= e 1) (/ 1.0 0.0) (float e)))]
+    (send (if (= t 3) (list Float) (for-each [x (gather false werte)] x)) -> ns)))
+(port a ns)
+;; === swap 3
+(defisland ohr :tick 60 :out [(beat (Events Int))] (let [n (+ (prev n 0) 1)] (send n -> beat)))
+(defisland a :tick 60 :nan-guard false :out [(ns (List Float) :init [0.0])]
+  (let [t (+ (prev t 0) 1)
+        werte (for-each [e (port ohr beat)] (if (= e 1) (/ 1.0 0.0) (float e)))]
+    (send (if (= t 3) (list Float) (for-each [x (gather false werte)] x)) -> ns)))
+(port a ns)
+```

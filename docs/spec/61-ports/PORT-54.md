@@ -37,3 +37,15 @@ Ein Ausgang von `main` hat kein `:init` ([[PORT-32]]):
 ```fuga clean value=() effects=[1.0|0.0]->p
 (send [1.0 (/ 0.0 0.0)] -> p)
 ```
+
+Das gilt auch, wenn kein Teil endlich ist: Eine Zelle nähme die Liste an ([[FINITE-13]]), und dass sie ein Element hat, ist neu. Im nächsten Tick ist es das nicht mehr, und es geht nichts hinaus ([[PORT-53]]):
+
+```fuga clean value=(),(),() effects=[0.0]->p,-,-
+(send [(/ 0.0 0.0)] -> p)
+```
+
+Eine einzelne Zahl nähme die Zelle nicht an, und es geht nie etwas hinaus:
+
+```fuga clean value=(),() effects=-,-
+(send (/ 0.0 0.0) -> p)
+```
