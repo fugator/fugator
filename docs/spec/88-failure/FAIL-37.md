@@ -110,6 +110,35 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
   z)
 ```
 
+Ebenso durch eine Methode; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(definterface Plus [t] (plus [(a t) (b t)] -> t))
+(instance Plus (Texture Float)
+  (plus [a b] (+ a b)))
+(let [r (fill (pixels 2 1) 1.0)
+      z (plus (prev z r) r)]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(definterface Reicht [t] (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(let [r (fill (pixels 2 1) 1.0)
+      z (+ (prev z r) (reicht 1 r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@5 value=2x1[2.0;2.0],2x1[2.0;2.0]
+(definterface Reicht [t] (reicht [(x t) (r (Texture Float))] -> (Texture Float)))
+(instance Reicht Int (reicht [x r] r))
+(instance Reicht Bool (reicht [x r] (fill (pixels 1 1) 1.0)))
+(defop dazu [(x s) (r (Texture Float))] -> (Texture Float) :where [(Reicht s)]
+  (+ r (reicht x r)))
+(let [z (dazu 1 (fill (pixels 2 1) 1.0))]
+  (prev z z))
+```
+
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (match (Some 1) ((Some _) r) ((None) r)))]

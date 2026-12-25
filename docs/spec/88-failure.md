@@ -180,7 +180,7 @@ def failing(facts):
     return found
 ```
 
-Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop` und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
+Zwei Raster haben dieselbe Größe, wenn ihre Größen derselbe Ausdruck sind (kern 6 Nr. 4). `size_shown` folgt dafür Namen, dem Körper eines `defop` oder einer Methode und den Rastern, aus denen ein Raster entsteht; eine Zelle behält die Größe ihres Startwerts ([[RASTER-76]]). Wo zwei verknüpft werden und der Text nicht zeigt, dass sie gleich groß sind, kann der Ausdruck scheitern ([[RASTER-24]]).
 
 ```python
 def size_shown(node, facts, given=None, seen=()):
@@ -207,9 +207,9 @@ def size_shown(node, facts, given=None, seen=()):
     if head == 'prev' and len(args) > 1:
         size = more(args[1])
         return size if settled(size) else node.path
-    defop = next((defop for defop, b in facts.notes.get('defops', []) if any(call is node for call in calls_into(defop, facts))), None)
-    if defop is not None:
-        return more(defop.items[-1], given_to(node, defop, given, facts))
+    sizes = [more(form.items[-1], given_to(node, form, given, facts)) for form in forms_run(node, facts)]
+    if sizes:
+        return node.path if unlike(sizes) else next((size for size in sizes if size is not None), None)
     rasters = [a for n, items in typing(facts).lifts if n.path == node.path for a in items if shows_raster(a, facts)]
     if rasters:
         return more(rasters[0])
@@ -242,18 +242,15 @@ def settled(size):
     return size is None or isinstance(size, tuple) and isinstance(size[0], str) and all(map(settled, size[1:]))
 
 
-def given_to(call, defop, given, facts):
-    """What a call gives the parameters of a defop: {binding: (the argument, what is given where the call stands)}."""
-    names = {b.name: b for b in facts.bindings if b.place == defop.path}
-    return {names[p]: (a, given) for p, a in passed(call, defop) if p in names}
+def given_to(call, form, given, facts):
+    """What a call gives the parameters of a defop or a method: {binding: (the argument, what is given where the call stands)}."""
+    return {b: (a, given) for a in call.items[1:] for b in parameters_given(a.path, facts)[1] if b.place == form.path}
 
 
 def givens(path, facts, seen=()):
     """What is given at this place, once for each way of calls that leads to it."""
-    defop, calls = facts.top[path[0]], []
-    if defop.path not in seen:
-        calls = calls_into(defop, facts)
-    return [given_to(call, defop, outer, facts) for call in calls for outer in givens(call.path, facts, seen + (defop.path,))] or [{}]
+    ways = [(call, form) for form in operators_written(facts) if lies_in(path, form.path) and form.path not in seen for call in calls_into(form, facts)]
+    return [given_to(call, form, outer, facts) for call, form in ways for outer in givens(call.path, facts, seen + (form.path,))] or [{}]
 
 
 def loose_sizes(facts):

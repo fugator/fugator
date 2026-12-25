@@ -460,20 +460,27 @@ def uses_behind(head, facts):
     """The use of a name at the head of a call and, where a let binds that name to another one, the use of that one, and so on."""
     uses = [head]
     for use in uses:
-        uses += [u for u in facts.uses if use.binding is not None and u not in uses and let_binding(value_place(u.path, facts), facts) is use.binding]
+        bound = [b.place + (1, 2 * b.index + 1) for frame in facts.notes.get('lets', []) for b in frame.bindings if b is use.binding]
+        uses += [u for place in bound for u in facts.uses if u not in uses and value_place(u.path, facts) == place]
     return uses
 
 
 def meant_by(head, facts):
     """The defop or the fn that the name at the head of a call stands for, also a second name; None where it is something else."""
     last = uses_behind(head, facts)[-1].binding
-    fns = [fn for fn, owner in facts.notes.get('fns', []) if let_binding(value_place(fn.path, facts), facts) is last is not None]
+    fns = [fn for fn, owner in facts.notes.get('fns', []) if last is not None and let_binding(value_place(fn.path, facts), facts) is last]
     return fns[0] if fns else meant_operators(facts).get(id(last))
 
 
 def operators_written(facts):
     """The defops and the methods of the instances, each as its form."""
     return [node for node, b in facts.notes.get('defops', [])] + [m for node in facts.notes.get('instance-forms', []) for m in node.items[3:]]
+
+
+def forms_run(call, facts):
+    """The defop or the methods whose body this call may run, under any name; none where it calls anything else."""
+    named = [meant_by(head, facts) for c, head in facts.notes.get('calls', []) if c is call]
+    return [form for form in operators_written(facts) if any(form is n for n in named)] + [m for find in METHOD_CALLS for c, methods in find(facts) if c is call for m in methods]
 
 
 def calls_into(form, facts):
