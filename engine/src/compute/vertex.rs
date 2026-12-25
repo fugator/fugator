@@ -206,8 +206,13 @@ impl Walk<'_, '_, '_> {
                 curves.push(Data::joined(&[]));
                 continue;
             }
-            // Each split looks at all vertices of its section again.
-            self.more_steps(length.saturating_mul(length))?;
+            // Each split looks at all vertices of its section again, and at each number of a key.
+            let numbers = match of {
+                Geometry::Anim => animation::along(vertices).len().max(1),
+                _ => 1,
+            };
+            let looks = length.saturating_mul(length);
+            self.more_steps(looks.saturating_mul(numbers))?;
             let steps = Watched::default();
             let vertices = vertices.part(begin..begin + length);
             let curve = match of {

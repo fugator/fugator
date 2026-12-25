@@ -8,7 +8,7 @@ use super::types::{Name, Type, Types};
 use super::{Checker, NON_FINITE};
 use crate::leaf::{self, Kind};
 use crate::reading::Filter;
-use crate::scope::{Kinds, Parts, Role};
+use crate::scope::{Geometry, Kinds, Parts, Role};
 
 /// The box of the model for rasters in another island than `main`, and in the `:default` of a Control.
 const IN_ISLANDS: &str = "island-rasters";
@@ -202,6 +202,25 @@ impl Checker<'_, '_> {
     /// takes or gives.
     pub(super) fn carries(&mut self, of: Type, found: impl Fn(&Types, Type) -> bool) -> bool {
         self.any_within(of, false, found)
+    }
+
+    /// Whether a value of this type holds a collection, a curve or a mesh, and whether it holds an animation, also in
+    /// a field, in a payload or behind a `Some`; what these hold says nothing (GPU-28, ANIM-24).
+    pub(super) fn unfixed_in(&mut self, of: Type) -> [bool; 2] {
+        let (mut held, mut todo, mut met) = ([false; 2], vec![of], BTreeSet::new());
+        while let Some(of) = todo.pop() {
+            match self.types.name(of) {
+                Some(Name::Geometry(Geometry::Anim)) => held[1] = true,
+                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_)) => {
+                    held[0] = true;
+                }
+                Some(Name::Function) => {}
+                Some(Name::Defined(number)) if !met.insert(number) => {}
+                Some(Name::Defined(_)) => todo.extend(self.parts_of(of).unwrap_or_default()),
+                _ => todo.extend(self.types.args(of)),
+            }
+        }
+        held
     }
 
     fn any_within(

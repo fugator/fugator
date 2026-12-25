@@ -293,28 +293,30 @@ impl<'t, 'a> Checker<'t, 'a> {
     }
 
     /// E-GPU-03 at a field that holds a collection, also in a record in it, but for a list that a `bounded` cuts
-    /// (GPU-28, GPU-70).
+    /// (GPU-28, GPU-70), and once more where it holds an animation (ANIM-24).
     fn fields_there(&mut self, typed: &[usize]) {
         let bounded = self.bounded();
-        let mut found = Vec::new();
+        let (mut found, mut anims) = (Vec::new(), Vec::new());
         for &id in typed {
+            if !self.is_a_path(id) {
+                continue;
+            }
             let is_a_list = self.types.name(self.typ(id)) == Some(Name::List);
-            if self.is_an_unfixed_field(id) && !(is_a_list && bounded.contains(&id)) {
+            let [a_collection, an_anim] = self.unfixed_in(self.typ(id));
+            if a_collection && !(is_a_list && bounded.contains(&id)) {
                 found.push(id);
+            }
+            if an_anim {
+                anims.push(id);
             }
         }
         self.found_at("E-GPU-03", &found);
+        self.found_at("E-GPU-03", &anims);
     }
 
     /// Whether this is a field path whose field holds a collection, also in a record in it (COLL-15).
     fn is_an_unfixed_field(&mut self, id: usize) -> bool {
-        let is_one = |types: &Types, of: Type| {
-            matches!(
-                types.name(of),
-                Some(Name::List | Name::Map | Name::Pool | Name::Events | Name::Geometry(_))
-            )
-        };
-        self.is_a_path(id) && self.carries(self.typ(id), is_one)
+        self.is_a_path(id) && self.unfixed_in(self.typ(id)).contains(&true)
     }
 
     /// Whether this is such a field, or a name in the same GPU body for what a `match` or a `let` takes out of one,

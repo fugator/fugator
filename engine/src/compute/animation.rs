@@ -19,7 +19,7 @@ fn times(keys: &Data) -> &[i64] {
 }
 
 /// The numbers of the fields that go along a piece (ANIM-10), in the order of the fields and their components.
-fn along(keys: &Data) -> Vec<&[f32]> {
+pub(super) fn along(keys: &Data) -> Vec<&[f32]> {
     keys.fields().iter().filter_map(numbers).flatten().collect()
 }
 

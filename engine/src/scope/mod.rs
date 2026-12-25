@@ -612,7 +612,7 @@ impl Role {
             | Role::Pool { .. }
             | Role::ForEach { .. }
             | Role::Draw(_) => true,
-            // INCR-17 names nothing that makes an animation or reads one.
+            // The model takes what makes an animation for small, against INCR-17 (#762).
             Role::Geometry { of, .. } | Role::Fit { of, .. } => *of != Geometry::Anim,
             Role::Generic { of, .. } => of.goes_over_a_collection(),
             _ => false,

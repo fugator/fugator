@@ -281,6 +281,9 @@ fn long_animations_have_a_limit() {
             keys(200_000)
         ),
         format!("(fit-anim {} :tolerance 0.001)", keys(70000)),
+        // Fewer keys, but with eight numbers each.
+        "(fit-anim (for-each [j (range 25000)] (lage (float j) 0.5 j)) :tolerance 0.001)"
+            .to_string(),
     ] {
         assert_eq!(stop(&expression), "more steps than the engine counts");
     }
