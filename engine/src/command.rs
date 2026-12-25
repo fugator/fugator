@@ -5,11 +5,13 @@ use std::ops::ControlFlow;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
+use crate::audio::{Microphones, Speakers};
 use crate::disk::Disk;
 use crate::dmx::Levels;
 use crate::json::Json;
 use crate::kernel::Device;
 use crate::media::Played;
+use crate::message::words;
 use crate::network::Network;
 use crate::osc::Message;
 use crate::picture::{NO_RASTER, Picture};
@@ -18,7 +20,6 @@ use crate::play::{
 };
 use crate::project::Project;
 use crate::shown::{readable_value, shortened_value, tame};
-use crate::speakers::Speakers;
 use crate::{Effect, Finding, Outcome, Place, Program, Recording, Size, Tick, Value, run_each};
 
 /// The most texels of a raster that an answer writes out.
@@ -400,9 +401,10 @@ pub fn perform(
         ticks: 0,
         coming: None,
         losing: None,
-        network: Network::default(),
+        network: Network::of(project.keyboard().cloned()),
         disk: Disk::of(project, performance.size, performance.writes),
         speakers: Speakers::of(project.media().cloned()),
+        microphones: Microphones::of(project.media().cloned()),
         screen: Screen::default(),
         failed: None,
     };
@@ -429,6 +431,9 @@ pub fn perform(
 
 /// The most lines that come in within one tick; those behind them wait for the next.
 const LINES: usize = 1000;
+
+/// How long the program waits before it begins for the devices that take a while to open.
+const PATIENCE: Duration = Duration::from_secs(5);
 
 /// How much of a message is told where the program takes nothing of it.
 const MESSAGE: usize = 200;
@@ -461,6 +466,7 @@ struct Stage<'s, 'k, 'h> {
     network: Network,
     disk: Disk,
     speakers: Speakers,
+    microphones: Microphones,
     screen: Screen,
     failed: Option<String>,
 }
@@ -502,13 +508,13 @@ impl Stage<'_, '_, '_> {
     }
 
     /// Tells that a message is of no use for this reason, unless one with its address was told before.
-    fn miss(&mut self, device: &str, message: &Message, reason: &str) {
-        if !self.network.misses(device, &message.address) {
+    fn miss(&mut self, device: &str, address: &str, message: String, reason: &str) {
+        if !self.network.misses(device, address) {
             return;
         }
         let _ = self.tell(Told::Missed {
             device: device.to_string(),
-            message: in_part(message.to_string()),
+            message: in_part(message),
             reason: reason.to_string(),
         });
     }
@@ -545,12 +551,16 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn opens(&mut self, devices: &[Peripheral]) {
-        let told = self.network.opens(devices);
+        let is_first = self.speakers.is_first();
+        // The first tick has the devices that are there; afterwards the show does not wait for one.
+        let patience = if is_first { PATIENCE } else { Duration::ZERO };
+        let told = self.network.opens(devices, patience);
         self.tell_all(told);
         let told = self.disk.opens(devices);
         self.tell_all(told);
-        let is_first = self.speakers.is_first();
         let told = self.speakers.opens(devices);
+        self.tell_all(told);
+        let told = self.microphones.opens(devices);
         self.tell_all(told);
         if is_first {
             // To open them takes a while, and the first tick is not to be late for that.
@@ -587,6 +597,7 @@ impl Host for Stage<'_, '_, '_> {
             self.network.comes_in(),
             self.disk.comes_in(),
             self.speakers.comes_in(),
+            self.microphones.comes_in(),
         ];
         for (come, told) in all {
             self.tell_all(told);
@@ -601,7 +612,13 @@ impl Host for Stage<'_, '_, '_> {
             (Ok(()), Incoming::Line(_)) => Told::Took { at, after, line },
             (Ok(()), _) => Told::Heard { at, after, line },
             (Err(reason), Incoming::Message(device, message)) => {
-                return self.miss(device, message, reason);
+                return self.miss(device, &message.address, message.to_string(), reason);
+            }
+            (Err(reason), Incoming::Words(device, line)) => {
+                return self.miss(device, reason, tame(line).to_string(), reason);
+            }
+            (Err(reason), Incoming::Says(device, says)) => {
+                return self.miss(device, reason, says.clone(), reason);
             }
             (Err(reason), Incoming::File(..)) => Told::Refused {
                 line: in_part(line),
@@ -615,7 +632,18 @@ impl Host for Stage<'_, '_, '_> {
     }
 
     fn passes_by(&mut self, device: &str, message: &Message) {
-        self.miss(device, message, "no entry of the device takes it");
+        let reason = "no entry of the device takes it";
+        self.miss(device, &message.address, message.to_string(), reason);
+    }
+
+    fn leaves_out(&mut self, device: &str, line: &str) {
+        let reason = match words(line).count() {
+            0 => return,
+            1 => "its word does not fit the entries of the device".to_string(),
+            count => format!("its {count} words do not fit the entries of the device"),
+        };
+        // Once for each number of words: who sends one such line sends many.
+        self.miss(device, &reason, tame(line).to_string(), &reason);
     }
 
     fn reads(&mut self, source: &str, contents: &Contents, read: Result<(), Unreadable>) {

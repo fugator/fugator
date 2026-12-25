@@ -7,7 +7,7 @@ use std::collections::HashSet;
 
 use super::forms::Version;
 use super::handed::{Frames, NONE};
-use super::{Side, has_a_cell};
+use super::{Side, called, has_a_cell};
 use crate::compute::instances::Types;
 use crate::compute::mixing;
 use crate::part::FAULT;
@@ -94,7 +94,7 @@ impl Version<'_> {
         false
     }
 
-    fn body_of(&self, every: usize) -> &[usize] {
+    pub(super) fn body_of(&self, every: usize) -> &[usize] {
         match &self.side.scoped.roles[every] {
             Role::EveryWhen { body, .. } => body,
             _ => unreachable!("an every-when"),
@@ -170,24 +170,18 @@ impl Version<'_> {
 }
 
 /// Whether the bodies of these two `every-when` are the same code, each where it runs in these calls, the outermost first.
+/// Where the program has functions that can go anywhere, the model reads that in its own way ([`super::handed`]).
 pub(super) fn are_the_same_code(
     versions: &[Version<'_>; 2],
     everies: [usize; 2],
     around: &[Vec<usize>; 2],
 ) -> Result<bool, &'static str> {
-    let follow_all = |all: bool| {
-        versions
-            .iter()
-            .for_each(|of| of.handed.follows_all.set(all))
-    };
-    let are_same = compare(versions, everies, around)?;
-    if !versions.iter().any(|of| of.handed.comes_back.take()) {
-        return Ok(are_same);
+    let by_rule = called::are_the_same(versions, everies, around)?;
+    if !versions.iter().any(Version::hands_on) {
+        return by_rule.ok_or(FAULT);
     }
-    follow_all(true);
-    let by_rule = compare(versions, everies, around);
-    follow_all(false);
-    match by_rule? == are_same {
+    let are_same = compare(versions, everies, around)?;
+    match by_rule == Some(are_same) {
         true => Ok(are_same),
         false => Err(FAULT),
     }
@@ -234,7 +228,7 @@ fn compare(
 }
 
 /// Of each of these types the methods of the program that compute there: only by them does the code differ.
-fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
+pub(super) fn told_apart(scoped: &Scoped, types: &Types) -> Result<Vec<Vec<usize>>, &'static str> {
     let of_one = |of: &Declared| {
         let own = scoped.interfaces.iter().filter_map(|i| {
             let methods = i

@@ -775,6 +775,7 @@ impl<'a> Checker<'_, 'a> {
             if let Some(tried) = &mut self.waiting.tried {
                 tried.looked_at.push(number);
             }
+            self.types.visited += 1;
             from = number + 1;
             let Some((check, place)) = self.waiting.checks.get(&number).cloned() else {
                 continue;

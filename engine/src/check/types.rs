@@ -792,6 +792,7 @@ impl Types {
             if self.is_large() {
                 return false;
             }
+            self.shorten(t);
             let t = self.now(t);
             if found(self, t) {
                 return true;

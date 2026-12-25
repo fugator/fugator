@@ -25,6 +25,10 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
 - the operators of another language, `delay` among them (`89-native`; #755);
+- the machines of `states` (`94-states`; #812), a `Timeline` (`95-timeline`; #813), lettering (`96-lettering`; #828)
+  and stereo (`97-stereo`; #829);
+- what a swap takes over of a value on the GPU (`69-swap`, SWAP-58 to SWAP-65; #703), and what a `Moved` or a `Keep`
+  tells it (SWAP-35 to SWAP-52, SWAP-56, SWAP-67; #827);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -403,7 +407,7 @@ the devices say themselves which one it is, as `device`. The reasons are:
 - `states` (#812), `timeline` (#813), `lettering` (#828), and `stereo` and `sound-types` (#829): the forms of
   `94-states` and `95-timeline`, the names of `96-lettering`, a `Stereo` and what else `97-stereo` brings;
 - `gpu-state` (#703): what a swap takes over of a value on the GPU that is computed on the CPU here (SWAP-58 to SWAP-65);
-- `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56);
+- `hint for a swap` (#827): what a `Moved` or a `Keep` tells a swap (SWAP-35 to SWAP-52, SWAP-56, SWAP-67);
 - `a hold-when at a swap` (#827): a swap that puts one `hold-when` or `try` with `:hold` around another, or takes it
   away (SWAP-53);
 - `fn-flow` (#798): a function that comes out of a form over a collection;
@@ -414,8 +418,9 @@ the devices say themselves which one it is, as `device`. The reasons are:
   `src/compute/swap/mod.rs`, `src/session/swap.rs` and `src/module.rs`. So it is, for one, where a swap changes the
   clock of an island and an island reads (#735), brings back a port that was gone, gives a module another place in the
   program or another name, or takes over the cell of an operator whose type variable stands for another type now
-  (SWAP-11, #837); where the body of an `every-when` calls a function that went through one operator twice, as in `(id
-  (id f))`, which the model loses there, and a swap changes nothing but that function (EVERY-25, #837); and in a
+  (SWAP-11, #837); where it hangs on a function whether the body of an `every-when` runs again after a swap, and the
+  model loses that function, as in `(id (id f))` or behind a `Some`, or counts one that nobody calls (EVERY-20,
+  EVERY-25, #837; `src/compute/swap/called.rs` follows them as the rules say, `handed.rs` as the model does); and in a
   program of several modules where a port is called `module` or `use`. So it is at a type variable with the name of an
   own type (REC-13, #752); at a name of a module of the library under a `count`, and at a `merge` where a number
   without a point stands beside a `Float` (MOD-23, NUM-08, #786); at a `hash` of a pair of which only a call says the
@@ -572,10 +577,12 @@ src/carried.rs        which values a port carries
 src/source.rs         Controls, triggers, devices and the script: what `show` sends
 src/device.rs         the kinds of device, what a declaration of one says, and what `output` gives something to
 src/osc.rs            messages of OSC, out of a packet and into one
-src/message.rs        a message as the line of a script that delivers it
+src/message.rs        a message, or a line of words, as the lines of a script that deliver it
 src/dmx.rs            light as sACN and as Art-Net, and when a packet of it is due
 src/light.rs          where the lamps of a program stand, at each time of `show`
-src/network.rs        the devices that a program opens on the network while it plays
+src/network.rs        the devices that a program opens on the network and at a serial port while it plays
+src/serial/           a serial port: lines of text come in and go out; how each system opens one
+src/keys.rs           what a `Keyboard` hears of the keys of a window
 src/nodes.rs          who in the network answers that it takes light as Art-Net
 src/effect.rs, src/time.rs, src/identity.rs
                       what the three folders share of effects, of times and of ids and `random`
@@ -592,7 +599,8 @@ src/disk/             the files of a program that plays, on the disk: reads, wat
 src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
 src/sound.rs          the voices that a program gives to its outputs, from tick to tick
 src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
-src/speakers.rs       the outputs for sound of a program that plays
+src/audio.rs          the outputs for sound and the microphones of a program that plays
+src/level.rs          how loud it is at a microphone in each tick of `show`
 src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
@@ -673,7 +681,8 @@ Beside them:
   types that a swap compares, and `check/result.rs` what the engine takes from all this.
 - `compute/instances.rs` holds the instances of the calls and of the steps of a `sequence`, `compute/cells.rs`
   the state between two ticks, and `compute/swap/` what another version takes over of it, in `steps.rs` where a
-  sequence goes on there, and in `handed.rs` which functions the body of an `every-when` calls.
+  sequence goes on there, and in `called.rs` what the body of an `every-when` calls, with `handed.rs` for how the model
+  reads that.
 - `compute/vertex.rs` makes numbers of vertices, `compute/triangles.rs` and `compute/strokes.rs` what
   `src/draw/` covers of them, and `compute/target.rs` holds the raster that is painted.
 - `compute/kernel.rs` builds kernels, with loops and lists in `compute/loops.rs`, what comes from outside in
@@ -827,12 +836,14 @@ engine does not yet take from the computer itself (#733).
 
 #### Messages in and out, and light
 
-The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program declares (chapter `86-devices`):
+The engine opens each `OscIn`, each `OscOut`, each `DmxOut` and each `Serial` that a program declares (chapter
+`86-devices`):
 
 ```
 (OscIn sensor :port 9000 :timeout 2.0 :out [(abstand Float :init 3.0) (schritt (Events Unit))])
 (OscOut qlab :address "10.0.0.5" :port 53000)
 (DmxOut boden :universe 1 :in [(kreis Float :at 1 :count 12)])
+(Serial arduino :device "/dev/ttyACM0" :baud 115200 :out [(wert Float :init 0.0) (taste Bool :init false)])
 ```
 
 - `OscIn` listens on its port on every network of the computer, for messages and bundles of OSC 1.0 over UDP.
@@ -885,11 +896,27 @@ The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program de
   program: `ok?` is false (DEVICE-52). Once a second the engine tries again. A device that lacks its `:port` or
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
+- `Serial` reads and writes lines of UTF-8 at a serial port, as an Arduino has one (DEVICE-06, DEVICE-94), with 8 bits,
+  no parity and one stop bit. A line ends with LF or CR LF when it comes in, and with LF when it goes out. On Linux and
+  macOS the engine opens the port as a file, such as `"/dev/ttyACM0"` or `"/dev/cu.usbmodem101"`, and has the command
+  `stty` set it; on Windows a process of PowerShell holds it, such as `"COM3"`. That takes a while: a program that begins
+  waits for it at most five seconds, a swap does not wait. On Windows only one program at a time has a port, elsewhere only
+  one of those that lock it, as the engine does.
+
+  A line whose words do not fit the entries does nothing (DEVICE-07), and the command says so once for each number of
+  words. The first line does not count either if it comes within 50 milliseconds after the port is open: it may have begun
+  before, and `0.25` without its beginning is `25`. So a board that says once how it is, and then only what changes, waits
+  that long before it does. Whether that is right, and which words are numbers, such as `1e5`, asks #823. What the port
+  does not take at once waits, up to 4 KB; a line for which there is no room, or a text with a line break, which is more
+  than one line, does not go out, and the command says so once.
 - What a `Pen` does the engine does not see; it comes in as lines.
-- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), nor the sensor of a
-  `Tracker` (TRACK-03 to TRACK-06), so each is gone in the beginning, and the command says so. The line `knopf :back`
-  says that it is there, and then lines say what it delivers, such as `knopf pressed`. What the program sends to a
-  `Serial` goes nowhere.
+- A `Keyboard` is there where the program performs in a window, such as that of [`window/`](window/README.md): whoever has
+  one says what happens to its keys (`src/keys.rs`). A command has none.
+- An `AudioIn` is there where the command knows the devices for sound of the computer, as `fugator-media` does (see
+  "Pictures, films and sound").
+- A `Gpio` the engine does not open itself (#802), nor the sensor of a `Tracker` (TRACK-03 to TRACK-06), so each is gone
+  in the beginning, as is a `Keyboard` without a window or an `AudioIn` at a command that knows no sound, and the command
+  says so. The line `knopf :back` says that it is there, and then lines say what it delivers, such as `knopf pressed`.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
@@ -944,8 +971,8 @@ The paths of a program count from the folder in which its file lies (FILE-74):
 #### Pictures, films and sound
 
 `fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
-without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
-plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them,
+plays what the program gives to an `AudioOut` and hears what an `AudioIn` does. What the engine does with them is the same for whoever reads them:
 
 - `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
   as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
@@ -972,8 +999,14 @@ plays what the program gives to an `AudioOut`. What the engine does with them is
   time on the CPU: `(sample (texture film t) p.uv)` in a `generate` of that size takes some 50 ms, three ticks. A
   `sample` at one place takes no time to speak of. A program that is too slow loses no tick but falls behind, and its
   sound goes back to where it is, again and again.
+- An `AudioIn` says in each tick of `show` how loud it was since the one before, at its loudest channel (DEVICE-18,
+  DEVICE-19). A device hands on many samples at once, some every ten milliseconds, and so the engine keeps as many
+  back: `level` comes some 10 to 20 milliseconds later by that, but in every tick, also in one that is late. Only where a
+  program stays behind for more than four seconds does one tick take all that is left over, so that `level` is of now
+  again. The recording holds each `level`, 120 lines in a second (ZS-10). The output
+  `audio` is for an island in the clock of samples (DEVICE-21) and silent as yet.
 - `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
-  each output for sound, at which device it plays and how.
+  each output for sound and each microphone, which device it is and how it goes.
 
 #### Changing it while it plays
 

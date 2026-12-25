@@ -1,5 +1,7 @@
-//! Which functions arrive where the body of an `every-when` calls one: at the head of a call, or where it hands a
-//! function to a form, an operator, a `fn` or a method that calls it (EVERY-25).
+//! Which functions arrive, as the model that judges the engine reads it, where the body of an `every-when` calls one: at
+//! the head of a call, or where it hands a function to a form, an operator, a `fn` or a method that calls it (EVERY-25).
+//! The model reads some of that otherwise than the rules (#837); what these say stands in [`super::called`], and where
+//! the two differ, the engine stops.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -11,12 +13,12 @@ use crate::scope::{Declared, Role, Scoped};
 
 /// How many expressions the engine looks at to follow the functions of a program, how many of them for one, and through
 /// how many operators, each of which hands on what it gets.
-const MOST_VISITED: usize = 1 << 22;
-const MOST_FOR_ONE: usize = 1 << 12;
-const DEEPEST: usize = 200;
+pub(super) const MOST_VISITED: usize = 1 << 22;
+pub(super) const MOST_FOR_ONE: usize = 1 << 12;
+pub(super) const DEEPEST: usize = 200;
 
 /// The reason to stop at more.
-const FOLLOWED: &str = "a function that is handed on further than the engine follows";
+pub(super) const FOLLOWED: &str = "a function that is handed on further than the engine follows";
 
 /// The number of [`Frames`] that stands for no call.
 pub(super) const NONE: usize = 0;
@@ -71,9 +73,6 @@ pub(super) struct Handed {
     calls_it: RefCell<HashMap<usize, bool>>,
     gives_back: RefCell<HashMap<usize, bool>>,
     visited: Cell<usize>,
-    /// Whether a function went through one operator twice, and whether it is followed there: the model loses it.
-    pub(super) comes_back: Cell<bool>,
-    pub(super) follows_all: Cell<bool>,
 }
 
 impl Handed {
@@ -91,8 +90,6 @@ impl Handed {
             calls_it: RefCell::default(),
             gives_back: RefCell::default(),
             visited: Cell::default(),
-            comes_back: Cell::default(),
-            follows_all: Cell::default(),
         }
     }
 
@@ -115,6 +112,11 @@ impl Version<'_> {
     /// Whether a function can arrive anywhere by a name.
     pub(super) fn hands_on(&self) -> bool {
         self.handed.any
+    }
+
+    /// The binding of the parameter at this leaf.
+    pub(super) fn binding_of(&self, param: usize) -> Option<usize> {
+        self.handed.bound.get(&param).copied()
     }
 
     /// The name that a `let` gives to the expression at this node.
@@ -159,14 +161,17 @@ impl Version<'_> {
     }
 
     /// The methods that a call may run: that of the instance for its type, or in an operator over a type variable that of
-    /// each instance.
+    /// each instance, in the order of the text.
     fn methods_at(&self, call: usize, method: usize) -> Vec<usize> {
         let (scoped, typed) = (self.side.scoped, &self.side.checked.typed);
         let of = typed.fixed.get(&call).and_then(|fixed| fixed.first());
         match (of, scoped.defops[method].method) {
             (Some(Declared::Variable(_)), Some((interface, number))) => {
                 let instances = scoped.interfaces[interface].instances.values();
-                instances.filter_map(|methods| methods[number]).collect()
+                let mut methods: Vec<usize> =
+                    instances.filter_map(|methods| methods[number]).collect();
+                methods.sort_unstable();
+                methods
             }
             _ => scoped.method_at(method, of).into_iter().collect(),
         }
@@ -280,7 +285,7 @@ impl Version<'_> {
 
     /// Whether the value of this place does not go on from there without a call: under a name, out of a `let` or a `do`,
     /// at the end of an operator, a `fn` or a method, or as the default of a parameter.
-    fn stays(&self, node: usize) -> bool {
+    pub(super) fn stays(&self, node: usize) -> bool {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
         let is_an_end = tree.parent(node).is_some_and(|up| {
             let is_a_function = matches!(scoped.roles[up], Role::Fn { .. } | Role::Defop(_));
@@ -301,18 +306,11 @@ impl Version<'_> {
     ) -> Result<Vec<In>, &'static str> {
         let (tree, scoped) = (self.side.tree, self.side.scoped);
         let (mut out, mut todo, mut seen) = (Vec::new(), vec![of], HashSet::new());
-        let mut visited = 0;
         while let Some((node, calls)) = todo.pop() {
             self.handed.visit()?;
-            visited += 1;
+            // The model loses here what goes through one operator twice.
             if !seen.insert(node) {
-                self.handed.comes_back.set(true);
-                if !self.handed.follows_all.get() {
-                    continue;
-                }
-                if visited > MOST_FOR_ONE {
-                    return Err(FOLLOWED);
-                }
+                continue;
             }
             if let Some(binding) = self.origins.binding(node) {
                 todo.extend(self.given_at(frames, binding, calls));

@@ -1,4 +1,4 @@
-//! What reads the pictures, films and sounds of a program that plays, and what plays its sound. The engine itself has
+//! What reads the pictures, films and sounds of a program that plays, what plays its sound and what listens for it. The engine itself has
 //! none, as that takes crates from outside (ADR-0160 sentence 3): `engine/media/` brings one, and without it such a
 //! file is as one that no one can read.
 
@@ -13,7 +13,7 @@ use crate::medium::{Fit, Medium};
 /// How many units of show time a second has.
 pub const SECOND: i128 = crate::island::SECOND;
 
-/// Reads such files and plays sound.
+/// Reads such files, plays sound and listens.
 pub trait Media: Debug + Send + Sync {
     /// Which files it reads and what it does with sound, for the help of the command: lines of up to 100 characters.
     fn about(&self) -> &'static str;
@@ -24,6 +24,9 @@ pub trait Media: Debug + Send + Sync {
 
     /// Opens an output for sound, or says why that is not possible.
     fn speaks(&self, of: &Output<'_>) -> Result<Box<dyn Speaker>, String>;
+
+    /// Opens a microphone, or says why that is not possible.
+    fn listens(&self, of: &Input<'_>) -> Result<Box<dyn Microphone>, String>;
 }
 
 /// A source that is to be read.
@@ -90,6 +93,35 @@ pub trait Speaker: Send {
     fn plays(&mut self, tick: Played);
 
     /// Why it does not play any more, if so.
+    fn problem(&mut self) -> Option<String>;
+}
+
+/// An `AudioIn` as the program declares it.
+#[derive(Clone, Copy, Debug)]
+pub struct Input<'i> {
+    /// The name behind `:device`; none for the one that the system takes.
+    pub device: Option<&'i str>,
+    /// One or two.
+    pub channels: u16,
+    /// Samples in a second.
+    pub rate: u32,
+}
+
+/// A microphone that is open, or whatever else gives sound.
+pub trait Microphone: Send {
+    /// What it is, for a person.
+    fn says(&self) -> String;
+
+    /// How many samples it hears in a second; that may be others than the program asks for.
+    fn rate(&self) -> u32;
+
+    /// How many samples it hands on at once, at most.
+    fn at_once(&self) -> usize;
+
+    /// What it has heard since it was asked last, with a sample for each channel, twice the same where it has one.
+    fn hears(&mut self) -> Vec<[f32; 2]>;
+
+    /// Why it hears nothing any more, if so.
     fn problem(&mut self) -> Option<String>;
 }
 
