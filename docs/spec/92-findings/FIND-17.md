@@ -343,6 +343,11 @@ Zwei Raster können gleich groß werden ([[FAIL-37]]), und ein Operator, der noc
 (output main (+ (fill (pixels 2 1) 0.5) (fill (pixels _ 1) 1.0)))
 ```
 
+```fuga clean value=_ unfinished=2 size=2x1
+(defop t [(r (Texture Float))] -> (Texture Float) r)
+(output main (+ (fill (pixels 2 1) 0.5) (t (fill (_ 1.0) 1.0))))
+```
+
 ```fuga clean value=(),() effects=2x1[1.5;1.5]->main,2x1[1.5;1.5]->main unfinished=2 size=2x1
 (output main (+ (fill (rel 1.0) 0.5)
                 (if (< 1 2) (fill (rel 1.0) 1.0) (fill _ 1.0))))
