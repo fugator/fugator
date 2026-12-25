@@ -230,10 +230,15 @@ fn a_call_of_a_wrong_defop_says_nothing_more() {
     }
 }
 
-/// DEFOP-06, FIND-12: a `defop` that stands where a type has its fields, cases or methods defines nothing, so
-/// the call of its name is as unknown as any other.
+/// DEFOP-06, FIND-12: a `defop` that stands where a type has its fields, cases or methods is a definition in the wrong
+/// place, as one in an expression is. What it is written with still says of its calls what they give.
 #[test]
-fn a_defop_in_a_type_defines_nothing() {
+fn a_defop_in_a_type_is_like_one_in_an_expression() {
+    // What is found behind the line with the definition.
+    let behind = |text: String| {
+        let found = findings(&text).into_iter();
+        found.filter(|of| of.line > 1).collect::<Vec<_>>()
+    };
     for (around, wrong) in [
         ("(defrecord P (a Int) ?)", "(defop f [(x Int)] -> Int x)"),
         ("(defenum E (A) ?)", "(defop f [(x Int)] -> Int (sum [x]))"),
@@ -245,13 +250,13 @@ fn a_defop_in_a_type_defines_nothing() {
             "(count [(f true)])",
             "(let [g f] (g 1 2))",
         ] {
-            let of = |name: &str| {
-                let main = main
-                    .replace("(f", &format!("({name}"))
-                    .replace(" f]", &format!(" {name}]"));
-                format!("{}\n{main}", around.replace('?', wrong))
-            };
-            same(&of("f"), &of("nobody"));
+            let of = |around: &str| format!("{}\n{main}", around.replace('?', wrong));
+            let (in_a_type, in_an_expression) = (of(around), of("(do ? 1)"));
+            assert_eq!(
+                behind(in_a_type),
+                behind(in_an_expression),
+                "{around}\n{main}"
+            );
         }
     }
 }
