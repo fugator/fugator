@@ -37,7 +37,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Cells, ElementKey, Fading, Key, Standing};
+use super::cells::{Cells, ElementKey, Fading, Key, Standing, is_new};
 use super::instances::TOP;
 use super::kernel::NO_KERNEL;
 use super::renew::OUTERMOST;
@@ -544,7 +544,7 @@ pub(crate) fn ended(side: Side<'_>, island: usize, cells: &Cells) -> bool {
     let stateful = reaching(side.scoped, has_a_cell);
     let holds = |form: usize| holds_state(side.scoped, &stateful, form);
     // The bit of its top level is there once it has computed a tick.
-    cells.ran && holds(island) || cells.has(side, TOP, &holds)
+    cells.ran() && holds(island) || cells.has(side, TOP, &cells.looking(), &holds)
 }
 
 /// What a swap has taken over.
@@ -637,10 +637,7 @@ impl<'v, 'c> Swap<'v, 'c> {
             is_asked_for: false,
             contexts: HashMap::from([(OUTERMOST, OUTERMOST)]),
             later: Vec::new(),
-            looking: (from.seen.iter())
-                .filter(|(_, seen)| seen.iter().any(Option::is_some))
-                .map(|(&(_, every), _)| every)
-                .collect(),
+            looking: from.looking(),
             slower: HashMap::new(),
             sequences: HashMap::new(),
             looks,
@@ -654,7 +651,7 @@ impl<'v, 'c> Swap<'v, 'c> {
                 .extend(steps.map(|step| (step, sequence.node)));
         }
         // ENTER-13: the top level is a context that stays.
-        swap.to.ran = from.ran;
+        swap.to.ticks = from.ticks;
         swap.to.dropped = from.dropped;
         let mut todo = vec![Pair {
             instances: [TOP; 2],
@@ -672,13 +669,13 @@ impl<'v, 'c> Swap<'v, 'c> {
             swap.calls(&pair, &found, &mut todo)?;
             swap.steps(&pair, &found, &mut todo)?;
             // Before the first tick no bit is there to lose.
-            if from.ran && !looks {
+            if from.ran() && !looks {
                 swap.look_for_bits(pair.codes, false)?;
             }
         }
         swap.entries();
         swap.side_by_side()?;
-        if reading.is_as_a_match && from.ran && !looks {
+        if reading.is_as_a_match && from.ran() && !looks {
             swap.look_at_each_is()?;
         }
         // The model asks for a name wherever it is in the program, also in another element.
@@ -1079,7 +1076,8 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
             let side = self.versions[OLD].side;
             let holds = |counts: &dyn Fn(usize) -> bool| {
-                counts(call) && cells.are_elements(callee) || cells.has(side, callee, counts)
+                counts(call) && cells.are_elements(callee)
+                    || cells.has(side, callee, &self.looking, counts)
             };
             if !holds(&|_| true) {
                 continue;
@@ -1497,10 +1495,9 @@ impl<'v, 'c> Swap<'v, 'c> {
 
     /// What the bits of later cases of a `cond` in the new version come to, for a `cond` keeps none (COND-03): the old
     /// version has an `if` in the last branch of another one there (COND-07). Where that `if` did not run, no case in it
-    /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now, and
-    /// where its body has seen each time that the `if` was entered (ENTER-08), it has seen each of that context. Where it
-    /// still waits for one, it waits there, too; the model forgets that where the body has run in that context before
-    /// the `if` came to be, in a version with a `cond`.
+    /// did, whatever their bits still say. An `every-when` in its condition reads the context around the `cond` now
+    /// (ENTER-08). Its body has something to see there if it still waits to see that the `if` was entered, or if that
+    /// context was entered since it ran. For the model it is enough to have seen the last entry of one of the two.
     fn side_by_side(&mut self) -> Result<(), &'static str> {
         let side = self.versions[NEW].side;
         for [later, around] in std::mem::take(&mut self.later) {
@@ -1516,10 +1513,6 @@ impl<'v, 'c> Swap<'v, 'c> {
                     of.was &= !bit.known || bit.was;
                 }
             }
-            let entries = self.to.branches.get(&around);
-            let entries: Vec<u64> = (0..bits.len())
-                .map(|lane| entries.map_or(0, |bits| bits[lane].entries))
-                .collect();
             let condition = cases.conditions[0];
             let condition = condition..side.scoped.ends[condition];
             let stands_there = |&every: &Key| {
@@ -1535,17 +1528,21 @@ impl<'v, 'c> Swap<'v, 'c> {
             let mut readers: BTreeSet<Key> = seen_in(later).collect();
             readers.extend(seen_in(around).filter(stands_there));
             for every in readers {
+                let asks = self.asks(every.1);
                 let of_the_if = self.to.seen.remove(&(later, every));
+                let around_it = self.to.branches.get(&around);
                 let seen = self.to.seen.entry((around, every));
                 let seen = seen.or_insert_with(|| vec![None; bits.len()]);
                 for (lane, (seen, bit)) in seen.iter_mut().zip(&bits).enumerate() {
                     let of_the_if = of_the_if.as_ref().and_then(|of| of[lane]);
-                    let is_seen = *seen == Some(entries[lane]);
-                    match of_the_if == Some(bit.entries) {
-                        true => *seen = Some(entries[lane]),
-                        false if bit.known && is_seen => return Err(FAULT),
-                        false => {}
+                    let entered = around_it.and_then(|bits| bits.get(lane));
+                    let entered = entered.map_or(0, |bit| bit.entered);
+                    let ran = of_the_if.max(*seen);
+                    let waits = is_new(of_the_if, bit.entered) && is_new(*seen, entered);
+                    if asks && waits != (is_new(ran, bit.entered) || is_new(ran, entered)) {
+                        return Err(FAULT);
                     }
+                    *seen = ran.filter(|_| !waits);
                 }
             }
         }
@@ -1554,9 +1551,22 @@ impl<'v, 'c> Swap<'v, 'c> {
 }
 
 impl Cells {
-    /// Whether anything is in this instance, or in one that is called from there, that a swap can lose. A
-    /// bit counts only where that holds of the form it belongs to (SWAP-34).
-    fn has(&self, side: Side<'_>, instance: usize, counts: &dyn Fn(usize) -> bool) -> bool {
+    /// The `every-when` that have seen an entry of their context (ENTER-08).
+    fn looking(&self) -> BTreeSet<Key> {
+        let seen = self.seen.iter();
+        let some = seen.filter(|(_, seen)| seen.iter().any(Option::is_some));
+        some.map(|(&(_, every), _)| every).collect()
+    }
+
+    /// Whether anything is in this instance, or in one that is called from there, that a swap can lose, with the
+    /// `every-when` that are `looking`. A bit counts only where that holds of the form it belongs to (SWAP-34).
+    fn has(
+        &self,
+        side: Side<'_>,
+        instance: usize,
+        looking: &BTreeSet<Key>,
+        counts: &dyn Fn(usize) -> bool,
+    ) -> bool {
         // The branch of a `match` stands in its form, and so does that of an `if`.
         let form = |branch: usize| {
             side.tree
@@ -1572,6 +1582,7 @@ impl Cells {
                 || (self.counts.range(range.clone())).any(|(_, of)| of.iter().any(|&n| n > 0))
                 || (self.fades.range(range.clone())).any(|(_, of)| of.iter().any(Fading::is_any))
                 || self.retained.range(range.clone()).next().is_some()
+                || looking.range(range.clone()).next().is_some()
                 || (self.steps.range(range)).any(|(_, of)| of.iter().any(|&of| of != Standing::Not))
                 || bits.any(|(&(_, at), of)| of.iter().any(|bit| bit.known) && counts(form(at)))
             {

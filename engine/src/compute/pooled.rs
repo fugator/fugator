@@ -19,7 +19,7 @@ use std::collections::BTreeMap;
 use std::ops::Range;
 use std::rc::Rc;
 
-use super::cells::{Element, ElementKey, Key};
+use super::cells::{Element, ElementKey, Key, is_new};
 use super::composed::Steps;
 use super::each::Each;
 use super::fading::{Kept, KeptByLane, Weights};
@@ -920,12 +920,11 @@ impl<'t> Builder<'_, 't, '_, '_> {
             let place = ((around, context.1), (of, node));
             cells.seen.get(&place)
         });
-        let entries = around.and_then(|of| cells.branches.get(&(of, context.1)));
+        let bits = around.and_then(|of| cells.branches.get(&(of, context.1)));
         let since = self.flag(|lane| {
-            let entries = entries.and_then(|bits| bits.get(lane));
-            let entries = entries.map_or(0, |bit| bit.entries);
+            let bit = bits.and_then(|bits| bits.get(lane));
             let seen = seen.and_then(|seen| seen.get(lane)).copied().flatten();
-            seen != Some(entries)
+            is_new(seen, bit.map_or(0, |bit| bit.entered))
         })?;
         let since = self.unless_reset(context, since, true)?;
         let or = Op::Library(Head::Or);
