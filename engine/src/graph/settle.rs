@@ -87,11 +87,11 @@ impl Lot<'_> {
     fn come_back(&self, there: &mut [Option<Rect>]) {
         let is_back = |k: usize| self.spots[k].is_some_and(|spot| spot.by == By::Before);
         let mut back: BTreeMap<usize, Vec<(usize, Rect)>> = BTreeMap::new();
-        for k in 0..there.len() {
+        for (k, place) in there.iter_mut().enumerate() {
             let way = std::iter::successors(Some(k), |&k| self.with[k]);
             // The one farthest up the way that comes back takes all with it.
             if let Some(first) = way.filter(|&k| is_back(k)).last()
-                && let Some(at) = there[k].take()
+                && let Some(at) = place.take()
             {
                 back.entry(first).or_default().push((k, at));
             }
