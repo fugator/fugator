@@ -68,6 +68,7 @@ mod port;
 pub mod project;
 pub mod read;
 pub mod reading;
+mod row;
 mod scope;
 mod session;
 mod shelf;

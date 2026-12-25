@@ -10,6 +10,7 @@ use crate::carried;
 use crate::column::{Column, Data, Mask};
 use crate::effect::SIGNATURES;
 use crate::port::Read;
+use crate::row::Row;
 use crate::scope::Status;
 use crate::{Events, Value};
 
@@ -162,7 +163,7 @@ pub(super) fn without_a_value(readers: &[Reader], needed: &[bool]) -> Option<&'s
 /// How many events each lane has.
 pub(super) fn count(events: &[Events]) -> Result<Data, &'static str> {
     let count = |events: &Events| i32::try_from(events.values.len()).ok();
-    let counts = events.iter().map(count).collect::<Option<Vec<i32>>>();
+    let counts = events.iter().map(count).collect::<Option<Row<i32>>>();
     Ok(Data::Int(counts.ok_or(MANY_EVENTS)?))
 }
 
@@ -266,7 +267,7 @@ impl Builder<'_, '_, '_, '_> {
             let Data::Events(events) = args[0] else {
                 unreachable!("a trigger gives events")
             };
-            Ok(Data::Bool(vec![!events[0].values.is_empty()]))
+            Ok(Data::Bool(vec![!events[0].values.is_empty()].into()))
         })
     }
 

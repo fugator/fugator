@@ -19,6 +19,7 @@ use crate::column::{Column, Data, Mask, Raster};
 use crate::half::in_format;
 use crate::library::Vector;
 use crate::reading::{Edge, Filter, Reading, between, mixed, texel, under};
+use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, Dimensions, Parts};
 use crate::{Texels, Value};
 
@@ -253,7 +254,7 @@ fn each_float(
 }
 
 /// These texels of a raster, the neutral value where there is none.
-pub(super) fn read_of<T: Copy + Default>(texels: &[T], at: &[Option<usize>]) -> Vec<T> {
+pub(super) fn read_of<T: InRows + Default>(texels: &[T], at: &[Option<usize>]) -> Row<T> {
     let at = at.iter();
     at.map(|at| at.map_or(T::default(), |at| texels[at]))
         .collect()

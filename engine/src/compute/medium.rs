@@ -12,6 +12,7 @@ use super::{Task, Walk};
 use crate::column::{Column, Data, Extent, Mask, Raster};
 use crate::medium::{Fit, Look, Medium, OnARaster, Onto, Shown};
 use crate::part::FAULT;
+use crate::row::Row;
 use crate::scope::{OUTPUT_SIZE, Role};
 use crate::{Size, Value, Voice};
 
@@ -146,7 +147,7 @@ impl<'t> Walk<'t, '_, '_> {
         let lanes = active.len();
         let data = match reads.look {
             Look::Duration => Data::Duration(vec![duration(content); lanes]),
-            Look::Count => Data::Int(vec![count(content)?; lanes]),
+            Look::Count => Data::Int(Row::all(count(content)?, lanes)),
             Look::Ended => {
                 let times = self.times_since(at, reads, &active)?.into_iter();
                 let is_over = |time: Option<i128>| {
@@ -416,10 +417,10 @@ impl Builder<'_, '_, '_, '_> {
             return self.computed_before(&args, &mut |_, args| {
                 Ok(match reads.look {
                     Look::Duration => Data::Duration(vec![duration(content)]),
-                    Look::Count => Data::Int(vec![count(content)?]),
+                    Look::Count => Data::Int(vec![count(content)?].into()),
                     _ => {
                         let is_over = |of: &Arc<Medium>| of.is_over(time(args), loops);
-                        Data::Bool(vec![content.is_none_or(is_over)])
+                        Data::Bool(vec![content.is_none_or(is_over)].into())
                     }
                 })
             });

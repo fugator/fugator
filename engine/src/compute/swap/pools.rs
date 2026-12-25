@@ -319,7 +319,7 @@ fn computed(role: &Role, numbers: Vec<Option<i32>>) -> Option<i32> {
         return None;
     };
     let columns = numbers.into_iter().map(|of| {
-        let of = Data::Int(vec![of?]);
+        let of = Data::Int(vec![of?].into());
         Some(Column::new(of, [true]))
     });
     let columns: Vec<Column> = columns.collect::<Option<_>>()?;

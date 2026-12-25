@@ -249,7 +249,7 @@ impl Walk<'_, '_, '_> {
         for lane in (0..active.len()).filter(|&lane| goes[lane]) {
             share[lane] = covered(length[lane], time[lane]).ok_or(NON_FINITE)?;
         }
-        let share = Column::new(Data::Float(share), goes.clone());
+        let share = Column::new(Data::Float(share.into()), goes.clone());
         Ok(Some([Column::new(before.data.clone(), goes), share]))
     }
 
