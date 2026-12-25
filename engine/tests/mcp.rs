@@ -247,21 +247,21 @@ fn a_program_plays_beside_the_server() {
 }
 
 /// A line for a program of several modules names what is in one of them by its name (MOD-21), also in the version that
-/// a swap brings.
+/// a swap brings. A module without a point in its name keeps that, whatever another one is called.
 #[test]
 fn a_line_names_what_is_in_a_module() {
     let mut server = Server::default();
     let program = |of: &str| {
         let block = format!(
-            "(module a)\n(use b c)\n(Control k :default 0.0)\n(control k)\n;; ---\n(module b)\n\
-             (defop {of} [] -> Float 0.25)\n;; ---\n(module c)"
+            "(module a)\n(use b.c b-c d)\n(Control k :default 0.0)\n(control k)\n;; ---\n(module b.c)\n\
+             ;; ---\n(module b-c)\n(defop {of} [] -> Float 0.25)\n;; ---\n(module d)"
         );
         Json::object([("program", text(&block))])
     };
     for (tool, of) in [("play", "viertel"), ("swap", "teil")] {
         let (data, _) = given(&mut server, tool, program(of));
         assert!(data.get("kept").is_none(), "{data}");
-        let lines = [format!("k (b/{of})"), format!("k ({of})")];
+        let lines = [format!("k (b-c/{of})"), format!("k ({of})")];
         let lines = lines.each_ref().map(String::as_str);
         let (data, _) = given(&mut server, "send", Json::object([("lines", list(&lines))]));
         let answers = data.get("lines").and_then(Json::items).unwrap();
