@@ -402,6 +402,7 @@ impl Checker<'_, '_> {
         }
         self.unstated = self.unstated.or(before.unstated);
         self.open = self.open.or(before.open);
+        self.before = Some(before);
     }
 
     fn what_counts(&self) -> Counts {
@@ -455,8 +456,12 @@ impl Checker<'_, '_> {
         vectors.collect()
     }
 
-    /// The sums whose elements have no type that has a zero.
+    /// The sums whose elements have no type that has a zero. The model looks at a program once, also where the engine needs
+    /// a second look to find the type of each name in a GPU body ([`Checker::has_open_uses`]).
     fn sums_of_anything(&self) -> HashSet<usize> {
+        if let Some(before) = &self.before {
+            return before.sums_of_anything();
+        }
         let is_one =
             |role: &Role| matches!(role, Role::Operation { of, .. } if *of == Operation::Sum);
         let is_unknown = |&id: &usize| {

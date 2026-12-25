@@ -492,8 +492,8 @@ impl<'t, 'a> Walk<'t, 'a> {
         (names, Parts::Record(types))
     }
 
-    /// The cases of an enum. What a case holds that another enum has, too, that one says; of two of one name
-    /// the later one counts.
+    /// The cases of an enum. The name of a case that another enum has, too, means that one, and what stands behind it
+    /// here counts for nothing; of two of one name the later one counts.
     fn cases(&mut self, number: usize, written: &Written) -> (Vec<&'a str>, Parts) {
         let names = written.parts.iter().map(|&(case, _)| self.leaf(case));
         let names: Vec<&'a str> = names.map(|name| name.expect("a leaf")).collect();
@@ -505,10 +505,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             if names[case + 1..].contains(&name) {
                 continue;
             }
-            if let Some(&(of, first)) = self.definitions.cases.get(name) {
-                if let Parts::Enum(cases) = &self.out.types[of].parts {
-                    payloads[case].clone_from(&cases[first]);
-                }
+            if self.definitions.cases.contains_key(name) {
                 continue;
             }
             payloads[case] = read;
