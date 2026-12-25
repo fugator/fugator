@@ -1215,12 +1215,14 @@ def swap(s, trees, confirm):
     """The swap to the program after the tick of main that the line names."""
     a, b, heads = side_of(s.islands.trees), side_of(trees), s.islands.heads
     sent_typed(s, trees)
-    new = begin(trees, s.islands.kept, DISPLAY.begins(s.done['main']))
+    now = DISPLAY.begins(s.done['main'])
+    new = begin(trees, s.islands.kept, now)
     new.size = s.size
     gone = {port for port, typ in port_types(s.islands.trees).items() if not typ.startswith('(Events')} - port_types(trees).keys()
     new.islands.letters, new.islands.went = [{port: v for port, v in held.items() if port not in gone}
                                              for held in (s.islands.letters, s.islands.went)]
-    new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
+    new.islands.saves = s.islands.saves
+    new.islands.earlier = {n: (turn_of(s.islands, n, k, None), new.done[n], now) for n, k in s.done.items() if n in new.done}
     lost, bare = False, Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
         state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
@@ -1256,13 +1258,12 @@ def swap(s, trees, confirm):
             if out_of_reach(there, b):
                 lost = lost or cell not in light
                 continue
-            new.cells[name][there] = value
+            value = new.cells[name][there] = GUARD['swapped'](there, value, new.islands.heads.get(name), trees)
             waits = sizes_before(value, cell, there, top, s.islands.resized.get(name, {}).get(cell, ()), bare)
             if waits:
                 new.islands.resized.setdefault(name, {})[there] = waits
                 lost = lost or not confirm and cell not in light and gets_smaller(waits, cell, there, top, bare)
         side_by_side(new.cells[name], b)
-        new.cells[name] = GUARD['swapped'](new.cells[name], new.islands.heads.get(name), trees)
     if lost and not confirm:
         return s
     for told in SWAPPED:
@@ -1492,6 +1493,32 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 (for-each [r [(generate (rel 1.0) (fn [p] 2.0))]] r)
 ```
 
+Liest eine Island dieselben Events an zwei Stellen mit verschiedenem `:offset` und nach dem Swap ohne eines, hält das Modell am Kasten `offsets` an; ändert der Swap daran nichts, liest jede Stelle weiter, was ihr zusteht:
+
+```fuga clean open=offsets ticks=5
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 60 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e)) (count (port s e))))] (send c -> m)))
+(port k m)
+```
+
+```fuga clean value=0,1,2,4,6,8
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+;; === swap 3
+(defisland s :tick 60 :out [(e (Events Int))] (send 1 -> e))
+(defisland k :tick 480 :block 4 :out [(m Int :init 0)]
+  (let [c (+ (prev c 0) (+ (count (port s e :offset 16)) (count (port s e :offset 0))))] (send c -> m)))
+(port k m)
+```
+
 ## Was ein Swap ändert
 
 ![[SWAP-15]]
@@ -1515,6 +1542,9 @@ Ein Name, den kein `prev` und kein `readback` liest, ist keine Zelle ([[SWAP-12]
 
 > [!missing] shapes
 > Ein Typ, der sich ändert: was E17 über verträgliche Typen, `Migrate` und Felder mit `:was` sagt, und eine Zelle, deren Typ ein Loch offen lässt; `ne-abschluss.md` 6.1a F4 friert sie ein ([[SWAP-11]]). Das Modell hält an, wo eine Zelle oder der Port einer Nachricht, die schon gesendet ist, auch ein Control, in der neuen Fassung einen anderen Typ hat oder wo die neue Fassung die Definition eines Records oder Enums ändert, den ihr Typ nennt. Ebenso, wo ein Swap die Kapazität oder das `:overflow` eines Pools ändern kann und nicht zu sehen ist, wie: wo er an den `pool` etwas ändert, aus denen der Pool kommen kann, und diese verschiedene Kapazitäten oder verschiedenes `:overflow` haben ([[SWAP-33]]), wo der Weg zu ihr weiter führt, als das Modell ihn verfolgt, und wo er in einer Liste, einer Map, einem Paar oder einem Enum steht oder ein `retain` ihn hält ([[SWAP-28]]). Bekommt ein Pool mit `:init` neue Plätze, hält es auch an, wo kein `prev` die Zelle liest, wo ein Ablauf sie hält, wo ein `prev`, das sie liest, nicht mit einem frischen Pool mit ebenso vielen Plätzen beginnt oder das Modell dem Startwert nicht folgt, wo dasselbe `:init` zweimal dasteht und wo ein zweiter Swap es ändert, bevor jemand die Plätze liest ([[SWAP-32]]).
+
+> [!missing] offsets
+> Welche Stelle der neuen Fassung welche Stelle der alten ist, an der eine Island Events mit `:offset` liest ([[ISLAND-33]]). Hat eine Island der alten Fassung dieselben Events an mehreren Stellen mit verschiedenem `:offset` gelesen und liest die neue sie mit keinem davon, weiß das Modell nicht, welche Events sie schon hat, und hält an.
 
 > [!missing] probation
 > Die Bewährungszeit, das Zurücknehmen eines Swaps, der Rückfall, Nachzügler und die Ablage, aus der ein Zweig zurückkommt (kern 7 Nr. 19, N19, E16 Regel 6). Im Modell gilt ein Swap, sobald er nicht abgelehnt ist, und nichts wird nachgespielt ([[STORE-27]]). Was ein bestätigter Swap verworfen hat, bringt kein späterer zurück, auch keiner zu einem früheren Text: weder eine Zelle noch den Platz eines Pools ([[SWAP-32]]).

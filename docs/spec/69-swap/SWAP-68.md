@@ -5,7 +5,7 @@ title: "Ein Swap, der den Schutz einschaltet"
 status: decided
 decisions:
   - "[[ADR-0162]]"
-implementation: "`cells_swapped` in [[98-finite]]"
+implementation: "`held_swapped` in [[98-finite]]"
 ---
 # SWAP-68 Ein Swap, der den Schutz einschaltet
 

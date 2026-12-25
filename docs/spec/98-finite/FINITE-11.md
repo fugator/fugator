@@ -77,6 +77,14 @@ def nan_rest(held):
     return part_by_part(held, None, lambda part, _: by_parts(lambda c: math.nan, part.neutral) if isinstance(part, Unheld) else part)
 
 
+def resized_held(old, size):
+    """A raster in a cell at another size, as a prev reads it there (RASTER-58)."""
+    return cell_takes(resized(nan_rest(old), size), None) if any(isinstance(part, Unheld) for part in singles(old)) else resized(old, size)
+
+
+GUARD['resized'] = resized_held
+
+
 def counterparts(old, new):
     """The parts of an old value by their places, for a new one: of a raster of another size what a prev reads there (RASTER-58)."""
     if isinstance(old, Raster) and old.size != new.size:

@@ -197,18 +197,15 @@ def never_taken(held):
     return tuple(never_taken(part) for part in held) if type(held) is tuple else cell_takes(held, None)
 
 
-def cells_swapped(cells, head, trees):
-    """The cells with which the island with this head goes on after a swap."""
+def held_swapped(cell, held, head, trees):
+    """With what this cell of the island with this head goes on after a swap."""
     if not has_guard(head):
-        return cells
-    after = {}
-    for cell, held in cells.items():
-        compared, others = only_compared(cell, held, trees)
-        after[cell] = compared + never_taken(others) if compared else never_taken(others)
-    return after
+        return held
+    compared, others = only_compared(cell, held, trees)
+    return compared + never_taken(others) if compared else never_taken(others)
 
 
-GUARD['swapped'] = cells_swapped
+GUARD['swapped'] = held_swapped
 ```
 
 Was dieses Kapitel den kleinen Programmen des Treibers beisteuert, nur bis vier Knoten, denn jedes Blatt vervielfacht ihre Zahl ([[ADR-0061]]):

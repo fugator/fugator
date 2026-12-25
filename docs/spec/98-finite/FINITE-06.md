@@ -102,5 +102,6 @@ def part_by_part(value, other, leaf):
     if parts is None:
         return leaf(value, other)
     there = counterparts(other, value)
-    return with_parts(value, [part_by_part(v, there.get(where), leaf) for where, v in parts])
+    after = [part_by_part(v, there.get(where), leaf) for where, v in parts]
+    return value if all(a is v for a, (where, v) in zip(after, parts)) else with_parts(value, after)
 ```
