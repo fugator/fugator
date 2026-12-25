@@ -4,7 +4,8 @@
 use fugator::kernel::Blocks;
 use fugator::{Outcome, Program, Recording, Size, run_in_blocks};
 
-const TICKS: usize = 8;
+/// So many that something is watched no more and then again.
+const TICKS: usize = 14;
 
 /// Operators without state, with it and with a call of itself, and what asks whether its context was entered.
 const DEFINED: &str =

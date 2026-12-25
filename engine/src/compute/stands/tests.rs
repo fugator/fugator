@@ -64,6 +64,21 @@ fn counting(body: &str) -> String {
     )
 }
 
+/// What has changed again and again is computed without a look at what it reads, which the test does not see here,
+/// and now and then with one: so it stands again once nothing changes any more.
+#[test]
+fn what_changes_again_and_again_is_watched_now_and_then() {
+    let mut watched = vec![0; 45];
+    for tick in [1, 2, 3, 4, 5, 10, 11, 20, 21, 38, 39] {
+        watched[tick - 1] = 1;
+    }
+    is_computed_in(&counting("(count (range n))"), "(range n)", &watched);
+    // Now it is the same from the 12th tick on.
+    watched[20..].fill(0);
+    let text = counting("(let [top (min n 12)] (count (range top)))");
+    is_computed_in(&text, "(range top)", &watched);
+}
+
 /// INCR-06, INCR-10: it is computed again once a value that it reads is another one, and not where that is only
 /// computed again.
 #[test]

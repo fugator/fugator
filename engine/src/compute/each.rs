@@ -187,8 +187,10 @@ impl<'t> Walk<'t, '_, '_> {
     fn is_stateless(&self, (instance, id): Key, pools: Option<&Pools>) -> bool {
         let frame = &self.frames[&instance];
         let on_the_gpu = pools.is_some_and(lie_on_the_gpu);
-        let lets_stand =
-            self.lets_stand && self.typed.stays.in_elements[id] && frame.lets_stand() && !on_the_gpu;
+        let lets_stand = self.lets_stand
+            && self.typed.stays.in_elements[id]
+            && frame.lets_stand()
+            && !on_the_gpu;
         !self.scoped.state_of_elements[id] && !self.cells.keeps && !lets_stand
             || frame.is_stateless()
     }
@@ -413,12 +415,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// What the instance for elements sees around it: for each of its lanes, that of the instance
     /// the `for-each` stands in, and the context there.
-    fn element_of_each(
-        &self,
-        (instance, id): Key,
-        around: Lanes,
-        stateless: bool,
-    ) -> Callee {
+    fn element_of_each(&self, (instance, id): Key, around: Lanes, stateless: bool) -> Callee {
         let frame = &self.frames[&instance];
         let there = |context: Option<&Context>| {
             context.map(|(key, lanes)| (*key, over(lanes, &around).into()))
@@ -436,12 +433,7 @@ impl<'t> Walk<'t, '_, '_> {
 
     /// Gives each element its lane, takes away the state of those that are gone, and begins the
     /// body.
-    fn give_lanes(
-        &mut self,
-        at: Key,
-        mut each: Each,
-        active: &[bool],
-    ) -> Result<(), &'static str> {
+    fn give_lanes(&mut self, at: Key, mut each: Each, active: &[bool]) -> Result<(), &'static str> {
         let (_, id) = at;
         let given = std::mem::take(&mut each.given);
         let stateless = self.is_stateless(at, each.pools.as_ref());
@@ -509,12 +501,7 @@ impl<'t> Walk<'t, '_, '_> {
     }
 
     /// Its elements are those of the last run, and each keeps its lane; what their binders have can be something else.
-    fn take_the_lanes(
-        &mut self,
-        at: Key,
-        each: Each,
-        then: Arranged,
-    ) -> Result<(), &'static str> {
+    fn take_the_lanes(&mut self, at: Key, each: Each, then: Arranged) -> Result<(), &'static str> {
         self.begin_with(at, each, then, None)
     }
 
