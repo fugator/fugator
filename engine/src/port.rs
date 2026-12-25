@@ -49,8 +49,8 @@ const SPARE: Load = Load {
     written: MOST_IN_LETTERS / 2,
 };
 
-/// The reason to stop where only the types of the outputs of `main` and of the Controls show an error, or
-/// where a value of another type comes to a reader: the model does not know these types (NR-137, #388).
+/// The reason to stop where a value comes to a reader whose type nothing says, such as what `main` sends and no
+/// signature can name (#388).
 pub(crate) const TYPE_AT_A_PORT: &str = "type at a port";
 
 /// Who has an output, or computes.
@@ -77,6 +77,9 @@ pub(crate) struct Entry {
     pub(crate) events: bool,
     /// It gives events, but names not one type for them: what `(Events Int Int)` is, only the library knows.
     pub(crate) is_unread: bool,
+    /// An input that reads what a pen delivers and names it so, of which the checker knows only that it is events
+    /// (SRC-03).
+    pub(crate) is_of_a_pen: bool,
     /// What stands after `:from`.
     pub(crate) from: Option<usize>,
     pub(crate) init: Option<usize>,

@@ -121,11 +121,6 @@ pub(crate) struct Declaration {
 }
 
 impl Declaration {
-    /// Whether it says itself of which types its outputs are.
-    pub(crate) fn names_its_outputs(&self) -> bool {
-        self.kind.ports == Ports::Outputs
-    }
-
     /// What stands behind an option.
     pub(crate) fn option(&self, word: &str) -> Option<usize> {
         let mut options = self.options.iter();

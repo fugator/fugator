@@ -44,7 +44,7 @@ impl Checker<'_, '_> {
     }
 
     /// The names that were bound since get to meet their uses: those in the start value of a `prev`.
-    fn meet_since(&mut self, names: usize) {
+    pub(super) fn meet_since(&mut self, names: usize) {
         for k in names..self.names.len() {
             let binding = self.names[k];
             if self.met[binding].is_none() {
@@ -81,6 +81,24 @@ impl Checker<'_, '_> {
             .any(|&(_, form)| form.is_none_or(|form| !self.lies_in(form, start)))
     }
 
+    /// What stands at one place alone gives a type, that of a cell or of a Control (PREV-07, SRC-25): nothing outside
+    /// fixes what is open in it, and a number without a point is an `Int` (PREV-08). The literals from this one on stand
+    /// there.
+    pub(super) fn fixed_alone(&mut self, of: Type, literals: usize) {
+        let literals = self.literals_since(literals);
+        self.are_ints(&literals);
+        if self.types.has_open(of) && !self.types.has_function(of) {
+            let left = self.types.left_open();
+            for v in self.types.open(of) {
+                // Whether it is a raster, the end of the round says.
+                if self.types.open_texel(Type::Var(v)).is_none() {
+                    self.left_in(Type::Var(v), &left, true);
+                    self.types.unify(Type::Var(v), ANY);
+                }
+            }
+        }
+    }
+
     /// The start value of a `prev` has its type: where it names nothing from outside, that is the type of
     /// the cell now, else an earlier round has found it.
     pub(super) fn started(&mut self, id: usize, literals: usize, names: usize) {
@@ -91,18 +109,7 @@ impl Checker<'_, '_> {
         let own = self.typ(start);
         self.meet_since(names);
         if !self.names_from_outside(start) {
-            let literals = self.literals_since(literals);
-            self.are_ints(&literals);
-            if self.types.has_open(own) && !self.types.has_function(own) {
-                let left = self.types.left_open();
-                for v in self.types.open(own) {
-                    // Whether it is a raster, the end of the round says.
-                    if self.types.open_texel(Type::Var(v)).is_none() {
-                        self.left_in(Type::Var(v), &left, true);
-                        self.types.unify(Type::Var(v), ANY);
-                    }
-                }
-            }
+            self.fixed_alone(own, literals);
         }
         let cell = if self.is_whole(own) {
             self.types.now(own)

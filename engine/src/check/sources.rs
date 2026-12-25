@@ -43,9 +43,12 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// What stands in the one declaration.
     pub(super) fn walk_alone(&mut self) {
         let scoped = self.scoped;
-        let is_it = |control: &&Control| self.alone.as_ref().is_some_and(is_at(control.node));
-        if let Some(control) = scoped.outside.sources.controls.iter().find(is_it) {
-            self.control(control);
+        let is_it = |control: &Control| self.alone.as_ref().is_some_and(is_at(control.node));
+        let controls = &scoped.outside.sources.controls;
+        self.controls = vec![None; controls.len()];
+        if let Some(control) = controls.iter().position(is_it) {
+            self.controls[control] = Some(self.type_of_a_control(control));
+            self.slew_of(&controls[control]);
         }
     }
 }

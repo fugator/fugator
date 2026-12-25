@@ -26,6 +26,13 @@ pub(crate) const MAPS: &str = "maps";
 pub(crate) const NAMELESS_PATH: &str = "field path without a name";
 /// `_` where an expression stands (box `holes` of `20-expressions`).
 pub(crate) const HOLES: &str = "holes";
+/// `cond` (`36-cond`).
+pub(crate) const COND: &str = "cond";
+/// What fails and what catches it (`88-failure`): `raise`, `try`, `catch`, `Result` and the names of the library that
+/// end with `!`.
+pub(crate) const FAILURE: &str = "failure";
+/// The operators that are written in another language, `delay` among them (`89-native`).
+pub(crate) const NATIVE: &str = "native operator";
 /// A device whose kind the engine lacks, and what the library brings for the messages of one (`86-devices`).
 pub(crate) const DEVICES: &str = "device";
 /// A source from a file, or a file that a program writes (`87-files`).
@@ -55,6 +62,10 @@ pub(crate) fn of_declaration(head: &str) -> Option<&'static str> {
 pub(crate) fn of_head(head: &str) -> &'static str {
     match head {
         "anim" | "anim-at" | "fit-anim" => "anim",
+        "cond" => COND,
+        "raise" | "try" | "catch" | "Ok" | "Err" | "oks" | "and-then" | "first!" | "last!"
+        | "get!" => FAILURE,
+        "defnative" | "delay" => NATIVE,
         "osc" | "NoteOn" | "NoteOff" | "ControlChange" | "TouchPoint" => DEVICES,
         "texture" | "audio" | "duration" | "ended?" | "silence" | "file" | "WriteText"
         | "WriteImage" => FILES,

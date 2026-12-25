@@ -102,14 +102,13 @@ impl<'t> Checker<'t, '_> {
         Some(out)
     }
 
-    /// The types that a call of an own sign waits for: none where no sign fits any more, or a type is one that
-    /// an open question asks for.
+    /// The types that a call of an own sign waits for: none where no sign fits any more.
     pub(super) fn own_waits_for(&mut self, call: &Call) -> Vec<u32> {
         let mut open = Vec::new();
         for &(of, _) in &call.args {
             open.extend(self.types.open(of));
         }
-        match open.iter().any(|of| self.asked.contains(of)) || self.fitting_signs(call).is_empty() {
+        match self.fitting_signs(call).is_empty() {
             true => Vec::new(),
             false => open,
         }

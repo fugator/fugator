@@ -169,8 +169,6 @@ pub(crate) struct Typed {
     /// The last expression of `main` and those that are sent, where one on the GPU lies in the value, each
     /// with its type (RASTER-33), none where that is too deep to be written.
     pub(crate) on_the_gpu: HashMap<usize, Option<Declared>>,
-    /// The `:default` of each Control that is a function: no value, and what reads the Control stops (NR-137).
-    pub(crate) functions: HashSet<usize>,
     /// The type of each expression whose value lies on the GPU by itself, or does where a variable of a type
     /// stands for such a value (RASTER-33).
     pub(crate) gpu_values: HashMap<usize, Declared>,
@@ -285,8 +283,6 @@ struct Checker<'t, 'a> {
     waiting: Waiting<'a>,
     /// The checks that run once the uses of all names have met.
     at_end: Vec<Later<'a>>,
-    /// Numbers of which an open question asks whether they are a `Float`.
-    asked: HashSet<u32>,
     /// The findings of the types, one for each code and line (TYPE-21), and those that come for each
     /// place.
     found: BTreeSet<(u32, &'static str)>,
@@ -316,6 +312,11 @@ struct Checker<'t, 'a> {
     unread: VecDeque<(&'a str, Vec<Type>)>,
     /// The type of each output of `main`: that of the first send to it (PORT-34).
     sent: HashMap<usize, Type>,
+    /// For each output of `main` to which nothing was sent yet, the types that the inputs name which read it, each
+    /// with its entry (PORT-42).
+    named_of_main: HashMap<usize, Vec<(Type, usize)>>,
+    /// The type of each Control, once it is known (SRC-25).
+    controls: Vec<Option<Type>>,
     /// The type of each `Stored`, once its declaration is read; what stands in a definition before that
     /// is typed without it, where the engine looks at how the model does it.
     stored: Vec<Type>,
@@ -408,7 +409,6 @@ impl<'t, 'a> Checker<'t, 'a> {
             uses,
             waiting: Waiting::default(),
             at_end: Vec::new(),
-            asked: HashSet::new(),
             found: scoped
                 .of_types
                 .iter()
@@ -428,6 +428,8 @@ impl<'t, 'a> Checker<'t, 'a> {
             unseen: Vec::new(),
             unread: VecDeque::new(),
             sent: HashMap::new(),
+            named_of_main: HashMap::new(),
+            controls: Vec::new(),
             stored: Vec::new(),
             is_blind: false,
             meets_again: false,
@@ -556,6 +558,9 @@ impl<'t, 'a> Checker<'t, 'a> {
         for (of, node) in &self.scoped.vertices {
             let of = self.declared(of);
             self.vertex(of, *node, false);
+        }
+        if self.alone.is_none() {
+            self.types_of_controls();
         }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();

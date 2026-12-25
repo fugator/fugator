@@ -1,8 +1,8 @@
 //! From a program to what the engine takes from the checker ([`check`]): the findings, whether the
 //! program is determined, and the types that a tick needs.
 //!
-//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control
-//! (NR-137), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
+//! The type of a port of an island stands in its head. That of an output of `main`, and of a Control without a
+//! `:default` (NR-134), the checker does not know where a reader reads it (box `signatures` of `20-expressions`):
 //! it finds nothing where such a value stands wrong, and its number literals stay as they are beside
 //! it. So the engine types a program that reads one twice: once as the model does, and that gives the
 //! findings; then with the types that these values have ([`Known`]). Where the second one finds more, or an own
@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
 use super::types::{FLOAT, INT, Name, Type, Types};
-use super::{Checked, Checker, Compared, Typed, sources};
+use super::{Checked, Checker, Compared, SIGNATURES, Typed, sources};
 use crate::Finding;
 use crate::collection::Operation;
 use crate::library::Vector;
@@ -22,14 +22,12 @@ use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
 use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
-use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
 const FOLLOWED: usize = 1000;
 
-/// The question of the model whether a value that a reader reads of a Control has the type of its
-/// `:default` for the checker.
-const TYPE_OF_A_CONTROL: &str = "NR-137";
+/// The question of the model which type a Control without a `:default` has.
+const TYPE_OF_A_CONTROL: &str = "NR-134";
 
 /// The type of a value that a GPU body reads from outside of it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -47,8 +45,8 @@ pub(super) struct Known {
     pub(super) floats: Option<Vec<bool>>,
     /// The type of each output, where there is one.
     pub(super) outputs: Vec<Option<Declared>>,
-    /// The outputs that each reader reads with the type of its own start value.
-    pub(super) as_the_start: HashSet<usize>,
+    /// A Control without a `:default` has one type, which its readers give it together (NR-134).
+    pub(super) opens_controls: bool,
 }
 
 /// A program without the numbers in its Controls, as the checker of the model sees it first.
@@ -119,19 +117,12 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
         let is_wrong = checked.findings.iter().any(Finding::is_error);
         !is_wrong && checked.unstated.is_none() && checked.open.is_none()
     };
-    let read = |of: &dyn Fn(Owner) -> bool| {
-        let mut read = scoped.outside.reads.iter().filter_map(|read| read.output);
-        read.any(|k| of(scoped.outside.outputs[k].owner))
-    };
-    // A `:default` fixes the type of what a reader of a Control reads, else the start value of the reader.
-    let controls = scoped.outside.sources.controls.iter();
-    let (fixed, free): (Vec<&Control>, Vec<&Control>) =
-        controls.partition(|of| of.default.is_some());
-    let as_the_start: HashSet<usize> = free.iter().map(|control| control.output).collect();
-    if is_determined(&first) && read(&|owner| owner == Owner::Show) {
+    let sources = &scoped.outside.sources;
+    let has_bare_controls = sources.controls.iter().any(|of| of.default.is_none());
+    if is_determined(&first) && has_bare_controls {
         let known = Known {
-            as_the_start: as_the_start.clone(),
-            ..only(&outputs, fixed.iter().map(|control| control.output))
+            opens_controls: true,
+            ..only(&outputs, std::iter::empty())
         };
         if changes_with(tree, scoped, &known, &first_counts) {
             first.open = Some(TYPE_OF_A_CONTROL);
@@ -145,10 +136,11 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     if is_determined(&first) && reads.any(is_untyped) {
         let known = only(&outputs, (0..outputs.len()).filter(|&k| is_untyped(k)));
         if changes_with(tree, scoped, &known, &first_counts) {
-            first.open = Some(TYPE_AT_A_PORT);
+            first.open = Some(SIGNATURES);
         }
     }
-    let reads_more = read(&|owner| !matches!(owner, Owner::Island(_)));
+    let mut reads = scoped.outside.reads.iter().filter_map(|read| read.output);
+    let reads_more = reads.any(|k| !matches!(scoped.outside.outputs[k].owner, Owner::Island(_)));
     if !is_determined(&first) || !reads_more {
         return first;
     }
@@ -162,7 +154,7 @@ fn look(tree: &Tree<'_>, modules: &Modules, scoped: &Scoped) -> Checked {
     let known = Known {
         floats: Some(first_counts.floats),
         outputs,
-        as_the_start,
+        opens_controls: true,
     };
     let mut checker = Checker::typed(tree, scoped, Some(&known));
     let of_a_sequence = checker.there.iter().any(is_of_a_sequence);
@@ -195,20 +187,33 @@ fn only(outputs: &[Option<Declared>], of: impl Iterator<Item = usize>) -> Known 
     known
 }
 
-/// Whether the checker says something else than these once it knows what the readers of some outputs read.
+/// Whether the checker says something else than these once it knows what the readers of some outputs read. That nothing
+/// fixes a type which the readers of a Control should give it changes nothing, nor which type but `Float` a number has.
 fn changes_with(tree: &Tree<'_>, scoped: &Scoped, known: &Known, first: &Counts) -> bool {
     let mut checker = Checker::typed(tree, scoped, Some(known));
     checker.finish();
     let second = checker.what_counts();
     let of_types = |counts: &Counts| {
         let found = counts.found.iter().copied();
-        found.filter(|of| !is_of_a_sequence(of)).collect::<Vec<_>>()
+        let found = found.filter(|of| !is_of_a_sequence(of));
+        let found = found.filter(|of| {
+            !known.opens_controls || of.1 != "E-TYP-01" || first.found.contains(of)
+        });
+        found.collect::<Vec<_>>()
+    };
+    let literals = |counts: &Counts| {
+        let literals = counts.literals.iter();
+        let is_float = |of: &Option<Declared>| of.clone().filter(|of| *of == Declared::Float);
+        match known.opens_controls {
+            true => literals.map(is_float).collect(),
+            false => counts.literals.clone(),
+        }
     };
     // An own sign is meant that no node of the tree names.
     !checker.own_calls.is_empty()
         || second.open.is_some()
         || of_types(&second) != of_types(first)
-        || second.literals != first.literals
+        || literals(&second) != literals(first)
 }
 
 /// Whether an operator reads or saves a `Stored`.
@@ -582,7 +587,6 @@ impl Checker<'_, '_> {
                 units: self.each_of_units(),
                 lifted: self.lifts.clone(),
                 on_the_gpu: self.values_on_the_gpu(),
-                functions: self.functions_of_controls(),
                 gpu_values: self.gpu_values(),
                 compared: self.all_compared(),
                 filled: self.filled(),

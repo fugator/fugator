@@ -1129,6 +1129,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Name => {}
             // A field path at the head is no name that a `let` binds (20-expressions).
             Kind::FieldPath => return self.nobody_knows(node, part::UNKNOWN),
+            Kind::Blank => return self.is_lacking(node, part::HOLES),
             _ => return self.nobody_knows(node, part::HEADLESS),
         }
         // A core form is meant at the head whatever is bound (LET-10); every other name is a name
@@ -1272,7 +1273,7 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(name) => name,
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
-            Kind::Blank => return self.hole(node, part::HOLES),
+            Kind::Blank => return self.is_lacking(node, part::HOLES),
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {

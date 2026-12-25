@@ -303,7 +303,7 @@ impl<'a> Walk<'_, 'a> {
             self.open_at(node, SIGNATURES);
         }
         if falls_back {
-            self.open_at(node, FALLBACKS);
+            self.unstated_at(node, FALLBACKS);
         } else if is_missing {
             self.open_at(node, ENTRIES);
         } else if is_wrong {

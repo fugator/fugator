@@ -11,13 +11,14 @@ use std::collections::{HashMap, VecDeque};
 use crate::carried;
 use crate::check::{Checked, NON_FINITE};
 use crate::civil::Setting;
-use crate::device::{Declaration, Kind};
+use crate::device::{self, Declaration};
 use crate::effect::SIGNATURES;
 use crate::island::Clock;
+use crate::leaf::{self, Kind};
 use crate::part::FAULT;
 use crate::port::{Entry, Load, Post, TYPE_AT_A_PORT, to_input};
 use crate::read::{self, Tree, is_space};
-use crate::scope::{Scoped, declared_name};
+use crate::scope::{Declared, Scoped, declared_name};
 use crate::session::Version;
 use crate::time::LONG;
 use crate::{Input, Recording, Value, compute};
@@ -157,6 +158,7 @@ impl<'r> Script<'r> {
     /// clock, or this is how the clock stands before the first line.
     pub(crate) fn happens(
         &self,
+        version: &Version<'_>,
         mut clock: Option<Setting>,
         value: impl Fn(&Written<'_>, Option<Setting>) -> Result<Value, &'static str>,
     ) -> Result<Vec<Happens>, Halt> {
@@ -164,7 +166,13 @@ impl<'r> Script<'r> {
             if let Moves::Clock(setting) = of.moves {
                 clock = Some(setting);
             }
-            let value = of.value.map_or(Ok(Value::Unit), |of| value(&of, clock));
+            let value = of.value.map_or(Ok(Value::Unit), |written| {
+                match of.moves {
+                    Moves::Fader(control) => float_at(version, control, written.text),
+                    _ => None,
+                }
+                .unwrap_or_else(|| value(&written, clock))
+            });
             let line = Some(number);
             Ok(Happens {
                 line: number,
@@ -235,7 +243,7 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     let declared = tops
         .filter_map(|&top| declared_name(tree, top).map(|(head, name)| (top, head, name)))
         .filter(|&(_, head, _)| {
-            matches!(head, "defisland" | "Control" | "Trigger") || Kind::of(head).is_some()
+            matches!(head, "defisland" | "Control" | "Trigger") || device::Kind::of(head).is_some()
         })
         .find_map(|(top, head, name)| (name == word).then_some((top, head)));
     let Some((top, kind)) = declared else {
@@ -304,6 +312,26 @@ fn line_of<'r>(tree: &Tree<'_>, scoped: &Scoped, line: &'r str, module: usize) -
     }
     let value = value.map(|text| Written { text, module });
     Some(Line { k, moves, value })
+}
+
+/// What the fader of a Control of the type `Float` gets of a number that is written without a point: a `Float` (SRC-28).
+/// None at any other text or Control.
+fn float_at(
+    version: &Version<'_>,
+    control: usize,
+    written: &str,
+) -> Option<Result<Value, &'static str>> {
+    let control = &version.scoped.outside.sources.controls[control];
+    let of = version.checked.elements[control.output].as_ref();
+    let tree = read::read(written).ok()?;
+    let text = tree.leaf(*tree.tops().first()?)?;
+    let is_whole = leaf::kind(text) == Kind::Number && !text.contains('.');
+    let is_a_float = is_whole && control.default.is_some() && of == Some(&Declared::Float);
+    let number = is_a_float.then(|| text.parse::<f32>().ok()).flatten()?;
+    Some(match number.is_finite() {
+        true => Ok(Value::Float(number)),
+        false => Err(NON_FINITE),
+    })
 }
 
 /// The first word of a text, at white space, and what stands behind it.
@@ -400,9 +428,7 @@ impl Show {
         }
         let mut faders = Vec::new();
         for control in &scoped.outside.sources.controls {
-            let is_a_value = |node: &usize| !checked.typed.functions.contains(node);
-            let start = control.default.filter(is_a_value);
-            let start = start.map(&mut computed).transpose()?;
+            let start = control.default.map(&mut computed).transpose()?;
             let bounds = match control.bounds {
                 Some([lo, hi]) => Some([computed(lo)?, computed(hi)?]),
                 None => None,

@@ -252,10 +252,10 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
-    /// A value at a port has the type of the port.
-    AtAPort {
-        want: Type,
-        got: Type,
+    /// The type of what `main` sends is the one that an input names which reads it (PORT-42).
+    Named {
+        of: Type,
+        named: Type,
         node: usize,
     },
     /// What a `prev` writes into its cell.
@@ -460,7 +460,8 @@ impl<'a> Checker<'_, 'a> {
                 args.flat_map(|&(of, _)| self.types.open(of)).collect()
             }
             Later::Own { call, .. } => self.own_waits_for(call),
-            Later::AtAPort { .. } | Later::Cell { .. } => Vec::new(),
+            Later::Named { of, .. } => self.types.open(*of),
+            Later::Cell { .. } => Vec::new(),
         }
     }
 
@@ -687,7 +688,9 @@ impl<'a> Checker<'_, 'a> {
                 out,
             } => self.target(got, item, node, out),
             Later::Drawn { value, node, out } => self.new_target(value, node, out),
-            Later::AtAPort { want, got, node } => self.at_a_port(want, got, node),
+            Later::Named { of, named, node } => {
+                self.names(of, named, node);
+            }
             Later::Cell {
                 cell,
                 written,

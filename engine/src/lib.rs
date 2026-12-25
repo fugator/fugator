@@ -496,7 +496,7 @@ fn run_by(
             let text = program.text;
             of_versions(&[text], size, recording, |versions, script, _| {
                 let version = &versions[0];
-                let script = script.happens(None, |value, clock| {
+                let script = script.happens(version, None, |value, clock| {
                     value_beside(version, size, value, clock)
                 });
                 script
