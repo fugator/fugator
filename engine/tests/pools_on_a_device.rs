@@ -320,8 +320,8 @@ fn what_has_no_kernel_stops() {
     }
 }
 
-/// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body:
-/// to which branches its elements came, and which of them the CPU goes on with.
+/// ADR-0054 sentence 2: so does a swap that asks what a kernel has not told of a `for-each` in the body: to which
+/// branches its elements came. Where the pool goes to the CPU, no element goes on (SWAP-65), so it does not ask.
 #[test]
 fn what_a_kernel_has_not_told_stops_a_swap() {
     let version = |side: &str, element: &str| {
@@ -330,17 +330,19 @@ fn what_a_kernel_has_not_told_stops_a_swap() {
                (for-each [x xs] (sum (for-each [y (range 2)] {element}))))"
         )
     };
-    for [before, after] in [
-        [version("", "(if (< x y) 1 0)"), version("", "1")],
-        [
-            version("", "y"),
-            version(":domain :cpu", "(let [n (+ (prev n 0) y)] n)"),
-        ],
-    ] {
+    let swapped = |after: String| {
+        let before = version("", "(if (< x y) 1 0)");
         let text = format!("{before}\n;; === swap 2\n{after}");
-        without(&text, 4);
-        let (outcome, _) = on_a_device(&text, 4);
-        assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+        (on_a_device(&text, 4).0, without(&text, 4))
+    };
+    let (outcome, _) = swapped(version("", "1"));
+    assert!(outcome.contains("GPU body without a kernel"), "{outcome}");
+    for element in [
+        "(let [n (+ (prev n 0) y)] n)",
+        "(if (< x y) (if (entered?) 5 6) 0)",
+    ] {
+        let (outcome, without) = swapped(version(":domain :cpu", element));
+        assert_eq!(outcome, without, "{element}");
     }
 }
 
