@@ -225,6 +225,94 @@ Oder ein Aufruf gibt sie, und sie hat davor ihren Namen bekommen:
   (every-when (= t 1) (fold 0 [1 2] f)))
 ```
 
+Wer sie gibt, darf unter einem zweiten Namen gerufen sein. Es zählt, was dieser Aufruf gibt: Beide rufen `erst` als `z`, der Swap ändert nur `plus`, und nur der erste Körper läuft noch einmal:
+
+```fuga clean value=[3|-2],[3|-2],[3|-2],[30|-2],[30|-2]
+(defop erst [(f (Fn [Int Int] Int))] -> (Fn [Int Int] Int) (fn [a x] (f a x)))
+(let [t     (+ (prev t 0) 1)
+      z     erst
+      plus  (z (fn [a x] (+ a x)))
+      minus (z (fn [a x] (- a x)))]
+  [(every-when (= t 1) (fold 0 [1 2] plus))
+   (every-when (= t 1) (+ t (fold 0 [1 2] minus)))])
+;; === swap 3
+(defop erst [(f (Fn [Int Int] Int))] -> (Fn [Int Int] Int) (fn [a x] (f a x)))
+(let [t     (+ (prev t 0) 1)
+      z     erst
+      plus  (z (fn [a x] (+ a (* 10 x))))
+      minus (z (fn [a x] (- a x)))]
+  [(every-when (= t 1) (fold 0 [1 2] plus))
+   (every-when (= t 1) (+ t (fold 0 [1 2] minus)))])
+```
+
+```fuga clean value=1,1,1,40,40
+(let [t     (+ (prev t 0) 1)
+      macht (fn [k] (fn [x] (* k x)))
+      z     macht
+      f     (z 1)]
+  (every-when (= t 1) (f t)))
+;; === swap 3
+(let [t     (+ (prev t 0) 1)
+      macht (fn [k] (fn [x] (* 10 k x)))
+      z     macht
+      f     (z 1)]
+  (every-when (= t 1) (f t)))
+```
+
+Auch eine Methode kann sie geben, selbst oder als das, was sie bekommt:
+
+```fuga clean value=1,1,1,40,40
+(definterface Macht [t] (macht [(k t)] -> (Fn [Int] Int)))
+(instance Macht Int (macht [k] (fn [x] (* 1 x))))
+(let [t (+ (prev t 0) 1)
+      f (macht 1)]
+  (every-when (= t 1) (f t)))
+;; === swap 3
+(definterface Macht [t] (macht [(k t)] -> (Fn [Int] Int)))
+(instance Macht Int (macht [k] (fn [x] (* 10 x))))
+(let [t (+ (prev t 0) 1)
+      f (macht 1)]
+  (every-when (= t 1) (f t)))
+```
+
+```fuga clean value=[1|2],[1|2],[1|2],[40|2],[40|2]
+(definterface Reicht [t] (reicht [(k t) (g (Fn [Int] Int))] -> (Fn [Int] Int)))
+(instance Reicht Int (reicht [k g] (fn [x] (g x))))
+(let [t (+ (prev t 0) 1)
+      z reicht
+      f (z 1 (fn [x] (* 1 x)))
+      h (z 1 (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (f t)) (every-when (= t 1) (h t))])
+;; === swap 3
+(definterface Reicht [t] (reicht [(k t) (g (Fn [Int] Int))] -> (Fn [Int] Int)))
+(instance Reicht Int (reicht [k g] (fn [x] (g x))))
+(let [t (+ (prev t 0) 1)
+      z reicht
+      f (z 1 (fn [x] (* 10 x)))
+      h (z 1 (fn [x] (* 2 x)))]
+  [(every-when (= t 1) (f t)) (every-when (= t 1) (h t))])
+```
+
+Ruft ein Operator mit Typvariable darin eine Methode, sagt der Aufruf unter dem zweiten Namen, welche Instanz gilt:
+
+```fuga clean value=1,1,1,40,40
+(definterface Mal [t] (mal [(k t)] -> Int))
+(instance Mal Int (mal [k] (* 1 k)))
+(defop macht [(k s)] -> (Fn [s] Int) :where [(Mal s)] (fn [x] (mal x)))
+(let [t (+ (prev t 0) 1)
+      z macht
+      f (z 1)]
+  (every-when (= t 1) (f t)))
+;; === swap 3
+(definterface Mal [t] (mal [(k t)] -> Int))
+(instance Mal Int (mal [k] (* 10 k)))
+(defop macht [(k s)] -> (Fn [s] Int) :where [(Mal s)] (fn [x] (mal x)))
+(let [t (+ (prev t 0) 1)
+      z macht
+      f (z 1)]
+  (every-when (= t 1) (f t)))
+```
+
 Was nur ein `:default` nennt, zählt dort, wo es gilt. Der erste Aufruf gibt eine eigene Funktion, der zweite nicht:
 
 ```fuga clean value=[2|4],[2|4],[2|4],[2|25],[2|25]
@@ -239,6 +327,20 @@ Was nur ein `:default` nennt, zählt dort, wo es gilt. Der erste Aufruf gibt ein
 (let [t (+ (prev t 0) 1)]
   [(every-when (= t 1) (+ t (paar :f (fn [a x] a))))
    (every-when (= t 1) (+ t (paar)))])
+```
+
+```fuga clean value=4,4,4,25,25
+(defop summe [(a Int) (x Int)] -> Int (+ a x))
+(defop paar [:f (f (Fn [Int Int] Int) :default summe)] -> Int (f 1 2))
+(let [t (+ (prev t 0) 1)
+      z paar]
+  (every-when (= t 1) (+ t (z))))
+;; === swap 3
+(defop summe [(a Int) (x Int)] -> Int (+ a (* 10 x)))
+(defop paar [:f (f (Fn [Int Int] Int) :default summe)] -> Int (f 1 2))
+(let [t (+ (prev t 0) 1)
+      z paar]
+  (every-when (= t 1) (+ t (z))))
 ```
 
 Ein Operator darf sie auch an sich selbst weitergeben:

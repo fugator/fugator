@@ -110,7 +110,7 @@ Zeigt der Text, dass sie gleich groß sind, auch durch Namen hindurch, gibt es k
   z)
 ```
 
-Ebenso durch eine Methode; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
+Ebenso durch eine Methode und durch einen `fn`; kommen mehrere Instanzen in Frage, müssen alle dieselbe Größe zeigen:
 
 ```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
 (definterface Plus [t] (plus [(a t) (b t)] -> t))
@@ -126,6 +126,21 @@ Ebenso durch eine Methode; kommen mehrere Instanzen in Frage, müssen alle diese
 (instance Reicht Int (reicht [x r] r))
 (let [r (fill (pixels 2 1) 1.0)
       z (+ (prev z r) (reicht 1 r))]
+  z)
+```
+
+```fuga clean value=2x1[2.0;2.0],2x1[3.0;3.0]
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      g (fn [a] (f a r))
+      z (g (prev z r))]
+  z)
+```
+
+```fuga finding=W-HINWEIS-30@2 value=_,_
+(let [r (fill (pixels 2 1) 1.0)
+      f (fn [a b] (+ a b))
+      z (f (prev z r) (fill (pixels 1 1) 1.0))]
   z)
 ```
 
