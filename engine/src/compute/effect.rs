@@ -12,6 +12,7 @@ use std::ops::Range;
 use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
+use super::each::Each;
 use super::reading::on_the_gpu;
 use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
@@ -19,7 +20,7 @@ use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::part::FAULT;
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
-use crate::{Effect, Value};
+use crate::{Effect, Step, Value};
 
 /// Whether a `send` may give a value away that lies on the GPU, is an open question.
 const FROM_THE_GPU: &str = "NR-204";
@@ -27,6 +28,16 @@ const FROM_THE_GPU: &str = "NR-204";
 /// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
 /// end, its node and the number of the element or of the step, and so the `send`.
 type Place = Vec<(usize, Reverse<usize>, usize)>;
+
+/// What stands around a node.
+enum Outside<'e> {
+    /// The call of an operator.
+    Call(usize),
+    /// A `for-each`, its elements, and how many lanes it computes in.
+    Each(usize, &'e Each, usize),
+    /// A `sequence`, and the number of its step in the tick.
+    Step(usize, usize),
+}
 
 /// An effect of a tick, and where it comes from.
 pub(super) struct Act {
@@ -66,44 +77,20 @@ impl Walk<'_, '_, '_> {
     fn places(&self, (instance, id): Key, lanes: usize) -> Vec<Place> {
         let step = |node: usize, element: usize| (self.scoped.ends[node], Reverse(node), element);
         let mut places = vec![vec![step(id, 0)]; lanes];
-        // The lane of each in the instance the walk outward has come to.
-        let mut there: Vec<usize> = (0..lanes).collect();
-        let mut at = instance;
-        loop {
-            // A call computes in the lanes of the instance it stands in.
-            if let Some((around, call)) = self.frames[&at].call() {
-                places
-                    .iter_mut()
-                    .for_each(|place| place.push(step(call, 0)));
-                at = around;
-                continue;
-            }
-            let Some((around, outer)) = self.frames[&at].around() else {
-                break;
+        self.go_outward(instance, lanes, |outside, there| {
+            let (node, order, number) = match outside {
+                Outside::Call(call) => (call, None, 0),
+                Outside::Each(each, of, lanes) => (each, Some(of.order(lanes)), 0),
+                // The effects of a `sequence` stand where it stands, in the order in which it comes to its steps
+                // (STEP-32).
+                Outside::Step(sequence, number) => (sequence, None, number),
             };
-            // The effects of a `sequence` stand where it stands, in the order in which it comes to its steps
-            // (STEP-32).
-            if let Some((sequence, number)) = self.frames[&at].step() {
-                let of = step(sequence, number);
-                places.iter_mut().for_each(|place| place.push(of));
-                at = *around;
-                continue;
+            for (place, &lane) in places.iter_mut().zip(there) {
+                let element = order.as_ref().map_or(number, |order| order[lane]);
+                place.push(step(node, element));
             }
-            let each = self.frames[&at].base();
-            if let Some(Loop::Each(of)) = self.loops.get(&(*around, each)) {
-                let order = of.order(outer.len());
-                for (place, lane) in places.iter_mut().zip(&there) {
-                    place.push(step(each, order[*lane]));
-                }
-            }
-            for lane in &mut there {
-                *lane = outer[*lane];
-            }
-            at = *around;
-        }
-        for place in &mut places {
-            place.reverse();
-        }
+        });
+        places.iter_mut().for_each(|place| place.reverse());
         places
     }
 
@@ -122,6 +109,61 @@ impl Walk<'_, '_, '_> {
                 inside.is_some_and(|(_, Reverse(node), _)| nodes.contains(node))
             })
         })
+    }
+
+    /// The way to a node in each lane, from outside.
+    pub(super) fn ways(&self, (instance, id): Key, lanes: usize) -> Vec<Vec<Step>> {
+        let mut ways = vec![vec![Step::At(id)]; lanes];
+        self.go_outward(instance, lanes, |outside, there| {
+            let (node, steps) = match outside {
+                Outside::Call(call) => (call, None),
+                Outside::Each(each, of, lanes) => (each, Some(of.steps(lanes))),
+                // The node of the `audio` says already in which step it stands.
+                Outside::Step(..) => return,
+            };
+            for (way, &lane) in ways.iter_mut().zip(there) {
+                way.extend(steps.iter().map(|steps| steps[lane].clone()));
+                way.push(Step::At(node));
+            }
+        });
+        ways.iter_mut().for_each(|way| way.reverse());
+        ways
+    }
+
+    /// Goes from this instance outward, over all that stands around it. `passes` gets for each lane at the beginning also
+    /// the one it has come to.
+    fn go_outward(
+        &self,
+        instance: usize,
+        lanes: usize,
+        mut passes: impl FnMut(Outside<'_>, &[usize]),
+    ) {
+        let mut there: Vec<usize> = (0..lanes).collect();
+        let mut at = instance;
+        loop {
+            // A call computes in the lanes of the instance it stands in.
+            if let Some((around, call)) = self.frames[&at].call() {
+                passes(Outside::Call(call), &there);
+                at = around;
+                continue;
+            }
+            let Some((around, outer)) = self.frames[&at].around() else {
+                break;
+            };
+            if let Some((sequence, number)) = self.frames[&at].step() {
+                passes(Outside::Step(sequence, number), &there);
+                at = *around;
+                continue;
+            }
+            let each = self.frames[&at].base();
+            if let Some(Loop::Each(of)) = self.loops.get(&(*around, each)) {
+                passes(Outside::Each(each, of, outer.len()), &there);
+            }
+            for lane in &mut there {
+                *lane = outer[*lane];
+            }
+            at = *around;
+        }
     }
 
     pub(super) fn compute_nothing(&self, active: Vec<bool>) -> Column {

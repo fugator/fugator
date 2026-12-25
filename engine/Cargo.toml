@@ -15,3 +15,8 @@ unsafe_code = "forbid"          # ADR-0059 sentence 3: the build fails at every 
 
 [lints]
 workspace = true
+
+# How long a tick takes, as a report (README.md). It has a main of its own: the one of Rust is not stable.
+[[bench]]
+name = "ticks"
+harness = false

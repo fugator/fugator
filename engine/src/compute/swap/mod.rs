@@ -33,7 +33,7 @@ mod steps;
 mod structure;
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -46,7 +46,7 @@ use crate::column::{Column, Data};
 use crate::module::{self, Modules};
 use crate::part::FAULT;
 use crate::read::{Tree, apart, is_of_a_hold};
-use crate::scope::{Declared, Role, Scoped, Target, What};
+use crate::scope::{Declared, Role, Scoped, Spelled, Target, What};
 use crate::stored::SHAPES;
 use body::{Body, Branches, Names, Part, Walker};
 use code::Codes;
@@ -320,17 +320,21 @@ impl<'v> Side<'v> {
         bound.chain(used).collect()
     }
 
-    /// The definitions of these types and of all that they name.
-    pub(crate) fn definitions(&self, of: &[usize]) -> BTreeSet<String> {
-        self.scoped.definitions(self.tree, self.modules, of)
+    /// How this version writes a type.
+    fn spelled(&self, of: &Written) -> Spelled {
+        let text = of.text.clone();
+        self.scoped
+            .spelled(self.tree, self.modules, text, &of.named)
     }
 
     /// The same for the type that stands at this node.
-    pub(crate) fn definitions_in(&self, node: usize) -> BTreeSet<String> {
+    pub(crate) fn spelled_at(&self, node: usize) -> Spelled {
         let words = (node..self.scoped.ends[node]).filter_map(|k| self.tree.leaf(k));
         let types = &self.scoped.types;
         let named = words.filter_map(|word| types.iter().position(|of| of.names.name == word));
-        self.definitions(&named.collect::<Vec<_>>())
+        let named: Vec<usize> = named.collect();
+        let text = self.tree.text(node);
+        self.scoped.spelled(self.tree, self.modules, text, &named)
     }
 }
 
@@ -394,14 +398,12 @@ pub(crate) fn same_type(
     if old.is_cut || new.is_cut {
         return Err(LARGE_TYPES);
     }
-    let are_same = |old: &Written, new: &Written| {
-        old.text == new.text
-            && sides[OLD].definitions(&old.named) == sides[NEW].definitions(&new.named)
-    };
-    let same = are_same(old, new);
+    let are_same =
+        |old: &Written, new: &Written| sides[OLD].spelled(old).is(&sides[NEW].spelled(new));
+    let same = are_same(old, new)?;
     // What the ports give, the model does not know, and so it may compare other types.
     let as_seen = match (seen(OLD), seen(NEW)) {
-        (Some(old), Some(new)) => are_same(old, new),
+        (Some(old), Some(new)) => are_same(old, new)?,
         (old, new) => old.is_none() && new.is_none(),
     };
     if same != as_seen || same && (old.function || old.variable && varied) {
@@ -499,7 +501,9 @@ fn holds_on_the_gpu(side: Side<'_>, cells: &Cells) -> bool {
     while let Some((instance, step, variables)) = todo.pop() {
         let range = (instance, 0)..=(instance, usize::MAX);
         let holds = |node: usize, column: &Column| {
-            lies_there(&column.data, &active(column), node, variables)
+            // Of a film the cell is the time behind its `:on`, and not the picture that it gives.
+            let is_a_time = matches!(scoped.roles[node], Role::Look { .. });
+            !is_a_time && lies_there(&column.data, &active(column), node, variables)
         };
         let mut values = cells.values.range(range.clone());
         let mut retained = cells.retained.range(range.clone());
@@ -870,7 +874,7 @@ impl<'v, 'c> Swap<'v, 'c> {
         let range = (from, 0)..=(from, usize::MAX);
         for (&(_, node), column) in cells.values.range(range.clone()) {
             let is_an_every = match here.roles[node] {
-                Role::Prev { .. } => false,
+                Role::Prev { .. } | Role::Look { .. } => false,
                 Role::EveryWhen { .. } => true,
                 Role::Stateful { .. } => false,
                 // A name.
@@ -882,6 +886,12 @@ impl<'v, 'c> Swap<'v, 'c> {
             let Some(other) = self.form(found, node)? else {
                 continue;
             };
+            // Of a film or a sound the time since the last event (FILE-17), and nothing of what it shows.
+            if let Role::Look { .. } = here.roles[node] {
+                let at = self.moved((from, node), (to, other));
+                self.to.values.insert(at, column.clone());
+                continue;
+            }
             self.same_types([node, other], pair.varied)?;
             let at = self.moved((from, node), (to, other));
             let anew = match is_an_every {
@@ -1305,11 +1315,9 @@ impl<'v, 'c> Swap<'v, 'c> {
             }
         };
         let (old, new) = (written(OLD)?, written(NEW)?);
-        let defined = |side: usize, of: &Written| sides[side].definitions(&of.named);
-        Ok(old.text != new.text
-            || old.function
+        Ok(old.function
             || old.variable && pair.varied
-            || defined(OLD, old) != defined(NEW, new))
+            || sides[OLD].spelled(old) != sides[NEW].spelled(new))
     }
 
     /// Looks for the bits that the model keeps where the rules know no state: in the `fn` and the keys of

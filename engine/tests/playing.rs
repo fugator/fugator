@@ -404,6 +404,7 @@ fn performed(
         size: SIZE,
         ticks: Some(ticks),
         lines: &receive,
+        writes: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -546,6 +547,7 @@ fn a_performance_ends_with_a_problem() {
         size: SIZE,
         ticks: Some(3),
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");
@@ -652,6 +654,38 @@ fn the_command_records_a_performance() {
     assert_eq!(again.status.code(), Some(2));
     assert!(text(&again.stderr).contains("recording.fuga"), "{again:?}");
     assert_eq!(std::fs::read_to_string(record).unwrap(), recording);
+    std::fs::remove_dir_all(folder).unwrap();
+}
+
+/// A line that someone types calls what a module defines by the name of that module, whichever is the last one, and
+/// the recording gives the same again (ZS-10).
+#[test]
+fn the_command_reads_a_line_with_the_names_of_the_modules() {
+    let folder = folder("modules");
+    let write = |name: &str, text: &str| {
+        let path = folder.join(name);
+        std::fs::write(&path, text).unwrap();
+        path.to_str().unwrap().to_string()
+    };
+    let show = write(
+        "show.fuga",
+        "(module show)\n(use b c)\n(Control k :default 0.0)\n(defop halb [] -> Float 0.5)\n(+ (control k) (viertel))",
+    );
+    let b = write("b.fuga", "(module b)\n(defop viertel [] -> Float 0.25)");
+    let c = write("c.fuga", "(module c)");
+    let record = folder.join("recording.fuga");
+    let record = record.to_str().unwrap();
+    let args = ["play", &show, &b, &c, "--ticks", "10", "--record", record];
+    let played = fugator(
+        &args,
+        "k (b/viertel)\nk (viertel)\nk (+ (show/halb) (b/viertel))\n",
+    );
+    assert!(played.status.success(), "{played:?}");
+    let told = text(&played.stderr);
+    let refused = told.lines().filter(|line| line.starts_with("refused"));
+    assert_eq!(refused.count(), 1, "{told}");
+    let run = fugator(&["run", record, "--ticks", "10"], "");
+    assert_eq!(text(&run.stdout), text(&played.stdout));
     std::fs::remove_dir_all(folder).unwrap();
 }
 

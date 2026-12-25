@@ -217,7 +217,13 @@ impl<'a> Walk<'_, 'a> {
             false => self.tree.text(of),
         };
         let delivers = |name: &str| match device.kind.ports {
-            Ports::Events(_) => events_of(PEN_EVENT),
+            Ports::Brings(outputs) => {
+                let mut outputs = outputs.iter().filter(|of| of.name == name);
+                match outputs.any(|of| of.is_of_a_pen()) {
+                    true => events_of(PEN_EVENT),
+                    false => String::new(),
+                }
+            }
             _ => device
                 .entry(name)
                 .map_or(String::new(), |of| text(of.of, of.events)),
@@ -317,7 +323,7 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    fn number(&self, node: usize) -> Option<&'a str> {
+    pub(super) fn number(&self, node: usize) -> Option<&'a str> {
         self.leaf(node).filter(|t| leaf::kind(t) == Kind::Number)
     }
 
@@ -336,7 +342,7 @@ impl<'a> Walk<'_, 'a> {
         let options = reader_options(self.tree, &pairs, &[":read", ":init", ":offset"]);
         self.open_options(node, &options);
         self.of_a_source(node, (children[1], children[2]), false);
-        self.reader(node, node, (source, port), &options, false);
+        self.reader(node, node, (source, port), &options, None);
         self.steps.push(Step::Leave(node));
         self.start_value(options.init, context);
     }
@@ -363,7 +369,7 @@ impl<'a> Walk<'_, 'a> {
         if entry.on {
             self.open_at(entry.node, SIGNATURES);
         }
-        self.reader(entry.name, entry.node, read, &entry.options, true);
+        self.reader(entry.name, entry.node, read, &entry.options, Some(&entry));
         let read = self
             .out
             .outside
@@ -401,16 +407,17 @@ impl<'a> Walk<'_, 'a> {
         }
     }
 
-    /// Notes a reader and what the checker finds on it, in the line of the node `at`.
+    /// Notes a reader and what the checker finds on it, in the line of the node `at`. It may be this input of an
+    /// island.
     fn reader(
         &mut self,
         node: usize,
         at: usize,
         (source, port): (&str, &str),
         options: &Options,
-        is_input: bool,
+        input: Option<&Entry>,
     ) {
-        let line = self.line(at);
+        let (line, is_input) = (self.line(at), input.is_some());
         let output = self.out.outside.output(source, port);
         if source == "show" {
             self.beside_a_show(node, port);
@@ -419,10 +426,15 @@ impl<'a> Walk<'_, 'a> {
         let mut events = reads_all;
         if let Some(output) = output {
             let of = &self.out.outside.outputs[output];
-            events |= of.events;
-            let has_no_start = options.init.is_none() && of.init.is_none();
+            // What `show` sends to an input has the type of the input itself (SRC-08), also where an island before it
+            // has the same names (E-NAME-02).
+            let own = input.filter(|entry| entry.from.is_none());
+            let of = own.map_or((of.events, of.init), |own| (own.events, own.options.init));
+            events |= of.0;
+            let begins = of.1.is_some() || self.out.outside.outputs[output].before.is_some();
+            let has_no_start = options.init.is_none() && !begins;
             // PORT-21: at an input that names events its head is not written as one.
-            let is_too_much = of.events && !is_input && (options.read || options.init.is_some());
+            let is_too_much = of.0 && !is_input && (options.read || options.init.is_some());
             let is_a_control = self.out.outside.sources.control(output).is_some();
             if !events && has_no_start {
                 self.found("E-PORT-02", line);
@@ -434,6 +446,14 @@ impl<'a> Walk<'_, 'a> {
             if reads_all && is_a_control {
                 self.open_at(node, SIGNATURES);
             }
+        }
+        // What a `Folder` says of each file, whether it was written, is a `Result` (FILE-89).
+        let devices = &self.out.outside.sources.devices;
+        let is_a_result = devices.iter().any(|of| {
+            matches!(of.kind.ports, Ports::Files(name) if name == port) && of.name == source
+        });
+        if is_a_result && output.is_some() {
+            self.open_at(node, part::LIBRARY);
         }
         self.out.roles[node] = Role::Read(self.out.outside.reads.len());
         self.reads_from(Read {

@@ -1,0 +1,221 @@
+//! What the outputs for sound play (`87-files`): the voices that a program gives to them tick by tick, and what the host
+//! does with each. How it mixes them, the model does not compute (FILE-09): that is up to a [`Speaker`].
+//!
+//! [`Speaker`]: crate::media::Speaker
+
+use std::collections::HashMap;
+
+use crate::effect::Goal;
+use crate::island::SECOND;
+use crate::media::{Does, Played, Sounding};
+use crate::port::{Outside, Owner, Turn};
+use crate::read::Tree;
+use crate::scope::Scoped;
+use crate::{Effect, Step, Value, Voice};
+
+/// How far a sound may be from the time that the program names, and still goes on (FILE-08).
+const NEAR: i128 = SECOND / 25;
+
+/// The voices at the outputs, each output by its name.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sounds {
+    outputs: HashMap<String, Vec<Run>>,
+    /// How many voices there were.
+    voices: u64,
+}
+
+/// A voice from tick to tick.
+#[derive(Clone, Debug)]
+struct Run {
+    voice: u64,
+    /// The film or the sound.
+    name: String,
+    /// Which `audio` gives it; none where another version of the program gave it, whose nodes had other numbers.
+    call: Option<Vec<Step>>,
+    /// When its last tick lay, and which time the program named in it.
+    at: i128,
+    time: i128,
+    does: Does,
+    place: i128,
+    /// How loud it was in the tick before, and is in this one.
+    factor: [f32; 2],
+}
+
+impl Sounds {
+    /// What a tick of an island gives to outputs for sound, each with its name. Where it gives nothing to one, the voices
+    /// there end (FILE-12).
+    pub(crate) fn hear(
+        &mut self,
+        (tree, scoped): (&Tree<'_>, &Scoped),
+        turn: &Turn<'_>,
+        sent: &[(Goal, Effect)],
+    ) -> Vec<(String, Played)> {
+        let outside = &scoped.outside;
+        let sounds = || outside.sounds.iter().filter(|of| of.is_whole);
+        let mut given: Vec<(&str, &[Voice])> = Vec::new();
+        for of in sounds().filter(|of| of.by == turn.owner) {
+            let name = outside.sinks[of.sink].name.as_str();
+            if !given.iter().any(|given| given.0 == name) {
+                given.push((name, last_to(outside, of.sink, sent)));
+            }
+        }
+        if turn.owner == Owner::Main {
+            // To these another version gave something, and this one does not (DEVICE-64).
+            let is_given = |name: &str| sounds().any(|of| outside.sinks[of.sink].name == name);
+            let mut silent = Vec::new();
+            self.outputs.retain(|name, runs| {
+                let is_silent = !runs.is_empty() && !is_given(name);
+                silent.extend(is_silent.then(|| name.clone()));
+                !is_silent
+            });
+            return self.heard(&given, (tree, scoped), turn, silent);
+        }
+        self.heard(&given, (tree, scoped), turn, Vec::new())
+    }
+
+    fn heard(
+        &mut self,
+        given: &[(&str, &[Voice])],
+        (tree, scoped): (&Tree<'_>, &Scoped),
+        turn: &Turn<'_>,
+        silent: Vec<String>,
+    ) -> Vec<(String, Played)> {
+        let (at, lasts) = (turn.clock.time(turn.k), turn.clock.time(1));
+        let devices = &scoped.outside.sources.devices;
+        let sounding = |run: &Run| {
+            let device = devices.iter().position(|of| of.name == run.name);
+            Sounding {
+                voice: run.voice,
+                name: run.name.clone(),
+                of: device.and_then(|device| turn.content(scoped, device)),
+                loops: device.is_some_and(|device| devices[device].says(tree, ":loop", "true")),
+                does: run.does,
+                place: run.place,
+                time: run.time,
+                factor: run.factor,
+            }
+        };
+        let mut heard: Vec<(String, Played)> = Vec::new();
+        for (name, voices) in given {
+            let before = self.outputs.remove(*name).unwrap_or_default();
+            if before.is_empty() && voices.is_empty() {
+                continue;
+            }
+            let runs = self.go_on(before, at, voices);
+            let voices = runs.iter().map(sounding).collect();
+            heard.push((name.to_string(), Played { at, lasts, voices }));
+            self.outputs.insert(name.to_string(), runs);
+        }
+        let silent = silent.into_iter().map(|name| {
+            let voices = Vec::new();
+            (name, Played { at, lasts, voices })
+        });
+        heard.extend(silent);
+        heard
+    }
+
+    /// The voices of an output in the next tick. The n-th that the same `audio` gives goes on with the n-th that it gave
+    /// before (FILE-96).
+    fn go_on(&mut self, before: Vec<Run>, at: i128, voices: &[Voice]) -> Vec<Run> {
+        let mut before: Vec<Option<Run>> = before.into_iter().map(Some).collect();
+        // Mostly they come in the same order again.
+        let mut next = 0;
+        let mut goes_on = |voice: &Voice| {
+            let is_it = |run: &Option<Run>| {
+                run.as_ref().is_some_and(|run| match &run.call {
+                    Some(call) => *call == voice.call,
+                    None => run.name == voice.name,
+                })
+            };
+            let first = before.iter().position(|run| run.is_some());
+            let place = match before.get(next).is_some_and(is_it) && first == Some(next) {
+                true => next,
+                false => before.iter().position(is_it)?,
+            };
+            next = place + 1;
+            before[place].take()
+        };
+        let mut runs = Vec::with_capacity(voices.len());
+        for voice in voices {
+            runs.push(match goes_on(voice) {
+                Some(run) => run.goes_on(at, voice),
+                None => {
+                    self.voices += 1;
+                    Run::begins(self.voices, at, voice)
+                }
+            });
+        }
+        runs
+    }
+
+    /// The same voices for another version of the program.
+    pub(crate) fn of_another_version(&self) -> Sounds {
+        let mut sounds = self.clone();
+        for run in sounds.outputs.values_mut().flatten() {
+            run.call = None;
+        }
+        sounds
+    }
+}
+
+impl Run {
+    /// In its first tick a voice waits (FILE-10).
+    fn begins(voice: u64, at: i128, of: &Voice) -> Run {
+        Run {
+            voice,
+            name: of.name.clone(),
+            call: Some(of.call.clone()),
+            at,
+            time: of.time,
+            does: Does::Waits,
+            place: of.time,
+            factor: [of.factor; 2],
+        }
+    }
+
+    fn goes_on(self, at: i128, of: &Voice) -> Run {
+        let place = match self.does {
+            Does::Waits => self.place,
+            Does::Plays | Does::Jumps => self.place + at - self.at,
+        };
+        let (does, place) = if of.time == self.time {
+            (Does::Waits, of.time)
+        } else if (place - of.time).abs() <= NEAR {
+            (Does::Plays, place)
+        } else {
+            (Does::Jumps, of.time)
+        };
+        Run {
+            call: Some(of.call.clone()),
+            name: self.name,
+            voice: self.voice,
+            at,
+            time: of.time,
+            does,
+            place,
+            // FILE-23.
+            factor: [self.factor[1], of.factor],
+        }
+    }
+}
+
+/// The voices that a tick gives to an output: of several times the last counts (DEVICE-65).
+fn last_to<'s>(outside: &Outside, sink: usize, sent: &'s [(Goal, Effect)]) -> &'s [Voice] {
+    let goes_there = |goal: Goal| match goal {
+        Goal::Shown(to) => to == sink,
+        // PORT-45.
+        Goal::Main(output) | Goal::Own(output) => outside.outputs[output].to == Some(sink),
+        Goal::Told(_) | Goal::Stored(_) | Goal::None => false,
+    };
+    let last = sent.iter().rev().find(|(goal, _)| goes_there(*goal));
+    match last {
+        Some((
+            _,
+            Effect {
+                value: Value::Audio(voices),
+                ..
+            },
+        )) => voices,
+        _ => &[],
+    }
+}

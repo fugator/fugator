@@ -36,6 +36,14 @@ pub(super) enum Name {
     /// A point of show time, and a span of it (TIME-02).
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     /// A vector (LIB-30) or a colour (LIB-43).
@@ -99,9 +107,10 @@ pub(super) const DURATION: Type = Type::Con(9);
 pub(super) const WALL_TIME: Type = Type::Con(10);
 pub(super) const DATE: Type = Type::Con(11);
 pub(super) const TIME_OF_DAY: Type = Type::Con(12);
+pub(super) const AUDIO: Type = Type::Con(13);
 
 /// Their names, in the order of their numbers.
-const FIRST: [Name; 13] = [
+const FIRST: [Name; 14] = [
     Name::Any,
     Name::Int,
     Name::Float,
@@ -115,6 +124,7 @@ const FIRST: [Name; 13] = [
     Name::Civil(Civil::WallTime),
     Name::Civil(Civil::Date),
     Name::Civil(Civil::TimeOfDay),
+    Name::Audio,
 ];
 
 /// A type of civil time.
@@ -787,6 +797,9 @@ impl Types {
             Name::Id => Declared::Id,
             Name::ShowTime => Declared::ShowTime,
             Name::Duration => Declared::Duration,
+            Name::Audio => Declared::Audio,
+            Name::ToWrite { is_a_picture } => Declared::ToWrite { is_a_picture },
+            Name::OscMessage => Declared::OscMessage,
             Name::Civil(of) => Declared::Civil(of),
             Name::Vector(of) => Declared::Vector(of),
             Name::Events => Declared::Events(Rc::new(part(0)?)),

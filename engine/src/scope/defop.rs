@@ -44,6 +44,14 @@ pub(crate) enum Declared {
     Unit,
     ShowTime,
     Duration,
+    /// Sound that is played as a whole (FILE-19).
+    Audio,
+    /// What a `Folder` takes (FILE-88): with a picture a `WriteImage`, else a `WriteText`.
+    ToWrite {
+        is_a_picture: bool,
+    },
+    /// What an `OscOut` takes (DEVICE-90).
+    OscMessage,
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     Id,
@@ -89,6 +97,11 @@ impl Declared {
         Some(match name {
             "ShowTime" => Declared::ShowTime,
             "Duration" => Declared::Duration,
+            "Audio" => Declared::Audio,
+            "WriteText" | "WriteImage" => Declared::ToWrite {
+                is_a_picture: name == "WriteImage",
+            },
+            "OscMessage" => Declared::OscMessage,
             "Camera" => Declared::Camera,
             _ if let Some(of) = Civil::named(name) => Declared::Civil(of),
             _ => Declared::Vector(Vector::named(name)?),
@@ -140,7 +153,7 @@ fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
         ("Anim", _) => part::LIBRARY,
         ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
-        ("NoteEvent" | "ControlChange" | "TouchPoint" | "OscMessage" | "Audio", 0) => part::DEVICES,
+        ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         _ => return None,
     })
 }
