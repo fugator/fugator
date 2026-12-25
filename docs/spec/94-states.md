@@ -334,7 +334,6 @@ def way_in_states(node, k, facts):
 
 
 WAYS.append(way_in_states)
-OWN_NEEDS.append('states')                                # it computes each of its parts itself
 CELLS.append(lambda facts: [(node, 'der Zustand eines states') for node in facts.notes.get('states', [])])    # STATES-05
 AT_TICK_DT.append(lambda facts: facts.notes.get('states', []))                        # it counts how long its state holds
 ```

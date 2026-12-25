@@ -6,6 +6,7 @@ date: 2026-12-24
 needs:
   - "[[83-state-operators]]"
   - "[[87-files]]"
+  - "[[88-failure]]"
   - "[[91-sequences]]"
 ---
 # Timeline
@@ -113,16 +114,15 @@ NO_PAIRS.append('Timeline')
 LEAVES_READ.append('Timeline')
 
 
-def way_from_a_key(node, k, facts):
-    """The value of a Key goes to what reads its Track (FAIL-37)."""
-    if len(node.path) != 3 or not noted(facts.top[node.path[0]], 'timelines', facts):
+def way_from_a_track(node, k, facts):
+    """What stands in a Track goes to what reads it (FAIL-37)."""
+    if not noted(node, 'timelines', facts):
         return None
-    track = facts.top[node.path[0]].items[node.path[1]]
-    return [n.path for n in facts.notes.get('timeline-reads', []) if n.items[0].text in READS_TRACK and named_part(n, facts)
-            and track_named(n, facts) is track], [], []
+    name = text_of(node.items[1]), text_of(node.items[k].items[1])
+    return [n.path for n in facts.notes.get('timeline-reads', []) if named_in(n) == name], [], []
 
 
-WAYS.append(way_from_a_key)
+WAYS.append(way_from_a_track)
 
 
 def said_of(facts, rule, code='E-TIMELINE-01'):
@@ -218,9 +218,9 @@ def timeline_named(name, trees):
 
 def scan_timeline_read(node, scope, owner, facts):
     facts.note('timeline-reads', node)
-    if len(node.items) > 1 and is_blank(node.items[1]):   # it names a part once the hole is filled
-        facts.note('holes', node.items[1])
-        leave_open(facts, 'library', f'Operator {node.items[0].text} an einem Loch in Zeile {node.line}')
+    for hole in filter(is_blank, node.items[1:2]):        # it names a part once the hole is filled
+        facts.note('holes', hole)
+        leave_open(facts, 'library', f'{text_of(node)} in Zeile {node.line}')
     for x in node.items[2:]:
         if not is_keyword(x):
             scan(x, scope, owner, facts)

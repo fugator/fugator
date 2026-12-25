@@ -688,3 +688,24 @@ Eine Durchsicht mit frischem Kontext hat den Bau einmal gegen den entschiedenen 
 - R9 sagt zu `kern.md` 1.4 das Falsche: `StateMachine` steht dort nicht. Dort steht, dass man eine Deklaration im Code beim Namen nennt, „(`(run Modus …)`)“, und dass sie in einer Island ausgewertet wird. Mit `states` hat der Korpus dafür kein Beispiel mehr; ob eine andere Deklaration es braucht, sagen NK und NI.
 - Vier entschiedene Sätze über Dateien bekommen eine Ausnahme: [[FILE-02]] durch `LINE-10` (eine Spur braucht ihre Stelle), [[FILE-12]] durch `LINE-36` (jeder `Clip` eine Stimme), [[FILE-27]] durch `LINE-31` (`:size` zählt in einer Spur nicht) und [[FILE-76]] durch `LINE-38`. An ihrem Wortlaut ändert sich nichts.
 - P16 und P17 gelten mit Karte 10 so: Mehr als vier Ticks auf einmal sind ein Sprung, vorwärts wie rückwärts, und eine Marke am Anfang eines Kreises zündet bei jedem Durchgang, wenn der Kreis länger ist als fünf Ticks.
+
+## Nachtrag 4, 25.12.2026, 00:25 Uhr UTC: Wenn ein Wert fehlt
+
+Zwei Pakete kamen vor diesem auf `main`: Löcher und Fehler ([[ADR-0125]]) und die offenen Fragen der zweiten Runde ([[ADR-0150]]). Seitdem kann ein Ausdruck in einem Tick ohne Wert bleiben, weil etwas scheitert oder weil an seiner Stelle noch ein Loch steht. Was ein `states` dann tut, sagte bisher niemand: Es ist eine Kernform, und die Sätze darüber zählen nur die auf, die es schon gab ([[FAIL-05]]). Ohne eigenen Satz bliebe das ganze `states` ohne Wert, sobald eine Bedingung fehlt; ein Pfeil, an dem jemand gerade schreibt, hielte die Show an.
+
+**Drei Sätze mehr**
+
+- `STATES-31`: „Fehlt in einem Tick der Wert hinter `:after` oder `:when` einer Zeile oder der ihres Ziels, trifft sie in diesem Tick nicht zu.“
+- `STATES-32`: „Fehlt in einem Tick der Wert hinter `:events`, kommt in ihm kein Event an.“
+- `STATES-33`: „Ein `states` beginnt in dem ersten Tick, in dem `start` einen Wert hat; bis dahin hat es keinen.“
+
+Sie folgen dem, was für einen Ablauf schon gilt: Ein Warteschritt endet nicht in einem Tick, in dem seiner Bedingung der Wert fehlt ([[STEP-57]]), und ein `prev` ohne Startwert hat noch keinen ([[FAIL-09]]). Der Zustand gilt also weiter, und die anderen Pfeile gehen.
+
+Dagegen spricht: Ein Pfeil, dessen Bedingung jedes Mal scheitert, geht still nie. `check` weist darum auf jede Stelle hin, an der etwas scheitern kann, und nennt den Zustand, der dann bleibt, wo er ist ([[FAIL-37]]).
+
+**Was ohne neuen Satz gilt**
+
+- `playhead` und `passed?` sind Operatoren mit Zustand: Fehlt ihnen ein Wert, stehen sie in diesem Tick ([[FAIL-03]]). In einem GPU-Körper sind sie jetzt `E-TYP-09`, weil sie eine Zeit halten ([[STATE-40]]); vorher hielt das Modell dort an.
+- Ein Wert an einem `Key`, der scheitert, fehlt nur an den Stellen der Spur, die ihn brauchen ([[FAIL-02]]), und der Hinweis nennt, was von der Spur abhängt ([[FAIL-37]]).
+- Ein Loch in einer `Timeline` ist kein Fehler ([[HOLE-02]]). Rechnen kann das Modell ein Programm mit einem Loch in einer Deklaration noch nicht; das gilt für jede Deklaration.
+- Ein Zuordnungshinweis nennt eine Gruppe wie den Zweig eines `match` ([[SWAP-41]], [[STATES-28]]).

@@ -95,6 +95,11 @@ Steht dort noch ein Loch, ist das kein Fehler ([[HOLE-02]]); das Modell hält an
 (track _ (seconds 0.0))
 ```
 
+```pycon
+>>> gather(read('(track _ _)')).undetermined
+['library: (track _ _) in Zeile 1']
+```
+
 Nennt eine Form keinen Teil, ist das der einzige Fehler an ihr ([[TYPE-25]]):
 
 ```fuga finding=E-TIMELINE-02@2

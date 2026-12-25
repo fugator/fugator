@@ -66,6 +66,12 @@ Ein Wert, der scheitert, fehlt nur an den Stellen, die ihn brauchen ([[FAIL-02]]
   (send (track stueck.wind (seconds s)) -> p))
 ```
 
+```pycon
+>>> p = '(Timeline t (Track a (Key 0:00 9.0)) (Track b (Key 0:00 (raise "leer"))))\n(do (send (track t.a (seconds 0.0)) -> q) (send (track t.b (seconds 0.0)) -> p))'
+>>> [f.text for f in fails_unseen(gather(read(p)))]
+['hier kann etwas scheitern (raise in Zeile 1); dann bleibt ohne neuen Wert: die Wirkung an p']
+```
+
 ## Modell
 
 ```python
