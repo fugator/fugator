@@ -763,9 +763,12 @@ engine does not yet take from the computer itself (#733).
 - A value is an expression over the definitions of the program, as in a script. A line of a script lies in the text of
   the last module, which reads its names (`72-sources`). So `play` puts one more module behind the others of a
   program of several, `(module outside)`, with a `use` of each module that the program reaches and a prefix for it:
-  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. No module
-  of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of several versions gets
-  none, and `run` adds none. A line that the engine
+  a line calls `viertel` of the module `technik` by `technik/viertel`, whichever module is the last one. The prefix
+  is the name of the module, with a `-` for each point in it, as a prefix is one word: `geraete-osc/x` for `x` of
+  `geraete.osc`. Where that is another name or a program names an `outside` of its own, a number stands behind it, as
+  the recording shows. What a module keeps `:private` no line can name (MOD-26), and nothing of a root that has no
+  `(module …)`. No module of the program reaches `outside`, so it changes nothing about the run (MOD-33). A file of
+  several versions gets none, and `run` adds none. A line that the engine
   cannot take, such as `1` for a Control of `Float` or one that is no text in UTF-8, is refused with the
   reason, and the run goes on as if it had not come. The reasons are those of the engine where it stops.
 - A number, `true`, a string, a keyword, a day, a time of day, and `list`, `vec2`, `vec3`, `ivec2`, `ivec3`,
@@ -804,9 +807,9 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - A message that no entry takes, by its address or by what it holds, does nothing (DEVICE-12). The command says
   so once for each address, up to 100 of them in each version. It says so, too, where the entry has a type that
   the engine lacks, such as `TouchPoint` (#598), and where no line can write the value: it needs `vec2` or
-  another name of the library that the module that reads the line gives a meaning of its own, or a type that this
-  module does not see, or lies more than 64 values deep. In a program of several modules that module is `outside`,
-  which defines nothing itself and sees all that the others do not keep `:private`.
+  another name of the library that the program gives a meaning of its own where the line is read, or a type that no
+  line can name, or lies more than 64 values deep. In a program of several modules `outside` reads the line, so the
+  type of an entry is not to be `:private`, and a root with such a type and a device needs a `(module …)` (#804).
 - An entry takes a `Date` and a `TimeOfDay` from a text, and a `WallTime` also from a number, but not from one of
   32 bits (TIME-40, TIME-41, DEVICE-96). A program names such a point only by what the clock of the computer shows
   at it (TIME-33), and so does the line that delivers it, `sensor seit (wall-time 2026-12-24 18:29:50)`. The engine

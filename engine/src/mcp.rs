@@ -90,9 +90,10 @@ const TOOLS: [Tool; 6] = [
         name: "send",
         reads_only: false,
         says: "Sends lines to the program that plays, each a Control with its value, such as speed \
-               1.5, or a trigger. Gives which it took, with the tick \"at\" of show, 120 in a second, \
-               and \"after\", the number of the tick before it as look counts them, 60 in a second; and \
-               which it refused, with the reason.",
+               1.5, or a trigger. In a program of several modules the name of a module stands in \
+               front of what it defines: speed (technik/half). Gives which it took, with the tick \
+               \"at\" of show, 120 in a second, and \"after\", the number of the tick before it as look \
+               counts them, 60 in a second; and which it refused, with the reason.",
         takes: &["lines"],
     },
     Tool {
