@@ -5,7 +5,8 @@
 //! - [`literal`]: leaves that are values;
 //! - [`operators`]: calls of the eight operators (`20-expressions`);
 //! - [`library`]: calls of the names of the library over single numbers and `Bool`, and [`components`]
-//!   of those that go over all the components of a vector (`73-library`, `79-poses`);
+//!   of those that go over all the components of a vector (`73-library`);
+//! - [`composed`]: those that are made of others (`78-math`), and [`spatial`] of them those over poses (`79-poses`);
 //! - [`generic`]: `Some`, `None` and `or-else` (`73-library`);
 //! - [`lists`]: the functions over lists that the library gives (`73-library`);
 //! - [`text`]: the functions over text and `format` (`82-text`);
@@ -100,6 +101,7 @@ mod renew;
 mod retain;
 mod same;
 mod sequence;
+mod spatial;
 mod state;
 mod stateful;
 mod stored;
@@ -693,7 +695,9 @@ impl<'t> Walk<'t, '_, '_> {
                 Task::each(instance, args, active)
             }
             Role::Texel { raster, place, .. } => Task::each(instance, [*raster, *place], active),
-            Role::Vector { parts, .. } => Task::each(instance, parts.iter().copied(), active),
+            Role::Vector { parts, .. } | Role::Merge(parts) => {
+                Task::each(instance, parts.iter().copied(), active)
+            }
             Role::Record { values, .. } => {
                 Task::each(instance, values.iter().map(|&(_, value)| value), active)
             }
@@ -748,10 +752,7 @@ impl<'t> Walk<'t, '_, '_> {
                 literal::literal(text, self.typed.floats[id], active)
             }
             Role::Operator(op) => self.compute_operator(at, self.arguments(id), *op, active)?,
-            Role::Named { op, args } => {
-                let op = op.expect("the checker passes no call that does not fit");
-                self.compute_operator(at, args, op, active)?
-            }
+            Role::Named { op, args, .. } => self.compute_operator(at, args, *op, active)?,
             Role::Constant(x) => Column::new(Data::Float(vec![*x; active.len()]), active),
             Role::Name(used) => self.compute_name(at, *used, active)?,
             Role::Body { bound, body } => self.compute_body(instance, bound, body),
@@ -854,6 +855,7 @@ impl<'t> Walk<'t, '_, '_> {
             Role::Content { of, .. } => self.compute_content(at, *of, active),
             Role::Save { of, value, .. } => self.compute_save(at, *of, *value, active)?,
             Role::Fired(_) => self.compute_fired(at, active),
+            Role::Merge(args) => self.compute_merge(instance, args, active)?,
             Role::Moment(moment) => self.compute_moment(at, *moment, active)?,
             Role::Status { of, status } => {
                 Column::of(&self.status(*of, *status)?, &active, &self.scoped.types)

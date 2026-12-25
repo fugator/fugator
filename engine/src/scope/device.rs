@@ -279,7 +279,11 @@ impl<'a> Walk<'_, 'a> {
         let outputs = children.get(2..).unwrap_or_default();
         let is_first = !self.out.outside.has_a_venue;
         if name.is_none() || !self.names_only_outputs(outputs) {
-            return self.hole(node, part::LIBRARY);
+            let mut parts = outputs
+                .iter()
+                .flat_map(|&output| self.tree.children(output));
+            let falls_back = parts.any(|&k| self.leaf(k) == Some(":fallback"));
+            return self.hole(node, if falls_back { FALLBACKS } else { part::LIBRARY });
         }
         self.out.outside.has_a_venue = true;
         self.out.roles[node] = Role::Source(None);

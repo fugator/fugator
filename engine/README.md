@@ -21,8 +21,6 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326);
 - the devices `MidiIn`, `MidiOut`, `Touch` and `Camera` (`86-devices`; #801);
 - what fails in a tick and what catches it, such as `raise`, `try` and `Result`, and what a program gives beside a
   hole `_` (`88-failure`; #754);
@@ -35,7 +33,7 @@ Tick"); where `main` has no expression, a tick has no value (TICK-04). It comput
 the value of `main`, a cell or an effect needs it (INCR-01, INCR-27), once in the tick. It computes in
 columns with masks (ADR-0053 sentence 5): the top level is a column of length 1, the body of a
 `for-each` has a lane for each element, and what computes a raster has one for each texel. The warnings
-at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, DATA-32, CAM-09, DRAW-11, DRAW-20,
+at run time (NUM-04, NUM-16, EACH-27, TIME-08, TIME-14, LIB-10, LIB-27, DATA-32, CAM-09, POSE-26, DRAW-11, DRAW-20,
 ANIM-14, ANIM-15) it does not give yet, and the model does not show them either.
 
 **Vectors and colours.** A vector and a colour are records of their components (LIB-30, LIB-32, LIB-42),
@@ -103,6 +101,14 @@ key keep their order. `contains?` and `distinct` compare by a number for each va
 `drop` copy no list. In a body on the GPU `is-none`, `at` and `contains?` have a kernel (TEXT-05): `at` reads the one
 element, `contains?` is a loop over the list.
 
+**Poses.** `Quat`, `Pose` and `Hit` are records of the library beside those of the program (POSE-02, POSE-05,
+POSE-14), numbered behind them, so that a field path, a `with` and a pattern need nothing of their own. What `turn`,
+`place` and the others compute stands once in `src/compute/spatial.rs`, as steps that a column of the CPU or a kernel
+takes, each rounded as the rules write it, so both give the same bits. What `project` computed on the way to a hit
+counts only where there is one (POSE-17). It has no kernel with a `:camera`, of whose angle it needs the tangent, and
+is the one of these names that is not lifted over rasters (LIB-59). The `:pose` of a `draw-strokes` places the points
+of the cut curve after `:grow` and `:offset` (POSE-24).
+
 **Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
 list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
 over the maps of all lanes at once and compares their keys by a number for each (`src/compute/maps.rs`). None of these
@@ -129,14 +135,15 @@ gives the weighted mean of what they give (FADE-17); with a `:time` the weights 
 A run takes the ticks of all islands in the order of their begin (ISLAND-01) and ends with the last tick
 of `main`. A message lies at its output until every island is past the tick that could read it; a tick
 finds by the clock what is delivered to it (ISLAND-03, ISLAND-08, ISLAND-32, ISLAND-33) and reads it as
-PORT-03 to PORT-09 say. A port carries numbers, `Bool`, texts, times, records, enums and lists of them
-(PORT-17). The effects of a tick are the messages `main` sends to its outputs (EFFECT-01, PORT-32), in the
-order EFFECT-14 and EFFECT-15 name. `show` is an island at 120 Hz (PORT-27) that sends what the faders and
-triggers do (SRC-09 to SRC-19). What happens there comes in with the recording (ADR-0053 sentence 5), also
-what a block says in its lines `;; @` (ADR-0091): `Recording::of_block` takes them up, and without it they
-are comments. A time is a whole number of units (TIME-01, TIME-02), and what `seconds` and `cycle` give is
-rounded once from the exact fraction (TIME-10, TIME-12). A call site (RAND-02) is found before the run, the
-way of calls to it in the tick.
+PORT-03 to PORT-09 say. An event keeps where its message stands among those of all islands, also through a
+`for-each` (EACH-03), and by that `merge` leads events together (EACH-33). A port carries numbers, `Bool`,
+texts, times, records, enums and lists of them (PORT-17). The effects of a tick are the messages `main` sends
+to its outputs (EFFECT-01, PORT-32), in the order EFFECT-14 and EFFECT-15 name. `show` is an island at 120
+Hz (PORT-27) that sends what the faders and triggers do (SRC-09 to SRC-19). What happens there comes in
+with the recording (ADR-0053 sentence 5), also what a block says in its lines `;; @` (ADR-0091):
+`Recording::of_block` takes them up, and without it they are comments. A time is a whole number of units
+(TIME-01, TIME-02), and what `seconds` and `cycle` give is rounded once from the exact fraction (TIME-10,
+TIME-12). A call site (RAND-02) is found before the run, the way of calls to it in the tick.
 
 **Days and times of day.** A `WallTime`, a `Date` and a `TimeOfDay` are whole numbers of microseconds or days
 (TIME-21), and `src/civil.rs` counts them as the Gregorian calendar does. A line `;; @ k wall-clock t` sets
@@ -201,8 +208,8 @@ with its sixteen probes and one in its middle (DRAW-40, DRAW-44). Every step ove
 rules write, rounded for itself (`src/draw/steps.rs`). What is left out is only what cannot change a bit: the
 texels that a shape does not reach, found with bounds wide enough for every rounding, and the probes of a
 texel that lies wholly inside or outside a triangle. A target is painted in bands of rows, so that no more
-than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color` and
-`:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
+than a band of probes lies in memory. A slot is a function like others: `:order`, `:width`, `:color`, `:pose`
+and `:grow` compute for each instance, `:vertex` and `:offset` for each vertex or point, and `:fragment` for
 each texel that a shape covers (DRAW-29, DRAW-59). `curve`, `mesh` and `fit-curve` give values of the CPU,
 which lists, records and cells hold like any other; there `points` gives the vertices of a curve (DATA-39) and
 `length-of` its length (DATA-40). What a drawing costs counts as steps of the engine, and what it holds on
@@ -300,6 +307,7 @@ needs it:
   to tick, as in `(prev r img)`, and at a raster or a time that it keeps in an `every-when` or in the payload
   of a case under an `xfade` with a `:time`; at a list or a function as the value so far of a loop; at `first`,
   `last`, `remove-where`, `update-where`, `flatten`, `take`, `take-last`, `drop-last`, `find` and `find-last`;
+  at a `project` with a `:camera`;
   at an `at` in a list that the body computes, as in `(at (for-each [x xs] (* x p.uv.x)) 0)`;
   at two lists with gaps, which a `filter` in the body leaves, beside each other, and at `:wrap` where a later
   list has gaps;
@@ -367,7 +375,7 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library` says itself which one it is. The others are:
+the devices say themselves which one it is, as `device`. The reasons are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -382,10 +390,11 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `native operator` (#755) and `holes` (#754), the parts above;
-- `failure` (#754): the forms of `88-failure`; a way to mix two rasters that does not exist (DRAW-96); an `at!` in a
-  tick in which its list has no such place (DATA-30); and one, or rasters that are lifted together, whose sizes the
-  text does not show to be equal, where something keeps or sends what comes of it: where it fails in a tick, nothing
-  comes (RASTER-24), a cell keeps what it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
+- `failure` (#754): the forms of `88-failure`; the `results` of a `Folder`, which are of its type `Result` (FILE-89); a
+  way to mix two rasters that does not exist (DRAW-96); an `at!` in a tick in which its list has no such place
+  (DATA-30); and one, or rasters that are lifted together, whose sizes the text does not show to be equal, where
+  something keeps or sends what comes of it: where it fails in a tick, nothing comes (RASTER-24), a cell keeps what
+  it had, and a hint says so (FAIL-07, FAIL-37; `src/check/loose.rs`);
 - `sizes that differ in a tick` (#754): where that happens and nothing keeps it;
 - `depth` (#754): more than a thousand calls inside one another (PURE-59), of which the model takes the value for a
   missing one;
@@ -443,7 +452,7 @@ chapters of `docs/spec/`, or the number of an open question:
 
 | Reason | Chapter |
 | --- | --- |
-| `library`, such as a vector in a record, `signatures`, `holes`, `non-finite` | `20-expressions` |
+| `library`, such as a name of it that stands where a value does, as in `(let [f sin] (f 1.0))`, `signatures`, `holes`, `non-finite` | `20-expressions` |
 | `NR-201` | `48-for-each` |
 | `function-inside` | `50-fn` |
 | `options`, `instances` | `52-defop` |
@@ -626,6 +635,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs`, `elements.rs`, `loops.rs` |
 | pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
+| poses: `turn`, `pose`, `place`, `compose`, `invert`, `project` | `library.rs`, `record.rs` | `operators.rs` | `spatial.rs`, `composed.rs` |
 | `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |
@@ -652,7 +662,7 @@ which matches the head or the role of a node and calls into the file of its part
 | `send`, `emit`, `output`, `(nothing)`, `when` | `effect.rs` | `outside.rs` | `effect.rs` |
 | `sequence` and its steps | `sequence.rs` | `sequence.rs` | `sequence.rs` |
 | `defisland` and the words of its head | `island.rs` | `outside.rs` | |
-| `port`, `:in`, `:out`, events and their `count` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
+| `port`, `:in`, `:out`, events, their `count` and `merge` | `port.rs`, `events.rs`, `messages.rs` | `outside.rs` | `port.rs` |
 | `Stored`, `(stored x)`, `Save` | `stored.rs` | `outside.rs` | `stored.rs` |
 | Controls, triggers, `control`, `fired?` | `source.rs` | `outside.rs`, `sources.rs` | `port.rs` |
 | the kinds of device, `Venue`, `osc`, `ok?`, `ready?`, `age` | `device.rs` | `outside.rs` | `port.rs`, `effect.rs` |

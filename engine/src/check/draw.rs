@@ -9,8 +9,7 @@ use super::waiting::Later;
 use super::{Checker, MISFIT, SIGNATURES, raster::ByRaster};
 use crate::draw::{FieldDrawn, Kind};
 use crate::leaf;
-use crate::library::Vector;
-use crate::part::LIBRARY;
+use crate::library::{Spatial, Vector};
 use crate::scope::{
     Declared, Dimensions, Drawing, FIELDS_OF_A_CAMERA, Geometry, Parts, Role, Says,
 };
@@ -317,7 +316,8 @@ impl<'t> Checker<'t, '_> {
         }
     }
 
-    /// What `draw-strokes` reads of an element: from a slot, else from the field of that name (DRAW-55, DRAW-56).
+    /// What `draw-strokes` reads of an element: from a slot, else from the field of that name (DRAW-55, DRAW-56,
+    /// POSE-22).
     fn fields_of_a_stroke(&mut self, id: usize, drawing: &Drawing, element: Type, vertex: Type) {
         let same = self.types.var(self.line(id));
         let wants = self.wants_of_a_stroke(vertex, same);
@@ -332,13 +332,14 @@ impl<'t> Checker<'t, '_> {
         });
     }
 
-    fn wants_of_a_stroke(&mut self, vertex: Type, id: Type) -> [(&'static str, Says, Type); 4] {
+    fn wants_of_a_stroke(&mut self, vertex: Type, id: Type) -> [(&'static str, Says, Type); 5] {
         let curve = Name::Geometry(Geometry::Curve);
         [
             ("curve", Says::Curve, self.types.made(curve, &[vertex])),
             ("width", Says::Width, FLOAT),
             ("color", Says::Color, self.color()),
             ("id", Says::Id, id),
+            ("pose", Says::Pose, self.spatial(Spatial::Pose)),
         ]
     }
 
@@ -355,7 +356,11 @@ impl<'t> Checker<'t, '_> {
             if drawing.option(says).is_none()
                 && let Some(got) = record.and_then(|of| self.field_of_a_record(of, name))
             {
-                self.expect(want, got, node, MISFIT);
+                let at = match says {
+                    Says::Pose => drawing.args[0],
+                    _ => node,
+                };
+                self.expect(want, got, at, MISFIT);
                 fields.push(says);
             }
         }
@@ -365,10 +370,6 @@ impl<'t> Checker<'t, '_> {
                 of: id,
                 node: slot.unwrap_or(node),
             });
-        }
-        // What a pose there does, `79-poses` says.
-        if record.is_some_and(|of| self.scoped.types[of].field("pose").is_some()) {
-            self.unstated.get_or_insert(LIBRARY);
         }
     }
 

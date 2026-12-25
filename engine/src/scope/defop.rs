@@ -19,7 +19,7 @@ use super::{
 use crate::check::LARGE_TYPES;
 use crate::civil::Civil;
 use crate::leaf::{self, Initial, Kind};
-use crate::library::Vector;
+use crate::library::{Spatial, Vector};
 use crate::module;
 use crate::op::Op;
 use crate::part;
@@ -55,6 +55,8 @@ pub(crate) enum Declared {
     /// A point of the wall clock, a day or a time of day (TIME-21).
     Civil(Civil),
     Id,
+    /// `StrokeId` (LIB-58). Its values come from a `Pen` alone, which gives none yet (SRC-05).
+    StrokeId,
     /// A vector (LIB-30) or a colour (LIB-43).
     Vector(Vector),
     /// `(Events A)`: the type of what the events carry (PORT-05).
@@ -103,6 +105,7 @@ impl Declared {
             },
             "OscMessage" => Declared::OscMessage,
             "Camera" => Declared::Camera,
+            "StrokeId" => Declared::StrokeId,
             _ if let Some(of) = Civil::named(name) => Declared::Civil(of),
             _ => Declared::Vector(Vector::named(name)?),
         })
@@ -150,7 +153,6 @@ const DEFAULTS: &str = "default that is no literal";
 /// that is written with so many types. None for a name that nobody knows.
 fn lacking_type(name: &str, count: usize) -> Option<&'static str> {
     Some(match (name, count) {
-        ("StrokeId" | "Hit" | "Pose" | "Quat", 0) => part::LIBRARY,
         ("Result", 1 | 2) | ("Error", 0) => part::FAILURE,
         ("NoteEvent" | "ControlChange" | "TouchPoint", 0) => part::DEVICES,
         _ => return None,
@@ -798,6 +800,9 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
         if let Some(of) = Declared::of_the_library(name) {
             return of;
+        }
+        if let Some(of) = Spatial::named(name) {
+            return Declared::Named(self.out.spatial(of));
         }
         if let Some(geometry) = Geometry::of(name) {
             reading.bare.push((geometry, node));

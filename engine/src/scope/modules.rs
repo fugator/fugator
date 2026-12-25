@@ -23,9 +23,7 @@ impl Walk<'_, '_> {
     pub(super) fn beside_the_top(&mut self, node: usize) {
         let before = self.out.under_unknown.len();
         self.broken(node, "E-FORM-04", &[], Context::default());
-        for unseen in &mut self.out.under_unknown[before..] {
-            unseen.is_in_a_definition = true;
-        }
+        self.are_missed(before);
     }
 
     /// Whether the `use` of a module that does not exist may bring the name at this node: then that the
@@ -106,18 +104,13 @@ impl Walk<'_, '_> {
             let code = match unseen.why {
                 Why::Twice => "E-NAME-06",
                 Why::Hidden | Why::Declared | Why::Head => "E-NAME-07",
-                // The model looks for the pictures of a folder under a `count` (FILE-30), and says that nothing has the
-                // name, whatever the library holds.
                 Why::Library => {
-                    let form = self
-                        .tree
-                        .parent(node)
-                        .and_then(|form| self.tree.call_of(form));
-                    match form {
-                        Some(&[head, of, ..]) if of == node && self.leaf(head) == Some("count") => {
-                            self.unstated_at(node, part::LIBRARY);
-                        }
-                        _ => self.open_at(node, part::LIBRARY),
+                    self.open_at(node, part::LIBRARY);
+                    continue;
+                }
+                Why::Missed => {
+                    if !used.contains(&node) {
+                        self.unstated_at(node, part::FAULT);
                     }
                     continue;
                 }

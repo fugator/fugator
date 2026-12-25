@@ -615,7 +615,7 @@ impl<'t> Builder<'_, 't, '_, '_> {
             }
             Declared::OscMessage => Data::OscMessage(vec![Rc::new((String::new(), Vec::new()))]),
             Declared::Civil(of) => Data::Civil(*of, vec![0]),
-            Declared::Id => Data::Id(vec![Id::new(None, Vec::new())]),
+            Declared::Id | Declared::StrokeId => Data::Id(vec![Id::new(None, Vec::new())]),
             Declared::Keyword => {
                 let word = self.keywords().next().map(|(_, word)| word.into());
                 match word.or_else(|| self.walk.strangers.borrow().first().cloned()) {

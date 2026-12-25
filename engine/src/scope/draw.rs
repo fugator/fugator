@@ -6,7 +6,6 @@
 //! checker finds (`check/draw.rs`).
 
 use super::{Context, Given, Role, Walk};
-use crate::part::LIBRARY;
 
 /// What is made of the vertices of a list, or of its keys.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -72,10 +71,11 @@ pub(crate) enum Says {
     Id,
     Grow,
     Offset,
+    Pose,
 }
 
 impl Says {
-    /// What this word says to `draw` (DRAW-21), or to `draw-strokes` (DRAW-54).
+    /// What this word says to `draw` (DRAW-21), or to `draw-strokes` (DRAW-54, POSE-22).
     fn of(word: &str, over_strokes: bool) -> Option<Says> {
         Some(match (word, over_strokes) {
             (":size", _) => Says::Size,
@@ -93,6 +93,7 @@ impl Says {
             (":id", true) => Says::Id,
             (":grow", true) => Says::Grow,
             (":offset", true) => Says::Offset,
+            (":pose", true) => Says::Pose,
             _ => return None,
         })
     }
@@ -202,9 +203,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             ("draw" | "draw-strokes", Some((args, options))) => {
                 let over_strokes = head == "draw-strokes";
                 let words = words(&options);
-                if over_strokes && words.contains(&":pose") {
-                    self.unstated_at(node, LIBRARY);
-                }
                 let says = words.iter().map(|word| Says::of(word, over_strokes));
                 let values = options.iter().map(|&(_, value)| value);
                 Some(Role::Draw(Drawing {

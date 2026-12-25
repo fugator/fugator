@@ -206,8 +206,15 @@ impl<'t, 'a> Walk<'t, 'a> {
         if let Some(meant) = self.binding_of(name, false) {
             self.out.under_unknown.push(Unseen {
                 binding: meant.binding,
-                is_in_a_definition: false,
+                is_missed: false,
             });
+        }
+    }
+
+    /// Marks what [`Walk::may_be_fixed`] has noted since there were so many: the model does not see it.
+    pub(super) fn are_missed(&mut self, since: usize) {
+        for unseen in &mut self.out.under_unknown[since..] {
+            unseen.is_missed = true;
         }
     }
 

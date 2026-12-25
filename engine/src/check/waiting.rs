@@ -296,6 +296,11 @@ pub(super) enum Later<'a> {
         node: usize,
         out: Type,
     },
+    /// All that a `merge` takes has one type.
+    Merged {
+        args: Vec<Type>,
+        node: usize,
+    },
     /// The type of what `main` sends is the one that an input names which reads it (PORT-42).
     Named {
         of: Type,
@@ -549,6 +554,11 @@ impl<'a> Checker<'_, 'a> {
                 }
             }
             Later::Needs { of, .. } => self.types.open(*of),
+            Later::Merged { args, .. } => {
+                let args = args.iter();
+                args.flat_map(|&of| self.types.open_but_numbers(of))
+                    .collect()
+            }
             // One that is a number has `Hash`, whichever it is.
             Later::PartsOfAMix { of } => self.types.open_but_numbers(*of),
             // What of its parts is open is a number at most (IFACE-15, DATA-38), and of a function nothing counts.
@@ -782,6 +792,7 @@ impl<'a> Checker<'_, 'a> {
             Later::With { of, node } => _ = self.with_of(of, node),
             Later::Covered { of, cases, node } => self.covered(node, of, cases),
             Later::Word { of, leaf } => self.word(of, leaf),
+            Later::Merged { args, node } => self.merged(&args, node),
             Later::Ordering { of, node } => self.ordering(of, node),
             Later::Equality { of, node } => self.equality(of, node),
             Later::Own { call, out } => self.own_sign(&call, out),

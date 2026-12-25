@@ -25,7 +25,7 @@ use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree, apart};
 use crate::scope::{self, CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
-use crate::{Finding, Texels, Value};
+use crate::{Events, Finding, Texels, Value};
 
 /// The reason to stop at a block with a module that no `use` can reach.
 const UNREACHED: &str = "module without a name";
@@ -190,7 +190,7 @@ pub(crate) fn as_written(value: &mut Value) {
                 todo.extend(payload);
             }
             Value::List(values)
-            | Value::Events(values)
+            | Value::Events(Events { values, .. })
             | Value::Curve(values)
             | Value::Mesh(values)
             | Value::Anim(values) => todo.extend(values),
@@ -253,6 +253,9 @@ pub(crate) enum Why {
     /// It has the prefix of a module of the library, and only the library says whether that module
     /// holds it (box `library`).
     Library,
+    /// It has such a prefix and stands under a `count`. There the model says of each that the module does not hold
+    /// it, also of `core/sin`, but where something binds it (MOD-23, #786).
+    Missed,
 }
 
 /// What a name on the top level of a module names.
@@ -1560,6 +1563,14 @@ impl<'a> Within<'_, '_, 'a> {
                             self.unique(of, true, out);
                             kept.insert(of);
                         }
+                        if self.may_be_in_the_library(of) {
+                            let mark = Unseen {
+                                why: Why::Missed,
+                                prefixed: true,
+                                unique: false,
+                            };
+                            out.unseen.insert(of, mark);
+                        }
                         // The model takes a text with a `/` in it for a name with a prefix, too.
                         out.has_a_fault |= self.view.path(of).is_none() && !self.sight.unsure;
                     }
@@ -1656,7 +1667,7 @@ impl<'a> Within<'_, '_, 'a> {
                 prefixed: is_prefixed(first),
                 unique: false,
             };
-            out.unseen.insert(node, mark);
+            out.unseen.entry(node).or_insert(mark);
         }
     }
 
@@ -1761,6 +1772,15 @@ impl<'a> Within<'_, '_, 'a> {
         let is_seen = self.sight.chooses(prefix, name)
             && self.module_of(prefix).is_some_and(|u| u.shows(name));
         is_seen.then_some(word)
+    }
+
+    /// Whether this is a name behind the prefix of a module of the library that this module may hold.
+    fn may_be_in_the_library(&self, node: usize) -> bool {
+        self.view.path(node).is_some_and(|word| {
+            let prefix = word.split_once('/').map(|(prefix, _)| prefix);
+            prefix.is_some_and(|prefix| self.sight.library.contains_key(prefix))
+                && matches!(self.meaning(word).1, None | Some(Why::Library))
+        })
     }
 
     /// The prefix of the word at this node, and what stands behind it.
