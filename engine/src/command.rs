@@ -798,3 +798,44 @@ impl Told {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DEVICE-63: a picture stays until the same output gets another one, and only a new version may turn to
+    /// another output.
+    #[test]
+    fn a_screen_stays_with_its_output() {
+        let given = |target: &str, grey, is_shown| Effect {
+            target: target.to_string(),
+            value: Value::Raster {
+                size: vec![1, 1],
+                texels: crate::Texels::Float(vec![grey]),
+            },
+            is_shown,
+        };
+        let mut screen = Screen::default();
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
+            let shows = screen.shows.as_ref();
+            shows.map(|(name, picture)| (name.clone(), light(picture)))
+        };
+        let shows = |name: &str, grey| Some((name.to_string(), grey));
+        assert_eq!(then(vec![given("a", 0.1, false)]), None);
+        let both = vec![given("a", 0.2, true), given("b", 0.3, true)];
+        assert_eq!(then(both), shows("a", 0.2));
+        assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
+        assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
+
+        screen.is_of_a_version_before = true;
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            screen.shows.as_ref().unwrap().0.clone()
+        };
+        assert_eq!(then(Vec::new()), "a");
+        assert_eq!(then(vec![given("b", 0.6, true)]), "b");
+        assert_eq!(then(vec![given("a", 0.7, true)]), "b");
+    }
+}

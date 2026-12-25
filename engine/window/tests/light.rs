@@ -70,13 +70,15 @@ fn a_gpu_makes_the_numbers_of_the_cpu() {
     };
     let pictures = [
         picture(64, vec![edges.clone()]),
+        // Larger than the one before it, smaller, and as many texels in other rows.
+        picture(256, vec![channel(9)]),
+        picture(64, vec![vec![1.0; 64]]),
+        picture(64, (1..5).map(|_| vec![0.25; 64]).collect()),
         picture(256, (1..5).map(channel).collect()),
         picture(128, (5..9).map(channel).collect()),
-        picture(128, vec![channel(9)]),
-        picture(64, vec![vec![1.0; 64]]),
     ];
     for gpu in Gpu::all() {
-        let mut light = Light::new(&gpu.device);
+        let mut light = Light::new(&gpu.device, &gpu.queue);
         for picture in &pictures {
             let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: None,
@@ -93,15 +95,5 @@ fn a_gpu_makes_the_numbers_of_the_cpu() {
             light.shows(&gpu.device, &gpu.queue, picture, &view);
             assert!(gpu.read(&texture) == picture.rgba());
         }
-    }
-}
-
-/// How much light goes to a device in one piece, it says itself.
-#[test]
-fn a_device_says_how_much_light_it_takes() {
-    for gpu in Gpu::all() {
-        let most = gpu.device.limits().max_storage_buffer_binding_size;
-        assert!(Light::takes(&gpu.device, 1920 * 1080));
-        assert!(!Light::takes(&gpu.device, most / 4 + 1));
     }
 }

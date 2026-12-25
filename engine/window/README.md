@@ -62,9 +62,9 @@ does any rule say that the picture grows with the window. So its size comes from
 pictures out, never a tick.
 
 The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
-of it, to the bit those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
+of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
 by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
-be saved.
+be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.

@@ -12,9 +12,18 @@ pub struct Gpu {
 impl Gpu {
     /// Every GPU of this computer; without one nothing was drawn, so the tests fail.
     pub fn all() -> Vec<Gpu> {
+        Gpu::with(wgpu::Limits::default())
+    }
+
+    /// The same, each opened with these limits.
+    pub fn with(limits: wgpu::Limits) -> Vec<Gpu> {
         let adapters = wgpu::Instance::default().enumerate_adapters(wgpu::Backends::PRIMARY);
         let gpus = wait(adapters).into_iter().map(|adapter| {
-            let (device, queue) = wait(adapter.request_device(&Default::default())).unwrap();
+            let (device, queue) = wait(adapter.request_device(&wgpu::DeviceDescriptor {
+                required_limits: limits.clone(),
+                ..Default::default()
+            }))
+            .unwrap();
             Gpu { device, queue }
         });
         let gpus: Vec<Gpu> = gpus.collect();

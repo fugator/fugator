@@ -2,13 +2,14 @@
 //! the window, and this draws them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
 use fugator::picture::Picture;
-use wgpu::util::DeviceExt;
 
-use crate::light::Light;
+use crate::light::{Light, filled};
 
 /// The texture that holds the picture of the program. It is set with [`Painter::picture`] and not through egui, for
 /// which the CPU would have to make a colour of each of its texels.
@@ -41,6 +42,27 @@ fn texel(corner: Corner) -> @location(0) vec4f {
     return corner.colour * textureSample(image, reads, corner.uv);
 }
 ";
+
+/// Whether this device is lost, from now on. What one asks of it then is not made, and wgpu takes each use of that for
+/// a fault of the program and ends it. So an error counts only as long as the device is there: after that the window
+/// draws into nothing until it looks here and takes another one.
+pub fn is_lost(device: &wgpu::Device) -> Arc<AtomicBool> {
+    let is_lost = Arc::new(AtomicBool::new(false));
+    let lost = Arc::clone(&is_lost);
+    device.set_device_lost_callback(move |reason, why| {
+        if reason != wgpu::DeviceLostReason::Destroyed {
+            eprintln!("lost     the GPU for the window: {why}");
+        }
+        lost.store(true, Ordering::Relaxed);
+    });
+    let lost = Arc::clone(&is_lost);
+    device.on_uncaptured_error(Arc::new(move |error| {
+        if !lost.load(Ordering::Relaxed) {
+            panic!("the GPU for the window: {error}");
+        }
+    }));
+    is_lost
+}
 
 /// Draws the window on a device.
 pub struct Painter {
@@ -168,7 +190,7 @@ impl Painter {
             multiview_mask: None,
             cache: None,
         });
-        let light = Light::new(&device);
+        let light = Light::new(&device, &queue);
         Painter {
             device,
             queue,
@@ -183,12 +205,13 @@ impl Painter {
 
     /// Takes a picture, or says why it cannot.
     pub fn picture(&mut self, picture: &Picture) -> Result<(), String> {
-        let most = self.device.limits().max_texture_dimension_2d;
+        let side = self.device.limits().max_texture_dimension_2d;
+        let all = Light::most(&self.device);
         let (width, height) = picture.size();
         let texels = u64::from(width) * u64::from(height);
-        if width > most || height > most || !Light::takes(&self.device, texels) {
+        if width > side || height > side || texels > all {
             return Err(format!(
-                "a picture of {width}x{height} is larger than what this GPU shows"
+                "a picture of {width}x{height} is larger than this GPU shows: {side} texels a side, and {all} in all"
             ));
         }
         let extent = extent([width, height]);
@@ -345,15 +368,7 @@ impl Painter {
             let to = indices.len() as u32 / 4;
             parts.push((mesh.texture_id, clip, from..to, base as i32));
         }
-        let buffer = |contents: &[u8], usage| {
-            let label = Some("window");
-            let init = wgpu::util::BufferInitDescriptor {
-                label,
-                contents,
-                usage,
-            };
-            self.device.create_buffer_init(&init)
-        };
+        let buffer = |contents: &[u8], usage| filled(&self.device, &self.queue, contents, usage);
         let vertices = buffer(&vertices, wgpu::BufferUsages::VERTEX);
         let indices = buffer(&indices, wgpu::BufferUsages::INDEX);
         let mut encoder = self.device.create_command_encoder(&Default::default());

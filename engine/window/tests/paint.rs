@@ -3,6 +3,9 @@
 
 mod gpus;
 
+use std::sync::atomic::Ordering;
+
+use egui::epaint::{ClippedPrimitive, Primitive};
 use egui::{Pos2, RawInput, Rect, Vec2};
 use fugator::Size;
 use fugator::command::{Shown, Told};
@@ -10,7 +13,7 @@ use fugator::picture::Picture;
 use fugator::{Texels, Value};
 use fugator_window::areas::Areas;
 use fugator_window::desk::Desk;
-use fugator_window::paint::{Painter, Target};
+use fugator_window::paint::{PICTURE, Painter, Target, is_lost};
 use fugator_window::performer::{Latest, News};
 use gpus::{Gpu, extent};
 
@@ -52,17 +55,7 @@ fn drawn(
         picture: of,
         late: 0,
     });
-    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-        label: None,
-        size: extent(SIZE),
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: wgpu::TextureDimension::D2,
-        format: FORMAT,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-        view_formats: &[],
-        texture_binding_view_dimension: None,
-    });
+    let texture = target(gpu);
     let view = texture.create_view(&Default::default());
     let points = Vec2::from(SIZE.map(|side| side as f32 / scale));
     let mut areas = Areas::default();
@@ -87,6 +80,21 @@ fn drawn(
 }
 
 const FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// What a window is drawn into here.
+fn target(gpu: &Gpu) -> wgpu::Texture {
+    gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: extent(SIZE),
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: FORMAT,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
 
 fn painter(gpu: &Gpu) -> Painter {
     Painter::new(gpu.device.clone(), gpu.queue.clone(), FORMAT)
@@ -172,26 +180,71 @@ fn the_desk_stands_beside_the_picture() {
     }
 }
 
-/// A picture that no texture holds is refused, and the one before stays.
+/// A picture that is too large for a texture or for the light is refused, and the window goes on.
 #[test]
 fn a_picture_that_is_too_large_is_refused() {
+    let limits = wgpu::Limits {
+        max_storage_buffer_binding_size: 4 * 100,
+        ..Default::default()
+    };
+    for gpu in Gpu::with(limits) {
+        let mut painter = painter(&gpu);
+        assert!(painter.picture(&picture([10, 10])).is_ok());
+        assert!(painter.picture(&picture([101, 1])).is_err());
+    }
     for gpu in Gpu::all() {
         let side = gpu.device.limits().max_texture_dimension_2d;
-        let mut painter = painter(&gpu);
-        assert!(painter.picture(&picture([1, 1])).is_ok());
-        assert!(painter.picture(&picture([side + 1, 1])).is_err());
+        for size in [[side + 1, 1], [1, side + 1]] {
+            assert!(painter(&gpu).picture(&picture(size)).is_err());
+        }
     }
 }
 
-/// A GPU can go while a picture is on its way. The window hears of it afterwards and takes another one.
+/// The size of the picture may change from tick to tick.
 #[test]
-fn a_picture_for_a_gpu_that_is_gone_stops_nothing() {
+fn a_picture_follows_one_of_another_size() {
     for gpu in Gpu::all() {
         let mut painter = painter(&gpu);
-        assert!(painter.picture(&picture([200, 100])).is_ok());
+        for width in [100, 200, 50] {
+            let of = picture([width, SIZE[1]]);
+            let window = drawn(&mut painter, &gpu, &mut alone(), Some(of.clone()), 1.0);
+            let from = (SIZE[0] - width) as usize / 2;
+            assert!(lies_at(&window, &of, [from, 0]), "{width} wide");
+        }
+    }
+}
+
+/// A GPU can go at any time, also while its painter is made or between a picture and the frame with it.
+#[test]
+fn a_gpu_that_is_gone_stops_nothing() {
+    for gpu in Gpu::all() {
+        let texture = target(&gpu);
+        let view = texture.create_view(&Default::default());
+        let mut before = painter(&gpu);
+        assert!(before.picture(&picture([200, 100])).is_ok());
+        let is_lost = is_lost(&gpu.device);
         gpu.device.destroy();
-        for size in [[200, 100], [100, 200]] {
-            assert!(painter.picture(&picture(size)).is_ok());
+        gpu.device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .unwrap();
+        assert!(is_lost.load(Ordering::Relaxed));
+        for mut painter in [before, painter(&gpu)] {
+            for size in [[200, 100], [100, 100]] {
+                assert!(painter.picture(&picture(size)).is_ok());
+            }
+            let target = Target {
+                view: &view,
+                size: SIZE,
+                pixels_per_point: 1.0,
+            };
+            let everywhere = Rect::from_min_size(Pos2::ZERO, Vec2::splat(100.0));
+            let mut mesh = egui::Mesh::with_texture(PICTURE);
+            mesh.add_rect_with_uv(everywhere, everywhere, egui::Color32::WHITE);
+            let primitives = [ClippedPrimitive {
+                clip_rect: everywhere,
+                primitive: Primitive::Mesh(mesh),
+            }];
+            painter.paint(target, &primitives);
         }
     }
 }
