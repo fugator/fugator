@@ -49,7 +49,8 @@ def eval_filter(node, env, run):
         places = [i for i, v in kept]
         return type(xs)(tuple(v if i in places else EMPTY for i, v in enumerate(xs.places)), xs.fills,
                         tuple(i for i in xs.filled if i in places), xs.ring, xs.gpu)
-    return type(no_events(xs, f'filter in Zeile {node.line}'))(v for i, v in kept)
+    values = [v for i, v in kept]
+    return events_at(type(xs), values, [xs.at[i] for i, v in kept]) if isinstance(xs, Events) else type(xs)(values)
 
 
 @form('iterate')

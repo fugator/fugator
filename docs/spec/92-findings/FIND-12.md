@@ -5,7 +5,7 @@ title: "Eine falsch geschriebene Form ist ein Loch"
 status: decided
 decisions:
   - "[[ADR-0109]]"
-implementation: "`apart` und `nameless` in [[20-expressions]]; der Typ ist `ANY` ([[54-types]])"
+implementation: "`apart` und `nameless` in [[20-expressions]]; der Typ ist der eines Lochs ([[54-types]])"
 ---
 # FIND-12 Eine falsch geschriebene Form ist ein Loch
 
