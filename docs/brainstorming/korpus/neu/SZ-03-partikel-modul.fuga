@@ -6,7 +6,7 @@
 (module szenario.partikel)
 (use core input)
 
-(Tracker koerper :api :azure-kinect)                  ; (List Body), jeder mit .id und .hand
+(Tracker koerper :api :azure-kinect)                  ; (List Body), jeder mit .id und Punkten im Raum
 (Control rate        :default 300.0 :range [0 5000])  ; Teilchen je Sekunde und Person
 (Control schwerkraft :default (vec2 0.0 -0.3))
 (Trigger alles-neu)
@@ -18,6 +18,10 @@
 (defop glut [(dt Float)] -> Float
   (let [g (min 1.0 (+ (prev g 0.0) (* 0.5 dt)))] g))
 
+;; wo ein Punkt im Raum auf der Wand liegt: sie ist 2,5 m hoch, ihre Mitte 25 cm ueber dem Sensor
+(defop auf-der-wand [(h Vec3)] -> Vec2 :pure
+  (vec2 (* 0.8 h.x) (* 0.8 (- h.y 0.25))))
+
 ;; Der Akt fuer SZ-07: das Bild dieses Szenarios, ohne output.
 ;; Die Zeit im Akt braucht die Glut nicht.
 (defop glut-akt [(zeit Duration)] -> (Texture Color)
@@ -27,13 +31,13 @@
 
         ;; Zustand je Person, Schlüssel ist die Id des Trackers
         halos  (for-each [b leute :key b.value.id]
-                 (Halo :pos b.value.hand :staerke (glut dt)))
+                 (Halo :pos (auf-der-wand b.value.hand-right) :staerke (glut dt)))
 
         ;; neue Teilchen dieses Ticks an jeder Hand
         neu    (for-each [b leute]
                  (for-each [i (range (spawn-count (control rate) dt))]
                    (let [r (random3 b.value.id i)]
-                     (Teilchen :pos   b.value.hand
+                     (Teilchen :pos   (auf-der-wand b.value.hand-right)
                                :vel   (* (unit-circle r.x) (mix 0.2 0.6 r.y))
                                :alter 0.0
                                :leben (mix 1.0 4.0 r.z)))))

@@ -67,4 +67,4 @@ In einer Island mit `:tick :display`:
 (port bild summe)
 ```
 
-Im Korpus und in den Szenarien bekommen drei Stellen den Hinweis, sobald das Modell ihre Deklarationen kennt: `korpus/19-fehler.fuga` Zeile 40 (`WebSocket`, in `main`), `korpus/neu/SZ-12-garten.fuga` Zeile 67 (`Tracker`, in `main`) und `korpus/neu/SZ-11-timeline-mit-spuren.fuga` Zeile 54 (`OscIn`, in einem Zweig der Island `ablauf`). `OscIn` kennt es seit [[ADR-0124]]; an `WebSocket` und `Tracker` hält es heute an (Kasten `library` in [[20-expressions]]).
+Im Korpus und in den Szenarien bekommen drei Stellen den Hinweis, sobald das Modell ihre Deklarationen kennt: `korpus/19-fehler.fuga` Zeile 40 (`WebSocket`, in `main`), `korpus/neu/SZ-12-garten.fuga` Zeile 67 (die Matte an `OscIn`, in `main`) und `korpus/neu/SZ-11-timeline-mit-spuren.fuga` Zeile 54 (`OscIn`, in einem Zweig der Island `ablauf`). `OscIn` kennt es seit [[ADR-0124]]; an `WebSocket` hält es heute an (Kasten `library` in [[20-expressions]]).
