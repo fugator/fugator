@@ -21,8 +21,8 @@ pub(crate) const THERE: &str = ":there";
 pub(crate) const HEARD: &str = ":heard";
 pub(crate) const CONTENT: &str = ":content";
 
-/// The outputs that have their start value again when a device goes (DEVICE-43).
-const FALLING: [&str; 3] = [HELD, "level", SAMPLES];
+/// The outputs that have their start value again when a device goes (DEVICE-43, TRACK-11).
+const FALLING: [&str; 4] = [HELD, "level", SAMPLES, "bodies"];
 
 /// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
 pub(crate) const HELD: &str = "held";
@@ -73,6 +73,8 @@ enum Carries {
     Samples,
     String,
     Strings,
+    /// The persons that a tracker sees (TRACK-01).
+    Bodies,
 }
 
 const fn events(name: &'static str, carries: Carries) -> Brought {
@@ -97,8 +99,9 @@ impl Brought {
         self.carries == Carries::Strokes
     }
 
-    /// The type of its values, at a device with these options; none where the engine does not know it.
-    pub(crate) fn declared(&self, channels: Option<f64>) -> Option<Declared> {
+    /// The type of its values, at a device with these options; none where the engine does not know it. `body` is the
+    /// number of the type of a person.
+    pub(crate) fn declared(&self, channels: Option<f64>, body: usize) -> Option<Declared> {
         Some(match self.carries {
             Carries::Strokes => return None,
             Carries::Unit => Declared::Unit,
@@ -108,6 +111,7 @@ impl Brought {
             Carries::Level | Carries::Samples => Declared::Float,
             Carries::String => Declared::String,
             Carries::Strings => Declared::List(Rc::new(Declared::String)),
+            Carries::Bodies => Declared::List(Rc::new(Declared::Named(body))),
         })
     }
 
@@ -116,7 +120,7 @@ impl Brought {
         let start = match self.carries {
             Carries::Bool => Value::Bool(false),
             Carries::Level | Carries::Samples => Value::Float(0.0),
-            Carries::Strings => Value::List(Vec::new()),
+            Carries::Strings | Carries::Bodies => Value::List(Vec::new()),
             Carries::Strokes | Carries::Unit | Carries::String => return None,
         };
         (!self.events).then_some(start)
@@ -168,7 +172,7 @@ impl Ports {
     }
 }
 
-static KINDS: [Kind; 16] = [
+static KINDS: [Kind; 17] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -228,6 +232,14 @@ static KINDS: [Kind; 16] = [
             events("text", Carries::String),
             values(HELD, Carries::Strings),
         ]),
+    },
+    Kind {
+        name: "Tracker",
+        options: &[":api", ":device", ":filter", ":timeout"],
+        needed: &[],
+        known_by: &[":api", ":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[values("bodies", Carries::Bodies)]),
     },
     Kind {
         name: "DmxOut",

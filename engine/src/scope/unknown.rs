@@ -15,7 +15,6 @@ use super::{CORE_FORMS, Context, Hole, Role, Step, Walk, rates};
 use crate::civil::{self, Dated};
 use crate::effect::SIGNATURES;
 use crate::leaf::{self, Kind as Leaf};
-use crate::library::Spatial;
 use crate::module;
 use crate::part;
 use crate::read::Tree;
@@ -212,7 +211,7 @@ impl Walk<'_, '_> {
             "Save" => self.nobody_knows(node, SIGNATURES),
             // What the declaration of a case means, no rule says (REC-15), nor what that of a record of the library does.
             "Some" | "None" => self.nobody_knows(node, part::LIBRARY),
-            _ if civil::weekday(head).is_some() || Spatial::named(head).is_some() => {
+            _ if civil::weekday(head).is_some() || self.record_of_the_library(head).is_some() => {
                 self.nobody_knows(node, part::LIBRARY);
             }
             _ => match part::of_declaration(head) {

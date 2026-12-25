@@ -169,17 +169,18 @@ const TYPES: &str = r#"(defrecord Ort (wo Vec3) (nummer Int))
   (i2 IVec2 :init (ivec2 0 0)) (i3 IVec3 :init (ivec3 0 0 0)) (farbe Color :init (rgb 0.0 0.0 0.0))
   (ort Ort :init (Ort :wo (vec3 0.0 0.0 0.0) :nummer 0)) (spur Spur :init (Spur :name "" :punkte (list Vec2)))
   (liste (List Float) :init (list Float)) (orte (Events (List Ort)))
-  (knopf (Events Unit)) (befehl (Events Befehl)) (schlag (Events Float))])
+  (knopf (Events Unit)) (befehl (Events Befehl)) (schlag (Events Float)) (mensch (Events Body))])
 (send (port s zahl) -> zahl) (send (port s ganz) -> ganz) (send (port s wahr) -> wahr)
 (send (port s wort) -> wort) (send (port s v2) -> v2) (send (port s v3) -> v3)
 (send (port s i2) -> i2) (send (port s i3) -> i3) (send (port s farbe) -> farbe)
 (send (port s ort) -> ort) (send (port s spur) -> spur) (send (port s liste) -> liste)
 (send (count (port s orte)) -> orte) (send (count (port s knopf)) -> knopf)
 (send (count (port s befehl)) -> befehl) (send (count (port s schlag)) -> schlag)
+(for-each [k (port s mensch)] (send k -> mensch))
 (send (ready? s) -> bereit)"#;
 
 /// The addresses of its entries, and of the cases of one.
-const ADDRESSES: [&str; 19] = [
+const ADDRESSES: [&str; 20] = [
     "/zahl",
     "/ganz",
     "/wahr",
@@ -199,6 +200,7 @@ const ADDRESSES: [&str; 19] = [
     "/befehl/Zu",
     "/befehl/Alle",
     "/schlag",
+    "/mensch",
 ];
 
 /// What a sender may send, whatever the entry is: each fits some of them.
@@ -237,6 +239,7 @@ fn arguments() -> Vec<Vec<Argument>> {
         ort.to_vec(),
         [ort, [Whole(1), Whole(2), Whole(3), Whole(4)]].concat(),
         zu,
+        [vec![Whole(1)], floats(&[0.1; 12])].concat(),
         vec![Single(1.0), Other],
     ]
 }
@@ -738,7 +741,7 @@ fn an_output_that_the_program_names_keeps_its_value() {
             assert!(same(&host.ticks, &rehearsed(&of, &host)), "{of}");
             host.ticks
         };
-        for name in ["level", "held", "audio", "notes"] {
+        for name in ["level", "held", "audio", "bodies", "notes"] {
             assert!(same(&ticks(name), &ticks("zahl")), "{name} {declared}");
         }
     }
@@ -748,7 +751,8 @@ const BUTTONS: &str = "(Gpio g :pin 17) (Keyboard t) (AudioIn m)\n\
     (Serial a :device \"COM3\" :out [(wert Int :init 1) (zeile (Events String))])\n\
     (send (port t held) -> tasten) (send (if (port g held) 1 0) -> knopf) (send (port m level) -> pegel)\n\
     (for-each [k (port t released)] (send k -> los)) (send (count (port g released)) -> auf)\n\
-    (send (port a wert) -> zahl) (for-each [z (port a zeile)] (send z -> text))";
+    (send (port a wert) -> zahl) (for-each [z (port a zeile)] (send z -> text))\n\
+    (Tracker k) (send (port k bodies) -> leute)";
 
 /// Lines as they are typed, each for its tick of `show`.
 fn typed(lines: &[(u64, &str)]) -> Vec<(u64, Incoming)> {
@@ -757,8 +761,13 @@ fn typed(lines: &[(u64, &str)]) -> Vec<(u64, Incoming)> {
     lines.collect()
 }
 
-/// DEVICE-42, DEVICE-43: a device that goes lets go of what it holds, as if it had said so itself, also where another
-/// version has come in the meantime; at another output holds what it gave last (DEVICE-40).
+/// Two persons before a tracker, the fields of the second in another order.
+const PERSONS: &str = "k bodies [(Body :id 1 :pos (vec3 0.0 0.0 2.0) :head (vec3 0.0 0.625 2.0) \
+    :hand-left (vec3 -0.25 0.0 2.0) :hand-right (vec3 0.5 0.75 1.5)) (Body :hand-right (vec3 1.0 0.5 2.0) \
+    :head (vec3 1.0 0.75 2.5) :id 2 :pos (vec3 1.0 0.0 2.5) :hand-left (vec3 0.75 0.0 2.5))]";
+
+/// DEVICE-42, DEVICE-43, TRACK-11: a device that goes lets go of what it holds, as if it had said so itself, also where
+/// another version has come in the meantime; at another output holds what it gave last (DEVICE-40).
 #[test]
 fn a_device_that_goes_lets_go_of_what_it_holds() {
     let held = [
@@ -767,12 +776,14 @@ fn a_device_that_goes_lets_go_of_what_it_holds() {
         (2, "m level 0.5"),
         (2, "a wert 7"),
         (3, "a zeile \"ab\""),
+        (3, PERSONS),
     ];
     let goes = [
         (8, "t :gone"),
         (8, "g :gone"),
         (8, "m :gone"),
         (8, "a :gone"),
+        (8, "k :gone"),
     ];
     let says_so = [
         (8, "t released \"a\""),
@@ -781,6 +792,7 @@ fn a_device_that_goes_lets_go_of_what_it_holds() {
         (8, "g released"),
         (8, "g held false"),
         (8, "m level 0.0"),
+        (8, "k bodies (list Body)"),
     ];
     let one = played(BUTTONS, 7, typed(&[&held[..], &goes].concat()));
     let other = played(BUTTONS, 7, typed(&[&held[..], &says_so].concat()));
@@ -820,11 +832,23 @@ fn what_is_pressed_is_in_the_recording() {
         (6, "m level 1.0"),
         (7, "a zeile \"x\\ny\""),
         (7, "a zeile \"z\""),
+        (7, PERSONS),
+        (8, "k bodies [1]"),
+        (8, "k leute (list Body)"),
+        (9, "k :gone"),
+        (10, "k bodies (list Body)"),
     ];
     let host = played(BUTTONS, 6, typed(&lines));
     assert!(same(&host.ticks, &rehearsed(BUTTONS, &host)));
     let refused = host.refused.iter().map(|(line, _)| line.as_str());
-    let expected = ["g held true", "t text 1", "t losgelassen \"a\""];
+    let expected = [
+        "g held true",
+        "t text 1",
+        "t losgelassen \"a\"",
+        "k bodies [1]",
+        "k leute (list Body)",
+        "k bodies (list Body)",
+    ];
     assert!(refused.eq(expected), "{:?}", host.refused);
 }
 
@@ -1348,6 +1372,7 @@ fn a_program_goes_on_without_its_devices() {
         "(Gpio s :pin 17)\n1",
         "(Keyboard s)\n1",
         "(AudioIn s)\n1",
+        "(Tracker s)\n1",
     ] {
         let told = performed(of, 3, Vec::new(), |_| {});
         assert!(

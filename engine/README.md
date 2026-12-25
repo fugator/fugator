@@ -885,9 +885,10 @@ The engine opens each `OscIn`, each `OscOut` and each `DmxOut` that a program de
   its `:universe` is not opened (W-HINWEIS-23). A swap opens one again only where something else than its
   entries or its `:timeout` has changed (DEVICE-54).
 - What a `Pen` does the engine does not see; it comes in as lines.
-- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), so each is gone in the
-  beginning, and the command says so. The line `knopf :back` says that it is there, and then lines say what it
-  delivers, such as `knopf pressed`. What the program sends to a `Serial` goes nowhere.
+- A `Serial`, a `Gpio`, a `Keyboard` and an `AudioIn` the engine does not open itself (#802), nor the sensor of a
+  `Tracker` (TRACK-03 to TRACK-06), so each is gone in the beginning, and the command says so. The line `knopf :back`
+  says that it is there, and then lines say what it delivers, such as `knopf pressed`. What the program sends to a
+  `Serial` goes nowhere.
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 

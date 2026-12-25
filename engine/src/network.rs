@@ -38,8 +38,9 @@ const TOO_LONG: i32 = if cfg!(windows) {
 /// Of how many addresses that no entry takes, or whose messages do not go out, the engine says so.
 const MISSED: usize = 100;
 
-/// The kinds that the engine does not open (#802). A `Pen` is none of them: its lines come from whoever has one.
-const ONLY_LINES: [&str; 4] = ["Serial", "Gpio", "Keyboard", "AudioIn"];
+/// The kinds that the engine does not open (#802), and a `Tracker`, for whose sensors it has nothing yet. A `Pen` is
+/// none of them: its lines come from whoever has one.
+const ONLY_LINES: [&str; 5] = ["Serial", "Gpio", "Keyboard", "AudioIn", "Tracker"];
 
 /// The devices of a program that plays.
 pub(crate) struct Network {
