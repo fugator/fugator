@@ -912,24 +912,24 @@ impl<'v, 'c> Swap<'v, 'c> {
             let column = self.refitted(pair, [node, other], cell, column, anew.as_deref())?;
             self.to.values.insert(at, column);
             if is_an_every {
-                self.slower.insert((from, node), at);
-                if let Some(sums) = cells.sums.get(&(from, node)) {
-                    self.to.sums.insert(at, sums.clone());
-                }
+                self.keeps_time((from, node), at);
             }
             if let Some(anew) = anew {
                 self.moved((from, node), at);
                 self.to.forced.insert(at, anew);
             }
         }
-        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13).
-        let looking: Vec<Key> = self.looking.range(range.clone()).copied().collect();
-        for every in looking {
-            let value = cells.values.get(&every);
-            if value.is_none_or(|of| !of.active.contains(&true))
-                && let Some(other) = self.form(found, every.1)?
-            {
-                self.slower.insert(every, (to, other));
+        // One whose value a `reset-when` took still knows what it has seen of its context (ENTER-08, ENTER-13), and one
+        // whose condition or body lacks a value how long that has been so (EVERY-07).
+        let mut without: BTreeSet<Key> = self.looking.range(range.clone()).copied().collect();
+        without.extend(cells.sums.range(range.clone()).map(|(&every, _)| every));
+        without.retain(|every| {
+            let value = cells.values.get(every);
+            value.is_none_or(|of| !of.active.contains(&true))
+        });
+        for every in without {
+            if let Some(other) = self.form(found, every.1)? {
+                self.keeps_time(every, (to, other));
             }
         }
         for (&(_, node), counts) in cells.counts.range(range.clone()) {
@@ -983,6 +983,14 @@ impl<'v, 'c> Swap<'v, 'c> {
             self.to.fades.insert(at, entries);
         }
         Ok(())
+    }
+
+    /// An `every-when` goes to this place of the new version, with the time since its body has run.
+    fn keeps_time(&mut self, every: Key, at: Key) {
+        self.slower.insert(every, at);
+        if let Some(sums) = self.from.sums.get(&every) {
+            self.to.sums.insert(at, sums.clone());
+        }
     }
 
     /// The lanes in which the body of an `every-when` runs once although its condition may not hold: those
