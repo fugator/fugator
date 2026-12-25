@@ -874,7 +874,7 @@ fn opening_a_node_changes_no_place() {
             table.clicks(table.sheet.opener_of("states").expect("a sign"));
         }
         // Another window that begins with what is kept shows the same.
-        let mut other = Table::with(&file, program);
+        let other = Table::with(&file, program);
         let closed = titles.map(|title| other.node(title));
         let again = titles.map(|title| table.node(title));
         let sizes = [&closed, &again].map(|of| of[0].width());
