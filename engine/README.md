@@ -9,8 +9,9 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)). [package/](package/README.md) makes a folder of
-it that starts on Windows with a double click.
+([ADR-0153](../docs/decisions/ADR-0153.md)). [media/](media/README.md) reads the pictures, films and sounds of a
+program that plays, and plays its sound ([ADR-0160](../docs/decisions/ADR-0160.md)).
+[package/](package/README.md) makes a folder of it that starts on Windows with a double click.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26
@@ -24,8 +25,7 @@ The engine has the parts of Fuga that the model has, but for these, at which it 
   `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
   `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
-- the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
-- files, films and what a program writes (`87-files`; #607);
+- the kinds of device but for `OscIn`, `DmxOut`, `Pen` and `AudioOut`, such as those for MIDI (`86-devices`; #598);
 - the clock of the computer and the time zone in which it stands (`74-time`, TIME-22, TIME-23; #733): what
   `wall-clock` shows, only a line of a script or one that comes in while a program plays says so far.
 
@@ -133,10 +133,20 @@ changed, has nothing to say there yet. What reads the clock or its zone where no
 and at the text of a `WallTime` (TIME-23, TIME-43); so the names of a program with such a node are looked
 through twice.
 
-**Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut` and `Pen`, with `ok?`, `ready?` and `age`
-(`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
+**Devices.** Of the kinds of device the engine has `OscIn`, `DmxOut`, `Pen` and `AudioOut`, with `ok?`, `ready?`
+and `age` (`86-devices`). What a device delivers, and that it goes or comes back, happens at `show` like the move of a
 fader, so a recording holds it (ZS-10). What `output` or `:to` gives to a lamp or to an output for a picture is
 an effect of the tick. Only `fugator play` opens a device, below.
+
+**Files.** `Image`, `Images`, `Video`, `Sound` and `File` are devices whose hidden output is what stands in the
+file (`src/medium.rs`, `src/scope/file.rs`): it comes in at `show` like a message, so a recording holds it
+(FILE-65, ZS-10), and stays when what comes later cannot be read (FILE-43). Of a picture, a film and a sound a
+script knows no more than the size, the rate, the length and the names, and the texels of the k-th picture are
+the number k; whoever plays gives the pictures themselves (`Inside` in `src/medium.rs`). `texture` lays a picture
+on a raster of the size that its declaration says (FILE-26 to FILE-29), and the time since an event (FILE-17) is
+state of the place where the call stands. A sound is no samples but voices, each with its source, its time and
+its factor (FILE-07, FILE-20); each keeps the way that leads to its `audio`, over calls and over the elements of a
+`for-each` by their keys, by which it goes on in the next tick (FILE-12). What a program gives to `AudioOut`, `CsvLog` and `Folder` is an effect of the tick.
 
 **Modules and versions.** A block of several modules (`;; ---`) the engine writes as one program: the root
 and every module that `use` reaches (MOD-33), each name that a module defines with the number of its
@@ -359,7 +369,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   type, and where `main` reads an output of its own to which it sends what it reads there;
 - `device` (#598): the other kinds of device, such as `MidiIn` and `Camera`, their functions, and the names
   they bring, such as `TouchPoint`;
-- `file` (#607): what the chapter `87-files` reads from a file;
 - `tick-rate beyond binary32` (#452): the reciprocal of ISLAND-30 is no number a `Float` can hold (NUM-02),
   as at `:tick 165`, and the model gives it in 64 bits;
 - `is over a swap` (#635): where it matters whether a swap sees an `is` as the `match` that it stands for, such as
@@ -463,14 +472,16 @@ A short program can ask for more than any computer does, so there are limits (AD
 | `more lines than the engine counts` | a text with more lines than 32 bits count |
 
 To look at an element or at a byte of a text is a step, and at one of a text whose clusters are counted 16;
-an expression takes one for each of its lanes and 256 more, and where it reads a name from outside a function
-or a `for-each`, some for each of them around it; an instance takes 1024 and 16 for each expression in it. So
-a tick that goes on to this limit takes some seconds and not hours, whatever it computes; on a computer with
-a single thread it can be half a minute. Each step of a delegate counts for each texel. What the CPU computes
-in blocks counts apart: a tick has 17 179 869 184 steps of a kernel there, each for one texel and 16 more for
-a whole block, and what goes beyond them it computes without blocks, so a large raster with a long delegate
-can reach the limit. The rounds of a loop that is a kernel count there, each step of them at least 64 times,
-with the making of the kernel, and not among the elements.
+to compare a number with that of the tick before takes four and a list 16 more, once for what several lists
+share that lie alike in both ticks; an expression takes one for each of its lanes and 256 more, and where
+it reads a name from outside a function or a `for-each`, some for each of them around it; an instance takes
+1024 and 16 for each expression in it. So a tick that goes on to this limit takes some seconds and not
+hours, whatever it computes; on a computer with a single thread it can be half a minute. Each step of a
+delegate counts for each texel. What the CPU computes in blocks counts apart: a tick has 17 179 869 184
+steps of a kernel there, each for one texel and 16 more for a whole block, and what goes beyond them it
+computes without blocks, so a large raster with a long delegate can reach the limit. The rounds of a loop
+that is a kernel count there, each step of them at least 64 times, with the making of the kernel, and not
+among the elements.
 
 ## The files
 
@@ -548,6 +559,13 @@ src/play.rs           a program that runs on while values and new versions come 
 src/command.rs        what one can ask the engine for: data in, data out
 src/json.rs           data as JSON
 src/files.rs          what the commands read from files, also when they change, and write into them
+src/content/          what stands in the file of a program: text, JSON, tables, and the lines of a `CsvLog`
+src/disk/             the files of a program that plays, on the disk: reads, watches and writes them
+src/medium.rs         what stands in a picture, a film or a sound, and how a picture lies on a raster
+src/sound.rs          the voices that a program gives to its outputs, from tick to tick
+src/media.rs          what the engine asks for a file and for an output for sound: `media/` answers
+src/speakers.rs       the outputs for sound of a program that plays
+src/zone.rs           the time zone of the computer
 src/mcp.rs, src/mcp/  the commands for a client of MCP
 src/meaning.rs        what each node of a text is and what each name in it means, also of a program
                       with errors, for the tools that show or change a text
@@ -556,11 +574,13 @@ src/line.rs           the command line, for every program that is the engine
 src/main.rs           the command fugator, below
 tests/                relations every answer keeps, whatever the program (AGENTS.md rule 30); in
                       tests/shared/ programs that the tests of gpu/ use too
+benches/              how long a tick takes, as a report and no check; its programs in benches/programs/
 conformance/          the comparison with the model, on whole and on broken programs, and the lists of
                       reasons to stop
 gpu/                  the part that computes on the GPU, a workspace of its own (ADR-0117)
-window/               the part that opens a window, a workspace of its own too (ADR-0154); only these
-                      two have crates from outside
+window/               the part that opens a window, a workspace of its own too (ADR-0154)
+media/                the part that reads pictures, films and sounds and plays sound, a workspace of its own as
+                      well (ADR-0160); only these three have crates from outside
 deny.toml             the licences those crates may carry (ADR-0083)
 ```
 
@@ -820,6 +840,79 @@ The engine opens each `OscIn` and each `DmxOut` that a program declares (chapter
 - `run` opens nothing. What `main` gives a lamp stands among the effects of its ticks, as in the model; what
   another island gives one `run` does not say.
 
+#### Files it reads and writes
+
+The paths of a program count from the folder in which its file lies (FILE-74):
+
+```
+(defrecord Werk (name String) (hell Float))
+(File werke :file "werke.csv" :type (List Werk) :else (list Werk) :watch true)
+(CsvLog besuch :file "besuch.csv" :type Werk)
+(Folder raus :folder "raus/")
+```
+
+- A `File` is read before the first tick: a table, JSON or a text, as chapter `87-files` says, in UTF-8 or else in
+  Windows-1252. `play` is where one develops, so it reads a file again when it changes, but for one with
+  `:watch false` (FILE-66): once the file has rested for half a second, or each time while it changes for longer
+  than two (FILE-63, FILE-64).
+- What stands in a file becomes the line of a script that says the same, such as `werke [(Werk :name "A" :hell 0.5)]`.
+  So `--record` writes it down, and `run` gives the same evening again without the files (ZS-10).
+- What cannot be read changes nothing for the program but `ok?` (FILE-43, FILE-44), and the command says which file
+  it is, in which line and why. In the beginning the last content holds that could be read (FILE-47): for that the
+  engine keeps a copy of each file in the hidden folder `.fugator/last-read` beside the program, of a file that never
+  rests every other second. Who deletes it loses only that.
+- A file with more in it than the engine takes counts as one that cannot be read: values more than 512 deep in one
+  another, or more than about a million numbers, letters and rows together. A table with a name of ten letters and
+  three numbers in each row can have some 70 000 of them. A file that cannot be opened is tried again each second.
+- The source of a program that a swap brings along is read before the swap; what stands there comes in with its
+  first tick, so the second one is the first to see it (FILE-65). The first one is to see it already (MEDIA-02, #746).
+- A `CsvLog` writes its lines behind those that its file has already, within a quarter of a second (FILE-83). A file with
+  other columns, or one that is no table, is renamed to `besuch-1.csv` first (FILE-82, FILE-97). While it cannot
+  write, or the disk has not answered for two seconds, `ok?` is false, and it holds the last 10 000 lines and tries
+  again once a second (FILE-86); the command says how many went before them. Lines that wait are written also where a
+  swap gives the log another file or takes it away. The column `time` is the clock of the computer in its own time
+  zone, or in the one that the variable `TZ` names.
+- A `Folder` writes a text or a PNG, which takes the place of the old file only once it is all there (FILE-90). The
+  command says which file it could not write and why. The program does not hear of that yet, as the engine lacks
+  the `Result` that `results` delivers (#326). A picture has greys alone (#327). What waits to be written can be as
+  large as 512 MB, some fifteen pictures of 1920 to 1080 texels; what comes on top is missed, and the command says so.
+- When the run ends, the engine waits up to three seconds until all is written, and says what is not. Ctrl-C ends it at
+  once: then the lines of the last quarter of a second and the files that still wait are lost, and a half-written one
+  can stay behind as `.name.number.part`. The line `;; end` on standard input ends it as a whole.
+- On Windows and macOS, too, a path is only right with its capital and small letters (FILE-75): what is called the same
+  but for them is not there, and nothing is written over it.
+- The run reads files between two ticks. A table of 10 000 rows takes about 20 ms, which makes a tick late; one of 1000
+  does not. Each version of the program that comes looks once at every file it names, and reads those again that have
+  changed or whose types have.
+- `run` writes none of these files, and what a source delivers there its lines `;; @` say, not the file. Both commands
+  give the hint `W-HINWEIS-24` where a file is missing or cannot be read as what it is for the program (FILE-72): so
+  `run` says before the show that a table has a fault.
+
+#### Pictures, films and sound
+
+`fugator` itself reads no picture, no film and no sound: `play` says so of each source, and the program goes on as
+without the file. `fugator-media`, built in [media/](media/README.md), takes the same commands and reads them, and
+plays what the program gives to an `AudioOut`. What the engine does with them is the same for whoever reads them:
+
+- `Image`, `Images`, `Video` and `Sound` are read before the first tick, those with `:preload :on-use` or `:on-cue`
+  as soon as the program reads them (FILE-40), and again when they change, like a `File` above. A line of a script
+  such as `film (Video :size (ivec2 1920 1080) …)` stands for each in the recording (ZS-10), so `run` knows without the
+  files how large and how long they are and which picture belongs to each time. It does not know the texels, nor that a
+  picture was not unpacked yet when a tick asked for it, so that the one before it stood or none (FILE-06, FILE-24):
+  there `run` gives another value than the evening did. That is an input of the tick (MEDIA-05, MEDIA-06), and a
+  recording is to hold it (#746).
+- There is no window here, and `--pictures` writes only rasters of `Float`. A picture or a film in colours one sees
+  through a `generate` that takes a channel of it, as in `(let [c (sample a p.uv)] c.g)`.
+- A voice at an `AudioOut` is what one `audio` of the program gives, the n-th time for the n-th voice (FILE-12,
+  FILE-96). Over a swap it goes on where the new version gives the same sound to the same output, each in its order
+  (MEDIA-01). It does so as yet also where the sound has another file under the same name, and there a new one is to
+  begin (#746).
+- A picture on the CPU is slow where it is a value of the program: `(texture bild)` alone takes some 0.3 s for each tick
+  of 1920 x 1080 texels, and what computes over all of them takes longer. A `sample` at one place takes no time to speak
+  of. A program that is too slow loses no tick but falls behind, and its sound goes back to where it is, again and again.
+- `play` says of each source whether it is open, how large and how long it is, or why it cannot be read, and of
+  each output for sound, at which device it plays and how.
+
 #### Changing it while it plays
 
 Save one of its files, and the program goes on as the new version from the next tick of `main` on: with
@@ -919,7 +1012,8 @@ output, and call the same things by the same names.
   and `problem` what else ended it, such as a recording that cannot be written.
 - A `program` is the text itself. A `file` and the `others` are named in the folder that the command was
   given, and so is the new file of a `record`; what lies outside of it, also behind a link, is neither
-  read nor written. Without a folder there are no files.
+  read nor written. That is asked each time before a file is opened, also for a film or a sound that plays.
+  Without a folder there are no files.
 - `run` computes up to 600 ticks, and after twenty seconds it begins no other one of `main`: the answer
   then has those that are done, and `stops` says that the time was over. A `size` has up to 4 194 304
   texels, as 2048x2048 has, and a picture with more of them is not given.
@@ -1006,3 +1100,22 @@ on macOS on ARM, for every pull request that changes something here.
 
 Whether anything would notice a mistake here is asked each night on `main`:
 [mutation/README.md](mutation/README.md) (ADR-0137).
+
+## How long a tick takes
+
+```
+cargo bench --locked --bench ticks
+```
+
+prints for each program in `benches/programs/` how many milliseconds the CPU takes for a tick of it, the best and
+the middle one of nine runs, and which Rust built it. It is a report and no check: nothing passes or fails by a
+time, no pull request waits for it, and at GitHub it does not run. It takes half a minute.
+
+- Reading and checking a program do not count, nor the first ten ticks of a run.
+- A program is a file `*.fuga`: one more in that folder is measured too, and
+  `cargo bench --locked --bench ticks -- FILE...` measures these files instead, from this folder on. What a program
+  gives stands nowhere there (`AGENTS.md` rule 30). Where the engine does not compute one, its line says why.
+- What a program there computes should hang on state, so that it is still computed in each tick where the engine no
+  longer computes what has not changed (INCR-06).
+- Times are compared on one computer only, and there rather by the best run than by the middle one, which grows with
+  what else the computer does. For a change that means: measure `main` and the change right after each other.

@@ -404,6 +404,7 @@ fn performed(
         size: SIZE,
         ticks: Some(ticks),
         lines: &receive,
+        writes: false,
         changes: None,
     };
     let mut told = Vec::new();
@@ -546,6 +547,7 @@ fn a_performance_ends_with_a_problem() {
         size: SIZE,
         ticks: Some(3),
         lines: &lines,
+        writes: false,
         changes: None,
     };
     let picture = project("(generate (rel 1.0) (fn [p] p.uv.x))");

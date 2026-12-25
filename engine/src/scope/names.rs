@@ -160,6 +160,11 @@ impl<'t, 'a> Walk<'t, 'a> {
         })
     }
 
+    /// Whether a name means a binding here.
+    pub(super) fn has_a_binding(&self, name: &str) -> bool {
+        self.binding_of(name, false).is_some()
+    }
+
     /// Which binding a name means: from the inside out the first that has its value, in one form the first
     /// of the name (LET-06, LET-18); else the innermost that comes later (LET-17). What a `prev` or a
     /// `readback` looks back at means the innermost form that binds the name, also where its binding comes

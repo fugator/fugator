@@ -1,25 +1,32 @@
-//! The kinds of device that a program declares (`86-devices`), what a declaration says, and what the
-//! program gives something to beside the outputs of its islands (PORT-45, PORT-47): the outputs for a
-//! picture and the lamps.
+//! The kinds of device that a program declares (`86-devices`) and the kinds of file that it reads and writes
+//! (`87-files`), what a declaration says, and what the program gives something to beside the outputs of its
+//! islands (PORT-45, PORT-47): the outputs for a picture and for sound, the lamps, and what takes messages.
 
 use std::collections::BTreeMap;
 
 use crate::collection::Operation;
+use crate::compute::Side;
+use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
-use crate::port::{Entry, Outside};
+use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
 use crate::time;
 
-/// The two outputs of a device that no program reads by name, as it holds no colon: whether it is there
-/// (DEVICE-51), and that it delivered something, with whether that was an event (DEVICE-46).
+/// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
+/// (DEVICE-51), that it delivered something, with whether that was an event (DEVICE-46), and what stands in the
+/// file of a source.
 pub(crate) const THERE: &str = ":there";
 pub(crate) const HEARD: &str = ":heard";
+pub(crate) const CONTENT: &str = ":content";
 
 /// The outputs that have their start value again when a device goes (DEVICE-43).
 const FALLING: [&str; 3] = ["held", "level", "audio"];
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
+
+/// The options behind which a path stands (FILE-73).
+pub(crate) const PATHS: [&str; 2] = [":file", ":folder"];
 
 /// What another package brings to a device.
 pub(crate) const FALLBACK: [&str; 3] = [":fallback", ":guard", ":arm"];
@@ -48,20 +55,33 @@ pub(crate) enum Ports {
     Outputs,
     /// The declaration names its lamps itself, under `:in` (DEVICE-80).
     Lamps,
+    /// It takes sound, which `output` gives it (DEVICE-76).
+    Sound,
+    /// What stands in a file or a folder: a program reads it by the name of the source.
+    Content,
+    /// It takes messages, one line of a file for each (FILE-77).
+    Lines,
+    /// It takes messages, one file for each (FILE-88), and says at this output what became of them.
+    Files(&'static str),
 }
 
 impl Ports {
     /// The option under which a declaration names its entries, and what such an entry may say.
     pub(crate) fn entries(self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
-            Ports::Events(_) => None,
             Ports::Outputs => Some((":out", &[":at", ":init"])),
             Ports::Lamps => Some((":in", &[":at", ":count"])),
+            _ => None,
         }
+    }
+
+    /// Whether it takes messages (PORT-45).
+    pub(crate) fn takes_messages(self) -> bool {
+        matches!(self, Ports::Lines | Ports::Files(_))
     }
 }
 
-static KINDS: [Kind; 3] = [
+static KINDS: [Kind; 11] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
@@ -86,6 +106,48 @@ static KINDS: [Kind; 3] = [
         left_out: &[(":protocol", ":sacn")],
         ports: Ports::Lamps,
     },
+    Kind {
+        name: "AudioOut",
+        options: &[":device", ":channels", ":rate"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[(":channels", "2"), (":rate", "48000")],
+        ports: Ports::Sound,
+    },
+    Kind::of_a_file(
+        "Image",
+        &[":file", ":size", ":fit", ":watch", ":preload"],
+        &[":file"],
+    ),
+    Kind::of_a_file(
+        "Images",
+        &[":folder", ":size", ":fit", ":watch"],
+        &[":folder"],
+    ),
+    Kind::of_a_file(
+        "Video",
+        &[":file", ":loop", ":size", ":fit", ":watch", ":preload"],
+        &[":file"],
+    ),
+    Kind::of_a_file(
+        "Sound",
+        &[":file", ":loop", ":watch", ":preload"],
+        &[":file"],
+    ),
+    Kind::of_a_file("File", &[":file", ":type", ":else", ":watch"], &[":file"]),
+    Kind {
+        left_out: &[(":separator", "\",\""), (":time", "true")],
+        ports: Ports::Lines,
+        ..Kind::of_a_file(
+            "CsvLog",
+            &[":file", ":type", ":separator", ":time"],
+            &[":file"],
+        )
+    },
+    Kind {
+        ports: Ports::Files("results"),
+        ..Kind::of_a_file("Folder", &[":folder"], &[":folder"])
+    },
 ];
 
 impl Kind {
@@ -94,9 +156,30 @@ impl Kind {
         KINDS.iter().find(|kind| kind.name == name)
     }
 
+    /// A source from a file or a folder.
+    const fn of_a_file(
+        name: &'static str,
+        options: &'static [&'static str],
+        needed: &'static [&'static str],
+    ) -> Kind {
+        Kind {
+            name,
+            options,
+            needed,
+            known_by: &[],
+            left_out: &[],
+            ports: Ports::Content,
+        }
+    }
+
     /// Whether a program reads something of it: only then there is a `ready?` and an `age` (DEVICE-49).
     pub(crate) fn delivers(&self) -> bool {
-        self.ports != Ports::Lamps
+        !matches!(self.ports, Ports::Lamps | Ports::Sound | Ports::Lines)
+    }
+
+    /// Whether it is one of `87-files`: the program names a path.
+    pub(crate) fn has_a_path(&self) -> bool {
+        PATHS.iter().any(|word| self.needed.contains(word))
     }
 }
 
@@ -115,9 +198,13 @@ pub(crate) struct Declaration {
     /// Its outputs by their names, of two with one name the first (DEVICE-95), each with its number among
     /// those of the program.
     pub(crate) outputs: Vec<(String, usize)>,
-    /// The numbers of [`THERE`] and [`HEARD`].
+    /// The numbers of [`THERE`], [`HEARD`] and, of a source from a file, [`CONTENT`].
     pub(crate) there: usize,
     pub(crate) heard: usize,
+    pub(crate) content: Option<usize>,
+    /// What a `File` gives, with its type and with what stands behind `:else` as its start value (FILE-41); none
+    /// where one of the two is missing.
+    pub(crate) file: Option<Entry>,
 }
 
 impl Declaration {
@@ -176,6 +263,38 @@ impl Declaration {
         false
     }
 
+    /// The path of the file or the folder that it names (FILE-73); none where no string stands there.
+    pub(crate) fn path(&self, tree: &Tree<'_>) -> Option<String> {
+        let written = PATHS
+            .iter()
+            .filter_map(|word| tree.leaf(self.option(word)?));
+        let mut strings = written.filter(|text| leaf::kind(text) == Leaf::String);
+        strings.next().map(string_of)
+    }
+
+    /// Whether this word stands behind the option.
+    pub(crate) fn says(&self, tree: &Tree<'_>, option: &str, word: &str) -> bool {
+        let written = self.option(option);
+        written.is_some_and(|node| tree.leaf(node) == Some(word))
+    }
+
+    /// Whether this source from a file reads the same as the other one (DEVICE-53): the same path, written so that it
+    /// means the same, and as the same type.
+    fn reads_the_same(
+        &self,
+        side: Side<'_>,
+        (before, old): (&Declaration, Side<'_>),
+    ) -> Result<bool, &'static str> {
+        let plain = |of: &Declaration, side: Side<'_>| of.path(side.tree).map(|path| plain(&path));
+        if plain(self, side) != plain(before, old) {
+            return Ok(false);
+        }
+        match (self.option(":type"), before.option(":type")) {
+            (Some(of), Some(last)) => side.spelled_at(of).is(&old.spelled_at(last)),
+            (of, last) => Ok(of.is_none() && last.is_none()),
+        }
+    }
+
     /// Whether the host can open it (DEVICE-58).
     pub(crate) fn is_set_up(&self) -> bool {
         let mut needed = self.kind.needed.iter();
@@ -200,7 +319,13 @@ impl Declaration {
         tree: &Tree<'_>,
         (before, old): (&Declaration, &Tree<'_>),
     ) -> bool {
-        self.opening(tree) != before.opening(old)
+        // A source from a file is the same only where it reads the same.
+        !self.is_a_source() && self.opening(tree) != before.opening(old)
+    }
+
+    /// Whether what stands in a file or a folder is read by its name.
+    pub(crate) fn is_a_source(&self) -> bool {
+        self.kind.ports == Ports::Content
     }
 
     /// What the host tells it apart by from the others of its kind; without a `:device` it is that of the
@@ -226,6 +351,23 @@ impl Declaration {
             }
         })
     }
+}
+
+/// A path without what changes nothing in it.
+pub(crate) fn plain(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+    parts.collect::<Vec<&str>>().join("/")
+}
+
+/// Whether a path is absolute or goes up with `..` (FILE-74). Both signs that part a path count on every system.
+pub(crate) fn leaves_the_project(path: &str) -> bool {
+    let plain = path.replace('\\', "/");
+    let of_a_drive = {
+        let mut signs = path.chars();
+        signs.next().is_some_and(char::is_alphabetic) && signs.next() == Some(':')
+    };
+    plain.starts_with('/') || of_a_drive || plain.split('/').any(|part| part == "..")
 }
 
 /// A whole number as it is written, or the nearest one that an `Int` holds.
@@ -269,22 +411,49 @@ pub(crate) enum Shows {
     Picture,
     /// This entry of this one of [`Sources::devices`](crate::source::Sources) shines (DEVICE-82).
     Light { device: usize, entry: usize },
+    /// This device plays a sound (DEVICE-76).
+    Sound(usize),
+    /// This device takes messages: what `send` gives it, and no `output` (PORT-48, PORT-49).
+    Messages(usize),
+}
+
+/// A place that gives something to an output for sound: an `output`, or an entry with `:to`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sounding {
+    pub(crate) node: usize,
+    pub(crate) sink: usize,
+    /// Which island gives something there.
+    pub(crate) by: Owner,
+    /// The island gives an `Audio` there, not one sample after another (DEVICE-76).
+    pub(crate) is_whole: bool,
+    /// It computes a block of them at once, of which nobody says how they are given.
+    pub(crate) is_a_block: bool,
+}
+
+impl Shows {
+    /// Whether `output` gives something there, a picture, sound or light.
+    pub(crate) fn is_an_output(self) -> bool {
+        !matches!(self, Shows::Messages(_))
+    }
+}
+
+/// For each device of the new version the one of the version before a swap that goes on in it: that of its name and
+/// kind, and a source from a file only where it reads the same (DEVICE-53).
+pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'static str> {
+    let [before, now] = [old, new].map(|side| &side.scoped.outside.sources.devices);
+    let last = now.iter().map(|of| {
+        let Some(place) = before.iter().position(|last| last.name == of.name) else {
+            return Ok(None);
+        };
+        let last = &before[place];
+        let is_one = last.kind.name == of.kind.name;
+        let is_one = is_one && (!of.is_a_source() || of.reads_the_same(new, (last, old))?);
+        Ok(is_one.then_some(place))
+    });
+    last.collect()
 }
 
 impl Outside {
-    /// For each device the one of the version before a swap that goes on in it: that of its name and kind
-    /// (DEVICE-53).
-    pub(crate) fn stay(&self, before: &Outside) -> Vec<Option<usize>> {
-        let devices = self.sources.devices.iter();
-        let last = devices.map(|of| {
-            let mut devices = before.sources.devices.iter();
-            let last = devices.position(|last| last.name == of.name)?;
-            let is_of_its_kind = before.sources.devices[last].kind.name == of.kind.name;
-            is_of_its_kind.then_some(last)
-        });
-        last.collect()
-    }
-
     /// The entry of a lamp.
     pub(crate) fn lamp(&self, device: usize, entry: usize) -> &Entry {
         let entries = self.sources.devices[device].entries.as_ref();
