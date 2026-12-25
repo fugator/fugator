@@ -91,12 +91,12 @@ fn a_tick_that_compares_many_parts_reaches_a_limit() {
 fn what_lists_share_is_compared_once() {
     let definitions = "(defrecord R (xs (List (List Int)))) (instance Lerp R (lerp [a b w] b))
       (defrecord V (xs (List (Volume Float)))) (instance Lerp V (lerp [a b w] b))";
-    let list = "(for-each [j (range 40000)] j)";
+    let list = "(for-each [j (range 60000)] j)";
     let pool = "(pool Int :capacity 40000 :domain :cpu :init (fn [i] i))";
     let raster = "(generate (vox 100 20 20) (fn [p] p.uvw.x))";
     for (of, each, body) in [
         (list, "c", "(changed? xs)"),
-        (list, "(take c (- 40000 j))", "(changed? xs)"),
+        (list, "(take c (- 60000 j))", "(changed? xs)"),
         (list, "c", "(count (debounce xs 0.01))"),
         (list, "c", "(changed? {1 (pair xs (Some xs))})"),
         (list, "c", "(let [r (smooth (R :xs xs) 0.1)] (count r.xs))"),

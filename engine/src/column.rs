@@ -68,8 +68,8 @@ pub(crate) enum Data {
     Away(Rc<Away>),
 }
 
-/// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there, and a list or
-/// the places of a pool beside it.
+/// How many elements of lists [`Data::same`] compares in one go, and how many steps one value is there, and a list
+/// beside it.
 const AT_ONCE: usize = 1 << 16;
 const COMPARED: usize = 4;
 const COMPARED_LIST: usize = 16;
@@ -1652,6 +1652,9 @@ impl Data {
                     let mut parts = (0..a.len()).step_by(AT_ONCE);
                     sizes(lane)
                         && parts.all(|first| {
+                            if *left == 0 {
+                                return true;
+                            }
                             let part = first..a.len().min(first + AT_ONCE);
                             let part: Vec<[usize; 2]> = part.map(|k| [k, k]).collect();
                             !a.same(b, &part, also_hidden, left).contains(&false)
