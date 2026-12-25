@@ -19,12 +19,15 @@ src/areas.rs        its areas, and where one has put them
 src/kept.rs         what it still knows of them after a restart
 src/performer.rs    the program that performs, on a thread of its own
 src/paint.rs        the piece between egui and wgpu
+src/light.rs        the light of a picture, made into the numbers of a screen by the GPU
 src/fonts.rs        the fonts, which are those of the computer
 src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
 tests/kept.rs       what is kept, and files that nobody can read
 tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
+tests/light.rs      what each GPU makes of light, beside what the CPU makes of it
+tests/gpus/         the GPUs of this computer, for these two
 tests/performer.rs  a program that performs beside a window, and its recording
 tests/rings.fuga    a program to try the window with
 ../deny.toml        the licences a crate may carry (ADR-0083)
@@ -38,10 +41,12 @@ In this folder
 cargo run --release --locked -- tests/rings.fuga
 ```
 
-builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
-it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
-and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
-and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call it
+cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others, and
+standard error says which one it is (`../gpu/README.md`, "The command"). The window is drawn by the first in the same
+order that can draw into it; that and each one passed over for it stand there, too. It ends with 0 when the window is
+closed, and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard
+error.
 
 **Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
 `fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
@@ -57,6 +62,11 @@ error is to say, someone has to redirect. The folder that one can hand on is mad
 does any rule say that the picture grows with the window. So its size comes from the call, as with `play`, or else is
 1280 by 720, and the window shows it as large as it fits, over black. A window that is slower than the program leaves
 pictures out, never a tick.
+
+The light of a picture goes to the graphics card as the raster holds it, and there the numbers of the screen are made
+of it, the same as those of `Picture::rgba`: the CPU would take longer for them than a tick lasts, for a picture of 1920
+by 1080 in colour. What a graphics card has computed comes to the CPU before that and goes back; that way is still to
+be saved (#757).
 
 **Whoever moves a Control** writes the line that `play` takes on standard input, such as `speed 1.5`, so with
 `--record evening.fuga` a performance can be computed again (ADR-0091); one that begins anew writes `evening-2.fuga`.
@@ -88,7 +98,8 @@ that takes the new one all the same. Where the engine has stopped, or the first 
 is saved with another text begins anew, and so does the program as its files are, with the button for it.
 
 **When a graphics card is lost**, as when its driver starts anew, the engine stops with that reason, and whatever begins
-after it opens the card again. The window looks for a card by itself, twice a second.
+after it opens the card again. The window looks by itself, twice a second, whether the card it had is there again. After
+five seconds it takes the first that draws into it, be it one made of software, and stays with that.
 
 Below stand the findings, how it is with each device of the program and the last message it did not take, the effects
 of the last tick, how many pictures were shown within the last second, and how many ticks have been late.

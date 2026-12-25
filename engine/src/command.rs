@@ -197,17 +197,17 @@ pub fn rehearse(
 /// program, or the version that performs, gave something first.
 #[derive(Default)]
 struct Screen {
-    /// The name of the output and what it shows.
-    shows: Option<(String, Value)>,
+    /// The name of the output and what it shows, or why that is no picture.
+    shows: Option<(String, Result<Picture, String>)>,
     is_of_a_version_before: bool,
 }
 
 impl Screen {
-    fn is_given(&mut self, effects: &[Effect]) {
-        for Effect { target, value, .. } in effects.iter().filter(|of| of.is_shown) {
-            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| name == target);
+    fn is_given(&mut self, effects: Vec<Effect>) {
+        for Effect { target, value, .. } in effects.into_iter().filter(|of| of.is_shown) {
+            let is_of_it = self.shows.as_ref().is_none_or(|(name, _)| *name == target);
             if is_of_it || self.is_of_a_version_before {
-                self.shows = Some((target.clone(), value.clone()));
+                self.shows = Some((target, value.try_into()));
                 self.is_of_a_version_before = false;
             }
         }
@@ -223,23 +223,26 @@ fn shown(
     screen: &mut Screen,
 ) -> Result<Shown, String> {
     let Tick { value, effects } = tick;
-    let (mut picture, mut no_picture) = (None, None);
+    // Before the pictures, which take the values with them: that way none is copied.
+    let mut shown = Shown {
+        value: value.as_ref().map(show),
+        effects: effects
+            .iter()
+            .map(|of| (show(&of.value), of.target.clone()))
+            .collect(),
+        picture: None,
+        no_picture: None,
+    };
     if let Some(keep) = keep {
-        screen.is_given(&effects);
-        let given = screen.shows.as_ref().map(|(_, value)| value);
+        screen.is_given(effects);
+        let given = screen.shows.as_ref().map(|(_, picture)| picture.clone());
         let nothing = || Err("the program has no value".to_string());
-        match given.or(value.as_ref()).map_or_else(nothing, Picture::of) {
-            Ok(of) => picture = keep(number, of)?,
-            Err(why) => no_picture = Some(why),
+        match given.unwrap_or_else(|| value.map_or_else(nothing, Picture::try_from)) {
+            Ok(picture) => shown.picture = keep(number, picture)?,
+            Err(why) => shown.no_picture = Some(why),
         }
     }
-    let effects = effects.into_iter();
-    Ok(Shown {
-        value: value.as_ref().map(show),
-        effects: effects.map(|of| (show(&of.value), of.target)).collect(),
-        picture,
-        no_picture,
-    })
+    Ok(shown)
 }
 
 /// A hint at each source of a program whose file is missing or cannot be read (FILE-72).
@@ -894,5 +897,46 @@ impl Told {
             }
             Told::Stops(reason) => reason.entries("stops"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// DEVICE-63: a picture stays until the same output gets another one, and only a new version may turn to
+    /// another output.
+    #[test]
+    fn a_screen_stays_with_its_output() {
+        let given = |target: &str, grey, is_shown| Effect {
+            target: target.to_string(),
+            value: Value::Raster {
+                size: vec![1, 1],
+                texels: crate::Texels::Float(vec![grey]),
+            },
+            is_shown,
+        };
+        let mut screen = Screen::default();
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            let light = |of: &Result<Picture, String>| of.as_ref().unwrap().light()[0][0];
+            let shows = screen.shows.as_ref();
+            shows.map(|(name, picture)| (name.clone(), light(picture)))
+        };
+        let shows = |name: &str, grey| Some((name.to_string(), grey));
+        assert_eq!(then(vec![given("a", 0.1, false)]), None);
+        let both = vec![given("a", 0.2, true), given("b", 0.3, true)];
+        assert_eq!(then(both), shows("a", 0.2));
+        assert_eq!(then(vec![given("b", 0.4, true)]), shows("a", 0.2));
+        assert_eq!(then(vec![given("a", 0.5, true)]), shows("a", 0.5));
+
+        screen.is_of_a_version_before = true;
+        let mut then = |effects: Vec<Effect>| {
+            screen.is_given(effects);
+            screen.shows.as_ref().unwrap().0.clone()
+        };
+        assert_eq!(then(Vec::new()), "a");
+        assert_eq!(then(vec![given("b", 0.6, true)]), "b");
+        assert_eq!(then(vec![given("a", 0.7, true)]), "b");
     }
 }

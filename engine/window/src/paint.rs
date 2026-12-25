@@ -2,13 +2,17 @@
 //! the window, and this draws them.
 
 use std::collections::HashMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Mesh, Primitive};
 use egui::{TextureFilter, TextureId, TexturesDelta};
-use wgpu::util::DeviceExt;
+use fugator::picture::Picture;
 
-/// The texture that holds the picture of the program. It is set with [`Painter::picture`] and not through egui, which
-/// would turn each of its texels into a colour of its own.
+use crate::light::{Light, filled};
+
+/// The texture that holds the picture of the program. It is set with [`Painter::picture`] and not through egui, for
+/// which the CPU would have to make a colour of each of its texels.
 pub const PICTURE: TextureId = TextureId::User(0);
 
 /// How many bytes a vertex has: two `Float` for its place, two for its place in the texture, four bytes of colour.
@@ -39,6 +43,27 @@ fn texel(corner: Corner) -> @location(0) vec4f {
 }
 ";
 
+/// Whether this device is lost, from now on. What one asks of it then is not made, and wgpu takes each use of that for
+/// a fault of the program and ends it. So an error counts only as long as the device is there: after that the window
+/// draws into nothing until it looks here and takes another one.
+pub fn is_lost(device: &wgpu::Device) -> Arc<AtomicBool> {
+    let is_lost = Arc::new(AtomicBool::new(false));
+    let lost = Arc::clone(&is_lost);
+    device.set_device_lost_callback(move |reason, why| {
+        if reason != wgpu::DeviceLostReason::Destroyed {
+            eprintln!("lost     the GPU for the window: {why}");
+        }
+        lost.store(true, Ordering::Relaxed);
+    });
+    let lost = Arc::clone(&is_lost);
+    device.on_uncaptured_error(Arc::new(move |error| {
+        if !lost.load(Ordering::Relaxed) {
+            panic!("the GPU for the window: {error}");
+        }
+    }));
+    is_lost
+}
+
 /// Draws the window on a device.
 pub struct Painter {
     device: wgpu::Device,
@@ -49,6 +74,7 @@ pub struct Painter {
     of_the_window: wgpu::BindGroup,
     for_a_texture: wgpu::BindGroupLayout,
     textures: HashMap<TextureId, Texture>,
+    light: Light,
 }
 
 struct Texture {
@@ -164,6 +190,7 @@ impl Painter {
             multiview_mask: None,
             cache: None,
         });
+        let light = Light::new(&device, &queue);
         Painter {
             device,
             queue,
@@ -172,19 +199,26 @@ impl Painter {
             of_the_window,
             for_a_texture,
             textures: HashMap::new(),
+            light,
         }
     }
 
-    /// Takes a picture of this size, with four bytes for each texel, or says why it cannot.
-    pub fn picture(&mut self, size: [u32; 2], rgba: &[u8]) -> Result<(), String> {
-        let most = self.device.limits().max_texture_dimension_2d;
-        let [width, height] = size;
-        if width > most || height > most {
+    /// Takes a picture, or says why it cannot.
+    pub fn picture(&mut self, picture: &Picture) -> Result<(), String> {
+        let side = self.device.limits().max_texture_dimension_2d;
+        let all = Light::most(&self.device);
+        let (width, height) = picture.size();
+        let texels = u64::from(width) * u64::from(height);
+        if width > side || height > side || texels > all {
             return Err(format!(
-                "a picture of {width}x{height} is larger than the {most} texels a side that this GPU shows"
+                "a picture of {width}x{height} is larger than this GPU shows: {side} texels a side, and {all} in all"
             ));
         }
-        self.set(PICTURE, size, [0, 0], true, TextureFilter::Linear, rgba);
+        let extent = extent([width, height]);
+        self.has_room(PICTURE, extent, TextureFilter::Linear);
+        let texture = &self.textures[&PICTURE].texture;
+        let view = texture.create_view(&Default::default());
+        self.light.shows(&self.device, &self.queue, picture, &view);
         Ok(())
     }
 
@@ -222,15 +256,9 @@ impl Painter {
         filter: TextureFilter,
         rgba: &[u8],
     ) {
-        let extent = wgpu::Extent3d {
-            width: size[0],
-            height: size[1],
-            depth_or_array_layers: 1,
-        };
-        let is_there = self.textures.get(&id);
-        if is_there.is_none_or(|of| whole && of.texture.size() != extent) {
-            let texture = self.texture(extent, filter);
-            self.textures.insert(id, texture);
+        let extent = extent(size);
+        if whole || !self.textures.contains_key(&id) {
+            self.has_room(id, extent, filter);
         }
         self.queue.write_texture(
             wgpu::TexelCopyTextureInfo {
@@ -253,15 +281,29 @@ impl Painter {
         );
     }
 
-    fn texture(&self, size: wgpu::Extent3d, filter: TextureFilter) -> Texture {
+    /// Has a texture of this size under this name: the one that is there, or a new one.
+    fn has_room(&mut self, id: TextureId, size: wgpu::Extent3d, filter: TextureFilter) {
+        let is_there = self.textures.get(&id);
+        if is_there.is_none_or(|of| of.texture.size() != size) {
+            let texture = self.texture(id, size, filter);
+            self.textures.insert(id, texture);
+        }
+    }
+
+    fn texture(&self, id: TextureId, size: wgpu::Extent3d, filter: TextureFilter) -> Texture {
+        // Into that of the picture the GPU draws, and into the others the CPU writes.
+        let filled = match id {
+            PICTURE => wgpu::TextureUsages::RENDER_ATTACHMENT,
+            _ => wgpu::TextureUsages::COPY_DST,
+        };
         let texture = self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("window"),
             size,
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8Unorm,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+            format: Light::FORMAT,
+            usage: wgpu::TextureUsages::TEXTURE_BINDING | filled,
             view_formats: &[],
             texture_binding_view_dimension: None,
         });
@@ -326,15 +368,7 @@ impl Painter {
             let to = indices.len() as u32 / 4;
             parts.push((mesh.texture_id, clip, from..to, base as i32));
         }
-        let buffer = |contents: &[u8], usage| {
-            let label = Some("window");
-            let init = wgpu::util::BufferInitDescriptor {
-                label,
-                contents,
-                usage,
-            };
-            self.device.create_buffer_init(&init)
-        };
+        let buffer = |contents: &[u8], usage| filled(&self.device, &self.queue, contents, usage);
         let vertices = buffer(&vertices, wgpu::BufferUsages::VERTEX);
         let indices = buffer(&indices, wgpu::BufferUsages::INDEX);
         let mut encoder = self.device.create_command_encoder(&Default::default());
@@ -366,6 +400,14 @@ impl Painter {
         }
         drop(pass);
         self.queue.submit([encoder.finish()]);
+    }
+}
+
+fn extent([width, height]: [u32; 2]) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width,
+        height,
+        depth_or_array_layers: 1,
     }
 }
 
