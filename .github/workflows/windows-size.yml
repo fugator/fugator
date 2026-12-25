@@ -1,0 +1,21 @@
+# Scratch, never to be merged: how large the programs in the folder of a run are.
+name: windows-size
+on:
+  push:
+    branches: ['claude/project-thread-wlt3xd']
+    paths: ['.github/workflows/windows-size.yml']
+permissions:
+  contents: read
+  actions: read
+jobs:
+  size:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - run: |
+          gh api repos/$GITHUB_REPOSITORY/actions/artifacts/17845887167/zip > a.zip
+          unzip -v a.zip
+          mkdir x && cd x && unzip -q ../a.zip && find . -name '*.zip' -exec unzip -q {} \;
+          find . -name '*.exe' -exec ls -l {} \; -exec objdump -h {} \;
