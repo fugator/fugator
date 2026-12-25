@@ -237,7 +237,7 @@ impl Server {
                 if self.performing.as_ref().is_some_and(Performing::goes_on) {
                     return Err("a program plays already: stop it first".to_string());
                 }
-                let project = self.project(given)?;
+                let project = self.project(given)?.performing();
                 let record = given.get("record").and_then(Json::text);
                 let record = record.map(|name| self.new_file(name)).transpose()?;
                 let record = record.map(|to| Record::of(&project, &to)).transpose()?;
@@ -246,7 +246,7 @@ impl Server {
                 Ok(self.performing.insert(performing).begun())
             }
             "swap" => {
-                let project = self.project(given)?;
+                let project = self.project(given)?.performing();
                 let confirm = given.get("confirm") == Some(&Json::Bool(true));
                 self.playing()?.swapped(project, confirm)
             }

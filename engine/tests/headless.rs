@@ -192,6 +192,40 @@ fn a_file_is_one_module() {
     assert!(Project::new(file("a", "1"), vec![file("b", text)]).is_ok());
 }
 
+/// MOD-33: the module that reads what comes in is none that the program reaches, so it changes nothing about it. A
+/// program of one module needs none, and a text that cannot be read or holds several versions gets none.
+#[test]
+fn a_program_performs_as_it_is() {
+    let of = |text: &str, others: &[File]| {
+        let project = Project::new(file("a", text), others.to_vec()).unwrap();
+        (answer(&project, 3), project.clone().performing(), project)
+    };
+    let b = [file("b", "(module b)\n(use c)\n(defrecord P (x Int))")];
+    for text in [
+        "(use b)\n[(P :x 1)]",
+        "(module b)\n(use b)\n1",
+        "(module (a b))\n(use b)\n(P 1)",
+        "(use b :only [Q])\n(prev 1 1)",
+        "(use c)\n(let [n (+ (prev n 0) 1)] n)\n;; ---\n(module c)\n(use b)\n;; ---\n(module outside)",
+    ] {
+        let (before, performing, project) = of(text, &b);
+        assert_ne!(performing, project, "{text}");
+        assert!(performing.text().starts_with(project.text()), "{text}");
+        assert_eq!(names(&performing), names(&project), "{text}");
+        assert_eq!(answer(&performing, 3), before, "{text}");
+    }
+    for text in [
+        "1",
+        "(module b)\n1",
+        "(use b",
+        "(use c)\n;; ---\n(module c",
+        "1\n;; === swap 1\n(use c)\n;; ---\n(module c)",
+    ] {
+        let (_, performing, project) = of(text, &b);
+        assert_eq!(performing, project, "{text}");
+    }
+}
+
 /// Two files with one name in their `(module …)` both belong to it, as MOD-41 finds that.
 #[test]
 fn a_project_takes_every_file_with_the_name() {
