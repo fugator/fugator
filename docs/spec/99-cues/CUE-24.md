@@ -20,6 +20,15 @@ Satz N24 zu P1 ([[ADR-0170]]). Gleichmäßig, wie `:slew`; hier von 0.0 nach 0.8
 ;; @ 2 (Go M)
 ```
 
+Auch eine Zeit, die fast null ist, ist nach einem Tick vorbei:
+
+```fuga clean value=0.0,0.0,1.0,1.0
+(Control w :default 0.0 :range [0 1])
+(Cues M (Cue 1 :set {w 1.0} :fade (exp -96.0)))
+(control w)
+;; @ 2 (Go M)
+```
+
 `:range` und `:slew` gelten danach, wie für eine Hand (W5): Der Fader stand auf 1.5, also auf der Grenze 1.0 ([[SRC-11]]), und von dort geht der Cue los.
 
 ```fuga clean value=0.0,1.0,0.8333333134651184,0.5,0.16666662693023682,0.0,0.0
@@ -47,10 +56,10 @@ Mit einem eigenen `Lerp` rechnet dessen Körper ([[IFACE-28]]):
 def on_its_way(islands, name, blend, k):
     """A fader on its way goes to where it stands in tick k; at its goal the way is over."""
     s, way, trees = seconds_since(k, blend.since), way_between(islands.trees, name), islands.trees
+    if s >= blend.lasts or way is None:                   # None: a swap took the Lerp of its type away (CUE-26)
+        return by_hand(islands, name, k, blend.goal)
     share = apply_operator('/', [s, blend.lasts])
-    if s >= blend.lasts:
-        by_hand(islands, name, k, blend.goal)
-    elif way == ENUM:
+    if way == ENUM:
         islands.desk.weights[name] = weights_at(blend, share)
     else:
         run = Run({}, {}, types=types_of(trees), island=turn_of(islands, 'show', k, ()))

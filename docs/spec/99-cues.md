@@ -519,12 +519,12 @@ def blends_on(islands, k):
 @functools.lru_cache(maxsize=32)
 def way_between(trees, name):
     """How the fader of a control goes from one value to another: ENUM, the type the library or an instance mixes, or None for a jump
-    (CUE-26, CUE-27)."""
+    (CUE-26, CUE-27) and where nobody reads a control without :default, so that it has no type."""
     t = typing(gather(trees))
     typ, declared = resolved(control_type(name, t)), next(n for n in t.facts.notes['controls'] if n.items[1].text == name)
     if cases_of(typ, t) is not None:
         return ENUM
-    return typ if has('Lerp', typ, declared, t) else None
+    return typ if not isinstance(typ, Var) and has('Lerp', typ, declared, t) else None
 
 
 ENUM = 'enum'
@@ -663,6 +663,8 @@ def desk_after_swap(s, new):
         stands = {name: stand for name, stand in old.stands.items() if list_named(new.islands, name) is not None}
         new.islands.desk = Desk(stands, blends, weights, {}, old.panics)
         new.islands.desk.waiting = {name: still_there(new.islands, name, waits) for name, waits in old.waiting.items() if name in stands}
+        new.islands.letters = {(sender, port): letters for (sender, port), letters in new.islands.letters.items()
+                               if port[1:] != (WEIGHTS,) or port[0] in there}
 
 
 SWAPPED.append(desk_after_swap)
