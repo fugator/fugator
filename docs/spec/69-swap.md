@@ -628,7 +628,7 @@ def frame(place, p, name=None):
         if place[cut:][:len(method.path) + 1] == (AT,) + method.path:      # in the same method of B, at the call that B has for this one
             at, other = p.old.at.get(place[:cut]), methods(p.b).get(key)
             call = at and partner(at, None, p)
-            f = call and other and frame(place[cut + 1:], Pair(p.a, p.b, [method], [other]))
+            f = call and other and frame(place[cut + 1:], Pair(p.a, p.b, [method], [other]), name)
             return f and (f[0], call.node.path + (AT,) + f[1], f[2])
     there = p.once(instances, lambda: instances(p)).get(place[:cut])
     if there is None:
@@ -1169,7 +1169,7 @@ def swap(s, trees, confirm):
     new.islands.arrivals, new.islands.saves = s.islands.arrivals, s.islands.saves
     lost, bare = False, Run({}, {}, size=s.size)
     for name, cells in s.cells.items():
-        state = {c: v for c, v in cells.items() if not computed_anew(c, a)}
+        state = {c: v for c, v in cells.items() if not computed_anew(c, a) and not without_state(c, a)}
         if name not in new.cells:                        # an island by its name (SWAP-03)
             lost = lost or any(is_loss(c, a, name) for c in state)          # no island but main has state on the GPU here (67-rasters)
             continue

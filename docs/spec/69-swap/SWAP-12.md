@@ -140,4 +140,11 @@ def keeps_value(cell, side):
 def computed_anew(cell, side):
     """Is it no cell that a swap takes over, but a name that a form binds and nothing keeps, computed anew in each tick?"""
     return names_cell(cell, side.facts.bindings, side) and not keeps_value(cell, side)
+
+
+def without_state(cell, side):
+    """Does it lie where nothing has state: in the body of a fn (FN-02) or behind the :key of a for-each (COLL-58)? The run
+    knows the bit of a branch there, but no context of B takes it over."""
+    keys = [each_parts(node)[1][':key'].path for node in side.facts.notes.get('for-eachs', []) if ':key' in each_parts(node)[1]]
+    return any(lies_in(site(cell), place) for place in keys + [fn.path for fn, owner in side.facts.notes.get('fns', [])])
 ```

@@ -297,6 +297,8 @@ def eval_sequence(node, env, run):
     run.fresh[cell] = end.ago if isinstance(end, Past) else RUNNING_ON
     if isinstance(end, Past):                             # it stands behind its last step, and does nothing more (STEP-19)
         run.fresh[(node.items[-1].path, ENDED)] = end.ago
+        if run.types.get(written(node.path)) != 'Unit':
+            open_question('NR-223', f'was der Ablauf in Zeile {node.line} wert ist, den ein Swap an sein Ende gebracht hat')
         return UNIT
     if isinstance(end.value, NoValue) and run.types.get(written(node.path)) != 'Unit':
         raise Missing(end.value)
@@ -535,6 +537,8 @@ Die Stelle eines Ablaufs ist Zustand, und ein Swap übernimmt sie ([[69-swap]]).
 ![[STEP-43]]
 
 ![[STEP-50]]
+
+![[NR-223]]
 
 ![[STEP-51]]
 

@@ -84,12 +84,22 @@ Ohne `:type` prüft der Prüfer das `:else` trotzdem:
 1
 ```
 
+Heißen zwei gleich, gilt an jedem `:else` der Typ seines eigenen `File`; der eine Fehler ist der Name:
+
+```fuga finding=E-NAME-02@2
+(File a :file "a.json" :type Int :else 1 :watch true)
+(File a :file "b.json" :type String :else "b" :watch true)
+```
+
 ## Modell
 
 ```python
 def content_entry(name, facts):
+    return typed_as_a_file(heads_in(facts).outside.get((name, CONTENT)), facts)
+
+
+def typed_as_a_file(entry, facts):
     """The entry of what a File gives; None where its :type or its :else is missing or no file gives the type."""
-    entry = heads_in(facts).outside.get((name, CONTENT))
     return None if entry is None or in_a_file(entry.type, defined_in(facts)) is False and not with_hole(entry.type) else entry
 
 
@@ -101,7 +111,7 @@ def type_file(node, t):
 def types_of_files(t):
     """The :else of a File has the type behind its :type."""
     for tree in declared(t.facts, 'File'):
-        entry, otherwise = content_entry(given_name(tree), t.facts), option(read_parts(tree, 1)[1], ':else')
+        entry, otherwise = typed_as_a_file(content_of_a_file(tree).get(CONTENT), t.facts), option(read_parts(tree, 1)[1], ':else')
         if entry is not None:
             init_type(port_type(entry, t), otherwise, f':else von {given_name(tree)}', t)
         elif otherwise is not None:

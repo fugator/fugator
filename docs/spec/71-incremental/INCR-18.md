@@ -486,6 +486,20 @@ Lässt schon ein anderer Aufruf dort etwas stehen, fragt das nicht mehr; lässt 
   (+ (mit f) (fold 0 [1 2] (fn [a x] (+ a (f x))))))
 ```
 
+Ob ein Aufruf klein ist, sagt der Körper des `fn`, auch wo ihn ein zweiter Name desselben `let` nennt:
+
+```fuga finding=W-HINWEIS-01@3 value=[2|3]
+(let [f (fn [x] (+ x 1))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
+```fuga clean value=[2|3]
+(let [f (fn [x] (sum [x 1]))
+      g f]
+  (for-each [x [1 2] :key x] (g x)))
+```
+
 Ob ein Operator der Bibliothek klein ist, den das Modell nicht kennt, weiß es nicht; dort hält es an (Kasten `library` in [[20-expressions]]):
 
 ```fuga clean open=library
@@ -508,7 +522,7 @@ Die Liste um einen solchen Aufruf ist nicht klein, gleich was `k` rechnet, und d
 
 ## Modell
 
-Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
+Was ein Ausdruck rechnet, reicht nicht in den Körper eines `fn`; der rechnet, wo er aufgerufen wird ([[INCR-20]]). Ob im Körper eines `for-each` etwas je Element stehen bleibt, fragt zuerst, ob dort etwas rechnet, das nicht klein ist, dann, ob dort, wo der `for-each` läuft, etwas stehen bleiben kann ([[INCR-21]]). Rechnet im Körper oder in dem, was er aufruft, etwas, das wie ein Loch ist ([[FIND-12]]), nimmt das Modell an, dass dort etwas stehen bleibt; so gibt es keinen Hinweis ([[COLL-56]]). Wo er im Körper eines Operators, einer Methode oder eines `fn` steht, folgt das Modell dem Namen, unter dem er aufgerufen wird: dem Namen des Operators oder der Methode, dem Namen, an den ein `let` den `fn` bindet, und bei einer Instanz von `Lerp` auch dem Kopf dessen, was in der Bibliothek mischt ([[INCR-20]]); ein `fn`, den kein `let` bindet, läuft, wo er geschrieben steht.
 
 ```python
 def uses_leading_to(form, facts):
@@ -597,13 +611,13 @@ def body_called(use, facts, seen):
     form = node_at(facts.top, use.binding.place)
     if is_call(form) and form.items[0].text in ('defrecord', 'defenum'):
         return []
-    if is_call(form) and form.items[0].text == 'let' and use.binding.place not in seen:
+    if is_call(form) and form.items[0].text == 'let' and id(use.binding) not in seen:
         value = let_parts(form)[1][use.binding.index]
         if is_call(value) and value.items[0].text == 'fn' and fn_parts(value):
             return fn_parts(value)[1]
         named = next((u for u in facts.uses if u.path == value.path and u.binding is not None), None)
         if named is not None:
-            return body_called(named, facts, seen + (use.binding.place,))
+            return body_called(named, facts, seen + (id(use.binding),))
     not_modelled('small-instances', f'welche Funktion {use.name} in Zeile {use.line} nennt')
 
 
@@ -659,7 +673,12 @@ def calls_stand(places, facts, seen):
 
 
 def stands_in(node, facts):
-    """Does something stand per element in the body of this for-each?"""
+    """Does something stand per element in the body of this for-each? Where a part that is like a hole computes in it,
+    also in what it calls, nothing says that nothing does."""
+    bodies = [b.path for b in each_parts(node)[2]]
+    if (incomplete(node, facts, [e.path for e in node.items if e.path not in bodies])
+            or any(incomplete(node_at(facts.top, p), facts) for b in bodies for p in reach(b, facts))):
+        return True
     if not any(computes_not_small(computing(b), facts) for b in each_parts(node)[2]):
         return False
     answers = stands_where(node.path, facts)

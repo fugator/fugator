@@ -69,26 +69,17 @@ def reach(path, facts, leading=leads):
     return seen
 
 
-CONTEXTS = ('if', 'when', 'match', 'xfade', 'for-each', 'every-when', 'every', 'reset-when')   # from their third part on, a context of its own
-
-
-def arises(trees, top, place):
-    """Does a context arise between the part at top and the place in it: a branch, an element, the body of an
-    every-when or of a reset-when?"""
-    here = node_at(trees, top)
-    for k in place[len(top):]:
-        if is_call(here) and here.items[0].text in CONTEXTS and k >= 2 and not goes_on(here.items[k]):
-            return True
-        here = here.items[k]
-    return False
+def arises(trees, top, place, facts):
+    """Does a context arise between the part at top and the place in it (contexts_between in 50-fn)?"""
+    return bool(contexts_between(node_at(trees, top), node_at(trees, place), facts))
 
 
 def own_bit(path, place, reached, facts, trees, seen=()):
     """Does the (entered?) at this place, where the part computes, read the bit of a context that arises in the part?
     In the body of a defop it reads the bit around the call (ENTER-02); a circle of calls counts as arising."""
     if lies_in(place, path):
-        return arises(trees, path, place)
-    return place in seen or any(arises(trees, d.path, place) or own_bit(path, u.path, reached, facts, trees, seen + (place,))
+        return arises(trees, path, place, facts)
+    return place in seen or any(arises(trees, d.path, place, facts) or own_bit(path, u.path, reached, facts, trees, seen + (place,))
                                 for u, d in operator_names(facts) if lies_in(place, d.path) and any(lies_in(u.path, r) for r in reached))
 
 

@@ -252,6 +252,24 @@ Ebenso, wo die einzige solche Form in B der ganze Wert ihrer Bindung ist: Ihre Z
   x)
 ```
 
+Der Kopf meint hier, was er im Programm meint. Bindet Fassung B den Namen eines Operators der Bibliothek selbst, ist ihr `rising` eine andere Form, auch an derselben Stelle: Das `rising` der Bibliothek merkte sich seinen letzten Eingang, und dafür hat das eigene keinen Platz. Fassung A rechnet weiter, im vierten Tick noch einmal mit `true`:
+
+```fuga clean value=[false|false],[false|false],[false|false],[true|false],[false|false],[false|false]
+(let [t (+ (prev t 0) 1)] [(rising (< 3 t)) false])
+;; === swap 3
+(defop rising [(c Bool)] -> Bool (let [n (+ (prev n 0) 1)] (< n 3)))
+(let [t (+ (prev t 0) 1)] [(rising true) true])
+```
+
+Dasselbe gilt für die Form, die der ganze Wert einer Bindung ist ([[SWAP-18]]):
+
+```fuga clean value=[false|false],[false|false],[false|false],[true|false],[false|false],[false|false]
+(let [t (+ (prev t 0) 1) r (rising (< 3 t))] [r false])
+;; === swap 3
+(defop rising [(c Bool)] -> Bool (let [n (+ (prev n 0) 1)] (< n 3)))
+(let [t (+ (prev t 0) 1) r (rising true)] [r true])
+```
+
 Ebenso, wo ein `xfade` sein `:time` verliert: Der Swap findet das `xfade`, aber die Gewichte, die es mit `:time` hielt ([[FADE-29]]), haben dort keinen Platz:
 
 ```fuga clean value=2.0,2.0,1.8125,1.625,1.4375,1.25
@@ -296,11 +314,13 @@ PARTING = ('if', 'match', 'xfade')    # the forms with branches
 
 
 def form_kind(s, side):
-    """The kind of a form: its head, that of an if also for the when that stands for it; None for a word, and for a prev
-    that reads the cell of a name, as it holds nothing of its own."""
+    """The kind of a form: its head, that of an if also for the when that stands for it, and another where the program binds
+    the name at the head; None for a word, and for a prev that reads the cell of a name, as it holds nothing of its own."""
     if not isinstance(s.node, Seq) or s.node.path in named_prevs(side.facts):
         return None
     head = head_of(s.node) or s.node.open
+    if head_of(s.node) and bound_here(s.node.items[0], side.facts):
+        return 'call', head
     return 'if' if head == 'when' else head
 
 

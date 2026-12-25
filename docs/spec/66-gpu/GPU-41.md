@@ -101,6 +101,17 @@ Der Fehler steht nur einmal da, wo die Liste entsteht, und nicht noch einmal, wo
       ((None) a))))))
 ```
 
+Ebenso ein `xfade`, auch mit Angaben vor seinen Zweigen; dass es Listen nicht mischt, meldet der Prüfer daneben ([[FADE-20]]):
+
+```fuga finding=E-TYP-12@4,E-GPU-04@5,E-GPU-04@6 size=2x1
+(defenum Look (Hell) (Dunkel))
+(let [xs (filter [0.5 1.0] (fn [x] (< 0.0 x)))]
+  (generate (rel 1.0) (fn [p] (sum
+    (xfade (Hell) :inactive :freeze
+      ((Hell) xs)
+      ((Dunkel) [1.0]))))))
+```
+
 Ebenso bei Listen, die der Körper selbst anlegt ([[GPU-29]]):
 
 ```fuga finding=E-GPU-04@2,E-GPU-04@3 size=2x1
@@ -579,6 +590,13 @@ Ein Loch ist keine Liste, deren Länge wechselt ([[TYPE-35]]):
 (let [xs _] (generate (rel 1.0) (fn [p] (summe xs))))
 ```
 
+Eine Klammer ohne Namen am Kopf liest der Prüfer nicht (Kasten `values` in [[20-expressions]]); ob aus ihr eine Liste kommt, weiß er nicht. Hier meldet er nur die leere Liste, die im Körper angelegt wird ([[GPU-29]]), und dass eine Liste kein Texel ist:
+
+```fuga finding=E-TYP-09@1,E-GPU-04@2 open=values size=3x1
+(generate (rel 1.0) (fn [p]
+  (fold [] ((if true 1 2)) (fn [a x] x))))
+```
+
 ## Modell
 
 ```python
@@ -625,7 +643,7 @@ def gives_on(node, facts):
     if head == 'for-each':
         return [c for name, c in each_parts(node)[0]]
     if head in IN_PARENTHESES:
-        return [e.items[1] for e in args[1:]]
+        return [pair.items[1] for pair in (args[1:] if head == 'match' else xfade_parts(node)[2])]
     return args[-1:] if head == 'let' else args
 
 

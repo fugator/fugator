@@ -342,14 +342,24 @@ def free_binder(vector, value):
     return None
 
 
+def expressions_in_chain(node):
+    """The expressions in a chain that is not written as one (FIND-09): its value and what stands in its steps, also in one
+    that is itself a chain."""
+    value = node.items[1:2] if len(node.items) > 2 else ()        # one alone may be the value or a step
+    out = list(value)
+    for e in node.items[1 + len(value):]:
+        head = e.items[0].text if is_call(e) else None
+        out += ([e] if head is None else [] if head in BINDING else expressions_in_cond(e) if head == 'cond'
+                else expressions_in_chain(e) if head == '|>' else e.items[1:])
+    return tuple(out)
+
+
 @scanner('|>')
 def scan_pipe(node, scope, owner, facts):
     whole = piped(node, lambda e: e.items[0].text in KERN_FORMS and (e.items[0].text in CORE_FORMS or resolve(e.items[0], scope, owner).binding is None))
     if whole is None:
         facts.malformed.append((node.line, '|> ist nicht als (|> wert (f a …) …) aus Aufrufen und for-each geschrieben'))
-        value = node.items[1:2] if len(node.items) > 2 else ()    # one alone may be the value or a step
-        steps = [(e,) if not is_call(e) else () if e.items[0].text in BINDING else expressions_in_cond(e) if e.items[0].text == 'cond' else e.items[1:] for e in node.items[1 + len(value):]]
-        return apart(node, value + tuple(part for step in steps for part in step), scope, owner, facts)
+        return apart(node, expressions_in_chain(node), scope, owner, facts)
     facts.note('chains', (node, whole))                  # the reader puts the call in its place (chapter 70)
     scan(whole, scope, owner, facts)
 ```

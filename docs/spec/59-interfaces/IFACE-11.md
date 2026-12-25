@@ -6,6 +6,7 @@ status: decided
 diagnostic: E-TYP-12
 decisions:
   - "[[ADR-0063]]"
+  - "[[ADR-0150]]"
 implementation: "`where_holds` und `Method` in [[59-interfaces]]; den Befund gibt [[IFACE-01]]"
 ---
 # IFACE-11 Welche Instanz ein Aufruf nimmt
@@ -160,4 +161,16 @@ Legt der Gebrauch `Int` fest, fehlt die Instanz; das ist `E-TYP-12` in der Zeile
 (defop mitte [(x t)] -> t :where [(Mischen t)] (mischen x x))
 (defop zweimal [(f (Fn [Int] Int)) (x Int)] -> Int (f (f x)))
 (zweimal mitte 1)
+```
+
+Auch neben einem Loch, wenn es für keinen Inhalt eine gibt (N10 in [[ADR-0150]], [[TYPE-35]]). Für ein `(Option …)` gibt es kein `Lerp`, was auch darin steht:
+
+```fuga finding=E-TYP-12@1 unfinished=1
+(let [a (Some _)] (mix a a 0.5))
+```
+
+Steht das Loch für den ganzen Wert, kann es eine geben:
+
+```fuga clean unfinished=1
+(let [a _] (mix a a 0.5))
 ```

@@ -170,6 +170,12 @@ Bekommt ein `fold` nichts, was eine Rate hat, haben auch die Parameter seiner Fu
 (+ (seconds now) (fold 0.0 [1.0] (fn [a x] (+ a (fold 0.0 [x] (fn [b y] (+ b y)))))))
 ```
 
+Bindet das Programm `every` selbst, ist der Aufruf keine Umschreibung ([[LET-11]]), und was er bekommt, rechnet in jedem Tick:
+
+```fuga finding=W-KOSTEN-02@1,W-KOSTEN-02@1
+(let [every (fn [a b] b)] (every 2 (count [(random)])))
+```
+
 Auf der GPU ist feste Arbeit je Texel und je Element klein ([[INCR-15]], F2 in [[ADR-0085]]). Das `generate` und das `iterate` in seinem Delegate bekommen deshalb keinen Hinweis, der `for-each` über einen Pool auf der GPU auch nicht:
 
 ```fuga clean size=2x1
@@ -237,6 +243,14 @@ Ist der Körper klein, gibt es keinen Hinweis, auch wenn eine andere Instanz der
 (instance Hell Int (hell [a] (float (count (range 3)))))
 (instance Hell Float (hell [a] a))
 (+ (hell (seconds now)) (hell 3))
+```
+
+Eine Methode ist auch dann eine, wenn sie heißt wie eine Form; hier ist nur sie falsch, weil ihr Interface keine solche hat ([[IFACE-09]]):
+
+```fuga finding=E-TYP-16@2 ticks=1
+(definterface Hell [t] (hell [(a t)] -> Float))
+(instance Hell Float (let [a] (+ a 1.0)))
+1
 ```
 
 ## Modell
@@ -442,7 +456,7 @@ def deciding(path, facts, joined, bit=False):
     context is the one around the cond (COND-03)."""
     out = []
     for form, k in forms_through(path, facts, joined):
-        if form.items[0].text in CONTEXTS and k >= 2 and not (bit and not out and goes_on(form.items[k])):
+        if context_at(form, k, facts) and not any(form is s for s in facts.notes.get('sequences', [])) and not (bit and not out and goes_on(form.items[k])):
             out.append(form.items[1])
     return out
 
@@ -454,7 +468,7 @@ def name_parts(b, facts, joined):
     (E-FREI-01), a parameter by its arguments. Any other name has a rate only an instance knows (kern 9.4)."""
     form = node_at(facts.top, b.place)
     around = node_at(facts.top, b.place[:-1]) if len(b.place) > 1 else None
-    head = form.items[0].text if is_call(form) else None
+    head = form.items[0].text if is_call(form) and not (is_call(around) and around.items[0].text == 'instance') else None      # a method, whatever its name
     if head == 'let':
         return [([let_parts(form)[1][b.index]], None)]
     if head == 'for-each':
@@ -515,7 +529,7 @@ def runs_where(path, facts):
 def called_where(path, facts, seen):
     for form, k in forms_around(path, facts):
         head = form.items[0].text
-        if head in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
+        if built_in(form, facts) in ('every-when', 'every') and k >= 2 or form.items[k].path in start_values(facts):
             return {'in'}
         if head == 'instance':
             return {'value'}
