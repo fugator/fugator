@@ -114,8 +114,9 @@ impl Ways {
         (ways.len() < 2).then(|| ways.pop().unwrap_or_default())
     }
 
-    pub(super) fn is_led_elsewhere(&self, node: usize) -> bool {
-        self.uses.get(&node).is_some_and(|of| of.is_led_elsewhere)
+    /// Whether the model goes to another instance too at one of these places.
+    pub(super) fn lead_elsewhere(&self) -> bool {
+        self.uses.values().any(|of| of.is_led_elsewhere)
     }
 
     /// The places from which a method runs, each with the calls that give its type: by its name, and where the
@@ -196,6 +197,23 @@ impl Checker<'_, '_> {
                 Some((interface, called)) => {
                     let is_named = |&&method: &&usize| name(method, 0) == called;
                     of.forms = methods.iter().filter(is_named).copied().collect();
+                    let named = of.forms.clone();
+                    let interface = &scoped.interfaces[interface].name;
+                    let taken = |checker: &Self, typ: Type| {
+                        let written = checker.types.written(checker.types.off_the_gpu(typ));
+                        let is_taken = |of: &&Instance| {
+                            Some(&of.of) == written.as_ref() && of.interface == *interface
+                        };
+                        let taken = instances.iter().find(is_taken).map(|of| of.form);
+                        let mut forms = named.clone();
+                        forms.retain(|&form| Some(instance(form)) == taken);
+                        forms
+                    };
+                    for other in self.other_variables(node) {
+                        let led = taken(self, other);
+                        let is_there = |&(typ, _): &(Type, _)| taken(self, typ) == led;
+                        of.is_led_elsewhere |= !led.is_empty() && !types.iter().any(is_there);
+                    }
                     // Of one type that is known it is that of its instance.
                     let written = typ.and_then(|typ| self.types.written(typ));
                     let met = instances
@@ -212,22 +230,6 @@ impl Checker<'_, '_> {
                             by_texel: false,
                         });
                     } else {
-                        let interface = &scoped.interfaces[interface].name;
-                        let taken = |checker: &Self, typ: Type| {
-                            let written = checker.types.written(checker.types.off_the_gpu(typ));
-                            let is_taken = |of: &&Instance| {
-                                Some(&of.of) == written.as_ref() && of.interface == *interface
-                            };
-                            let taken = instances.iter().find(is_taken).map(|of| of.form);
-                            let mut forms = of.forms.clone();
-                            forms.retain(|&form| Some(instance(form)) == taken);
-                            forms
-                        };
-                        for other in self.other_variables(node) {
-                            let led = taken(self, other);
-                            let is_there = |&(typ, _): &(Type, _)| taken(self, typ) == led;
-                            of.is_led_elsewhere |= !led.is_empty() && !types.iter().any(is_there);
-                        }
                         for (typ, calls) in types {
                             let forms = taken(self, typ);
                             if !forms.is_empty() {

@@ -68,6 +68,9 @@ impl Checker<'_, '_> {
         if self.sides.is_empty() && !raster::computes_on_the_gpu(self.scoped) {
             return;
         }
+        if self.ways.lead_elsewhere() {
+            self.unstated.get_or_insert(FAULT);
+        }
         self.find_kinds();
         let scoped = self.scoped;
         let mut lifted: Vec<usize> = self.lifts.iter().copied().collect();
@@ -165,9 +168,6 @@ impl Checker<'_, '_> {
         by_texel: Option<bool>,
         found: &mut Vec<GpuBody>,
     ) {
-        if self.ways.is_led_elsewhere(of) {
-            self.unstated.get_or_insert(FAULT);
-        }
         let Some(forms) = self.ways.one(self.scoped, of, by_texel) else {
             return self.leave_open_at(of, SIGNATURES);
         };
