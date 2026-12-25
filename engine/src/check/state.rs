@@ -5,7 +5,6 @@
 use super::types::{ANY, Name, Type};
 use super::waiting::Later;
 use super::{Cell, Checker, MISFIT, Step};
-use crate::part::FAULT;
 use crate::scope::{Role, Target};
 
 impl Checker<'_, '_> {
@@ -140,12 +139,6 @@ impl Checker<'_, '_> {
         let cell = self.begun.remove(&id).unwrap_or(ANY);
         let written = self.typ(target);
         let own = self.typ(start);
-        if !self.types.is_any(own)
-            && self.types.has_hole(own)
-            && self.names_a_defop_in_a_type(start)
-        {
-            self.unstated.get_or_insert(FAULT);
-        }
         if !self.is_whole(own) {
             self.cells.push(Cell {
                 prev: id,
@@ -178,26 +171,6 @@ impl Checker<'_, '_> {
         if self.types.name(written) != Some(Name::Events) {
             self.expect(cell, written, target, "E-TYP-05");
         }
-    }
-
-    /// Whether this expression names a `defop` that stands in the definition of a type. What such a name gives is like a
-    /// hole (FIND-12), but with one in the parts of a start value the model does not say what the cell is, and finds
-    /// nothing wrong with what does not fit it (PREV-07) nor with where the `prev` stands.
-    fn names_a_defop_in_a_type(&self, expression: usize) -> bool {
-        let tree = self.tree;
-        let is_a_type = |&top: &usize| {
-            matches!(
-                tree.head(top),
-                Some("defrecord" | "defenum" | "definterface")
-            )
-        };
-        let types = tree.tops().iter().copied().filter(is_a_type);
-        let inside = types.flat_map(|top| top..self.scoped.ends[top]);
-        let mut names = inside
-            .filter(|&node| tree.head(node) == Some("defop"))
-            .filter_map(|node| tree.leaf(*tree.children(node).get(1)?));
-        let end = self.scoped.ends[expression];
-        names.any(|name| (expression..end).any(|node| tree.leaf(node) == Some(name)))
     }
 
     /// Whether the program reads events: then a `prev` may stand over some, which only shows once the

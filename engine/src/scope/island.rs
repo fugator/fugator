@@ -139,7 +139,9 @@ impl Walk<'_, '_> {
         let &[head, samples, of, rate] = self.tree.call_of(node)? else {
             return None;
         };
-        if self.leaf(head) != Some("block") || self.leaf(of) != Some(":of") {
+        let is_one = self.leaf(head) == Some("block") && self.leaf(of) == Some(":of");
+        // What stands there is no expression, and so no chain.
+        if !is_one || self.tree.is_a_chain(node) {
             return None;
         }
         Some(Clock {
@@ -186,7 +188,6 @@ impl Walk<'_, '_> {
         if island.name == "show" {
             self.open_at(node, CLUSTER);
         }
-        self.chains_in_entries(island.inputs.iter().chain(&island.outputs));
         // PORT-02.
         for side in [&island.inputs, &island.outputs] {
             for (k, entry) in side.iter().enumerate() {

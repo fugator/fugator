@@ -517,7 +517,8 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         found.extend(of_the_tick);
     }
 
-    // FN-20: at each call. The model takes what stands in a type of a `defop` for something that it reads, too.
+    // FN-20: at each call. The model takes what stands in a type of a `defop` for something that it reads, too, and
+    // what a chain hands to a form where the checker does not look.
     let placed = |role: &Role| matches!(role, Role::Make(maker) if maker.reads_its_place());
     let is_a_word_for_one = |node: usize| {
         matches!(scoped.roles[node], Role::Other)
@@ -527,14 +528,21 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
         let end = of.body.first().copied().unwrap_or(scoped.ends[of.node]);
         (of.node..end).any(is_a_word_for_one)
     };
-    let in_types: Vec<bool> = scoped.defops.iter().map(in_a_type).collect();
-    let is_misread = in_types.contains(&true);
+    let handed_on = scoped.handed_on.iter().copied();
+    let handed_on: Vec<usize> = handed_on.filter(|&node| is_a_word_for_one(node)).collect();
+    let is_handed_on_in = |of: usize| {
+        let mut nodes = handed_on.iter();
+        nodes.any(|&node| (of..scoped.ends[of]).contains(&node))
+    };
+    let misread = |of: &Defop| in_a_type(of) || is_handed_on_in(of.node);
+    let misread: Vec<bool> = scoped.defops.iter().map(misread).collect();
+    let is_misread = misread.contains(&true) || !handed_on.is_empty();
     if is_misread || scoped.roles.iter().any(placed) {
         let own = counted(count, |node| placed(&scoped.roles[node]));
         let itself = |of: usize| own[scoped.ends[of]] > own[of];
         let itself_there = scoped.defops.iter().map(|of| itself(of.node));
         let itself_there: Vec<bool> = itself_there.collect();
-        let calls_of_those = |of_defops: Vec<bool>| {
+        let calls_of_those = |of_defops: Vec<bool>, for_the_model: bool| {
             let of_defops = through_calls(scoped, of_defops, |_, _| true);
             let called = counted(count, |node| {
                 pure_call(scoped, node).is_some_and(|defop| of_defops[defop])
@@ -542,7 +550,9 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             let functions =
                 (0..count).filter(|&node| matches!(scoped.roles[node], Role::Fn { .. }));
             let functions = functions.filter(|&function| {
-                itself(function) || called[scoped.ends[function]] > called[function]
+                itself(function)
+                    || called[scoped.ends[function]] > called[function]
+                    || for_the_model && is_handed_on_in(function)
             });
             let calls = functions.flat_map(|function| {
                 let way = program.way_of(&[function]);
@@ -550,10 +560,10 @@ pub(crate) fn add(tree: &Tree<'_>, scoped: &mut Scoped) {
             });
             calls.collect::<HashSet<usize>>()
         };
-        let of_the_place = calls_of_those(itself_there.clone());
+        let of_the_place = calls_of_those(itself_there.clone(), false);
         if is_misread {
-            let either = itself_there.iter().zip(&in_types).map(|(a, b)| a | b);
-            let misread = calls_of_those(either.collect());
+            let either = itself_there.iter().zip(&misread).map(|(a, b)| a | b);
+            let misread = calls_of_those(either.collect(), true);
             if !misread.is_subset(&(&found | &of_the_place)) {
                 scoped.unstated.get_or_insert(FAULT);
                 return;

@@ -190,6 +190,9 @@ pub(crate) struct Outside {
     pub(crate) faults: Vec<(usize, u32)>,
     pub(crate) hidden: HashSet<String>,
     pub(crate) outputs: Vec<Output>,
+    /// What a `send` in a chain gives an output of `main`, where the model reads the chain without asking which names
+    /// are bound there: it does not find the output, or finds one where no chain is (LET-11, DEFOP-31).
+    pub(crate) misread: HashSet<String>,
     /// Each output by who has it and its name; of two the first.
     names: HashMap<(String, String), usize>,
     pub(crate) reads: Vec<Read>,

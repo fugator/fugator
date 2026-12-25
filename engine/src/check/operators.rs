@@ -9,7 +9,7 @@
 //! of the texel of each argument, and what they give for one texel each is lifted ([`super::texels`]).
 
 use super::types::{
-    ANY, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
+    ANY, About, BOOL, DURATION, FLOAT, INT, Left, Name, SHOW_TIME, TIME_OF_DAY, Type, WALL_TIME,
 };
 use super::waiting::Later;
 use super::{Checker, MISFIT};
@@ -421,8 +421,8 @@ impl Checker<'_, '_> {
 
     /// A name of the library takes no value of this type: `E-TYP-09`, over a collection `E-TYP-06`
     /// (COLL-03).
-    pub(super) fn mismatched(&mut self, (of, node): (Type, usize)) {
-        let (line, _) = self.blamed(node, MISFIT);
+    pub(super) fn mismatched(&mut self, (of, about): (Type, impl Into<About>)) {
+        let (line, _) = self.blamed(about, MISFIT);
         let code = self.mismatch(FLOAT, of, MISFIT);
         self.report(code, line);
         self.give_up(&[of]); // TYPE-20

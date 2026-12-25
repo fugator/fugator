@@ -2,8 +2,7 @@
 //! DEFOP-21, DEFOP-34, DEFOP-36, DEFOP-37, DEFOP-39), and the chain `|>` that is not written as one
 //! (DEFOP-31, DEFOP-32).
 //!
-//! The reasons to stop here: a default that is no literal, which the engine does not compute, and a chain
-//! beside a bound head of a rewrite have reasons of their own (#435).
+//! A default that is no literal, which the engine does not compute, has a reason to stop of its own (#435).
 
 use std::ops::Range;
 use std::rc::Rc;
@@ -22,10 +21,6 @@ use crate::module;
 use crate::op::Op;
 use crate::part;
 use crate::read::Tree;
-
-/// The reason to stop at a chain in a program that may bind the head of a rewrite (LET-11): the
-/// engine writes chains out before it knows what is bound where.
-const BOUND_HEAD: &str = "chain beside a bound head of a rewrite";
 
 /// A type that a definition names.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -969,12 +964,9 @@ impl<'t, 'a> Walk<'t, 'a> {
     }
 
     /// A chain `|>` that is not written as one. What is written as DEFOP-31 shows it stands written out
-    /// already (DEFOP-32), unless a program may bind a head of a chain. The value and what the steps hold
-    /// are read, but nothing in a step that binds names (FIND-10).
+    /// already (DEFOP-32). The value and what the steps hold are read, but nothing in a step that binds names
+    /// (FIND-10).
     pub(super) fn broken_chain(&mut self, node: usize, children: &[usize], context: Context) {
-        if self.tree.bindable() {
-            return self.is_lacking(node, BOUND_HEAD);
-        }
         let first = if children.len() > 2 { 2 } else { 1 };
         let mut parts = children[1..first].to_vec();
         if children[first..]

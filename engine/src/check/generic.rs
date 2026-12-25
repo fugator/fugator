@@ -1,7 +1,7 @@
 //! What the library gives for values of any type: `Option` with its cases `Some` and `None`, `or-else` and the
 //! functions over lists (`73-library`), and those of curves, pairs and maps (`85-data`).
 
-use super::types::{ANY, BOOL, FLOAT, INT, Left, Name, Type};
+use super::types::{ANY, About, BOOL, FLOAT, INT, Left, Name, Type};
 use super::waiting::Later;
 use super::{Checker, MISFIT};
 use crate::library::Generic;
@@ -71,7 +71,7 @@ impl Checker<'_, '_> {
         if matches!(of, Generic::FromEntries | Generic::GroupBy) {
             self.soon(Later::Key {
                 of: known[0],
-                node: id,
+                about: About::Call(id),
             });
         }
         self.given_by(of, known)

@@ -141,9 +141,21 @@ impl Walk<'_, '_> {
                 continue;
             }
             if hidden[place] {
+                let mut around = std::iter::successors(Some(place), |&of| self.tree.parent(of));
+                let unread = around.find(|&of| !hidden[of]);
+                let is_in_a_format =
+                    unread.is_some_and(|form| self.tree.head(form) == Some("format-time"));
+                let word = self.leaf(node).unwrap_or("");
                 // The model looks where the word stands in the text, before a chain hands it on (DEFOP-31).
-                if !hidden_in_the_text[place] {
-                    self.unstated_at(node, part::FAULT);
+                match hidden_in_the_text[place] {
+                    // One that cannot be read binds no name, so MOD-23 holds in it all the same (FIND-10).
+                    true if is_in_a_format && module::is_prefixed(word) => {
+                        if !self.is_bound_around(node, word) {
+                            found.push((code, self.line(node)));
+                        }
+                    }
+                    true if !is_in_a_format => {}
+                    _ => self.unstated_at(node, part::FAULT),
                 }
                 continue;
             }

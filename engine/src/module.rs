@@ -26,7 +26,7 @@ use crate::leaf::{self, Initial, Kind};
 use crate::op::Op;
 use crate::part;
 use crate::read::{self, Item, Tree};
-use crate::scope::{CORE_FORMS, KERN_FORMS, LETTERS, TOP_LEVEL_FORMS};
+use crate::scope::{CORE_FORMS, LETTERS, TOP_LEVEL_FORMS};
 use crate::{Finding, Texels, Value};
 
 /// The reason to stop at a program of several modules with a device or an output for a picture: which of them
@@ -49,6 +49,9 @@ pub(crate) fn is_asking(head: &str) -> bool {
 
 /// The other forms in which a word names no definition of a module.
 const KEEPING: [&str; 6] = ["defrecord", "defenum", "defisland", "send", "emit", "count"];
+
+/// The heads of rewrites that the model knows nothing of (kern 1.2).
+const NOT_KNOWN: [&str; 2] = ["frame", "try"];
 
 /// The modules of the library (LIB-01), each with the names that LIB-02 puts into it. Of every other
 /// name only the library says where it lies.
@@ -760,7 +763,7 @@ fn in_calls(
     unique: &HashSet<&str>,
 ) -> Words {
     let calls = read.tree(tree);
-    let calls = calls.pipes_written_out(&KERN_FORMS, &CORE_FORMS);
+    let calls = calls.chains_written_out();
     let calls = calls.in_the_text();
     let mut said = Words::default();
     let none = HashSet::new();
@@ -1176,7 +1179,8 @@ impl<'t, 'a> View<'t, 'a> {
         named.chain(entries).collect()
     }
 
-    /// The names of forms with such places that a `let`, a `fn` or a `defop` binds in its vector.
+    /// The names of forms with such places, and of the rewrites that the model does not know, that a `let`, a `fn` or a
+    /// `defop` binds in its vector.
     fn hiding(&self, head: &str, children: &[usize]) -> Vec<&'a str> {
         let step = match head {
             "let" => 2,
@@ -1187,7 +1191,9 @@ impl<'t, 'a> View<'t, 'a> {
         let bound = vectors.next().unwrap_or(&[]).iter().step_by(step);
         let names = bound.map(|&of| self.tree.head(of).unwrap_or_else(|| self.text(of)));
         names
-            .filter(|name| ASKING.contains(name) || KEEPING.contains(name))
+            .filter(|name| {
+                ASKING.contains(name) || KEEPING.contains(name) || NOT_KNOWN.contains(name)
+            })
             .collect()
     }
 
@@ -1523,6 +1529,7 @@ impl<'a> Within<'_, '_, 'a> {
                 Item::Leaf(text) => {
                     if !stays {
                         self.word(node, text, out);
+                        out.has_a_fault |= self.is_a_head_of_another(node, place.bound.as_deref());
                     }
                     continue;
                 }
@@ -1683,6 +1690,18 @@ impl<'a> Within<'_, '_, 'a> {
             let mut islands = u.carried.iter().filter(|of| of.sort == Sort::Island);
             !of.sort.is_unique()
                 && islands.any(|island| island.name == name && island.node < of.node)
+        })
+    }
+
+    /// Whether the word is the head of a rewrite, which every module sees (MOD-05), and the model, which does not know
+    /// this one, takes it for what another module defines (MOD-13).
+    fn is_a_head_of_another(&self, node: usize, bound: Option<&Bound<'_>>) -> bool {
+        let word = self.view.path(node).filter(|word| NOT_KNOWN.contains(word));
+        word.is_some_and(|word| {
+            let mut others = self.program.iter().filter(|u| u.index != self.module.index);
+            !self.is_taken(word, bound)
+                && !self.sight.unsure
+                && others.any(|u| u.carried.iter().any(|of| of.name == word))
         })
     }
 

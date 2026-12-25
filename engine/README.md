@@ -348,8 +348,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
   (REWRITE-03);
 - `default that is no literal` (#435): a default of a parameter that is no literal;
-- `chain beside a bound head of a rewrite` (#435): a `|>` in a program that may bind the head of a rewrite
-  (LET-11), as the engine writes a `|>` out before it knows what is bound where;
 - `value of a broken operator` (#435): a Control whose numbers call an operator that has a finding, or in
   which something stands that no rule explains; the model computes it all the same;
 - `keyword as the value of a field` (#457): a keyword written as the value of a field of another type, where
@@ -369,13 +367,15 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
   at one with a counter in its value that asks for another case, at one that becomes a `match` with an
   `(entered?)`, or in an `every-when` where the case gets another payload; so too at a `became?` as the `rising`
   over that `match`, such as where the one becomes the other, or where the swap would take another `rising` for it;
-- `fault of the model` (#593): the model says something else than a rule, and the issue says at which
-  programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
+- `fault of the model` (#593): the model says something else than a rule, and the issue, #734 or #752 says at
+  which programs. The comments in the code name each place, the largest groups are in `src/compute/swap/mod.rs`,
   `src/session/swap.rs` and `src/module.rs`. So it is, for one, at a device that goes whose `held`, `level` or
   `audio` begins with a list in brackets or an operation over one, which the model computes without the types
   there (DEVICE-43), where a swap changes the clock of an island, brings back a port that was gone, gives a
   module another place in the program or takes over the bit of a branch behind a `:key` (COLL-58), and where a
-  port is called `module` or `use`. For an `Option` it is so
+  port is called `module` or `use`. So it is at a chain where this model does not read the call that the chain
+  writes out (DEFOP-31), such as in the hints, between the steps of a sequence and beside an own sign; the model
+  of `main` reads that call everywhere. For an `Option` it is so
   at `(Some x)` and `(None)` as an expression of the top level, a declaration (REC-15), at an `xfade` over
   one (FADE-21), at a key that is one in another (EACH-24), and at what a pool cannot hold where only a later
   place says so or it lies in one in another (COLL-15); and beside them at a `Stored` of a raster, or of

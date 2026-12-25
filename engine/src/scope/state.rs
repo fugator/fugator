@@ -113,13 +113,20 @@ impl<'t, 'a> Walk<'t, 'a> {
         let others = others.into_iter();
         let others = others.filter(|&node| matches!(self.out.roles[node], Role::Other));
         let others: Vec<usize> = others.collect();
-        let is_a_hold = |&&node: &&usize| self.tree.head(node) == Some("hold-when");
+        let is_a_hold = |node: usize| self.tree.head(node) == Some("hold-when");
         let is_a_case = |node: usize| {
             (self.tree.parent(node)).is_some_and(|of| self.tree.head(of) == Some("defenum"))
         };
         let is_a_call = |node: usize| !matches!(self.out.roles[node], Role::Other | Role::Apply(_));
-        self.out.is_a_rewrite_called = others.iter().filter(is_a_hold).any(|&node| is_a_case(node))
-            && beside.iter().filter(is_a_hold).any(|&node| is_a_call(node));
+        // As a stage of a chain it is a call however it is written.
+        let is_a_stage = |node: usize| self.tree.nodes()[node].chain().is_some();
+        let mut others_too = 0..self.tree.size();
+        self.out.is_a_rewrite_called = (others.iter())
+            .any(|&node| is_a_hold(node) && is_a_case(node))
+            && (beside
+                .iter()
+                .any(|&node| is_a_hold(node) && is_a_call(node))
+                || others_too.any(|node| is_a_hold(node) && is_a_stage(node)));
         self.out
             .rewrites
             .extend(in_patterns.into_iter().chain(others));
@@ -208,7 +215,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             };
             let is_one = match self.out.roles[node] {
                 Role::Operator(Op::Not) => {
-                    let &[compared, ..] = args else { continue };
+                    let &[compared] = args else { continue };
                     let parts = self.tree.children(compared);
                     // A program that defines `=` has an error (E-NAME-04).
                     self.tree.head(compared) == Some("=")
@@ -286,16 +293,21 @@ impl<'t, 'a> Walk<'t, 'a> {
         }
     }
 
-    /// Whether two expressions are the same but for blanks, line breaks and comments.
+    /// Whether two expressions are the same but for blanks, line breaks and comments. A chain is written in another way
+    /// than the calls that it stands for.
     fn is_written_alike(&self, one: usize, other: usize) -> bool {
         let nodes = |of: usize| of..self.out.ends[of];
         let (one, other) = (nodes(one), nodes(other));
         one.len() == other.len() && one.zip(other).all(|(a, b)| self.is_alike_there(a, b))
     }
 
-    /// Whether two nodes are the same leaf, or the same bracket around as many parts.
+    /// Whether two nodes are the same leaf, or the same bracket around as many parts, in a chain or not.
     fn is_alike_there(&self, one: usize, other: usize) -> bool {
         let nodes = self.tree.nodes();
+        let in_a_chain = |node: usize| (nodes[node].chain().is_some(), self.tree.is_a_chain(node));
+        if in_a_chain(one) != in_a_chain(other) {
+            return false;
+        }
         match (&nodes[one].item, &nodes[other].item) {
             (Item::Leaf(a), Item::Leaf(b)) => a == b,
             (

@@ -85,7 +85,7 @@ use crate::sign::Calls;
 use operators::Call;
 use places::Places;
 use sequence::{InSequence, Sequences};
-use types::{ANY, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
+use types::{ANY, About, BOOL, FLOAT, INT, KEYWORD, Left, Name, STRING, Type, Types, UNIT};
 use waiting::{Later, Waiting};
 
 pub(crate) use result::{FromOutside, check};
@@ -342,7 +342,7 @@ struct Checker<'t, 'a> {
     drawn: Vec<draw::Drawn>,
     /// Each place where a `(GpuValue T)` met a `T`, with the code of what does not fit there: whether it
     /// does, the GPU bodies say ([`places`]).
-    sides: Vec<(usize, &'static str)>,
+    sides: Vec<(About, &'static str)>,
     /// Those of them at which a value on the GPU, whose type is a hole, needs an instance.
     holes_there: HashSet<usize>,
     /// Where the parts of the program compute, once the types are known.
@@ -522,13 +522,13 @@ impl<'t, 'a> Checker<'t, 'a> {
         let is_wrong = !self.found.is_empty();
         for &value in self.tree.values() {
             if self.types.has_function(self.typ(value)) {
-                self.report("E-FUNKTION-02", self.line(value));
+                self.report("E-FUNKTION-02", self.first_line(value));
             }
         }
         if let Some(&last) = self.scoped.main(self.tree).last() {
             let of_main = self.typ(last);
             if self.types.is_function(of_main) {
-                self.report("E-FUNKTION-02", self.line(last)); // FN-32
+                self.report("E-FUNKTION-02", self.first_line(last)); // FN-32
             } else if !is_wrong && self.types.has_function(of_main) {
                 self.leave_open_at(last, FUNCTION_INSIDE);
             }
@@ -559,7 +559,7 @@ impl<'t, 'a> Checker<'t, 'a> {
         }
         for (of, node) in &self.scoped.keys {
             let of = self.declared(of);
-            self.key(of, *node);
+            self.key(of, (*node).into());
         }
         // The definitions, those of the operators before those of the instances.
         let defops = 0..self.scoped.defops.len();
@@ -858,7 +858,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             Role::Pulse { every, .. } => {
                 // The `n` of an `every` is a literal that nobody else looks at (REWRITE-02).
                 if self.tree.leaf(id).is_some() && i32::try_from(*every).is_err() {
-                    self.report(MISFIT, self.line(id));
+                    self.report(MISFIT, self.first_line(id));
                 }
                 BOOL
             }
@@ -986,11 +986,16 @@ impl<'t, 'a> Checker<'t, 'a> {
 
     /// The line of a node; one that no other has for each in a declaration that is typed alone.
     fn line(&self, node: usize) -> u32 {
-        let line = self.tree.nodes()[node].line;
+        let line = self.scoped.line(self.tree, node);
         match &self.alone {
             Some(alone) if alone.contains(&node) => line | sources::ALONE,
             _ => line,
         }
+    }
+
+    /// The same of the line in which an expression begins (FIND-07).
+    fn first_line(&self, node: usize) -> u32 {
+        self.tree.first_line(node) | self.line(node) & sources::ALONE
     }
 
     /// Whether a node lies in another one, or is it.
@@ -1119,23 +1124,31 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// A type is expected at the place of this expression, which has the type `got`. Is it another one,
     /// that is a finding with the code of the place (TYPE-24), in the line where what gives the value
     /// begins ([`Checker::blamed`]). What the place fixes remembers it.
-    fn expect(&mut self, want: Type, got: Type, node: usize, code: &'static str) -> bool {
+    fn expect(
+        &mut self,
+        want: Type,
+        got: Type,
+        about: impl Into<About>,
+        code: &'static str,
+    ) -> bool {
+        let about = about.into();
         let (mark, met) = (self.types.mark(), self.types.met());
         let given = self.types.open(got);
         if self.types.unify(want, got) {
-            self.types.fixed_here(mark, code, node, &given);
+            self.types.fixed_here(mark, code, about, &given);
             if self.types.met() != met {
-                self.sides.push((node, code));
+                self.sides.push((about, code));
             }
             return true;
         }
-        self.misplaced(want, got, node, code);
+        self.misplaced(want, got, about, code);
         self.give_up(&[want, got]);
         false
     }
 
-    fn misplaced(&mut self, want: Type, got: Type, node: usize, code: &'static str) {
-        let (line, code) = self.blamed(node, code);
+    fn misplaced(&mut self, want: Type, got: Type, about: About, code: &'static str) {
+        let node = about.node();
+        let (line, code) = self.blamed(about, code);
         if self.are_events_beside_a_list(want, got) {
             self.leave_open_at(node, SIGNATURES);
         } else if self.may_be_records(want, got) || self.may_be_records(got, want) {
@@ -1210,46 +1223,45 @@ impl<'t, 'a> Checker<'t, 'a> {
     /// The expression that gives the value of this one, and the code of its place: of a form with a body the
     /// last expression of the body (TYPE-28); of a parameter of a `fn` whose type came from outside, the
     /// argument or the name that brought it (TYPE-32).
-    fn origin(&mut self, node: usize, code: &'static str) -> (usize, &'static str) {
-        let (mut node, mut code) = (node, code);
+    fn origin(&mut self, about: About, code: &'static str) -> (About, &'static str) {
+        let (mut about, mut code) = (about, code);
         // No place is met twice on the way.
         let mut seen = HashSet::new();
-        // What gives the value of a chain begins where the chain does (FIND-07).
-        while !self.tree.is_a_chain(node) && seen.insert(node) {
+        // What gives the value of a chain is the chain.
+        while !self.tree.is_a_chain(about.node()) && seen.insert(about.node()) {
             self.types.visited += 1;
-            node = match &self.scoped.roles[node] {
+            let node = about.node();
+            about = match &self.scoped.roles[node] {
                 Role::Body { body, .. }
                 | Role::ResetWhen { body, .. }
-                | Role::EveryWhen { body, .. } => *body.last().expect("a body has an expression"),
+                | Role::EveryWhen { body, .. } => {
+                    About::Value(*body.last().expect("a body has an expression"))
+                }
                 Role::Name(_) | Role::Other => match self.brought(node) {
                     Some(place) => {
                         code = place.code;
-                        place.node
+                        place.about
                     }
                     None => break,
                 },
                 _ => break,
             };
         }
-        (node, code)
+        (about, code)
     }
 
     /// The line in which the expression begins that gives the value of this one ([`Checker::origin`]), and the
     /// code of its place.
-    fn blamed(&mut self, node: usize, code: &'static str) -> (u32, &'static str) {
+    fn blamed(&mut self, about: impl Into<About>, code: &'static str) -> (u32, &'static str) {
+        let about = about.into();
         // That a case is of another type is a mistake of the pattern, which for an `is` stands where it does (LIB-56).
         if code == "E-MUSTER-02" {
-            return (self.line(node), code);
+            return (self.line(about.node()), code);
         }
-        let (node, code) = self.origin(node, code);
-        let chain = self.tree.nodes()[node]
-            .chain()
-            .filter(|_| self.tree.is_a_chain(node));
-        let line = self.line(node);
-        (
-            chain.map_or(line, |chain| chain | line & sources::ALONE),
-            code,
-        )
+        match self.origin(about, code) {
+            (About::Value(node), code) => (self.first_line(node), code),
+            (About::Call(call), code) => (self.line(call), code),
+        }
     }
 
     /// The place that gave this parameter of a `fn` its type from outside the `fn`: the argument of a
@@ -1270,7 +1282,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             return None;
         }
         let place = self.types.fixed_by(self.own[binding]?)?;
-        (!self.lies_in(place.node, form)).then_some(place)
+        (!self.lies_in(place.about.node(), form)).then_some(place)
     }
 
     /// A type that something had before it was known turns out to be another: a finding of the place that
@@ -1298,7 +1310,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                 todo.extend(parts);
                 continue;
             }
-            let (code, place) = by.map_or((MISFIT, node), |by| (by.code, by.node));
+            let (code, place) = by.map_or((MISFIT, About::Call(node)), |by| (by.code, by.about));
             let (now, before) = (self.types.now(own), self.types.now(want));
             let (wanted, is) = match by {
                 Some(by) if !by.given => (now, before),
@@ -1320,7 +1332,7 @@ impl<'t, 'a> Checker<'t, 'a> {
             self.give_up(&dropped);
         } else if self.types.met() != met {
             self.sides
-                .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+                .push(by.map_or((About::Call(node), MISFIT), |by| (by.about, by.code)));
         }
     }
 
@@ -1409,7 +1421,7 @@ impl<'t, 'a> Checker<'t, 'a> {
                     self.leave_open_at(id, NON_FINITE); // NUM-10
                 }
                 INT if text.parse::<i32>().is_err() => {
-                    self.report("E-TYP-09", self.line(id)); // NUM-19
+                    self.report("E-TYP-09", self.first_line(id)); // NUM-19
                 }
                 // Among the sides of a `vox` the model does not look.
                 ANY if text.parse::<i32>().is_err() => self.leave_open_at(id, FAULT),
@@ -1698,9 +1710,9 @@ impl<'t, 'a> Checker<'t, 'a> {
             }
             if joins && meets {
                 self.sides
-                    .push(by.map_or((node, MISFIT), |by| (by.node, by.code)));
+                    .push(by.map_or((About::Call(node), MISFIT), |by| (by.about, by.code)));
             } else if joins {
-                self.sides.push((node, "E-TYP-10"));
+                self.sides.push((About::Call(node), "E-TYP-10"));
             } else if alone {
                 self.report("E-TYP-10", self.line(node));
                 dropped.push(want);

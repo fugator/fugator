@@ -13,6 +13,7 @@ use super::{CORE_FORMS, LETTERS, Role, Walk};
 use crate::leaf::{self, Initial};
 use crate::module;
 use crate::part::FAULT;
+use crate::read::Tree;
 use crate::sign::Sign;
 
 /// What the name of a definition means at the head of a call or as a value.
@@ -113,6 +114,49 @@ pub(super) struct Definitions<'a> {
     pub(super) signs: HashMap<usize, Option<Sign>>,
 }
 
+impl<'a> Tree<'a> {
+    /// The names of the cases of an enum or of the methods of an interface; none where it is not written as one.
+    fn names_in(&self, node: usize, sort: Sort) -> Option<Vec<&'a str>> {
+        let children = self.children(node);
+        let leaves: Vec<usize> = match sort {
+            Sort::Operator | Sort::Record => return None,
+            Sort::Enum => {
+                let parts = self.enum_parts(children)?.parts;
+                parts.iter().map(|&(case, _)| case).collect()
+            }
+            Sort::Interface => {
+                let parts = self.interface_parts(node, &children[1..])?;
+                parts.parameter?;
+                parts.methods.iter().map(|method| method.name).collect()
+            }
+        };
+        Some(leaves.into_iter().filter_map(|k| self.leaf(k)).collect())
+    }
+
+    /// The names that the definitions of a program give to a value or a call: that of every operator and record,
+    /// wherever and however it is written, and those of the cases and the methods on the top level.
+    pub(crate) fn names_given_to_calls(&self) -> HashSet<&'a str> {
+        let mut names = HashSet::new();
+        for node in 0..self.size() {
+            let Some(&[head, name, ..]) = self.call_of(node).filter(|_| !self.is_a_branch(node))
+            else {
+                continue;
+            };
+            let Some((sort, name)) = self.leaf(head).and_then(Sort::of).zip(self.name(name)) else {
+                continue;
+            };
+            match sort {
+                Sort::Operator | Sort::Record => _ = names.insert(name),
+                Sort::Enum | Sort::Interface if self.parent(node).is_none() => {
+                    names.extend(self.names_in(node, sort).unwrap_or_default());
+                }
+                Sort::Enum | Sort::Interface => {}
+            }
+        }
+        names
+    }
+}
+
 impl<'t, 'a> Walk<'t, 'a> {
     /// The forms that define a name, also those that define none because of how they are written.
     pub(super) fn gather_definitions(&mut self, unmet: &HashSet<usize>) {
@@ -174,16 +218,22 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// Whether the model takes this branch, whose pattern is one of these words, for the definition of the name behind
     /// it, against MATCH-02. At a `defop` it breaks off; at a `defrecord` it says something else only where the name
-    /// has a prefix, is that of a core form, or can be that of another record or a case.
+    /// has a prefix, is that of a core form, or can be that of another record or a case. The name of the pattern then
+    /// is a record or a case without brackets wherever the branch uses it.
     fn is_a_branch_like_a_definition(&self, node: usize) -> bool {
         let tree = self.tree;
-        let Some(&leaf) = tree
-            .children(node)
-            .get(1)
-            .filter(|_| tree.is_a_branch(node))
-        else {
+        let &[pattern, leaf, ..] = tree.children(node) else {
             return false;
         };
+        if !tree.is_a_branch(node) {
+            return false;
+        }
+        let is_it = |of: usize| tree.leaf(of).map(module::without_fields) == tree.leaf(pattern);
+        if matches!(tree.leaf(pattern), Some("defrecord" | "defenum"))
+            && (leaf..tree.end(node)).any(is_it)
+        {
+            return true;
+        }
         let Some(name) = tree.name(leaf) else {
             return false;
         };
@@ -276,11 +326,7 @@ impl<'t, 'a> Walk<'t, 'a> {
         match of.sort {
             Sort::Operator => self.wrong_lines(of.node, children).is_empty(),
             Sort::Record => self.tree.record_parts(children).is_some(),
-            Sort::Enum => self.tree.enum_parts(children).is_some(),
-            Sort::Interface => {
-                let parts = self.tree.interface_parts(of.node, &children[1..]);
-                parts.is_some_and(|parts| parts.parameter.is_some())
-            }
+            Sort::Enum | Sort::Interface => self.tree.names_in(of.node, of.sort).is_some(),
         }
     }
 
@@ -295,20 +341,7 @@ impl<'t, 'a> Walk<'t, 'a> {
 
     /// The names that a definition brings beside its own: of the cases or of the methods.
     fn names_in(&self, of: &Definition) -> Vec<&'a str> {
-        let children = self.tree.children(of.node);
-        let leaves: Vec<usize> = match of.sort {
-            Sort::Operator | Sort::Record => Vec::new(),
-            Sort::Enum => {
-                let parts = self.tree.enum_parts(children).expect("it is read");
-                parts.parts.iter().map(|&(case, _)| case).collect()
-            }
-            Sort::Interface => {
-                let parts = self.tree.interface_parts(of.node, &children[1..]);
-                let methods = parts.expect("it is read").methods;
-                methods.iter().map(|method| method.name).collect()
-            }
-        };
-        leaves.into_iter().filter_map(|k| self.leaf(k)).collect()
+        self.tree.names_in(of.node, of.sort).unwrap_or_default()
     }
 
     /// What each name means, once every definition is read: a `defop` comes before a record, a record
@@ -325,14 +358,6 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Role::Defop(k) if holes.contains(name) => Meaning::Hole(Some(k)),
                 // With `:gpu` it is like one that is not written as it must be (box `options`).
                 Role::Defop(k) if self.out.defops[k].is_typed => Meaning::Operator(k),
-                // Where no expression stands the checker does not look at it.
-                _ if matches!(
-                    self.tree.head(of.top),
-                    Some("defrecord" | "defenum" | "definterface")
-                ) =>
-                {
-                    Meaning::Hole(None)
-                }
                 _ => Meaning::Unread,
             };
             meanings.entry(name).or_insert(meaning);
