@@ -1087,15 +1087,16 @@ def beside(types, t):
     return found
 
 
-def waiting_calls(t, keys=('waits', 'own-waits', 'follows')):
+def waiting_calls(t):
     """The types of each call that waits for one of them: those of its arguments and its own."""
-    return [(*args, out) for key in keys for args, out in t.facts.notes.get(key, [])]
+    return [(*args, out) for key in ('waits', 'own-waits', 'follows') for args, out in t.facts.notes.get(key, [])]
 
 
 def beside_any(t):
-    """What is still open in a call of which another type is any by now, but no number: where the call stands, a finding
-    or what only the library knows took the type that would fix it (TYPE-20, FIND-04)."""
-    return [v for call in waiting_calls(t, ('waits', 'own-waits')) if any(seen(typ, t) == ANY for typ in call) for typ in call for v in open_vars(typ) if not v.number]
+    """What is still open in a call of the library of which another type is any by now, but no number: where the call stands,
+    a finding or what only the library knows took the type that would fix it (TYPE-20, FIND-04)."""
+    calls = [[seen(typ, t) for typ in (*args, out)] for args, out in t.facts.notes.get('waits', [])]
+    return [typ for call in calls if ANY in call for typ in call if isinstance(typ, Var) and not typ.number]
 
 
 def leave(types, t):

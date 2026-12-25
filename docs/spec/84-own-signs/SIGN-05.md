@@ -420,22 +420,36 @@ Was ein eigenes Zeichen gibt, sagt seine Definition, auch bevor der Prüfer die 
   (fn [x] 1))
 ```
 
-Gibt es eine Funktion, lässt sie sich aufrufen, zwischen zwei Werten und vor einem:
+Gibt es eine Funktion, ist der Aufruf auch dort richtig, wo nur eine Funktion stehen darf, zwischen zwei Werten und vor einem:
 
-```fuga clean value=7.0
+```fuga clean
 (defrecord Gerade (steigung Float))
 (defop + [(a Gerade) (b Gerade)] -> (Fn [Float] Float)
   (fn [x] (* x (+ a.steigung b.steigung))))
-(let [summe (fn [a b] (let [f (+ a b)] (f 2.0)))]
-  (summe (Gerade :steigung 1.0) (Gerade :steigung 2.5)))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [summe (fn [a b] (bei-zwei (+ a b)))]
+  1)
 ```
 
-```fuga clean value=-2.0
+```fuga clean
 (defrecord Gerade (steigung Float))
 (defop - [(a Gerade)] -> (Fn [Float] Float)
   (fn [x] (- 0.0 (* x a.steigung))))
-(let [minus (fn [a] (let [f (- a)] (f 2.0)))]
-  (minus (Gerade :steigung 1.0)))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(let [minus (fn [a] (bei-zwei (- a)))]
+  1)
+```
+
+Ebenso, wenn erst das Loch sagt, welche von zwei Definitionen gemeint ist:
+
+```fuga clean unfinished=7
+(defrecord Gerade (steigung Float))
+(defop + [(a Gerade) (b (List Int))] -> (Fn [Float] Float)
+  (fn [x] x))
+(defop + [(a Gerade) (b (List Bool))] -> (Fn [Float] Float)
+  (fn [x] (- 0.0 x)))
+(defop bei-zwei [(f (Fn [Float] Float))] -> Float (f 2.0))
+(bei-zwei (+ (Gerade :steigung 1.0) [_]))
 ```
 
 Mit `:gpu` am Zeichen hält das Modell an, wie an jedem `defop` damit (Kasten `options` in [[52-defop]]), und meldet am Aufruf nichts:

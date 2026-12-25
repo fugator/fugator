@@ -68,6 +68,26 @@ Passen die Zweige zueinander, zählt der Typ des Ganzen, und der Befund steht am
   (f 1))
 ```
 
+Was in einem Zweig selbst falsch ist, bleibt daneben stehen. `max` gibt nie eine Funktion, und ein `Bool` hat kein `<` ([[LIB-14]]):
+
+```fuga finding=E-TYP-12@3,E-TYP-09@4
+(let [f (fn [a b]
+          (if true
+            (max a b)
+            (fn [c] 1)))]
+  (f true false))
+```
+
+Ebenso ein Literal, das für ein `Int` zu groß ist ([[NUM-12]]):
+
+```fuga finding=E-TYP-09@3,E-TYP-09@4
+(let [f (fn [a]
+          (if true
+            (+ a 3000000000)
+            (fn [c] 1)))]
+  1)
+```
+
 Welchen Typ `y` hat, sagt der Aufruf hier nicht; ein Zweig, der zur Summe passt, sagte es. Was die leere Liste enthält, ist also kein zweiter Fehler ([[TYPE-20]]):
 
 ```fuga finding=E-TYP-09@4
