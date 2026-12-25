@@ -69,6 +69,18 @@ Ein Texel, in den dabei einer eingeht, der nie endlich war, hat keinen alten Wer
   d)
 ```
 
+So auch, wenn ein Swap die Größe ändert ([[SWAP-64]]). Der linke von zwei Texeln war nie endlich, und in drei von vieren geht er ein:
+
+```fuga clean value=2x1[7.0;7.0],2x1[7.0;1.0],4x1[7.0;7.0;7.0;1.0] size=4x1
+(let [s (generate (rel 0.5) (fn [p] (if (< p.px.x 1) (/ 0.0 0.0) 1.0)))
+      d (prev s (generate (rel 0.5) (fn [p] 7.0)))]
+  d)
+;; === swap 2
+(let [s (generate (rel 1.0) (fn [p] (if (< p.px.x 1) (/ 0.0 0.0) 1.0)))
+      d (prev s (generate (rel 1.0) (fn [p] 7.0)))]
+  d)
+```
+
 ## Modell
 
 ```python
