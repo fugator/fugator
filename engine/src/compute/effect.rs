@@ -13,13 +13,18 @@ use super::Walk;
 use super::cells::Key;
 use super::collections::Loop;
 use super::reading::on_the_gpu;
-use crate::Effect;
+use crate::check::LARGE_TYPES;
 use crate::column::{Column, Data};
+use crate::device::Shows;
 use crate::effect::{Goal, target_of};
 use crate::port::{MANY_LETTERS, MOST_IN_LETTERS};
+use crate::{Effect, Value};
 
-/// Where an effect of a tick comes from: each call and `for-each` around its `send` with its end, its
-/// node and the number of the element, and so the `send`.
+/// Whether a `send` may give a value away that lies on the GPU, is an open question.
+const FROM_THE_GPU: &str = "NR-204";
+
+/// Where an effect of a tick comes from: each call, `for-each` and `sequence` around its `send` with its
+/// end, its node and the number of the element or of the step, and so the `send`.
 type Place = Vec<(usize, Reverse<usize>, usize)>;
 
 /// An effect of a tick, and where it comes from.
@@ -27,6 +32,20 @@ pub(super) struct Act {
     place: Place,
     goal: Goal,
     effect: Effect,
+}
+
+/// Whether this is a value on the GPU without sides, or a pool there, or has one in it.
+fn lies_on_the_gpu(value: &Value) -> bool {
+    match value {
+        Value::Raster { size, .. } => size.is_empty(),
+        Value::Pool { on_the_gpu, .. } => *on_the_gpu,
+        Value::List(values)
+        | Value::Case {
+            payload: values, ..
+        } => values.iter().any(lies_on_the_gpu),
+        Value::Record { fields, .. } => fields.iter().any(|(_, value)| lies_on_the_gpu(value)),
+        _ => false,
+    }
 }
 
 /// The effects of a tick, in their order.
@@ -55,6 +74,14 @@ impl Walk<'_, '_, '_> {
             let Some((around, outer)) = self.frames[&at].around() else {
                 break;
             };
+            // The effects of a `sequence` stand where it stands, in the order in which it comes to its steps
+            // (STEP-32).
+            if let Some((sequence, number)) = self.frames[&at].step() {
+                let of = step(sequence, number);
+                places.iter_mut().for_each(|place| place.push(of));
+                at = *around;
+                continue;
+            }
             let each = self.frames[&at].base();
             if let Some(Loop::Each(of)) = self.loops.get(&(*around, each)) {
                 let order = of.order(outer.len());
@@ -103,19 +130,28 @@ impl Walk<'_, '_, '_> {
         active: Vec<bool>,
     ) -> Result<Column, &'static str> {
         let (instance, id) = at;
-        let from_the_gpu = self.typed.on_the_gpu.get(&value);
+        let from_the_gpu = match self.typed.on_the_gpu.get(&value) {
+            Some(of) => Some(of.as_ref().ok_or(LARGE_TYPES)?),
+            None => None,
+        };
         self.turn.carries(goal)?;
-        let size = self.computed((instance, value)).written();
-        self.sent = self.sent.saturating_add(size);
+        let given = self.computed((instance, value));
+        // A picture that stays where it is given is no message, and all who hold it share its texels.
+        if !matches!((goal, &given.data), (Goal::Shown(_), Data::Raster(_))) {
+            self.sent = self.sent.saturating_add(given.written());
+        }
         if self.sent > MOST_IN_LETTERS {
             return Err(MANY_LETTERS);
         }
         let value = self.computed((instance, value));
+        value.data.bring_in(&active)?;
         let sent = |lane: usize| match from_the_gpu {
             Some(of) => on_the_gpu(value.value(lane), of, &self.scoped.types),
             None => value.value(lane),
         };
         let target = target_of(self.tree, id).unwrap_or_default();
+        let sinks = &self.scoped.outside.sinks;
+        let is_shown = matches!(goal, Goal::Shown(sink) if sinks[sink].shows == Shows::Picture);
         let places = self.places(at, active.len()).into_iter().enumerate();
         let acts = places.filter(|&(lane, _)| active[lane]);
         let acts: Vec<Act> = acts
@@ -125,9 +161,13 @@ impl Walk<'_, '_, '_> {
                 effect: Effect {
                     target: target.to_string(),
                     value: sent(lane),
+                    is_shown,
                 },
             })
             .collect();
+        if acts.iter().any(|act| lies_on_the_gpu(&act.effect.value)) {
+            return Err(FROM_THE_GPU);
+        }
         self.acts.extend(acts);
         Ok(self.compute_nothing(active))
     }

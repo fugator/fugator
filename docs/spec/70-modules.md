@@ -330,7 +330,7 @@ def renamed(node, place, rename, keep, taken, skip=frozenset(), refs=frozenset()
         return keep(node, place) if () in refs and isinstance(node, Atom) else node
     if isinstance(node, Atom):
         return rename(node, place)
-    if is_form(node, 'module') or is_form(node, 'use'):
+    if is_form(node, 'module') or is_form(node, 'use') or is_form(node, 'Moved'):    # a Stelle names what it names as that is written (SWAP-39)
         return node
     taken = taken | names_bound(node)
     own = kept(node, taken)
@@ -619,7 +619,7 @@ def meant_here(place, word, facts):
     use = next((u for u in facts.uses if u.path == place), None)
     if use is not None:
         return use.binding is None or defines(use.binding, facts)
-    if word[:1].islower() and not is_prefixed(word):
+    if small(word) and not is_prefixed(word):
         return False                                      # a type variable (TYPE-08) or the name of a method in an instance
     return not any(b.name == word and b.place == place[:len(b.place)] and not defines(b, facts) for b in facts.bindings)
 
@@ -691,6 +691,8 @@ def forced_findings(facts, code, prefixed):
 ![[MOD-30]]
 
 ![[MOD-31]]
+
+![[MOD-54]]
 
 ## Namen mit Vorsatz
 

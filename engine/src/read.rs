@@ -309,6 +309,24 @@ impl<'a> Tree<'a> {
             .filter(|text| leaf::kind(text) == Kind::Name)
     }
 
+    /// The call that has this node as its head.
+    pub(crate) fn headed_by(&self, node: usize) -> Option<usize> {
+        let form = self.parent(node)?;
+        (self.call_of(form)?.first() == Some(&node)).then_some(form)
+    }
+
+    /// Whether it is a branch of a `match` or an `xfade`, a pattern and an expression (MATCH-09, FADE-22), and so no
+    /// call.
+    pub(crate) fn is_a_branch(&self, node: usize) -> bool {
+        let number = self.nodes[node].number;
+        let form = self.parent(node).filter(|&form| {
+            matches!(self.head(form), Some("match" | "xfade")) && self.call_of(form).is_some()
+        });
+        number > 1
+            && self.call_of(node).is_some_and(|pair| pair.len() == 2)
+            && form.is_some_and(|form| self.keyword(self.children(form)[number - 1]).is_none())
+    }
+
     /// The text of a leaf that is a keyword.
     pub(crate) fn keyword(&self, node: usize) -> Option<&'a str> {
         self.leaf(node)
@@ -413,6 +431,17 @@ impl<'a> Tree<'a> {
             }
         }
         out
+    }
+
+    /// The tree with each word as it stands in the text, and nothing noted about it.
+    pub(crate) fn in_the_text(mut self) -> Tree<'a> {
+        for node in &mut self.nodes {
+            if matches!(node.item, Item::Leaf(_)) {
+                node.item = Item::Leaf(node.written);
+            }
+            node.unseen = None;
+        }
+        self
     }
 
     /// The tree with a call of its own for each step of a call that has one of an own sign (SIGN-05), so that

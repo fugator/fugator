@@ -899,6 +899,8 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 
 ![[NR-81]]
 
+![[GPU-86]]
+
 ![[NR-202]]
 
 ## Pools auf der GPU
@@ -916,6 +918,12 @@ Eine Zahl ohne Punkt als Startwert ist ein `Int` ([[PREV-08]]), und neben `0.5` 
 ![[GPU-65]]
 
 ![[GPU-66]]
+
+## Wenn die GPU verloren geht
+
+Setzt der Treiber die GPU zurück, legt die Engine Gerät, Ressourcen und Pipelines neu an (`ne-abschluss.md` 6.4 Punkt 6). Das Modell rechnet ohne Grafikkarte; die Regel sagt nur, wann der nächste Versuch kommt.
+
+![[GPU-87]]
 
 ## Meldungen
 

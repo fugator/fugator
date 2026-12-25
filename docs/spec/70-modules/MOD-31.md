@@ -24,6 +24,13 @@ N36 zu F11, Karte 11 ([[ADR-0073]]).
 (f 1.5)
 ```
 
+Der Befund nennt den Namen, wie er im Text steht:
+
+```pycon
+>>> [f.text for f in RULES['MOD-31'](gather(read('(defrecord Float (x Int))\n1')))]
+['Float heißt wie ein eingebauter Typ oder Fall']
+```
+
 `Option` ist das eingebaute Enum mit `Some` und `None` ([[LIB-44]]):
 
 ```fuga finding=E-NAME-02@1

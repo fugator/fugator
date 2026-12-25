@@ -141,6 +141,12 @@ HEAD_PARTS.append(with_sources)
 
 ![[NR-103]]
 
+![[SRC-30]]
+
+![[NR-221]]
+
+![[NR-222]]
+
 ![[SRC-06]]
 
 ![[SRC-07]]
@@ -384,87 +390,9 @@ Was sie aufruft, rechnet das Modell mit:
 
 ![[SRC-25]]
 
+![[SRC-29]]
+
 ![[NR-134]]
-
-Bis zur Antwort hat für den Prüfer jeden Typ, was ein Leser von einem Control ohne `:default` liest ([[NR-134]]). Damit das Modell an der Frage anhält, wo sie etwas ändert, liest der Prüfer ein solches Programm ein zweites Mal, und dabei geben alle Leser eines solchen Controls ihm zusammen einen Typ. Kommt beim zweiten Mal ein Befund oder ein Halt dazu, fällt ein Befund weg oder ist eine Zahl ohne Punkt nur einmal ein `Float`, hängt an der Antwort, was das Programm gibt.
-
-```python
-def typed_together(facts):
-    """Does what the checker says depend on the type of a Control without a :default (NR-134)? It types the program a
-    second time, where the readers of such a Control give it one type together: a finding more or less, a stop more,
-    or a number literal of another type, and the model stops."""
-    bare = {n.path for n in facts.notes.get('controls', []) if option(read_parts(n, 1)[1], ':default') is None}
-    if not bare:
-        return
-    first = typing(facts)
-    second = typed_again(first, {'open-controls': bare})
-    kinds = {n.path: resolved(v) for n, v in second.literals}
-    differs = ([f'{code} in Zeile {line}' for code, line in first.found.keys() ^ second.found.keys() if code != 'E-TYP-01' or (code, line) in first.found]
-               + [f'{n.text} in Zeile {n.line}' for n, v in first.literals if (resolved(v) == FLOAT) != (kinds[n.path] == FLOAT)]
-               + cases_apart(first, second) + [stop for stop in second.facts.undetermined if stop not in facts.undetermined])
-    if differs:
-        leave_open(facts, 'NR-134', f'an dem Typ eines Controls ohne :default hängt: {min(differs)}')
-    given = second.facts.notes.get('control-types', {})
-    facts.notes['open-control-types'] = {path: show_type(given[path]) for path in bare if path in given and not open_vars(given[path])}
-
-
-AFTER.append(typed_together)
-
-
-@functools.lru_cache(maxsize=32)
-def open_controls(trees):
-    """For the run: the type the readers of a Control without a :default give it together (NR-134), by the place of the
-    declaration."""
-    return gather(trees).notes.get('open-control-types', {})
-
-
-TYPED.append(open_controls)
-```
-
-Den Typ, den ihm beim zweiten Mal seine Leser geben, gibt der Prüfer dem Lauf mit den Typen (`open_controls`); steht der Fader auf einem Wert eines anderen, hält `control_value` an. Liest niemand das Control, hat es keinen, und jeder Wert darf dort stehen:
-
-```fuga clean value=1,1
-(Control c)
-1
-;; @ 1 c :blau
-```
-
-Wo beide Male dasselbe herauskommt, ist das Programm bestimmt:
-
-```fuga clean value=[1|2],[1|2]
-(Control c)
-[(control c :init 1) 2]
-```
-
-```fuga clean value=true,true
-(Control c)
-(control c :init true)
-```
-
-```fuga clean open=NR-134
-(Control c)
-[(control c :init 1.0) 2]
-```
-
-Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein anderer Leser, hinge an der Antwort, ob der Befund bleibt, und das Modell nennt beides. Ebenso hängt an ihr, ob einem `match` ein Fall fehlt ([[MATCH-06]]):
-
-```fuga finding=E-TYP-01@2
-(Control c)
-(count (control c :init []))
-```
-
-```pycon
->>> facts = gather(read('(Control c)\n(let [a (control c :init []) b (control c :init [1])] 1)'))
->>> [code for code, line in typing(facts).found], [stop.split(':')[0] for stop in facts.undetermined]
-(['E-TYP-01'], ['NR-134'])
-```
-
-```fuga clean open=NR-134
-(defenum Tor (Auf) (Zu))
-(Control c)
-(match (control c :init (Auf))
-  ((Auf) 1))
-```
 
 ![[SRC-11]]
 
@@ -484,7 +412,7 @@ Fehlt an einem Leser ein Teil des Typs, ist das heute `E-TYP-01`; nennt ihn ein 
 
 ![[SRC-18]]
 
-Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben, und das Modell hält an der Frage an ([[NR-134]]).
+Was `show` in einem Tick von einem Control sendet, rechnet `control_value` aus dem Fader, dem `:default`, `:range` und `:slew`; `show_sends` sendet es, wenn es sich gegen das vorige ändert ([[PORT-24]]). Den `:default` und die Angaben rechnet das Modell einmal im Lauf, denn sie lesen nichts ([[PORT-37]] bis [[PORT-39]]). Ein Fader, der einen Wert eines anderen Typs hat als der `:default` ([[SRC-25]], [[SRC-28]]), hält an wie ein gesendeter Wert ([[PORT-17]]); an einem Control ohne `:default` zählt der Typ, den ihm seine Leser zusammen geben ([[SRC-29]]).
 
 ```python
 def of_type(islands, place, value):
@@ -512,7 +440,7 @@ def control_value(islands, declared, k):
     if not isinstance(start, (NoValue, type(None))) and not of_control(islands, default, f, start):
         not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, der :default ist {show_value(start)}')
     if default is None and declared.path in types_of(islands.trees) and not of_type(islands, declared.path, f):
-        open_question('NR-134', f'der Fader von {name} steht auf {show_value(f)}, ein Control ohne :default')
+        not_modelled('signatures', f'der Fader von {name} steht auf {show_value(f)}, seine Leser geben ihm den Typ {types_of(islands.trees)[declared.path]}')
     if bounds is None:
         return f
     lo, hi = (once(islands, b, turn) for b in bounds_of(bounds))
@@ -961,6 +889,15 @@ Eine Kette `|>` steht im Wert für ihren Aufruf ([[DEFOP-31]]), auch als Argumen
 (Control c :default 0.0)
 (control c)
 ;; @ 1 c (doppelt (|> 2.0 (+ 1.0)))
+```
+
+Auch eine Kette in einer Kette steht dort für ihren Aufruf:
+
+```fuga clean value=0.0,12.0
+(defop doppelt [(x Float)] -> Float (* 2.0 x))
+(Control c :default 0.0)
+(control c)
+;; @ 1 c (doppelt (|> (|> 2.0 (+ 1.0)) (* 2.0)))
 ```
 
 Ebenso steht ein `cond` im Wert für seine Treppe aus `if` ([[COND-01]]), auch in einer Kette:

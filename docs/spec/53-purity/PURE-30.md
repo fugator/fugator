@@ -24,7 +24,7 @@ Die Vorgabe ist 1000 ([[PURE-59]]). `(tief 10)` liegt darunter und ergibt 10:
 
 ## Modell
 
-Das Modell merkt sich, in welchen Aufrufen der Lauf gerade steht. Vor jedem weiteren zählt es nach [[PURE-31]], wie viele davon in einem Kreis liegen; ist es einer mehr als die Grenze, scheitert der Aufruf, bevor sein Körper rechnet. Wie das Wort heißt, mit dem die Island die Zahl ändert, sagt noch kein Satz ([[ADR-0042]], Folgen); bis dahin gilt im Modell die Vorgabe ([[PURE-59]]). Der Treiber der kleinen Programme setzt eine kleinere Zahl ein, damit er bis zur Grenze rechnen kann.
+Das Modell merkt sich, in welchen Aufrufen der Lauf gerade steht. Sind es mehr als die Grenze, behält es nur die, die nach [[PURE-31]] in einem Kreis liegen, denn die übrigen zählen nie; ist es auch von diesen einer mehr als die Grenze, scheitert der Aufruf, bevor sein Körper rechnet. Wie das Wort heißt, mit dem die Island die Zahl ändert, sagt noch kein Satz ([[ADR-0042]], Folgen); bis dahin gilt im Modell die Vorgabe ([[PURE-59]]). Der Treiber der kleinen Programme setzt eine kleinere Zahl ein, damit er bis zur Grenze rechnen kann.
 
 ```python
 DEPTH = [1000]            # so many calls in a circle compute inside each other (PURE-59)
@@ -33,11 +33,12 @@ DEPTH = [1000]            # so many calls in a circle compute inside each other 
 def below_the_limit(inst, env, run):
     """The run inside this instance. One call in a circle more than the limit allows fails; what the outermost of these
     calls computes is pure (PURE-26)."""
-    run = replace(run, calls=run.calls + (inst.path,))
-    calls = calls_in_circle(run.calls, env) if len(run.calls) > DEPTH[0] else ()
+    calls = run.calls + (inst.path,)
+    if len(calls) > DEPTH[0]:                              # those that lie in no circle never count
+        calls = calls_in_circle(calls, env)
     if len(calls) > DEPTH[0]:
         raise Missing(NoValue('depth', False), pure=min(calls, key=len))
-    return run
+    return replace(run, calls=calls)
 
 
 CALLING.append(below_the_limit)

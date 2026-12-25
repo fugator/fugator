@@ -103,7 +103,7 @@ try:
 except ImportError:                         # Windows has none
     resource = None
 
-ROOM = 256 * 2**20                          # bytes of stack for 1000 calls of a program inside each other (PURE-59; with_room)
+ROOM = 255 * 2**20                          # bytes of stack for 1000 calls of a program inside each other (PURE-59; with_room); Python takes less than 256 MiB on Windows
 if resource:                                # PyPy gives no thread more than the limit of the process, as it is when the next line runs
     most = resource.getrlimit(resource.RLIMIT_STACK)[1]
     resource.setrlimit(resource.RLIMIT_STACK, (ROOM if most == resource.RLIM_INFINITY else min(ROOM, most), most))

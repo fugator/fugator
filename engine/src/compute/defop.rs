@@ -58,6 +58,9 @@ impl<'t> Walk<'t, '_, '_> {
         let variable = match of {
             Declared::Variable(variable) => variable,
             Declared::List(of) => return Declared::List(Rc::new(self.stands_for(instance, of))),
+            Declared::Option(of) => {
+                return Declared::Option(Rc::new(self.stands_for(instance, of)));
+            }
             Declared::Raster(raster, of) => {
                 return Declared::Raster(*raster, Rc::new(self.stands_for(instance, of)));
             }
@@ -108,6 +111,11 @@ impl<'t> Walk<'t, '_, '_> {
         };
         let given = self.given(instance, args, active);
         self.enter(at, callee, given, active)?;
+        let mut written = args.iter().filter(|&&k| !self.scoped.is_default(k));
+        if self.typed.lifted.contains(&id) && written.any(|k| self.typed.gpu_values.contains_key(k))
+        {
+            self.calls_on_the_gpu(at);
+        }
         Ok(true)
     }
 
