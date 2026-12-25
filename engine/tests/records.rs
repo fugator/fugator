@@ -1,7 +1,7 @@
 //! Relations between the answers to programs with records and enums (AGENTS.md rule 30). What such
 //! a program gives is not stated here; the comparison with the model judges that.
 
-use fugator::{Outcome, Program, Recording, Value, run};
+use fugator::{Finding, Outcome, Program, Recording, Value, run};
 
 const TICKS: usize = 7;
 
@@ -226,28 +226,36 @@ fn a_name_with_two_meanings_brings_no_further_finding() {
     }
 }
 
-/// FIND-10, REC-14: where a definition is not written as one, the checker reads nothing in it, so a name that
-/// a definition within it has takes no type away from what stands on the top level.
+/// FIND-11, FIND-12: a definition that stands in one that is written wrong has its name all the same. What has this
+/// name on the top level is then like a hole, as where both stand there.
 #[test]
-fn a_definition_that_nobody_reads_takes_no_name() {
-    let found = |inner: &str, main: &str| {
-        let text = format!(
-            "(defenum Art (({inner})) (Blau))\n(defrecord Spur (width Float)) (defop f [(x Int)] -> Int x)\n{main}"
-        );
+fn a_definition_within_a_wrong_one_takes_its_name() {
+    let found = |first: &str, main: &str| {
+        let text =
+            format!("{first}\n(defrecord Spur (width Float)) (defop f [(x Int)] -> Int x)\n{main}");
         match answer(&text) {
-            Outcome::Error { findings } => findings,
+            Outcome::Error { findings } => findings.into_iter().filter(|of| of.line > 2).collect(),
             other => panic!("{text}: {other:?}"),
         }
     };
-    for main in [
-        "(append (list Int) (list Spur))",
-        "(defop g [(x Spur)] -> Int 0.5) (g 1)",
-        "(let [t (+ (prev t 0) 1)] (for-each [x [t 2]] (f (prev x 0))))",
+    let within = |inner: &str, main: &str| -> Vec<Finding> {
+        found(&format!("(defenum Art ({inner}) (Blau))"), main)
+    };
+    let (record, operator) = (
+        "(defrecord Spur (width Float))",
+        "(defop f [(x Int)] -> Int x)",
+    );
+    for (same, another, main) in [
+        (record, operator, "(append (list Int) (list Spur))"),
+        (record, operator, "(+ 1 (Spur :width 1.0))"),
+        (record, operator, "(defop g [(x Spur)] -> Int 0.5) (g 1)"),
+        (operator, record, "(+ (f true) (f 1 2))"),
     ] {
-        let of_another = found("defrecord Andere (width Float)", main);
-        for inner in ["defrecord Spur (width Float)", "defop f [(x Int)] -> Int x"] {
-            assert_eq!(found(inner, main), of_another, "{inner} {main}");
-        }
+        assert_eq!(within(same, main), found(same, main), "{same} {main}");
+        // One of another name changes nothing.
+        let alone = within("(defrecord Andere (width Float))", main);
+        assert!(!alone.is_empty(), "{main}");
+        assert_eq!(within(another, main), alone, "{another} {main}");
     }
 }
 

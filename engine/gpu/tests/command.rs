@@ -94,7 +94,8 @@ fn the_command_computes_on_the_gpu() {
 }
 
 /// A program changes while it plays on the GPU as the CPU computes it from a block with both versions,
-/// and where a version cannot take its place (box `gpu-state` of `69-swap`), it plays on as it was.
+/// and where a version cannot take its place, because a cell holds what lies on the GPU (SWAP-58, #703), it plays on as
+/// it was.
 #[test]
 fn a_version_takes_its_place_on_the_gpu() {
     let mut gpu = Gpu::best(|_| {}).unwrap();
@@ -108,7 +109,7 @@ fn a_version_takes_its_place_on_the_gpu() {
     let changes = [
         ("(* 7 p.px.x)", "(* 5 p.px.x)", true),
         ("(* r 2.0)", "(* r 4.0)", false),
-        ("(* 0.5 x)", "(* 0.25 x)", true),
+        ("(* 0.5 x)", "(* 0.25 x)", false),
     ];
     for (text, (from, to, is_taken)) in PROGRAMS.into_iter().zip(changes) {
         let other = text.replace(from, to);

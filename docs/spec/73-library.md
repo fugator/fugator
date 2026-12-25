@@ -43,7 +43,7 @@ def library_types(head, node, t, least, most):
     if not right_number(args, least, most):
         t.miscalled(node, f'{head} mit {len(args)} Argumenten')
         return None
-    return None if t.unknown(args) else args
+    return None if any_of(args, t) else args
 
 
 def library_placed(head, node, t, least, most, wanted):
@@ -97,11 +97,6 @@ def library_calls(*heads):
     """Names of the library that the model reads like a call of an operator: it reads what stands under them."""
     for head in heads:
         SCANNERS[head] = scan_arguments
-
-
-def any_of(args, t):
-    """Has one of these arguments, now that it is known, any type? Then the checker checks no further."""
-    return t.unknown(args)
 
 
 def waiting_type(node, t, args, typed, takes=None, results=()):
@@ -221,7 +216,7 @@ def pair_type(head, a, b, node, t):
     is wrong whatever it becomes (waiting_type). A type of the program stands in the rows the program itself writes
     (84-own-signs)."""
     A, B = seen(a, t), seen(b, t)
-    if t.unknown((a, b)):
+    if any_of((a, b), t):
         return ANY
     own = own_type(head, (a, b), node, t)
     if own is not None:
@@ -369,17 +364,13 @@ PER_COMPONENT = []        # the names that compute per component (LIB-33)
 
 
 def components(value):
-    """The components of a vector or the channels of a color; None for any other value."""
-    if isinstance(value, Vector):
-        return value.components
-    if isinstance(value, Color):
-        return value.channels
-    return None
+    """The components of a vector or of a Stereo (86-devices) or the channels of a color; None for any other value."""
+    return getattr(value, 'components', getattr(value, 'channels', None))
 
 
 def like(value, parts):
     """A value of the same type as value with these components."""
-    return Color(tuple(parts)) if isinstance(value, Color) else Vector(tuple(parts))
+    return type(value)(tuple(parts))
 
 
 def one_number(head, node, env, run):
@@ -624,7 +615,7 @@ def typed_list_call(node, t):
     """A call with the signature of its name; any type where an argument has any type: what the name means for a
     value whose type only the library knows, the library says (library_types)."""
     head = node.items[0].text
-    result = call_with(LIST_CALLS[head], node, t)
+    result = call_with(LIST_CALLS[head], node, t, pure=True)
     return ANY if any_of([t.types[a.path] for a in node.items[1:] if a.path in t.types], t) else result
 
 
@@ -644,7 +635,8 @@ def kept_where(xs, p, keep, run, node):
 Hat ein Argument einen Typ, den nur die Bibliothek kennt, sagt sie, was der Aufruf ergibt; der Prüfer nimmt dafür jeden Typ:
 
 ```fuga clean open=library
-(+ 1 (first (no-such-op 1.0)))
+(OscIn tisch :port 9000 :out [(x Wolke :init 1)])
+(+ 1 (first (port tisch x)))
 ```
 
 ![[LIB-46]]

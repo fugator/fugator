@@ -111,8 +111,7 @@ Ohne `derive` ist ein Record oder ein Enum mit Payload kein Argument, und eine S
 ```python
 def hashed(typ, t):
     """Is this a type hash computes from without a derive (IFACE-25)?"""
-    return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY)
-            or isinstance(typ, Con) and typ.name in COMPONENTWISE
+    return (typ in (INT, FLOAT, BOOL, STRING, KEYWORD, VEC2, VEC3, IVEC2, IVEC3, COLOR, SHOW_TIME, DURATION, WALL_TIME, DATE, TIME_OF_DAY)
             or is_enum(typ, t) and not enum_payloads(typ, t))
 
 

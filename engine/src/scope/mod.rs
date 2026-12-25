@@ -95,9 +95,8 @@ use crate::civil::{self, Dated, Language, ZoneReads};
 use crate::collection::{Operation, PoolKind};
 use crate::column::Names;
 use crate::effect::Goal;
-use crate::hints;
 use crate::identity::Maker;
-use crate::leaf::{self, Initial, Kind};
+use crate::leaf::{self, Kind};
 use crate::library::{Generic, Noise, Spatial, Vector};
 use crate::medium::Look;
 use crate::module::{self, Modules};
@@ -117,26 +116,22 @@ use record::Builder;
 
 pub(crate) use collections::{Kinds, kinds};
 pub(crate) use cond::Cases;
-pub(crate) use defop::{Declared, Defop, Fit};
+pub(crate) use defop::{Declared, Defop};
 pub(crate) use device::{SOUND_TYPES, Status};
 pub(crate) use draw::{Drawing, FIELDS_OF_A_CAMERA, Geometry, Says};
+pub(crate) use events::{Elsewhere, Shown};
 pub(crate) use gpu::{GpuBody, makes_a_collection, most};
-pub(crate) use identity::CallSite;
 pub(crate) use interface::{Common, Interface, Variable};
 pub(crate) use purity::MANY_FINDINGS;
 pub(crate) use raster::{OUTPUT_SIZE, SIGNATURES as RASTER_SIGNATURES};
 pub(crate) use record::{Defined, Parts, Spelled};
 pub(crate) use sequence::{Limited, Sequences, Waiting, What};
 pub(crate) use small::Small;
-pub(crate) use source::{declared_name, has_the_name_of_an_island};
+pub(crate) use source::declared_name;
 pub(crate) use texel::{Dimensions, Holder};
 
-/// The reason to stop where a name begins beyond ASCII and no rule says whether with a capital or a
-/// small letter (`leaf::initial`).
-pub(crate) const LETTERS: &str = "capital and small letters";
-
-/// The names of the eighteen core forms, which no program binds (LET-10, STEP-01).
-pub(crate) const CORE_FORMS: [&str; 18] = [
+/// The names of the nineteen core forms, which no program binds (LET-10, STEP-01, STATES-01).
+pub(crate) const CORE_FORMS: [&str; 19] = [
     "module",
     "use",
     "defop",
@@ -155,6 +150,7 @@ pub(crate) const CORE_FORMS: [&str; 18] = [
     "every-when",
     "catch",
     "sequence",
+    "states",
 ];
 
 /// The forms that stand on the top level alone (DEFOP-06, MOD-25), beside the declarations, whose
@@ -173,7 +169,7 @@ pub(crate) const TOP_LEVEL_FORMS: [&str; 9] = [
 
 /// The core forms, the heads of rewrites (kern 1.1 and 1.2, LET-11) and the steps of a `sequence`: no
 /// stage of a chain (DEFOP-32), but for `for-each` (DEFOP-31).
-const KERN_FORMS: [&str; 31] = [
+const KERN_FORMS: [&str; 32] = [
     "module",
     "use",
     "defop",
@@ -191,6 +187,7 @@ const KERN_FORMS: [&str; 31] = [
     "every-when",
     "catch",
     "sequence",
+    "states",
     "frame",
     "try",
     "when",
@@ -242,8 +239,6 @@ pub(crate) enum Role {
     /// The bare name of a `defop`, a function value (FN-16), and the context it stands in.
     Bare {
         defop: usize,
-        /// The name is like a hole (FIND-12).
-        is_a_hole: bool,
         branch: Option<usize>,
         reader: Option<usize>,
     },
@@ -442,11 +437,12 @@ pub(crate) enum Role {
     /// instance the value.
     Param,
     /// A call of a `defop` with its arguments in the order of its parameters, and the context it
-    /// stands in, as for [`Role::Entered`].
+    /// stands in, as for [`Role::Entered`]. Where they do not fit the parameters (DEFOP-34), the arguments are
+    /// those written, without keywords.
     Call {
         defop: usize,
         args: Vec<usize>,
-        fit: Fit,
+        fits: bool,
         branch: Option<usize>,
         reader: Option<usize>,
     },
@@ -726,17 +722,6 @@ impl Use {
     }
 }
 
-/// A name in a form where the checker does not look.
-#[derive(Debug)]
-pub(crate) struct Unseen {
-    /// What it means.
-    pub(crate) binding: usize,
-    /// Whether the model does not see it there and says that nothing fixes its type, against FIND-04 and FIND-14: in a
-    /// form that defines or imports something beside the top level (DEFOP-06, REC-12, MOD-42), and in one that reads
-    /// a source and is not written as FILE-76 has it.
-    pub(crate) is_missed: bool,
-}
-
 /// A program of which the engine lacks no part, with its names resolved.
 #[derive(Debug)]
 pub(crate) struct Scoped {
@@ -745,6 +730,10 @@ pub(crate) struct Scoped {
     pub(crate) order: Vec<usize>,
     pub(crate) bindings: Vec<Binding>,
     pub(crate) uses: Vec<Use>,
+    /// The patterns whose head is no case (MATCH-12).
+    pub(crate) no_cases: HashSet<usize>,
+    /// The forms whose type nobody knows, unlike that of a hole: beside one nothing is wrong.
+    pub(crate) of_any_type: HashSet<usize>,
     /// For each binding, whether it lies on a circle.
     pub(crate) on_circle: Vec<bool>,
     /// The findings that need no types.
@@ -764,14 +753,19 @@ pub(crate) struct Scoped {
     /// Of the reasons to stop those that one node gives, with the first such node of each.
     places: Vec<(&'static str, usize)>,
     /// The names in the forms where the checker does not look (FIND-04, FIND-14).
-    pub(crate) under_unknown: Vec<Unseen>,
+    pub(crate) under_unknown: Vec<usize>,
     /// Each `fn` in the expression of a binding, and that binding (FN-08).
     pub(crate) functions: Vec<(usize, usize)>,
+    /// Each `fn` in what a `let` computes for a `_`, where no binding holds it: nobody can use it.
+    pub(crate) functions_of_nobody: Vec<usize>,
     /// The names of definitions of the program as values, and the calls of them.
     pub(crate) defined: Vec<usize>,
     /// The leaves with a name that is like a hole (FIND-12), where the name means something. That of an
     /// output, of a port or of a case in a pattern is none.
     holes: HashSet<usize>,
+    /// The nodes where a definition that is like a hole is meant, and the calls of one, each with whether another
+    /// definition has the name too (TYPE-33).
+    of_holes: HashMap<usize, bool>,
     /// Each form that stands for another tree: `cond`, `hold-when`, and `prev` with `:reset`. As long as there is one,
     /// nothing else here says anything ([`Tree::rewritten`]).
     pub(crate) rewrites: HashSet<usize>,
@@ -816,7 +810,7 @@ pub(crate) struct Scoped {
     pub(crate) slower: Vec<Option<usize>>,
     /// The call sites of `random`, `new-id` and the operators of the program (RAND-02), where it
     /// calls one of the first two; or why it has none.
-    pub(crate) sites: HashMap<usize, CallSite>,
+    pub(crate) sites: HashMap<usize, String>,
     /// Whether it calls `new-id`, which asks for the elements around it (ID-03).
     pub(crate) makes_ids: bool,
     /// The nodes that read the time zone of the computer, as only their types say.
@@ -941,7 +935,7 @@ impl Scoped {
     /// Whether the node itself is like one.
     pub(crate) fn is_like_a_hole(&self, tree: &Tree<'_>, node: usize) -> bool {
         match self.roles[node] {
-            Role::Apart(_) => tree.leaf(node).is_none(),
+            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
             // E-ZUSTAND-02.
             Role::Prev {
                 start: None,
@@ -951,6 +945,30 @@ impl Scoped {
             Role::Prev { .. } if self.miswritten.contains(&node) => true,
             _ => self.holes.contains(&node),
         }
+    }
+
+    /// Whether nobody knows what this expression gives: a hole, a form that is like one, or a name that nothing binds.
+    pub(crate) fn is_known_by_nobody(&self, tree: &Tree<'_>, node: usize) -> bool {
+        match self.roles[node] {
+            Role::Hole { .. } => {
+                let text = tree.leaf(node);
+                text.is_some_and(|text| !text.contains('.')) && !self.is_of_a_definition(node)
+            }
+            Role::Apart(_) => tree.leaf(node).is_none_or(module::is_prefixed),
+            Role::Prev { start: None, .. } => true,
+            Role::Prev { .. } => self.miswritten.contains(&node),
+            _ => false,
+        }
+    }
+
+    /// Whether a definition that is like a hole is meant here, or called (FIND-12).
+    pub(crate) fn is_of_a_definition(&self, node: usize) -> bool {
+        self.of_holes.contains_key(&node)
+    }
+
+    /// Whether two definitions have the name of it (TYPE-33).
+    pub(crate) fn has_two_definitions(&self, node: usize) -> bool {
+        self.of_holes.get(&node) == Some(&true)
     }
 
     /// Whether a `_` stands here that is a hole, or a call with one at its head (HOLE-01, HOLE-03).
@@ -995,6 +1013,8 @@ impl Scoped {
 struct Context {
     /// The binding whose expression it is in; none under `_` (LET-09).
     owner: Option<usize>,
+    /// Whether it is under a `_`.
+    is_for_nobody: bool,
     /// The innermost branch or body of a `for-each` around, the context of `(entered?)` (ENTER-02,
     /// EACH-14); a `fn` begins without one.
     branch: Option<usize>,
@@ -1057,6 +1077,8 @@ struct Walk<'t, 'a> {
     definitions: Definitions<'a>,
     /// The definitions on the top level that are not written as one, each with the lines of its findings.
     wrong: HashMap<usize, Vec<u32>>,
+    /// What stands where only certain words may stand, and is none of them ([`Walk::no_word`]).
+    no_words: Vec<usize>,
     /// For each instance, its methods.
     methods: HashMap<usize, Vec<usize>>,
     /// The `instance` that gives an interface to a type.
@@ -1084,6 +1106,8 @@ struct Walk<'t, 'a> {
     opened: usize,
     /// The nodes that the walk meets and of which the checker takes no type.
     untyped: Vec<Range<usize>>,
+    /// The patterns whose case no enum has that the engine knows, each with the word at its head.
+    unknown_cases: Vec<(usize, &'a str)>,
 }
 
 fn finding(code: &str, line: u32) -> Finding {
@@ -1199,7 +1223,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             let Role::Defop(defop) = self.out.roles[top] else {
                 unreachable!("only a sign that is read has calls")
             };
-            return self.call(node, defop, children, context, false);
+            return self.call(node, defop, children, context);
         }
         let Some(head) = children.first().and_then(|&k| self.leaf(k)) else {
             return self.nobody_knows(node, part::HEADLESS);
@@ -1212,6 +1236,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             Kind::Blank => {
                 let args = children[1..].to_vec();
                 self.open_at(node, part::HOLES);
+                self.under_a_hole(node);
                 self.children(node, &args, context);
                 self.out.roles[node] = Role::Hole {
                     args,
@@ -1254,16 +1279,12 @@ impl<'t, 'a> Walk<'t, 'a> {
             }
         }
         // A declaration: a call on the top level whose head begins with a capital letter (TICK-05).
-        if tree.tops().binary_search(&node).is_ok() {
-            match leaf::initial(head) {
-                Initial::Capital => return self.declaration(node, head, children, context),
-                Initial::Unsaid => self.unstated(LETTERS),
-                Initial::Small | Initial::Neither => {}
-            }
+        if tree.tops().binary_search(&node).is_ok() && leaf::begins_with_a_capital(head) {
+            return self.declaration(node, head, children, context);
         }
         match head {
             "module" | "use" => self.module_form(node),
-            "|>" => self.chain(node, children, context),
+            "|>" => self.chain(node, context),
             "defop" | "defrecord" | "defenum" | "definterface" | "instance" | "derive" => {
                 self.definition(node);
             }
@@ -1389,7 +1410,10 @@ impl<'t, 'a> Walk<'t, 'a> {
                 Some(name) => name,
                 None => return self.hole(node, part::NAMELESS_PATH),
             },
-            Kind::Blank => return self.hole(node, part::HOLES),
+            Kind::Blank => {
+                self.under_a_hole(node);
+                return self.hole(node, part::HOLES);
+            }
             Kind::NoNumber if self.in_a_declaration(node) => return self.hole(node, part::LIBRARY),
             // READ-20, READ-21, READ-23.
             Kind::NoNumber => {
@@ -1519,8 +1543,12 @@ impl<'t, 'a> Walk<'t, 'a> {
                 places: Vec::new(),
                 under_unknown: Vec::new(),
                 functions: Vec::new(),
+                functions_of_nobody: Vec::new(),
                 defined: Vec::new(),
+                no_cases: HashSet::new(),
+                of_any_type: HashSet::new(),
                 holes: HashSet::new(),
+                of_holes: HashMap::new(),
                 rewrites: HashSet::new(),
                 misread: None,
                 chains: Vec::new(),
@@ -1560,6 +1588,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             steps: Vec::new(),
             definitions: Definitions::default(),
             wrong: HashMap::new(),
+            no_words: Vec::new(),
             methods: HashMap::new(),
             given: HashMap::new(),
             unknown: HashSet::new(),
@@ -1573,6 +1602,7 @@ impl<'t, 'a> Walk<'t, 'a> {
             meant: HashSet::new(),
             opened: 0,
             untyped: Vec::new(),
+            unknown_cases: Vec::new(),
         }
     }
 
@@ -1589,7 +1619,6 @@ impl<'t, 'a> Walk<'t, 'a> {
             .map(|&top| Step::Enter(top, Context::default()))
             .collect();
         self.walk();
-        self.holes_of_the_unmet();
     }
 
     /// What only the whole program shows.
@@ -1619,7 +1648,6 @@ impl<'t, 'a> Walk<'t, 'a> {
         let mut out = self.out;
         calls::add(tree, &mut out);
         time::add(tree, &mut out);
-        hints::add(tree, &mut out);
         identity::add(tree, modules, &mut out);
         messages::add(tree, &mut out);
         out.eager = eager::eager(tree, &out);

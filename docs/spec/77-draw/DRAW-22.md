@@ -40,7 +40,7 @@ Ein Record aus Rastern, wie `draw` ihn gibt ([[DRAW-38]]), ist ein Ziel wie ein 
 ... (let [m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])
 ...       z (draw m :blend :replace :fragment (fn [f i] (Teil :art (Voll) :lage (vec2 0.5 0.25))))]
 ...   (draw m :into z :blend :replace :fragment (fn [f i] (Teil :art (Leer) :lage (vec2 1.0 1.0)))))''', 2, 2)
-'(:art 2x2[(Leer);(Leer)|(Leer);(Leer)] :lage 2x2[(1.0 1.0);(0.4921875 0.43359375)|(0.4921875 0.43359375);(0.0 0.0)])'
+'2x2[(Teil :art (Leer) :lage (1.0 1.0));(Teil :art (Leer) :lage (0.4921875 0.43359375))|(Teil :art (Leer) :lage (0.4921875 0.43359375));(Teil :art (Leer) :lage (0.0 0.0))]'
 ```
 
 Ein Raster aus Records ist auch ein Record aus Rastern ([[RASTER-08]]) und bleibt als Ziel, was es ist, auch mit einem einzigen Texel und einem einzigen Feld, hier 6 von 16 Probepunkten 1.0 über 0.5:
@@ -152,23 +152,20 @@ Wie [[RASTER-17]] misst die Regel einen `defop` an der Island, die ihn aufruft (
 @rule('DRAW-22')
 def target_without_size(facts):
     if facts.size == () or facts.size is None and not facts.notes.get('outputs'):
-        for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-            parts = call_parts(node)
-            if parts is None or ':size' in parts[1] or ':into' in parts[1] or not measured_at_main(node, facts):
+        for node, options in with_target(facts):
+            if ':size' in options or ':into' in options or not measured_at_main(node, facts):
                 continue
             yield Finding('E-GROESSE-02', node.line, f'{node.items[0].text} ohne :size und :into misst sein Ziel an der Bezugsgröße der Island: :size, :into oder einen Ausgang')
 
 
 def target_type(typed, value, node, t):
     """The type of what draw and draw-strokes give: of the target from :into (DRAW-91), else a raster from the type of the
-    value of :fragment (DRAW-37, DRAW-84), or a record of rasters from its fields (DRAW-38, DRAW-48). Where :depth is
-    neither true nor false in the text, no sentence says the type (NR-150)."""
+    value of :fragment (DRAW-37, DRAW-84, LAYER-01), or with :depth true a record of rasters (DRAW-48). Where :depth is
+    neither true nor false in the text (LAYER-03), the type is open."""
     options, out = call_parts(node)[1], t.var(node.line, left=WAITS)
     if ':size' in typed:
         by_raster({name: UNIT_TYPE for name in SIZES}, typed[':size'], A_SIZE, node, t, options[':size'])
     unsaid = ':depth' in typed and text_of(options[':depth']) not in ('true', 'false')
-    if unsaid:
-        leave_open(t.facts, 'NR-150', f':depth an {node.items[0].text} in Zeile {node.line} steht erst im Lauf fest')
 
     def from_target():
         whole = seen(typed[':into'], t)
@@ -180,11 +177,12 @@ def target_type(typed, value, node, t):
         t.give_up(out)
 
     def from_value():
-        fields = with_depth(node, fields_drawn(off_gpu(value, t), t))
+        texel = seen(off_gpu(value, t), t)
+        fields = with_depth(node, fields_drawn(texel, t))
         if unsaid or ANY in fields.values():
             t.give_up(out)
         else:
-            t.becomes(Con('Texture', (fields[None],)) if None in fields else layers_type(fields), out, node)
+            t.becomes(layers_type(fields) if depth_true(node) else Con('Texture', (texel,)), out, node)
     t.known(typed.get(':into', value), from_target if ':into' in typed else from_value)
     return out
 
@@ -198,12 +196,12 @@ def target_of(options, node, run):
     """The target as it begins (DRAW-24, DRAW-50): with :into a new raster with its content, else a new one of the size
     :size or (rel 1.0), empty."""
     depth, blend = options.get(':depth') is True, blend_of(options, node)
-    drawn = run.types[(TARGET, written(node.path))]
+    drawn, record = run.types[(TARGET, written(node.path))]
     if ':into' in options:
         return canvas_from(options[':into'], drawn, depth, blend, run)
     size = options[':size'] if ':size' in options else Size(tuple(reference_size(node, run)))       # (rel 1.0) is the reference size
     far = dict(options[':camera'].fields)['far'] if ':camera' in options else CANVAS.far
-    return empty_canvas(size.dims, drawn, depth, far, blend)
+    return empty_canvas(size.dims, drawn, depth, far, blend, record)
 
 
 def canvas_from(z, drawn, depth, blend, run):
@@ -225,13 +223,13 @@ def probes_of(v):
     return copies(v, MIDDLE) + [v]
 
 
-def empty_canvas(size, kinds, depth, far, blend):
-    """An empty target with the fields of the value of :fragment; with :depth true the field depth first, and a value
-    without a name in the field color (DRAW-48)."""
+def empty_canvas(size, kinds, depth, far, blend, record):
+    """An empty target with the fields of the value of :fragment, a record of this name or None; with :depth true the field
+    depth first, and a value without a name in the field color (DRAW-48)."""
     texels = range(size[0] * size[1])
     if depth:
         kinds = {'color' if name is None else name: kind for name, kind in kinds.items()}
     order = None if list(kinds) == [None] else ('depth',) * depth + tuple(kinds)
     return Canvas(size, kinds, {name: [probes_of(empty(kind)) for _ in texels] for name, kind in kinds.items()},
-                  [probes_of(far) for _ in texels] if depth else None, blend, {}, order)
+                  [probes_of(far) for _ in texels] if depth else None, blend, {}, order, None if depth else record)
 ```

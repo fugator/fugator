@@ -73,8 +73,7 @@ BLENDS = (':over', ':add', ':max', ':replace')
 
 @rule('DRAW-95')
 def other_blend(facts):
-    for node in calls_of(facts, lambda head: head in ('draw', 'draw-strokes')):
-        options = {} if call_parts(node) is None else call_parts(node)[1]
+    for node, options in with_target(facts):
         shown = values_shown(options[':blend'], facts) if ':blend' in options else []
         other = [v.text for v in shown if v is not None and is_keyword(v) and v.text not in BLENDS]
         if other:
