@@ -9,7 +9,8 @@ value, no effect and no finding the model does not give. Beside it, [gpu/](gpu/R
 on the GPU what this part already computes on the CPU
 ([ADR-0119](../docs/decisions/ADR-0119.md)): so far the texels of a raster and the elements of a pool.
 [window/](window/README.md) shows a program that performs in a window, with its Controls and triggers
-([ADR-0153](../docs/decisions/ADR-0153.md)).
+([ADR-0153](../docs/decisions/ADR-0153.md)). [package/](package/README.md) makes a folder of
+it that starts on Windows with a double click.
 
 Nothing in this folder says anything about Fuga or Fugator; that stands in the vault `docs/`
 ([ADR-0055](../docs/decisions/ADR-0055.md)). The rules for the code here are `AGENTS.md` rules 26

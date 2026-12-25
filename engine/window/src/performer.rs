@@ -18,6 +18,8 @@ use fugator::files::{Record, Watched};
 use fugator::picture::Picture;
 use fugator::project::Project;
 
+use crate::report;
+
 /// How the window was called.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Call {
@@ -148,9 +150,6 @@ impl Drop for Performer {
     }
 }
 
-/// Why a performance has ended in which the engine panicked.
-const BROKEN: &str = "the engine broke down; standard error says where";
-
 /// How long the thread waits for a new version before it looks whether the window is still there.
 const PATIENCE: Duration = Duration::from_millis(50);
 
@@ -183,7 +182,10 @@ impl Stage {
                 };
                 self.performance(&project, &mut device)
             });
-            let ended = catch_unwind(performance).unwrap_or_else(|_| Err(BROKEN.to_string()));
+            let ended = catch_unwind(performance).unwrap_or_else(|_| {
+                let where_and_why = report::last_panic();
+                Err(format!("the engine broke down: {where_and_why}"))
+            });
             if self.is_over() {
                 return;
             }

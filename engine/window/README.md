@@ -12,11 +12,14 @@ build without it.
 Cargo.toml          egui, egui-winit and winit, and wgpu to draw what egui says; no other crate from outside
 src/main.rs         the command fugator-window
 src/shell.rs        the window, as the system gives it
+src/start.rs        the page on which one chooses a program
 src/desk.rs         what stands in it and what one does there
 src/performer.rs    the program that performs, on a thread of its own
 src/paint.rs        the piece between egui and wgpu
 src/fonts.rs        the fonts, which are those of the computer
+src/report.rs       what went wrong, told where nobody reads standard error
 tests/desk.rs       a mouse and keys at the desk, and the lines that come out
+tests/start.rs      the page on which one chooses a program
 tests/paint.rs      the window drawn into a texture by each GPU, and the texels of the picture in it
 tests/performer.rs  a program that performs beside a window, and its recording
 tests/rings.fuga    a program to try the window with
@@ -34,7 +37,16 @@ cargo run --release --locked -- tests/rings.fuga
 builds it and opens the window with rings that run outwards, three sliders, a box and a button. `--help`, as any call
 it cannot read, says what else it takes. What computes is what `fugator-gpu` takes, a graphics card before all others,
 and standard error says which one it is (`../gpu/README.md`, "The command"). It ends with 0 when the window is closed,
-and with 2 where it cannot open one or there is no program to begin with.
+and with 2 where it cannot open one, or where the program of the call cannot begin and someone reads standard error.
+
+**Without a program**, as at a double click, it begins with a page: the programs (`*.fuga`) that lie beside
+`fugator-window` or in a folder there, each with the comment of its first line. A click opens one, and "programs" at the
+lower edge leads back. A program can also be dropped on the window, at any time. The page looks again every second, and
+it says which GPU computes and which one draws.
+
+With Windows it is a program without a console, so where nobody reads its standard error, the page says why a program
+did not begin, and where there is no window either, the editor opens with the reason (`src/report.rs`). What standard
+error is to say, someone has to redirect. The folder that one can hand on is made by [../package](../package/README.md).
 
 **What performs** is what `fugator play` performs, tick by tick, with the clock of a run without a screen: 60 ticks of
 `main` a second. What a clock of the screen would be, the model does not know (box `display-clock` of `60-islands`), nor
