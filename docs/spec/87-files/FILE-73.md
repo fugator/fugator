@@ -23,6 +23,18 @@ Satz N73 zu P18 ([[ADR-0133]]). Der Host lädt die Dateien, bevor das Programm r
 (ok? film)
 ```
 
+Auch kein Ausdruck mit einem Loch, denn der wird kein String im Text ([[FIND-18]]); ein Loch allein kann noch einer werden ([[HOLE-05]]):
+
+```fuga finding=E-FORM-03@1
+(Video film :file (if _ "wal.mp4" "hai.mp4"))
+(ok? film)
+```
+
+```fuga clean open=holes unfinished=1
+(Video film :file _)
+(ok? film)
+```
+
 Welches Bild aus einem Ordner gemeint ist, darf das Programm rechnen ([[FILE-34]], [[FILE-35]]):
 
 ```pycon
