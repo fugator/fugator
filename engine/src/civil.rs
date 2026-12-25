@@ -529,9 +529,9 @@ pub(crate) fn call(micros: i64, zone: &Zone) -> Option<String> {
     if day_written(&written) != Some(day) {
         return None;
     }
-    let behind = time % MICROS;
     let mut point = format!("(wall-time {written} {})", text_of_a_time(time));
-    let later = (micros - behind - zone.moment(day, time - behind)?) / MICROS;
+    let later = micros - zone.moment(day, time - time % MICROS)?;
+    let (later, behind) = (later.div_euclid(MICROS), later.rem_euclid(MICROS));
     if later != 0 {
         point = format!("(+ {point} (seconds {later}.0))");
     }

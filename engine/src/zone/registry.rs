@@ -3,8 +3,9 @@
 use super::{Zone, rule};
 
 /// The zone in what `reg query` writes of the key `TimeZoneInformation`: distances in minutes to the west, and each
-/// change of the clocks as eight numbers of 16 bits: a year that is 0, the month, the week in it, the hour, the minute,
-/// the second, the milliseconds and the day of the week.
+/// change of the clocks as eight numbers of 16 bits: a year, the month, the week in it, the hour, the minute,
+/// the second, the milliseconds and the day of the week. A year other than 0 says that the clocks change only in that
+/// one, which no rule says; of such a zone nothing is known.
 pub(super) fn zone(text: &str) -> Option<Zone> {
     let value = |name: &str| {
         text.lines().find_map(|line| {
@@ -22,10 +23,12 @@ pub(super) fn zone(text: &str) -> Option<Zone> {
         let byte = |k: usize| u32::from_str_radix(bytes.get(2 * k..2 * k + 2)?, 16).ok();
         let part = |k: usize| Some(byte(2 * k)? + 256 * byte(2 * k + 1)?);
         let (year, month, week, day) = (part(0)?, part(1)?, part(2)?, part(7)?);
-        let (hour, minute, second) = (part(3)?, part(4)?, part(5)?);
-        // Without summer time the month is 0.
-        let is_one = year == 0 && month != 0;
-        is_one.then(|| format!("M{month}.{week}.{day}/{hour}:{minute}:{second}"))
+        // Midnight at the end of a day is a millisecond before it.
+        let second = part(5)? + part(6)?.div_ceil(1000);
+        let seconds = 3600 * part(3)? + 60 * part(4)? + second;
+        let (hour, minute, second) = (seconds / 3600, seconds / 60 % 60, seconds % 60);
+        let on = format!("M{month}.{week}.{day}/{hour}:{minute}:{second}");
+        Some((year, month, on))
     };
     let bias = number("Bias")?;
     // Both count to the west, as POSIX does.
@@ -37,10 +40,13 @@ pub(super) fn zone(text: &str) -> Option<Zone> {
     };
     let mut written = format!("<standard>{}", west("StandardBias"));
     let has_one = number("DynamicDaylightTimeDisabled").unwrap_or(0) == 0;
-    if let (true, Some(begins), Some(ends)) =
-        (has_one, change("DaylightStart"), change("StandardStart"))
-    {
-        written += &format!("<summer>{},{begins},{ends}", west("DaylightBias"));
+    match (change("DaylightStart"), change("StandardStart")) {
+        (Some((0, 1.., begins)), Some((0, 1.., ends))) if has_one => {
+            written += &format!("<summer>{},{begins},{ends}", west("DaylightBias"));
+        }
+        (Some((1.., 1.., _)), _) | (_, Some((1.., 1.., _))) if has_one => return None,
+        // Without summer time the month is 0.
+        _ => {}
     }
     rule::zone(&written)
 }
@@ -83,6 +89,19 @@ HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Control\\TimeZoneInformation\r
             " Bias    REG_DWORD    0xd2",
         );
         assert_eq!(zone(&west), rule::zone("NST3:30NDT,M3.5.0,M10.5.0/3"));
+        // A change at the end of Saturday, as some countries have it, is one at midnight.
+        let at_midnight = BERLIN.replace(
+            "00000A00050003000000000000000000",
+            "00000A00050017003B003B00E7030600",
+        );
+        let rule = rule::zone("CET-1CEST,M3.5.0,M10.5.6/24");
+        assert_eq!(zone(&at_midnight), rule);
+        // One that is only in 2026 names no rule.
+        let once = BERLIN.replace(
+            "00000300050002000000000000000000",
+            "EA070300050002000000000000000000",
+        );
+        assert_eq!(zone(&once), None);
         assert_eq!(zone(""), None);
         assert_eq!(zone(&BERLIN.replace(" Bias ", " Basis ")), None);
     }

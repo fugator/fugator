@@ -763,15 +763,15 @@ cmd 7` for an input without `:from`.
   gives the same run again, to the bit (ZS-10); what `fugator-gpu` has recorded, `fugator-gpu` gives again
   on the same GPU. In this way a film of an evening can be computed the day
   after with `--pictures`.
-- A program that reads `wall-clock`, or has a `WallTime` of another kind, gets the clock of the computer and the time
-  zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the first tick,
-  and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the computer, or
-  the computer is in another zone. The recording holds these lines, so `run` gives the same (ZS-10). Behind the comma
+- A program in which `wall-clock`, `wall-time`, `parse-wall-time` or `WallTime` stands gets the clock of the computer
+  and the time zone that it is set to (TIME-22, TIME-23): a line `wall-clock 2026-12-24T18:29:50+01:00, …` with the
+  first tick, and again once the two clocks lie more than 20 milliseconds apart, because someone has set that of the
+  computer, or the computer is in another zone. The recording holds these lines, so `run` gives the same (ZS-10). Behind the comma
   stands every change of the clocks from 1970 to 2099, as far as the computer knows it, so the first line is
   long. Whoever types such a line sets the clock, and from then on it goes on from there, for a rehearsal of New
   Year's Eve in October. The zone is that of the variable `TZ` or of the file `/etc/localtime`, and on
-  Windows that of the settings; where the computer names none, the command says so once, and the program has no
-  wall clock until a line sets it.
+  Windows that of the settings. Where the computer names none, the command says so once, and the program has no
+  wall clock: it stops where it reads the clock, unless a line has set it before.
 - The lines `;; @` of the file itself are the comments that they are for Fuga: they belong to a
   rehearsal. A file of several versions, with lines `;; ===`, is only rehearsed.
 - No tick is left out. One that was done only after the next was to begin says how `late` it was, and
@@ -872,10 +872,10 @@ its name: the first piece can be a version by itself, and with `--confirm` it le
 needs.
 
 `--record` writes each version behind a line `;; === swap k`, with `confirm` where a loss was let go. If
-nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well it does not yet, as
-ADR-0091 refuses a script beside several versions; the recording holds both all the same. While it plays,
-the recording is none of the modules in a folder that was named, but the next time it is one like any other
-`*.fuga`, so it belongs in another folder.
+nothing came in meanwhile, `run` computes the recording again. With lines `;; @` as well, also those that set the
+wall clock, it does not yet, as ADR-0091 refuses a script beside several versions (#810); the recording holds both
+all the same. While it plays, the recording is none of the modules in a folder that was named, but the next time it
+is one like any other `*.fuga`, so it belongs in another folder.
 
 #### What is told
 

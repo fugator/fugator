@@ -7,6 +7,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{Zone, computer};
 use crate::play::begins_at;
+use crate::read::read;
 
 /// The word of a line that sets the wall clock (`74-time`).
 pub(crate) const WORD: &str = "wall-clock";
@@ -18,9 +19,17 @@ const APART: i64 = 20_000;
 /// The computer says its zone again after this time. On Windows a program of its own does.
 const EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 1 });
 
+/// The names of the library that give a point of the wall clock, and the type of what gives one.
+const NAMES: [&str; 4] = [WORD, "wall-time", "parse-wall-time", "WallTime"];
+
 /// Whether what a program gives can rest on the wall clock: only one that writes one of these names has a value of it.
 pub(crate) fn is_read_by(text: &str) -> bool {
-    ["wall-", "WallTime"].iter().any(|name| text.contains(name))
+    let is_one = |leaf: &str| {
+        let name = leaf.split_once('.').map_or(leaf, |(name, _)| name);
+        NAMES.contains(&name)
+    };
+    let tree = read(text);
+    tree.is_ok_and(|tree| (0..tree.size()).any(|node| tree.leaf(node).is_some_and(is_one)))
 }
 
 /// The clock of the computer beside a performance.
@@ -90,15 +99,18 @@ impl Follows {
         let is_apart = |(from, micros): (u64, i64)| {
             let since = begins_at(k).saturating_sub(begins_at(from));
             let goes_on = micros.saturating_add(micros_of(since));
-            // One that was read late is no other one.
-            shows.is_some_and(|shows| goes_on.abs_diff(shows) > APART.unsigned_abs())
+            goes_on.abs_diff(shows) > APART.unsigned_abs()
         };
         if !self.is_new && !self.set.is_none_or(is_apart) {
             return None;
         }
-        let shows = shows?;
         (self.is_new, self.set) = (false, Some((k, shows)));
         Some(Ok(format!("{WORD} {}", zone.line(shows))))
+    }
+
+    /// The program has not taken the last line, so another one that can read the clock has to be told of it anew.
+    pub(crate) fn is_refused(&mut self) {
+        self.set = None;
     }
 }
 
@@ -106,21 +118,31 @@ fn micros_of(of: Duration) -> i64 {
     of.as_micros().try_into().unwrap_or(i64::MAX)
 }
 
-/// The point that the clock of the computer shows at this moment, which lies close by. None where the computer was
-/// busy with something else while this looked at the clock.
-fn point_at(moment: Instant) -> Option<i64> {
+/// The point that the clock of the computer shows at this moment, which lies close by. The computer can turn to
+/// something else while this looks at the clock; then it looks again, and the quickest of all looks counts.
+fn point_at(moment: Instant) -> i64 {
+    const QUICK: Duration = Duration::from_millis(1);
+    const MOST: usize = 10;
+    let mut looks = vec![look_at(moment)];
+    while looks[looks.len() - 1].0 > QUICK && looks.len() < MOST {
+        looks.push(look_at(moment));
+    }
+    let (_, shows) = looks.into_iter().min().expect("there is one");
+    shows
+}
+
+/// How long one look at the clock of the computer took, and the point that it shows at this moment.
+fn look_at(moment: Instant) -> (Duration, i64) {
     let before = Instant::now();
     let shows = SystemTime::now();
-    if before.elapsed() > Duration::from_millis(1) {
-        return None;
-    }
+    let took = before.elapsed();
     let between = |from: Instant, to: Instant| micros_of(to.saturating_duration_since(from));
     let since = between(moment, before) - between(before, moment);
     let shows = match shows.duration_since(UNIX_EPOCH) {
         Ok(since) => micros_of(since),
         Err(before) => -micros_of(before.duration()),
     };
-    Some(shows.saturating_sub(since))
+    (took, shows.saturating_sub(since))
 }
 
 #[cfg(test)]
@@ -143,13 +165,13 @@ mod tests {
         (says, follows)
     }
 
-    /// The line of a tick that sets the clock. A computer that is busy with something else may need several.
+    /// The line of the next tick, which sets the clock.
     fn set(
         follows: &mut Follows,
         ticks: &mut impl Iterator<Item = u64>,
         begun: Instant,
     ) -> (i64, Zone) {
-        let line = ticks.find_map(|k| follows.line(k, begun)).unwrap().unwrap();
+        let line = follows.line(ticks.next().unwrap(), begun).unwrap().unwrap();
         Zone::read(line.strip_prefix(WORD).unwrap()).unwrap()
     }
 
@@ -182,6 +204,10 @@ mod tests {
         let more = shows - stood - since;
         assert!(more.abs_diff(micros_of(SECOND)) < 100_000, "{more}");
         assert_eq!(follows.line(ticks.next().unwrap(), begun), None);
+        // Where the program did not take the line, the next one is told all of it again.
+        follows.is_refused();
+        assert_eq!(set(&mut follows, &mut ticks, begun).1, Zone::fixed(-7200));
+        assert_eq!(follows.line(ticks.next().unwrap(), begun), None);
     }
 
     #[test]
@@ -194,17 +220,26 @@ mod tests {
         );
     }
 
-    /// The names of the library that give a point of the wall clock, and a name of the program that has nothing to do
-    /// with it.
+    /// The names of the library that give a point of the wall clock, and what only looks like one of them.
     #[test]
     fn a_program_that_reads_the_clock_names_it() {
         for text in [
             "wall-clock.time.hour",
             "(wall-time 2026-12-24 8:00)",
+            "(parse-wall-time \"2026-12-24 8:00\")",
             "(x (Events WallTime))",
+            "(module a)\n1\n;; ---\n(module b)\nwall-clock.date",
         ] {
             assert!(is_read_by(text), "{text}");
         }
-        assert!(!is_read_by("(let [wand 1 clock time] wand)"));
+        for text in [
+            "(let [wand 1 clock time] wand)",
+            "(Control wall-left :default 0.5)",
+            "1 ; the wall-clock",
+            "\"wall-clock\"",
+            "(wall-clock.date",
+        ] {
+            assert!(!is_read_by(text), "{text}");
+        }
     }
 }

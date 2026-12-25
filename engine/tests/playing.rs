@@ -686,6 +686,7 @@ fn the_command_sets_the_wall_clock_as_the_computer_has_it() {
     };
     for (k, (zone, ahead, changes)) in [
         ("UTC0", "+00:00", false),
+        ("", "+00:00", false),
         ("<+0530>-5:30", "+05:30", false),
         ("<-03>3<-02>,M3.5.0/-2,M10.5.0/-1", "", true),
     ]

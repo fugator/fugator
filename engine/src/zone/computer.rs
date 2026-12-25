@@ -18,19 +18,32 @@ pub(super) const YEARS: RangeInclusive<i64> = 1970..=2099;
 /// The zone of this computer, or why the engine does not know it.
 #[cfg(not(windows))]
 pub(super) fn zone() -> Result<Zone, String> {
+    use std::env::VarError;
     use std::path::Path;
 
     const FILE: &str = "/etc/localtime";
     const ZONES: &str = "/usr/share/zoneinfo";
-    let read = |path: &Path| match std::fs::read(path) {
-        Ok(bytes) => file::zone(&bytes).ok_or(format!("{} names no time zone", path.display())),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+    let read = |path: &Path| {
+        let none = || format!("{} names no time zone", path.display());
+        // What is no file, such as a pipe, may never end.
+        let bytes = match std::fs::metadata(path) {
+            Ok(of) if !of.is_file() => return Err(none()),
+            Ok(_) => std::fs::read(path),
+            Err(error) => Err(error),
+        };
+        let bytes = bytes.map_err(|error| format!("{}: {error}", path.display()))?;
+        file::zone(&bytes).ok_or_else(none)
     };
-    let named = std::env::var("TZ").unwrap_or_default();
-    match named.strip_prefix(':').unwrap_or(&named) {
+    let named = match std::env::var("TZ") {
+        Ok(named) => named,
         // Without the file a system is in UTC.
-        "" if !Path::new(FILE).exists() => Ok(Zone::fixed(0)),
-        "" => read(Path::new(FILE)),
+        Err(VarError::NotPresent) if !Path::new(FILE).exists() => return Ok(Zone::fixed(0)),
+        Err(VarError::NotPresent) => return read(Path::new(FILE)),
+        Err(error) => return Err(format!("TZ: {error}")),
+    };
+    match named.strip_prefix(':').unwrap_or(&named) {
+        // One that is there and empty names UTC.
+        "" => Ok(Zone::fixed(0)),
         name => {
             // A path from the root on stands for itself.
             let file = Path::new(ZONES).join(name);

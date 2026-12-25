@@ -413,21 +413,60 @@ const OF_SHOW: u64 = 2;
 
 /// How the wall clock of a performance goes.
 #[derive(Default)]
-enum WallClock {
+enum Goes {
     /// No version so far can read it.
     #[default]
     Unread,
     /// It is the one of the computer.
-    Follows(Follows),
+    With(Follows),
     /// A line from outside has set it, or the computer says no time zone: it goes on as it is.
-    GoesAlone,
+    Alone,
+}
+
+/// The wall clock of a performance. Only a program that can read it is told of it.
+#[derive(Default)]
+struct WallClock {
+    goes: Goes,
+    /// Whether the version that performs can read it.
+    is_read: bool,
+    /// Whether the one that is on its way can.
+    will_be_read: bool,
 }
 
 impl WallClock {
-    /// This version of the program is to perform.
+    /// This version of the program is on its way.
     fn is_for(&mut self, text: &str) {
-        if matches!(self, WallClock::Unread) && follows::is_read_by(text) {
-            *self = WallClock::Follows(Follows::begin());
+        self.will_be_read = follows::is_read_by(text);
+        if matches!(self.goes, Goes::Unread) && self.will_be_read {
+            self.goes = Goes::With(Follows::begin());
+        }
+    }
+
+    /// The version that was on its way performs now, or the one before still does.
+    fn is_decided(&mut self, performs: bool) {
+        let will_be_read = std::mem::take(&mut self.will_be_read);
+        if performs {
+            self.is_read = will_be_read;
+        }
+    }
+
+    /// The line that sets it with tick `k` of `show`, if one is to, or why the computer says no time zone.
+    fn line(&mut self, k: u64, begun: Instant) -> Option<Result<String, String>> {
+        let line = match &mut self.goes {
+            Goes::With(clock) if self.is_read || self.will_be_read => clock.line(k, begun)?,
+            _ => return None,
+        };
+        if line.is_err() {
+            self.goes = Goes::Alone;
+        }
+        Some(line)
+    }
+
+    /// To the version that performs its name means something else. The one on its way can mean the clock by it.
+    fn is_refused(&mut self) {
+        self.is_read = false;
+        if let Goes::With(clock) = &mut self.goes {
+            clock.is_refused();
         }
     }
 }
@@ -522,6 +561,7 @@ impl Host for Stage<'_, '_, '_> {
     fn begins(&mut self, findings: &[Finding]) {
         let _ = self.tell(Told::Findings(placed(self.project, findings)));
         self.clock.is_for(self.project.text());
+        self.clock.is_decided(true);
         self.begun = Some(Instant::now());
     }
 
@@ -540,16 +580,13 @@ impl Host for Stage<'_, '_, '_> {
         let begun = self.begun?;
         let lines = self.lines_until(begun + begins_at(k))?;
         let mut incoming = Vec::new();
-        if let WallClock::Follows(clock) = &mut self.clock {
-            match clock.line(k, begun) {
-                Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
-                Some(Err(reason)) => {
-                    self.clock = WallClock::GoesAlone;
-                    let line = follows::WORD.to_string();
-                    let _ = self.tell(Told::Refused { line, reason });
-                }
-                None => {}
+        match self.clock.line(k, begun) {
+            Some(Ok(line)) => incoming.push(Incoming::Clock(line)),
+            Some(Err(reason)) => {
+                let line = follows::WORD.to_string();
+                let _ = self.tell(Told::Refused { line, reason });
             }
+            None => {}
         }
         incoming.extend(lines);
         let (from_devices, told) = self.network.comes_in();
@@ -563,13 +600,9 @@ impl Host for Stage<'_, '_, '_> {
         let sets_the_clock = |line: &str| line.split_whitespace().next() == Some(follows::WORD);
         match (judged, of) {
             (Ok(()), Incoming::Line(line)) if sets_the_clock(line) => {
-                self.clock = WallClock::GoesAlone;
+                self.clock.goes = Goes::Alone;
             }
-            // To the program the word means something else.
-            (Err(_), Incoming::Clock(_)) => {
-                self.clock = WallClock::GoesAlone;
-                return;
-            }
+            (Err(_), Incoming::Clock(_)) => return self.clock.is_refused(),
             _ => {}
         }
         let line = line.to_string();
@@ -660,6 +693,8 @@ impl Host for Stage<'_, '_, '_> {
             return;
         };
         let findings = placed(&project, findings);
+        self.clock
+            .is_decided(matches!(change, Change::Swapped { .. }));
         let reason = match change {
             Change::Swapped { after } => {
                 let _ = self.tell(Told::Swapped {
