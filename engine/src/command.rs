@@ -427,33 +427,36 @@ enum Goes {
 #[derive(Default)]
 struct WallClock {
     goes: Goes,
-    /// Whether the version that performs can read it.
-    is_read: bool,
-    /// Whether the one that is on its way can.
-    will_be_read: bool,
+    /// What the version that performs has to do with it.
+    now: follows::Says,
+    /// The same of the one that is on its way.
+    next: Option<follows::Says>,
 }
 
 impl WallClock {
     /// This version of the program is on its way.
     fn is_for(&mut self, text: &str) {
-        self.will_be_read = follows::is_read_by(text);
-        if matches!(self.goes, Goes::Unread) && self.will_be_read {
+        let next = follows::Says::of(text);
+        if matches!(self.goes, Goes::Unread) && next.reads {
             self.goes = Goes::With(Follows::begin());
         }
+        self.next = Some(next);
     }
 
     /// The version that was on its way performs now, or the one before still does.
     fn is_decided(&mut self, performs: bool) {
-        let will_be_read = std::mem::take(&mut self.will_be_read);
-        if performs {
-            self.is_read = will_be_read;
+        if let Some(next) = self.next.take_if(|_| performs) {
+            self.now = next;
         }
+        self.next = None;
     }
 
     /// The line that sets it with tick `k` of `show`, if one is to, or why the computer says no time zone.
     fn line(&mut self, k: u64, begun: Instant) -> Option<Result<String, String>> {
         let line = match &mut self.goes {
-            Goes::With(clock) if self.is_read || self.will_be_read => clock.line(k, begun)?,
+            Goes::With(clock) if self.now.reads || self.next.is_some_and(|next| next.reads) => {
+                clock.line(k, begun)?
+            }
             _ => return None,
         };
         if line.is_err() {
@@ -464,7 +467,7 @@ impl WallClock {
 
     /// To the version that performs its name means something else. The one on its way can mean the clock by it.
     fn is_refused(&mut self) {
-        self.is_read = false;
+        self.now.reads = false;
         if let Goes::With(clock) = &mut self.goes {
             clock.is_refused();
         }
@@ -599,7 +602,7 @@ impl Host for Stage<'_, '_, '_> {
         let (at, after) = (k, self.ticks);
         let sets_the_clock = |line: &str| line.split_whitespace().next() == Some(follows::WORD);
         match (judged, of) {
-            (Ok(()), Incoming::Line(line)) if sets_the_clock(line) => {
+            (Ok(()), Incoming::Line(line)) if sets_the_clock(line) && !self.clock.now.names => {
                 self.clock.goes = Goes::Alone;
             }
             (Err(_), Incoming::Clock(_)) => return self.clock.is_refused(),

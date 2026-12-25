@@ -6,6 +6,7 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use super::{Zone, computer};
+use crate::module::{without_a_prefix, without_fields};
 use crate::play::begins_at;
 use crate::read::read;
 
@@ -22,14 +23,33 @@ const EVERY: Duration = Duration::from_secs(if cfg!(windows) { 60 } else { 1 });
 /// The names of the library that give a point of the wall clock, and the type of what gives one.
 const NAMES: [&str; 4] = [WORD, "wall-time", "parse-wall-time", "WallTime"];
 
-/// Whether what a program gives can rest on the wall clock: only one that writes one of these names has a value of it.
-pub(crate) fn is_read_by(text: &str) -> bool {
-    let is_one = |leaf: &str| {
-        let name = leaf.split_once('.').map_or(leaf, |(name, _)| name);
-        NAMES.contains(&name)
-    };
-    let tree = read(text);
-    tree.is_ok_and(|tree| (0..tree.size()).any(|node| tree.leaf(node).is_some_and(is_one)))
+/// What a program has to do with the wall clock.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Says {
+    /// What it gives can rest on the clock: only one that writes one of these names, also with the prefix of the module
+    /// `time`, has a value of it.
+    pub(crate) reads: bool,
+    /// It has a Control, a trigger, a device or an island by the name of the clock. A line that begins with it is then
+    /// for that.
+    pub(crate) names: bool,
+}
+
+impl Says {
+    pub(crate) fn of(text: &str) -> Says {
+        // What cannot be read does not perform.
+        let Ok(tree) = read(text) else {
+            return Says::default();
+        };
+        let is_one = |leaf: &str| NAMES.contains(&without_a_prefix(without_fields(leaf)));
+        let is_named = |&top: &usize| {
+            let form = tree.call_of(top).unwrap_or_default();
+            form.get(1).and_then(|&name| tree.leaf(name)) == Some(WORD)
+        };
+        Says {
+            reads: (0..tree.size()).any(|node| tree.leaf(node).is_some_and(is_one)),
+            names: tree.tops().iter().any(is_named),
+        }
+    }
 }
 
 /// The clock of the computer beside a performance.
@@ -229,8 +249,10 @@ mod tests {
             "(parse-wall-time \"2026-12-24 8:00\")",
             "(x (Events WallTime))",
             "(module a)\n1\n;; ---\n(module b)\nwall-clock.date",
+            "(use time :as t)\nt/wall-clock.time.hour",
+            "(use time :as t)\n(OscIn x :port 1 :out [(y (Events t/WallTime))])",
         ] {
-            assert!(is_read_by(text), "{text}");
+            assert!(Says::of(text).reads, "{text}");
         }
         for text in [
             "(let [wand 1 clock time] wand)",
@@ -239,7 +261,13 @@ mod tests {
             "\"wall-clock\"",
             "(wall-clock.date",
         ] {
-            assert!(!is_read_by(text), "{text}");
+            assert_eq!(Says::of(text), Says::default(), "{text}");
+        }
+        for text in [
+            "(Control wall-clock :default 0.5)",
+            "1\n(Trigger wall-clock)",
+        ] {
+            assert!(Says::of(text).names, "{text}");
         }
     }
 }

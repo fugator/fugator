@@ -449,13 +449,23 @@ fn project(text: &str) -> Project {
 /// change is sent, or where there is none a word that confirms a loss then. Gives everything but the ticks,
 /// and after which tick it was told.
 fn performed(text: &str, first: Vec<Changed>, then: Vec<Option<Changed>>) -> Vec<(usize, Told)> {
-    let (send, changes) = channel();
     let (_keep, lines) = channel();
+    performed_with(text, &lines, first, then)
+}
+
+/// The same with these lines.
+fn performed_with(
+    text: &str,
+    lines: &Receiver<Result<String, String>>,
+    first: Vec<Changed>,
+    then: Vec<Option<Changed>>,
+) -> Vec<(usize, Told)> {
+    let (send, changes) = channel();
     first.into_iter().for_each(|of| send.send(of).unwrap());
     let performance = Performance {
         size: fugator::Size::Unknown,
         ticks: Some(20),
-        lines: &lines,
+        lines,
         changes: Some(&changes),
     };
     let mut then = then.into_iter();
@@ -532,6 +542,13 @@ fn a_version_may_be_the_first_to_read_the_wall_clock() {
         let ticks = |is: &dyn Fn(&Told) -> bool| told.iter().find(|(_, of)| is(of)).unwrap().0;
         assert!(ticks(&is_set) <= ticks(&is_swapped), "{told:?}");
     }
+    // Who moves such a Control has not set the clock.
+    let (send, lines) = channel();
+    send.send(Ok("wall-clock 0.7".to_string())).unwrap();
+    drop(send);
+    let first = vec![version(clock, true)];
+    let told = performed_with(own, &lines, first, Vec::new());
+    assert!(told.iter().any(|(_, of)| is_set(of)), "{told:?}");
     // A name that only begins like it is no clock, and neither is a comment.
     let other = "(let [n (+ (prev n 0) 1) wall-left 1] (+ n wall-left)) ; no wall-clock";
     let told = performed(COUNTS, vec![version(other, false)], Vec::new());
