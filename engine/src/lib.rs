@@ -38,6 +38,7 @@ pub mod edit;
 mod effect;
 mod exact;
 pub mod files;
+pub mod graph;
 mod half;
 mod hints;
 mod identity;
