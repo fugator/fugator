@@ -29,7 +29,7 @@ use crate::half::in_format;
 use crate::identity::{Hash, Id};
 use crate::kernel::{Kind, Slice, There};
 use crate::library::Vector;
-use crate::row::Row;
+use crate::row::{InRows, Row};
 use crate::scope::{Declared, Defined, FIELDS_OF_A_CAMERA, Geometry, Parts};
 use crate::{Texels, Value, Voice, carried};
 
@@ -623,10 +623,15 @@ impl Data {
                 values.resize(lanes, first);
             }
         }
+        fn longer<T: InRows>(values: &mut Row<T>, lanes: usize) {
+            if let Some(&first) = values.first() {
+                values.resize(lanes, first);
+            }
+        }
         match self {
-            Data::Int(v) => grow(v, lanes),
-            Data::Float(v) => grow(v, lanes),
-            Data::Bool(v) => grow(v, lanes),
+            Data::Int(v) => longer(v, lanes),
+            Data::Float(v) => longer(v, lanes),
+            Data::Bool(v) => longer(v, lanes),
             Data::String(v) => grow(v, lanes),
             Data::Keyword(v) => grow(v, lanes),
             Data::Function(v) => grow(v, lanes),

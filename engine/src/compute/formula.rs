@@ -19,7 +19,7 @@ use crate::kernel::Scalar;
 use crate::library::Head;
 use crate::op::Op;
 use crate::read::Item;
-use crate::row::Row;
+use crate::row::{InRows, Row};
 use crate::scope::{Role, Stay, Target};
 
 /// Under more lanes a column at a time is quicker.
@@ -285,7 +285,7 @@ impl Walk<'_, '_, '_> {
         numbers: &mut Vec<Scalar>,
     ) -> Result<Option<Data>, &'static str> {
         /// The value of one kind in the only lane that computes, or in each of more.
-        fn put<T: Copy + Default>(held: &mut Vec<T>, lanes: usize, lane: usize, value: T) {
+        fn put<T: InRows>(held: &mut Row<T>, lanes: usize, lane: usize, value: T) {
             if held.is_empty() {
                 held.resize(lanes, T::default());
             }

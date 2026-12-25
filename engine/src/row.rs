@@ -21,7 +21,7 @@ const TICKS: u32 = 8;
 pub(crate) struct Row<T: InRows>(Vec<T>);
 
 /// What lies in rows.
-pub(crate) trait InRows: Copy + 'static {
+pub(crate) trait InRows: Copy + Default + 'static {
     /// The memory of the rows of this thread that are gone.
     fn left() -> &'static LocalKey<RefCell<Left<Self>>>;
 }
@@ -44,9 +44,14 @@ lie_in_rows!(i32, f32, bool);
 
 /// Memory for so many values, with those in it of the row that had it before.
 fn memory<T: InRows>(many: usize) -> Vec<T> {
-    if many < LONG {
-        return Vec::with_capacity(many);
+    match many {
+        LONG.. => memory_of_a_long_row(many),
+        _ => Vec::with_capacity(many),
     }
+}
+
+#[cold]
+fn memory_of_a_long_row<T: InRows>(many: usize) -> Vec<T> {
     // A list that grows by a few elements in each tick finds memory, too.
     let new = many + many / 16;
     // While the thread ends, nothing is left.
@@ -94,7 +99,10 @@ fn make_room<T>(left: &mut Left<T>, many: usize) {
 impl<T: InRows> Row<T> {
     /// So often this value.
     pub(crate) fn all(value: T, many: usize) -> Row<T> {
-        std::iter::repeat_n(value, many).collect()
+        match many {
+            LONG.. => std::iter::repeat_n(value, many).collect(),
+            _ => Row(vec![value; many]),
+        }
     }
 
     /// So many values, whichever they are, for one who puts another in the place of each. Where it takes no
@@ -103,6 +111,17 @@ impl<T: InRows> Row<T> {
         let mut values = memory(many);
         values.resize(many, value);
         Row(values)
+    }
+
+    /// So many values, the new ones this one.
+    pub(crate) fn resize(&mut self, many: usize, value: T) {
+        if many > self.0.capacity() {
+            let mut memory = memory(many);
+            memory.clear();
+            memory.extend_from_slice(self);
+            *self = Row(memory);
+        }
+        self.0.resize(many, value);
     }
 }
 
@@ -126,15 +145,20 @@ pub(crate) fn a_tick_is_over() {
 
 impl<T: InRows> Drop for Row<T> {
     fn drop(&mut self) {
-        let many = self.0.capacity();
-        if many >= LONG {
-            let memory = std::mem::take(&mut self.0);
-            // While the thread ends, it goes back to the system.
-            let _ = T::left().try_with(|left| {
-                left.borrow_mut().entry(many).or_default().push((memory, 0));
-            });
+        if self.0.capacity() >= LONG {
+            leave(std::mem::take(&mut self.0));
         }
     }
+}
+
+/// The memory of a long row stays. Most rows are short: what only a long one needs lies apart from their way.
+#[cold]
+fn leave<T: InRows>(memory: Vec<T>) {
+    // While the thread ends, it goes back to the system.
+    let _ = T::left().try_with(|left| {
+        let mut left = left.borrow_mut();
+        left.entry(memory.capacity()).or_default().push((memory, 0));
+    });
 }
 
 impl<T: InRows> Default for Row<T> {
@@ -150,15 +174,15 @@ impl<T: InRows> Clone for Row<T> {
 }
 
 impl<T: InRows> Deref for Row<T> {
-    type Target = Vec<T>;
+    type Target = [T];
 
-    fn deref(&self) -> &Vec<T> {
+    fn deref(&self) -> &[T] {
         &self.0
     }
 }
 
 impl<T: InRows> DerefMut for Row<T> {
-    fn deref_mut(&mut self) -> &mut Vec<T> {
+    fn deref_mut(&mut self) -> &mut [T] {
         &mut self.0
     }
 }
@@ -168,13 +192,21 @@ impl<T: InRows> FromIterator<T> for Row<T> {
         let values = values.into_iter();
         let (many, _) = values.size_hint();
         if many < LONG {
-            return Row(values.collect());
+            // They can still be more than they say.
+            return Row::from(values.collect::<Vec<T>>());
         }
         let mut memory = memory(many);
         memory.clear();
         memory.extend(values);
         Row(memory)
     }
+}
+
+/// The system gave this memory to no row, so there is less room for what is left.
+#[cold]
+fn comes_from_elsewhere<T: InRows>(values: &Vec<T>) {
+    let make_room = |left: &RefCell<_>| make_room(&mut left.borrow_mut(), values.capacity());
+    let _ = T::left().try_with(make_room);
 }
 
 impl<T: InRows> From<&[T]> for Row<T> {
@@ -189,9 +221,7 @@ impl<T: InRows> From<&[T]> for Row<T> {
 impl<T: InRows> From<Vec<T>> for Row<T> {
     fn from(values: Vec<T>) -> Row<T> {
         if values.capacity() >= LONG {
-            let make_room =
-                |left: &RefCell<_>| make_room(&mut left.borrow_mut(), values.capacity());
-            let _ = T::left().try_with(make_room);
+            comes_from_elsewhere(&values);
         }
         Row(values)
     }
@@ -267,16 +297,26 @@ mod tests {
         i32::left().take();
         let mut last = row(LONG);
         for many in (LONG..64 * LONG).step_by(LONG / 2) {
-            let before = last.capacity();
+            let before = last.0.capacity();
             last = Row::all(1, many);
             let held: usize = left().iter().sum();
             assert!(held <= before, "{held} beside {many}");
         }
         for many in (LONG..64 * LONG).step_by(LONG / 2) {
-            let before = last.capacity();
+            let before = last.0.capacity();
             last = row(many);
             let held: usize = left().iter().sum();
             assert!(held <= before, "{held} beside {many}");
+        }
+        assert!(last.iter().all(|&x| x == 1));
+
+        // So does one that grows.
+        for many in (64 * LONG..128 * LONG).step_by(LONG / 2) {
+            let before = last.0.capacity();
+            last.resize(many, 1);
+            let held: usize = left().iter().sum();
+            assert!(held <= before, "{held} beside {many}");
+            assert_eq!(last.len(), many);
         }
         assert!(last.iter().all(|&x| x == 1));
     }
