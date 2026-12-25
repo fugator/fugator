@@ -48,6 +48,7 @@ mod function;
 mod generic;
 mod gpu;
 mod interface;
+mod loose;
 mod matching;
 mod names;
 mod operators;

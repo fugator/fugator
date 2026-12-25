@@ -38,6 +38,7 @@ impl Checker<'_, '_> {
         self.sizes_on_the_gpu();
         self.readings_past_a_lerp();
         self.rasters_of_islands();
+        self.sizes_that_may_differ();
     }
 
     /// RASTER-17, RASTER-64, DRAW-22: without a size of reference each `(rel k)` that `main` measures has a
@@ -96,7 +97,7 @@ impl Checker<'_, '_> {
     }
 
     /// The textures and volumes that something is lifted over here.
-    fn lifted_there(&self, id: usize) -> Vec<usize> {
+    pub(super) fn lifted_there(&self, id: usize) -> Vec<usize> {
         let mut over = match &self.scoped.roles[id] {
             // An `xfade` mixes its branches.
             Role::Fade { branches, .. } => {

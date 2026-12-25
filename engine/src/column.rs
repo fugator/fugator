@@ -1255,44 +1255,6 @@ impl Data {
         Data::record(&of.names, fields, of.lanes)
     }
 
-    /// Whether [`Data::equal`] compares such values.
-    pub(crate) fn has_equality(&self) -> bool {
-        match self {
-            Data::Int(_)
-            | Data::Float(_)
-            | Data::Bool(_)
-            | Data::String(_)
-            | Data::Keyword(_)
-            | Data::Id(_)
-            | Data::ShowTime(_)
-            | Data::Duration(_)
-            | Data::Civil(..) => true,
-            Data::Record(of) => match of.names.of {
-                Of::Named | Of::Vector | Of::Pair | Of::Map => {
-                    of.fields.iter().all(Data::has_equality)
-                }
-                // No rule says when two curves or two meshes are equal, though two lists of vertices can be.
-                Of::Geometry(_) | Of::Rasters => false,
-            },
-            Data::Case(of) => {
-                let mut payloads = of.payloads.iter();
-                payloads.all(|(_, payload)| payload.iter().all(Data::has_equality))
-            }
-            // Where no list has an element, its kind of data says nothing.
-            Data::List(of) => {
-                of.spans.iter().all(|&(_, length)| length == 0) || of.of.has_equality()
-            }
-            Data::Function(_)
-            | Data::Unit(_)
-            | Data::Events(_)
-            | Data::Pool(_)
-            | Data::Size(_)
-            | Data::TexelPlace(_)
-            | Data::Away(_)
-            | Data::Raster(_) => false,
-        }
-    }
-
     /// In each lane whether the two values are equal: numbers, `Bool`, `String` and `Keyword` by
     /// themselves, two values of an enum in one case with equal payloads (IFACE-01), two of a record
     /// field by field (IFACE-14), two lists of one length element by element (DATA-37). The walk is as
