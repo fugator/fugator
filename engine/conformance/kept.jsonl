@@ -2229,3 +2229,5 @@
 ["(match 1 (fn [now]))", "a case whose pattern is the word `fn`, with a list that changes in every tick (MATCH-09, INCR-28, #758)"]
 ["(for-each [x (if true (module haupt) [4])] (prev x 0))", "a `for-each` with state over an `if` with a nested `module` in it (COLL-57, FIND-12, #758)"]
 ["(for-each [x (if true (defop haupt) [4])] (prev x 0))", "a `for-each` with state over an `if` with a nested `defop` in it (COLL-57, FIND-12, #758)"]
+["(defenum L (La) (Lb))\n(xfade (La) :time 0.1 ((La) 1.0) (|> (|> 2.0 (+ 1.0))))", "an `xfade` with a branch whose pattern is `|>` (DEFOP-31, LET-11, FADE-22, #758)"]
+["(xfade true :time (|> 0.2 (+ 0.1)) (true 1.0) (false (|> 2.0 (+ 1.0))))", "an `xfade` with chains in an option and in a branch (DEFOP-31, FADE-22, #758)"]
