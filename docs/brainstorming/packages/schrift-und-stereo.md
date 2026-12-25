@@ -421,3 +421,9 @@ Auf `main` steht jetzt das Paket „Löcher und Fehler“ (Pull Request 407, [[A
 - **Ein Feld, das heißt wie eine Form.** Dass es nichts aufruft, sagt der Prüfer auf `main` inzwischen selbst; was dieses Paket dafür brachte (Nachtrag 1), fällt weg.
 - **Hinter `:depth`** steht auch an `draw-text` im Text `true` oder `false`, sonst ist es `E-ZEICHNEN-07`. N30 sagt „mit `:depth` wie `draw`“, und an `draw` verlangt es Satz K1 aus [[ADR-0150]] ([[LAYER-03]]).
 - **Drei Beispiele aus dem Bau** rechnen Ton mit 6000 statt 48 000 Samples in der Sekunde ([[STEREO-51]], [[STEREO-60]]). Ihre Werte sind dieselben; mit 48 000 brauchte eines auf einem langsamen Rechner über 30 Sekunden.
+
+## Nachtrag 4, 25.12.2026, 01:03 UTC: der Ton einer Timeline
+
+Kurz vor diesem Paket kommt das Paket mit der Timeline auf `main` (Pull Request 547, [[ADR-0145]]). An einer Stelle treffen sich beide. Sie hat keine Karte; dein Merge entscheidet sie.
+
+- **T4 gilt auch für eine Spur.** `(audio stueck.ton k)` ist in `main` ein `Audio`, das `pan` an eine Stelle legt: `(output boxen (pan (audio stueck.ton (seconds 1.0)) 0.5))` zeigt `Ton[gong@1.0(0.5)]->boxen`. In einer Island im Sample-Takt hat es den Typ, den `audio` dort hat ([[FILE-19]]), also `Stereo`, und ist im Modell still. Bisher hielt [[LINE-18]] dort am Kasten `sound-types` an.
