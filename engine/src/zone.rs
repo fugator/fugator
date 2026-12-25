@@ -123,13 +123,14 @@ impl Zone {
     }
 
     /// The point to which a line of a script sets the clock, and the zone that it names, as [`Zone::line`] writes
-    /// them; UTC where it says none.
+    /// them; UTC where the first point names none, as each of the others has to.
     pub(crate) fn read(line: &str) -> Option<(i64, Zone)> {
-        let points = line.split(',').map(|point| {
+        let points = line.split(',').enumerate().map(|(k, point)| {
             let told = civil::told(point.trim_matches(is_space))?;
             let ahead = match told {
                 Told::Point(_, Some(ahead)) => ahead,
-                _ => 0,
+                _ if k == 0 => 0,
+                _ => return None,
             };
             Some((told.point(&UTC)?, ahead))
         });
@@ -222,9 +223,27 @@ mod tests {
             assert_eq!(zone, Zone::fixed(ahead), "{line}");
             assert_eq!(Zone::read(&zone.line(point)), Some((point, zone)));
         }
-        let twice = "2026-12-24T18:00+01:00, 2026-12-24T19:00+02:00";
-        for none in ["", ",", "2026-12-24T18:29:50+01:00,", "gestern", twice] {
+        for none in ["", ",", "2026-12-24T18:29:50+01:00,", "gestern"] {
             assert_eq!(Zone::read(none), None, "{none}");
+        }
+    }
+
+    /// A change of the zone names a point with its distance from UTC, and one point has one distance.
+    #[test]
+    fn a_change_names_its_distance() {
+        let start = "2026-07-01T12:00+02:00";
+        for change in ["2026-10-25T01:00Z", "2026-10-25T02:00+01:00", start] {
+            let line = format!("{start}, {change}");
+            assert!(Zone::read(&line).is_some(), "{line}");
+        }
+        for change in [
+            "2026-07-01T10:00Z",
+            "2026-10-25T02:00",
+            "1792890000",
+            "morgen",
+        ] {
+            let line = format!("{start}, {change}");
+            assert_eq!(Zone::read(&line), None, "{line}");
         }
     }
 }
