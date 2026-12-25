@@ -26,12 +26,18 @@ Satz N21 zu P8 ([[ADR-0133]]). In `main` ist `(silence)` ein `Audio`:
 ;; @ 0 gong (Sound :duration 1.5)
 ```
 
-In einer Island im Sample-Takt ist sie ein `Stereo`, wie `audio` dort; den kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]):
+In einer Island im Sample-Takt ist sie ein `Stereo` ([[STEREO-56]]), wie `audio` dort:
 
-```fuga clean open=sound-types
+```fuga clean
 (AudioOut boxen)
 (defisland klang :tick 48000 :block 256
   (output boxen (silence)))
+```
+
+```fuga clean value=false,true
+(defisland klang :tick 48000 :block 256 :out [(still Bool :init false)]
+  (send (= (silence) (stereo 0.0 0.0)) -> still))
+(port klang still)
 ```
 
 ```fuga finding=E-AUFRUF-01@1
@@ -51,5 +57,5 @@ def type_silence(node, t):
 
 @form('silence')
 def eval_silence(node, env, run):
-    return Audio()
+    return SILENT if reads_samples(run.island) else Audio()
 ```

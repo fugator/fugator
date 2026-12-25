@@ -1008,8 +1008,8 @@ def settle(t):
         if b not in t.own:
             t.own[b] = ANY                                # a name of a form the checker does not type
     todo = list(t.own)
-    while todo:                                           # a name whose type is known first, then one that is a number: it says what its uses are
-        b = min(todo, key=lambda b: max((2 - v.number for v in open_vars(t.own[b])), default=0))
+    while todo:                                           # a name whose type is known first: it says what its uses are
+        b = next((b for b in todo if not open_vars(t.own[b])), todo[0])
         todo.remove(b)
         meet(b, t)
         waiting(t)
@@ -1147,7 +1147,7 @@ def whatever_there(given_up, t):
 NEW = Con('Neuer Typ')    # a type that the program does not name yet: it may have any field
 BROUGHT = ('E-ZEICHNEN-01', 'E-ANIMATION-01')     # what its definition can heal: the field pos, the field t
 OWN_TYPES = []            # functions(typing) -> the names of the types the program defines (chapter 56)
-NEVER_WRITTEN = []            # types of the library no program writes as such (chapters 67, 77)
+NEVER_WRITTEN = []            # types of the library no program writes as such (chapter 67)
 
 
 def shapes(line, path, t):
@@ -1856,9 +1856,9 @@ def types_held(typ, t, met=()):
     return [typ] + [inner for part in parts for inner in types_held(part, t, (*met, typ))]
 
 
-def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Anim')):
-    """A part of the type without a fixed size: a collection, a function, a curve, a mesh or an animation (DRAW-01,
-    DRAW-16, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
+def unfixed(typ, t, met=(), kinds=('List', 'Pool', 'Events', 'Fn', 'Map', 'Curve', 'Mesh', 'Layout', 'Anim')):
+    """A part of the type without a fixed size: a collection, a function, a curve, a mesh, a text that is set or an
+    animation (DRAW-01, DRAW-16, LETTER-08, ANIM-01), also in a field, in a payload or behind Some; None if there is none. A type that holds itself has its finding
     already (TYPE-11)."""
     typ = resolved(typ)
     if not isinstance(typ, Con) or typ in met:

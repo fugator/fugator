@@ -159,6 +159,15 @@ Ein Loch ist ein Ausdruck und hat einen Typ. Zwei Gebräuche, die sich widerspre
   b)
 ```
 
+Ebenso an einem Feld, auch an dem eines Felds: Was dort steht, ist eine Zahl oder ein `Bool`, aber nicht beides.
+
+```fuga finding=E-TYP-09@3 unfinished=1
+(let [p _]
+  (if (= p.ort.x 1)
+    (not p.ort.x)
+    false))
+```
+
 Steht in einer Liste eine Funktion neben dem Loch, ist nur sie falsch ([[FN-27]]), denn in das Loch passt auch etwas anderes:
 
 ```fuga finding=E-FUNKTION-02@2 unfinished=1
@@ -282,6 +291,14 @@ Das geht auch weiter: Welchen Typ das `raise` hat, sagt die Summe, und deren Typ
 ```fuga finding=W-HINWEIS-30@1 value=_ unfinished=1
 (let [n (prev n (+ (raise "x") (sum _)))]
   (+ n 1))
+```
+
+Ohne ein Loch sagt niemand mehr, was die Summe ist. Dann hat der Startwert keinen ganzen Typ ([[PREV-08]]), und das bleibt der einzige Befund, denn womit `true` nicht zusammenpasst, weiß der Prüfer nicht:
+
+```fuga finding=E-TYP-01@2
+(let [n true
+      x (prev n (sum (raise "x")))]
+  1)
 ```
 
 In einem Ablauf kann ein Loch ein Warteschritt werden, auch hinter `let` oder `if`, und dann haben die Werte aller Schritte dessen Typ ([[STEP-17]]). Die Zahl hinter `:times` ist keiner:
@@ -491,6 +508,14 @@ Welches eigene Rechenzeichen gilt ([[SIGN-05]]), hängt hier nicht am Loch: Nebe
 (defop * [(k Float) (b B)] -> Float 1.0)
 (let [b (* 2 (B :n 2))]
   (+ _ b.n))
+```
+
+Neben `true` nimmt `+` sonst nichts, ein eigenes aber vielleicht einen eigenen Typ, und den darf das Loch haben:
+
+```fuga clean value=_ unfinished=3
+(defrecord Licht (hell Float))
+(defop + [(l Licht) (an Bool)] -> Licht (if an l (Licht :hell 0.0)))
+(+ _ true)
 ```
 
 Im Loch kann ein Name stehen, den nichts sonst braucht. Dann legt vielleicht erst der Ausdruck dort seinen Typ fest, auch in einer Form, in die der Prüfer nicht hineinsieht ([[FIND-02]], [[FIND-10]]):

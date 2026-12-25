@@ -2,7 +2,7 @@
 (use core input stage)
 
 (Venue Foyer (Output wand :display 1))                   ; LED-Wand, 2048 x 2048
-(Tracker leute :api :azure-kinect)                       ; (List Body), jeder mit .id und .hand
+(Tracker leute :api :azure-kinect)                       ; (List Body), jeder mit .id und Punkten im Raum
 (DmxOut licht :universe 1 :in [(saal Float :at 1)])
 
 (Control zufuhr   :default 0.037 :range [0.01 0.08])     ; F: wie schnell Stoff a nachfließt
@@ -34,6 +34,13 @@
         (Stoffe :a (+ s.a (+ lap.a (- (* f (- 1.0 s.a)) abb)))
                 :b (max imp (+ s.b (+ (* 0.5 lap.b) (- abb (* (+ f k) s.b))))))))))
 
+;; die höhere der beiden Hände, und wo sie auf der Wand liegt, von 0 bis 1 und von oben gezählt:
+;; die Wand ist 4 m breit und hoch, ihre Mitte 50 cm über dem Sensor
+(defop erhobene [(b Body)] -> Vec3 :pure
+  (if (> b.hand-left.y b.hand-right.y) b.hand-left b.hand-right))
+(defop wand-lage [(h Vec3)] -> Vec2 :pure
+  (vec2 (+ 0.5 (* 0.25 h.x)) (- 0.5 (* 0.25 (- h.y 0.5)))))
+
 ;; Farbe aus der Menge von b
 (defop farbe [(b Float)] -> Color
   (gradient-map (clamp (* 3.0 b) 0.0 1.0) (rgb 0.0 0.1 0.15) (rgb 1.0 0.35 0.3) (rgb 1.0 0.85 0.75)))
@@ -41,7 +48,7 @@
 (let [f      (control zufuhr)
       k      (control abbau)
       n      (control schritte)
-      haende (for-each [b (port leute bodies)] (wand-lage b.hand))
+      haende (for-each [b (port leute bodies)] (wand-lage (erhobene b)))
       leer   (generate (rel 0.5) (fn [p] (Stoffe :a 1.0 :b 0.0)))          ; 1024 x 1024
       ;; Zustand pro Pixel; je Bild n Teilschritte, eine Folge von Passes
       feld   (reset-when (fired? leeren)

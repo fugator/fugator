@@ -350,12 +350,13 @@ L L L L  (range n)
 
 ## Modell
 
-Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, eine Quelle (`fired?`, `ok?`, `ready?`, `age`, `texture`, `audio`, `file`, `duration`, `ended?` und `count` über einem Ordner), `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]) und was `now`, `wall-clock`, `tick-dt` und `tick-rate` sind; gibt `texture` ein Bild, zählt statt des Rasters, was dafür gelesen wird, und wo die Zeitzone des Rechners gilt, auch sie (`READ` in [[20-expressions]]); alles je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
+Die Eingänge eines Ausdrucks sind sein Text mit den Literalen darin, jedes als `Int` oder `Float`, wie es dort steht ([[NUM-08]]), der Text jedes Operators und jeder Methode, die er aufruft oder als Funktion nennt, auch über andere, bei einer Methode der ihrer Instanz ([[IFACE-11]]), Aufruf für Aufruf (`Code` in [[59-interfaces]]), und der Text jeder Deklaration, die eine Form darin nennt, die liest ([[INCR-12]]); dazu der Wert jedes Namens, den er liest und der außerhalb von ihm gebunden ist, und wo ein `prev` auf den Namen zurückblickt, was dessen Zelle hält, auch wo der Name noch keinen Wert hat, weil der Ausdruck selbst ihn rechnet oder weil er erst später im `let` steht ([[LET-03]]). Gelesen ist außerdem, was beim Rechnen ein `port`, ein `control`, ein `stored`, eine Quelle (`fired?`, `ok?`, `ready?`, `age`, `texture`, `audio`, `file`, `duration`, `ended?` und `count` über einem Ordner), `(entered?)`, `random`, `random2`, `random3` und `new-id` geben ([[RAND-07]]), welche Schrift hinter `:font` gilt ([[LETTER-08]]), und was `now`, `wall-clock`, `tick-dt` und `tick-rate` sind; gibt `texture` ein Bild, zählt statt des Rasters, was dafür gelesen wird, und wo die Zeitzone des Rechners gilt, auch sie (`READ` in [[20-expressions]]); alles je Stelle des Lesens und Kontext (`Report.read` in [[71-incremental]]); was eine Deklaration ändert, ändert, was dort gelesen wird ([[INCR-12]]). Was gelesen ist, vergleicht der Bericht in der Folge, in der es gelesen wurde.
 
 ```python
 # What reads what no name of the program holds (RAND-07); count reads how many pictures a folder has (FILE-30).
 READING = ['port', 'control', 'stored', 'fired?', 'ok?', 'ready?', 'age', 'texture', 'audio', 'file', 'duration', 'ended?', 'count',
            'entered?', 'random', 'random2', 'random3', 'new-id']    # a list: 94-states and 95-timeline add their own
+READS_BEHIND = []                                        # the keywords behind which a form names a declaration it reads (chapter 96)
 READ_NAMES = ('now', 'wall-clock', 'tick-dt', 'tick-rate')             # names the island gives, read where they stand
 
 
@@ -375,6 +376,14 @@ def names_read(path, facts):
     return [u for u in facts.uses if u.binding is not None and lies_in(u.path, path) and not lies_in(u.binding.place, path)]
 
 
+def names_asked(node, facts):
+    """Where a form names a declaration it reads: its first argument, or what stands behind a keyword of READS_BEHIND."""
+    if built_in(node, facts) is None:
+        return ()
+    first = [node.items[1]] if node.items[0].text in READING and len(node.items) > 1 else []
+    return (*first, *(b for a, b in zip(node.items, node.items[1:]) if text_of(a) in READS_BEHIND))
+
+
 def code_of(trees, path):
     """The code of what computes at a place of the run: its text, with what its literals are, and that of each defop and of
     each method it reaches, of a method that of the instance taken there (IFACE-11), and the text of each declaration that
@@ -385,9 +394,8 @@ def code_of(trees, path):
     def text(p):
         node = node_at(trees, written(p))
         return (text_of(node), [types.get(n.path) for n in nodes_in(node) if is_number(n)],
-                [text_of(declared[name]) for n in nodes_in(node)
-                 if built_in(n, facts) in READING and len(n.items) > 1 and not bound_here(n.items[1], facts)
-                 for name in [text_of(n.items[1]).partition('.')[0]] if name in declared])      # of a part of a Timeline, the Timeline
+                [text_of(declared[name]) for n in nodes_in(node) for x in names_asked(n, facts) if not bound_here(x, facts)
+                 for name in [text_of(x).partition('.')[0]] if name in declared])      # of a part of a Timeline, the Timeline
 
     def calls(p):
         return ([(use.path, place_beside(p, use.path) + (AT,) + defop.path) for use, defop in calls_and_names(facts) if lies_in(use.path, written(p))]

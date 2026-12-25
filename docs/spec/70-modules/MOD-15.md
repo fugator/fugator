@@ -37,8 +37,8 @@ Zwei Geräte desselben Namens:
 Eine Art, die das Modell nicht kennt, prüft es nicht:
 
 ```fuga clean open=library
-(Tracker kinect)
-(Tracker kinect)
+(Ndi kamera)
+(Ndi kamera)
 1
 ```
 

@@ -125,6 +125,20 @@ Das gilt auch, wo das `prev` nur ein Feld des Namens liest: Es liest die Zelle d
   (match b ((Aus) 0) ((Show l) (- l.t (prev l.t 0)))))
 ```
 
+Das gilt auch, wenn der Startwert selbst ein Name ist:
+
+```fuga clean open=shapes ticks=4
+(defrecord Lauf (t Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1))]
+  l.t)
+;; === swap 3
+(defrecord Lauf (t Int) (nr Int))
+(let [start 0
+      l     (Lauf :t (+ (prev l.t start) 1) :nr 0)]
+  l.t)
+```
+
 Und der Name eines Elements, den ein `prev` liest ([[EACH-13]]):
 
 ```fuga clean open=shapes ticks=4

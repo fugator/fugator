@@ -12,12 +12,18 @@ diagnostic: E-TYP-09
 
 > Ein Gerät der Art `AudioOut` nimmt aus einer Island im Sample-Takt `Float` und `Stereo`, aus einer mit `:tick (block n :of f)` `(Block Float n)` und `(Block Stereo n)` und aus jeder anderen `Audio`; anderes ist `E-TYP-09`.
 
-Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[FILE-22]]). `Stereo` und `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
+Satz N76 zu P4 ([[ADR-0124]]), mit `Audio` aus Satz N22 ([[ADR-0133]], [[FILE-22]]). `Stereo` ist ein Sample für zwei Lautsprecher ([[STEREO-56]]); `Block` kennt das Modell nicht (Kasten `sound-types` in [[86-devices]]).
 
 ```fuga clean value=1
 (AudioOut boxen)
 (defisland klang :tick 48000 :block 256
   (output boxen 0.5))
+1
+```
+```fuga clean value=1
+(AudioOut boxen)
+(defisland klang :tick 48000 :block 256
+  (output boxen (stereo 0.5 0.25)))
 1
 ```
 ```fuga finding=E-TYP-09@3
@@ -32,6 +38,10 @@ Aus `main` und aus einer Island mit 60 Hz, auch über einen Operator und über `
 ```fuga finding=E-TYP-09@2
 (AudioOut boxen)
 (output boxen 0.5)
+```
+```fuga finding=E-TYP-09@2
+(AudioOut boxen)
+(output boxen (stereo 0.5 0.25))
 ```
 ```fuga finding=E-TYP-09@3
 (AudioOut boxen)
@@ -80,12 +90,12 @@ Was ein Loch gibt, weiß noch niemand; an einem Ausgang für Ton ist es kein Feh
 
 ```python
 def for_the_boxes(sink, value, got, t):
-    """A sample as a Float, or an Audio; which of them fits the island that gives it, the rule says."""
+    """A sample as a Float or a Stereo, or an Audio; which of them fits the island that gives it, the rule says."""
     def check():
         whole = seen(got, t)
         if whole != ANY:                                  # which of them a hole gives, nobody knows yet (TYPE-35)
             t.facts.note('sound-given', (value.path, whole == AUDIO))
-        if whole != AUDIO:
+        if whole not in (AUDIO, SAMPLE):
             t.expect(FLOAT, got, value, f'was {given_name(sink.node)} spielt')
     t.known(got, check)
 

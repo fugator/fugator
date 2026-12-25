@@ -52,6 +52,15 @@ Was ein Kontext ist, sagt dieselbe Regel wie überall ([[ENTER-02]]): Die Dauer 
            [(entered?)])))
 ```
 
+Um einen Schritt eines Ablaufs zählen sie ebenso. Hier läuft der Ablauf nur, solange die Bedingung gilt, und das `count` und die Liste bekommen den Hinweis:
+
+```fuga finding=W-KOSTEN-02@3,W-KOSTEN-02@3 effects=-,-,-,1->p,-
+(if (< (seconds now) 1.0)
+  (sequence (wait 0.05)
+            (send (count [(entered?)]) -> p))
+  (nothing))
+```
+
 Ruft einen Operator eine Stelle ohne Rate außerhalb eines `every-when` auf und eine mit Rate nur in einem, bekommt keine Ausprägung den Hinweis ([[INCR-30]]). Das Modell führt die Raten nicht je Ausprägung und hält am Kasten `rates` in [[71-incremental]] an:
 
 ```fuga clean open=rates
