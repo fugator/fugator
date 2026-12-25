@@ -18,9 +18,9 @@ P6 aus [[ADR-0036]], die Antwort auf [[NR-30]]. `korpus/21-ablauf` und `korpus/2
   2)
 ```
 
-Weil `_` nichts bindet, ist es im Körper kein Name, sondern ein Loch, und das Modell hält dort an (Kasten `holes` in [[20-expressions]]):
+Weil `_` nichts bindet, ist es im Körper kein Name, sondern ein Loch ([[HOLE-01]]):
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=2
 (let [_ 1]
   _)
 ```
@@ -52,7 +52,7 @@ Zwei `_` unter den Parametern meldet [[FN-07]] nicht, und im Körper ist `_` ein
   (f 1 2))
 ```
 
-```fuga clean open=holes
+```fuga clean value=_ unfinished=1
 (let [f (fn [_] _)]
   (f 2))
 ```

@@ -11,9 +11,9 @@ implementation: "`fading` in [[FADE-21]]"
 
 > Hat ein Fall ohne Zweig ein Gewicht über 0, hat `xfade` in diesem Tick keinen Wert, und `check` führt die fehlenden Fälle als unfertig.
 
-Aus P3 ([[ADR-0070]]), wie [[MATCH-06]] und [[MATCH-07]]: Ein `xfade` ohne Zweig für jeden Fall ist kein Fehler. Welche Fälle Gewichte bekommen, weiß der Prüfer nicht; wie bei `match` hält das Modell schon am Text an (Kasten `holes` in [[58-match]]):
+Aus P3 ([[ADR-0070]]), wie [[MATCH-06]] und [[MATCH-07]]: Ein `xfade` ohne Zweig für jeden Fall ist kein Fehler. Ab dem dritten Tick bekommt der fehlende Fall ein Gewicht, und der `xfade` hat keinen Wert ([[FADE-21]]):
 
-```fuga clean open=holes
+```fuga clean value=1.0,1.0,_,_ unfinished=4
 (defenum Look (Hell) (Dunkel))
 (let [t (+ (prev t 0) 1)
       l (if (< t 3) (Hell) (Dunkel))]

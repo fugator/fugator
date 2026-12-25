@@ -60,10 +60,6 @@ def data_signature(name, params, result, where=()):
     TYPERS[name] = typed_list_call
 
 
-def type_variables(typ):
-    return [typ] if is_variable(typ) else [v for a in typ.args for v in type_variables(a)]
-
-
 def data_values(head, node, env, run):
     """The arguments of a call of a name of this package: none of them is Events, for no sentence says what it does with them."""
     return [no_events(v, f'{head} in Zeile {node.line}') for v in library_values(node, env, run)]

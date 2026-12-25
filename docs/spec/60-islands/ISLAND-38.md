@@ -153,3 +153,26 @@ und wo eine Funktion einen Namen einfängt, dem das Modell es nicht ansieht:
       s (+ (prev s 0) (count (f)))]
   s)
 ```
+
+Ein Sender, den es nicht gibt, und eine Island, deren Kopf einen Fehler hat, sind keine Quellen von außen; sie gelten wie ein Loch ([[FIND-12]]):
+
+```fuga finding=E-PORT-03@2
+(Pen stift)
+(defisland welt :tick 60 :in [(p (Events Int) :from nix)]
+  (let [s (if true (+ (prev s 0) (count p)) 1)] (nothing)))
+```
+
+```fuga finding=E-FORM-03@2
+(Pen stift)
+(defisland quelle :tick 60 :tick 60 :out [(p (Events Int))] (nothing))
+(defisland welt :tick 60 :in [(p (Events Int) :from quelle)]
+  (let [s (if true (+ (prev s 0) (count p)) 1)] (nothing)))
+```
+
+Trägt ein Gerät den Namen einer Island, ist der Name eine Island des Programms:
+
+```fuga finding=E-NAME-02@2
+(Pen x)
+(defisland x :tick 60 :out [(p (Events Int))] (nothing))
+(let [s (if true (+ (prev s 0) (count (port x p))) 1)] s)
+```

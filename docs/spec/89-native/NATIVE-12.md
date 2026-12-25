@@ -67,9 +67,12 @@ def side_of_zero(number):
     return -num if negative else num
 
 
+IN_TEXT['delay'] = lambda node: {':max': 'Float'} | ({} if ':max' in map(text_of, node.items) else {2: 'Float'})      # t or :max, whichever says how much it keeps
+
+
 @rule('NATIVE-12')
 def delay_in_text(facts):
     for node, t, most in delay_calls(facts):
-        if most is None and not (is_number(t) and side_of_zero(t) >= 0):
+        if most is None and not (is_blank(t) or is_number(t) and side_of_zero(t) >= 0):
             yield Finding('E-FORM-03', node.line, f'ohne :max ist die Zeit von delay eine Zahl im Text, mindestens 0, nicht {text_of(t)}')
 ```
