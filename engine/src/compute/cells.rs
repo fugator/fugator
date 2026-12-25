@@ -15,6 +15,7 @@ use std::rc::Rc;
 use super::instances::Lanes;
 use super::readback::Held;
 use super::renew::OUTERMOST;
+use super::stands::Stood;
 use crate::Value;
 use crate::column::{Column, Names};
 use crate::identity::Id;
@@ -276,6 +277,8 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+    /// What stands (`71-incremental`). It is no state: without it the next tick computes the same anew.
+    pub(super) stood: BTreeMap<Key, Stood>,
 }
 
 /// Takes away what is held in these lanes.
@@ -594,6 +597,10 @@ impl Cells {
             column.active.contains(&true)
         };
         clear(&mut self.values, range.clone(), rest);
+        clear(&mut self.stood, range.clone(), |of| {
+            off(&mut of.lanes, lanes);
+            of.lanes.contains(&true)
+        });
         clear(&mut self.readbacks, range.clone(), |held| {
             let mut some = false;
             for column in held.columns() {

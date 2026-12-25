@@ -21,7 +21,7 @@ use crate::module::Modules;
 use crate::part::FAULT;
 use crate::port::{Owner, TYPE_AT_A_PORT};
 use crate::read::Tree;
-use crate::scope::{Declared, Dimensions, Role, Scoped, resolve_with};
+use crate::scope::{Declared, Dimensions, Role, Scoped, Stay, resolve_with, stays};
 use crate::source::Control;
 
 /// How many expressions the checker looks at to see where one compared value is made.
@@ -552,6 +552,14 @@ impl Checker<'_, '_> {
         types
     }
 
+    /// What each node is where something stands from tick to tick.
+    fn what_stays(&self) -> Vec<Stay> {
+        let over_texels = self.lifts.iter().copied();
+        let over_texels = over_texels.filter(|&id| self.types.has_sides(self.typ(id)));
+        let in_a_zone = self.zone_reads.iter().map(|&(node, _)| node);
+        stays(self.scoped, &over_texels.collect(), &in_a_zone.collect())
+    }
+
     /// What the engine takes from the checker, once the outputs have these types.
     fn checked(mut self, outputs: &[Option<Declared>]) -> Checked {
         let (held, held_on_the_gpu) = match self.scoped.versions {
@@ -589,6 +597,7 @@ impl Checker<'_, '_> {
                 filled: self.filled(),
                 outside: self.types_outside(),
                 drawn: self.kinds_drawn(),
+                stays: self.what_stays(),
             },
             elements: outputs.iter().map(element).collect(),
             held,

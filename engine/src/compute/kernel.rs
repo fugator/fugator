@@ -40,7 +40,7 @@ use crate::library::{Generic, Head, SOME};
 use crate::op::Op;
 use crate::read::Item;
 use crate::reading::{Filter, Reading};
-use crate::scope::{Declared, Dimensions, Role, Target};
+use crate::scope::{Declared, Dimensions, Role, Stay, Target};
 
 /// The reason to stop at an expression in a GPU body that has no kernel yet: a time that a texel, a
 /// round or an element computes; a raster or a time that an element keeps; a list or a function as the
@@ -249,6 +249,9 @@ pub(super) struct Builder<'w, 't, 'a, 'r> {
     /// The readers of ports that have no value.
     pub(super) readers: Vec<Reader>,
     missing: Vec<Missing>,
+    /// The expressions outside the delegate that are computed and that it reads, where it is a part of what may
+    /// stand: with the steps and the rasters that each has made.
+    seen: Vec<(Task, Range<usize>, Range<usize>)>,
     /// How many parts it has looked at ([`MOST_PARTS`]).
     parts: usize,
     /// In how many lists without an element it stands with what it looks at ([`super::outside`]).
@@ -430,6 +433,7 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
             needs: Vec::new(),
             readers: Vec::new(),
             missing: Vec::new(),
+            seen: Vec::new(),
             parts: 0,
             empty: 0,
             elements: None,
@@ -543,8 +547,18 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         }
         let mut kernel = Kernel { steps };
         let (mut readers, mut missing) = (self.readers, self.missing);
-        if !readers.is_empty() || !missing.is_empty() {
+        if !readers.is_empty() || !missing.is_empty() || !self.seen.is_empty() {
             let always = kernel.always_needed(&self.outside);
+            for (task, steps, rasters) in self.seen {
+                // A device has all of them computed before.
+                let is_needed = self.for_a_device
+                    || steps.into_iter().any(|k| always.get(place[k]) == Some(&true))
+                    || kernel.steps.iter().zip(&always).any(|(step, &always)| match step {
+                        Step::Read(read) => always && rasters.contains(&read.raster),
+                        _ => false,
+                    });
+                self.walk.note_for_a_kernel(&task, is_needed);
+            }
             let readers = readers.iter_mut().map(|of| (of.mark, &mut of.always));
             let missing = missing.iter_mut().map(|of| (of.mark, &mut of.always));
             for (mark, is_always) in readers.chain(missing) {
@@ -1171,6 +1185,9 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         if let Some(list) = node.checked_sub(walk.tree.nodes().len()) {
             let list = self.given((body, list));
             return self.all_elements(at, &list);
+        }
+        if walk.typed.stays[node] == Stay::Moves {
+            walk.moves();
         }
         let held = match &walk.scoped.roles[node] {
             Role::Literal => {
@@ -1836,24 +1853,36 @@ impl<'w, 't, 'a, 'r> Builder<'w, 't, 'a, 'r> {
         let round = std::mem::take(&mut self.round);
         let held = match column.filter(|column| column.active[lane]) {
             None => {
-                let mut active = vec![false; self.walk.frames[&instance].lanes()];
-                active[lane] = true;
-                let task = Task {
-                    at: (instance, expression),
-                    active: active.into(),
-                };
+                let task = self.only(instance, expression, lane);
                 self.not_there(task, self.type_at(self.type_of(expression), path))?
             }
             Some(column) => {
-                let (field, lane) = self.walk.in_a_lane(&column.data, lane, path)?;
+                let (field, there) = self.walk.in_a_lane(&column.data, lane, path)?;
                 let of = self.type_at(self.type_of(expression), path);
-                self.held_outside(&field, lane, of)?
+                let [steps, rasters] = [self.steps.len(), self.rasters.len()];
+                let held = self.held_outside(&field, there, of)?;
+                if self.walk.opens.now() != 0 {
+                    let steps = steps..self.steps.len();
+                    let rasters = rasters..self.rasters.len();
+                    self.seen.push((self.only(instance, expression, lane), steps, rasters));
+                }
+                held
             }
         };
         self.round = round;
         self.names
             .insert((instance, expression, lane, path), held.clone());
         Ok(held)
+    }
+
+    /// This expression in one lane of an instance on the CPU.
+    fn only(&self, instance: usize, expression: usize, lane: usize) -> Task {
+        let mut active = vec![false; self.walk.frames[&instance].lanes()];
+        active[lane] = true;
+        Task {
+            at: (instance, expression),
+            active: active.into(),
+        }
     }
 
     /// What stands for a value of this type from outside that is not computed yet: for a device, that needs

@@ -1,0 +1,695 @@
+//! What stands from tick to tick (`71-incremental`): an expression that is not small is not computed again as
+//! long as nothing has changed that it read when it was computed last (INCR-06, INCR-07).
+//!
+//! What an expression hangs on is not looked up in the text: the walk writes down what it reads outside of it
+//! while it is computed, in this order, also in the bodies of the functions that it calls (INCR-09, INCR-12). In the
+//! next tick that needs it, these are computed one after another and compared bit for bit with what they gave
+//! then (INCR-10). As long as they are the same, the expression would come to the next of them again: so nothing
+//! is computed that it does not need (INCR-01). If all of them are, it gives what it gave then. If one is
+//! not, it is computed anew, in those lanes in which that is so.
+//!
+//! An expression looks at the value of what stands in it by itself, not at what that hangs on. So where that is
+//! computed anew and gives the same, everything around it stands.
+//!
+//! What stands belongs to its instance and its lane, as a cell does (INCR-19), and a `reset-when` takes it away
+//! with those. Without state an instance is gone with the tick: nothing stands in the body of a `fn` by itself,
+//! nor in the calls that an operator makes of itself (INCR-21).
+
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+use super::cells::Key;
+use super::collections::EXPRESSION;
+use super::instances::{Lanes, lasts};
+use super::{Task, Walk, both, within};
+use crate::column::{Column, Data};
+use crate::scope::{Role, Stay};
+
+/// How much of two values is compared at most, as [`Data::same`] counts. A larger one counts as changed.
+const COMPARED: usize = 1 << 22;
+
+/// How many places something may have read beside those that it reads when its other lanes are computed anew:
+/// with more of them all lanes are.
+const MOST_READ: usize = 64;
+
+/// The value of an expression, and what it read when it was computed.
+#[derive(Clone)]
+pub(super) struct Stood {
+    /// The lanes in which it stands.
+    pub(super) lanes: Vec<bool>,
+    /// What it gives there. In other lanes that says nothing.
+    value: Rc<Column>,
+    /// In the order in which each lane comes to them.
+    read: Vec<Read>,
+}
+
+/// What an expression has read.
+#[derive(Clone)]
+struct Read {
+    at: Key,
+    /// In which of its own lanes it did.
+    lanes: Vec<bool>,
+    /// The lanes there in which it did.
+    there: Rc<[bool]>,
+    /// For each of its lanes the one there that it sees; none in its own instance.
+    sees: Option<Lanes>,
+    value: Rc<Column>,
+    /// Whether it needed the value: a kernel looks at some that no texel needs.
+    needed: bool,
+}
+
+/// What the walk reads at a place for an expression that may stand.
+struct Noted {
+    at: Key,
+    there: Rc<[bool]>,
+    needed: bool,
+}
+
+/// An expression that may stand, from the first look at it up to its value.
+struct Open {
+    at: Key,
+    number: usize,
+    /// The number of the one in whose function or element it lies, 0 for none.
+    around: usize,
+    stage: Stage,
+    /// The lanes in which it is computed.
+    lanes: Vec<bool>,
+    noted: Vec<Noted>,
+    /// By place, the lanes there that are noted as needed.
+    needed: BTreeMap<Key, Vec<bool>>,
+    /// Whether something in it hangs on more than what it reads.
+    moves: bool,
+}
+
+enum Stage {
+    /// So many of what it read are compared; it may stand in these lanes. Whether the next one was asked for.
+    Compares(usize, Vec<bool>, bool),
+    /// Whether it has begun.
+    IsComputed(bool),
+}
+
+/// What is done next at an expression that may stand.
+pub(super) enum Next {
+    /// This is computed first, as a part of the one with this number.
+    Reads(Task, usize),
+    /// It has its value.
+    Stood,
+    /// It is computed in these lanes, and has this number. Whether that begins now.
+    IsComputed(Rc<[bool]>, usize, bool),
+}
+
+/// The expressions that may stand and are begun.
+#[derive(Default)]
+pub(super) struct Opens {
+    of: RefCell<Vec<Open>>,
+    /// For each number of one that has begun in this tick that of the one around it; 0 stands for none.
+    around: RefCell<Vec<usize>>,
+    /// The number of the one of which the walk computes a part.
+    now: Cell<usize>,
+}
+
+impl Opens {
+    /// From here on the walk computes a part of the one with this number.
+    pub(super) fn goes_on_in(&self, number: usize) {
+        self.now.set(number);
+    }
+
+    pub(super) fn now(&self) -> usize {
+        self.now.get()
+    }
+
+    /// Whether the first one is the second or lies in it.
+    fn lies_in(&self, mut number: usize, other: usize) -> bool {
+        let around = self.around.borrow();
+        while number > other {
+            number = around[number];
+        }
+        number == other
+    }
+
+    /// Whether the last one that has begun is the one at this place.
+    fn is_last(&self, at: Key) -> bool {
+        self.of.borrow().last().is_some_and(|open| open.at == at)
+    }
+}
+
+/// The place in the list of the one with this number.
+fn place(opens: &[Open], number: usize) -> usize {
+    let place = opens.binary_search_by_key(&number, |open| open.number);
+    place.expect("what is computed for it ends before it")
+}
+
+/// These lanes without those; what a list does not have is off.
+fn without(these: &[bool], those: &[bool]) -> Vec<bool> {
+    let of = these.iter().enumerate();
+    of.map(|(lane, &on)| on && those.get(lane) != Some(&true))
+        .collect()
+}
+
+/// The lanes of the one that are on in the other, too; what that does not have is off.
+fn of_both(these: &[bool], those: &[bool]) -> Vec<bool> {
+    let of = these.iter().enumerate();
+    of.map(|(lane, &on)| on && those.get(lane) == Some(&true))
+        .collect()
+}
+
+/// The lanes that are on in one of them.
+fn either(these: &[bool], those: &[bool]) -> Vec<bool> {
+    let lanes = 0..these.len().max(those.len());
+    let is_on = |of: &[bool], lane: usize| of.get(lane) == Some(&true);
+    lanes
+        .map(|lane| is_on(these, lane) || is_on(those, lane))
+        .collect()
+}
+
+impl Walk<'_, '_, '_> {
+    /// Whether the value of this node may stand by itself.
+    pub(super) fn may_stand(&self, (instance, id): Key) -> bool {
+        self.lets_stand
+            && self.typed.stays[id] == Stay::Stands
+            && self.frames[&instance].lets_stand()
+    }
+
+    /// What is next at an expression that may stand and that is needed in these lanes, where it has no value yet; it
+    /// is a part of the one with this number.
+    pub(super) fn stands(
+        &mut self,
+        at: Key,
+        around: usize,
+        active: &Rc<[bool]>,
+    ) -> Result<Next, &'static str> {
+        if !self.opens.is_last(at) {
+            self.open(at, around, active);
+        }
+        loop {
+            let (next, stands, asked) = {
+                let mut opens = self.opens.of.borrow_mut();
+                let open = opens.last_mut().expect("it has begun");
+                match &mut open.stage {
+                    Stage::IsComputed(has_begun) => {
+                        let begins = !std::mem::replace(has_begun, true);
+                        let lanes = Rc::clone(active);
+                        return Ok(Next::IsComputed(lanes, open.number, begins));
+                    }
+                    Stage::Compares(next, stands, asked) => (*next, stands.clone(), *asked),
+                }
+            };
+            let read = self.cells.stood[&at].read.get(next).cloned();
+            let Some(read) = read.filter(|_| stands.contains(&true)) else {
+                return self.gives_what_stands(at, &stands, active);
+            };
+            self.more_steps(EXPRESSION + active.len())?;
+            let (stands, task) = self.look_again(at, around, &read, stands, asked);
+            let next = next + usize::from(task.is_none());
+            let mut opens = self.opens.of.borrow_mut();
+            let open = opens.last_mut().expect("it has begun");
+            open.stage = Stage::Compares(next, stands, task.is_some());
+            if let Some((task, part_of)) = task {
+                return Ok(Next::Reads(task, part_of));
+            }
+        }
+    }
+
+    fn open(&mut self, at: Key, around: usize, active: &[bool]) {
+        let mut numbers = self.opens.around.borrow_mut();
+        if numbers.is_empty() {
+            numbers.push(0);
+        }
+        let number = numbers.len();
+        numbers.push(around);
+        let stood = self.cells.stood.get(&at);
+        let stands = stood.map(|stood| of_both(active, &stood.lanes));
+        let stage = match stands.filter(|stands| stands.contains(&true)) {
+            Some(stands) => Stage::Compares(0, stands, false),
+            None => Stage::IsComputed(false),
+        };
+        self.opens.of.borrow_mut().push(Open {
+            at,
+            number,
+            around,
+            stage,
+            lanes: active.to_vec(),
+            noted: Vec::new(),
+            needed: BTreeMap::new(),
+            moves: false,
+        });
+    }
+
+    /// For each lane of this instance the one that it sees at a place in another; none for its own. An error where
+    /// that cannot be told.
+    fn sees(&self, instance: usize, (owner, node): Key) -> Result<Option<Lanes>, ()> {
+        if owner == instance {
+            return Ok(None);
+        }
+        match self.owner(instance, node) {
+            (found, Some(lanes)) if found == owner => Ok(Some(lanes)),
+            // It was read by a function that came from somewhere else.
+            _ if self.frames[&owner].lanes() == 1 => {
+                let lanes = self.frames[&instance].lanes();
+                Ok(Some(vec![0; lanes].into()))
+            }
+            _ => Err(()),
+        }
+    }
+
+    /// Compares what the expression has read with what stands there now: in which of these lanes it may still
+    /// stand, or what is to be computed before, as a part of which one.
+    fn look_again(
+        &self,
+        at: Key,
+        around: usize,
+        read: &Read,
+        mut stands: Vec<bool>,
+        was_asked: bool,
+    ) -> (Vec<bool>, Option<(Task, usize)>) {
+        let (owner, node) = read.at;
+        stands.resize(self.frames[&at.0].lanes(), false);
+        let concerned = of_both(&stands, &read.lanes);
+        let sees = match self.frames.has(owner) {
+            true => self.sees(at.0, read.at),
+            false => Err(()),
+        };
+        let Ok(sees) = sees else {
+            return (without(&stands, &concerned), None);
+        };
+        // The lane there that it read then, and the one that it would read now.
+        let mut lanes = Vec::new();
+        let mut pairs = Vec::new();
+        for (lane, _) in concerned.iter().enumerate().filter(|&(_, &on)| on) {
+            let then = read.sees.as_ref().map_or(lane, |sees| sees[lane]);
+            if read.there.get(then) == Some(&true) {
+                lanes.push(lane);
+                pairs.push([then, sees.as_ref().map_or(lane, |sees| sees[lane])]);
+            }
+        }
+        if lanes.is_empty() {
+            return (stands, None);
+        }
+        let mut there = vec![false; self.frames[&owner].lanes()];
+        for &[_, now] in &pairs {
+            there[now] = true;
+        }
+        let task = Task {
+            at: read.at,
+            active: there.into(),
+        };
+        let is_there = self.has(read.at, &task.active);
+        // Another lane may have been the one that read it.
+        let is_sure =
+            read.sees.is_none() || !without(&read.lanes, &concerned).contains(&true);
+        let has_its_value_from_a_call = matches!(
+            self.scoped.roles[node],
+            Role::Param | Role::Arg | Role::Element | Role::Caught
+        );
+        if !is_there && read.needed && is_sure && !was_asked && !has_its_value_from_a_call {
+            let part_of = self.note_for(around, Some(at.0), &task, true);
+            return (stands, Some((task, part_of)));
+        }
+        if around != 0 {
+            self.note_for(around, Some(at.0), &task, read.needed);
+        }
+        let Some(value) = self.frames[&owner].shared(node) else {
+            return (without(&stands, &concerned), None);
+        };
+        let is_as_it_was =
+            Rc::ptr_eq(value, &read.value) && pairs.iter().all(|&[then, now]| then == now);
+        if is_there && is_as_it_was {
+            return (stands, None);
+        }
+        let has = |lane: usize| value.active.get(lane) == Some(&true);
+        let known: Vec<[usize; 2]> = pairs.iter().copied().filter(|&[_, now]| has(now)).collect();
+        let mut same = unchanged(&read.value.data, &value.data, &known).into_iter();
+        for (&lane, &[_, now]) in lanes.iter().zip(&pairs) {
+            if !has(now) || !same.next().expect("one for each lane that has a value") {
+                stands[lane] = false;
+            }
+        }
+        (stands, None)
+    }
+
+    /// The expression has its value in the lanes in which it stands, and is computed in the others.
+    fn gives_what_stands(
+        &mut self,
+        at: Key,
+        stands: &[bool],
+        active: &Rc<[bool]>,
+    ) -> Result<Next, &'static str> {
+        let (instance, id) = at;
+        let stood = &self.cells.stood[&at];
+        let rest = without(active, stands);
+        let is_known = without(&stood.lanes, &rest).contains(&true);
+        if stands.contains(&true) {
+            let value = Rc::clone(&stood.value);
+            self.weigh(at, &value)?;
+            let frame = self.frames.get_mut(&instance).expect("it computes");
+            if frame.column(id).is_none() && value.active == stands {
+                frame.share(id, value);
+            } else {
+                let mut value = Column::clone(&value);
+                value.grow(stands.len());
+                value.active = stands.to_vec();
+                frame.set(id, value);
+            }
+        }
+        if !is_known {
+            // It makes room for the next value before that arises.
+            self.cells.stood.remove(&at);
+        }
+        let mut opens = self.opens.of.borrow_mut();
+        if !rest.contains(&true) {
+            opens.pop();
+            return Ok(Next::Stood);
+        }
+        let open = opens.last_mut().expect("it has begun");
+        open.lanes.clone_from(&rest);
+        open.stage = Stage::IsComputed(true);
+        Ok(Next::IsComputed(rest.into(), open.number, true))
+    }
+
+    /// The value of the expression at this place is computed: it stands from now on.
+    pub(super) fn stands_from_now_on(&mut self, at: Key) {
+        let open = self.opens.of.borrow_mut().pop().expect("it has begun");
+        debug_assert_eq!(open.at, at, "what is computed for it ends before it");
+        let stood = self.cells.stood.remove(&at);
+        if let Some(stood) = self.all_that_stands(at, open, stood) {
+            self.cells.stood.insert(at, stood);
+        }
+    }
+
+    /// What was computed now, with what stood before in other lanes; none where it does not stand.
+    fn all_that_stands(&self, at: Key, open: Open, before: Option<Stood>) -> Option<Stood> {
+        let (instance, id) = at;
+        let value = Rc::clone(self.frames[&instance].shared(id)?);
+        if open.moves || !can_stand(&value.data) {
+            return None;
+        }
+        let mut read = Vec::with_capacity(open.noted.len());
+        for noted in open.noted {
+            let sees = self.sees(instance, noted.at).ok()?;
+            read.push(Read {
+                at: noted.at,
+                lanes: match sees {
+                    None => noted.there.to_vec(),
+                    Some(_) => open.lanes.clone(),
+                },
+                there: noted.there,
+                sees,
+                value: Rc::clone(self.frames[&noted.at.0].shared(noted.at.1)?),
+                needed: noted.needed,
+            });
+        }
+        let now = Stood {
+            lanes: open.lanes,
+            value,
+            read,
+        };
+        let Some(mut before) = before else {
+            return Some(now);
+        };
+        before.lanes = without(&before.lanes, &now.lanes);
+        match before.lanes.contains(&true) {
+            true => Some(now.beside(before)),
+            false => Some(now),
+        }
+    }
+
+    /// Notes that what the walk computes now needs these, which nodes of this instance ask for. Each is then a part
+    /// of the expression with the number beside it.
+    pub(super) fn note_all(&self, instance: usize, tasks: Vec<Task>) -> Vec<(Task, usize)> {
+        let now = self.opens.now();
+        let tasks = tasks.into_iter();
+        let noted = tasks.map(|task| match now {
+            0 => (task, 0),
+            _ => {
+                let part_of = self.note_for(now, Some(instance), &task, true);
+                (task, part_of)
+            }
+        });
+        noted.collect()
+    }
+
+    /// Notes what a node needs before it does anything, while the walk computes a part of what may stand: where that
+    /// is there already, no one asks for it any more.
+    pub(super) fn note_what_it_begins_with(&self, at: Key, active: &[bool]) {
+        let (instance, id) = at;
+        if self.opens.now() == 0 {
+            return;
+        }
+        if self.typed.stays[id] == Stay::Moves {
+            self.moves();
+            return;
+        }
+        let mut needs = self.needs(at, active);
+        if let Role::If { condition, .. } = self.scoped.roles[id] {
+            needs.splice(..0, Task::each(instance, [condition], active));
+        }
+        for task in needs {
+            self.note_for(
+                self.opens.now(),
+                Some(instance),
+                &self.of_the_owner(task),
+                true,
+            );
+        }
+    }
+
+    /// Notes that a kernel looks at a value outside of its delegate.
+    pub(super) fn note_for_a_kernel(&self, task: &Task, needed: bool) {
+        self.note_for(self.opens.now(), None, task, needed);
+    }
+
+    /// What the walk computes now hangs on more than what it reads.
+    pub(super) fn moves(&self) {
+        let mut opens = self.opens.of.borrow_mut();
+        let mut number = self.opens.now();
+        while number != 0 {
+            let k = place(&opens, number);
+            opens[k].moves = true;
+            number = opens[k].around;
+        }
+    }
+
+    /// Notes for the expression with this number and those around it that a value is read, which a node of this
+    /// instance asks for, or a function. The number of the one of which that value is a part.
+    fn note_for(
+        &self,
+        mut number: usize,
+        from: Option<usize>,
+        task: &Task,
+        needed: bool,
+    ) -> usize {
+        while number != 0 {
+            if self.is_a_part(from, task.at, number) {
+                return number;
+            }
+            let mut opens = self.opens.of.borrow_mut();
+            let k = place(&opens, number);
+            opens[k].note(task, needed);
+            number = opens[k].around;
+        }
+        0
+    }
+
+    /// Whether a value is a part of the expression with this number: whatever a call or an element in it computes
+    /// is, and what is small in its text.
+    fn is_a_part(&self, from: Option<usize>, (instance, node): Key, number: usize) -> bool {
+        if self
+            .opens
+            .lies_in(self.frames[&instance].made_for(), number)
+        {
+            return true;
+        }
+        let opens = self.opens.of.borrow();
+        let (own, root) = opens[place(&opens, number)].at;
+        from == Some(own)
+            && instance == own
+            && root < node
+            && node < self.scoped.ends[root]
+            && self.typed.stays[node] == Stay::Part
+    }
+}
+
+impl Open {
+    fn note(&mut self, task: &Task, needed: bool) {
+        let known = self.needed.get_mut(&task.at);
+        let is_known = |known: &Vec<bool>| {
+            known.len() == task.active.len() && within(&task.active, known)
+        };
+        if known.as_deref().is_some_and(is_known) {
+            return;
+        }
+        // Each lane comes to it once.
+        let there: Rc<[bool]> = match known.as_deref() {
+            Some(known) => without(&task.active, known).into(),
+            None => Rc::clone(&task.active),
+        };
+        let is_there = |noted: &Noted| noted.at == task.at && within(&there, &noted.there);
+        match needed {
+            true => {
+                self.noted
+                    .retain(|noted| noted.needed || !is_there(noted));
+                match known {
+                    Some(known) => super::add(known, &task.active),
+                    None => {
+                        self.needed.insert(task.at, task.active.to_vec());
+                    }
+                }
+            }
+            false if self.noted.iter().any(is_there) => return,
+            false => {}
+        }
+        self.noted.push(Noted {
+            at: task.at,
+            there,
+            needed,
+        });
+    }
+}
+
+impl Stood {
+    /// The same with what stood before in other lanes.
+    fn beside(self, mut before: Stood) -> Stood {
+        let stands = either(&self.lanes, &before.lanes);
+        before.read.retain_mut(|read| {
+            read.lanes = of_both(&read.lanes, &before.lanes);
+            read.lanes.contains(&true)
+        });
+        // Mostly the other lanes were looked at in this tick, and so they have their values in the same columns.
+        let is_in_the_column = within(&before.lanes, &self.value.active);
+        let is_the_same = |(now, then): (&Read, &Read)| {
+            now.at == then.at
+                && now.needed == then.needed
+                && now.sees == then.sees
+                && within(&then.there, &now.value.active)
+        };
+        if is_in_the_column
+            && self.read.len() == before.read.len()
+            && self.read.iter().zip(&before.read).all(is_the_same)
+        {
+            let read = self.read.into_iter().zip(before.read).map(|(now, then)| Read {
+                lanes: either(&now.lanes, &then.lanes),
+                there: either(&now.there, &then.there).into(),
+                ..now
+            });
+            return Stood {
+                read: read.collect(),
+                lanes: stands,
+                value: self.value,
+            };
+        }
+        if before.read.len() > MOST_READ + self.read.len() {
+            return self;
+        }
+        let value = match is_in_the_column {
+            true => self.value,
+            false => {
+                let mut value = Some(Column::clone(&before.value));
+                let mut now = Column::clone(&self.value);
+                // Where it stood before and has no value now, that is what stood.
+                now.active = of_both(&now.active, &stands);
+                Column::keep(&mut value, now);
+                Rc::new(value.expect("it holds what was put there"))
+            }
+        };
+        before.read.extend(self.read);
+        Stood {
+            read: before.read,
+            lanes: stands,
+            value,
+        }
+    }
+}
+
+/// Whether a value may stand: no function, which reads where it stands, and nothing that is there for a tick only.
+fn can_stand(data: &Data) -> bool {
+    match data {
+        Data::Raster(_) => true,
+        _ => is_told_by_its_bits(data) || {
+            let parts = parts_of(data);
+            !parts.is_empty() && parts.into_iter().all(can_stand)
+        },
+    }
+}
+
+/// The parts of a value that is made of others.
+fn parts_of(data: &Data) -> Vec<&Data> {
+    match data {
+        Data::Record(_) => data.fields().iter().collect(),
+        Data::Case(_) => {
+            let cases = data.names_of_cases().map_or(0, |names| names.parts.len());
+            let payloads = (0..cases).flat_map(|case| data.payload(case).1);
+            payloads.collect()
+        }
+        Data::List(lists) => vec![&*lists.of],
+        Data::Pool(pools) => vec![&*pools.values.of],
+        _ => Vec::new(),
+    }
+}
+
+/// Whether two values of this kind are compared bit for bit: not on the GPU (INCR-11), and no function.
+fn is_told_by_its_bits(data: &Data) -> bool {
+    match data {
+        Data::Function(_)
+        | Data::Events(_)
+        | Data::TexelPlace(_)
+        | Data::Away(_)
+        | Data::Raster(_)
+        | Data::Audio(_)
+        | Data::ToWrite(_) => false,
+        _ => parts_of(data).into_iter().all(is_told_by_its_bits),
+    }
+}
+
+/// For each entry whether the value in this lane is the one in the lane beside it (INCR-10). A raster is only where
+/// it was not computed anew, and so is all else that lies on the GPU (INCR-11).
+fn unchanged(then: &Data, now: &Data, lanes: &[[usize; 2]]) -> Vec<bool> {
+    match (then, now) {
+        // What it reads where it is called the expression has read, too (INCR-12).
+        (Data::Function(a), Data::Function(b)) => {
+            let same = |&[i, j]: &[usize; 2]| a[i] == b[j] && lasts(b[j].origin.instance);
+            lanes.iter().map(same).collect()
+        }
+        (Data::Raster(a), Data::Raster(b)) => {
+            let same = |&[i, j]: &[usize; 2]| {
+                a[i].size == b[j].size && std::ptr::eq(a[i].texels(), b[j].texels())
+            };
+            lanes.iter().map(same).collect()
+        }
+        (Data::Record(_), Data::Record(_)) => {
+            let mut same = vec![true; lanes.len()];
+            for (a, b) in then.fields().iter().zip(now.fields()) {
+                same = both(&same, &unchanged(a, b, lanes));
+            }
+            same
+        }
+        (Data::List(a), Data::List(b)) if Rc::ptr_eq(&a.of, &b.of) => {
+            let same = |&[i, j]: &[usize; 2]| a.spans[i] == b.spans[j];
+            lanes.iter().map(same).collect()
+        }
+        (Data::List(a), Data::List(b)) if is_told_by_its_bits(then) && lanes.len() == 1 => {
+            // Mostly a long list that differs does so at its ends.
+            let [(first, length), (other, others)] = [a.spans[lanes[0][0]], b.spans[lanes[0][1]]];
+            if length != others {
+                return vec![false];
+            }
+            let ends = [0, length / 2, length.saturating_sub(1)];
+            let ends = ends.map(|k| [first + k, other + k]);
+            let is_same = length == 0
+                || !unchanged(&a.of, &b.of, &ends).contains(&false) && {
+                    let mut left = COMPARED;
+                    then.same(now, lanes, true, &mut left)[0] && left > 0
+                };
+            vec![is_same]
+        }
+        _ if is_told_by_its_bits(then) && is_told_by_its_bits(now) => {
+            let mut left = COMPARED;
+            let same = then.same(now, lanes, true, &mut left);
+            match left {
+                0 => vec![false; lanes.len()],
+                _ => same,
+            }
+        }
+        _ => vec![false; lanes.len()],
+    }
+}

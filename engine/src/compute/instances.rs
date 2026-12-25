@@ -34,6 +34,11 @@ pub(super) const TOP: usize = 0;
 /// The first number of an instance without state.
 const STATELESS: usize = usize::MAX / 2 + 1;
 
+/// Whether an instance has its number for longer than a tick.
+pub(super) fn lasts(instance: usize) -> bool {
+    instance < STATELESS
+}
+
 /// For each lane of an instance, the lane of another one that it reads.
 pub(super) type Lanes = Rc<[usize]>;
 
@@ -63,6 +68,9 @@ pub(super) struct Frame {
     deep: usize,
     /// The first node of its code: the `defop`, the `fn`, the `for-each`, or 0 for the top level.
     base: usize,
+    /// The number of the expression that may stand and of which it computes a part ([`super::stands`]), 0 for
+    /// none.
+    made_for: usize,
     /// How many lanes it has.
     lanes: usize,
     /// Whether no state can arise in it.
@@ -103,6 +111,7 @@ impl Frame {
         Frame {
             deep: 0,
             base: 0,
+            made_for: 0,
             lanes: 1,
             stateless: false,
             on_the_gpu: false,
@@ -145,6 +154,15 @@ impl Frame {
 
     pub(super) fn is_stateless(&self) -> bool {
         self.stateless
+    }
+
+    /// Whether something can stand in it by itself (INCR-19, INCR-21).
+    pub(super) fn lets_stand(&self) -> bool {
+        !self.stateless && self.deep == 0
+    }
+
+    pub(super) fn made_for(&self) -> usize {
+        self.made_for
     }
 
     pub(super) fn branch(&self) -> Option<&Context> {
@@ -253,6 +271,12 @@ impl Frames {
 
     pub(super) fn len(&self) -> usize {
         self.len
+    }
+
+    /// Whether this tick has made the instance.
+    pub(super) fn has(&self, instance: usize) -> bool {
+        let (of, k) = Frames::place(instance);
+        self.of[of].get(k).is_some_and(Option::is_some)
     }
 
     pub(super) fn get_mut(&mut self, instance: &usize) -> Option<&mut Frame> {
@@ -594,6 +618,7 @@ impl<'t> Walk<'t, '_, '_> {
         let frame = Frame {
             deep,
             base,
+            made_for: self.opens.now(),
             lanes,
             stateless,
             on_the_gpu: self.is_on_the_gpu(at),

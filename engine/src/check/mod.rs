@@ -81,7 +81,7 @@ use crate::library::Vector;
 use crate::module::written;
 use crate::part::FAULT;
 use crate::read::{Item, Tree};
-use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status};
+use crate::scope::{Common, Declared, Fit, Given, Hole, Kinds, Role, Scoped, Status, Stay};
 use crate::sign::Calls;
 use operators::Call;
 use places::Places;
@@ -185,6 +185,8 @@ pub(crate) struct Typed {
     pub(crate) outside: HashMap<usize, FromOutside>,
     /// What each `draw` and each `draw-strokes` gives its target.
     pub(crate) drawn: HashMap<usize, Vec<FieldDrawn>>,
+    /// For each node what it is where something stands from tick to tick.
+    pub(crate) stays: Vec<Stay>,
 }
 
 /// What the walk does next.

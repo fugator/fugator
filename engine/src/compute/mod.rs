@@ -11,6 +11,7 @@
 //! - [`text`]: the functions over text and `format` (`82-text`);
 //! - [`names`]: names, `let` and `do` (`30-names`);
 //! - [`branch`]: `if` (`35-if`);
+//! - [`stands`]: what stands from tick to tick (`71-incremental`);
 //! - [`state`]: `prev` (`40-state`);
 //! - [`renew`]: `reset-when`, `every-when`, `pulse-every` and `(entered?)` (`42-reset-when`,
 //!   `44-every-when`, `46-entered`);
@@ -98,6 +99,7 @@ mod renew;
 mod retain;
 mod same;
 mod sequence;
+mod stands;
 mod state;
 mod stateful;
 mod stored;
@@ -118,6 +120,7 @@ use crate::check::{LARGE_TYPES, NON_FINITE, Typed};
 use crate::column::{Column, Data, Pools};
 use crate::effect::Goal;
 use crate::half::in_format;
+use crate::kernel::By;
 use crate::library::{Generic, Head};
 use crate::op::Op;
 use crate::port::{Owner, Post, Turn};
@@ -137,6 +140,7 @@ use mixing::mixes;
 use raster::Generated;
 use reading::{Aggregates, on_the_gpu};
 use sequence::Lasting;
+use stands::{Next, Opens};
 
 pub(crate) use cells::Cells;
 pub(crate) use swap::{Carried, IS_AS_A_MATCH, Roots, Side, carried, ended, same_type};
@@ -259,6 +263,10 @@ struct Walk<'t, 'a, 'r> {
     /// The elements in which a `new-id` has made an `Id`, each by the keys and the ranks of itself and of those
     /// around it, with its number.
     makers: RefCell<HashMap<Vec<(ElementKey, usize)>, usize>>,
+    /// Whether what has not changed since it was computed stands.
+    lets_stand: bool,
+    /// The expressions that may stand and are begun.
+    opens: Opens,
 }
 
 /// What a tick gives: its value, none where there is no expression (TICK-04), and its effects in
@@ -281,6 +289,10 @@ pub(crate) fn tick(
     cells: &mut Cells,
     turn: &mut Turn<'_>,
 ) -> Result<Given, &'static str> {
+    let lets_stand = match &turn.by {
+        By::Cpu(blocks) => blocks.stands,
+        By::Device(_) => true,
+    };
     let mut frames = Frames::default();
     frames.insert(TOP, Frame::top(tree.nodes().len()));
     let mut walk = Walk {
@@ -322,6 +334,8 @@ pub(crate) fn tick(
         aggregates: RefCell::default(),
         strangers: RefCell::default(),
         makers: RefCell::default(),
+        lets_stand,
+        opens: Opens::default(),
     };
     walk.no_events_from_before()?;
     walk.walk(roots)?;
@@ -368,11 +382,16 @@ pub(crate) fn alone(
 impl<'t> Walk<'t, '_, '_> {
     /// Computes these expressions of the top level, in their order, and all they need.
     fn walk(&mut self, roots: &[usize]) -> Result<(), &'static str> {
-        // What is still to compute, the next on top; each needs what is put above it.
-        let mut todo = Task::each(TOP, roots.iter().rev().copied(), &[true]);
-        while let Some(task) = todo.last() {
-            let at = task.at;
-            let active: Rc<[bool]> = match self.column(at) {
+        // What is still to compute, the next on top; each needs what is put above it. Beside each the number of
+        // the expression that may stand and of which it is a part, and whether the walk comes to it for the first
+        // time.
+        let roots = Task::each(TOP, roots.iter().rev().copied(), &[true]);
+        let mut todo: Vec<(Task, usize, bool)> = Vec::new();
+        todo.extend(roots.into_iter().map(|task| (task, 0, true)));
+        while let Some((task, part_of, is_new)) = todo.last_mut() {
+            let (at, mut part_of) = (task.at, *part_of);
+            let mut is_new = std::mem::take(is_new);
+            let mut active: Rc<[bool]> = match self.column(at) {
                 None => Rc::clone(&task.active),
                 Some(_) => self.missing(at, &task.active).into(),
             };
@@ -380,12 +399,37 @@ impl<'t> Walk<'t, '_, '_> {
                 todo.pop();
                 continue;
             }
+            let may_stand = self.may_stand(at);
+            if may_stand {
+                self.opens.goes_on_in(part_of);
+                match self.stands(at, part_of, &active)? {
+                    Next::Reads(task, part_of) => {
+                        todo.push((task, part_of, true));
+                        continue;
+                    }
+                    Next::Stood => {
+                        todo.pop();
+                        continue;
+                    }
+                    Next::IsComputed(lanes, number, begins) => {
+                        (active, part_of, is_new) = (lanes, number, begins);
+                    }
+                }
+            }
+            self.opens.goes_on_in(part_of);
+            if is_new && part_of != 0 {
+                self.note_what_it_begins_with(at, &active);
+            }
             self.begin(at, &active)?;
             let needs = self.needs(at, &active).into_iter();
-            let mut needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
-            needs.retain(|task| task.active.contains(&true) && !self.has(task.at, &task.active));
+            let needs: Vec<Task> = needs.map(|task| self.of_the_owner(task)).collect();
+            let mut needs = self.note_all(at.0, needs);
+            needs.retain(|(task, _)| {
+                task.active.contains(&true) && !self.has(task.at, &task.active)
+            });
             if !needs.is_empty() {
-                todo.extend(needs.into_iter().rev());
+                let needs = needs.into_iter().rev();
+                todo.extend(needs.map(|(task, part_of)| (task, part_of, true)));
                 continue;
             }
             self.more_steps(EXPRESSION + active.len() + self.outward(at, active.len()))?;
@@ -398,6 +442,9 @@ impl<'t> Walk<'t, '_, '_> {
                 }
                 let frame = self.frames.get_mut(&instance).expect("it computes");
                 frame.share(id, column);
+                if may_stand {
+                    self.stands_from_now_on(at);
+                }
                 todo.pop();
                 continue;
             }
@@ -422,6 +469,9 @@ impl<'t> Walk<'t, '_, '_> {
             let (instance, id) = at;
             let frame = self.frames.get_mut(&instance).expect("it computes");
             frame.set(id, column);
+            if may_stand {
+                self.stands_from_now_on(at);
+            }
             todo.pop();
         }
         Ok(())

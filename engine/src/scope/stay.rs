@@ -1,0 +1,130 @@
+//! What can stand from tick to tick (`71-incremental`), as far as the text says so: for each node what kind of
+//! computation it is. What it hangs on the tick finds out ([`crate::compute`]).
+
+use std::collections::HashSet;
+
+use super::{Role, Scoped};
+use crate::collection::Operation;
+use crate::identity::Maker;
+use crate::library::Generic;
+
+/// What a node is for the expressions that stand around it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Stay {
+    /// It is small and gives what its parts say, so it is a part of the expression around it.
+    Part,
+    /// It gives what its parts say, too, but it is not a part of another expression: that looks at its value.
+    /// It is a name, whose expression stands elsewhere; a call, whose body may hold what stands by itself; or a
+    /// `match`, which gives names their values.
+    Apart,
+    /// It is not small and gives what its parts say: it stands as long as nothing has changed that it reads
+    /// (INCR-06, INCR-07).
+    Stands,
+    /// It hangs on more than its parts, such as on the time or on state, or does more than give a value. It is
+    /// computed whenever the tick needs it (INCR-13, INCR-23), and what a function gives in whose body it stands
+    /// does not stand.
+    Moves,
+}
+
+/// What each node is. `over_texels` are the calls that give a raster because an argument is one, and `in_a_zone`
+/// what reads the time zone.
+pub(crate) fn stays(
+    scoped: &Scoped,
+    over_texels: &HashSet<usize>,
+    in_a_zone: &HashSet<usize>,
+) -> Vec<Stay> {
+    // How many nodes before this one have state.
+    let mut before = vec![0; scoped.roles.len() + 1];
+    for node in 0..scoped.roles.len() {
+        let state = scoped.state_at(node);
+        before[node + 1] = before[node] + usize::from(state.cell.is_some() || state.other);
+    }
+    let zone: HashSet<usize> = scoped.zone_reads.iter().map(|&(node, _)| node).collect();
+    let of = |(node, role): (usize, &Role)| {
+        if in_a_zone.contains(&node) || zone.contains(&node) {
+            return Stay::Moves;
+        }
+        // The state of its collections is not its own.
+        if let Role::ForEach { .. } = role {
+            return match scoped.state_of_elements[node] {
+                true => Stay::Moves,
+                false => Stay::Stands,
+            };
+        }
+        match of_a_role(scoped, role) {
+            Stay::Part | Stay::Apart if over_texels.contains(&node) => Stay::Stands,
+            // What lies in it may ask whether it was entered (ENTER-02).
+            Stay::Part | Stay::Apart if before[scoped.ends[node]] > before[node] => Stay::Moves,
+            of => of,
+        }
+    };
+    scoped.roles.iter().enumerate().map(of).collect()
+}
+
+fn of_a_role(scoped: &Scoped, role: &Role) -> Stay {
+    match role {
+        Role::Name(_) | Role::Match { .. } => Stay::Apart,
+        Role::Literal
+        | Role::Constant(_)
+        | Role::Fn { .. }
+        | Role::Bare { .. }
+        | Role::Operator(_)
+        | Role::Named { .. }
+        | Role::If { .. }
+        | Role::Nothing
+        | Role::Timed(_)
+        | Role::Make(Maker::Hash | Maker::HashFloat)
+        | Role::Record { .. }
+        | Role::Case { .. }
+        | Role::With { .. }
+        | Role::Is { .. }
+        | Role::Vector { .. }
+        | Role::Empty(_)
+        | Role::Rel(_)
+        | Role::Sides(_)
+        | Role::SizeOf(_)
+        | Role::Select(_)
+        | Role::Texel { .. }
+        | Role::Camera(_) => Stay::Part,
+        Role::Body { bound, .. } => {
+            let runs = |&of: &usize| scoped.eager[of] || scoped.cell_of(of).is_some();
+            match bound.iter().any(runs) {
+                true => Stay::Moves,
+                false => Stay::Part,
+            }
+        }
+        Role::Generic { of, .. } => match of {
+            Generic::Some
+            | Generic::None
+            | Generic::OrElse
+            | Generic::First
+            | Generic::Last
+            | Generic::Pair
+            | Generic::LengthOf => Stay::Part,
+            _ => Stay::Stands,
+        },
+        Role::Operation { of, .. } if *of != Operation::Retain => Stay::Stands,
+        Role::List(_)
+        | Role::Map(_)
+        | Role::Apply(_)
+        | Role::Generate { .. }
+        | Role::Fill { .. }
+        | Role::Draw(_)
+        | Role::Geometry { .. }
+        | Role::FitCurve { .. }
+        | Role::Grain { .. }
+        | Role::Text(_)
+        | Role::Format(_) => Stay::Stands,
+        // What stands in the body of an operator stands for each call of it; only of one that calls itself it is
+        // the call as a whole that does (INCR-07, INCR-21).
+        Role::Call { defop, .. } => {
+            let defop = &scoped.defops[*defop];
+            match (defop.stateful || defop.reads, defop.is_counted) {
+                (true, _) => Stay::Moves,
+                (false, true) => Stay::Stands,
+                (false, false) => Stay::Apart,
+            }
+        }
+        _ => Stay::Moves,
+    }
+}
