@@ -53,7 +53,7 @@ pub(crate) struct Band {
     /// How many columns the target has.
     pub(crate) width: usize,
     pub(crate) rows: Range<usize>,
-    /// The probes that some field uses, a bit for each.
+    /// The probes that some field or the depth uses, a bit for each.
     pub(crate) wanted: u32,
     /// The depth of each probe of each texel so far, where the target has depths (DRAW-47).
     pub(crate) depths: Option<Vec<[f32; PROBES]>>,

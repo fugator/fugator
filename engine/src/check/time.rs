@@ -40,7 +40,7 @@ impl Checker<'_, '_> {
         } else if maker == Maker::EventId {
             // Nor does it say what is none.
             self.leave_open_at(id, EVENT_IDS);
-        } else if !on_a_hole {
+        } else if !self.unknown(&args) {
             for (of, node) in args {
                 self.soon(match is_lifted {
                     true => Later::Mixed { of, node, call: id },

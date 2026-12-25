@@ -85,6 +85,10 @@ fn shown(value: &Value, way: Way) -> String {
             };
             format!("{kind}[{}|{}]", quoted(name), shown_value(content))
         }
+        Value::OscMessage { address, arguments } => match arguments.is_empty() {
+            true => address.clone(),
+            false => format!("{address}[{}]", all(arguments, "|", way)),
+        },
         Value::Medium(of) => format!("({} …)", of.kind()),
         Value::Civil(of, count) => civil::shown(*of, *count),
         // It shows nothing of what it comes from.

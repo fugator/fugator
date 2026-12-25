@@ -245,7 +245,8 @@ impl Version<'_> {
 
     /// The sources from files, but for those that go on from the version before (DEVICE-53).
     fn sources(&self, before: Option<&Version<'_>>) -> Vec<Peripheral> {
-        let stay = before.map(|before| device::stay([before.side(), self.side()]));
+        // Where nobody can say it, the swap stops.
+        let stay = before.and_then(|before| device::stay([before.side(), self.side()]).ok());
         let goes_on = |number: usize| stay.as_ref().is_some_and(|stay| stay[number].is_some());
         let sources = self
             .devices()

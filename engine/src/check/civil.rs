@@ -53,7 +53,11 @@ impl Checker<'_, '_> {
         };
         let line = self.line(args[1]);
         let Some(pattern) = pattern else {
-            return self.report("E-FORM-03", line);
+            // The pattern may still come (HOLE-05).
+            if !scoped.is_a_written_hole(self.tree, args[1]) {
+                self.report("E-FORM-03", line);
+            }
+            return;
         };
         if of == Civil::WallTime {
             self.zone_reads.insert((node, ReadBy::Itself));

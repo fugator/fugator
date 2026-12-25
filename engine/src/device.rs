@@ -3,13 +3,15 @@
 //! islands (PORT-45, PORT-47): the outputs for a picture and for sound, the lamps, and what takes messages.
 
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
-use crate::collection::Operation;
+use crate::Value;
 use crate::compute::Side;
 use crate::leaf::string_of;
 use crate::leaf::{self, Kind as Leaf};
 use crate::port::{Entry, Outside, Owner};
 use crate::read::Tree;
+use crate::scope::Declared;
 use crate::time;
 
 /// The outputs of a device that no program reads by name, as it holds no colon: whether it is there
@@ -20,7 +22,15 @@ pub(crate) const HEARD: &str = ":heard";
 pub(crate) const CONTENT: &str = ":content";
 
 /// The outputs that have their start value again when a device goes (DEVICE-43).
-const FALLING: [&str; 3] = ["held", "level", "audio"];
+const FALLING: [&str; 3] = [HELD, "level", SAMPLES];
+
+/// The output of an instrument, where the model lets go of each note that is held when the device goes (DEVICE-42).
+const NOTES: &str = "notes";
+/// What is held at a device, and what it delivers for each of it that it lets go (DEVICE-42).
+pub(crate) const HELD: &str = "held";
+pub(crate) const RELEASED: &str = "released";
+/// The output of a microphone that brings its samples (DEVICE-20).
+pub(crate) const SAMPLES: &str = "audio";
 
 /// The options that a swap may change without the host opening the device again (DEVICE-54).
 const KEEPS_OPEN: [&str; 3] = [":out", ":in", ":timeout"];
@@ -46,13 +56,86 @@ pub(crate) struct Kind {
     pub(crate) ports: Ports,
 }
 
+/// An output that a kind of device brings.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct Brought {
+    pub(crate) name: &'static str,
+    carries: Carries,
+    pub(crate) events: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Carries {
+    /// The points of a pen, of which no text says how they stand in a script (SRC-03).
+    Strokes,
+    Unit,
+    Bool,
+    Level,
+    /// The samples of a microphone: of one channel each is a `Float` (DEVICE-20).
+    Samples,
+    String,
+    Strings,
+}
+
+const fn events(name: &'static str, carries: Carries) -> Brought {
+    Brought {
+        name,
+        carries,
+        events: true,
+    }
+}
+
+const fn values(name: &'static str, carries: Carries) -> Brought {
+    Brought {
+        name,
+        carries,
+        events: false,
+    }
+}
+
+impl Brought {
+    /// Whether a pen delivers there what it wrote.
+    pub(crate) fn is_of_a_pen(&self) -> bool {
+        self.carries == Carries::Strokes
+    }
+
+    /// The type of its values, at a device with these options; none where the engine does not know it.
+    pub(crate) fn declared(&self, channels: Option<f64>) -> Option<Declared> {
+        Some(match self.carries {
+            Carries::Strokes => return None,
+            Carries::Unit => Declared::Unit,
+            Carries::Bool => Declared::Bool,
+            // `Stereo` is a type that the model does not know, either.
+            Carries::Samples if channels == Some(2.0) => Declared::Untyped,
+            Carries::Level | Carries::Samples => Declared::Float,
+            Carries::String => Declared::String,
+            Carries::Strings => Declared::List(Rc::new(Declared::String)),
+        })
+    }
+
+    /// What holds there before the first message (DEVICE-37); none at events.
+    pub(crate) fn start(&self) -> Option<Value> {
+        let start = match self.carries {
+            Carries::Bool => Value::Bool(false),
+            Carries::Level | Carries::Samples => Value::Float(0.0),
+            Carries::Strings => Value::List(Vec::new()),
+            Carries::Strokes | Carries::Unit | Carries::String => return None,
+        };
+        (!self.events).then_some(start)
+    }
+}
+
 /// What goes in or out of a device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ports {
-    /// An output of this name with events, which the kind brings (SRC-03).
-    Events(&'static str),
-    /// The declaration names its outputs itself, under `:out` (DEVICE-01).
+    /// The kind brings these outputs.
+    Brings(&'static [Brought]),
+    /// The declaration names its outputs itself, under `:out`, each for the messages with an address (DEVICE-01,
+    /// DEVICE-02).
     Outputs,
+    /// It names them itself, each for a word of a line (DEVICE-06), and it takes a line for each message
+    /// (DEVICE-94).
+    Words,
     /// The declaration names its lamps itself, under `:in` (DEVICE-80).
     Lamps,
     /// It takes sound, which `output` gives it (DEVICE-76).
@@ -63,6 +146,8 @@ pub(crate) enum Ports {
     Lines,
     /// It takes messages, one file for each (FILE-88), and says at this output what became of them.
     Files(&'static str),
+    /// It takes messages for the network (DEVICE-90).
+    Osc,
 }
 
 impl Ports {
@@ -70,6 +155,7 @@ impl Ports {
     pub(crate) fn entries(self) -> Option<(&'static str, &'static [&'static str])> {
         match self {
             Ports::Outputs => Some((":out", &[":at", ":init"])),
+            Ports::Words => Some((":out", &[":init"])),
             Ports::Lamps => Some((":in", &[":at", ":count"])),
             _ => None,
         }
@@ -77,18 +163,21 @@ impl Ports {
 
     /// Whether it takes messages (PORT-45).
     pub(crate) fn takes_messages(self) -> bool {
-        matches!(self, Ports::Lines | Ports::Files(_))
+        matches!(
+            self,
+            Ports::Words | Ports::Lines | Ports::Files(_) | Ports::Osc
+        )
     }
 }
 
-static KINDS: [Kind; 11] = [
+static KINDS: [Kind; 16] = [
     Kind {
         name: "Pen",
         options: &[":device", ":api", ":filter", ":fit", ":timeout"],
         needed: &[],
         known_by: &[":device"],
         left_out: &[],
-        ports: Ports::Events("pen"),
+        ports: Ports::Brings(&[events("pen", Carries::Strokes)]),
     },
     Kind {
         name: "OscIn",
@@ -97,6 +186,50 @@ static KINDS: [Kind; 11] = [
         known_by: &[":port"],
         left_out: &[],
         ports: Ports::Outputs,
+    },
+    Kind {
+        name: "Serial",
+        options: &[":device", ":baud", ":out", ":timeout"],
+        needed: &[":device"],
+        known_by: &[":device"],
+        left_out: &[(":baud", "9600")],
+        ports: Ports::Words,
+    },
+    Kind {
+        name: "AudioIn",
+        options: &[":device", ":channels", ":rate", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[(":channels", "1"), (":rate", "48000")],
+        ports: Ports::Brings(&[
+            values("level", Carries::Level),
+            values(SAMPLES, Carries::Samples),
+        ]),
+    },
+    Kind {
+        name: "Gpio",
+        options: &[":pin", ":invert", ":timeout"],
+        needed: &[":pin"],
+        known_by: &[":pin"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events("pressed", Carries::Unit),
+            events(RELEASED, Carries::Unit),
+            values(HELD, Carries::Bool),
+        ]),
+    },
+    Kind {
+        name: "Keyboard",
+        options: &[":device", ":timeout"],
+        needed: &[],
+        known_by: &[":device"],
+        left_out: &[],
+        ports: Ports::Brings(&[
+            events("pressed", Carries::String),
+            events(RELEASED, Carries::String),
+            events("text", Carries::String),
+            values(HELD, Carries::Strings),
+        ]),
     },
     Kind {
         name: "DmxOut",
@@ -113,6 +246,14 @@ static KINDS: [Kind; 11] = [
         known_by: &[":device"],
         left_out: &[(":channels", "2"), (":rate", "48000")],
         ports: Ports::Sound,
+    },
+    Kind {
+        name: "OscOut",
+        options: &[":address", ":port"],
+        needed: &[":address", ":port"],
+        known_by: &[":address", ":port"],
+        left_out: &[],
+        ports: Ports::Osc,
     },
     Kind::of_a_file(
         "Image",
@@ -174,7 +315,18 @@ impl Kind {
 
     /// Whether a program reads something of it: only then there is a `ready?` and an `age` (DEVICE-49).
     pub(crate) fn delivers(&self) -> bool {
-        !matches!(self.ports, Ports::Lamps | Ports::Sound | Ports::Lines)
+        !matches!(
+            self.ports,
+            Ports::Lamps | Ports::Sound | Ports::Lines | Ports::Osc
+        )
+    }
+
+    /// The outputs that it brings.
+    pub(crate) fn brings(&self) -> &'static [Brought] {
+        match self.ports {
+            Ports::Brings(outputs) => outputs,
+            _ => &[],
+        }
     }
 
     /// Whether it is one of `87-files`: the program names a path.
@@ -208,9 +360,13 @@ pub(crate) struct Declaration {
 }
 
 impl Declaration {
-    /// Whether it says itself of which types its outputs are.
-    pub(crate) fn names_its_outputs(&self) -> bool {
-        self.kind.ports == Ports::Outputs
+    /// The number behind `:channels`, where one stands there.
+    pub(crate) fn channels(&self, tree: &Tree<'_>) -> Option<f64> {
+        let node = self.option(":channels")?;
+        let text = tree.leaf(node)?;
+        (leaf::kind(text) == Leaf::Number)
+            .then(|| text.parse().ok())
+            .flatten()
     }
 
     /// What stands behind an option.
@@ -224,43 +380,34 @@ impl Declaration {
         outputs.find(|of| of.0 == name).map(|of| of.1)
     }
 
+    /// The output of this name, where the kind brings it.
+    pub(crate) fn brings(&self, name: &str) -> Option<usize> {
+        let mut brought = self.kind.brings().iter();
+        let is_one = brought.any(|output| output.name == name);
+        self.output(name).filter(|_| is_one)
+    }
+
     /// The entry of this name; of two the first (DEVICE-95).
     pub(crate) fn entry(&self, name: &str) -> Option<&Entry> {
         let mut entries = self.entries.iter().flatten();
         entries.find(|entry| entry.word == name)
     }
 
-    /// What it delivers last when it goes (DEVICE-43): its outputs that then have their start value again.
+    /// What it delivers last when it goes (DEVICE-43): the outputs that its kind brings and that then have their start
+    /// value again.
     pub(crate) fn outputs_that_fall(&self) -> Vec<usize> {
         let names = FALLING.iter();
-        names.filter_map(|name| self.output(name)).collect()
+        names.filter_map(|name| self.brings(name)).collect()
     }
 
-    /// Whether the model lets go of notes or of what is held there when the device goes (DEVICE-42), by the names
-    /// of its outputs alone: no rule says that of a kind that names its outputs itself.
-    pub(crate) fn lets_go(&self, tree: &Tree<'_>) -> bool {
-        let is_a_state = |held: &Entry| {
-            !held.events && (tree.text(held.of) == "Bool" || tree.head(held.of) == Some("List"))
-        };
-        self.entry("notes").is_some()
-            || self
-                .entry("held")
-                .is_some_and(|held| !is_a_state(held) || self.entry("released").is_some())
+    /// Whether the program names an output of it like one that falls.
+    pub(crate) fn names_one_that_falls(&self) -> bool {
+        FALLING.iter().any(|name| self.entry(name).is_some())
     }
 
-    /// Whether the model computes what it delivers last without the types that the start value needs: there `[x]` is
-    /// an empty list, and an operation over a collection fails.
-    pub(crate) fn falls_without_types(&self, tree: &Tree<'_>) -> bool {
-        let entries = FALLING.iter().filter_map(|name| self.entry(name));
-        let mut nodes: Vec<usize> = entries.filter_map(|entry| entry.init).collect();
-        while let Some(node) = nodes.pop() {
-            let is_one = tree.square(node).is_some_and(|items| items.len() == 1);
-            if is_one || tree.head(node).and_then(Operation::of).is_some() {
-                return true;
-            }
-            nodes.extend(tree.children(node));
-        }
-        false
+    /// The output for notes that the program names (NR-218).
+    pub(crate) fn named_notes(&self) -> Option<usize> {
+        self.entry(NOTES).and_then(|_| self.output(NOTES))
     }
 
     /// The path of the file or the folder that it names (FILE-73); none where no string stands there.
@@ -280,13 +427,19 @@ impl Declaration {
 
     /// Whether this source from a file reads the same as the other one (DEVICE-53): the same path, written so that it
     /// means the same, and as the same type.
-    fn reads_the_same(&self, side: Side<'_>, (before, old): (&Declaration, Side<'_>)) -> bool {
+    fn reads_the_same(
+        &self,
+        side: Side<'_>,
+        (before, old): (&Declaration, Side<'_>),
+    ) -> Result<bool, &'static str> {
         let plain = |of: &Declaration, side: Side<'_>| of.path(side.tree).map(|path| plain(&path));
-        let typ = |of: &Declaration, side: Side<'_>| {
-            let typ = of.option(":type")?;
-            Some((side.tree.text(typ), side.definitions_in(typ)))
-        };
-        plain(self, side) == plain(before, old) && typ(self, side) == typ(before, old)
+        if plain(self, side) != plain(before, old) {
+            return Ok(false);
+        }
+        match (self.option(":type"), before.option(":type")) {
+            (Some(of), Some(last)) => side.spelled_at(of).is(&old.spelled_at(last)),
+            (of, last) => Ok(of.is_none() && last.is_none()),
+        }
     }
 
     /// Whether the host can open it (DEVICE-58).
@@ -433,14 +586,16 @@ impl Shows {
 
 /// For each device of the new version the one of the version before a swap that goes on in it: that of its name and
 /// kind, and a source from a file only where it reads the same (DEVICE-53).
-pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Vec<Option<usize>> {
+pub(crate) fn stay([old, new]: [Side<'_>; 2]) -> Result<Vec<Option<usize>>, &'static str> {
     let [before, now] = [old, new].map(|side| &side.scoped.outside.sources.devices);
     let last = now.iter().map(|of| {
-        let place = before.iter().position(|last| last.name == of.name)?;
+        let Some(place) = before.iter().position(|last| last.name == of.name) else {
+            return Ok(None);
+        };
         let last = &before[place];
         let is_one = last.kind.name == of.kind.name;
-        let is_one = is_one && (!of.is_a_source() || of.reads_the_same(new, (last, old)));
-        is_one.then_some(place)
+        let is_one = is_one && (!of.is_a_source() || of.reads_the_same(new, (last, old))?);
+        Ok(is_one.then_some(place))
     });
     last.collect()
 }

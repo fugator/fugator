@@ -17,6 +17,7 @@
 //! outward.
 
 use std::collections::BTreeMap;
+use std::ops::Range;
 use std::rc::Rc;
 
 use super::cells::{Element, Key};
@@ -25,6 +26,7 @@ use super::function::Applied;
 use super::literal::literal;
 use super::{Task, Walk};
 use crate::column::Column;
+use crate::part::FAULT;
 use crate::read::Item;
 use crate::scope::{Declared, Role};
 
@@ -50,9 +52,8 @@ const MOST_PLACES: usize = 1 << 22;
 /// The reason to stop at more.
 pub(super) const INSTANCES: &str = "more instances than the engine counts";
 
-/// How many calls of recursive operators may lie in one another before the engine stops: as many as the
-/// model computes, which cannot go as deep as PURE-59 says.
-const MOST_DEEP: usize = 20;
+/// How many calls of recursive operators may lie in one another (PURE-59).
+const MOST_DEEP: usize = 1000;
 
 /// The reason to stop at more.
 const DEPTH: &str = "depth";
@@ -288,7 +289,7 @@ impl std::ops::Index<&usize> for Frames {
 }
 
 /// The types that the type variables of an operator stand for in a call of it (TYPE-18).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Types {
     /// The first of the variables, which stand in a row.
     pub(super) first: usize,
@@ -298,6 +299,24 @@ pub(super) struct Types {
 impl Types {
     pub(super) fn get(&self, variable: usize) -> Option<&Declared> {
         self.of.get(variable.checked_sub(self.first)?)
+    }
+
+    /// The type with what they say in the place of its variables; nobody knows one that they do not name.
+    pub(super) fn put_in(&self, of: &Declared) -> Declared {
+        match of {
+            Declared::Variable(variable) => {
+                self.get(*variable).cloned().unwrap_or(Declared::Untyped)
+            }
+            of => of.with_args(|part| self.put_in(part)),
+        }
+    }
+
+    /// What those of an operator stand for at a use of it that fixed these.
+    pub(super) fn at_a_use(&self, variables: &Range<usize>, fixed: &[Declared]) -> Types {
+        Types {
+            first: variables.start,
+            of: fixed.iter().map(|of| self.put_in(of)).collect(),
+        }
     }
 }
 
@@ -485,6 +504,7 @@ impl<'t> Walk<'t, '_, '_> {
             clear(&mut self.generated, instance);
             clear(&mut self.runs, instance);
             clear(&mut self.shares, instance);
+            clear(&mut self.served, instance);
             clear(&mut self.entering, instance);
             clear(&mut self.since, instance);
             clear(&mut self.lengths, instance);
@@ -525,6 +545,7 @@ impl<'t> Walk<'t, '_, '_> {
             let masks = [
                 &mut self.begun,
                 &mut self.runs,
+                &mut self.served,
                 &mut self.entering,
                 &mut self.since,
             ];
@@ -569,11 +590,12 @@ impl<'t> Walk<'t, '_, '_> {
         // A function lies in the calls around the place where it stands, not where it is called
         // (FN-03, PURE-31).
         let frame = &self.frames[&of.around.as_ref().map_or(at.0, |(around, _)| *around)];
-        let (called, counts) = match scoped.roles[base] {
-            Role::Defop(defop) => (true, scoped.defops[defop].is_counted),
-            _ => (false, false),
-        };
+        let called = matches!(scoped.roles[base], Role::Defop(_));
+        let counts = self.is_recursive(base);
         let deep = frame.deep + usize::from(counts);
+        if counts && self.takes_other_types(at.0, base, &of.types) {
+            return Err(FAULT);
+        }
         let stateless = frame.stateless || of.stateless;
         let outward = of.around.as_ref().map_or(0, |_| frame.outward + 1);
         let columns = vec![None; scoped.ends[base] - base];
@@ -611,6 +633,38 @@ impl<'t> Walk<'t, '_, '_> {
         };
         self.frames.insert(callee, frame);
         Ok(callee)
+    }
+
+    /// Whether the operator at this node may call itself, also through others (PURE-31).
+    pub(super) fn is_recursive(&self, base: usize) -> bool {
+        match self.scoped.roles[base] {
+            Role::Defop(defop) => self.scoped.defops[defop].is_counted,
+            _ => false,
+        }
+    }
+
+    /// Whether a call of this operator lies in one that gave another type to a type variable of which its `:where` asks
+    /// something: the model takes the method for the types of the outermost call at every depth (IFACE-11, #794).
+    fn takes_other_types(&self, mut instance: usize, base: usize, types: &Types) -> bool {
+        let variables = &self.scoped.variables[types.first..][..types.of.len()];
+        if variables.iter().all(|of| of.needs.is_empty()) {
+            return false;
+        }
+        let mut outermost = None;
+        loop {
+            let frame = &self.frames[&instance];
+            instance = match (frame.call, &frame.around) {
+                (Some((caller, _)), _) => {
+                    if frame.base == base {
+                        outermost = Some(&frame.types);
+                    }
+                    caller
+                }
+                (None, Some((around, _))) => *around,
+                (None, None) => break,
+            };
+        }
+        outermost.is_some_and(|outermost| outermost.of != types.of)
     }
 
     /// The body that this instance computes for its call.

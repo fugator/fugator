@@ -13,6 +13,8 @@ pub(super) enum Part<'a> {
     Word(&'a str, usize),
     /// A bracket that comes in for this node.
     New(Bracket, usize, Vec<Part<'a>>),
+    /// The `if` with these parts that comes in for this case of a `cond`, a later one.
+    LaterCase(usize, Vec<Part<'a>>),
 }
 
 impl<'a> Tree<'a> {
@@ -26,7 +28,10 @@ impl<'a> Tree<'a> {
     where
         'a: 'b,
     {
-        let mut out = Tree::default();
+        let mut out = Tree {
+            misreads: self.misreads,
+            ..Tree::default()
+        };
         let mut open = Vec::new();
         // The parts still to write, the next on top; none closes the bracket that is open.
         let tops = self.tops.iter().chain(&self.values).rev();
@@ -43,6 +48,7 @@ impl<'a> Tree<'a> {
                 (part, around) = other;
             }
             let is_old = matches!(part, Part::Old(_) | Part::Within(..));
+            let is_a_later_case = matches!(part, Part::LaterCase(..));
             let empty = |bracket| Item::Seq {
                 bracket,
                 children: Vec::new(),
@@ -54,6 +60,7 @@ impl<'a> Tree<'a> {
             let (node, item, parts) = match part {
                 Part::Word(word, node) => (node, Item::Leaf(word), Vec::new()),
                 Part::New(bracket, node, parts) => (node, empty(bracket), parts),
+                Part::LaterCase(node, parts) => (node, empty(Bracket::Round), parts),
                 Part::Within(node, parts) => (node, old(node), parts),
                 Part::Old(node) => {
                     let parts = self.children(node).iter().map(|&k| Part::Old(k));
@@ -63,10 +70,11 @@ impl<'a> Tree<'a> {
             let is_a_bracket = matches!(item, Item::Seq { .. });
             let of = &self.nodes[node];
             let new = out.add(&open, of.line, of.from, item);
+            out.nodes[new].is_a_later_case = is_a_later_case;
             if is_old {
                 let new = &mut out.nodes[new];
-                (new.written, new.chain) = (of.written, of.chain);
-                (new.unseen, new.whole) = (of.unseen, of.whole);
+                (new.written, new.unseen) = (of.written, of.unseen);
+                new.is_a_later_case = of.is_a_later_case;
             }
             if is_a_bracket {
                 open.push(new);
@@ -75,7 +83,6 @@ impl<'a> Tree<'a> {
                 todo.extend(parts.map(|part| Some((part, around))));
             }
         }
-        out.bindable = self.bindable;
         out.with_values_behind(self.tops.len())
     }
 }
