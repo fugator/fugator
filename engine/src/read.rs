@@ -4,7 +4,9 @@
 //! The reader knows no form and no name. It keeps the whole tree in one list, in reading order, so
 //! that no text, however deeply its brackets nest, makes it recurse.
 
+pub(crate) mod apart;
 mod rewrite;
+mod write;
 
 use std::borrow::Cow;
 use std::collections::HashSet;

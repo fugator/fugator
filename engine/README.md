@@ -17,8 +17,9 @@ to 30, and its work comes as issues of the kind `engine`.
 
 The engine has the parts of Fuga that the model has, but for these, at which it stops:
 
-- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, and a name that
-  stands where a value does, as in `(let [f sin] (f 1.0))` (#326); pairs and maps (#611);
+- of the library (`73-library`, `78-math`, `79-poses`, `83-state-operators`, `85-data`) poses, the functions of
+  `85-data` over lists, such as `sort`, and `is-none`, and a name that stands where a value does, as in
+  `(let [f sin] (f 1.0))` (#326);
 - animations (`81-animation`; #559);
 - the kinds of device but for `OscIn`, `DmxOut` and `Pen`, such as those for sound (`86-devices`; #598);
 - files, films and what a program writes (`87-files`; #607);
@@ -83,6 +84,15 @@ a port, with `or-else` (LIB-45). What it holds has no type of the program, so th
 they ask for the parts of an enum (`Declared::Option`). The functions over lists of LIB-46 to LIB-55, from
 `first` to `find-last`, call the function that they get for all elements at once. None of them has a kernel.
 `is` is computed as the `match` that it stands for (LIB-56).
+
+**Pairs and maps.** A pair has a column for each of its two parts, like a record (DATA-03, DATA-07). A map is the
+list of its entries, in the order in which their keys first came (DATA-14), and what reads or changes one goes
+over the maps of all lanes at once and compares their keys by a number for each (`src/compute/maps.rs`). None of these
+functions has a kernel but `pair`. A vector that takes a pair apart is written out behind the reader (DATA-04,
+`src/read/apart.rs`): the pair has a name, which no program can write, and the names in the vector stand for its
+fields. So what checks and computes knows only names. By that name an error stands where the vector does, and what
+has its place under it, a call site and a cell that a swap looks for, stops for `NR-120`. What changes the text of
+a program does not know such a vector yet (#714).
 
 **Collections.** A function that an operation calls for each element is computed for all elements at
 once; `fold` and the forms of `iterate` go step by step (COLL-33, COLL-34). Several lanes share the
@@ -313,7 +323,7 @@ The program goes through these steps, and the first reason that comes up counts:
 Every reason at which the model gives values or reports an error among the programs compared stands in
 [conformance/stops.txt](conformance/stops.txt) with the issue that brings its part or repairs the model;
 a line no compared program needs would fail the comparison (ADR-0054 sentence 7). Of the parts above
-`library`, `anim`, `file`, `maps` and `time of day` say themselves which one it is. The others are:
+`library`, `anim`, `file` and `time of day` say themselves which one it is. The others are:
 
 - `what a compared value holds` (#694): in a body on the GPU, a `changed?` or a `debounce` over a value in which one of
   the GPU can lie, where the text does not show that all of it is made in the body, as at `(with r :g x)` with `r` from
@@ -324,7 +334,6 @@ a line no compared program needs would fail the comparison (ADR-0054 sentence 7)
 - `random in a hold-when` (#687): which number `random` gives in a `hold-when`, and which `Id` `new-id`: the call
   site of each names the binding that the `hold-when` stands for (RAND-02), and no rule says what that is called
   (REWRITE-03);
-- `names in a vector` (#611): a `let`, a parameter or a binder that takes a pair apart (DATA-04);
 - `script of a module` (#613): the value of a line `;; @` that is no literal, where such a line stands in the
   text of a module that is not the root;
 - `default that is no literal` (#435): a default of a parameter that is no literal;
@@ -399,7 +408,7 @@ chapters of `docs/spec/`, or the number of an open question:
 | `event-ids`, `call-sites`, `salt-reads` | `75-identity` |
 | `NR-150`, `NR-151`, `NR-152`, `NR-195` | `77-draw` |
 | `NR-121`, `NR-125` | `83-state-operators` |
-| `NR-123` | `85-data` |
+| `NR-120`, `NR-123` | `85-data` |
 | `device-entries`, `fallback`, `output-status` | `86-devices` |
 
 What `upper`, `lower`, `trim` and the names over grapheme clusters do hangs on the version of Unicode
@@ -460,10 +469,13 @@ src/lib.rs            fugator::run(program, recording): what the engine says to 
 src/read.rs           the reader: from the text a tree of leaves and brackets, each with its
                       line and place, and the counters of its size and depth (ADR-0053 sentence 5);
                       src/read/rewrite.rs writes out what a rewrite stands for
+src/read/write.rs     a tree written out anew, where some of its brackets stand for others: rewrites
+                      and pairs that are taken apart
 src/leaf.rs           what a leaf is, by its text
 src/unicode/          which characters are digits, which ones the model knows, where a grapheme cluster
                       ends, and in `normal/` a text in the form NFC (DEVICE-61): the tables, what makes
                       them, and the licence of Unicode for them
+src/read/apart.rs     a vector of two names that takes a pair apart, as the names that it stands for
 src/block.rs          the lines of a block that say how it is taken: ;; ===, ;; --- and ;; @
 src/module.rs         several modules as one program: which belong to it, and what each name means
 src/part.rs           the reasons to stop: the part a program needs next
@@ -543,6 +555,7 @@ which matches the head or the role of a node and calls into the file of its part
 | the names of the library over numbers, `Bool`, vectors and colours, with those of `78-math` | `mod.rs`, `library.rs` | `operators.rs` | `library.rs`, `components.rs`, `composed.rs`, `grain.rs` |
 | `lerp`, `mix`, `xfade` and `smooth` with a method of the program | `interface.rs` | `interface.rs` | `mixing.rs` |
 | `Option`, `or-else` and the functions over lists | `generic.rs` | `generic.rs` | `generic.rs`, `lists.rs` |
+| pairs and maps | `collections.rs`, `generic.rs` | `generic.rs`, `collections.rs` | `maps.rs`, `kernel.rs` |
 | `points` and `length-of` of a curve | `generic.rs` | `generic.rs` | `generic.rs`, `vertex.rs` |
 | the functions over text, `format` | `text.rs` | `text.rs` | `text.rs` |
 | own signs | `sign.rs` | `signs.rs` | |

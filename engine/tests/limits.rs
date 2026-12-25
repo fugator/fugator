@@ -201,3 +201,39 @@ fn what_no_tick_reads_again_does_not_count() {
         assert_eq!(stop(&slow, 60).as_deref(), Some(KEPT), "{slow}");
     }
 }
+
+/// What an island sends and what a `Save` writes counts with all that lies in it, whatever holds it.
+#[test]
+fn what_lies_in_a_message_counts() {
+    let long = "(let [s (iterate \"abcdefgh\" 17 (fn [s i] (str s s)))] SEND)";
+    for (of, value) in [
+        ("String", "s"),
+        ("(List String)", "[s]"),
+        ("(Pair Int String)", "(pair 1 s)"),
+        ("(Map String Int)", "{s 1}"),
+        ("(Map Int (Pair Int String))", "{1 (pair 1 s)}"),
+    ] {
+        let send = long.replace("SEND", &format!("(send {value} -> e)"));
+        let sends = format!("(defisland a :tick 60 :out [(e (Events {of}))] {send})");
+        let save = long.replace(
+            "SEND",
+            &format!("(for-each [i (range 1)] (Save x {value}))"),
+        );
+        let empty = match of {
+            "String" => "\"\"".to_string(),
+            _ if of.starts_with("(List") => "(list String)".to_string(),
+            _ if of.starts_with("(Pair") => "(pair 1 \"\")".to_string(),
+            _ => "{}".to_string(),
+        };
+        let saves = format!("(Stored x :type {of} :else {empty}) (defisland a :tick 60 {save})");
+        for (writes, reads) in [
+            (&sends, "(count (port a e))"),
+            (&saves, "(count [(stored x)])"),
+        ] {
+            let slow = format!("{writes}\n(defisland b :tick 1 1)\n{reads}");
+            let kept = "more messages than the engine keeps";
+            assert_eq!(stop(&slow, 1), None, "{slow}");
+            assert_eq!(stop(&slow, 8).as_deref(), Some(kept), "{slow}");
+        }
+    }
+}

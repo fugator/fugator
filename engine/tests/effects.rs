@@ -34,6 +34,9 @@ const ON_THE_GPU: &[&str] = &[
     "(texel (generate (vox 2 1 1) (fn [p] (< p.px.x 1))) (ivec3 0 0 0))",
     "[(count (generate (vox 2 1 1) (fn [p] 1)))]",
     "(pool Int :capacity 2)",
+    "(pair (sum (generate (vox 2 1 1) (fn [p] p.uvw.x))) 1)",
+    "{1 (texel (generate (vox 2 1 1) (fn [p] (< p.px.x 1))) (ivec3 0 0 0))}",
+    "[(pair 1 {2 (pool Int :capacity 2)})]",
 ];
 
 /// Conditions that hold in every, no or some ticks.

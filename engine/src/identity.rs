@@ -223,6 +223,8 @@ pub(crate) fn words_of(value: &Value, word: &mut dyn FnMut(u32)) {
         | Value::Id(_)
         | Value::Events(_)
         | Value::List(_)
+        | Value::Pair(_)
+        | Value::Map(_)
         | Value::Pool { .. }
         | Value::Record { .. }
         | Value::Case { .. }
