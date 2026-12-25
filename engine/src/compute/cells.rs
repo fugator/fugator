@@ -56,6 +56,51 @@ impl Hash for CaseName {
     }
 }
 
+/// How many lanes after the one of the element before it an element is looked for without a map.
+const NEAR: usize = 4;
+
+/// A quick hash for the keys of elements: they come from the program and its input, and no order of a
+/// map reaches a value.
+#[derive(Default)]
+pub(super) struct Mix(u64);
+
+pub(super) type Quick = std::hash::BuildHasherDefault<Mix>;
+
+impl Hasher for Mix {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for part in bytes.chunks(8) {
+            let mut word = [0; 8];
+            word[..part.len()].copy_from_slice(part);
+            self.write_u64(u64::from_le_bytes(word));
+        }
+    }
+
+    fn write_u8(&mut self, x: u8) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_u32(&mut self, x: u32) {
+        self.write_u64(u64::from(x));
+    }
+
+    fn write_i32(&mut self, x: i32) {
+        self.write_u64(u64::from(x.cast_unsigned()));
+    }
+
+    fn write_u64(&mut self, x: u64) {
+        let mixed = (self.0.rotate_left(5) ^ x).wrapping_mul(0x9e37_79b9_7f4a_7c15);
+        self.0 = mixed ^ (mixed >> 32);
+    }
+
+    fn write_usize(&mut self, x: usize) {
+        self.write_u64(x as u64);
+    }
+}
+
 /// What makes an element of a `for-each` the same as in the run before (EACH-21, EACH-26,
 /// EACH-14 over a pool).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -85,7 +130,7 @@ impl ElementKey {
     }
 }
 
-/// An element of a `for-each` that has state.
+/// An element of a `for-each` that has state, or in which a `new-id` can stand.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct Element {
     /// The lane of the instance around the `for-each` whose element it is.
@@ -120,10 +165,15 @@ impl Fading {
     pub(super) fn is_any(&self) -> bool {
         self.value.active.contains(&true)
     }
+
+    /// Whether this lane has it, which there may not be yet.
+    pub(super) fn has(&self, lane: usize) -> bool {
+        self.value.active.get(lane) == Some(&true)
+    }
 }
 
-/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44): their values in each lane,
-/// and beside each its entry. The lanes that are active are those that have any.
+/// What a `retain` keeps of the elements that it gave (FADE-43, FADE-44), and an `added` or a `removed` of those of
+/// its list (STATE-14): their values in each lane, and beside each its entry. The lanes that are active are those that have any.
 #[derive(Clone, Debug)]
 pub(super) struct Retained {
     pub(super) values: Column,
@@ -141,8 +191,33 @@ pub(super) struct Entry {
     pub(super) weight: f32,
 }
 
+/// How a `sequence` stands in one of its steps, in one lane.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) enum Standing {
+    #[default]
+    Not,
+    /// It has waited in this one for so long (STEP-08).
+    Since(i128),
+    /// This one lasts as long as a sequence of its own (STEP-28).
+    Lasting,
+    /// This one is over since so long: the last step of all (STEP-19), or a part of a `together` (STEP-26).
+    Over(i128),
+    /// It is in a `repeat` that has so many rounds behind this one (STEP-24).
+    Rounds(i32),
+}
+
+impl Standing {
+    /// How long it has waited, or been over.
+    pub(super) fn ago(self) -> Option<i128> {
+        match self {
+            Standing::Since(ago) | Standing::Over(ago) => Some(ago),
+            Standing::Not | Standing::Lasting | Standing::Rounds(_) => None,
+        }
+    }
+}
+
 /// What the state of a program holds between two ticks, each at its place.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Cells {
     /// The number of the instance at the end of each way; 0 is the top level and at no end.
     ways: BTreeMap<Way, usize>,
@@ -151,7 +226,8 @@ pub(crate) struct Cells {
     pub(super) lifted: BTreeSet<Way>,
     /// For the instance of a `for-each`, the element in each of its lanes; none in a free one.
     pub(super) elements: BTreeMap<usize, Vec<Option<Element>>>,
-    /// The cells of names and of `prev`, and the value each `every-when` holds (EVERY-03).
+    /// The cells of names, of `prev` and of the operators with state (STATE-02), and the value each `every-when`
+    /// holds (EVERY-03).
     pub(super) values: BTreeMap<Key, Column>,
     /// What each `readback` holds beside the cell of what it reads (GPU-53).
     pub(super) readbacks: BTreeMap<Key, Held>,
@@ -163,19 +239,16 @@ pub(crate) struct Cells {
     pub(super) branches: BTreeMap<Key, Vec<Branch>>,
     /// For each `xfade` with a `:time` the cases that have a weight, in the order of the enum.
     pub(super) fades: BTreeMap<Key, Vec<Fading>>,
-    /// What each `retain` keeps.
+    /// What each `retain`, `added` and `removed` keeps.
     pub(super) retained: BTreeMap<Key, Retained>,
+    /// Where each `sequence` stands: how in each of its steps. One that has begun stands in one of them.
+    pub(super) steps: BTreeMap<Key, Vec<Standing>>,
     /// For a context and an `every-when` in it, how often the context was entered up to the last
     /// run of the body (ENTER-08); at the place of the context, so a reset around it takes it
     /// away (ENTER-06) and one inside it does not (ENTER-07).
     pub(super) seen: BTreeMap<(Key, Key), Vec<Option<u64>>>,
     /// Whether a tick has been computed: `(entered?)` on the top level (ENTER-03).
     pub(super) ran: bool,
-    /// Whether that tick, or one after it, has computed an `(entered?)` or a function value, which
-    /// can read that bit.
-    pub(super) asked: bool,
-    /// Whether a tick has computed an `(entered?)`.
-    pub(super) entered: bool,
     /// Whether another version of the program may take the state over: then also what no part of
     /// this one reads is kept.
     pub(super) keeps: bool,
@@ -184,6 +257,15 @@ pub(crate) struct Cells {
     pub(super) forced: BTreeMap<Key, Vec<bool>>,
     /// The highest generation of a place of a pool that fell away with a swap (SWAP-31).
     pub(super) dropped: u32,
+}
+
+/// Takes away what is held in these lanes.
+fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
+    for (value, &gone) in held.iter_mut().zip(lanes) {
+        if gone {
+            *value = T::default();
+        }
+    }
 }
 
 impl Cells {
@@ -309,6 +391,51 @@ impl Cells {
         }
     }
 
+    /// This instance and all that are called from there, however deep, with the lanes that lie in these lanes of it.
+    pub(super) fn within(&self, instance: usize, lanes: &[bool]) -> BTreeMap<usize, Vec<bool>> {
+        let mut out = BTreeMap::from([(instance, lanes.to_vec())]);
+        let mut todo = vec![instance];
+        while let Some(instance) = todo.pop() {
+            for (_, callee) in self.calls(instance) {
+                let lanes = &out[&instance];
+                let there = match self.elements.get(&callee) {
+                    None => lanes.clone(),
+                    Some(elements) => {
+                        let is_there = |of: &Element| lanes[of.around];
+                        elements
+                            .iter()
+                            .map(|of| of.as_ref().is_some_and(is_there))
+                            .collect()
+                    }
+                };
+                out.insert(callee, there);
+                todo.push(callee);
+            }
+        }
+        out
+    }
+
+    /// Takes away what a name holds, or the rounds of a `repeat`, in these lanes.
+    pub(super) fn forget(&mut self, at: Key, lanes: &[bool]) {
+        if let Some(cell) = self.values.get_mut(&at) {
+            off(&mut cell.active, lanes);
+        }
+        if let Some(rounds) = self.steps.get_mut(&at) {
+            off(rounds, lanes);
+        }
+    }
+
+    /// How the sequence stands in this step in this lane.
+    pub(super) fn standing(&self, step: Key, lane: usize) -> Standing {
+        self.steps.get(&step).map_or(Standing::Not, |of| of[lane])
+    }
+
+    /// Now it stands so there, in one of so many lanes.
+    pub(super) fn stand(&mut self, step: Key, (lane, lanes): (usize, usize), standing: Standing) {
+        let of = self.steps.entry(step);
+        of.or_insert_with(|| vec![Standing::Not; lanes])[lane] = standing;
+    }
+
     /// Whether a kernel had the elements of this `for-each`, and so has not told which ones they are.
     pub(super) fn are_untold(&self, instance: usize) -> bool {
         let mut elements = self.elements.get(&instance).into_iter().flatten().flatten();
@@ -325,27 +452,37 @@ impl Cells {
         active: &[bool],
     ) -> (Vec<usize>, Vec<bool>) {
         let held = self.elements.entry(instance).or_default();
-        // Most stand where they stood in the tick before.
-        let stays = |k: usize| held.get(k).and_then(Option::as_ref) == now.get(k);
-        let stays: Vec<bool> = (0..now.len()).map(stays).collect();
-        let mut before: HashMap<Element, usize> = HashMap::new();
-        for (lane, of) in held.iter_mut().enumerate() {
-            let stays = stays.get(lane) == Some(&true);
-            if let Some(element) = of.take_if(|element| !stays && active[element.around]) {
+        // Most elements come in the order of their lanes, as in the run before: those need no map.
+        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
+        let mut stays = vec![false; held.len()];
+        let mut next = 0;
+        for element in &now {
+            let near = next..held.len().min(next + NEAR);
+            let lane = near
+                .into_iter()
+                .find(|&lane| held[lane].as_ref() == Some(element));
+            if let Some(lane) = lane {
+                (stays[lane], next) = (true, lane + 1);
+            }
+            lanes.push(lane);
+        }
+        let mut before: HashMap<Element, usize, Quick> = HashMap::default();
+        for (lane, of) in held
+            .iter_mut()
+            .enumerate()
+            .filter(|&(lane, _)| !stays[lane])
+        {
+            if let Some(element) = of.take_if(|element| active[element.around]) {
                 before.insert(element, lane);
             }
         }
-        let mut lanes: Vec<Option<usize>> = Vec::with_capacity(now.len());
-        for (k, element) in now.iter().enumerate() {
-            if stays[k] {
-                lanes.push(Some(k));
-                continue;
+        for (element, lane) in now.iter().zip(&mut lanes) {
+            if lane.is_none()
+                && let Some(there) = before.remove(element)
+            {
+                held[there] = Some(element.clone());
+                *lane = Some(there);
             }
-            let lane = before.remove(element);
-            if let Some(lane) = lane {
-                held[lane] = Some(element.clone());
-            }
-            lanes.push(lane);
         }
         let mut gone = vec![false; held.len()];
         for &lane in before.values() {
@@ -403,9 +540,12 @@ impl Cells {
                 fading.value.grow(lanes);
                 fading.weight.resize(lanes, 0.0);
             }
-            for (_, retained) in self.retained.range_mut(range) {
+            for (_, retained) in self.retained.range_mut(range.clone()) {
                 retained.values.grow(lanes);
                 retained.entries.resize(lanes, Vec::new());
+            }
+            for (_, standing) in self.steps.range_mut(range) {
+                standing.resize(lanes, Standing::Not);
             }
             let contexts = ((instance, 0), (0, 0))..((instance + 1, 0), (0, 0));
             for (_, seen) in self.seen.range_mut(contexts) {
@@ -425,13 +565,6 @@ impl Cells {
             for key in inside {
                 if !map.get_mut(&key).is_some_and(&mut keep) {
                     map.remove(&key);
-                }
-            }
-        }
-        fn off<T: Default>(held: &mut [T], lanes: &[bool]) {
-            for (value, &gone) in held.iter_mut().zip(lanes) {
-                if gone {
-                    *value = T::default();
                 }
             }
         }
@@ -465,6 +598,10 @@ impl Cells {
             some_go_on
         });
         clear(&mut self.branches, range.clone(), |held| {
+            off(held, lanes);
+            some_go_on
+        });
+        clear(&mut self.steps, range.clone(), |held| {
             off(held, lanes);
             some_go_on
         });

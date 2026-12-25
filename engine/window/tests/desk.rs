@@ -2,7 +2,7 @@
 //! comes back. What a program gives is not stated here (AGENTS.md rule 30).
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Vec2};
-use fugator::command::{LOSS, Placed, Shown, Told};
+use fugator::command::{At, LOSS, Placed, Reason, Shown, State, Told};
 use fugator::picture::Picture;
 use fugator::{Size, Texels, Value};
 use fugator_window::areas::Areas;
@@ -42,6 +42,7 @@ impl Table {
                 value: None,
                 effects: Vec::new(),
                 picture: None,
+                no_picture: None,
             },
             picture: Some(picture),
             late: 0,
@@ -210,6 +211,7 @@ fn words(asked: &[Asked]) -> (String, String) {
 fn took(line: &str) -> Told {
     Told::Took {
         at: 1,
+        after: 1,
         line: line.to_string(),
     }
 }
@@ -384,7 +386,7 @@ fn a_swap_keeps_what_was_moved() {
 fn a_loss_waits_for_a_word() {
     let mut table = Table::new(PROGRAM);
     table.is_told(Told::Kept {
-        reason: LOSS.to_string(),
+        reason: LOSS.into(),
         findings: Vec::new(),
     });
     table.is_told(took("speed 1.0"));
@@ -401,7 +403,7 @@ fn a_loss_waits_for_a_word() {
 fn a_version_that_waits_is_not_forgotten() {
     let mut table = Table::new(PROGRAM);
     table.is_told(Told::Kept {
-        reason: "no reason".to_string(),
+        reason: "no reason".into(),
         findings: Vec::new(),
     });
     table.is_told(took("speed 1.0"));
@@ -415,6 +417,48 @@ fn a_version_that_waits_is_not_forgotten() {
     assert!(!table.shows("no reason"));
 }
 
+/// A reason names the word and the place that give it, where there is one.
+#[test]
+fn a_reason_names_its_place() {
+    let mut table = Table::new(PROGRAM);
+    let at = At {
+        word: Some("hel".to_string()),
+        file: "a.fuga".to_string(),
+        line: 2,
+    };
+    table.is_told(Told::Stops(Reason {
+        says: "no reason".to_string(),
+        at: Some(at),
+    }));
+    assert!(table.shows("no reason: hel, a.fuga line 2"));
+}
+
+/// How it is with a device stands there as long as the program has it and performs.
+#[test]
+fn a_device_that_is_gone_is_told() {
+    let mut table = Table::new(PROGRAM);
+    let is = |state| Told::Device {
+        name: "pult".to_string(),
+        state,
+    };
+    table.is_told(is(State::Gone("no cable".to_string())));
+    assert!(table.shows("pult is gone: no cable"));
+    table.is_told(is(State::Open("port 9000".to_string())));
+    assert!(table.shows("pult: port 9000") && !table.shows("no cable"));
+    table.is_told(is(State::Closed));
+    assert!(!table.shows("pult"));
+    table.is_told(is(State::Gone("no cable".to_string())));
+    table.is_told(Told::Missed {
+        device: "licht".to_string(),
+        message: "/x 1".to_string(),
+        reason: "no reason".to_string(),
+    });
+    assert!(table.shows("licht /x 1: no reason"));
+    table.desk.hears(News::Ended(None));
+    table.frame(Vec::new());
+    assert!(!table.shows("pult"));
+}
+
 /// However much there is to say, the picture, the Controls and what one can do keep their place.
 #[test]
 fn many_findings_leave_room() {
@@ -426,7 +470,7 @@ fn many_findings_leave_room() {
         line,
     };
     table.is_told(Told::Kept {
-        reason: LOSS.to_string(),
+        reason: LOSS.into(),
         findings: (1..100).map(finding).collect(),
     });
     let button = table.place("take the new one all the same");
@@ -439,7 +483,7 @@ fn many_findings_leave_room() {
 #[test]
 fn nothing_is_asked_for_where_nothing_performs() {
     let mut table = Table::new(PROGRAM);
-    table.is_told(Told::Stops("no reason".to_string()));
+    table.is_told(Told::Stops("no reason".into()));
     table.desk.hears(News::Ended(None));
     table.frame(Vec::new());
     assert!(table.shows("no reason"));

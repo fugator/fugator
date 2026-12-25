@@ -45,9 +45,9 @@ Ein `prev` auf einen Namen, der außerhalb des Startwerts gebunden ist, liest nu
   (prev a (prev tempo 0)))
 ```
 
-Über einem Loch `_` weiß das Modell nicht, ob das innere `prev` auf einen Namen zurückblickt ([[PREV-05]]):
+Über einem Loch `_` legt das innere `prev` keine Zelle an, und der Prüfer hat an ihm nichts zu melden ([[HOLE-04]]):
 
-```fuga clean open=holes
+```fuga clean value=0,1,1 unfinished=2
 (let [a 1]
   (prev a (prev _ 0)))
 ```

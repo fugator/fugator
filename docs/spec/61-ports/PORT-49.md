@@ -21,6 +21,13 @@ Satz N96 zu F5 ([[ADR-0124]]).
 (output wand 0.5)
 ```
 
+Eine `Venue` ist keiner, ihre `Output` sind welche ([[DEVICE-73]]):
+
+```fuga finding=E-PORT-04@2 size=1x1
+(Venue saal (Output wand :display 1))
+(output saal (generate (rel 1.0) (fn [p] 1.0)))
+```
+
 Der eigene Ausgang einer Island ist auch keiner; an ihn sendet sie:
 
 ```fuga finding=E-PORT-04@2

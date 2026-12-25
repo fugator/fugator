@@ -10,19 +10,29 @@ decisions:
 
 > Ist das Keyword hinter `:blend` erst im Lauf ein anderes, scheitert der Aufruf in diesem Tick.
 
-Satz S13 aus F5 ([[ADR-0104]], ohne Karte; beantwortet [[NR-05]]). Das Keyword darf im Lauf feststehen: Hier gibt es ein `fn`, und der Text hinter `:blend` zeigt es nicht ([[DRAW-95]]). Ein Ausdruck, der scheitert, hat in diesem Tick keinen Wert, wie bei [[RASTER-24]]; was dann aussetzt, sagt `ne-abschluss.md` 5.2b, und das Modell hält an (Kasten `failure` in [[67-rasters]]):
+Satz S13 aus F5 ([[ADR-0104]], ohne Karte; beantwortet [[NR-05]]). Das Keyword darf im Lauf feststehen: Hier gibt es ein `fn`, und der Text hinter `:blend` zeigt es nicht ([[DRAW-95]]). Ein Ausdruck, der scheitert, hat in diesem Tick keinen Wert, wie bei [[RASTER-24]]; was dann aussetzt, sagt [[88-failure]]:
 
-```fuga clean open=failure size=2x2
+```fuga clean value=_ size=2x2
 (let [art (fn [k] k)]
   (draw (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)]) :blend (art :mix) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
 ```
 
 Der Aufruf scheitert, auch wo keine Form einen Probepunkt deckt, und ebenso an `draw-strokes`:
 
-```fuga clean open=failure size=2x2
+```fuga clean value=_ size=2x2
 (defrecord Spur (curve (Curve Vec2)) (width Float) (color Color))
 (let [art (fn [k] k)]
   (draw-strokes (list Spur) :blend (art :mix)))
+```
+
+Der Fehler heißt `"blend"` ([[FAIL-18]]):
+
+```fuga clean value="blend" size=2x2
+(let [art (fn [k] k)
+      m (mesh [(vec2 -1.0 1.0) (vec2 1.0 1.0) (vec2 -1.0 -1.0)])]
+  (match (catch (draw m :blend (art :mix) :fragment (fn [f i] (rgb 1.0 1.0 1.0))))
+    ((Ok v) "ok")
+    ((Err f) f.text)))
 ```
 
 Mit einer der vier Arten rechnet es:
@@ -37,9 +47,9 @@ Mit einer der vier Arten rechnet es:
 ```python
 def blend_of(options, node):
     """The way to mix: :over without :blend. Another keyword, which the checker did not see, fails the call in this
-    tick (box failure)."""
+    tick."""
     blend = options[':blend'].text if ':blend' in options else ':over'
     if blend not in BLENDS:
-        not_modelled('failure', f'{node.items[0].text} in Zeile {node.line} mischt mit {blend}')
+        failed('blend')
     return blend
 ```

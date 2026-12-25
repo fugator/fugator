@@ -163,7 +163,7 @@ def scan_every(node, scope, owner, facts):
     if every_when_parts(whole) is None:
         facts.malformed.append((node.line, 'every ist nicht als (every n körper) geschrieben'))
         return apart(node, node.items[1:], scope, owner, facts)
-    if not counted(node.items[1]):
+    if not counted(node.items[1]) and not unwritten(node):
         facts.note('miscounted', node)                   # E-FORM-03 (EVERY-21)
         return apart(node, node.items[1:], scope, owner, facts)
     facts.note('everys', node)

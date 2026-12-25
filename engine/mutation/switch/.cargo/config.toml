@@ -1,0 +1,3 @@
+# Into the one folder that git and `spec.py risk` leave out.
+[build]
+target-dir = "../../target/switch"

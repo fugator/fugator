@@ -113,7 +113,7 @@ fn rehearsed(record: &str, ticks: usize) -> Vec<Option<Picture>> {
     };
     let pictures = ticks
         .iter()
-        .map(|tick| tick.value.as_ref().and_then(Picture::of));
+        .map(|tick| tick.value.as_ref().and_then(|of| Picture::of(of).ok()));
     pictures.collect()
 }
 

@@ -73,7 +73,7 @@ Der `for-each` rechnet seine Sammlungen und daraus die Zeilen: je Element, was e
 @form('for-each')
 def eval_for_each(node, env, run):
     pairs, options, body = each_parts(node)
-    collections = [evaluate(c, env, run) for name, c in pairs]
+    collections = all_of([tried(evaluate, c, env, run) for name, c in pairs])
     rows = rows_of(node, collections, options)
     top_level_runs(run)                                  # like a fn: a :key may read the bit of the top level in a later tick
     keys = [key_of(node, row, collections[0], options, env, run) for row in rows]
@@ -83,7 +83,7 @@ def eval_for_each(node, env, run):
     for row, place in zip(rows, places):
         inner = bound(node, row, env, place, run)
         entering(place, run)
-        results.append(evaluate_body([placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
+        results.append(tried(evaluate_body, [placed(e, place + (AT,) + written(e.path)) for e in body], inner, there))
     ended(node, places, run)
-    return result_of(node, collections[0], rows, results, run)
+    return result_of(node, collections[0], rows, all_of(results), run)    # one missing, all missing (EACH-37)
 ```

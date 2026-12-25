@@ -35,6 +35,24 @@ Ebenso eine Liste in Klammern, `append` und ein Pool:
   (for-each [x ps] (count (append (pool Float :capacity 2 :domain :cpu) [x]))))
 ```
 
+Ebenso eine Liste in einer Instanz von `Lerp`, mit der `mix` dort mischt ([[IFACE-28]]):
+
+```fuga finding=E-GPU-04@3 size=2x1
+(defrecord Stufe (n Float))
+(instance Lerp Stufe (lerp [a b w] (Stufe :n (sum [a.n b.n]))))
+(generate (rel 1.0) (fn [p] (let [s (mix (Stufe :n p.uv.x) (Stufe :n 1.0) 0.5)] s.n)))
+```
+
+Eine Methode am Wert eines Texels nimmt die Instanz für dessen Typ, hier `Float` ([[GPU-79]], [[IFACE-11]]). Dass die für `Int` eine Liste anlegt, ist dort kein Fehler:
+
+```fuga clean value=2x1[0.25;0.75] size=2x1
+(definterface Hell [t] (hell [(x t)] -> (Option Float)))
+(instance Hell Int (hell [n] (first [0.5 0.25])))
+(instance Hell Float (hell [x] (Some x)))
+(let [a (generate (rel 1.0) (fn [p] p.uv.x))]
+  (generate (rel 1.0) (fn [p] (or-else (hell (texel a p.px)) 0.0))))
+```
+
 ## Modell
 
 ```python

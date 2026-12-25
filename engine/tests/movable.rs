@@ -4,7 +4,7 @@
 use std::ops::ControlFlow;
 
 use fugator::movable::{Control, Movable};
-use fugator::play::{Host, play};
+use fugator::play::{Host, Incoming, play};
 use fugator::{Finding, Program, Tick, Value};
 
 fn movable(text: &str) -> Option<Movable> {
@@ -73,11 +73,11 @@ struct Moves {
 impl Host for Moves {
     fn begins(&mut self, _: &[Finding]) {}
 
-    fn comes_in(&mut self, k: u64) -> Option<Vec<String>> {
-        (k == 0).then(|| self.lines.clone())
+    fn comes_in(&mut self, k: u64) -> Option<Vec<Incoming>> {
+        (k == 0).then(|| self.lines.iter().cloned().map(Incoming::Line).collect())
     }
 
-    fn judged(&mut self, _: u64, line: &str, judged: Result<(), &'static str>) {
+    fn judged(&mut self, _: u64, _: &Incoming, line: &str, judged: Result<(), &'static str>) {
         self.judged.push((line.to_string(), judged));
     }
 

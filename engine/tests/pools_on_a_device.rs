@@ -201,6 +201,8 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
     let with = |body: &str| {
         format!(
             "(defenum M (N) (U Float))
+             (defenum H (E) (L (List Float)))
+             (defrecord R (l (List Float)) (y Float))
              (defop one [(l (List Int))] -> Int 1)
              (let [t (+ (prev t 0) 1) xs (pool Float :capacity 3 :init (fn [i] (float i)))]
                (for-each [x xs :index i] {body}))"
@@ -222,6 +224,8 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(sum (if (< x 1.0) (range 2) (if (< (/ 1.0 x) 1.0) (range 1) (range 0))))",
         "(count (filter (filter (range 4) (fn [k] (< 0 k))) (fn [k] (< (/ 1.0 (float k)) 1.0))))",
         "(if (< x 1.0) 0 (let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5)))))",
+        "(if (< x 1.0) x (let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y))",
+        "(match (if (< x 1.0) (E) (L (for-each [k (range 2)] (/ (float k) x)))) ((L l) x) (_ 0.5))",
     ] {
         let text = with(body);
         assert_eq!(on_a_device(&text, 3).0, without(&text, 3), "{text}");
@@ -233,6 +237,13 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
         "(if (every-when (< x 1.0) (< (/ 1.0 x) 1.0)) x x)",
         "(let [y (if (< (/ 1.0 x) 1.0) (if (entered?) 1 2) 3)] t)",
         "(let [y (/ 1.0 x)] (one (for-each [k (range 2)] (if (< y 1.0) k 5))))",
+        // A list that no one reads, by itself or in a value of which another part is read.
+        "(match (for-each [k (range 1)] (/ 1.0 x)) (l x))",
+        "(match (if (< x 5.0) (for-each [k (range 1)] (/ 1.0 x)) (for-each [k (range 1)] 2.0)) (_ 0.5))",
+        "(let [r (R :l (for-each [k (range 2)] (/ (float k) x)) :y x)] r.y)",
+        "(let [r (with (R :l (for-each [k (range 2)] (/ (float k) x)) :y x) :y 2.0)] r.y)",
+        "(match (L (for-each [k (range 2)] (/ (float k) x))) ((L l) x) (_ 0.5))",
+        "(match (Some (for-each [k (range 2)] (/ (float k) x))) ((Some l) x) ((None) 0.5))",
     ] {
         let text = with(body);
         let outcome = run(&Program::new(&text), &Recording::ticks(3));
@@ -245,20 +256,60 @@ fn what_is_not_finite_stops_where_an_element_needs_it() {
     }
 }
 
+/// GPU-79, STATE-06: a body on the GPU reads a single value of the GPU as its number, and so compares what it makes of
+/// that like what it makes of a number from the CPU. In a value that comes from outside it is one of the GPU still
+/// (NR-121).
+#[test]
+fn what_a_body_makes_of_a_value_on_the_gpu_is_compared() {
+    let with = |body: &str, side: &str| {
+        format!(
+            "(defrecord R (g Float))
+             (defop moved [(x a)] -> Bool (changed? x))
+             (let [t (+ (prev t 0) 1) xs (pool Float :capacity 3 :init (fn [i] (float i)))
+                   ps (append (prev ps (pool Float :capacity 2 :overflow :ring {side}))
+                              (for-each [i (range (mod t 2))] (float t)))
+                   s (sum ps) some (Some s)]
+               (for-each [x xs :index i] {body}))"
+        )
+    };
+    let cpu = ":domain :cpu";
+    for body in [
+        "(changed? (Some s))",
+        "(changed? (R :g s))",
+        "(changed? (if (< x 1.0) (Some s) (None)))",
+        "(let [o (Some s)] (if (changed? o) x 2.0))",
+        "(moved (* x s))",
+    ] {
+        let outcome = without(&with(body, cpu), 5);
+        assert_eq!(without(&with(body, ""), 5), outcome, "{body}");
+        assert_eq!(on_a_device(&with(body, ""), 5).0, outcome, "{body}");
+    }
+    for body in ["(changed? some)", "(moved some)"] {
+        let text = with(body, "");
+        assert!(shown(&run(&Program::new(&text), &Recording::ticks(5))).contains("Stop"));
+        assert!(on_a_device(&text, 5).0.contains("Stop"), "{text}");
+        assert_eq!(
+            on_a_device(&with(body, cpu), 5).0,
+            without(&with(body, cpu), 5)
+        );
+    }
+}
+
 /// ADR-0054 sentence 2: what has no kernel yet stops, though the CPU computes it.
 #[test]
 fn what_has_no_kernel_stops() {
     for body in [
-        "(xfade (if (< x 1.0) (N) (U x)) :time 0.1 ((N) 0.5) ((U y) y))",
         "(count (iterate (range 2) 2 (fn [y i] (range 3))))",
-        "(if (= (iterate (seconds 1.0) 2 (fn [y i] (seconds 2.0))) (seconds 2.0)) x 0.5)",
-        "(let [a (T :d (seconds 1.0) :x x) b (iterate a 2 (fn [y i] (with y :d (seconds 2.0))))]
-           (if (= b.d a.d) x 0.5))",
+        "(every-when (< x 1.0) (seconds tick-dt))",
+        "(seconds (iterate (seconds 1.0) 2 (fn [d i] (seconds x))))",
+        "(texel (let [r (if (< x 1.0) img (prev r img))] r) (ivec2 0 0))",
+        "(let [near (fn [by] (bounded (filter (range 3) (fn [i] (< (float i) (+ x by)))) 3))]
+           (sum (for-each [a (near 1.0) b (near 2.0)] (* a b))))",
     ] {
         let text = format!(
-            "(defenum M (N) (U Float))
-             (defrecord T (d Duration) (x Float))
-             (let [xs (pool Float :capacity 3 :init (fn [i] (float i)))] (for-each [x xs] {body}))"
+            "(let [xs (pool Float :capacity 3 :init (fn [i] (float i)))
+                   img (fill (pixels 2 1) 0.5)]
+               (for-each [x xs] {body}))"
         );
         let alone = without(&text, 2);
         let (outcome, kernels) = on_a_device(&text, 2);

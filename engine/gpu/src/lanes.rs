@@ -1,12 +1,7 @@
 //! Values of one type, one for each lane, as they go to the GPU and come back.
 
 /// The type of the values in a lane.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Int,
-    Float,
-    Bool,
-}
+pub use fugator::kernel::Kind;
 
 /// The values of one type, one for each lane.
 #[derive(Clone, Debug)]
