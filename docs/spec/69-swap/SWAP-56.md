@@ -350,10 +350,14 @@ Ein Aufruf, durch den beide Stellen gehen, ist der Fall nicht; seine Eingänge f
 def wire(place, side):
     """The cell of the name that stands at this place of the run, whether or not it holds one; None where no name of a
     binding stands there."""
-    node, around = side.nodes[site((place, None))], place_beside(place, ())
+    node = side.nodes[site((place, None))]
     b = binding_at(node, side) if is_name(node) else None
-    if b is None or b.name != node.text:
-        return None
+    return name_in_run(b, place, side) if b and b.name == node.text else None
+
+
+def name_in_run(b, place, side):
+    """The cell of a name that is used at this place of the run."""
+    around = place_beside(place, ())
     while around and isinstance(around[-2], tuple):      # in an element: its own name, or one bound in it or outside
         loop = written(around[:-2])
         if b.place == loop:
@@ -411,7 +415,5 @@ def handed_over(state, top):
                 out += [(c, cell) for c in state if name in homes(c)]
             elif name and cell in state:
                 out += [(cell, there) for there in homes(name) if keeps_value(there, top.b)]
-    for cell, there in out:
-        type_stays(top, cell, there)
-    return out
+    return [(cell, there) for cell, there in out if takes_over(cell, there, top, state)]
 ```

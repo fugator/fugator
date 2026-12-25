@@ -11,7 +11,7 @@ source: "Schritt 4"
 
 > In beiden Fällen nur bei verträglichem Typ, sonst entscheidet E17.
 
-Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an:
+Aus Schritt 4, Satz 4 ([[ADR-0074]], Satz N42). Was E17 entscheidet, gehört zum Ablauf eines Swaps (Kasten `shapes` in [[69-swap]]); das Modell nimmt eine Zelle nur, wo ihr Typ gleich bleibt, und hält sonst an; nur eine Zelle auf der GPU beginnt dann neu ([[SWAP-63]]):
 
 ```fuga clean open=shapes ticks=4
 (let [n (+ (prev n 0) 1)]
