@@ -246,12 +246,12 @@ Auch ein `fn`, das ein solcher Operator zurückgibt, behält den Typ des Aufrufs
 
 Ein Operator, der sich selbst ruft, darf dabei eine Funktion um die andere legen:
 
-```fuga finding=E-GPU-07@6 open=native-code
+```fuga finding=E-GPU-07@5,E-GPU-07@6 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
 (defop oft [(f (Fn [Float] Bool)) (n Int)] -> Int
   (if (< n 1) (let [ps (filter (pool Float :capacity 2) f)] n)
-      (oft (fn [x] (f x)) (- n 1))))
+      (oft (fn [x] (if (hell (* x 2.0)) (f x) false)) (- n 1))))
 (oft hell 2)
 ```
 
@@ -267,15 +267,16 @@ Läuft davon nur ein Teil über dem Pool, zählt auch nur der; hier läuft `hell
 (oft klein hell 2)
 ```
 
-```fuga clean open=native-code
+Reicht er eine nur weiter, bleibt sie, was sie ist:
+
+```fuga finding=E-GPU-07@4 open=native-code
 (defnative hell [(x Float)] -> Bool
   :crate "fugator-test" :symbol "hell")
-(defop klein [(x Float)] -> Bool (< x 1.0))
-(defop nur [(f (Fn [Float] Bool)) (g (Fn [Float] Bool))] -> (Fn [Float] Bool)
+(defop zu [(f (Fn [Float] Bool))] -> (Fn [Float] Bool)
   (fn [x] (f x)))
 (defop mal [(f (Fn [Float] Bool)) (n Int)] -> Int
   (let [ps (filter (pool Float :capacity 2) f)] (if (< n 1) n (mal f (- n 1)))))
-(mal (nur klein hell) 2)
+(mal (zu hell) 2)
 ```
 
 Auch ein Typ darf dabei um den anderen kommen; jedem Aufruf folgt der Prüfer einmal:
