@@ -36,7 +36,10 @@ impl Swap<'_, '_> {
         taken: Vec<bool>,
     ) -> Result<(), &'static str> {
         let of = Of::Readback(node);
-        if !self.goes_on(pair, of, [node, other], other, None)? {
+        // What it read last says for all that it holds where that lies.
+        let last = self.whole.values.get(&(pair.instances[OLD], node));
+        let last = last.filter(|column| column.active.contains(&true));
+        if !self.goes_on(pair, of, [node, other], other, last)? {
             return self.loses(lying, of, None);
         }
         self.waiting.push(Waiting {
@@ -77,9 +80,6 @@ impl Swap<'_, '_> {
             if !held.lanes().contains(&true) {
                 continue;
             }
-            if held.looks_back(before, now) {
-                self.lost = self.lost.max(self.is_a_loss(of.lying, own, None)?);
-            }
             let instances = [of.from.0, of.to.0];
             let calls = [of.lying.calls, of.calls];
             let pair = Pair::of_a_cell(instances, calls, [of.lying.there, of.there]);
@@ -87,6 +87,10 @@ impl Swap<'_, '_> {
                 if column.active.contains(&true) {
                     *column = self.refitted(&pair, own, nodes, Cell::Start(start), column, None)?;
                 }
+            }
+            // Also what falls away here had to fit before.
+            if held.looks_back(before, now) {
+                self.lost = self.lost.max(self.is_a_loss(of.lying, own, None)?);
             }
             let at = self.moved(of.from, of.to);
             let there = self.to.readbacks.entry(at).or_default();

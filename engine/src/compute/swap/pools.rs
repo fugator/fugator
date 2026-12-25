@@ -523,7 +523,7 @@ impl Refit<'_, '_> {
                     &Role::Prev {
                         target: Target::Name(used),
                         start,
-                        ..
+                        delay: None,
                     } if scoped.uses[used].binding == binding => start,
                     _ => None,
                 })

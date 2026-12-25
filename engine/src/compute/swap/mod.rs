@@ -433,6 +433,14 @@ fn are_called_alike(sides: [Side<'_>; 2], nodes: [usize; 2]) -> bool {
     text(OLD) == text(NEW)
 }
 
+/// Whether nothing fixes a part of the type at one of these nodes.
+pub(crate) fn is_one_open(sides: [Side<'_>; 2], nodes: [usize; 2]) -> bool {
+    let mut held = [OLD, NEW]
+        .iter()
+        .filter_map(|&side| sides[side].checked.held.get(&nodes[side]));
+    held.any(|of| of.is_open)
+}
+
 /// The keys of what this instance holds.
 fn range_of(instance: usize) -> RangeInclusive<Key> {
     (instance, 0)..=(instance, usize::MAX)

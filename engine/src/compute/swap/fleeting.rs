@@ -738,14 +738,19 @@ impl<'v> Swap<'v, '_> {
         let is_unnamed = !matches!(of, Of::Name(_));
         let side = self.side_of(pair.there[OLD], of, column);
         if side == Side::There {
-            let is_a_pool = matches!(column, Some(of) if matches!(of.data, Data::Pool(_)));
-            let leaves = match is_a_pool {
-                true => {
-                    let version = &self.versions[NEW];
-                    let from = (begins, pair.calls[NEW]);
-                    self.ways[NEW].lie_here(version, from)?
+            let pools = column.filter(|of| matches!(of.data, Data::Pool(_)));
+            let from = (begins, pair.calls[NEW]);
+            let leaves = match pools.and_then(told_by) {
+                Some(held) if self.is_a_readback(of) => {
+                    // It reads from the GPU only (GPU-71), so what it holds stays. Where the program makes pools on both
+                    // sides, the model lets it begin anew (#857).
+                    if held != Side::Here && !self.versions[NEW].lies_there(begins) {
+                        return Err(FAULT);
+                    }
+                    false
                 }
-                false => pair.there == [true, false],
+                Some(_) => self.ways[NEW].lie_here(&self.versions[NEW], from)?,
+                None => pair.there == [true, false],
             };
             if leaves {
                 return Ok(false);
@@ -754,7 +759,7 @@ impl<'v> Swap<'v, '_> {
         let same = self.same_type(nodes, pair.varied);
         if let (Err(SHAPES), true) = (same, side != Side::Here) {
             let sides = self.versions.each_ref().map(|of| of.side);
-            if super::are_called_alike(sides, nodes) {
+            if super::are_called_alike(sides, nodes) || super::is_one_open(sides, nodes) {
                 return Err(SHAPES);
             }
             // As in [`Self::is_a_loss`].
@@ -774,5 +779,14 @@ impl<'v> Swap<'v, '_> {
             })?;
         }
         Ok(true)
+    }
+
+    /// Whether this is what a `readback` of the old version holds.
+    fn is_a_readback(&self, of: Of) -> bool {
+        let (Of::Form(node) | Of::Readback(node)) = of else {
+            return false;
+        };
+        let role = &self.versions[OLD].side.scoped.roles[node];
+        matches!(role, Role::Prev { delay: Some(_), .. })
     }
 }

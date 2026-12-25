@@ -22,6 +22,8 @@ pub(crate) struct Written {
     pub(crate) variable: bool,
     /// It holds a value on the GPU that is no pool.
     pub(crate) raster: bool,
+    /// Nothing fixes the type of a part of it, which is written `?`, or `Any` where the checker took it as unknown.
+    pub(crate) is_open: bool,
     /// It is deeper or larger than what the engine writes, and so only its beginning stands here.
     pub(crate) is_cut: bool,
     parts: usize,
@@ -109,7 +111,8 @@ impl Checker<'_, '_> {
         for (id, variables) in instances {
             let mut written = Written::default();
             let mut variables = variables.into_iter();
-            if variables.all(|(_, of)| self.write(of, 0, &mut written).is_some()) {
+            let is_written = variables.all(|(_, of)| self.write(of, 0, &mut written).is_some());
+            if is_written && !written.is_open {
                 out.insert(id, written);
             }
         }
@@ -117,7 +120,7 @@ impl Checker<'_, '_> {
     }
 
     /// The type of each expression whose value a cell can hold or a name can have, or which gives an
-    /// output its type, by its node; none where it is not known.
+    /// output its type, by its node; none where it holds what the engine carries in no cell.
     pub(super) fn held_types(&mut self) -> HashMap<usize, Written> {
         let bindings = self.scoped.bindings.iter().zip(&self.own);
         let names = bindings.filter_map(|(binding, own)| Some((binding.expression, (*own)?)));
@@ -227,6 +230,27 @@ impl Checker<'_, '_> {
         if deep > DEEPEST || out.parts > LARGEST {
             out.is_cut = true;
             return None;
+        }
+        if self.types.is_any(of) {
+            out.is_open = true;
+            out.add("Any");
+            return Some(());
+        }
+        if self.types.name(of).is_none() {
+            let elements = self.types.open_elements(of);
+            if let Some(texel) = self.types.open_texel(of) {
+                return self.write(texel, deep + 1, out);
+            }
+            let Some(elements) = elements else {
+                out.is_open = true;
+                out.add("?");
+                return Some(());
+            };
+            out.add("(");
+            out.add("List");
+            self.write(elements, deep + 1, out)?;
+            out.add(")");
+            return Some(());
         }
         let kind = match self.types.name(of)? {
             Name::Function => {
