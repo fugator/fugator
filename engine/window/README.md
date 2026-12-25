@@ -92,13 +92,15 @@ else (ADR-0158). A node without a name goes with the one in whose text it stands
 first node of a region, all in it are laid out anew with each version of the text; from then on they stay where they
 are, and a new one comes beside what it belongs to. Escape takes a node out of the hand again. The button "undo", or
 Ctrl+Z over the graph, takes back the last move, up to a hundred of them until the program begins anew, and "tidy" lets
-the whole graph lay itself out again, which "undo" takes back, too.
+the whole graph lay itself out again, which "undo" takes back, too. A line of the text that goes for a while has its
+nodes where they lay when it comes back, unless something else lies there by now.
 
 The places stand in a file beside the program, `malen.layout.json` for `malen.fuga` (`../README.md`), which the window
 reads when the program begins and writes when they change; when nothing has a place any more, it removes the file. Who
 copies a program with its order copies both. A file that cannot be read holds nothing up: the line below the graph says
-so, the graph lays itself out, and the file stays as it is until one moves a node. Whoever gives a node another name in
-an editor finds that node placed anew, and no other.
+so, the graph lays itself out, and the file stays as it is until one moves a node. That line says it, too, when the file
+cannot be written. Whoever gives a node another name in an editor finds that node placed anew, and the others where they
+were; only where there is no room for its new name between them, what follows goes down.
 
 **The graph, the picture and the Controls** are areas that one moves (ADR-0163). One takes an area by its tab, or all
 that lie over each other by the bar beside their tabs, and lets go at an edge of another area, so that it lies beside

@@ -1074,8 +1074,9 @@ wires and places as data. Without it the page goes to standard output.
   each by the name of its node: `bild`, `defop weich > t` for one in a definition, `licht (weich)` for a call
   without a name that stands in the text of `licht`. As soon as one node of a region has been moved, all in
   that region have a place. Those one has moved stay, a new one comes beside what it belongs to, and the
-  others make room only where they must. The file says nothing of the program, and where it is missing or
-  broken the graph lays itself out.
+  others make room only where they must. A line that goes and comes back finds its nodes where they lay,
+  unless something else lies there by now. The file says nothing of the program, and where it is missing
+  or broken the graph lays itself out.
 - A call is a node, what it computes leaves it at the bottom, and values that stand in the text stand in
   the node. A name in a `let` is written under its node. A form with a body, such as `for-each`, `fn` or
   `match`, is a frame around the nodes in it, and what it takes from outside comes in at its upper edge.

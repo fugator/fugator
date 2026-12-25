@@ -191,14 +191,13 @@ impl Drawn {
         (is_one && head.contains(at)).then_some(node)
     }
 
-    /// The node in whose middle this place of the sheet nearly is.
-    fn nearest(&self, at: Pos2) -> Option<usize> {
-        let far = |node: &usize| {
-            let middle = on_the_sheet(&self.layout.boxes[*node]).center();
-            middle.distance_sq(at)
-        };
-        let nodes = 0..self.graph.nodes.len();
-        nodes.min_by(|a, b| far(a).total_cmp(&far(b)))
+    /// The name of the node in whose middle this place of the sheet nearly is, of those of which this holds.
+    fn nearest(&self, at: Pos2, is_one: impl Fn(&str) -> bool) -> Option<&String> {
+        let far = |(_, of): &(&String, &graph::Rect)| on_the_sheet(of).center().distance_sq(at);
+        let nodes = self.names.iter().zip(&self.layout.boxes);
+        let nodes = nodes.filter(|(name, _)| is_one(name));
+        let nearest = nodes.min_by(|a, b| far(a).total_cmp(&far(b)));
+        nearest.map(|(name, _)| name)
     }
 
     /// The node with this name, and where on the sheet it stands.
@@ -375,12 +374,8 @@ impl Sheet {
         let held = self.held.take();
         self.held = held.and_then(|of| Some(drawn.held(same(of.node)?, of.from, of.by)));
         // Where one has put nodes somewhere, what one looks at stays where one sees it.
-        let stays = self.stays.take().or_else(|| {
-            let (view, place) = (self.view?, self.place?);
-            let middle = (place.size() / 2.0 - view.at) / view.scale;
-            let nearest = before.nearest(middle.to_pos2());
-            nearest.map(|node| before.names[node].clone())
-        });
+        let stays = self.stays.take();
+        let stays = stays.or_else(|| self.in_the_middle(&before, |_| true));
         if let Fits::Moved(view) = &mut self.fits
             && !(before.places.is_empty() && drawn.places.is_empty())
             && let Some(name) = stays
@@ -403,7 +398,18 @@ impl Sheet {
         if self.places != self.kept.places {
             self.kept.problem = self.places.keep(file).err();
             self.kept.places.clone_from(&self.places);
+            if self.kept.problem.is_some() {
+                // The line below the graph is to say this now, and not what there is to say about a node.
+                self.chosen = None;
+            }
         }
+    }
+
+    /// The name of the node that one sees nearest to the middle, of those of which this holds.
+    fn in_the_middle(&self, drawn: &Drawn, is_one: impl Fn(&str) -> bool) -> Option<String> {
+        let (view, place) = (self.view?, self.place?);
+        let middle = (place.size() / 2.0 - view.at) / view.scale;
+        drawn.nearest(middle.to_pos2(), is_one).cloned()
     }
 
     /// The nodes lie by these places from now on, and one can have those before back.
@@ -419,6 +425,10 @@ impl Sheet {
     /// Takes back the last time that one has put a node somewhere.
     fn takes_back(&mut self) {
         if let Some(places) = self.before.pop() {
+            if let Some(Ok(drawn)) = &self.drawn {
+                // One sees the node go back, and not all others go away from it.
+                self.stays = self.in_the_middle(drawn, |name| places.leaves(name, &self.places));
+            }
             self.places = places;
             self.lays_out();
         }

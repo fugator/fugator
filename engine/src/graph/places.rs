@@ -11,10 +11,11 @@
 //! Its place is counted from the one it lies with, or else from a point that all in its region share. As soon
 //! as someone has put one node of a region somewhere, all in this region have a place, so that a new line in
 //! the text does not lay out anew what one has put in order. Those that someone has put there stay
-//! (`moved`); the others make room where it is needed (`laid`).
+//! (`moved`); the others make room where it is needed (`laid`). One that the text says no longer keeps its
+//! place for the time when it says it again (`gone`), and finds another then only if something lies there.
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::ErrorKind;
+use std::io::{self, ErrorKind};
 use std::path::{Path, PathBuf};
 
 use super::layout::{Layout, Point};
@@ -35,6 +36,8 @@ pub struct Places {
     moved: BTreeMap<String, [i64; 2]>,
     /// Where the others of the same regions lie.
     laid: BTreeMap<String, [i64; 2]>,
+    /// Where those of them lay that the text says no longer.
+    gone: BTreeMap<String, [i64; 2]>,
 }
 
 /// The place of a node in its region.
@@ -42,8 +45,18 @@ pub struct Places {
 pub(super) struct Spot {
     /// From the node it lies with, or from the point that all in its region share.
     pub at: Point,
-    /// Whether someone has put it there.
-    pub is_moved: bool,
+    pub by: By,
+}
+
+/// What has given a node its place.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum By {
+    /// Someone has put it there.
+    Hand,
+    /// It lay there when the graph was laid out the last time.
+    Itself,
+    /// It lay there before the text said it no longer.
+    Before,
 }
 
 /// Where the places of a program are kept: in a file beside it.
@@ -66,7 +79,7 @@ impl Places {
     /// Keeps the places in a file. Where there are none, there is none.
     pub fn keep(&self, file: &Path) -> Result<(), String> {
         let kept = match self.is_empty() {
-            false => std::fs::write(file, self.text()),
+            false => writes_whole(file, &self.text()),
             true => std::fs::remove_file(file),
         };
         match kept {
@@ -98,6 +111,7 @@ impl Places {
         Some(Places {
             moved: list("moved")?,
             laid: list("laid")?,
+            gone: list("gone")?,
         })
     }
 
@@ -112,13 +126,13 @@ impl Places {
             let end = if lines.is_empty() { "" } else { "\n  " };
             format!("{{{lines}{end}}}")
         };
-        let (moved, laid) = (list(&self.moved), list(&self.laid));
-        format!("{{\n  \"moved\": {moved},\n  \"laid\": {laid}\n}}\n")
+        let [moved, laid, gone] = [&self.moved, &self.laid, &self.gone].map(list);
+        format!("{{\n  \"moved\": {moved},\n  \"laid\": {laid},\n  \"gone\": {gone}\n}}\n")
     }
 
     /// Whether nobody has put anything anywhere, so that the graph lays itself out.
     pub fn is_empty(&self) -> bool {
-        self.moved.is_empty() && self.laid.is_empty()
+        self.moved.is_empty() && self.laid.is_empty() && self.gone.is_empty()
     }
 
     /// For each node of the graph its place, if it has one.
@@ -127,14 +141,16 @@ impl Places {
             return vec![None; graph.nodes.len()];
         }
         let spot = |name: &String| {
-            let (moved, laid) = (self.moved.get(name), self.laid.get(name));
-            let &[x, y] = moved.or(laid)?;
+            let moved = self.moved.get(name).map(|at| (at, By::Hand));
+            let laid = || Some((self.laid.get(name)?, By::Itself));
+            let gone = || Some((self.gone.get(name)?, By::Before));
+            let (&[x, y], by) = moved.or_else(laid).or_else(gone)?;
             Some(Spot {
                 at: Point {
                     x: x as f64,
                     y: y as f64,
                 },
-                is_moved: moved.is_some(),
+                by,
             })
         };
         names(graph).iter().map(spot).collect()
@@ -152,12 +168,31 @@ impl Places {
         self.with(graph, layout, Some(node))
     }
 
+    /// Whether a node with this name stays where it is when these places take the place of those: nobody has put it
+    /// somewhere else in them, nor one that it lies with or in, nor one in it, by which its edge goes.
+    pub fn leaves(&self, name: &str, those: &Places) -> bool {
+        let (here, there) = (&self.moved, &those.moved);
+        let mut either = here.keys().chain(there.keys());
+        let is_in = |of: &str, around: &str| {
+            let rest = of.strip_prefix(around);
+            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+        };
+        let is_main = name.ends_with(&format!("({})", Kind::Main.word()));
+        let goes_with = |of: &String| is_in(name, of) || is_in(of, name);
+        !is_main && !either.any(|of| here.get(of) != there.get(of) && goes_with(of))
+    }
+
     fn with(&self, graph: &Graph, layout: &Layout, node: Option<usize>) -> Places {
         let mut out = Places {
             moved: self.moved.clone(),
             laid: BTreeMap::new(),
+            gone: self.gone.clone(),
         };
+        out.gone.extend(self.laid.clone());
         let names = names(graph);
+        for name in &names {
+            out.gone.remove(name);
+        }
         let around = node.map(|node| graph.nodes[node].parent);
         let mut points: HashMap<Option<usize>, Option<Point>> = HashMap::new();
         for (k, name) in names.into_iter().enumerate() {
@@ -182,6 +217,18 @@ impl Places {
         }
         out
     }
+}
+
+/// Puts a file with this text in the place of the one that is there, which stays until the new one is all there. That it
+/// has come to the disk is not waited for: a picture would come too late for it.
+fn writes_whole(file: &Path, text: &str) -> io::Result<()> {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let part = file.with_file_name(format!(".{name}.{}.part", std::process::id()));
+    let written = std::fs::write(&part, text).and_then(|()| std::fs::rename(&part, file));
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
 }
 
 /// The upper left corner around all that lies in a region, or on the sheet.

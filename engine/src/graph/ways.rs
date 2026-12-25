@@ -103,15 +103,21 @@ impl Ways {
         let mut x = from.x;
         for _ in 0..TRIES {
             x = self.lane([from.x, to.x], [high, low]);
+            let before = (low, high);
             let over = |y: f64, end: f64| self.is_over_one(y, [x.min(end), x.max(end)]);
-            let (lower, upper) = (over(low, from.x), over(high, to.x));
-            if let Some([_, bottom]) = lower {
+            for _ in 0..TRIES {
+                let Some([_, bottom]) = over(low, from.x) else {
+                    break;
+                };
                 low = bottom + LANE;
             }
-            if let Some([top, _]) = upper {
+            for _ in 0..TRIES {
+                let Some([top, _]) = over(high, to.x) else {
+                    break;
+                };
                 high = top - LANE;
             }
-            if lower.is_none() && upper.is_none() {
+            if (low, high) == before {
                 break;
             }
         }
@@ -136,23 +142,19 @@ impl Ways {
     /// neither a box, nor a wire that leads up or comes from elsewhere.
     fn beside(&self, from: Point, x: f64, [top, bottom]: [f64; 2]) -> Option<f64> {
         let there = |b: &&Rect| b.y < bottom && b.bottom() > top;
-        let there: Vec<&Rect> = self.boxes.iter().filter(there).collect();
+        let boxes = self.boxes.iter().filter(there);
+        let boxes: Vec<[f64; 2]> = boxes.map(|b| [b.x, b.right()]).collect();
         let wires = self.beside.iter();
         let wires =
             wires.filter(|([_, high, low], of)| *of != from && *high < bottom && *low > top);
         let wires = wires.map(|(wire, _)| wire).chain(self.meets([top, bottom]));
         let wires: Vec<f64> = wires.map(|[x, ..]| *x).collect();
-        let is_free = |at: f64| {
-            let mut met = there.iter();
-            at >= self.left
-                && !met.any(|b| at > b.x - NEAR && at < b.right() + NEAR)
-                && !wires.iter().any(|x| (at - x).abs() < NEAR)
-        };
-        let sides = there
+        let taken = Taken::by(self.left, &boxes, (&wires, NEAR));
+        let sides = boxes
             .iter()
-            .flat_map(|b| [b.x - BESIDE, b.right() + BESIDE]);
+            .flat_map(|[left, right]| [left - BESIDE, right + BESIDE]);
         let lanes = wires.iter().flat_map(|x| [x - LANE, x + LANE]);
-        let free = sides.chain(lanes).filter(|&at| is_free(at));
+        let free = sides.chain(lanes).filter(|at| taken.is_free(at));
         nearest(free, |at| (at - x).abs())
     }
 
@@ -171,11 +173,7 @@ impl Ways {
         let wires = wires.filter(|[_, top, bottom]| *top < low && *bottom > high);
         let wires = wires.chain(self.meets([high, low]));
         let wires: Vec<f64> = wires.map(|[x, ..]| *x).collect();
-        let is_free = |at: &f64| {
-            let is_beside = |[left, right]: &[f64; 2]| *at <= left - NEAR || *at >= right + NEAR;
-            let is_apart = |x: &f64| (at - x).abs() > LANE - 0.5;
-            *at >= self.left && boxes.iter().all(is_beside) && wires.iter().all(is_apart)
-        };
+        let taken = Taken::by(self.left, &boxes, (&wires, LANE - 0.5));
         let sides = boxes
             .iter()
             .flat_map(|[left, right]| [left - LANE, right + LANE]);
@@ -188,7 +186,7 @@ impl Ways {
             .chain(wires.iter().copied());
         // Right of everything there is always room.
         let last = right.fold(ends[0].max(ends[1]), f64::max) + LANE;
-        nearest(all.filter(is_free), far).unwrap_or(last)
+        nearest(all.filter(|at| taken.is_free(at)), far).unwrap_or(last)
     }
 
     /// The upper and the lower edge of what lies in the way of a wire that goes over at this height.
@@ -214,6 +212,36 @@ impl Ways {
                 bottoms.fold(f64::NEG_INFINITY, f64::max),
             ]
         })
+    }
+}
+
+/// Where on its way over no wire can run down: from where to where each, from left to right, and none meets the next.
+struct Taken(Vec<[f64; 2]>);
+
+impl Taken {
+    /// By boxes, each from its left to its right, by wires that another one keeps so far away from, and by all that is
+    /// left of the place where no wire runs.
+    fn by(left: f64, boxes: &[[f64; 2]], (wires, apart): (&[f64], f64)) -> Taken {
+        let boxes = boxes
+            .iter()
+            .map(|[left, right]| [left - NEAR, right + NEAR]);
+        let wires = wires.iter().map(|x| [x - apart, x + apart]);
+        let mut all: Vec<[f64; 2]> = boxes.chain(wires).collect();
+        all.push([f64::NEG_INFINITY, left]);
+        all.sort_by(|a, b| a[0].total_cmp(&b[0]));
+        all.dedup_by(|next, last| {
+            let is_met = next[0] < last[1];
+            if is_met {
+                last[1] = last[1].max(next[1]);
+            }
+            is_met
+        });
+        Taken(all)
+    }
+
+    fn is_free(&self, at: &f64) -> bool {
+        let before = self.0.partition_point(|[left, _]| left < at);
+        before == 0 || self.0[before - 1][1] <= *at
     }
 }
 
@@ -247,4 +275,39 @@ fn crosses(from: Point, to: Point, of: &Rect) -> Option<f64> {
 /// The one of these places that is the least far; of several the first.
 fn nearest(places: impl Iterator<Item = f64>, far: impl Fn(f64) -> f64) -> Option<f64> {
     places.min_by(|a, b| far(*a).total_cmp(&far(*b)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What is taken is what one of the boxes and wires takes, looked at one by one.
+    #[test]
+    fn a_place_is_taken_by_what_stands_there() {
+        let mut chance = 7_u64;
+        let mut below = |n: u64| {
+            chance = chance
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1);
+            ((chance >> 33) % n) as f64
+        };
+        for count in 0..60 {
+            let mut boxes = Vec::new();
+            let mut wires = Vec::new();
+            for _ in 0..count / 6 {
+                let left = below(400);
+                boxes.push([left, left + 5.0 + below(60)]);
+                wires.push(below(400));
+            }
+            let left = below(30);
+            let taken = Taken::by(left, &boxes, (&wires, LANE - 0.5));
+            for at in 0..1000 {
+                let at = f64::from(at) / 2.0;
+                let is_met = |of: &[f64; 2]| at > of[0] - NEAR && at < of[1] + NEAR;
+                let is_near = |x: &f64| (at - x).abs() < LANE - 0.5;
+                let is_free = at >= left && !boxes.iter().any(is_met) && !wires.iter().any(is_near);
+                assert_eq!(taken.is_free(&at), is_free, "{at}: {boxes:?} {wires:?}");
+            }
+        }
+    }
 }

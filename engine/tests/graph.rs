@@ -798,6 +798,82 @@ fn a_place_belongs_to_a_name() {
     }
 }
 
+/// A line goes and comes back: everything lies where it lay before, what one has put somewhere and what lay there by
+/// itself, also a node without a name whose line was missing.
+#[test]
+fn what_comes_back_lies_where_it_lay() {
+    let text = |line: &str, uses: &str| {
+        format!("(let [ziel (f now) {line} z (h ziel)] (output main (k {uses} z)))")
+    };
+    let full = of_text(&text("licht (* (weich ziel) 2.0)", "licht")).expect("a text");
+    let less = of_text(&text("", "")).expect("a text");
+    for (name, to) in [("weich", [300.0, -50.0]), ("z", [40.0, 60.0])] {
+        let [x, y] = to;
+        let node = named(&full, name);
+        let (places, first) = put(&full, &Places::default(), node, Point { x, y });
+        let places = places.after(&less, &Layout::with(&less, &places));
+        let read = Places::read(&places.text()).expect("places");
+        assert_eq!(read, places);
+        let back = Layout::with(&full, &read);
+        for k in 0..full.nodes.len() {
+            let are = [&first, &back].map(|of| away(of, named(&full, "ziel"), k));
+            assert!(is_as_far(are[0], are[1]), "{:?}: {are:?}", full.nodes[k]);
+        }
+    }
+}
+
+/// Where another node lies meanwhile on the place of one that comes back, that stays, and the one that comes back lies
+/// near it.
+#[test]
+fn what_comes_back_pushes_nobody_away() {
+    let text = |name: &str| format!("(let [a (f now) {name} (g a)] (output main {name}))");
+    let [bild, foto] = ["bild", "foto"].map(|name| of_text(&text(name)).expect("a text"));
+    let both = "(let [a (f now) foto (g a) bild (g a)] (output main foto))";
+    let both = of_text(both).expect("a text");
+    let a = |of: &Graph| named(of, "a");
+    let (places, _) = put(
+        &bild,
+        &Places::default(),
+        a(&bild),
+        Point { x: 9.0, y: 0.0 },
+    );
+    let there = Layout::with(&foto, &places);
+    let places = places.after(&foto, &there);
+    let now = Layout::with(&both, &places);
+    holds_together("both", &both, &now, &[]);
+    for name in ["foto", "output"] {
+        let are = [(&foto, &there), (&both, &now)].map(|(g, of)| away(of, a(g), named(g, name)));
+        assert!(is_as_far(are[0], are[1]), "{name}: {are:?}");
+    }
+}
+
+/// Another name in an editor: only this node lies anew (the third example of ADR-0158), also where one has put another
+/// so near that there is hardly any room.
+#[test]
+fn another_name_moves_no_other_node() {
+    let text = |name: &str| format!("(let [ziel (f now) {name} (g ziel)] (output main {name}))");
+    let [before, after] = ["bild", "foto"].map(|name| of_text(&text(name)).expect("a text"));
+    for (x, y) in [
+        (0.0, 0.0),
+        (60.0, 30.0),
+        (60.0, 40.0),
+        (0.0, 70.0),
+        (-20.0, 400.0),
+    ] {
+        for moved in ["ziel", "bild", "output"] {
+            let node = named(&before, moved);
+            let by = Point { x: x + 1.0, y };
+            let (places, was) = put(&before, &Places::default(), node, by);
+            let is = Layout::with(&after, &places.after(&before, &was));
+            holds_together("foto", &after, &is, &[]);
+            let far =
+                |of: &Layout, graph: &Graph| away(of, named(graph, "ziel"), named(graph, "output"));
+            let are = [far(&was, &before), far(&is, &after)];
+            assert!(is_as_far(are[0], are[1]), "{moved} by {by:?}: {are:?}");
+        }
+    }
+}
+
 /// What says no places holds nothing up: a file that is missing says that there are none, and one that is broken that
 /// nobody can read it. Where nobody has put anything anywhere, no file is left.
 #[test]

@@ -646,9 +646,41 @@ fn a_broken_file_holds_nothing_up() {
         table.node("exp"),
         was.translate(Vec2::new(0.0, 60.0))
     ));
-    let beside = table.node("main").right_bottom() - Vec2::new(4.0, 4.0);
-    table.clicks(beside);
+    // It says so at once, and what there is to say about a node when one chooses one.
     assert!(table.shows("a.layout.json"));
+    table.clicks(table.node("exp").center());
+    assert!(!table.shows("a.layout.json") && table.shows("(exp"));
+}
+
+/// One sees the node go back that one takes back, wherever it lies, and the others stay.
+#[test]
+fn undo_moves_the_node_and_no_other() {
+    let titles = ["sin", "cos", "tan", "control", "+"];
+    for (moved, by) in [
+        ("cos", [-60.0, 0.0]),
+        ("sin", [-90.0, -40.0]),
+        ("+", [30.0, 80.0]),
+    ] {
+        let mut table = Table::new(PROGRAM);
+        table.puts("tan", Vec2::new(40.0, 0.0));
+        let was = titles.map(|title| table.node(title));
+        table.puts(moved, Vec2::from(by));
+        let before = titles.map(|title| table.node(title));
+        // Another one makes room only where something lies on it.
+        let others = |k: &usize| titles[*k] != moved && is_there(was[*k], before[*k]);
+        let others: Vec<usize> = (0..titles.len()).filter(others).collect();
+        assert!(others.len() > 1, "{moved}: {was:?} {before:?}");
+        table.presses(Modifiers::COMMAND, Key::Z);
+        for k in others {
+            assert!(
+                is_there(table.node(titles[k]), before[k]),
+                "{moved} {}",
+                titles[k]
+            );
+        }
+        let node = titles.iter().position(|title| *title == moved).unwrap();
+        assert!(is_there(table.node(moved), was[node]), "{moved}");
+    }
 }
 
 /// Escape lets a node go back to where it was, and a new version that comes meanwhile takes it out of nobody's hand.
